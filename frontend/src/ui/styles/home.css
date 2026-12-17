@@ -2332,7 +2332,8 @@
   display: grid;
   justify-items: center;
   gap: 8px;
-  max-width: min(340px, calc(100% - 32px));
+  /* Wide enough for the empty map's three actions on one row. */
+  max-width: min(420px, calc(100% - 32px));
   margin: 0;
   transform: translate(-50%, -50%);
   color: var(--text-secondary);
@@ -2342,6 +2343,7 @@
 .knowledge-stage-message p {
   margin: 0;
   color: var(--text-muted);
+  text-wrap: balance;
 }
 .knowledge-controls.ui-toolbar-floating {
   z-index: 6;

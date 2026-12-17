@@ -100,6 +100,13 @@
 .phone-memory-empty p {
   margin: 0;
   color: var(--text-muted);
+  text-wrap: balance;
+}
+.phone-memory-empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
 }
 
 /* Settings › Memory: the row that opens the list. */
