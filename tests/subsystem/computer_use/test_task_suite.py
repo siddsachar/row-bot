@@ -1002,8 +1002,7 @@ def test_open_app_opens_an_app_after_asking_and_uses_its_window(turn, desktop):
     (ReadinessCode.DISCLOSURE_REQUIRED, "Computer use isn't set up yet: its notice about Cua Driver needs a look.",
      "Open Settings › System › Browser and computer use › Set up…, review the notice, then install Cua Driver."),
     (ReadinessCode.PERMISSION_MISSING, "Row-Bot doesn't have permission to see or control this computer.",
-     "Open Settings › System › Browser and computer use › Set up… › Check setup, and allow Row-Bot in Privacy & "
-     "Security."),
+     "Open Settings › System › Browser and computer use › Set up… › Allow on this Mac."),
 ])
 def test_setup_problems_say_how_to_fix_them_and_the_chat_shows_it(turn, computer, monkeypatch, code, message, fix):
     from row_bot.application.client_computer_controls import read_computer_controls
@@ -1012,7 +1011,7 @@ def test_setup_problems_say_how_to_fix_them_and_the_chat_shows_it(turn, computer
 
     assert turn.call("screenshot", app="Notepad") == f"Error: {message}\nFix: {fix}"
     card = read_computer_controls(None, "chat-1", validate=lambda: None, computer=computer)
-    assert (card["active"], card["problem"]) == (False, {"message": message, "fix": fix})
+    assert (card["active"], card["problem"]) == (False, {"message": message, "fix": fix, "setup": True})
 
 
 def test_a_closed_window_a_point_off_the_picture_and_another_chat_say_what_to_do(turn, desktop, monkeypatch):

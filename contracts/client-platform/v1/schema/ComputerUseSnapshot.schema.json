@@ -13,6 +13,11 @@
           "maxLength": 240,
           "title": "Message",
           "type": "string"
+        },
+        "setup": {
+          "default": false,
+          "title": "Setup",
+          "type": "boolean"
         }
       },
       "required": [

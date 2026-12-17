@@ -14,6 +14,7 @@ import {
   Check,
   CheckCircle2,
   ChevronRight,
+  Circle,
   Cloud,
   Download,
   CloudSun,
@@ -860,9 +861,12 @@ function ReviewedSettingsAction({
   text,
   busyText = 'Working…',
   icon,
+  value = true,
 }: {
   mutation: SettingsMutationIO;
   field: string;
+  /** What the action sends: true, or what it acts on (computer use's restart: the waiting chat). */
+  value?: true | string;
   /** The action's accessible name (and its text unless `text` is given). */
   label: string;
   description: string;
@@ -922,7 +926,7 @@ function ReviewedSettingsAction({
       settings_revision: mutation.revision,
       page: mutation.page,
       field,
-      value: true,
+      value,
     };
     abort.current?.abort();
     abort.current = new AbortController();
@@ -3600,7 +3604,7 @@ function BrowserComputerSetup({
 type ComputerUse = SettingsSnapshot['system']['computer_use'];
 /** Where computer use's setup stands, read from the snapshot alone. */
 export type ComputerUseStep =
-  'accept' | 'turn_on' | 'install' | 'check' | 'ready';
+  'accept' | 'turn_on' | 'install' | 'allow' | 'check' | 'ready';
 const NEEDS_INSTALL = new Set([
   'not_installed',
   'version_mismatch',
@@ -3611,15 +3615,24 @@ export function computerUseStep(computer: ComputerUse): ComputerUseStep {
   // Readiness says "off" before it looks for Cua, so turning on comes first.
   if (computer.enabled !== true) return 'turn_on';
   if (NEEDS_INSTALL.has(computer.runtime_state)) return 'install';
+  // A Mac's permissions (Row-Bot checks them before Cua's diagnostics).
+  if (
+    computer.runtime_state === 'permission_missing' &&
+    computer.platform === 'macos'
+  )
+    return 'allow';
   return computer.runtime_state === 'ready' ? 'ready' : 'check';
 }
 const STEP_ORDER: ComputerUseStep[] = [
   'accept',
   'turn_on',
   'install',
+  'allow',
   'check',
   'ready',
 ];
+// How often the Mac step looks again while it waits for a switch (CU-MAC-GRANTS).
+const MAC_PERMISSION_POLL_MS = 2000;
 
 /**
  * Computer use as three steps (audit #2): accept Cua's notice, turn on and
@@ -3632,14 +3645,44 @@ export function ComputerUseSetup({
   computer,
   mutation,
   onDone,
+  conversationId,
 }: {
   computer: ComputerUse;
   mutation: SettingsMutationIO;
   /** Called once when setup reaches ready. */
   onDone?: () => void;
+  /** The chat waiting for computer use: it carries on after a restart for a Mac permission. */
+  conversationId?: string;
 }) {
   const place = usePlace();
   const step = computerUseStep(computer);
+  const refresh = useRef(mutation);
+  refresh.current = mutation;
+  // While the Mac step waits, it looks again by itself: each switch ticks as it lands.
+  const watching =
+    step === 'allow' &&
+    computer.platform === 'macos' &&
+    computer.screen_actions_available &&
+    !computer.mac_permissions?.restart_needed;
+  useEffect(() => {
+    if (!watching) return;
+    let alive = true;
+    const timer = window.setInterval(() => {
+      const io = refresh.current;
+      io.refreshSnapshot?.().then(
+        (next) => {
+          if (alive) io.onSnapshot(next);
+        },
+        () => {
+          // The next look tries again.
+        },
+      );
+    }, MAC_PERMISSION_POLL_MS);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, [watching]);
   const done = useRef(onDone);
   done.current = onDone;
   // Only on reaching ready here: a card opened after setup was finished calls nothing.
@@ -3759,6 +3802,18 @@ export function ComputerUseSetup({
           </>
         )}
       </li>
+      {computer.platform === 'macos' && (
+        <li className="access-step" data-state={state('allow')}>
+          <h4>Allow on this Mac</h4>
+          {step === 'allow' && (
+            <MacPermissions
+              computer={computer}
+              mutation={mutation}
+              conversationId={conversationId}
+            />
+          )}
+        </li>
+      )}
       <li className="access-step" data-state={state('check')}>
         <h4>Check setup</h4>
         {step === 'check' && (
@@ -3768,33 +3823,6 @@ export function ComputerUseSetup({
                 .filter(Boolean)
                 .join(' ')}
             </p>
-            {computer.platform === 'macos' &&
-              computer.screen_actions_available && (
-                <div className="button-row">
-                  <ReviewedSettingsAction
-                    mutation={mutation}
-                    field="computer_use.open_accessibility"
-                    label="Open Accessibility settings"
-                    text="Accessibility"
-                    description="Open the local macOS Privacy & Security pane."
-                    presentation="button"
-                  />
-                  <ReviewedSettingsAction
-                    mutation={mutation}
-                    field="computer_use.open_screen_recording"
-                    label="Open Screen Recording settings"
-                    text="Screen Recording"
-                    description="Open the local macOS Privacy & Security pane."
-                    presentation="button"
-                  />
-                </div>
-              )}
-            {!computer.screen_actions_available && (
-              <p className="settings-help">
-                The macOS privacy settings open on the computer Row-Bot runs on,
-                so they're in the Row-Bot desktop app there.
-              </p>
-            )}
             <ReviewedSettingsAction
               mutation={mutation}
               field="computer_use.check"
@@ -3808,6 +3836,157 @@ export function ComputerUseSetup({
         )}
       </li>
     </ol>
+  );
+}
+
+const MAC_PERMISSIONS = [
+  {
+    key: 'accessibility',
+    name: 'Accessibility',
+    why: 'To click and type for you.',
+    field: 'computer_use.open_accessibility',
+  },
+  {
+    key: 'screen_recording',
+    name: 'Screen Recording',
+    why: 'To see the window it works in.',
+    field: 'computer_use.open_screen_recording',
+  },
+] as const;
+
+/**
+ * A Mac's two permissions as one guided step (CU-MAC-GRANTS): Allow raises
+ * macOS's own prompts, which also put Row-Bot in each list; each missing one
+ * opens its own pane; the list ticks itself as each switch lands. Screen
+ * Recording takes effect after a restart, which Row-Bot does itself.
+ */
+function MacPermissions({
+  computer,
+  mutation,
+  conversationId,
+}: {
+  computer: ComputerUse;
+  mutation: SettingsMutationIO;
+  conversationId?: string;
+}) {
+  const permissions = computer.mac_permissions;
+  if (!computer.screen_actions_available)
+    return (
+      <p className="settings-help">
+        Allow Row-Bot on the Mac it runs on, in the Row-Bot app there.
+      </p>
+    );
+  const allowed = MAC_PERMISSIONS.filter(
+    (item) => permissions?.[item.key],
+  ).length;
+  return (
+    <>
+      <p className="settings-help">
+        macOS asks you to allow two things before Row-Bot can see and use apps.
+      </p>
+      {permissions && !permissions.asked && (
+        <ReviewedSettingsAction
+          mutation={mutation}
+          field="computer_use.ask_permissions"
+          label="Ask macOS for Row-Bot's permissions"
+          text="Allow"
+          icon={<ShieldCheck size={16} aria-hidden />}
+          variant="primary"
+          description="Shows macOS's own requests, and adds Row-Bot to each list."
+          presentation="button"
+        />
+      )}
+      <div className="mac-permissions">
+        <p className="mac-permissions-count" role="status" aria-live="polite">
+          {allowed} of 2 allowed
+        </p>
+        <ul aria-label="macOS permissions">
+          {MAC_PERMISSIONS.map((item) => {
+            const on = Boolean(permissions?.[item.key]);
+            return (
+              <li key={item.key} data-state={on ? 'on' : 'off'}>
+                {on ? (
+                  <CheckCircle2
+                    size={18}
+                    className="mac-permission-on"
+                    aria-label="Allowed"
+                  />
+                ) : (
+                  <Circle
+                    size={18}
+                    className="mac-permission-off"
+                    aria-label="Not allowed yet"
+                  />
+                )}
+                <span className="mac-permission-words">
+                  <strong>{item.name}</strong>
+                  <small>{item.why}</small>
+                </span>
+                {!on && (
+                  <ReviewedSettingsAction
+                    mutation={mutation}
+                    field={item.field}
+                    label={`Open ${item.name} settings`}
+                    icon={<ExternalLink size={16} aria-hidden />}
+                    description={`Opens ${item.name} in Privacy & Security. Turn on Row-Bot there.`}
+                    presentation="icon"
+                  />
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      </div>
+      {permissions?.restart_needed &&
+        (permissions.can_restart ? (
+          <div className="mac-permissions-restart">
+            <p className="settings-help">
+              macOS turns on Screen Recording once Row-Bot restarts.
+              {conversationId ? ' Your chat carries on after it.' : ''}
+            </p>
+            <ReviewedSettingsAction
+              mutation={mutation}
+              field="computer_use.restart"
+              value={conversationId || true}
+              label="Restart Row-Bot to finish"
+              text="Restart to finish"
+              icon={<RotateCw size={16} aria-hidden />}
+              variant="primary"
+              busyText="Restarting…"
+              description="Restarts Row-Bot so macOS's Screen Recording permission takes effect."
+              presentation="button"
+            />
+          </div>
+        ) : (
+          <p className="settings-help">
+            macOS turns on Screen Recording once Row-Bot restarts: quit it and
+            open it again.
+          </p>
+        ))}
+      {permissions?.asked && (
+        <Disclosure
+          summary="Row-Bot isn’t in the list?"
+          className="mac-permissions-drag"
+        >
+          <div className="mac-permissions-app">
+            <img src="/app-v2/icon-192.png" alt="" width={40} height={40} />
+            <p className="settings-help">
+              Drag Row-Bot from Finder into the list, or press + under the list
+              and choose Row-Bot.
+            </p>
+            <ReviewedSettingsAction
+              mutation={mutation}
+              field="computer_use.show_app"
+              label="Show Row-Bot in Finder"
+              text="Show in Finder"
+              icon={<FolderOpen size={16} aria-hidden />}
+              description="Selects the Row-Bot app in Finder, to drag into the list."
+              presentation="button"
+            />
+          </div>
+        </Disclosure>
+      )}
+    </>
   );
 }
 

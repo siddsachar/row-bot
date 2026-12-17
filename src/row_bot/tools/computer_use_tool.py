@@ -98,7 +98,7 @@ def _setup() -> None:
         ReadinessCode.DISCLOSURE_REQUIRED: f"{SETUP_FIX}, review the notice, then install Cua Driver.",
         ReadinessCode.NOT_INSTALLED: f"{SETUP_FIX} › Install.",
         ReadinessCode.UNSUPPORTED: "Use Row-Bot's browser for websites.",
-        ReadinessCode.PERMISSION_MISSING: f"{SETUP_FIX} › Check setup, and allow Row-Bot in Privacy & Security.",
+        ReadinessCode.PERMISSION_MISSING: f"{SETUP_FIX} › Allow on this Mac.",
         ReadinessCode.HASH_MISMATCH: f"{SETUP_FIX} › Install, to reinstall it.",
         ReadinessCode.VERSION_MISMATCH: f"{SETUP_FIX} › Install, to reinstall it.",
     }.get(state.code, f"{SETUP_FIX} › Check setup.")

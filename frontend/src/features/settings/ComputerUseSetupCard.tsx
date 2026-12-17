@@ -15,7 +15,14 @@ import {
  * the same component and reviewed actions as Settings › System, with its own
  * read of the saved settings.
  */
-export function ComputerUseSetupCard({ onDone }: { onDone?: () => void }) {
+export function ComputerUseSetupCard({
+  onDone,
+  conversationId,
+}: {
+  onDone?: () => void;
+  /** The chat waiting for computer use: it carries on after a restart for a Mac permission. */
+  conversationId?: string;
+}) {
   const { controller } = useRuntime();
   const [snapshot, setSnapshot] = useState<SettingsSnapshot | null>(null);
   const [error, setError] = useState('');
@@ -49,6 +56,7 @@ export function ComputerUseSetupCard({ onDone }: { onDone?: () => void }) {
       computer={snapshot.system.computer_use}
       mutation={mutation}
       onDone={onDone}
+      conversationId={conversationId}
     />
   );
 }

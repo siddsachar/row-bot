@@ -188,7 +188,8 @@ def _snapshot(
         turn = _current_turn(platform, conversation_id) if found is not None else None
         # Shown with the turn that hit it: a later turn in the chat starts clean.
         if found is not None and (turn is None or found[1] == turn):
-            problem = {"message": _plain(found[0].message, 240), "fix": _plain(found[0].fix, 240)}
+            problem = {"message": _plain(found[0].message, 240), "fix": _plain(found[0].fix, 240),
+                       "setup": found[0].code.startswith("setup")}
     public: dict[str, Any] = {
         "schema_version": 1,
         "conversation_id": conversation_id,

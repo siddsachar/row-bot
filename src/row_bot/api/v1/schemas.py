@@ -569,6 +569,8 @@ class ComputerUseProblem(WireModel):
 
     message: str = Field(max_length=240)
     fix: str = Field(max_length=240)
+    # Setup isn't finished (Cua's notice, its install, a Mac permission): the step shows the setup steps.
+    setup: bool = False
 
 
 class ComputerUseSnapshot(WireModel):
@@ -995,6 +997,19 @@ class SettingsRuntimeToggleSnapshot(SettingsToggleSnapshot):
     runtime_state: str = Field(max_length=64)
 
 
+class SettingsMacPermissions(WireModel):
+    """The two macOS permissions computer use needs, as macOS has them now."""
+
+    accessibility: bool
+    screen_recording: bool
+    # Screen Recording is on, but this run of Row-Bot started without it: a restart finishes it.
+    restart_needed: bool
+    # Row-Bot has asked macOS once (its prompts then don't come again: the switches do it).
+    asked: bool
+    # The macOS app restarts Row-Bot when asked (a source run can't).
+    can_restart: bool
+
+
 class SettingsComputerUseSnapshot(SettingsRuntimeToggleSnapshot):
     # Test and the macOS privacy panes open on this computer's screen: only the
     # desktop app on this computer offers them (a capability, not a permission).
@@ -1005,6 +1020,8 @@ class SettingsComputerUseSnapshot(SettingsRuntimeToggleSnapshot):
     status_message: str = Field(max_length=256)
     remediation: str = Field(max_length=256)
     disclosure_text: str = Field(max_length=2400)
+    # On a Mac whose permissions aren't all in effect: each one, live (CU-MAC-GRANTS).
+    mac_permissions: SettingsMacPermissions | None = None
 
 
 class SettingsFileOperationsSnapshot(SettingsToggleSnapshot):

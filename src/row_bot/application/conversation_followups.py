@@ -56,8 +56,8 @@ def _about(seconds: float) -> str:
     return f"{count} {unit}{'' if count == 1 else 's'}"
 
 # "proactive": the person acted on a Proactive Row-Bot moment that carries on in this chat. "watch": a watch saw a
-# change (B4), apart from a one-time wait's "wait".
-FollowupKind = Literal["goal", "resource", "workflow", "linked", "wait", "carry_on", "proactive", "watch"]
+# change (B4), apart from a one-time wait's "wait". "setup": Row-Bot restarted to finish computer use's setup.
+FollowupKind = Literal["goal", "resource", "workflow", "linked", "wait", "carry_on", "proactive", "watch", "setup"]
 
 # A reply that says what it will do next and then ends gets one turn to do it (R1, 12 Nov): a model writes
 # "Next I'll …" with no tool call, which ends its turn, and nothing was left to bring it back.
@@ -652,6 +652,33 @@ def continue_goals_after_restart(service: Any) -> int:
     for goal in goals_left:
         start_goal_turn(service, str(goal["thread_id"]), goal, initial=False)
     return len(goals_left)
+
+
+COMPUTER_USE_SETUP_NOTE = "Computer use is set up: carrying on"
+COMPUTER_USE_SETUP_PROMPT = (
+    "This is Row-Bot, not the person: Row-Bot restarted to finish setting up computer use, and it is ready "
+    "now. Carry on with the request that needed it.")
+
+
+def continue_after_computer_use_setup(service: Any) -> str:
+    """After Row-Bot restarted for a macOS permission, the chat that waited for computer use carries on.
+
+    Only when the person pressed Restart in setup moments ago and computer use is ready now; the
+    chat ("" for none).
+    """
+    from row_bot.computer_use import mac_grants
+    from row_bot.computer_use.readiness import ReadinessCode, readiness
+
+    conversation_id = mac_grants.take_resume()
+    if not conversation_id:
+        return ""
+    state = readiness()
+    if state.code not in {ReadinessCode.READY, ReadinessCode.DEGRADED}:
+        _LOG.info("Computer use isn't ready after the restart (%s): the chat waits", state.code.value)
+        return ""
+    receipt = start(service, conversation_id, Followup(
+        kind="setup", prompt=COMPUTER_USE_SETUP_PROMPT, note=COMPUTER_USE_SETUP_NOTE))
+    return conversation_id if receipt is not None else ""
 
 
 def after_goal_change(service: Any, conversation_id: str, operation: str,

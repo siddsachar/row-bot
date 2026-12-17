@@ -1227,6 +1227,17 @@
           ],
           "title": "Enabled"
         },
+        "mac_permissions": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SettingsMacPermissions"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "platform": {
           "enum": [
             "windows",
@@ -1566,6 +1577,41 @@
         "directory_available"
       ],
       "title": "SettingsLoggingSnapshot",
+      "type": "object"
+    },
+    "SettingsMacPermissions": {
+      "additionalProperties": false,
+      "description": "The two macOS permissions computer use needs, as macOS has them now.",
+      "properties": {
+        "accessibility": {
+          "title": "Accessibility",
+          "type": "boolean"
+        },
+        "asked": {
+          "title": "Asked",
+          "type": "boolean"
+        },
+        "can_restart": {
+          "title": "Can Restart",
+          "type": "boolean"
+        },
+        "restart_needed": {
+          "title": "Restart Needed",
+          "type": "boolean"
+        },
+        "screen_recording": {
+          "title": "Screen Recording",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "accessibility",
+        "screen_recording",
+        "restart_needed",
+        "asked",
+        "can_restart"
+      ],
+      "title": "SettingsMacPermissions",
       "type": "object"
     },
     "SettingsMobileAccessSnapshot": {
