@@ -225,6 +225,43 @@ def test_real_mouse_input_never_lands_in_a_window_over_the_app(turn, desktop):
     assert click(turn, seven, "Seven").startswith("Clicked")
 
 
+def test_a_drag_is_real_mouse_input_and_done_only_when_the_pointer_ends_where_it_aimed(turn, desktop):
+    turn.mode = "full"
+    turn.call("screenshot", app="Notepad")
+    x, y = _notepad_text(turn, desktop)
+
+    assert turn.call("drag", x=x, y=y, to_x=x + 100, to_y=y + 60).startswith(f"Dragged from {x},{y} to ")
+    drag = desktop.inputs[-1]
+    assert (drag["kind"], drag["window_id"], drag["delivery"]) == ("drag", 701, "real")
+    assert "drag" not in [name for name, _args in desktop.calls]  # Not Cua's drag, which Paint never sees.
+
+    desktop.pointer_drift = (40, 0)  # The pointer ended somewhere else: the drag isn't said to be done.
+    moved = turn.call("drag", x=x, y=y, to_x=x + 100, to_y=y + 60)
+    assert moved.startswith("Error: Windows didn't take the whole drag: the pointer ended at ")
+    assert "Dragged" not in moved
+
+
+def test_typing_is_real_keys_into_the_app_in_front_and_a_terminal_keeps_the_drivers_typing(turn, desktop):
+    turn.mode = "full"
+    mail = turn.call("screenshot", app="Mail")
+    click(turn, mail, "Email address")
+    assert turn.call("type", text="me@example.com").splitlines()[0] == "Typed 14 characters."
+    assert desktop.inputs[-1] == {"kind": "type", "window_id": 601, "delivery": "real"}
+    assert desktop.window(601).control("Email address").value == "me@example.com"
+
+    # Another window took the front since: no real keys go to it; Cua types into the app's window.
+    desktop.foreground = lambda: (999, 9999)
+    click(turn, mail, "Message")
+    turn.call("type", text="Hi")
+    assert desktop.inputs[-1]["delivery"] == "foreground"
+
+    del desktop.foreground
+    turn.call("screenshot", app="Terminal")
+    turn.call("type", text="git status")
+    assert desktop.inputs[-1] == {"kind": "type", "window_id": 905, "delivery": "foreground"}
+    assert [text for _window, text in desktop.typed] == ["me@example.com", "Hi", "git status"]
+
+
 def test_a_model_that_sees_images_gets_the_window_after_each_action(turn, monkeypatch):
     from langchain_core.messages import AIMessage, ToolMessage
     from PIL import Image

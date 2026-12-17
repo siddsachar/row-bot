@@ -183,6 +183,30 @@ class FakeDesktop:
         return next(((window.window_id, window.pid) for window in order
                      if not window.minimized and inside(window.bounds)), None)
 
+    # ── Row-Bot's own real input (Windows) ───────────────────────────────────
+
+    def foreground(self) -> tuple[int, int] | None:
+        window = next((window for window in self.windows if window.window_id == self.front), None)
+        return (window.window_id, window.pid) if window else None
+
+    def drag(self, start: tuple[float, float], end: tuple[float, float]) -> bool:
+        """A real drag: it goes to the window at its start, and leaves the pointer at its end."""
+
+        at = self.window_at(*start)
+        self.pointer = (int(end[0] + self.pointer_drift[0]), int(end[1] + self.pointer_drift[1]))
+        self.inputs.append({"kind": "drag", "screen": start, "end": end, "window_id": at[0] if at else 0,
+                            "delivery": "real"})
+        return True
+
+    def type_text(self, text: str, cancelled: Callable[[], bool]) -> bool:
+        if cancelled():
+            return False
+        self.typed.append((self.front, text))
+        if self.focused is not None:
+            self.focused.value += self.garble(text) if self.garble else text
+        self.inputs.append({"kind": "type", "window_id": self.front, "delivery": "real"})
+        return True
+
     def call_raw(self, name: str, arguments: dict[str, Any] | None = None) -> RawCallResult:
         args = dict(arguments or {})
         recorded = {key: ("<typed>" if key == "text" else value) for key, value in args.items()}

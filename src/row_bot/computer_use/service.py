@@ -200,7 +200,7 @@ class ComputerUseService:
         clock: Callable[[], float] = time.monotonic,
         window_display: Callable[[int], display.WindowDisplay | None] = display.window_display,
         cursor_position: Callable[[], tuple[int, int] | None] = display.cursor_position,
-        window_at: Callable[[float, float], tuple[int, int] | None] = display.window_at,
+        real_input: Any = display,
         wait: Callable[[float], bool] | None = None,
         spawn: Callable[[Callable[[], None]], None] | None = None,
         other_instances: Callable[[], set[int]] | None = None,
@@ -213,7 +213,8 @@ class ComputerUseService:
         self._clock = clock
         self._window_display = window_display
         self._cursor_position = cursor_position
-        self._window_at = window_at
+        # Windows: the window at a point, the foreground window, and Row-Bot's own real drag and typing.
+        self._real_input = real_input
         self._lock = threading.RLock()
         self._acting = threading.Lock()
         self._driver = threading.RLock()
@@ -1016,18 +1017,23 @@ class ComputerUseService:
                     before_input(shot, point)
                 if pressed is not None and shot.scaling is not None:
                     self._check_window_at(session, window, shot.to_screen(*pressed), bar)
-                response = self._call(session, tool, arguments)
+                if self._sends_itself(action, shot, window, terminal):
+                    self._send_itself(session, window, shot, action, point, end, text)
+                    response = None
+                else:
+                    response = self._call(session, tool, arguments)
             finally:
                 bar.busy(False)
-            refused = response.is_error and _refused_foreground(response)
-            if refused and any(item.window_id == window.window_id for item in self.windows(session)):
-                raise _no_foreground(window)
-            # Refused, but the window closed since: the input went through (a Close button, K3).
-            if response.is_error and not refused:
-                raise ComputerError(f"That didn't go through: {response.text[:200] or 'Cua Driver refused it'}.",
-                                    code="driver", fix="Take a screenshot and try again.")
-            if action in _DONE and shot.scaling is not None and not refused:
-                self._check_pointer(window, shot, point, arguments, response)
+            if response is not None:
+                refused = response.is_error and _refused_foreground(response)
+                if refused and any(item.window_id == window.window_id for item in self.windows(session)):
+                    raise _no_foreground(window)
+                # Refused, but the window closed since: the input went through (a Close button, K3).
+                if response.is_error and not refused:
+                    raise ComputerError(f"That didn't go through: {response.text[:200] or 'Cua Driver refused it'}.",
+                                        code="driver", fix="Take a screenshot and try again.")
+                if action in _DONE and shot.scaling is not None and not refused:
+                    self._check_pointer(window, shot, point, arguments, response)
             if action in {"click", "double_click"}:
                 with self._lock:
                     session.last_control = control
@@ -1062,10 +1068,51 @@ class ComputerUseService:
                 code="driver", fix="Take a screenshot to see what the field holds, then put it right before going on.")
         return " Row-Bot couldn't read the field back, so check the picture to see that the words are there."
 
+    def _sends_itself(self, action: str, shot: Shot, window: Window, terminal: bool) -> bool:
+        """Windows: Row-Bot drags with real mouse input, and types with real keys into the app in front.
+
+        Cua's drag doesn't move the pointer and its typing posts characters to the window: Paint's canvas and
+        a XAML text box take neither (the Paint checks, 17 Dec). A terminal keeps Cua's typing, which never
+        presses Enter.
+        """
+
+        if shot.scaling is None:
+            return False
+        if action == "drag":
+            return True
+        if action != "type" or terminal:
+            return False
+        front = self._real_input.foreground()
+        return front is not None and (front[0] == window.window_id or front[1] == window.pid)
+
+    def _send_itself(self, session: _Session, window: Window, shot: Shot, action: str,
+                     point: tuple[float, float] | None, end: tuple[float, float] | None, text: str) -> None:
+        self._check_cancelled()
+        if action == "drag":
+            assert point is not None and end is not None
+            aimed = shot.to_screen(*end)
+            with timing.phase("drag"):
+                took = self._real_input.drag(shot.to_screen(*point), aimed)
+            pointer = self._cursor_position()
+            if not took or (pointer is not None and math.dist(pointer, aimed) > _POINTER_SLACK):
+                where = f"ended at {pointer[0]},{pointer[1]}" if pointer else "didn't move"
+                raise ComputerError(
+                    f"Windows didn't take the whole drag: the pointer {where}, not at the drag's end in "
+                    f"{window.app} ({round(aimed[0])},{round(aimed[1])}), so the drag may not have happened.",
+                    code="driver", fix="Take a screenshot to see what happened before going on.")
+            return
+        with timing.phase("type_text"):
+            took = self._real_input.type_text(text[:4000], self._cancel.is_set)
+        if not took:
+            self._check_cancelled()
+            raise ComputerError(f"Windows didn't take all of the typing in {window.app}, so only part of it may "
+                                "be there.", code="driver",
+                                fix="Take a screenshot to see what the field holds, then put it right.")
+
     def _check_window_at(self, session: _Session, window: Window, screen: tuple[float, float], bar: Any) -> None:
         """Real mouse input lands in the window at the point: refuse it there when that isn't the app's."""
 
-        found = self._window_at(*screen)
+        found = self._real_input.window_at(*screen)
         if found is None:
             return
         window_id, pid = found
