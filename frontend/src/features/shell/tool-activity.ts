@@ -291,6 +291,7 @@ const EXACT: Record<string, Verb> = {
   copy_file: verb('Copied a file', 'Copying a file', Folder),
   move_file: verb('Moved a file', 'Moving a file', Folder),
   file_delete: verb('Deleted a file', 'Deleting a file', Folder),
+  delete_file: verb('Deleted a file', 'Deleting a file', Folder),
   tool_search: verb('Found tools', 'Finding tools', Wrench),
   // Said the same in chat steps and Settings › Activity (W19).
   skill_search: verb('Looked for a skill', 'Looking for a skill', BookOpen),
