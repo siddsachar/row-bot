@@ -24,7 +24,7 @@ import logging
 import re
 import threading
 from datetime import datetime
-from typing import Any, Mapping
+from typing import Any, Mapping, Sequence
 
 from row_bot import sandbox_outbox
 
@@ -119,7 +119,8 @@ def with_notes(task: Mapping[str, Any], prompt: str, *, held: list[dict[str, str
         return f"{lead}\n\n---\n\n{prompt}" if lead else prompt
     return (f"{lead}\n\nBefore this run ends, keep them current for the next run with "
             f"task_update(task_id=\"{task_id}\", notes=...): what you checked and when, ids you'll need again, "
-            f"and what's left. Replace them whole, in plain sentences; under {NOTES_LIMIT:,} characters."
+            f"and what's left. Replace them whole, in plain sentences; under {NOTES_LIMIT:,} characters. Keep them "
+            f"first, then end with your result for the person: it's what they see of this run."
             f"\n\n---\n\n{prompt}")
 
 
@@ -193,11 +194,25 @@ def _send(task: Mapping[str, Any], thread_id: str, run_id: str, index: int, *, t
     return True
 
 
-def after_turn(conversation_id: str, *, status: str, reply: str, error_text: str = "", answer: str = "") -> None:
+def run_answer(earlier: Sequence[str], last: str) -> str:
+    """A run's answer: what it wrote after its last tool call (*last*) or, when that only says what it does next
+    ("Verified. Now I'll update the task notes…", launch clips 14 Dec), the latest of what it wrote before a tool
+    call (*earlier*) that doesn't. With none, *last* as it is."""
+    from row_bot.application.conversation_followups import stopped_on_next_step
+
+    if not stopped_on_next_step(last):
+        return last
+    return next((text for text in reversed(earlier) if text.strip() and not stopped_on_next_step(text)), last)
+
+
+def after_turn(conversation_id: str, *, status: str, reply: str, error_text: str = "", answer: str = "",
+               result: str = "") -> None:
     """A turn in a conversation ended: move its workflow run on, if one is going there.
 
     *answer* is what the model wrote after its last tool call (its notes for the next run aside): the run's
-    notice quotes it and its channels get it, not the progress lines the turn opened with (G19, F4).
+    notice quotes it and its channels get it, not the progress lines the turn opened with (G19, F4). *result* is
+    the part of it written after its last task_update: the run is told to keep its notes first and end with its
+    result, so the notice quotes that when there is any.
 
     Runs in the turn's own producer before the turn is finished, so the next message is
     scheduled in time to follow it; the run's end (delivery, notices) runs in the background.
@@ -224,7 +239,7 @@ def after_turn(conversation_id: str, *, status: str, reply: str, error_text: str
                 kind=KIND, prompt=tasks.expand_template_vars(sent[done], task_id=str(task["id"])),
                 note=_note(task, done, len(sent), "")))
             return
-        _finish_later(run, task, "completed", reply, answer=answer)
+        _finish_later(run, task, "completed", reply, answer=answer, result=result)
         return
     if status == "stopped":
         _finish_later(run, task, "stopped", reply)
@@ -282,18 +297,18 @@ def _about(seconds: float) -> str:
 
 
 def _finish_later(run: Mapping[str, Any], task: Mapping[str, Any] | None, status: str, reply: str,
-                  *, reason: str = "", answer: str = "") -> None:
+                  *, reason: str = "", answer: str = "", result: str = "") -> None:
     from row_bot import tasks
     from row_bot.application.client_platform import run_in_background
     tasks.forget_active_run(str(run["thread_id"]))
     with _LOCK:
         _ATTEMPTS.pop(str(run["id"]), None)
-    run_in_background(lambda: _finish(run, task, status, reply, reason, answer),
+    run_in_background(lambda: _finish(run, task, status, reply, reason, answer, result),
                       name=f"workflow-run-end-{run['id']}")
 
 
 def _finish(run: Mapping[str, Any], task: Mapping[str, Any] | None, status: str, reply: str, reason: str,
-            answer: str = "") -> None:
+            answer: str = "", result: str = "") -> None:
     from row_bot import tasks
     run_id, thread_id = str(run["id"]), str(run["thread_id"])
     done = actions(thread_id, str(run.get("first_message_id") or ""))
@@ -308,7 +323,12 @@ def _finish(run: Mapping[str, Any], task: Mapping[str, Any] | None, status: str,
         if task is not None:
             _note_denial(task, denied, done)
     elif status == "completed":
-        notice = ("; ".join(item["result"] for item in done) or _first_line(answer) or _first_line(reply)
+        noticed = result if result.strip() else answer
+        # A result written after the notes is the run's own account, even one that says what comes next ("…and
+        # will follow up"), so it's never swapped for the files saved (15 Dec, qwen3.8:27b inbox runs).
+        saved = "" if result.strip() else _saved_unless_answered(noticed or reply, run)
+        notice = ("; ".join(item["result"] for item in done) or saved or _first_line(noticed, go_on=True)
+                  or _first_line(reply, go_on=True)
                   or "Finished.")
     elif status == "stopped":
         notice = "You stopped it."
@@ -369,19 +389,45 @@ def _delivers(task: Mapping[str, Any], status: str) -> bool:
 _HEADING = re.compile(r"#{1,6}\s|(\*\*|__)[^*_]+(\*\*|__):?$")
 
 
+def _heading(lines: Sequence[str], index: int) -> bool:
+    """Whether *lines*[*index*] is a section's title. A line of only bold words is one only when something
+    follows it: the last line ("**Your December total so far: 35.50**", qwen3.8:27b, 15 Dec) is what was said."""
+    match = _HEADING.match(lines[index])
+    return bool(match) and (not match.group(1) or index + 1 < len(lines))
+
+
 # A list item's marker ("- ", "* ", "1. ") and inline emphasis ("**Meetings:**", "*now*"), kept out of a notice
 # line, which shows as plain text (5.4.1 real-user test R6).
 _LIST_MARKER = re.compile(r"^(?:[-*+]|\d{1,3}[.)])\s+")
 _EMPHASIS = re.compile(r"(\*\*|__|\*)(?=\S)(.+?)(?<=\S)\1")
 
 
-def _first_line(text: str) -> str:
+def _first_line(text: str, *, go_on: bool = False) -> str:
     """The first line with words, after a heading when words follow it (a brief that opens "## Meetings"), as plain
-    text: without a list marker or emphasis marks."""
+    text: without a list marker or emphasis marks. With *go_on*, a line that ends with ":" goes on with the next
+    line of prose after it, past a table, a heading or code ("…to receipts-2026-12.csv:" then the table, then "Your
+    December total: 35.50.", qwen3.8:27b, 15 Dec)."""
     lines = [line.strip() for line in str(text or "").splitlines() if line.strip().strip("#*_ ").strip()]
-    said = next((line for line in lines if not _HEADING.match(line)), lines[0] if lines else "")
-    said = _EMPHASIS.sub(r"\2", _LIST_MARKER.sub("", said))
-    return said.strip("#*_ ").strip()[:240]
+    at = next((index for index in range(len(lines)) if not _heading(lines, index)), 0)
+    said = _plain(lines[at]) if lines else ""
+    if go_on and said.endswith(":"):
+        said = f"{said} {_prose_after(lines[at + 1:])}".strip()
+    return said[:240]
+
+
+def _plain(line: str) -> str:
+    return _EMPHASIS.sub(r"\2", _LIST_MARKER.sub("", line)).strip("#*_ ").strip()
+
+
+def _prose_after(lines: Sequence[str]) -> str:
+    """The first of *lines* that is prose: not a table row, a heading, or in or around a code block."""
+    in_code = False
+    for index, line in enumerate(lines):
+        if line.startswith(("```", "~~~")):
+            in_code = not in_code
+        elif not in_code and not line.startswith("|") and not _heading(lines, index):
+            return _plain(line)
+    return ""
 
 
 def _outbound_names() -> set[str]:
@@ -398,18 +444,13 @@ def _outbound_names() -> set[str]:
 
 def actions(conversation_id: str, first_message_id: str) -> list[dict[str, Any]]:
     """What this run's turns did outside Row-Bot, read from the tool results in its conversation."""
-    if not first_message_id:
-        return []
-    from row_bot import threads
     from row_bot.tools.x_posting import _NOT_SURE
-    saved = threads.checkpointer.get_tuple({"configurable": {"thread_id": conversation_id, "checkpoint_ns": ""}})
-    history = list(saved.checkpoint.get("channel_values", {}).get("messages", []) or []) if saved else []
-    ids = [str(getattr(message, "id", "") or "") for message in history]
-    if first_message_id not in ids:
+    messages = _run_messages(conversation_id, first_message_id)
+    if not messages:
         return []
     outbound = _outbound_names()
     found: list[dict[str, Any]] = []
-    for message in history[ids.index(first_message_id):]:
+    for message in messages:
         name = str(getattr(message, "name", "") or "")
         if getattr(message, "type", "") != "tool" or name not in outbound:
             continue
@@ -421,6 +462,44 @@ def actions(conversation_id: str, first_message_id: str) -> list[dict[str, Any]]
         found.append({"tool": name, "title": _title(name), "result": _first_line(said) or "Done.",
                       "link": link.group(0).rstrip(".,") if link else "", "unsure": _NOT_SURE in content})
     return found
+
+
+# A file tool's result says where it saved a file: "Saved receipts.csv in the workspace (…)" (filesystem_tool).
+_SAVED = re.compile(r"^(?:Saved|Added to|Copied .+? to|Moved .+? to) (?P<name>.+?) (?:in|outside) the workspace\b")
+
+
+def _saved_unless_answered(answer: str, run: Mapping[str, Any]) -> str:
+    """For a run whose answer only says what it does next: the files it saved ("Finished: saved
+    receipts.csv."), so its notice says what it did; "" for any other answer, or a run that saved none."""
+    from row_bot.application.conversation_followups import stopped_on_next_step
+
+    if not stopped_on_next_step(answer):
+        return ""
+    names = list(dict.fromkeys(_saved_files(str(run["thread_id"]), str(run.get("first_message_id") or ""))))
+    return f"Finished: saved {', '.join(names)}." if names else ""
+
+
+def _saved_files(conversation_id: str, first_message_id: str) -> list[str]:
+    """The files this run's turns saved, by the names their tool results give."""
+    found = []
+    for message in _run_messages(conversation_id, first_message_id):
+        content = getattr(message, "content", "")
+        if getattr(message, "type", "") == "tool" and isinstance(content, str):
+            match = _SAVED.match(content.partition("\n")[2] if content.startswith("Approval: ") else content)
+            if match:
+                found.append(match.group("name"))
+    return found
+
+
+def _run_messages(conversation_id: str, first_message_id: str) -> list[Any]:
+    """The messages of this run's turns, from its first; none when it doesn't say where it started."""
+    if not first_message_id:
+        return []
+    from row_bot import threads
+    saved = threads.checkpointer.get_tuple({"configurable": {"thread_id": conversation_id, "checkpoint_ns": ""}})
+    history = list(saved.checkpoint.get("channel_values", {}).get("messages", []) or []) if saved else []
+    ids = [str(getattr(message, "id", "") or "") for message in history]
+    return history[ids.index(first_message_id):] if first_message_id in ids else []
 
 
 def _title(name: str) -> str:
