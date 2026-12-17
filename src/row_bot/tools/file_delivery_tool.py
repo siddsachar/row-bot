@@ -21,7 +21,7 @@ import logging
 import threading
 import time
 from collections import OrderedDict
-from typing import Literal
+from typing import Literal, get_args
 
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, Field
@@ -137,7 +137,23 @@ def _keep_in_chat(conversation: str, sources, delivery) -> None:
             logger.info("A sent file couldn't be kept with its chat", exc_info=True)
 
 
-def _send_file(files: list[str] | None = None, to: str = "devices", caption: str = "") -> str:
+def _chat_app(conversation: str) -> tuple[str, str] | None:
+    """The chat app this conversation came from, as (name, label), when send_file can send there."""
+    try:
+        from row_bot.tasks import get_thread_channel_ref
+
+        name = str((get_thread_channel_ref(conversation) or {}).get("channel") or "")
+    except Exception:
+        logger.debug("Channel origin unavailable", exc_info=True)
+        return None
+    if name == "devices" or name not in get_args(Destination):
+        return None
+    from row_bot.channels import registry as channels
+
+    return name, str(getattr(channels.get(name), "display_name", "") or name.title())
+
+
+def _send_file(files: list[str] | None = None, to: str | None = None, caption: str = "") -> str:
     from row_bot import file_deliveries as deliveries
     from row_bot.full_autonomy import cap_for_conversation
     from row_bot.media_sources import SourceError
@@ -161,12 +177,17 @@ def _send_file(files: list[str] | None = None, to: str = "devices", caption: str
     except SourceError as exc:
         return str(exc)
 
-    destination = str(to or "devices").strip().casefold()
+    # From a chat app, "send it here" means that chat (S15); otherwise the person's own devices.
+    app = _chat_app(conversation)
+    destination = str(to or (app[0] if app else "devices")).strip().casefold()
     if destination in {"devices", "device", "my devices", "your devices"}:
         delivery = deliveries.send_to_devices(conversation, sources)
+        result = deliveries.summary(delivery)
         if delivery.status != "failed":
             _count(conversation, sum(item.sent for item in delivery.files))
-        return with_approval(APPROVAL_NOT_NEEDED_OWN_DEVICES, deliveries.summary(delivery))
+            if app is not None:
+                result += f" Nothing went to {app[1]}: to={app[0]} sends it there."
+        return with_approval(APPROVAL_NOT_NEEDED_OWN_DEVICES, result)
 
     try:
         plan = deliveries.plan_channel(conversation, destination)
@@ -204,9 +225,9 @@ def _send_file(files: list[str] | None = None, to: str = "devices", caption: str
 class _SendInput(BaseModel):
     files: list[str] = Field(description=(
         "In order: a file in this chat by name, a workspace path, or rec-…, edit-…, vid-…."))
-    to: Destination = Field(default="devices", description=(
-        "devices: the person's own signed-in devices. A chat app: their own chat there, or this chat if it came "
-        "from there."))
+    to: Destination | None = Field(default=None, description=(
+        "Left out: this chat app's chat if the conversation came from one, else devices. devices: the Row-Bot "
+        "app on the person's signed-in devices. A chat app: this chat if it came from there, else theirs."))
     caption: str = Field(default="", description="A short message sent with the files in a chat app.")
 
 
@@ -237,9 +258,9 @@ class SendFileTool(BaseTool):
                 func=_send_file,
                 name="send_file",
                 description=(
-                    "Send files to the person: to=devices shows them in this chat (a video or picture plays "
-                    "there) on every device they're signed in on, with a notice (never asks); a chat app sends "
-                    f"them there (may ask first). Up to {MAX_FILES} files."
+                    "Send files to the person: to a chat app (may ask first), or to=devices, which shows them "
+                    "in this conversation in the Row-Bot app (a video or picture plays there) on every device "
+                    f"they're signed in on, with a notice (never asks). Up to {MAX_FILES} files."
                 ),
                 args_schema=_SendInput,
             )
