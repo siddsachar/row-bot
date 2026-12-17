@@ -351,12 +351,33 @@ test('the details card names the folder’s project notes, what was cut and what
     // Retire the page's event streams first, as every intentional reload in
     // these specs does: otherwise the reload can wait behind them.
     const before = [...inflight.values()].map((item) => `${item.method} ${item.url} [${item.type}] ${Date.now() - item.at} ms`);
+    const workers = await page.evaluate(async () => {
+      const container = navigator.serviceWorker;
+      if (!container) return 'no container';
+      const registrations = await container.getRegistrations();
+      return `controller=${container.controller ? container.controller.scriptURL : 'none'} registrations=${registrations.map((item) => item.scope).join(',') || 'none'}`;
+    });
+    const started = Date.now();
+    const cdpEvents: string[] = [];
+    const cdp = await page.context().newCDPSession(page);
+    const note = (name: string) => (params: Record<string, unknown>) => {
+      const brief = JSON.stringify(params, (key, value) => (['headers', 'initiator', 'stack', 'timing', 'securityDetails', 'postData'].includes(key) ? undefined : value));
+      cdpEvents.push(`${Date.now() - started} ms ${name} ${brief.slice(0, 300)}`);
+    };
+    await cdp.send('Network.enable');
+    await cdp.send('Page.enable');
+    for (const name of ['Page.frameRequestedNavigation', 'Page.frameStartedNavigating', 'Page.frameStartedLoading', 'Page.frameNavigated', 'Page.frameStoppedLoading', 'Page.javascriptDialogOpening', 'Page.javascriptDialogClosed', 'Page.lifecycleEvent', 'Page.loadEventFired', 'Page.domContentEventFired', 'Network.requestWillBeSent', 'Network.responseReceived', 'Network.loadingFailed', 'Network.loadingFinished', 'Network.requestServedFromCache'])
+      cdp.on(name as never, note(name) as never);
+    page.on('dialog', (dialog) => cdpEvents.push(`${Date.now() - started} ms playwright dialog ${dialog.type()}`));
+    page.on('framenavigated', (frame) => cdpEvents.push(`${Date.now() - started} ms playwright framenavigated ${frame === page.mainFrame() ? 'main' : 'child'} ${new URL(frame.url()).pathname}`));
     const reloading = reloadDocument(page);
     const stalled = setTimeout(() => {
       void (async () => {
         const now = Date.now();
         console.log(`DIAG reload stalled 20 s (left_out=${leftOut}); in flight before retire: ${JSON.stringify(before)}`);
         console.log(`DIAG in flight now: ${JSON.stringify([...inflight.values()].map((item) => `${item.method} ${item.url} [${item.type}] ${now - item.at} ms`))}`);
+        console.log(`DIAG workers before reload: ${workers}`);
+        console.log(`DIAG cdp since reload: ${JSON.stringify(cdpEvents.filter((line) => !line.includes('/assets/')).slice(0, 80))}`);
         try {
           const stacks = await page.request.get('/__diag/stacks', { headers: fixtureHeaders(), timeout: 15_000 });
           console.log(`DIAG server: ${await stacks.text()}`);
@@ -369,6 +390,7 @@ test('the details card names the folder’s project notes, what was cut and what
       await reloading;
     } finally {
       clearTimeout(stalled);
+      await cdp.detach().catch(() => undefined);
     }
     await expect(composer(page)).toBeVisible();
   };
