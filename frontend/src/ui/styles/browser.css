@@ -201,6 +201,55 @@
   object-position: top center;
   cursor: default;
 }
+/* Where Row-Bot is about to act (WP11): the ring and spark of Buddy's stage, over the page.
+   The ring sits just outside the control and the spark on its corner, so neither hides its words. */
+.browser-aim {
+  position: absolute;
+  z-index: 1;
+  pointer-events: none;
+  transition:
+    left 220ms var(--ease-out),
+    top 220ms var(--ease-out),
+    width 220ms var(--ease-out),
+    height 220ms var(--ease-out);
+}
+.browser-aim::before {
+  position: absolute;
+  inset: -5px;
+  border: 2px solid var(--accent-solid);
+  border-radius: 8px;
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, var(--accent-solid) 22%, transparent),
+    0 0 0 1px var(--surface-raised) inset;
+  content: '';
+  animation: browser-aim-in 360ms var(--ease-out);
+}
+.browser-aim-spark {
+  position: absolute;
+  left: 100%;
+  top: 100%;
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--accent-on-solid);
+  border-radius: 50%;
+  background: var(--accent-solid);
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.35);
+  translate: -25% -25%;
+}
+@keyframes browser-aim-in {
+  from {
+    opacity: 0;
+    transform: scale(1.12);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .browser-aim {
+    transition: none;
+  }
+  .browser-aim::before {
+    animation: none;
+  }
+}
 .browser-keys {
   position: absolute;
   bottom: 0;

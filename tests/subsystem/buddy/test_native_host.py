@@ -307,8 +307,8 @@ def test_placement_actions_are_limited_by_window_role(role: str, allowed: set[st
 
 
 def test_drop_and_moves_use_dips_on_a_scaled_display() -> None:
-    """At 150 % the page drops in DIPs, WinForms work areas and pywebview's
-    moved event are physical pixels, and pywebview creates windows in DIPs
+    """At 150 % the page drops in DIPs, WinForms work areas are physical
+    pixels, and pywebview creates windows and reports their moves in DIPs
     (B100). Two 3840x2088 physical monitors are 2560x1392 DIPs each."""
     screens = [ScreenArea(0, 0, 3840, 2088), ScreenArea(3840, 0, 3840, 2088)]
     harness = Harness(screens=screens)
@@ -323,10 +323,10 @@ def test_drop_and_moves_use_dips_on_a_scaled_display() -> None:
     low.host._scale = lambda: 1.5
     low.host.tear_off(1000, 1380)
     assert low.windows[0].options["y"] == 1392 - 176 - 8
-    # Moves (a drag) arrive in physical pixels; Buddy's box follows in DIPs and
-    # is remembered when it comes to rest, so the next open lands there.
+    # Moves (a drag) arrive in DIPs; Buddy's box follows and is remembered when
+    # it comes to rest, so the next open lands there.
     harness.host.pet.attach(window, 3756, 603, drop=False)
-    window._events.fire("moved", 5772, 946)
+    window._events.fire("moved", 3848, 631)
     x, y = harness.host.pet.position()
     harness.host.pet_rest(x, y)
     assert harness.config["overlay"] == {"x": 3848, "y": 631}
@@ -334,6 +334,24 @@ def test_drop_and_moves_use_dips_on_a_scaled_display() -> None:
     assert harness.host.open() is True
     reopened = harness.windows[-1]
     assert (reopened.options["x"], reopened.options["y"]) == (3848, 631)
+
+
+def test_opening_the_bubble_leaves_buddy_where_it_was_clicked_on_a_scaled_display() -> None:
+    """Growing the window for the bubble moves it, and pywebview reports that move in DIPs: Buddy stays put."""
+    harness = Harness(screens=[ScreenArea(0, 0, 3840, 2088)])
+    harness.host._scale = lambda: 1.5
+    assert harness.host.tear_off(1000, 1300) is True
+    window = harness.windows[0]
+    harness.host.pet.attach(window, 336, 1216, drop=False)  # on the floor, low on the screen
+    where = harness.host.pet.position()
+    harness.host.pet.layout(True)
+    grown = [call for call in window.calls if call[0] == "move"][-1]
+    window._events.fire("moved", grown[1], grown[2])
+    assert harness.host.pet.position() == where
+    harness.host.pet.layout(False)
+    shrunk = [call for call in window.calls if call[0] == "move"][-1]
+    window._events.fire("moved", shrunk[1], shrunk[2])
+    assert harness.host.pet.position() == where
 
 
 def test_tear_off_and_dock_repeat_and_the_main_window_bridge_keeps_working() -> None:

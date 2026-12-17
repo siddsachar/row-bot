@@ -35,7 +35,7 @@
       "type": "string"
     },
     "provider_calls": {
-      "maximum": 7,
+      "maximum": 16,
       "minimum": 0,
       "title": "Provider Calls",
       "type": "integer"

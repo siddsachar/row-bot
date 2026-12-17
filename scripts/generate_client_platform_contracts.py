@@ -34,7 +34,7 @@ MODELS = {name: getattr(schemas, name) for name in (
     "BrowserPaneAction", "BrowserSite", "BrowserSitePage", "BrowserSitesClear", "BrowserSitesCleared",
     "BrowserDemoSummary", "BrowserDemoStep", "BrowserDemoView", "BrowserDemoNarration", "BrowserDemoPage",
     "BrowserDemoAlways",
-    "ComputerUseSnapshot", "ComputerUsePreview", "ComputerUseCommand", "ComputerUseReceipt",
+    "ComputerUseSnapshot", "ComputerUsePreview", "ComputerUseCommand", "ComputerUseReceipt", "PresenceEvent",
     "Snapshot", "TranscriptPage", "SubscriptionView",
     "EventPage", "Choices", "HandshakeView", "ApprovalView", "ResourceView", "Acknowledgement",
     "Acknowledged", "Unsubscribed", "UploadRequest", "UploadView", "UploadCompletion", "UploadCancelled",
@@ -189,6 +189,7 @@ OPERATIONS = (
     ("get", "/conversations/{conversation_id}/computer", None, "ComputerUseSnapshot"),
     ("get", "/conversations/{conversation_id}/computer/preview", None, "ComputerUsePreview"),
     ("post", "/conversations/{conversation_id}/computer/commands", "ComputerUseCommand", "ComputerUseReceipt"),
+    ("get", "/presence/live", None, "PresenceEvent"),
     ("get", "/conversations/{conversation_id}/transcript", None, "TranscriptPage"),
     ("get", "/conversations/{conversation_id}/content/{message_id}", None, "LazyContent"),
     ("get", "/conversations/{conversation_id}/text/{message_id}", None, "LazyContent"),
@@ -1831,6 +1832,40 @@ export async function* observeBrowserLive(base: string, proof: SessionProof, con
     finally { reader.releaseLock(); }
   }
 }
+/** Buddy's stage (this computer's desktop app only): the scene, then each presence event in order. */
+export async function* observePresence(base: string, proof: SessionProof, surface: 'stage' | 'pill',
+  signal?: AbortSignal): AsyncGenerator<PresenceEvent> {
+  signal?.throwIfAborted();
+  const response = await fetch(`${base}/api/v1/presence/live` + query({surface}), {
+    credentials: 'same-origin', cache: 'no-store', headers: proofHeaders(proof), signal,
+  });
+  if (!response.ok) throw validateWire<Problem>('Problem', await response.json());
+  if (!response.body) throw new Error('protocol_incompatible');
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder('utf-8', {fatal: true});
+  let buffer = '';
+  try {
+    while (true) {
+      const part = await reader.read();
+      buffer += decoder.decode(part.value, {stream: !part.done});
+      let cut: number;
+      while ((cut = buffer.indexOf('\n\n')) >= 0) {
+        const frame = buffer.slice(0,cut); buffer = buffer.slice(cut+2);
+        if (frame.length > 65536) throw new Error('protocol_incompatible');
+        const fields = Object.fromEntries(frame.split('\n').filter(l => l && !l.startsWith(':')).map(l => {
+          const at = l.indexOf(':'); return [l.slice(0,at),l.slice(at+1).trimStart()];
+        }));
+        if (fields.event === 'presence') yield validateWire<PresenceEvent>('PresenceEvent', JSON.parse(fields.data));
+        else if (fields.event) throw new Error('protocol_incompatible');
+      }
+      if (buffer.length > 65536) throw new Error('protocol_incompatible');
+      if (part.done) return;
+    }
+  } finally {
+    try { await reader.cancel(); } catch { /* The stream is already retired. */ }
+    finally { reader.releaseLock(); }
+  }
+}
 /** The addresses on this computer a conversation's browser may open now (F4). */
 export const getBrowserLocalAddresses = (base: string, proof: SessionProof, conversation: string, signal?: AbortSignal): Promise<LocalAddressPage> =>
   jsonRequest(base, `/conversations/${id(conversation)}/browser/local-addresses`, 'LocalAddressPage', proof, 'GET', undefined, undefined, signal);
@@ -2573,6 +2608,8 @@ def outputs() -> dict[Path, str]:
                 query_parameters.append(("baseline", False, {"type": "boolean"}))
         elif suffix == "/live":
             query_parameters = [("baseline", False, {"type": "boolean"})]
+        elif suffix == "/presence/live":
+            query_parameters = [("surface", False, {"type": "string", "enum": ["stage", "pill"]})]
         elif suffix.endswith("/chunks"):
             query_parameters = [("offset", True, {"type": "integer", "minimum": 0, "maximum": 26214400})]
         elif suffix == "/uploads":
@@ -2601,7 +2638,7 @@ def outputs() -> dict[Path, str]:
                             8388608 if suffix.endswith(SPEECH_OUTPUTS) else
                             1048576 if suffix.endswith("/voice/realtime/{lease_id}/exchange") else 26214400} if response == "bytes"
                            else {"$ref": f"./{response}.schema.json"})
-        mime = "text/event-stream" if suffix in {"/events", "/live", "/conversations/{conversation_id}/browser/live"} else "application/sdp" if suffix.endswith("/voice/realtime/{lease_id}/exchange") else "audio/wav" if suffix.endswith(SPEECH_OUTPUTS) else "application/octet-stream" if response == "bytes" else "application/json"
+        mime = "text/event-stream" if suffix in {"/events", "/live", "/presence/live", "/conversations/{conversation_id}/browser/live"} else "application/sdp" if suffix.endswith("/voice/realtime/{lease_id}/exchange") else "audio/wav" if suffix.endswith(SPEECH_OUTPUTS) else "application/octet-stream" if response == "bytes" else "application/json"
         operation = {"parameters": parameters, "responses": {
             "200": {"description": "Authenticated result", "content": {mime: {"schema": response_schema}}},
             "default": {"description": "Safe problem", "content": {"application/problem+json": {
@@ -2618,6 +2655,10 @@ def outputs() -> dict[Path, str]:
         if suffix == "/conversations/{conversation_id}/browser/live":
             operation["description"] = ("SSE state data validates BrowserPaneState; frame data validates BrowserFrame "
                                         "(the latest JPEG only; frames are dropped, never queued).")
+        if suffix == "/presence/live":
+            operation["description"] = ("This computer's desktop app only. SSE presence data validates PresenceEvent: "
+                                        "the scene since the latest state first, then each event in order; an "
+                                        "intent comes before the input it announces.")
         if suffix == "/events":
             operation["description"] = "SSE domain data validates Event; snapshot_required data validates StreamReset; notice data validates NoticeFrame. IDs are signed cursors; notice frames carry none."
         if suffix == "/live":

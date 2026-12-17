@@ -15,7 +15,7 @@ from PIL import Image, ImageDraw
 KEY = (255, 0, 255)
 
 
-def painting(size: int = 160, *, eyes: str = "open", mouth: bool = False,
+def painting(size: int = 160, *, eyes: str = "open", mouth: bool | str = False,
              outline: tuple[int, int, int] = (245, 245, 245), shine: tuple[int, int, int] | None = None) -> bytes:
     image = Image.new("RGB", (size, size), KEY)
     draw = ImageDraw.Draw(image)
@@ -28,8 +28,9 @@ def painting(size: int = 160, *, eyes: str = "open", mouth: bool = False,
             draw.ellipse([(cx - 5) * k, 88 * k, (cx + 5) * k, 102 * k], fill=(20, 20, 30))
         else:
             draw.line([(cx - 12) * k, 96 * k, (cx + 12) * k, 96 * k], fill=(20, 20, 30), width=max(1, round(3 * k)))
-    if mouth:
-        draw.ellipse([118 * k, 118 * k, 138 * k, 136 * k], fill=(120, 20, 40))
+    if mouth:  # True: an open "ah"; "o": a small round "oo"; "e": a wide "ee"
+        box = {"o": [121, 117, 135, 135], "e": [108, 123, 148, 133]}.get(mouth, [118, 118, 138, 136])
+        draw.ellipse([value * k for value in box], fill=(120, 20, 40))
     if shine:  # a highlight on top of the head
         draw.ellipse([110 * k, 50 * k, 146 * k, 66 * k], fill=shine)
     output = io.BytesIO()
@@ -44,6 +45,10 @@ def answer(prompt: str, size: int = 160) -> bytes:
         return painting(size, eyes="closed")
     if "open it as if saying" in prompt:
         return painting(size, mouth=True)
+    if "saying 'oo'" in prompt:
+        return painting(size, mouth="o")
+    if "saying 'ee'" in prompt:
+        return painting(size, mouth="e")
     return painting(size)
 
 

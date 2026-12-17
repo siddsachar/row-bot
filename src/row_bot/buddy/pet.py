@@ -64,6 +64,26 @@ def floor_position(pet_x: float, screens: Iterable[ScreenArea]) -> tuple[int, in
     return round(x), round(screen.bottom - PET_HEIGHT + FOOT)
 
 
+#: Room kept between Buddy and the place Row-Bot is about to act on.
+CLEAR_MARGIN = 24
+
+
+def clear_of(pet: tuple[float, float], target: tuple[float, float],
+             screens: Iterable[ScreenArea]) -> tuple[int, int] | None:
+    """Where Buddy hops so it doesn't cover the place Row-Bot is about to act on; None when it doesn't."""
+
+    x, y = target
+    margin = CLEAR_MARGIN
+    if not Rect(pet[0] - margin, pet[1] - margin, PET_WIDTH + 2 * margin, PET_HEIGHT + 2 * margin).contains(x, y):
+        return None
+    screens = list(screens)
+    # The near side first (the side Buddy is already on), then the other; on the floor, well clear of the target.
+    left = floor_position(x - 2 * margin - PET_WIDTH, screens)
+    right = floor_position(x + 2 * margin, screens)
+    sides = (left, right) if pet[0] + PET_WIDTH / 2 < x else (right, left)
+    return next((spot for spot in sides if spot[0] + PET_WIDTH + margin <= x or spot[0] - margin >= x), None)
+
+
 def perch_position(window: Rect, pet_x: float, screens: Iterable[ScreenArea]) -> tuple[int, int] | None:
     """Sitting on a window's top edge, nearest where Buddy is now; None when it can't sit there."""
 

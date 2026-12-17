@@ -287,7 +287,7 @@ export class VoiceSession {
     this.audio.onPlayback({
       started: (segment, delayMs) => this.played(segment, delayMs),
       idle: () => this.send({ type: 'playback', state: 'idle' }),
-      level: (level) => setBuddyVoiceLevel(level),
+      level: (level, shape) => setBuddyVoiceLevel(level, shape),
     });
     this.connect(ticket);
     void this.holdWakeLock();

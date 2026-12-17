@@ -484,6 +484,30 @@ def test_a_call_the_model_must_send_again_is_public_as_a_quiet_correction_never_
     assert "kwargs" not in public and "Field required" not in public and "Fix the questions" not in public
 
 
+@pytest.mark.parametrize(("result", "line"), [
+    ('Open windows:\n- Notepad.exe: "notes.txt"\n- claude.exe: "Claude"\n- SnippingTool.exe: "Snipping Tool"\n'
+     'Use one with app="…" (the app\'s name, or words from its window\'s title).', "Looked at the open apps"),
+    ('Clicked at 412,88 (Edit).\nNotepad.exe · "notes.txt - Notepad" · screenshot 1280×800\nControls: [1] Edit …',
+     'Clicked "Edit" in Notepad'),
+    ('Paused 3 s while the person used the computer. Pressed Ctrl+A.\nNotepad.exe · "notes.txt" · screenshot 9×9',
+     "Paused 3 s while the person used the computer. Pressed Ctrl+A in Notepad"),
+    ("Approval: allowed by your rule: Notepad\nTyped 12 characters.\nNotepad.exe · \"notes.txt\" · screenshot 9×9",
+     "Approval: allowed by your rule: Notepad\nTyped 12 characters in Notepad"),
+    ("Paused 4 s while the person used the computer. Nothing was done for this call; this is the window now: take "
+     "your next step from it, not from your last picture.\nNotepad.exe · \"notes.txt\" · screenshot 9×9",
+     "Paused 4 s while the person used the computer. Nothing was done for this call;"),
+    ("Opened Notepad.\nNotepad.exe · \"Untitled\" · screenshot 9×9\nControls: none listed; aim by the picture.",
+     "Opened Notepad"),
+    ("They are still using it, so nothing was done for this call. Call computer again to go on once they stop.",
+     "They are still using it, so nothing was done for this call"),
+])
+def test_a_computer_step_reads_as_what_row_bot_did_never_what_it_read_off_the_screen(result, line):
+    step = build_trace_item(item_id="call", group_id="call", call_id="call", call_order=0, group_order=0,
+                            tool_name="computer", result={"name": "computer", "content": result})
+    assert step.safe_summary == line
+    assert ".exe" not in step.safe_summary and "Controls" not in step.safe_summary
+
+
 def test_an_answered_question_and_an_ordinary_failure_are_not_corrections():
     answered = specialize_tool_result({"name": "ask_person", "content": json.dumps(
         {"ok": True, "kind": "question_answered", "outcome": "answered",

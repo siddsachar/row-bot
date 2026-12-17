@@ -1,6 +1,12 @@
-import { expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { BrowserInputEvent } from '../../api/types';
-import { createInputQueue, pageKey, pagePoint, paneSize } from './live';
+import {
+  createInputQueue,
+  pageKey,
+  pagePoint,
+  paneSize,
+  shownBox,
+} from './live';
 
 it('maps a point on the shown picture to the page’s CSS pixels, whatever its size', () => {
   const rect = { left: 10, top: 20, width: 320, height: 200 };
@@ -95,4 +101,15 @@ it('sends a refused batch once more before anything after it, so a busy moment d
       { type: 'key', action: 'down', key: 'b' },
     ]),
   );
+});
+
+describe('Where a control shows over the live picture', () => {
+  it('maps a box on the page onto the picture, the way pagePoint maps back', () => {
+    const picture = { left: 10, top: 20, width: 640, height: 400 };
+    const frame = { cssWidth: 1280, cssHeight: 800 };
+    const box = shownBox([400, 300, 96, 32], picture, frame);
+    expect(box).toEqual({ left: 210, top: 170, width: 48, height: 16 });
+    const corner = pagePoint(box.left, box.top, picture, frame);
+    expect(corner).toEqual({ x: 400, y: 300 });
+  });
 });

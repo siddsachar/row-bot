@@ -132,7 +132,11 @@ describe('the wake word in the workspace', () => {
     expect(test.startInNewChat).toHaveBeenCalledTimes(1);
 
     const start = vi.fn(async () => undefined);
-    const release = setWakeTarget({ conversationId: 'conversation-a', start });
+    const release = setWakeTarget({
+      conversationId: 'conversation-a',
+      start,
+      end: () => undefined,
+    });
     try {
       const next = await ready(test.sockets);
       act(() => next.emit({ type: 'wake' }));

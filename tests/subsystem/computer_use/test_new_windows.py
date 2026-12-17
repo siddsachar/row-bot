@@ -114,7 +114,9 @@ def test_a_close_that_windows_reports_as_refused_but_that_closed_the_window_is_w
 def test_a_refused_click_on_a_window_still_open_says_nothing_was_done(turn, desktop, painting):
     desktop.foreground_refused = True
 
-    assert click(turn, painting, "File").startswith("Error: Windows didn't let Row-Bot bring Paint to the front")
+    refused = click(turn, painting, "File")
+
+    assert refused.startswith("Error: ") and "bring Paint to the front, so nothing was done." in refused
     assert 5102 not in [window.window_id for window in desktop.windows]
 
 

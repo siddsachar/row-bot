@@ -5,8 +5,13 @@ is using the computer and ends with that turn. The session:
 
 - brings the chosen window to the front and acts on it with real input
   (Cua Driver's foreground delivery), one action at a time;
-- shows the Stop bar ("Row-Bot is using Microsoft Edge · Stop (Esc)"); Esc or
-  Stop end the turn at once, as the chat's own Stop does from any device;
+- says where it is about to act before it does, on Buddy's stage (presence
+  events: the spark, the ring, the words it will type), with Buddy's pill in
+  place of the Stop bar, or the Tk Stop bar when the pill can't show
+  (``stage_bar``); Esc or Stop end the turn at once, as the chat's own Stop
+  does from any device. The stage is never in the model's pictures (they are
+  of one window) but is on the screen, so screen recordings show it;
+- teach mode (``show``): marks a place for the person and sends no input;
 - pauses while the person uses their own mouse and keyboard ("Paused while
   you use the computer"); once they stop for a moment it goes on by itself,
   from a fresh picture of the window. Only Esc or Stop end it;
@@ -27,6 +32,7 @@ import concurrent.futures
 import logging
 import math
 import os
+import platform
 import re
 import threading
 import time
@@ -36,21 +42,28 @@ from typing import Any, Callable, Iterator
 
 from langgraph.errors import GraphBubbleUp
 
+from row_bot.buddy import presence
 from row_bot.cancellation import current_cancellation_scope
 from row_bot.computer_use import display, policy, timing
 from row_bot.computer_use.client import MAX_FIELD_CHARS, CuaClient, CuaResponse
 from row_bot.computer_use.control_bar import ControlBar
 from row_bot.computer_use.screen import Shot, Window, take
+from row_bot.computer_use.stage_bar import StageBar
 
 logger = logging.getLogger(__name__)
 
 ACTIONS = ("screenshot", "click", "double_click", "right_click", "type", "key", "scroll", "drag", "wait",
-           "open_app", "list_apps")
+           "open_app", "list_apps", "show")
+# Teach mode (``show``): marks on Buddy's stage for the person to follow; never input.
+SHOW_SHAPES = ("circle", "box", "arrow", "label", "clear")
+# A mark with no control under it rings this much of the picture around its point.
+_SHOW_REACH = 24
 SETUP_FIX = "Open Settings › System › Browser and computer use › Set up…"
 # Shell windows that aren't apps a person works in.
 _SHELL_TITLES = frozenset({
     "program manager", "windows input experience", "microsoft text input application", "task switching",
     "task view", "start", "search", "notification center", "action center", "new notification",
+    "row-bot stage", "row-bot pill",  # Buddy's stage: never an app to use (the model never sees it either).
 })
 _SHELL_PROCESSES = frozenset({
     "textinputhost", "shellexperiencehost", "startmenuexperiencehost", "searchhost", "searchapp", "lockapp",
@@ -59,6 +72,11 @@ _SHELL_PROCESSES = frozenset({
 # Processes that host other apps' windows (Store apps, Python apps): their windows go by their titles.
 _FRAME_HOSTS = frozenset({"applicationframehost", "python", "pythonw"})
 _DONE = {"click": "Clicked", "double_click": "Double-clicked", "right_click": "Right-clicked"}
+# The stage says what comes next before the input ("Clicking "D14""), then what was done.
+_AHEAD = {"click": "Clicking", "double_click": "Double-clicking", "right_click": "Right-clicking",
+          "drag": "Dragging", "scroll": "Scrolling"}
+# The stage's state for each of the session's.
+_PRESENCE_STATES = {"working": "acting", "paused": "paused", "waiting_approval": "waiting", "waiting_person": "waiting"}
 # How far (physical pixels) the pointer may be from where a click aimed: Cua rounds to whole pixels.
 _POINTER_SLACK = 3
 # A click on one of these is Cua's UI Automation invoke, not the mouse; any other click, a double or right click
@@ -69,6 +87,23 @@ _HOLDS_WORDS = frozenset({"edit", "textfield", "textbox", "textarea", "searchfie
 # A new window that lists no controls, its picture shorter than this (pixels) both ways, holds nothing to use:
 # Row-Bot stays where it was.
 _EMPTY_POPUP = 160
+
+
+def _busy(shot: Shot | None, window: Window) -> list[tuple[float, float, float, float]]:
+    """Where the window shows words: its labelled controls' boxes (never the words), smallest first.
+
+    Containers (a quarter of the window or more) say nothing about empty space and are left out.
+    """
+
+    if shot is None or shot.window.window_id != window.window_id:
+        return []
+    _left, _top, width, height = window.bounds
+    quarter = width * height / 4
+    boxes = sorted(
+        {tuple(float(value) for value in element.bounds) for element in shot.elements
+         if (element.label or element.value) and 0 < element.bounds[2] * element.bounds[3] < quarter},
+        key=lambda box: box[2] * box[3])
+    return boxes[:presence.MOST_BUSY]
 
 
 class ComputerError(RuntimeError):
@@ -120,6 +155,10 @@ class _Session:
     state: str = "working"  # working | waiting_approval | waiting_person | paused
     doing: str = ""
     mark: tuple[float, float] | None = None
+    # Between steps the model is deciding: Buddy's stage says so until the next step is announced.
+    thinking: bool = False
+    # What the pill says while Row-Bot works in this window (teach mode says it is showing).
+    words: str = ""
     armed_after: float = math.inf
     # The person's own input: when it last came, when the pause it caused began, the seconds paused since
     # Row-Bot last said so, and whether the window may have changed since Row-Bot's last picture.
@@ -129,6 +168,9 @@ class _Session:
     moved: bool = False
     answered: float = -math.inf
     last_control: policy.Control | None = None
+    # Where the last click landed on the screen, and its control's box: typing goes there.
+    last_point: tuple[float, float] | None = None
+    last_box: tuple[float, float, float, float] | None = None
     # A browser titled as a Row-Bot page whose address couldn't be read: it may be this Row-Bot, so its
     # approval cards are never decided from here (R15).
     maybe_own: bool = False
@@ -204,11 +246,13 @@ class ComputerUseService:
         wait: Callable[[float], bool] | None = None,
         spawn: Callable[[Callable[[], None]], None] | None = None,
         other_instances: Callable[[], set[int]] | None = None,
+        presence_bus: presence.PresenceBus | None = None,
     ) -> None:
         from row_bot.computer_use.client import default_client
 
         self._client_factory = client_factory or default_client
-        self._bar_factory = bar_factory or ControlBar
+        # Buddy's pill when the desktop app shows the stage; the Tk Stop bar otherwise (WP5).
+        self._bar_factory = bar_factory or StageBar
         self._stop_turn = stop_turn or _stop_turn
         self._clock = clock
         self._window_display = window_display
@@ -223,6 +267,7 @@ class ComputerUseService:
         self._wait = wait or self._cancel.wait
         self._spawn = spawn or _spawn
         self._other_instances = other_instances or _other_instance_pids
+        self._presence = presence_bus
         self._session: _Session | None = None
         self._revision = 0
         self._names: dict[int, str] = {}
@@ -285,6 +330,7 @@ class ComputerUseService:
             totals, self._totals = self._totals, timing.Totals()
         if session is None:
             return
+        self._publish(presence.state("done", conversation_id=session.thread_id))
         if totals.steps:
             logger.info("%s", totals.words())
         if session.client is not None:
@@ -428,8 +474,74 @@ class ComputerUseService:
             session.armed_after = max(self._clock(), session.answered + self.PERSON_GRACE_SECONDS)
 
     def _show(self, session: _Session, words: str = "") -> None:
-        if session.window is not None and session.bar is not None:
-            session.bar.show(words or f"Row-Bot is using {session.window.app}", session.window.bounds)
+        window = session.window
+        if window is None:
+            return
+        if session.state == "working" and words:
+            session.words = words
+        # The pill says the name people know (Cua's list of apps calls Notepad "Notepad.exe" on Windows).
+        app = re.sub(r"\.(?:exe|app)$", "", window.app, flags=re.IGNORECASE) or window.app
+        words = words or (session.words if session.state == "working" else "") or f"Row-Bot is using {app}"
+        if session.bar is not None:
+            session.bar.show(words, window.bounds)
+        mark = session.shot.to_screen(*session.mark) if session.mark and session.shot else None
+        state = ("thinking" if session.state == "working" and session.thinking
+                 else _PRESENCE_STATES.get(session.state, "acting"))
+        self._publish(presence.state(state, conversation_id=session.thread_id, label=words, app=app,
+                                     rect=window.bounds, mark=mark, busy=_busy(session.shot, window)))
+
+    def _think(self, session: _Session, thinking: bool) -> None:
+        """The model has the picture and is deciding (or has decided): the stage and pill say which."""
+
+        with self._lock:
+            changed = session.thinking != thinking
+            session.thinking = thinking
+        if changed and session.state == "working":
+            self._show(session)
+
+    # ── Buddy's stage ────────────────────────────────────────────────────────
+
+    def _bus(self) -> presence.PresenceBus:
+        return self._presence or presence.bus()
+
+    def _publish(self, event: dict[str, Any]) -> None:
+        """Tell the stage; its trouble never stops computer use."""
+
+        try:
+            self._bus().publish(event)
+        except Exception:
+            logger.debug("Buddy's stage missed a presence event", exc_info=True)
+
+    def _announce(self, session: _Session, action: str, shot: Shot, point: tuple[float, float] | None,
+                  end: tuple[float, float] | None, text: str, ahead: str = "") -> None:
+        """Before the input: show where it goes and what comes next ("Clicking "D14""), or what will be
+        typed, then give the spark its lead."""
+
+        if point is not None and end is not None:
+            event = presence.carry(shot.to_screen(*point), shot.to_screen(*end), label="Dragging")
+        elif point is not None:
+            at = shot.to_screen(*point)
+            event = presence.point(*at, why=ahead, rect=shot.control_box(*point))
+        elif action == "type":
+            # Computer use has refused a password, code or card field before this; a key-shaped value in an
+            # ordinary field still never shows.
+            from row_bot.evolution import redact_secrets
+
+            event = presence.typing(redact_secrets(text), rect=session.last_box, at=session.last_point)
+        else:
+            return
+        self._publish(event)
+        self._pause(self._bus().lead())
+
+    def _no_input_while_asking(self, session: _Session) -> None:
+        """No input goes while an approval waits for the person: Buddy's pill shows Approve and Deny then,
+        and nothing Row-Bot sends (a click from a parallel step, say) may land on them."""
+
+        with self._lock:
+            asking = session.state == "waiting_approval"
+        if asking:
+            raise ComputerError("Row-Bot is waiting for the person's OK and sends no input meanwhile.",
+                                code="waiting", fix="Wait for the person's answer, then take a screenshot.")
 
     def _set_state(self, session: _Session, state: str, words: str = "") -> None:
         with self._lock:
@@ -802,9 +914,11 @@ class ComputerUseService:
     def _select(self, session: _Session, window: Window) -> Shot:
         with self._lock:
             session.window = window
-            session.last_control = None
+            session.words = ""
+            session.last_control = session.last_point = session.last_box = None
             self._revision += 1
-        self._bar(session).show(f"Row-Bot is using {window.app}", window.bounds)
+        self._bar(session)
+        self._show(session)
         with self._acting:
             self._front(session, window, strict=False)
             shot = self._capture(session)
@@ -882,10 +996,14 @@ class ComputerUseService:
 
     def screenshot(self, app: str = "") -> Shot:
         if app:
-            return self.use(app)
+            shot = self.use(app)
+            self._think(self._current(), True)
+            return shot
         session = self._current()
         self._require_window(session)
-        return self._capture(session)
+        shot = self._capture(session)
+        self._think(session, True)
+        return shot
 
     def latest(self) -> Shot | None:
         with self._lock:
@@ -921,6 +1039,7 @@ class ComputerUseService:
             waited = max(0.5, min(float(seconds or 2), 10.0))
             self._pause(waited, "wait")
             note, after = self._after(session, window)
+            self._think(session, True)
             return f"Waited {waited:g} seconds.{note}", after
 
         point: tuple[float, float] | None = None
@@ -965,6 +1084,7 @@ class ComputerUseService:
             self._ask_first(session, consequence, point)
 
         arguments: dict[str, Any] = {"pid": window.pid, "window_id": window.window_id, "delivery_mode": "foreground"}
+        ahead = ""
         if action in _DONE:
             tool = action
             arguments.update(zip(("x", "y"), shot.to_cua(*point)))
@@ -972,6 +1092,8 @@ class ComputerUseService:
             done = f"{_DONE[action]} at {round(point[0])},{round(point[1])}{name}."
             shown = (f'{_DONE[action]} "{control.label[:60]}"' if control and control.label
                      else f"{_DONE[action]} in the window")
+            ahead = (f'{_AHEAD[action]} "{control.label[:60]}"' if control and control.label
+                     else f"{_AHEAD[action]} here")
         elif action == "drag":
             tool = "drag"
             (from_x, from_y), (end_x, end_y) = shot.to_cua(*point), shot.to_cua(*end)
@@ -1000,6 +1122,7 @@ class ComputerUseService:
                 arguments.update(zip(("x", "y"), shot.to_cua(*point)))
             done = f"Scrolled {direction} {amount}."
             shown = f"Scrolled {direction}"
+            ahead = f"Scrolling {direction}"
         else:
             raise ComputerError(f'"{action}" isn\'t an action.', code="input", fix=f"Use one of: {', '.join(ACTIONS)}.")
 
@@ -1011,10 +1134,13 @@ class ComputerUseService:
             with self._lock:
                 session.doing = shown
                 self._revision += 1
+            self._think(session, False)
+            self._announce(session, action, shot, point, end, text, ahead)
             bar.busy(True)
             try:
                 if before_input is not None:
                     before_input(shot, point)
+                self._no_input_while_asking(session)
                 if pressed is not None and shot.scaling is not None:
                     self._check_window_at(session, window, shot.to_screen(*pressed), bar)
                 if self._sends_itself(action, shot, window, terminal):
@@ -1034,12 +1160,18 @@ class ComputerUseService:
                                         code="driver", fix="Take a screenshot and try again.")
                 if action in _DONE and shot.scaling is not None and not refused:
                     self._check_pointer(window, shot, point, arguments, response)
+            if point is not None and end is None:  # The spark settles: what it said it would do is done.
+                self._publish(presence.point(*shot.to_screen(*point), why=shown, rect=shot.control_box(*point),
+                                             done=True))
             if action in {"click", "double_click"}:
                 with self._lock:
                     session.last_control = control
+                    session.last_point = shot.to_screen(*point)
+                    session.last_box = shot.control_box(*point)
             self._pause(self.SETTLE_SECONDS, "settle")
             note, after = self._after(session, window)
         self._arm(session)
+        self._think(session, True)
         if action == "type" and after is not None and after.window.window_id == window.window_id:
             done += self._read_back(shot, after, text)
         return done + note, after
@@ -1214,6 +1346,47 @@ class ComputerUseService:
             self._revision += 1
         return f"{closed}; no {window.app} window is open now.", None
 
+    def show(self, shape: str, *, x: float | None = None, y: float | None = None, to_x: float | None = None,
+             to_y: float | None = None, text: str = "") -> str:
+        """Teach mode: mark a place in the chosen window on Buddy's stage for the person. No input is sent:
+        the person does the step themselves. The window was asked for first, as for any use."""
+
+        session = self._current()
+        window = self._require_window(session)
+        shot = session.shot
+        if shot is None:
+            raise ComputerError("Take a screenshot first.", code="input", fix="Call screenshot.")
+        shape = str(shape or "circle").strip().casefold()
+        if shape not in SHOW_SHAPES:
+            raise ComputerError(f'"{shape}" isn\'t a mark.', code="input", fix=f"Use one of: {', '.join(SHOW_SHAPES)}.")
+        if shape == "clear":
+            self._publish(presence.clear())
+            return "Cleared the marks."
+        point = self._point(shot, x, y)
+        words = " ".join(str(text or "").split())[:40]
+        if shape == "arrow":
+            end = self._point(shot, to_x, to_y)
+            event = presence.annotate("arrow", points=[shot.to_screen(*point), shot.to_screen(*end)], text=words)
+            target = shot.control_at(*end)
+        else:
+            if to_x is not None and to_y is not None:
+                corner = self._point(shot, to_x, to_y)
+                (left, top), (right, bottom) = shot.to_screen(*point), shot.to_screen(*corner)
+                rect = (min(left, right), min(top, bottom), abs(right - left), abs(bottom - top))
+            else:
+                rect = shot.control_box(*point)
+                if rect is None:
+                    (left, top), (right, bottom) = (shot.to_screen(point[0] - _SHOW_REACH, point[1] - _SHOW_REACH),
+                                                    shot.to_screen(point[0] + _SHOW_REACH, point[1] + _SHOW_REACH))
+                    rect = (left, top, right - left, bottom - top)
+            event = presence.annotate(shape, rect=rect, text=words)
+            target = shot.control_at(*point)
+        self._show(session, f"Showing you in {window.app}")
+        self._publish(event)
+        named = f' "{target.label[:60]}"' if target is not None and target.label else ""
+        return (f"Showed the person{named} with a {shape}{f' ({words})' if words else ''}. Nothing was clicked: "
+                "they do the step; take a screenshot to see what they did.")
+
     def _check_pointer(self, window: Window, shot: Shot, point: tuple[float, float], arguments: dict[str, Any],
                        response: CuaResponse) -> None:
         """A click went where it aimed (Windows): the pointer is on the screen point the model's point is.
@@ -1327,7 +1500,10 @@ def _refused_foreground(response: CuaResponse) -> bool:
 
 
 def _no_foreground(window: Window) -> ComputerError:
-    return ComputerError(f"Windows didn't let Row-Bot bring {window.app} to the front, so nothing was done.",
+    # Named only where it is that system's doing; never "Windows" on a Mac.
+    said = (f"Windows didn't let Row-Bot bring {window.app} to the front" if platform.system() == "Windows"
+            else f"Row-Bot couldn't bring {window.app} to the front")
+    return ComputerError(f"{said}, so nothing was done.",
                          code="foreground",
                          fix=f"If the screen is locked, unlock it. Otherwise click {window.app}'s window once, "
                              "then try again.")

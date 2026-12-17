@@ -7,7 +7,7 @@ import { pagePointer } from './pointer';
 import { BuddyRenderer, viewFor, type Framing } from './renderer';
 import { buildRig, parseRig, type BuiltRig } from './rig';
 import { claimLiveSlot, schedule, wake } from './scheduler';
-import { buddyListening, buddyVoiceLevel } from './voice';
+import { buddyListening, buddyVoiceLevel, buddyVoiceShape } from './voice';
 import './LivingBuddy.css';
 
 type Loaded = { rig: BuiltRig; art: ImageBitmap; patches: ImageBitmap | null };
@@ -205,6 +205,7 @@ export function LivingBuddy({
               pointer,
               pointerAge,
               voice: buddyVoiceLevel(),
+              voiceShape: buddyVoiceShape(),
               workSide: current.workSide,
             });
             wanted = frame.fps;

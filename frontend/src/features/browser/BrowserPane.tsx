@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -51,6 +52,7 @@ import {
   createInputQueue,
   pageKey,
   pagePoint,
+  shownBox,
   useBrowserLive,
   usePaneSize,
   type LiveFrame,
@@ -228,6 +230,38 @@ export default function BrowserPane({
 
   const status = state?.status ?? 'stopped';
   const acting = state?.acting ?? '';
+  // Where the picture sits in the pane: read once it shows and whenever the pane or picture changes size.
+  const [placed, setPlaced] = useState<{
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+  } | null>(null);
+  useLayoutEffect(() => {
+    const image = picture.current;
+    const next = image
+      ? {
+          left: image.offsetLeft,
+          top: image.offsetTop,
+          width: image.offsetWidth,
+          height: image.offsetHeight,
+        }
+      : null;
+    setPlaced((current) =>
+      current &&
+      next &&
+      Object.keys(next).every(
+        (key) =>
+          current[key as keyof typeof next] === next[key as keyof typeof next],
+      )
+        ? current
+        : next,
+    );
+  }, [frame?.cssWidth, frame?.cssHeight, size]);
+  const aim =
+    acting && state?.target && frame && placed
+      ? shownBox(state.target, placed, frame)
+      : null;
   const waiting = state?.waiting ?? '';
   const signIn = state?.sign_in || '';
   const tabs = state?.tabs ?? [];
@@ -664,6 +698,12 @@ export default function BrowserPane({
               alt={`Live page: ${state?.title || state?.site || 'the page'}`}
               draggable={false}
             />
+          )}
+          {page && frame && aim && (
+            // Buddy's vocabulary (WP11): a ring on the control Row-Bot is about to use, its spark inside.
+            <span className="browser-aim" aria-hidden="true" style={aim}>
+              <span className="browser-aim-spark" />
+            </span>
           )}
           {page && frame && connection === 'offline' && (
             <span className="browser-reconnecting" role="status">

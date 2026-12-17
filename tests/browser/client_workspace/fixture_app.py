@@ -673,10 +673,11 @@ _original_settings_system = _settings_snapshot._system
 
 
 def _n12b_settings_system(*args, **kwargs):
-    """Settings' System section: while the spec's fake desktop (Edge on Windows) is in place, computer use is on
-    Windows, whatever the fixture runs on, so Linux CI shows the same setup as the desktops it ships to."""
+    """Settings' System section: while the spec's fake desktop (Edge on Windows) is in place, or computer use is
+    made not set up for the chat's setup card, computer use is on Windows, whatever the fixture runs on, so Linux
+    CI shows the same setup as the desktops it ships to (not whatever an earlier spec left)."""
     section = _original_settings_system(*args, **kwargs)
-    if _N12B["desktop"] is not None:
+    if _N12B["desktop"] is not None or _CU_SETUP["before"] is not None:
         section["computer_use"]["platform"] = "windows"
     return section
 

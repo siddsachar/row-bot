@@ -133,8 +133,14 @@ def test_lost_buddy_save_reply_reconciles_exact_retained_publication(service, en
         assert config._BUDDY_CONFIG_PATH.read_bytes() == saved
 
 
-def test_hatch_review_binds_real_policy_nonce_and_captured_auth_before_each_stage(service, env, policy_env, monkeypatch):
-    from row_bot.buddy import client_hatch
+@pytest.mark.parametrize("painted", ["all", "some"])
+def test_hatch_review_binds_real_policy_nonce_and_captured_auth_before_each_stage(service, env, policy_env, monkeypatch,
+                                                                                  painted):
+    # The hatch's own step count, never a copy of it: the receipt's schema once allowed seven, the painted
+    # mouths made a full hatch nine, and every Buddy action failed its outgoing schema after one.
+    from row_bot.buddy import client_hatch, living_hatch
+    total = living_hatch.FULL_STEPS
+    done = total if painted == "all" else 3
     from row_bot.providers.media_auth import CapturedMediaAuth
     prepare(service, monkeypatch)
     started = []
@@ -143,25 +149,28 @@ def test_hatch_review_binds_real_policy_nonce_and_captured_auth_before_each_stag
         request = {"action": "full", "prompt": "Synthetic companion", "config_revision": "missing"}
         reviewed = client.post(BASE + "/review", headers=headers, json=request)
         assert reviewed.status_code == 200, reviewed.text
-        assert reviewed.json()["provider_calls"] == 7
+        assert reviewed.json()["provider_calls"] == total
         command = {"command_id": str(uuid4()), "client_session_id": headers["X-Client-Session"], "expected_revision": "0",
                    "type": "buddy.hatch", "payload": {"request": request, "review_id": reviewed.json()["review_id"], "nonce": reviewed.json()["nonce"]}}
         result = client_hatch.HatchResult(1, command["command_id"], "buddy-hatch-" + command["command_id"],
-            "completed", "completed", "hatch-synthetic", True, 7, 7, "", True)
+            "completed" if done == total else "running", "completed" if done == total else "painting",
+            "hatch-synthetic", done == total, done, total, "", True)
         monkeypatch.setattr(client_hatch, "read_result", lambda *_a, **_kw: result)
         def start(**kwargs):
             started.append(kwargs["command_id"])
-            # The painting and its six expressions, all on the reviewed image model.
-            for media, selection in [("image", "openai/gpt-image-2")] * 7:
+            # The painting and its expressions and mouths, all on the reviewed image model.
+            for media, selection in [("image", "openai/gpt-image-2")] * total:
                 auth = kwargs["validate_provider"](media, selection)
                 assert isinstance(auth, CapturedMediaAuth)
                 assert auth.selection == selection
-            kwargs["checkpoint"](client_hatch.HatchProgress("completed", command["command_id"], result.job_id, result.pack_id, 7, 7))
+            kwargs["checkpoint"](client_hatch.HatchProgress(result.stage, command["command_id"], result.job_id,
+                                                            result.pack_id, done, total))
         monkeypatch.setattr(client_hatch, "start_hatch", start)
         forged = {**command, "payload": {**command["payload"], "nonce": "forged"}}
         response = client.post(BASE + "/commands", headers=headers | {"Idempotency-Key": command["command_id"]}, json=forged)
         assert response.status_code == 409 and not started, response.text
         response = client.post(BASE + "/commands", headers=headers | {"Idempotency-Key": command["command_id"]}, json=command)
-        assert response.status_code == 200 and response.json()["hatch"]["completed_clips"] == 7, response.text
+        assert response.status_code == 200, response.text
+        assert (response.json()["hatch"]["completed_clips"], response.json()["hatch"]["total_clips"]) == (done, total)
         assert started == [command["command_id"]]
         assert all(secret not in response.text for secret in policy_env.keys.values())

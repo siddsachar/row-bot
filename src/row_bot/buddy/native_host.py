@@ -438,10 +438,13 @@ class BuddyWindowHost:
         return self.close()
 
     def moved(self, x: Any, y: Any) -> None:
-        """pywebview reports a moved window in physical pixels; the pet saves when Buddy comes to rest."""
+        """pywebview reports a moved window in logical pixels (DIPs, points); the pet saves when Buddy comes to rest.
+
+        Read as physical pixels, at 150 % every move (growing the window for the bubble moves it too)
+        sent Buddy two thirds of the way to the screen's top-left corner.
+        """
         try:
-            factor = self._factor()
-            self.pet.moved(float(x) / factor, float(y) / factor)
+            self.pet.moved(float(x), float(y))
         except Exception:
             pass
 

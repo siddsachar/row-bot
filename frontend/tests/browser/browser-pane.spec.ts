@@ -298,6 +298,62 @@ test('the Browser pane in every state, from nothing open to a crash', async ({
   await expect(pane(page).getByRole('alert')).toHaveCount(0);
 });
 
+/** A control's box on the fixture page at the engine's size, in the page's CSS pixels. */
+async function boxOn(
+  page: Page,
+  name: Still,
+  fit: Fit,
+  selector: string,
+): Promise<number[]> {
+  const browser = page.context().browser();
+  if (!browser) throw new Error('The spec needs its own browser');
+  const context = await browser.newContext({
+    storageState: SIGNED_IN_STATE,
+    viewport: { width: fit.width, height: fit.height },
+  });
+  const tab = await context.newPage();
+  await tab.goto(new URL(`/__n12_fixture/site/${name}`, page.url()).href);
+  const box = await tab.locator(selector).first().boundingBox();
+  await context.close();
+  if (!box) throw new Error(`No ${selector} on ${name}`);
+  return [box.x, box.y, box.width, box.height];
+}
+
+test('while Row-Bot acts, the pane rings the control it is about to use, as Buddy does on the desktop', async ({
+  page,
+}, info) => {
+  await page.setViewportSize(DESKTOP);
+  const conversation = await newConversation(page);
+  await openPane(page);
+  const aimed = async () => {
+    const fit = await settledFit(page, conversation);
+    const target = await boxOn(page, 'claim', fit, 'button');
+    await show(
+      page,
+      conversation,
+      { ...RUNNING, acting: 'Clicking button "Next"', target },
+      { image: await still(page, 'claim', fit), fit },
+    );
+    // The ring sits on the button in the picture (1:1 with the page here).
+    const picture = await pane(page).locator('.browser-picture').boundingBox();
+    const ring = pane(page).locator('.browser-aim');
+    await expect(async () => {
+      const box = await ring.boundingBox();
+      const across = (picture?.width ?? 0) / fit.width;
+      expect(
+        Math.abs((box?.x ?? 0) - ((picture?.x ?? 0) + target[0] * across)),
+      ).toBeLessThan(2);
+      expect(Math.abs((box?.width ?? 0) - target[2] * across)).toBeLessThan(2);
+    }).toPass();
+  };
+  await aimed();
+  await expect(pane(page)).toContainText('Row-Bot: Clicking "Next"');
+  await everywhere(page, info, 'pane-aim', () => paneInView(page), aimed);
+  // Done: no ring.
+  await show(page, conversation, { ...RUNNING });
+  await expect(pane(page).locator('.browser-aim')).toHaveCount(0);
+});
+
 test('a question with no recommended option offers each alike above the page, none picked for the person', async ({
   page,
 }, info) => {

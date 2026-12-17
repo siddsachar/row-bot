@@ -127,8 +127,36 @@ def test_other_devices_can_neither_see_nor_control_this_computer(service, comput
             client.get(root, headers=headers),
             client.get(root + "/preview", params={"revision": "0" * 64}, headers=headers),
             client.post(root + "/commands", headers={**headers, "Idempotency-Key": stop["command_id"]}, json=stop),
+            client.get("/api/v1/presence/live", headers=headers),
         ]
         assert [(response.status_code, response.json()["code"]) for response in responses] == [
-            (403, "computer_use_local_only")] * 3
+            (403, "computer_use_local_only")] * 4
         assert "image_base64" not in "".join(response.text for response in responses)
         assert computer.status_snapshot()["active"] is True
+
+
+def test_the_stage_reads_the_scene_on_this_computer_and_counts_as_showing_while_it_reads(service, computer,
+                                                                                         monkeypatch):
+    import json
+
+    from row_bot.buddy import presence
+
+    monkeypatch.setattr(presence, "STREAM_SECONDS", 0.0)  # The stream sends the scene, then ends.
+    counts: list[dict[str, int]] = []
+    stop_listening = presence.bus().listen(counts.append)
+    with _client(service) as client:
+        _, headers = bootstrap(client)
+        conversation = _conversation(client, headers)
+        _working(computer, conversation)
+        assert client.get("/api/v1/presence/live", params={"surface": "desk"}, headers=headers).status_code == 422
+
+        response = client.get("/api/v1/presence/live", params={"surface": "pill"}, headers=headers)
+    stop_listening()
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/event-stream")
+    data = [line for line in response.text.splitlines() if line.startswith("data: ")]
+    event = json.loads(data[0][len("data: "):])
+    assert (event["kind"], event["state"], event["app"]) == ("state", "acting", "Notepad")
+    assert event["conversation_id"] == conversation
+    # The desktop app's stage windows read the pill's stream: it counts as the stage too (the spark's lead).
+    assert [(count["pill"], count["stage"]) for count in counts] == [(1, 0), (1, 1), (1, 0), (0, 0)]

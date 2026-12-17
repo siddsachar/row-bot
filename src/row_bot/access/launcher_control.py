@@ -72,6 +72,7 @@ class LauncherControlServer:
         open_browser: Callable[[], bool] | None = None,
         relaunch_launcher: Callable[[], None] | None = None,
         quit_launcher: Callable[[], None] | None = None,
+        stage: Callable[[bool], bool] | None = None,
         secret: str | None = None,
         now: Callable[[], float] = time.monotonic,
     ) -> None:
@@ -81,6 +82,8 @@ class LauncherControlServer:
         self.open_browser = open_browser
         self.relaunch_launcher = relaunch_launcher
         self.quit_launcher = quit_launcher
+        # Buddy's stage windows (WP2): the server opens them while computer use runs, with the secret.
+        self.stage = stage
         self.secret = secret or secrets.token_urlsafe(32)
         self.open_token = secrets.token_urlsafe(32)
         self.quit_token = secrets.token_urlsafe(32)
@@ -168,6 +171,14 @@ class LauncherControlServer:
                     "/v1/open-browser": (controller.open_browser, controller.open_token),
                     "/v1/relaunch": (controller.relaunch_launcher, controller.secret),
                     "/v1/quit": (controller.quit_launcher, controller.quit_token),
+                    "/v1/stage-show": (
+                        (lambda: controller.stage(True)) if controller.stage else None,
+                        controller.secret,
+                    ),
+                    "/v1/stage-hide": (
+                        (lambda: controller.stage(False)) if controller.stage else None,
+                        controller.secret,
+                    ),
                 }
                 callback, token = routes.get(self.path, (None, ""))
                 if callback is None:
@@ -199,6 +210,14 @@ class LauncherControlServer:
                         self._respond(202, {"ok": True, "accepted": True})
                     else:
                         self._respond(409, {"ok": False, "error": "launcher_quitting"})
+                    return
+                if self.path in {"/v1/stage-show", "/v1/stage-hide"}:
+                    # Answered in place: no app window (or one that can't show the stage) means
+                    # computer use keeps its own Stop bar.
+                    if callback():
+                        self._respond(202, {"ok": True, "accepted": True})
+                    else:
+                        self._respond(409, {"ok": False, "error": "stage_unavailable"})
                     return
                 self._respond(202, {"ok": True, "accepted": True})
                 threading.Thread(
@@ -295,6 +314,18 @@ def _request_launcher(
     )
 
 
+def request_stage(
+    show: bool,
+    *,
+    environ: Mapping[str, str] | None = None,
+    timeout: float = 3.0,
+) -> LauncherControlResult:
+    """Ask the owning launcher to open (or close) Buddy's stage windows in the app window's process."""
+    return _request_launcher(
+        "/v1/stage-show" if show else "/v1/stage-hide", environ=environ, timeout=timeout
+    )
+
+
 def request_open_window(
     port: int, token: str, *, timeout: float = 3.0
 ) -> LauncherControlStatus:
@@ -351,4 +382,5 @@ __all__ = [
     "request_launcher_restart",
     "request_open_window",
     "request_quit",
+    "request_stage",
 ]

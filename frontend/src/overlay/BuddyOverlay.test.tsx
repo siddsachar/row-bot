@@ -204,6 +204,29 @@ function nativePlatform(
   return Object.assign(platform, changes);
 }
 
+/** The desktop app with Buddy out on the desktop as the pet. */
+function petPlatform(): ClientPlatform & { calls: string[] } {
+  const platform = nativePlatform();
+  platform.discover = async () => ({
+    status: 'ok',
+    value: {
+      kind: 'pywebview',
+      platform: 'windows',
+      capabilities: [
+        'buddy_placement',
+        'buddy_follow',
+        'main_window',
+        'buddy_pet',
+      ],
+    },
+  });
+  platform.buddyPet = async () => ({
+    status: 'ok',
+    value: { side: 'right', petX: 0, petY: 0, accepted: true },
+  });
+  return platform;
+}
+
 function renderOverlay(
   controller = fakeController(),
   platform: ClientPlatform = nativePlatform(),
@@ -626,6 +649,58 @@ describe('BuddyOverlay', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'Buddy could not hide.',
     );
+  });
+
+  it('a finished reply peeks beside the desktop pet, and a click on the peek opens the chat', async () => {
+    const controller = fakeController({
+      projection: {
+        rows: [row('u1', 'user', 'Plan a trip')],
+        generation: generation({ status: 'running', quiesced: false }),
+      } as ClientState['projection'],
+    });
+    renderOverlay(controller, petPlatform());
+    await screen.findByRole('button', { name: 'Show Buddy’s bubble' });
+    act(() =>
+      controller.set({
+        projection: {
+          rows: [
+            row('u1', 'user', 'Plan a trip'),
+            row('a1', 'assistant', '**Day one:** walk'),
+          ],
+          generation: generation(),
+        } as ClientState['projection'],
+      }),
+    );
+    const peek = await screen.findByRole('button', {
+      name: 'Done: Day one: walk',
+    });
+    // Only the peek: the chat bubble stays closed until the person asks for it.
+    expect(screen.queryByRole('region', { name: 'Buddy’s bubble' })).toBeNull();
+    fireEvent.click(peek);
+    expect(
+      await screen.findByRole('region', { name: 'Buddy’s bubble' }),
+    ).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /^Done:/ })).toBeNull();
+  });
+
+  it('an approval still opens the desktop pet’s full bubble at once', async () => {
+    renderOverlay(
+      fakeController({
+        projection: {
+          rows: [row('u1', 'user', 'Tidy up')],
+          generation: generation({
+            status: 'waiting_approval',
+            quiesced: false,
+            approval_id: 'approval-1',
+          }),
+        } as ClientState['projection'],
+      }),
+      petPlatform(),
+    );
+    expect(
+      await screen.findByRole('region', { name: 'Buddy’s bubble' }),
+    ).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /^Done:/ })).toBeNull();
   });
 
   it('moves the window from the header, never from its buttons', async () => {

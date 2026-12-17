@@ -1,5 +1,6 @@
 import {
   act,
+  cleanup,
   fireEvent,
   render,
   screen,
@@ -561,4 +562,30 @@ it('reads Row-Bot’s action words without control roles', () => {
   expect(actingWords('Opening https://example.com')).toBe(
     'Opening https://example.com',
   );
+});
+
+it('rings the control Row-Bot is about to use, as Buddy does on the desktop, only while it acts', async () => {
+  vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(640);
+  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(400);
+  setup(
+    { acting: 'Clicking button "Next"', target: [400, 300, 96, 32] },
+    { running: true },
+  );
+  await screen.findByRole('img', { name: 'Live page: Make a claim' });
+  // The page is 1280 CSS pixels wide, shown at 640: half size.
+  const ring = await waitFor(() => {
+    const found = document.querySelector<HTMLElement>('.browser-aim');
+    expect(found).not.toBeNull();
+    return found!;
+  });
+  expect([
+    ring.style.left,
+    ring.style.top,
+    ring.style.width,
+    ring.style.height,
+  ]).toEqual(['200px', '150px', '48px', '16px']);
+  cleanup();
+  setup({ target: [400, 300, 96, 32] });
+  await screen.findByRole('img', { name: 'Live page: Make a claim' });
+  expect(document.querySelector('.browser-aim')).toBeNull();
 });

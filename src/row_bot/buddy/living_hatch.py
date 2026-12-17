@@ -22,7 +22,9 @@ from .living_art import CutOut, CutOutError, cut_out, free_rig
 
 Family = Literal["floater", "biped", "winged", "free"]
 FAMILIES: tuple[Family, ...] = ("floater", "biped", "winged")
-EXPRESSIONS = ("blink", "talk", "happy", "worried", "focused", "surprised")
+#: The painted mouths "mouth_o" ("oo") and "mouth_e" ("ee") come last (rig schema 3), so a model that stops
+#: early still leaves the expressions older packs have; without them the one open mouth ("talk") lip-syncs.
+EXPRESSIONS = ("blink", "talk", "happy", "worried", "focused", "surprised", "mouth_o", "mouth_e")
 #: Painted images in a full hatch (the character, then each expression).
 FULL_STEPS = 1 + len(EXPRESSIONS)
 KEY_COLOUR = (255, 0, 255)
@@ -139,6 +141,12 @@ _LIMB_WORDS = {
 }
 _KEEP = ("Keep everything else exactly the same: the same character, pose, position, size, colours and lighting, "
          "and the same flat solid magenta (#FF00FF) background. No text.")
+#: "oo" and "ee" are edited from the character's own open 'ah' (its "talk" edit), not from the closed painting,
+#: so they keep that mouth's style, colours and place: a beak stays a beak, a glowing face glows, pixel art keeps
+#: its pixels. A prompt alone can't say that for every character.
+FROM_TALK = frozenset({"mouth_o", "mouth_e"})
+_FROM_AH = ("This character's mouth is open as if saying 'ah'. Change only that open mouth into a new shape, keeping "
+            "exactly its style, colours, outline and place, so it is clearly the same mouth: ")
 
 
 def paint_prompt(description: str, family: Family) -> str:
@@ -165,6 +173,9 @@ EXPRESSION_PROMPTS = {
     "focused": ("Change only the face: concentrating, eyes slightly narrowed, brows a little lowered, mouth neutral. "
                 + _KEEP),
     "surprised": "Change only the face: surprised, eyes wide open, brows raised, a small round open mouth. " + _KEEP,
+    "mouth_o": _FROM_AH + "a small round opening as if saying 'oo', about a third as wide. " + _KEEP,
+    "mouth_e": (_FROM_AH + "a wide, flat opening as if saying 'ee', about as wide, curving up slightly like a smile "
+                "and much less tall. " + _KEEP),
 }
 
 REPAINT_PROMPT = (
@@ -441,6 +452,8 @@ def fit_rig(cut: CutOut, family: Family, patches: dict[str, Patch], description:
     talk = patches.get("talk")
     if talk and talk.mask_boxes:
         rig["mouth"] = _ellipse(talk.mask_boxes[0])
+    if "mouth_o" in patches or "mouth_e" in patches:
+        rig["schema"] = 3
     rig["personality"] = personality_for(description)
     return rig
 

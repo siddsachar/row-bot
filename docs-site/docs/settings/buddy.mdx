@@ -26,6 +26,8 @@ Open **Settings**, then choose **Buddy** in the **General** group, or search for
 
 When Buddy sits on a window, it rides along as that window moves. If you switch to another window and keep using it for a few seconds, Buddy hops over to it (at most every 20 seconds, never while its bubble is open or while you drag it). If its window closes, is minimised, maximised or goes full screen, Buddy floats down to the floor. Drop it on the taskbar or desktop to stop it following until you drop it on a window again, or turn off **Sit on the window I'm using** below.
 
+Buddy keeps out of the way. While Row-Bot uses your computer, clicks pass through Buddy, so none of Row-Bot's lands on it, and Buddy hops aside along the floor if it sits where Row-Bot is about to act; it stays put until Row-Bot is done. On Windows, Buddy hides while another app has the whole screen (a video, a game or a presentation) and comes back when it ends. On a Mac, full-screen apps have a Space of their own, where Buddy doesn't appear.
+
 The desktop pet requires the native Windows or macOS application. Browser/server mode, Linux browser-first launch, and the phone layout keep Buddy inside Row-Bot.
 
 ## Message The Selected Thread
@@ -39,7 +41,7 @@ The title at the top of the bubble identifies the thread that will receive your 
 - Sending captures the thread and the Chat, Code, or Design context shown at that moment, so changing the main-window selection during a run does not silently retarget the request.
 - After sending, the bubble shows current progress, the latest response, or an error. If a response was interrupted (for example by a restart), **Resume** continues it.
 - Use **Stop** to stop the selected thread's active response. Buddy does not retry the turn by itself.
-- Attachments, transcript history, tool traces, model selection, and microphone controls remain in the full Row-Bot thread. Use **Open full thread** when you need them.
+- **Talk to Row-Bot** (the microphone) starts Row-Bot Voice in Buddy's thread; Row-Bot's window listens, as for its own Talk button. Attachments, transcript history, tool traces, model selection, Dictate and the microphone choice remain in the full Row-Bot thread. Use **Open full thread** when you need them.
 
 The bubble is a text composer, not a second microphone session. While you talk with Row-Bot in the main window (Row-Bot Voice or Live voice), Buddy shows that it is listening and its mouth moves with Row-Bot's voice, docked or on the desktop; it does the same when Row-Bot reads a reply aloud. Talk and Dictate remain in the full thread. A voice turn submitted there belongs to the same conversation and its progress can still appear in Buddy.
 
@@ -67,7 +69,7 @@ Right-click Buddy (or use the buttons in its bubble):
 The Buddy page follows the conversation you have open, because Buddy uses that conversation's profile and approvals; open a conversation first if it asks.
 
 - **Show Buddy** shows or hides the companion.
-- **Look** chooses one of the six bundled Buddies or one you made. **New look…** makes one with your image model; **Refresh looks** reads them again.
+- **Look** chooses one of the bundled Buddies, **Minimal** (a quiet orb in place of a character: it breathes at rest, turns while Row-Bot works, shows a ring while it listens and swells as it speaks), or one you made. **New look…** makes one with your image model; **Refresh looks** reads them again.
 - **Personality** changes the tone of Buddy's status cues.
 - **Bubbles** changes how visual status appears.
 - **Sit on the window I'm using** (native apps) lets the desktop Buddy follow you from window to window.
@@ -78,7 +80,7 @@ Buddy's picture is also the speaker mark beside Row-Bot's replies in conversatio
 
 ## Make A New Look
 
-**New look…** opens the hatch. Describe the Buddy you want, optionally pick a body (**Floater**, **Little biped**, **Winged**, or **Pick for me**, which chooses from your description), and choose **Hatch Buddy**. Your image model paints the character, then paints six small edits of it (eyes closed, mouth open, happy, worried, focused and surprised); Row-Bot cuts it out, fits it with bones and turns the edits into its expressions, all on your computer. That is seven image requests to your provider, which may cost credits. Your current look stays until the new one is ready, and **Stop Hatch** stops it.
+**New look…** opens the hatch. Describe the Buddy you want, optionally pick a body (**Floater**, **Little biped**, **Winged**, or **Pick for me**, which chooses from your description), and choose **Hatch Buddy**. Your image model paints the character, then paints eight small edits of it (eyes closed, mouth open, happy, worried, focused, surprised, and the mouth shaped for "oo" and for "ee", both made from the open mouth so they keep its style: a beak stays a beak and a glowing face keeps its glow); Row-Bot cuts it out, fits it with bones and turns the edits into its expressions, all on your computer. That is nine image requests to your provider, which may cost credits. When Buddy speaks, Row-Bot reads the shape of the sound on your computer and blends the painted mouths to match; a look made before them keeps its one open mouth. Your current look stays until the new one is ready, and **Stop Hatch** stops it.
 
 Image models that only make new pictures (such as Imagen) cannot paint the expressions; choose a GPT Image or Nano Banana model in Settings › Models.
 

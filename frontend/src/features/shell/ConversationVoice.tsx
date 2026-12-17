@@ -242,12 +242,17 @@ export default function ConversationVoice(props: {
     else setDisclosing(provider);
   }
 
-  // "Hey Row-Bot" starts Row-Bot Voice here while this chat shows, and waits
+  // "Hey Row-Bot" (or Buddy's Talk) starts Row-Bot Voice here while this chat shows, and waits
   // while voice runs (no wake word microphone or frames meanwhile).
   const startRef = useRef(startVoice);
   startRef.current = startVoice;
   useEffect(
-    () => setWakeTarget({ conversationId, start: () => startRef.current() }),
+    () =>
+      setWakeTarget({
+        conversationId,
+        start: () => startRef.current(),
+        end: () => void current.current?.session.end(),
+      }),
     [conversationId],
   );
   const holding = starting || voice !== null;
