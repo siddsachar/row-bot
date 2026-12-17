@@ -776,7 +776,7 @@ def _n12b_reset() -> None:
         bar_factory=_FakeBar,
         stop_turn=client_platform_service.stop_conversation,
         window_display=desktop.window_display,
-        cursor_position=desktop.cursor_position,
+        cursor_position=desktop.cursor_position, real_input=desktop,
     )
     service.SETTLE_SECONDS = 0
     module._SERVICE = service

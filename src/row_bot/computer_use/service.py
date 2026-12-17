@@ -31,6 +31,8 @@ from __future__ import annotations
 import concurrent.futures
 import logging
 import math
+import os
+import platform
 import re
 import threading
 import time
@@ -43,7 +45,7 @@ from langgraph.errors import GraphBubbleUp
 from row_bot.buddy import presence
 from row_bot.cancellation import current_cancellation_scope
 from row_bot.computer_use import display, policy, timing
-from row_bot.computer_use.client import CuaClient, CuaResponse
+from row_bot.computer_use.client import MAX_FIELD_CHARS, CuaClient, CuaResponse
 from row_bot.computer_use.control_bar import ControlBar
 from row_bot.computer_use.screen import Shot, Window, take
 from row_bot.computer_use.stage_bar import StageBar
@@ -77,6 +79,11 @@ _AHEAD = {"click": "Clicking", "double_click": "Double-clicking", "right_click":
 _PRESENCE_STATES = {"working": "acting", "paused": "paused", "waiting_approval": "waiting", "waiting_person": "waiting"}
 # How far (physical pixels) the pointer may be from where a click aimed: Cua rounds to whole pixels.
 _POINTER_SLACK = 3
+# A click on one of these is Cua's UI Automation invoke, not the mouse; any other click, a double or right click
+# and a drag are real mouse input, which lands in whatever window is at the point.
+_INVOKED_ROLES = frozenset({"button", "splitbutton", "menubutton", "hyperlink", "link", "menuitem", "menubaritem"})
+# Controls that hold typed words, whose value Cua reads back after a type.
+_HOLDS_WORDS = frozenset({"edit", "textfield", "textbox", "textarea", "searchfield", "combobox", "document"})
 # A new window that lists no controls, its picture shorter than this (pixels) both ways, holds nothing to use:
 # Row-Bot stays where it was.
 _EMPTY_POPUP = 160
@@ -235,6 +242,7 @@ class ComputerUseService:
         clock: Callable[[], float] = time.monotonic,
         window_display: Callable[[int], display.WindowDisplay | None] = display.window_display,
         cursor_position: Callable[[], tuple[int, int] | None] = display.cursor_position,
+        real_input: Any = display,
         wait: Callable[[float], bool] | None = None,
         spawn: Callable[[Callable[[], None]], None] | None = None,
         other_instances: Callable[[], set[int]] | None = None,
@@ -249,6 +257,8 @@ class ComputerUseService:
         self._clock = clock
         self._window_display = window_display
         self._cursor_position = cursor_position
+        # Windows: the window at a point, the foreground window, and Row-Bot's own real drag and typing.
+        self._real_input = real_input
         self._lock = threading.RLock()
         self._acting = threading.Lock()
         self._driver = threading.RLock()
@@ -1037,6 +1047,9 @@ class ComputerUseService:
             point = self._point(shot, x, y)
         end = self._point(shot, to_x, to_y) if action == "drag" else None
         control = shot.control_at(*point) if point and action != "drag" else None
+        # Where real mouse input goes down: a drag's start, and any click Cua doesn't invoke through UI Automation.
+        pressed = point if action in {"drag", "double_click", "right_click"} or (
+            action == "click" and (control is None or policy.role_of(control.role) not in _INVOKED_ROLES)) else None
         parsed_keys: tuple[tuple[str, ...], str] | None = None
         if action == "key":
             parsed_keys = policy.parse_keys(keys)
@@ -1128,18 +1141,25 @@ class ComputerUseService:
                 if before_input is not None:
                     before_input(shot, point)
                 self._no_input_while_asking(session)
-                response = self._call(session, tool, arguments)
+                if pressed is not None and shot.scaling is not None:
+                    self._check_window_at(session, window, shot.to_screen(*pressed), bar)
+                if self._sends_itself(action, shot, window, terminal):
+                    self._send_itself(session, window, shot, action, point, end, text, bar)
+                    response = None
+                else:
+                    response = self._call(session, tool, arguments)
             finally:
                 bar.busy(False)
-            refused = response.is_error and _refused_foreground(response)
-            if refused and any(item.window_id == window.window_id for item in self.windows(session)):
-                raise _no_foreground(window)
-            # Refused, but the window closed since: the input went through (a Close button, K3).
-            if response.is_error and not refused:
-                raise ComputerError(f"That didn't go through: {response.text[:200] or 'Cua Driver refused it'}.",
-                                    code="driver", fix="Take a screenshot and try again.")
-            if action in _DONE and shot.scaling is not None and not refused:
-                self._check_pointer(window, shot, point, arguments, response)
+            if response is not None:
+                refused = response.is_error and _refused_foreground(response)
+                if refused and any(item.window_id == window.window_id for item in self.windows(session)):
+                    raise _no_foreground(window)
+                # Refused, but the window closed since: the input went through (a Close button, K3).
+                if response.is_error and not refused:
+                    raise ComputerError(f"That didn't go through: {response.text[:200] or 'Cua Driver refused it'}.",
+                                        code="driver", fix="Take a screenshot and try again.")
+                if action in _DONE and shot.scaling is not None and not refused:
+                    self._check_pointer(window, shot, point, arguments, response)
             if point is not None and end is None:  # The spark settles: what it said it would do is done.
                 self._publish(presence.point(*shot.to_screen(*point), why=shown, rect=shot.control_box(*point),
                                              done=True))
@@ -1152,7 +1172,138 @@ class ComputerUseService:
             note, after = self._after(session, window)
         self._arm(session)
         self._think(session, True)
+        if action == "type" and after is not None and after.window.window_id == window.window_id:
+            done += self._read_back(shot, after, text)
         return done + note, after
+
+    @staticmethod
+    def _read_back(before: Shot, after: Shot, text: str) -> str:
+        """After a type: the field shows the words (nothing to add), shows something else (an error), or can't be
+        read back (said so). Cua's type can say done when the app dropped or changed the keys."""
+
+        def words(value: str) -> str:
+            return " ".join(value.split())
+
+        typed = words(text)
+        fields = [element for element in after.elements if policy.role_of(element.role) in _HOLDS_WORDS]
+        if not typed or any(typed in words(element.value) for element in fields):
+            return ""
+        earlier = {(element.role, element.label, element.value) for element in before.elements}
+        # A field whose value changed, and whole: Cua keeps a value's first MAX_FIELD_CHARS characters.
+        changed = [element for element in fields if element.value
+                   and (element.role, element.label, element.value) not in earlier
+                   and len(element.value) < MAX_FIELD_CHARS]
+        if changed:
+            raise ComputerError(
+                f"Typed {len(text)} characters, but the field shows something else: the app dropped or changed "
+                "some of the keys.",
+                code="driver", fix="Take a screenshot to see what the field holds, then put it right before going on.")
+        return " Row-Bot couldn't read the field back, so check the picture to see that the words are there."
+
+    def _sends_itself(self, action: str, shot: Shot, window: Window, terminal: bool) -> bool:
+        """Windows: Row-Bot drags with real mouse input, and types with real keys into the app in front.
+
+        Cua's drag doesn't move the pointer and its typing posts characters to the window: Paint's canvas and
+        a XAML text box take neither (the Paint checks, 17 Dec). A terminal keeps Cua's typing, which never
+        presses Enter.
+        """
+
+        if shot.scaling is None:
+            return False
+        if action == "drag":
+            return True
+        if action != "type" or terminal:
+            return False
+        front = self._real_input.foreground()
+        return front is not None and (front[0] == window.window_id or front[1] == window.pid)
+
+    def _send_itself(self, session: _Session, window: Window, shot: Shot, action: str,
+                     point: tuple[float, float] | None, end: tuple[float, float] | None, text: str,
+                     bar: Any) -> None:
+        self._check_cancelled()
+        if action == "drag":
+            assert point is not None and end is not None
+            start, aimed = shot.to_screen(*point), shot.to_screen(*end)
+            with timing.phase("drag"):
+                # Asked again with the pointer at the start, just before the press: a window may have come over.
+                result = self._real_input.drag(start, aimed, lambda: self._covering(window, start, bar) is None)
+            if result == "not_pressed":
+                self._check_window_at(session, window, start, bar)
+                raise ComputerError("A window came over that point as the drag began, so nothing was done.",
+                                    code="foreground", fix=f"Take a screenshot of {window.app} and try again.")
+            pointer = self._cursor_position()
+            if result != "done" or (pointer is not None and math.dist(pointer, aimed) > _POINTER_SLACK):
+                where = f"ended at {pointer[0]},{pointer[1]}" if pointer else "didn't move"
+                raise ComputerError(
+                    f"Windows didn't take the whole drag: the pointer {where}, not at the drag's end in "
+                    f"{window.app} ({round(aimed[0])},{round(aimed[1])}), so the drag may not have happened.",
+                    code="driver", fix="Take a screenshot to see what happened before going on.")
+            return
+        # Real keys go to whatever has the keyboard: before each batch, the same window and control still must.
+        first = self._real_input.foreground()
+        moved: list[tuple[int, int, int] | None] = []
+
+        def same_field() -> bool:
+            if self._cancel.is_set():
+                return False
+            now = self._real_input.foreground()
+            if now != first:
+                moved.append(now)
+                return False
+            return True
+
+        characters = display.typed_characters(text[:4000])
+        with timing.phase("type_text"):
+            typed = self._real_input.type_text(characters, same_field)
+        if typed >= len(characters):
+            return
+        self._check_cancelled()
+        if moved:
+            now = moved[0]
+            if now is not None and first is not None and now[:2] == first[:2]:
+                where = f"the keyboard moved to another control in {window.app}"
+            else:
+                where = f"{(self._app_of(session, now[1]) if now else '') or 'another window'} came to the front"
+            logger.info("Computer use: stopped typing in %s after %d characters", window.app, typed)
+            raise ComputerError(f"Stopped typing: {where} after {typed} characters.", code="foreground",
+                                fix=f"Take a screenshot of {window.app} to see what the field holds, then type the "
+                                    "rest.")
+        raise ComputerError(f"Windows didn't take all of the typing in {window.app}: {typed} of {len(characters)} "
+                            "characters went in.", code="driver",
+                            fix="Take a screenshot to see what the field holds, then put it right.")
+
+    def _covering(self, window: Window, screen: tuple[float, float], bar: Any) -> tuple[int, int] | None:
+        """The window real mouse input at a screen point lands in, when it isn't the app's (or None)."""
+
+        found = self._real_input.window_at(*screen)
+        if found is None:
+            return None
+        window_id, pid = found
+        # The Stop bar moves off the point by itself (``avoid``).
+        if window_id == window.window_id or pid in {window.pid, getattr(bar, "pid", 0)}:
+            return None
+        return found
+
+    def _app_of(self, session: _Session, pid: int) -> str:
+        """An app's name by its process, for saying which window is in the way ("" when unknown)."""
+
+        if pid == os.getpid():
+            return "Row-Bot"
+        return next((item.app for item in self.windows(session) if item.pid == pid), "")
+
+    def _check_window_at(self, session: _Session, window: Window, screen: tuple[float, float], bar: Any) -> None:
+        """Real mouse input lands in the window at the point: refuse it there when that isn't the app's."""
+
+        found = self._covering(window, screen, bar)
+        if found is None:
+            return
+        app = self._app_of(session, found[1])
+        cover = f"A {app} window" if app else "Another window"
+        logger.info("Computer use: %s is over the point in %s; nothing was done", app or "another window", window.app)
+        raise ComputerError(f"{cover} is over that point, in front of {window.app}, so the mouse would land on it. "
+                            "Nothing was done.",
+                            code="foreground", fix=f"Take a screenshot of {window.app} and try again; if the same "
+                                                   "window is still in the way, ask the person to move it.")
 
     def _after(self, session: _Session, window: Window) -> tuple[str, Shot | None]:
         """After an action: what changed among the app's windows, and the picture of the one to use next.
@@ -1349,7 +1500,10 @@ def _refused_foreground(response: CuaResponse) -> bool:
 
 
 def _no_foreground(window: Window) -> ComputerError:
-    return ComputerError(f"Windows didn't let Row-Bot bring {window.app} to the front, so nothing was done.",
+    # Named only where it is that system's doing; never "Windows" on a Mac.
+    said = (f"Windows didn't let Row-Bot bring {window.app} to the front" if platform.system() == "Windows"
+            else f"Row-Bot couldn't bring {window.app} to the front")
+    return ComputerError(f"{said}, so nothing was done.",
                          code="foreground",
                          fix=f"If the screen is locked, unlock it. Otherwise click {window.app}'s window once, "
                              "then try again.")
