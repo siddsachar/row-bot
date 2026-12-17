@@ -2,6 +2,159 @@
 
 ---
 
+## v5.5.2 - Buddy Shows Where Row-Bot Works, Computer Use That Really Types, And Easier Connections
+
+Row-Bot 5.5.2 lets you see what it does on your computer. When it uses an app, Buddy shows where it will click before
+it clicks, and its pill has Stop. On Windows, computer use now really types and draws. On a Mac, its two permissions
+are one guided step. Google, Outlook, Slack, Discord and Telegram are quicker to connect, and Documents are easier to
+find. 5.5.2 arrives through background updates.
+
+### Buddy Shows Where Row-Bot Works
+
+- **See it before it happens** - when Row-Bot uses an app on your computer, Buddy shows on your screen what it's about
+  to do. A spark moves to the place it will click and becomes a ring around the control. Buddy says the step
+  ("Clicking "Edit""), shows the words it will type beside the field, and adds short notes and cards beside the
+  window. An amber ring means it's waiting for your OK. The layer never takes a click or the keyboard, and it closes a
+  few seconds after Row-Bot is done. Motion (Calm, Normal, Lively) sets the pace, and reduced motion keeps it still.
+- **Buddy's pill, with Stop** - at the top of the screen, the pill says what Row-Bot is doing and has a Stop button.
+  When Row-Bot waits for a plain yes or no, the pill asks with Deny and Approve. Row-Bot itself can't press them.
+  Wherever the pill can't show (Row-Bot in a browser, Linux), the slim Stop bar still does.
+- **A peek when a reply is done** - a finished reply shows one short line beside the desktop pet ("Done: …"), which
+  fades after a few seconds. Click it to open the chat. Approvals, questions and problems still open the full bubble
+  at once.
+- **"Show me where"** - ask how or where to do something yourself and Row-Bot marks it on screen with numbered steps:
+  circles, boxes, arrows and labels. It clicks and types nothing. Show again walks the steps from the first.
+- **Talk from the pet** - the microphone in Buddy's bubble starts Row-Bot Voice in Buddy's chat. On a Mac, with push
+  to talk on, hold Control + Option + Space, Control + Shift + Space or F13 to talk. It needs no permission.
+- **Buddy steps aside** - Row-Bot's clicks pass through the desktop pet, and the pet hops clear of where Row-Bot is
+  about to click. On Windows it hides while another app has the whole screen.
+- **The same ring in Row-Bot's browser** - the Browser pane rings the control Row-Bot is about to use, on the desktop,
+  in a browser, on a phone and in server mode.
+- **Mouths that follow the words** - Buddy's mouth follows the sounds it says ("oo", "ee", "ah"), worked out on your
+  computer. A new look paints two more mouth shapes, so New look makes nine image requests and says so before it
+  starts. Older looks keep their one open mouth.
+- **Minimal** - a new look with a calm orb in place of a character. Choose it in Settings › Buddy › Look.
+- **Pictures** - Buddy's layer is never in the pictures the model sees. It is on your screen, so screen recordings
+  show it, Row-Bot's own included.
+- **Fixed: the pet jumping on click** - on Windows displays scaled above 100%, the desktop pet jumped toward the
+  top-left of the screen when clicked or moved. This came in with 5.5.0. (#1450)
+
+### Computer Use
+
+- **Typing and drawing that really happen on Windows** - drags are real mouse drags now, so drawing in apps like Paint
+  works, and typing goes in as real keys while the app is in front. Row-Bot reads a field back after typing it. It
+  says so when the words aren't there, instead of saying it's done. (#1490)
+- **Nothing lands in the wrong window** - on Windows, before a mouse click or a drag, Row-Bot checks that the app is
+  the window under the pointer. If another window is in the way, it stops and names it. Typing stops at once if
+  another window takes the keyboard.
+- **Menus and dialogs** - computer use follows a menu or dialog that opens, such as Save As, and a window that closes
+  is reported as closed, not as an error. (#1473)
+- **Easier permissions on a Mac** - setup has a new step, Allow on this Mac. One button asks macOS for both
+  permissions with its own prompts, and a live checklist ticks itself as you switch each one on. macOS asks once more
+  the first time Row-Bot looks at the screen, about skipping the window picker: press Allow. Each missing permission
+  has a button that opens its exact System Settings page. **Restart to finish** restarts Row-Bot, and the chat that
+  was waiting carries on by itself. If you dismissed a prompt earlier, the step shows how to drag Row-Bot into the
+  list. (#1491)
+
+### Easier Connections
+
+- **Google in three steps** - setting up Google now uses Google's Personal mode. Open Quick setup, paste the Client ID
+  and secret Google shows, and sign in. There's no unverified-app warning. If you allow only Gmail or only Calendar,
+  Row-Bot keeps that, and you can allow the other later. A client made the older way says the date its sign-in ends.
+  (#1470)
+- **Outlook in one step** - Outlook signs in with Row-Bot's own Microsoft app, so there's nothing to register first.
+  Your own Microsoft app is still an option, under the sign-in. Row-Bot talks to Microsoft directly. A work or school
+  mailbox may need your Microsoft 365 admin to approve Row-Bot first. (#1472)
+- **Slack from a ready-made app** - Connect Slack opens Slack's new-app page with Row-Bot's settings already filled
+  in. When you save a bot token, Row-Bot checks it with Slack once and says which workspace it reaches. (#1475)
+- **Discord** - Row-Bot builds the invite link from your bot token, and a bot that can't start says why. The typing
+  indicator shows again. (#1480, #1453)
+- **Telegram** - your bot token is checked with Telegram when you save it, and finding your user ID is one plain step
+  with a link. (#1481)
+- **Sign-ins that stop working** - when Google or Outlook stops accepting Row-Bot's sign-in, its mail and calendar
+  watchers pause until you sign in again. The account shows once in Needs you with a Sign in fix. Disconnect now links
+  to the page where you remove Row-Bot's access at Google, Microsoft or X. (#1477)
+- **Needs you settles** - a failed workflow can be dismissed, and carrying it on in its chat settles it. Signing in to
+  Google or X again clears its warning at once. (#1455)
+
+### Documents And Knowledge
+
+- **Documents from Knowledge** - Home › Knowledge has a Documents button, and an empty memory map offers Add
+  documents. (#1489)
+- **Removed documents** - a removed document says Removed instead of Completed, and it leaves the list of documents
+  being added. (#1466)
+- **Dates in the morning brief** - a birthday, deadline or renewal date you mention in a chat now reaches the morning
+  brief's dates. (#1428)
+
+### Getting Started And Local Models
+
+- **Download leads when nothing is running** - with no model server on this computer, setup opens on Row-Bot's own
+  download, with the model that fits. It says how long the download takes and offers a quicker start with a smaller
+  model. (#1436, #1432)
+- **"Waiting for the model…"** - a local model's first answer can take a minute. The chat now says it's waiting for
+  the model instead of "Thinking…". (#1433)
+- **A window that can only look says so** - setup says up front when the window can't download or sign in, and how to
+  open one that can. (#1431)
+- **Docker finds your models** - in the Docker image, setup finds Ollama and LM Studio on the computer that runs
+  Docker, and Use connects them. (#1430)
+- **Local models in Settings** - + in Settings › Models › Local offers only ways that aren't set up yet, and Row-Bot's
+  download has Add a model on its card. (#1483)
+
+### Chats, Tools And Answers
+
+- **Send feels instant** - a sent message leaves the composer at once with its bubble. Only a slow send says it's
+  sending, and a failed send puts your text back. (#1434)
+- **Connect a provider by asking** - asking Row-Bot to connect a provider you haven't set up shows the Connect card.
+  (#1447)
+- **Questions you can answer** - a question card's choices no longer ask you to type something in them. (#1448)
+- **Memory first** - before asking about you (where you live, say), Row-Bot looks in what it remembers. (#1484)
+- **Files back to the chat they came from** - from Telegram, Discord, Slack or WhatsApp, "send me the file" sends it
+  back to that chat. (#1474)
+- **Workflow notices say the result** - a workflow run's notice is its result, not a line about updating its notes.
+  (#1429)
+- **Fewer stuck tool loops** - a tool name the model makes up runs nothing, and the reply names the nearest real tool.
+  A repeated search says to call what it found, and a search loop ends the turn. (#1471, #1479)
+- **Rate limits read right** - a "too long" refusal whose token count contains 429 is no longer shown as a rate limit.
+  (#1488)
+- **Rapid-MLX** - Qwen models on Rapid-MLX get the sampling that matches whether they think. (#1476)
+- **Models two providers list** - asking for a model two providers list now names both, instead of saying it isn't
+  starred. (#1446)
+
+### Fixes
+
+- **Claude plan** - Home says Claude signed you out only after you used Claude in Row-Bot. (#1468)
+- **Subscriptions** - a sign-in that connects in the dialog says Connected. (#1467)
+- **Updates on a Mac** - a Mac whose menu-bar app is older than 5.5.1 is offered the full installer. (#1458)
+- **Windows PowerShell** - the version Row-Bot reports comes from PowerShell itself, not an out-of-date registry
+  entry. (#1461)
+- **Pages that reload** - a page closing a sheet as it reloads no longer hangs. (#1482)
+- **Self-improvement store** - a read during a save sees the previous store, never an empty one. (#1460)
+- **`row-bot --version`** - prints the version and exits. (#1485)
+
+### Downloads You Can Check
+
+- The release files built by GitHub now carry build provenance attestations, so you can check that a download came
+  from Row-Bot's release workflow: `gh attestation verify <file> -R siddsachar/row-bot`. The Windows installer is
+  signed on its own and isn't attested. (#1486)
+
+### Privacy
+
+- Slack and Telegram tokens are checked once with Slack or Telegram when you save them, and Outlook signs in with
+  Microsoft directly. Nothing goes through a Row-Bot server.
+- The install count is unchanged: it works as documented on the privacy page and can be turned off in Settings ›
+  System › Privacy.
+
+### For Hosts
+
+- **No breaking changes or new host settings.** Existing setups, data volumes, ports and environment variables work as
+  before.
+- **Docker Compose:** `deploy/docker/compose.yaml` adds `extra_hosts: host.docker.internal:host-gateway`, so a
+  self-hosted container can reach model servers on the computer that runs Docker. In the official image, Ollama's
+  default address is now `host.docker.internal:11434`, and `OLLAMA_HOST` still wins when set. On a known host's pod
+  (PikaPods, Railway) none of this applies, and Row-Bot never looks at the computer around the container.
+
+---
+
 ## v5.5.1 - Settings From Your Chat, Calmer Reconnects, And Fixes From Real Use
 
 Row-Bot 5.5.1 fixes what people found using 5.5. Ask in a chat and Row-Bot changes a setting for you: the look,

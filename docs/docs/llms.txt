@@ -127,7 +127,7 @@ Public documentation index for Row-Bot.
 - [Extend Row-Bot](/docs/extending/)
   Route: /docs/extending/. Choose between built-in tools, Skills, Custom Tools, packages, apps, channels, and accounts, and how Row-Bot sets apps and skills up.
 - [Accounts And Authorisation](/docs/integrations/accounts)
-  Route: /docs/integrations/accounts. Connect your GitHub, Google, Outlook and X accounts as apps, set Google and Outlook up with your own app, use several X accounts, and keep scopes, tokens and data flow understandable.
+  Route: /docs/integrations/accounts. Connect your GitHub, Google, Outlook and X accounts as apps, set Google up with Google's Quick setup, sign in to Outlook with Row-Bot's app, use several X accounts, and keep scopes, tokens and data flow understandable.
 - [Channels](/docs/integrations/channels)
   Route: /docs/integrations/channels. Connect Row-Bot to messaging channels as apps: setup steps, pairing, public addresses, conversations and threads, delivery, and safe external behavior.
 - [Skills](/docs/skills/)

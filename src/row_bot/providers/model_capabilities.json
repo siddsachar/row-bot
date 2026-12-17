@@ -1,5 +1,5 @@
 {
- "fetched_at": "2026-12-14T20:10:32+00:00",
+ "fetched_at": "2026-12-17T21:59:26+00:00",
  "providers": {
   "alibaba": {
    "ZHIPU/GLM-5.2": {
@@ -29,7 +29,25 @@
     "tool_call": true,
     "vision": false
    },
+   "deepseek-v4.1-flash-1214": {
+    "context": 1000000,
+    "output": [
+     "text"
+    ],
+    "reasoning": true,
+    "tool_call": true,
+    "vision": true
+   },
    "glm-5.2": {
+    "context": 1000000,
+    "output": [
+     "text"
+    ],
+    "reasoning": true,
+    "tool_call": true,
+    "vision": false
+   },
+   "glm-5.2-fast-preview": {
     "context": 1000000,
     "output": [
      "text"
@@ -603,6 +621,15 @@
     "tool_call": true,
     "vision": false
    },
+   "inkling-2-small": {
+    "context": 262144,
+    "output": [
+     "text"
+    ],
+    "reasoning": true,
+    "tool_call": true,
+    "vision": true
+   },
    "qwen-3.8-27b": {
     "context": 131072,
     "output": [
@@ -662,6 +689,15 @@
     "vision": true
    },
    "accounts/fireworks/models/deepseek-v4p1-flash-1017": {
+    "context": 1048576,
+    "output": [
+     "text"
+    ],
+    "reasoning": true,
+    "tool_call": true,
+    "vision": true
+   },
+   "accounts/fireworks/models/deepseek-v4p1-flash-1214": {
     "context": 1048576,
     "output": [
      "text"
@@ -752,6 +788,15 @@
     "vision": false
    },
    "accounts/fireworks/models/minimax-m3p1-flash": {
+    "context": 1048576,
+    "output": [
+     "text"
+    ],
+    "reasoning": true,
+    "tool_call": true,
+    "vision": true
+   },
+   "accounts/fireworks/models/minimax-m4": {
     "context": 1048576,
     "output": [
      "text"
@@ -878,6 +923,51 @@
     "vision": true
    },
    "accounts/fireworks/routers/deepseek-v4p1-flash-1017-us-spot": {
+    "context": 1048576,
+    "output": [
+     "text"
+    ],
+    "reasoning": true,
+    "tool_call": true,
+    "vision": true
+   },
+   "accounts/fireworks/routers/deepseek-v4p1-flash-1214-flex": {
+    "context": 1048576,
+    "output": [
+     "text"
+    ],
+    "reasoning": true,
+    "tool_call": true,
+    "vision": true
+   },
+   "accounts/fireworks/routers/deepseek-v4p1-flash-1214-spot": {
+    "context": 1048576,
+    "output": [
+     "text"
+    ],
+    "reasoning": true,
+    "tool_call": true,
+    "vision": true
+   },
+   "accounts/fireworks/routers/deepseek-v4p1-flash-1214-ultrafast": {
+    "context": 1048576,
+    "output": [
+     "text"
+    ],
+    "reasoning": true,
+    "tool_call": true,
+    "vision": true
+   },
+   "accounts/fireworks/routers/deepseek-v4p1-flash-1214-us": {
+    "context": 1048576,
+    "output": [
+     "text"
+    ],
+    "reasoning": true,
+    "tool_call": true,
+    "vision": true
+   },
+   "accounts/fireworks/routers/deepseek-v4p1-flash-1214-us-spot": {
     "context": 1048576,
     "output": [
      "text"
@@ -1684,6 +1774,42 @@
     "reasoning": false,
     "tool_call": false,
     "vision": true
+   },
+   "CohereLabs/c4ai-command-a-03-2025": {
+    "context": 256000,
+    "output": [
+     "text"
+    ],
+    "reasoning": false,
+    "tool_call": true,
+    "vision": false
+   },
+   "CohereLabs/c4ai-command-r-08-2024": {
+    "context": 128000,
+    "output": [
+     "text"
+    ],
+    "reasoning": false,
+    "tool_call": true,
+    "vision": false
+   },
+   "CohereLabs/c4ai-command-r-plus-08-2024": {
+    "context": 128000,
+    "output": [
+     "text"
+    ],
+    "reasoning": false,
+    "tool_call": true,
+    "vision": false
+   },
+   "CohereLabs/c4ai-command-r7b-12-2024": {
+    "context": 128000,
+    "output": [
+     "text"
+    ],
+    "reasoning": false,
+    "tool_call": true,
+    "vision": false
    },
    "CohereLabs/command-a-plus-05-2026-bf16": {
     "context": 192000,
@@ -3070,15 +3196,6 @@
     "tool_call": true,
     "vision": true
    },
-   "mistralai/mistral-large-4-1t-a52b": {
-    "context": 262144,
-    "output": [
-     "text"
-    ],
-    "reasoning": true,
-    "tool_call": true,
-    "vision": true
-   },
    "moonshotai/kimi-k3.1-pro": {
     "context": 1048576,
     "output": [
@@ -3116,7 +3233,7 @@
     "vision": true
    },
    "nvidia/llama-3.1-nemotron-safety-guard-8b-v3": {
-    "context": 128000,
+    "context": 8192,
     "output": [
      "text"
     ],
@@ -3159,15 +3276,6 @@
     "reasoning": true,
     "tool_call": true,
     "vision": false
-   },
-   "nvidia/nemotron-3.5-content-safety": {
-    "context": 131072,
-    "output": [
-     "text"
-    ],
-    "reasoning": true,
-    "tool_call": false,
-    "vision": true
    },
    "nvidia/nemotron-3.5-lightning-30b-a3b": {
     "context": 262144,
@@ -3268,6 +3376,15 @@
     "tool_call": false,
     "vision": true
    },
+   "qwen/qwen4-35b-a3b": {
+    "context": 1048576,
+    "output": [
+     "text"
+    ],
+    "reasoning": true,
+    "tool_call": true,
+    "vision": true
+   },
    "stepfun-ai/step-5-preview": {
     "context": 1048576,
     "output": [
@@ -3343,6 +3460,15 @@
     "vision": true
    },
    "deepseek-v4.1-flash:1017": {
+    "context": 1048576,
+    "output": [
+     "text"
+    ],
+    "reasoning": true,
+    "tool_call": true,
+    "vision": true
+   },
+   "deepseek-v4.1-flash:1214": {
     "context": 1048576,
     "output": [
      "text"
@@ -4193,6 +4319,15 @@
     "vision": false
    },
    "deepseek-v4.1-flash": {
+    "context": 1000000,
+    "output": [
+     "text"
+    ],
+    "reasoning": true,
+    "tool_call": true,
+    "vision": true
+   },
+   "deepseek-v4.1-flash-fast": {
     "context": 1000000,
     "output": [
      "text"
@@ -5400,6 +5535,15 @@
     "tool_call": true,
     "vision": true
    },
+   "deepseek-v4.1-flash-fast": {
+    "context": 1000000,
+    "output": [
+     "text"
+    ],
+    "reasoning": true,
+    "tool_call": true,
+    "vision": true
+   },
    "gemini-4-argon": {
     "context": 1048576,
     "output": [
@@ -5663,6 +5807,15 @@
    },
    "minimax-m4": {
     "context": 1000000,
+    "output": [
+     "text"
+    ],
+    "reasoning": true,
+    "tool_call": true,
+    "vision": true
+   },
+   "muse-ember-1.1": {
+    "context": 1048576,
     "output": [
      "text"
     ],
@@ -6656,6 +6809,16 @@
     "tool_call": false,
     "vision": true
    },
+   "google/lyria-4": {
+    "context": 1048576,
+    "output": [
+     "audio",
+     "text"
+    ],
+    "reasoning": false,
+    "tool_call": false,
+    "vision": false
+   },
    "gryphe/mythomax-l2-13b": {
     "context": 4096,
     "output": [
@@ -6682,15 +6845,6 @@
     "reasoning": true,
     "tool_call": true,
     "vision": false
-   },
-   "inclusionai/ling-3.0-flash-vl": {
-    "context": 131072,
-    "output": [
-     "text"
-    ],
-    "reasoning": true,
-    "tool_call": true,
-    "vision": true
    },
    "inclusionai/ling-3.1-flash": {
     "context": 1048576,
@@ -6745,6 +6899,15 @@
     "reasoning": false,
     "tool_call": false,
     "vision": false
+   },
+   "juice/juice-1": {
+    "context": 32000,
+    "output": [
+     "text"
+    ],
+    "reasoning": false,
+    "tool_call": false,
+    "vision": true
    },
    "kt/midm-k-3.0-pro": {
     "context": 261795,
@@ -6854,7 +7017,7 @@
     "tool_call": true,
     "vision": true
    },
-   "meta/muse-ember-1.1:free": {
+   "meta/muse-ember-1.1": {
     "context": 1048576,
     "output": [
      "text"
@@ -6981,7 +7144,7 @@
     "vision": true
    },
    "minimax/minimax-m4": {
-    "context": 1000000,
+    "context": 1048576,
     "output": [
      "text"
     ],
@@ -7022,6 +7185,24 @@
      "text"
     ],
     "reasoning": false,
+    "tool_call": true,
+    "vision": true
+   },
+   "mistralai/mistral-5-flash": {
+    "context": 1048576,
+    "output": [
+     "text"
+    ],
+    "reasoning": true,
+    "tool_call": true,
+    "vision": true
+   },
+   "mistralai/mistral-5-nano": {
+    "context": 1048576,
+    "output": [
+     "text"
+    ],
+    "reasoning": true,
     "tool_call": true,
     "vision": true
    },
@@ -8424,6 +8605,15 @@
     "tool_call": false,
     "vision": true
    },
+   "scaledown/toolcall-fast:free": {
+    "context": 100000,
+    "output": [
+     "text"
+    ],
+    "reasoning": false,
+    "tool_call": true,
+    "vision": false
+   },
    "scaledown/toolcall:free": {
     "context": 1000000,
     "output": [
@@ -9596,6 +9786,24 @@
     "tool_call": true,
     "vision": true
    },
+   "deepseek-v4.1-flash-1214": {
+    "context": 1048576,
+    "output": [
+     "text"
+    ],
+    "reasoning": true,
+    "tool_call": true,
+    "vision": true
+   },
+   "deepseek-v4.1-flash-1214@eu": {
+    "context": 1048576,
+    "output": [
+     "text"
+    ],
+    "reasoning": true,
+    "tool_call": true,
+    "vision": true
+   },
    "deepseek-v4.1-flash@eu": {
     "context": 1048576,
     "output": [
@@ -10471,6 +10679,15 @@
     "tool_call": true,
     "vision": true
    },
+   "gpt-6.3-astra@eu": {
+    "context": 1050000,
+    "output": [
+     "text"
+    ],
+    "reasoning": true,
+    "tool_call": true,
+    "vision": true
+   },
    "grok-4.2-beta": {
     "context": 2000000,
     "output": [
@@ -10527,24 +10744,6 @@
    },
    "hy4-flash": {
     "context": 1048576,
-    "output": [
-     "text"
-    ],
-    "reasoning": true,
-    "tool_call": true,
-    "vision": true
-   },
-   "inkling": {
-    "context": 65536,
-    "output": [
-     "text"
-    ],
-    "reasoning": true,
-    "tool_call": true,
-    "vision": true
-   },
-   "inkling-256k": {
-    "context": 262144,
     "output": [
      "text"
     ],
@@ -11049,51 +11248,6 @@
     "tool_call": true,
     "vision": true
    },
-   "Qwen/Qwen3.6-Plus": {
-    "context": 1000000,
-    "output": [
-     "text"
-    ],
-    "reasoning": true,
-    "tool_call": true,
-    "vision": false
-   },
-   "Qwen/Qwen3.7-Max": {
-    "context": 1000000,
-    "output": [
-     "text"
-    ],
-    "reasoning": true,
-    "tool_call": true,
-    "vision": false
-   },
-   "Qwen/Qwen3.7-Plus": {
-    "context": 1000000,
-    "output": [
-     "text"
-    ],
-    "reasoning": true,
-    "tool_call": true,
-    "vision": false
-   },
-   "Qwen/Qwen3.8-Flash": {
-    "context": 1000000,
-    "output": [
-     "text"
-    ],
-    "reasoning": true,
-    "tool_call": true,
-    "vision": true
-   },
-   "Qwen/Qwen4-Max": {
-    "context": 1000000,
-    "output": [
-     "text"
-    ],
-    "reasoning": true,
-    "tool_call": true,
-    "vision": true
-   },
    "deepseek-ai/DeepSeek-V4.1-Flash": {
     "context": 1048576,
     "output": [
@@ -11122,6 +11276,15 @@
     "vision": true
    },
    "deepseek-ai/DeepSeek-V4.1-Flash-1017-spot": {
+    "context": 1048576,
+    "output": [
+     "text"
+    ],
+    "reasoning": true,
+    "tool_call": true,
+    "vision": true
+   },
+   "deepseek-ai/DeepSeek-V4.1-Flash-1214": {
     "context": 1048576,
     "output": [
      "text"
@@ -12501,7 +12664,7 @@
      "audio",
      "text"
     ],
-    "reasoning": false,
+    "reasoning": true,
     "tool_call": true,
     "vision": false
    },
@@ -12511,7 +12674,7 @@
      "audio",
      "text"
     ],
-    "reasoning": false,
+    "reasoning": true,
     "tool_call": true,
     "vision": false
    },
@@ -12626,7 +12789,7 @@
     "vision": true
    },
    "google/gemma-4-31b-it": {
-    "context": 262144,
+    "context": 256000,
     "output": [
      "text"
     ],
@@ -12785,6 +12948,15 @@
     ],
     "reasoning": true,
     "tool_call": true,
+    "vision": true
+   },
+   "juice/juice-1": {
+    "context": 32000,
+    "output": [
+     "text"
+    ],
+    "reasoning": true,
+    "tool_call": false,
     "vision": true
    },
    "klingai/kling-v2.5-turbo-i2v": {
@@ -12985,25 +13157,7 @@
     "tool_call": true,
     "vision": true
    },
-   "meta/muse-spark-1.2-contributor": {
-    "context": 1048576,
-    "output": [
-     "text"
-    ],
-    "reasoning": true,
-    "tool_call": true,
-    "vision": true
-   },
    "meta/muse-spark-1.3": {
-    "context": 1048576,
-    "output": [
-     "text"
-    ],
-    "reasoning": true,
-    "tool_call": true,
-    "vision": true
-   },
-   "meta/muse-spark-1.3-contributor": {
     "context": 1048576,
     "output": [
      "text"
@@ -13216,6 +13370,24 @@
      "text"
     ],
     "reasoning": false,
+    "tool_call": true,
+    "vision": true
+   },
+   "mistral/mistral-5-flash": {
+    "context": 1048576,
+    "output": [
+     "text"
+    ],
+    "reasoning": true,
+    "tool_call": true,
+    "vision": true
+   },
+   "mistral/mistral-5-nano": {
+    "context": 1048576,
+    "output": [
+     "text"
+    ],
+    "reasoning": true,
     "tool_call": true,
     "vision": true
    },
@@ -14073,7 +14245,7 @@
      "audio",
      "text"
     ],
-    "reasoning": false,
+    "reasoning": true,
     "tool_call": true,
     "vision": false
    },
@@ -14246,6 +14418,24 @@
     "context": 131072,
     "output": [
      "image",
+     "text"
+    ],
+    "reasoning": true,
+    "tool_call": true,
+    "vision": true
+   },
+   "quiverai/arrow-2.5": {
+    "context": 131072,
+    "output": [
+     "text"
+    ],
+    "reasoning": true,
+    "tool_call": true,
+    "vision": true
+   },
+   "quiverai/arrow-2.5-telos": {
+    "context": 131072,
+    "output": [
      "text"
     ],
     "reasoning": true,
