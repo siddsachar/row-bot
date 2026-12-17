@@ -78,16 +78,33 @@ def detect_shell() -> tuple[str, str]:
     return shell, shell_type
 
 
-# Windows PowerShell keeps its version in the registry, the same build as ``$PSVersionTable.PSVersion`` (an update
-# can leave the revision behind), so the first prompt of every run doesn't have to start a PowerShell to ask it.
-_WINDOWS_POWERSHELL_KEY = r"SOFTWARE\Microsoft\PowerShell\3\PowerShellEngine"
+# Windows PowerShell's ``$PSVersionTable.PSVersion`` is 5.1 and the build and revision of its engine's file,
+# so the first prompt of every run reads the file instead of starting a PowerShell to ask. (The registry's
+# PowerShellEngine\PowerShellVersion lags it after an update.)
+_WINDOWS_POWERSHELL_ENGINE = (
+    r"Microsoft.NET\assembly\GAC_MSIL\System.Management.Automation\v4.0_3.0.0.0__31bf3856ad364e35"
+    r"\System.Management.Automation.dll"
+)
 
 
 def _windows_powershell_version() -> str:
-    import winreg
+    import ctypes
+    from ctypes import wintypes
 
-    with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, _WINDOWS_POWERSHELL_KEY) as key:
-        return str(winreg.QueryValueEx(key, "PowerShellVersion")[0]).strip()
+    path = os.path.join(os.environ.get("SystemRoot") or os.environ.get("windir") or r"C:\Windows",
+                        _WINDOWS_POWERSHELL_ENGINE)
+    version = ctypes.WinDLL("version")
+    size = version.GetFileVersionInfoSizeW(path, None)
+    data = ctypes.create_string_buffer(size)
+    fixed = ctypes.c_void_p()
+    length = wintypes.UINT()
+    if not size or not version.GetFileVersionInfoW(path, 0, size, data) or not version.VerQueryValueW(
+        data, "\\", ctypes.byref(fixed), ctypes.byref(length)
+    ):
+        raise OSError(f"no version in {path}")
+    # VS_FIXEDFILEINFO: signature, structure version, then the file version's high and low words.
+    _signature, _structure, _high, low = ctypes.cast(fixed, ctypes.POINTER(ctypes.c_uint32 * 4)).contents
+    return f"5.1.{low >> 16}.{low & 0xFFFF}"
 
 
 def _get_shell_version(shell_path: str, shell_type: str) -> str:
