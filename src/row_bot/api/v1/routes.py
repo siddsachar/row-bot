@@ -87,6 +87,12 @@ def _hosted() -> bool:
     return hosted_by() is not None
 
 
+def _in_docker() -> bool:
+    from row_bot.hosting import docker_host
+
+    return docker_host() is not None
+
+
 # Settings actions that act on this computer's screen (Computer Use's test
 # opens Calculator; the others open macOS System Settings): desktop app only.
 _SCREEN_SETTINGS_ACTIONS = frozenset({
@@ -1711,6 +1717,10 @@ def create_router(
             session_id=str(body.client_session_id) if body.client_session_id else None,
             group_id=str(body.client_group_id) if body.client_group_id else None,
         )
+        from row_bot.application import live_updates
+
+        # Read under the revisions' own lock, so it never tears against a publish.
+        current.live_baseline = live_updates.live_updates.frame()
         security.rate(current, "query")
         discovery = await call(choices)
         local_owner = on_this_computer(context)
@@ -1760,6 +1770,8 @@ def create_router(
                     *(_LOCAL_APPLICATION_CAPABILITIES if local_owner else ()),
                     # A known host runs this Row-Bot (H13): its first chat and phone card (U3, U10).
                     *(("hosted",) if _hosted() else ()),
+                    # Row-Bot's own Docker container: model servers run on the computer around it.
+                    *(("docker",) if _in_docker() else ()),
                     # Settings › Payments, only in a build with the Payments preview.
                     *(("payments",) if _payments_preview() else ()),
                 ],
@@ -7479,7 +7491,8 @@ def create_router(
 
     @router.get("/setup/local-servers")
     async def setup_local_servers(request: Request) -> JSONResponse:
-        # Asked only when "On this computer" opens: 127.0.0.1 on each runtime's usual port, nowhere else.
+        # Asked only when "On this computer" opens: each runtime's usual port on 127.0.0.1 (in Docker,
+        # on the computer that runs Docker), nowhere else.
         await session(request)
         from row_bot.application.client_local_servers import detect
 
@@ -12904,6 +12917,10 @@ def create_router(
             except ProtocolError as error:
                 ended = f"refused ({error.code})"
                 return
+            except Exception as error:
+                # The error's kind only, never its words (S10): "went away" no longer hides a failure.
+                ended = f"failed ({type(error).__name__})"
+                raise
             finally:
                 security.leave_stream(sub)
                 logger.info("Event stream ended after %.0f s: %s (session %s)",
@@ -12917,8 +12934,15 @@ def create_router(
     # names and revisions only; clients read the state itself through the
     # APIs above. One stream per window, a long poll where a proxy holds the
     # stream back. Bursts within a tick reach a client as one frame.
+    def _with_baseline(frame: dict, current: Any) -> dict:
+        """A window's first frame, with where things stood as it signed in (same server process only)."""
+        baseline = current.live_baseline
+        if not baseline or baseline["epoch"] != frame["epoch"]:
+            return frame
+        return {**frame, "baseline": {"revision": baseline["revision"], "topics": baseline["topics"]}}
+
     @router.get("/live")
-    async def live(request: Request) -> StreamingResponse:
+    async def live(request: Request, baseline: bool = False) -> StreamingResponse:
         current = await session(request, lane="observation")
         security.enter_live(current)
         from row_bot.application import live_updates
@@ -12935,8 +12959,11 @@ def create_router(
                     security.session(await _context(request, reuse=True), current.id, current.csrf)
                     frame = live_updates.live_updates.frame()
                     if sent != (frame["epoch"], frame["revision"]):
+                        if baseline and sent is None:
+                            frame = _with_baseline(frame, current)
                         sent = (frame["epoch"], frame["revision"])
-                        yield "event: live\ndata: " + dto.LiveFrame.model_validate(frame).model_dump_json() + "\n\n"
+                        yield ("event: live\ndata: "
+                               + dto.LiveFrame.model_validate(frame).model_dump_json(exclude_unset=True) + "\n\n")
                         heartbeat = security.clock()
                     elif security.clock() - heartbeat >= 15:
                         yield ": heartbeat\n\n"
@@ -12945,6 +12972,9 @@ def create_router(
             except ProtocolError as error:
                 ended = f"refused ({error.code})"
                 return
+            except Exception as error:
+                ended = f"failed ({type(error).__name__})"
+                raise
             finally:
                 security.leave_live(current)
                 logger.info("Live stream ended after %.0f s: %s (session %s)",
@@ -12955,7 +12985,7 @@ def create_router(
         )
 
     @router.get("/live/poll")
-    async def live_poll(request: Request, after: int = 0, epoch: str = "") -> JSONResponse:
+    async def live_poll(request: Request, after: int = 0, epoch: str = "", baseline: bool = False) -> JSONResponse:
         current = await session(request, lane="observation")
         if after < 0 or len(epoch) > 128:
             raise ProtocolError("invalid_command", 422)
@@ -12976,7 +13006,7 @@ def create_router(
             security.session(await _context(request), current.id, current.csrf)
         finally:
             security.leave_live(current)
-        return await respond(request, dto.LiveFrame, frame)
+        return await respond(request, dto.LiveFrame, _with_baseline(frame, current) if baseline else frame)
 
     @router.get("/choices")
     async def model_choices(request: Request) -> JSONResponse:

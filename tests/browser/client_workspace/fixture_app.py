@@ -1,6 +1,7 @@
 """Phase 3 real-service browser fixture with synthetic provider boundaries only."""
 from __future__ import annotations
 
+import asyncio
 import json
 import base64
 import functools
@@ -4717,7 +4718,7 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
         thread = call["conversation_id"]
         identity = f"voice-work:{call['generation_id']}"
         delete = "delete" in text.lower()
-        tool = "workspace_file_delete" if delete else "workspace_move_file"
+        tool = "workspace_delete_file" if delete else "workspace_move_file"
         args = ({"file_path": "notes/old-draft.md"} if delete
                 else {"source_path": "draft.md", "destination_path": "notes/draft.md"})
         tool_id = fixture_id(identity + ":approval-tool")
@@ -4748,10 +4749,10 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
         args = {"file_path": "notes/old-draft.md"}
         try:
             append_checkpoint_messages(thread, [AIMessage(id=fixture_id(identity + ":tool-call"), content="",
-                tool_calls=[{"id": tool_id, "name": "workspace_file_delete", "args": args}])])
-            yield "tool_call", {"tool_call_id": tool_id, "name": "workspace_file_delete", "args": args}
+                tool_calls=[{"id": tool_id, "name": "workspace_delete_file", "args": args}])])
+            yield "tool_call", {"tool_call_id": tool_id, "name": "workspace_delete_file", "args": args}
             yield "interrupt", [{"__interrupt_id": fixture_id(identity + ":approval"),
-                                 "tool": "workspace_file_delete", "label": "Delete file",
+                                 "tool": "workspace_delete_file", "label": "Delete file",
                                  "description": "Delete file: notes/old-draft.md", "args": args,
                                  "review": {"decision": "ask",
                                             "reason": "You asked to tidy the notes, not to delete any."}}]
@@ -5147,6 +5148,9 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
     if "steering fixture" in text:
         yield from steering_stream(config, stop_event=stop_event)
         return
+    if "silent wait fixture" in text:
+        yield from silent_wait_stream(config, stop_event=stop_event)
+        return
     if "cadence fixture" in text:
         yield from cadence_stream(config, stop_event=stop_event)
         return
@@ -5214,6 +5218,25 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
         yield "output_binding", {"native_message_id": native_id,
                                  "checkpoint_revision": get_latest_checkpoint_revision(thread_id)}
         yield "done", final
+    finally:
+        call["quiesced"] = True
+
+
+def silent_wait_stream(config: dict, *, stop_event=None):
+    """A local model's first wait (launch P1-6): nothing at all comes back until the spec releases it."""
+    from row_bot.threads import append_checkpoint_messages, get_latest_checkpoint_revision
+    call = predecessor._record("submit", config, "silent-wait")
+    try:
+        while not predecessor._barriers[call["barrier_id"]].wait(0.05):
+            if stop_event is not None and stop_event.is_set():
+                return
+        text = "Loaded and read; here is the answer."
+        native = fixture_id("silent-wait-final:" + call["generation_id"])
+        append_checkpoint_messages(call["conversation_id"], [AIMessage(id=native, content=text)])
+        yield "token", text
+        yield "output_binding", {"native_message_id": native,
+                                 "checkpoint_revision": get_latest_checkpoint_revision(call["conversation_id"])}
+        yield "done", text
     finally:
         call["quiesced"] = True
 
@@ -7286,6 +7309,22 @@ def a7_place(place: str, x_fixture_token: str = Header(default="")) -> dict:
     _a7_place = None if place == "this_computer" else {
         "kind": place, "host_name": host.name if host else None}
     return {"place": place}
+
+
+# ── P0-2 (launch): Row-Bot in its own Docker container ──────────────────────
+# "on" marks this process as the official container (ROW_BOT_CONTAINERIZED=1), so the handshake
+# says "docker" and setup looks on the computer that runs Docker; "off" puts it back. A page reads
+# it at its next handshake. Found servers stay E1's fakes: nothing is asked.
+@app.post("/__docker_fixture/container/{state}")
+def docker_container(state: str, x_fixture_token: str = Header(default="")) -> dict:
+    predecessor._authorize(x_fixture_token)
+    if state == "on":
+        os.environ["ROW_BOT_CONTAINERIZED"] = "1"
+    elif state == "off":
+        os.environ.pop("ROW_BOT_CONTAINERIZED", None)
+    else:
+        raise HTTPException(status_code=422, detail="Unknown container state")
+    return {"container": state == "on"}
 
 
 # ── R1 (Railway): another known host ───────────────────────────────────────
@@ -11157,6 +11196,7 @@ def b4_watch(payload: dict, x_fixture_token: str = Header(default="")) -> dict:
 def b4_reset(x_fixture_token: str = Header(default="")) -> dict:
     """Stop every watch and put their cards away; remove the workflows made from them."""
     predecessor._authorize(x_fixture_token)
+    _b4_release_live()
     from row_bot import tasks, waits
 
     waits._read_page = _b4_page
@@ -11167,6 +11207,48 @@ def b4_reset(x_fixture_token: str = Header(default="")) -> dict:
             tasks.delete_task(task["id"])
     waits._publish()
     return {"ok": True}
+
+
+# A window's live stream, held until the spec lets it go: a change made meanwhile, after the window's screens
+# read, is what its first frame must still show (the live baseline).
+_b4_live_hold: tuple[asyncio.AbstractEventLoop, asyncio.Event] | None = None
+
+
+class _B4LiveHold:
+    def __init__(self, inner) -> None:
+        self.inner = inner
+
+    async def __call__(self, scope, receive, send) -> None:
+        hold = _b4_live_hold
+        if hold is not None and scope["type"] == "http" and scope["path"] in {"/api/v1/live", "/api/v1/live/poll"}:
+            await hold[1].wait()
+        await self.inner(scope, receive, send)
+
+
+app.add_middleware(_B4LiveHold)
+
+
+@app.post("/__b4_fixture/live/hold")
+async def b4_live_hold(x_fixture_token: str = Header(default="")) -> dict:
+    """Hold every window's live stream (and long poll) before it reaches the server, until released."""
+    global _b4_live_hold
+    predecessor._authorize(x_fixture_token)
+    _b4_live_hold = (asyncio.get_running_loop(), asyncio.Event())
+    return {"ok": True}
+
+
+@app.post("/__b4_fixture/live/release")
+def b4_live_release(x_fixture_token: str = Header(default="")) -> dict:
+    predecessor._authorize(x_fixture_token)
+    _b4_release_live()
+    return {"ok": True}
+
+
+def _b4_release_live() -> None:
+    global _b4_live_hold
+    hold, _b4_live_hold = _b4_live_hold, None
+    if hold is not None:
+        hold[0].call_soon_threadsafe(hold[1].set)
 
 
 # D1 Always allow: "Run the tests always allow fixture" runs `npm test` in a fixture code folder through the

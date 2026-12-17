@@ -54,7 +54,8 @@ _VIDEO_PROJECT_LINE = re.compile(r"Video project (vid-[0-9a-f]{8}): ")
 # A call the model got wrong and is told to send again (U11): arguments that didn't fit the tool, a tool
 # that doesn't exist, or a question it worded wrongly. The model reads the whole error; a person sees a
 # quiet line instead, never the arguments or Python.
-_REQUEST_TO_FIX = re.compile(r"Error invoking tool '[^'\n]{1,180}' with kwargs |Error: \S{1,180} is not a valid tool, try one of \[")
+_REQUEST_TO_FIX = re.compile(r"Error invoking tool '[^'\n]{1,180}' with kwargs |Error: \S{1,180} is not a valid tool, try one of \[|"
+                             r"There is no tool named \S{1,180}, and nothing ran\.")
 # Prepare sandbox (F18): the job a developer_prepare_sandbox step started or followed, by its handle line;
 # and a sandbox test run that failed for want of its tools, which the chat offers to prepare.
 _SANDBOX_JOB_LINE = re.compile(r"Sandbox job (prep-[0-9a-f]{8}): ")

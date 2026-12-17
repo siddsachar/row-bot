@@ -41,8 +41,10 @@ def installer() -> install.Installer:
 
 def _ready(model: models.Model) -> None:
     """A model finished installing: the runtime's endpoint lists it, and the model is checked once on
-    round trip), so its readiness is evidence, not a guess. That loads it once, now. A check that ran out
-    of time on a busy card isn't kept (R9): the model stays usable, and Probe checks it again."""
+    round trip), so its readiness is evidence, not a guess. It is loaded first, with time for a first load
+    from disk, so the check asks a model that is ready rather than one still loading (a 27B's first load
+    outlasted the check's 20 s for a chat). A check that ran out of time anyway isn't kept (R9): the model
+    stays usable, and Probe checks it again."""
 
     from row_bot.local_runtime import server
 
@@ -58,7 +60,10 @@ def _ready(model: models.Model) -> None:
             from row_bot.models import release_current_ollama_model
 
             release_current_ollama_model()
-        if server.get().connection(start=True) is not None:
+        local = server.get()
+        connection = local.connection(start=True)
+        if connection is not None:
+            local.load(connection, model.id)
             probe_custom_endpoint(local_runtime.PROVIDER_ID, model.id, keep_timed_out=False)
     except Exception:  # noqa: BLE001 - the model is installed; the probe can run again from Settings
         logger.warning("The first check of the model on this computer didn't finish", exc_info=True)

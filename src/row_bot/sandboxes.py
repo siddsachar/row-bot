@@ -148,9 +148,32 @@ def _save(sandbox: Sandbox, folder: Path | None = None) -> None:
             time.sleep(0.05 * (attempt + 1))
 
 
+def _read(path: Path) -> str:
+    """The file's text. Windows refuses opening sandbox.json for a moment while a save replaces it (Access is
+    denied, or in use): read again then, as a save does (a start's wait read it as gone, and a change made then
+    was dropped)."""
+    for attempt in range(5):
+        try:
+            return path.read_text(encoding="utf-8")
+        except OSError as exc:
+            if getattr(exc, "winerror", None) not in {5, 32} or attempt == 4:
+                raise
+            time.sleep(0.05 * (attempt + 1))
+    raise AssertionError("unreachable")
+
+
 def _load(path: Path) -> Sandbox | None:
+    """The sandbox saved at *path*; None if there is none. A file that is there but can't be read raises, so a
+    change is never dropped as if the sandbox were gone."""
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        text = _read(path)
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        logger.warning("Couldn't read sandbox %s (winerror %s)", path.parent.name, getattr(exc, "winerror", None))
+        raise
+    try:
+        data = json.loads(text)
         if not SANDBOX_ID.fullmatch(str(data.get("sandbox_id") or "")):
             return None
         return Sandbox(sandbox_id=data["sandbox_id"], name=str(data.get("name") or "Sandbox")[:60],
@@ -161,7 +184,7 @@ def _load(path: Path) -> Sandbox | None:
                        sign_ins=tuple(str(item) for item in data.get("sign_ins") or [] if isinstance(item, str)),
                        saved_at=float(data.get("saved_at") or 0), used_at=float(data.get("used_at") or 0),
                        noticed_at=float(data.get("noticed_at") or 0), home_port=int(data.get("home_port") or 0))
-    except (OSError, ValueError, TypeError, KeyError):
+    except (ValueError, TypeError, KeyError):
         return None
 
 

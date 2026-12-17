@@ -3289,7 +3289,7 @@ export function SystemSnapshotPanel({
           icon={<ShieldQuestion size={18} aria-hidden />}
           tone="neutral"
           label="Approval level"
-          help="Chosen in each chat, with the shield beside the message box: Ask (the default), Auto, Hands-off or Block. Actions you always allow are listed in Settings › Activity."
+          help="Chosen in each chat, with the shield beside the message box: Ask, Auto, Hands-off or Block. New chats start at the level you last chose (Auto until you choose). Actions you always allow are listed in Settings › Activity."
         />
         {shellAvailable ? (
           <SwitchSetting

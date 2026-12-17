@@ -39,6 +39,7 @@ test('manifest and installed service worker cache only immutable public assets',
   context,
   page,
 }, testInfo) => {
+  const homeReads = watchReads(page);
   await openHome(page);
   // One tag per scheme; both take the colour of the theme the app shows (A3).
   const surface = await page.evaluate(() =>
@@ -93,6 +94,11 @@ test('manifest and installed service worker cache only immutable public assets',
   await page.evaluate(async () => {
     await navigator.serviceWorker.ready;
   });
+  // The first Home's background reads (Buddy, Proactive) answer before the
+  // reload. A read the reload cuts off in a page the worker has claimed never
+  // reports an end to Playwright, so the reloaded page's watch would wait on
+  // it for ever.
+  await homeReads.settled();
   const reads = watchReads(page);
   await page.reload();
   await expect(

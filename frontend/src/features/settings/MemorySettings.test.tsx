@@ -53,14 +53,16 @@ function pending<T>() {
   return { promise, resolve };
 }
 
-it('keeps only settings: the memory switch, graph health and a way to Knowledge', async () => {
+it('keeps only settings: the memory switch, graph health and a row to your memories in Knowledge', async () => {
   render(
     <MemorySettings snapshot={snapshot} loadCatalog={async () => catalog()} />,
   );
   expect(screen.getByRole('switch', { name: 'Enable Memory' })).toBeChecked();
-  expect(screen.getByRole('link', { name: 'Open Knowledge' })).toHaveAttribute(
-    'href',
-    '/app-v2/?tab=knowledge',
+  // The whole row opens Home › Knowledge, with what it holds as its description.
+  const memories = screen.getByRole('link', { name: 'Your memories' });
+  expect(memories).toHaveAttribute('href', '/app-v2/?tab=knowledge');
+  expect(memories).toHaveAccessibleDescription(
+    /^Browse, search and edit them in Home › Knowledge/,
   );
   // Graph health: totals, types and how connected the graph is.
   expect(screen.getByText('599 memories · 956 links')).toBeVisible();
@@ -160,7 +162,7 @@ it('Delete all reads the saved catalog itself and runs the reviewed deletion', a
     />,
   );
   const deleteAll = screen.getByRole('button', {
-    name: 'Delete all knowledge (599)',
+    name: 'Delete all memories (599)',
   });
   // It is bound to the exact saved catalog, so it waits for that read.
   expect(deleteAll).toBeDisabled();
@@ -174,9 +176,9 @@ it('Delete all reads the saved catalog itself and runs the reviewed deletion', a
     [],
   );
   const confirm = screen.getByRole('region', {
-    name: 'Reviewed knowledge deletion',
+    name: 'Reviewed memory deletion',
   });
-  expect(confirm).toHaveTextContent('599 entries will be removed.');
+  expect(confirm).toHaveTextContent('599 memories will be removed.');
   fireEvent.click(
     within(confirm).getByRole('button', { name: 'Confirm permanent deletion' }),
   );
@@ -202,7 +204,7 @@ it.each(['missing', 'unavailable'] as const)(
     );
     await act(async () => undefined);
     expect(
-      screen.getByRole('button', { name: 'Delete all knowledge (599)' }),
+      screen.getByRole('button', { name: 'Delete all memories (599)' }),
     ).toBeDisabled();
   },
 );
@@ -238,7 +240,7 @@ it('on a phone opens Your memories with their count; import, clean-up and the gr
   expect(
     screen.getByRole('link', { name: 'Your memories (599)' }),
   ).toHaveAttribute('href', '/app-v2/?tab=knowledge');
-  expect(screen.queryByRole('link', { name: 'Open Knowledge' })).toBeNull();
+  expect(screen.queryByRole('link', { name: 'Your memories' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Import memories' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Review memory' })).toBeNull();
   expect(

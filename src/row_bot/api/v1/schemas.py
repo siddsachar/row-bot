@@ -11169,17 +11169,28 @@ class NoticeFrame(WireModel):
     notice: Notice
 
 
+class LiveBaseline(WireModel):
+    """The live revisions as the window signed in, before any of its screens read."""
+
+    revision: int = Field(ge=0, le=9007199254740991)
+    topics: dict[LiveTopic, Annotated[int, Field(ge=0, le=9007199254740991)]] = Field(max_length=16)
+
+
 class LiveFrame(WireModel):
     """Which background state changed (B407): topic names and revisions only, never content.
 
     Data of an app-wide live stream `live` frame, and a long poll's answer. A
     client reads a topic again through its own API when its revision moves
     on, and every topic when the epoch (the server process) changes.
+    `baseline` comes only when asked for (`?baseline=1`), on a stream's first
+    frame and a first poll: the topics that moved on since it changed while
+    the window's screens were reading.
     """
 
     epoch: OpaqueId
     revision: int = Field(ge=0, le=9007199254740991)
     topics: dict[LiveTopic, Annotated[int, Field(ge=0, le=9007199254740991)]] = Field(max_length=16)
+    baseline: LiveBaseline | None = None
 
 
 class EventPage(WireModel):
