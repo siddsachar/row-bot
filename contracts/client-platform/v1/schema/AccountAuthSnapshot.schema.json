@@ -23,6 +23,22 @@
       "default": null,
       "title": "Address"
     },
+    "app": {
+      "anyOf": [
+        {
+          "enum": [
+            "row_bot",
+            "own"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "App"
+    },
     "configured": {
       "title": "Configured",
       "type": "boolean"
@@ -63,6 +79,19 @@
       ],
       "default": null,
       "title": "Sign In Blocker"
+    },
+    "sign_in_ends_at": {
+      "anyOf": [
+        {
+          "maxLength": 40,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Sign In Ends At"
     },
     "state": {
       "enum": [

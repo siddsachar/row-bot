@@ -14,6 +14,7 @@ import {
   ArrowLeft,
   ArrowRight,
   BrushCleaning,
+  FileText,
   GitMerge,
   History,
   Import,
@@ -216,6 +217,8 @@ export type KnowledgeHomeProps = {
   onAdd?: () => void;
   /** Import memories: what other assistants know, reviewed before it is saved. */
   onImport?: () => void;
+  /** Documents: the files Row-Bot searches and learns from (Settings › Documents). */
+  onDocuments?: () => void;
   /** Review memory: suggestions to keep, merge, rewrite or remove, approved in a list. */
   onReview?: () => void;
   /** Open the editor's relations and replacement for this memory. */
@@ -539,6 +542,7 @@ export default function KnowledgeHome({
   onEdit,
   onAdd,
   onImport,
+  onDocuments,
   onReview,
   onMerge,
   onDelete,
@@ -881,6 +885,7 @@ export default function KnowledgeHome({
             sources={snapshot.sources}
             onOpen={onEdit}
             onAdd={onAdd}
+            onDocuments={onDocuments}
             onDelete={onDelete && ((id, subject) => void onDelete(id, subject))}
             onShowAll={
               snapshot.truncated && !showingAll ? onShowAll : undefined
@@ -932,7 +937,7 @@ export default function KnowledgeHome({
                 Memories and their connections appear here as Row-Bot learns
                 about you.
               </p>
-              {(onAdd || onImport) && (
+              {(onAdd || onImport || onDocuments) && (
                 <span
                   style={{
                     display: 'flex',
@@ -949,6 +954,11 @@ export default function KnowledgeHome({
                   {onImport && (
                     <Button className="small" onClick={onImport}>
                       Import memories
+                    </Button>
+                  )}
+                  {onDocuments && (
+                    <Button className="small" onClick={onDocuments}>
+                      Add documents
                     </Button>
                   )}
                 </span>
@@ -1156,6 +1166,16 @@ export default function KnowledgeHome({
             {onImport && (
               <IconButton size="sm" label="Import memories" onClick={onImport}>
                 <Import size={15} aria-hidden />
+              </IconButton>
+            )}
+            {onDocuments && (
+              <IconButton
+                size="sm"
+                label="Documents"
+                hint="Documents: files Row-Bot can search and learn from"
+                onClick={onDocuments}
+              >
+                <FileText size={15} aria-hidden />
               </IconButton>
             )}
             {onReview && (

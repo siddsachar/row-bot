@@ -706,6 +706,7 @@ def test_connect_a_provider_shows_a_card_and_asks_nothing(profile, level, person
 
     assert (answer["kind"], answer["provider"], answer["label"]) == ("connect_provider", "openai", "OpenAI API")
     assert "never see" in answer["next"] and person["cards"] == []
+    assert answer["next"].endswith("their next message says when it is.")  # The card has no Continue.
 
 
 def test_a_provider_already_connected_is_said_without_a_card(profile, level, person, monkeypatch):
@@ -715,6 +716,22 @@ def test_a_provider_already_connected_is_said_without_a_card(profile, level, per
 
     assert answer.startswith("Anthropic API is already connected") and person["cards"] == []
 
+
+def test_the_providers_status_says_how_to_connect_one_thats_not_set(profile, monkeypatch):
+    """Asked about providers, Row-Bot learns that a Connect card connects one, with each unset id (5.5.1 S2)."""
+    from row_bot.providers.status import summarize_providers
+
+    for owner in ("row_bot.providers.status", "row_bot.providers.runtime"):
+        monkeypatch.setattr(f"{owner}.provider_status",
+                            lambda provider_id, **_how: {"configured": provider_id == "openai"})
+
+    footer = summarize_providers().splitlines()[-1]
+
+    assert "row_bot_update_setting connect_provider" in footer and "Connect card" in footer
+    ids = footer.rsplit(": ", 1)[1].rstrip(".").split(", ")
+    assert {"openrouter", "xai"} <= set(ids) and "openai" not in ids
+    for provider_id in ("openrouter", "xai"):  # Each id it names is one connect_provider takes.
+        assert json.loads(self_settings.change("connect_provider", provider_id))["provider"] == provider_id
 
 def test_a_provider_row_bot_doesnt_know_is_refused(profile, level, person):
     answer = self_settings.change("connect_provider", "acme-llm")

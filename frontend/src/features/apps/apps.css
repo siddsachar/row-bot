@@ -113,6 +113,10 @@
   padding-left: 32px;
 }
 .apps-library h3,
+/* A line straight in a group's surface (not in a row) gets a row's inset. */
+.app-detail .settings-group-surface > .settings-row-status-line {
+  padding: var(--space-3) var(--space-4);
+}
 .app-detail h3 {
   margin: var(--space-2) 0;
   font-size: var(--text-15);

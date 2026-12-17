@@ -17,7 +17,6 @@ import {
   Cloud,
   Download,
   CloudSun,
-  FileKey,
   Files,
   Folder,
   FolderOpen,
@@ -4762,7 +4761,10 @@ function signedIn(state: AccountState) {
   return state !== 'not_connected' && state !== 'unavailable';
 }
 
-/** Check (or Reconnect when a sign-in expired) and a quiet Disconnect. */
+/**
+ * Check (or Reconnect when a sign-in expired) and a quiet Disconnect. With
+ * `nextInGuide` the open guide holds the one next step, so neither shows.
+ */
 function AccountActions({
   name,
   state,
@@ -4771,6 +4773,7 @@ function AccountActions({
   onReconnect,
   reconnectLabel = 'Reconnect',
   onDisconnect,
+  nextInGuide = false,
 }: {
   name: string;
   state: AccountState;
@@ -4779,11 +4782,12 @@ function AccountActions({
   onReconnect?: () => void;
   reconnectLabel?: string;
   onDisconnect?: () => void;
+  nextInGuide?: boolean;
 }) {
   if (state === 'not_connected') return null;
   return (
     <>
-      {state === 'reconnect' && onReconnect ? (
+      {nextInGuide ? null : state === 'reconnect' && onReconnect ? (
         <Button
           aria-label={`${reconnectLabel}${reconnectLabel === 'Reconnect' ? '' : ' to'} ${name}`}
           disabled={locked}
@@ -4845,11 +4849,11 @@ function AccountRow({
   actions?: ReactNode;
   feedback?: ReactNode;
   guide: ConnectStep[];
-  /** Open the guide although the account is signed in (nothing else fixes it). */
+  /** Open the guide, and drop its "Done", although the account is signed in (nothing else fixes it). */
   guideOpen?: boolean;
   children?: ReactNode;
 }) {
-  const done = signedIn(state);
+  const done = signedIn(state) && !guideOpen;
   return (
     <div className="settings-account" data-setting-anchor={anchor}>
       <SettingsItem
@@ -4870,10 +4874,14 @@ function AccountRow({
       </SettingsItem>
       {children}
       <Disclosure
+        // A new disclosure when the account is signed in or no longer is, so
+        // the guide folds once it is done and opens when it isn't (G1); the
+        // person may still open or fold it in between.
+        key={done ? 'done' : 'to-do'}
         className="settings-group-disclosure settings-divided settings-account-guide"
         summary={`How to set up ${name}`}
-        meta={`${done ? 'Done · ' : ''}${guide.length} steps`}
-        defaultOpen={!done || guideOpen}
+        meta={`${done ? 'Done · ' : ''}${guide.length} ${guide.length === 1 ? 'step' : 'steps'}`}
+        defaultOpen={!done}
       >
         <ConnectSheet title={`Connect ${name}`} titleHidden steps={guide} />
       </Disclosure>
@@ -4892,6 +4900,7 @@ function AccessSwitch({
   help,
   value,
   lists,
+  unavailable,
 }: {
   mutation: SettingsMutationIO;
   field: string;
@@ -4899,6 +4908,8 @@ function AccessSwitch({
   help: string;
   value: boolean | null;
   lists: { field: string; label: string; value: string[]; options: string[] }[];
+  /** Why it can't be turned on yet (no switch then), as Google's partial grant. */
+  unavailable?: string;
 }) {
   const [choosing, setChoosing] = useState(false);
   const total = lists.reduce((sum, list) => sum + list.options.length, 0);
@@ -4924,7 +4935,14 @@ function AccessSwitch({
   );
   return (
     <>
-      {value === null ? (
+      {unavailable ? (
+        <SettingsItem
+          sub
+          label={label}
+          help={help}
+          status={<StatusLine>{unavailable}</StatusLine>}
+        />
+      ) : value === null ? (
         <SettingsItem sub label={label} help={help} status={status} />
       ) : (
         <SwitchSetting
@@ -5125,7 +5143,6 @@ function GoogleAccount({
     gmail.authentication_state,
     calendar.authentication_state,
   ]);
-  const place = usePlace();
   const configured = gmail.configured || calendar.configured;
   const usable = auth && auth.snapshot;
   // Row-Bot's public callback, when this device signs in through it: Google
@@ -5134,6 +5151,29 @@ function GoogleAccount({
   const wrongClient =
     auth?.snapshot?.sign_in_blocker === 'desktop_client' ||
     auth?.snapshot?.sign_in_blocker === 'redirect_not_listed';
+  const [clientId, setClientId] = useState('');
+  const [clientSecret, setClientSecret] = useState('');
+  // A client saved here this visit: after an ended Testing sign-in, signing
+  // in leads only once step 2 has a new client (the fix comes first).
+  const [newClient, setNewClient] = useState(false);
+  // Google lets the person untick Gmail or Calendar: the one left out.
+  const missing = !signedIn(state)
+    ? ''
+    : gmail.authentication_state === 'not_authenticated'
+      ? 'Gmail'
+      : calendar.authentication_state === 'not_authenticated'
+        ? 'Calendar'
+        : '';
+  const allowed = missing === 'Gmail' ? 'Calendar' : 'Gmail';
+  // When Google said the sign-in ends: a client still in Testing.
+  const ends = parseTimestamp(auth?.snapshot?.sign_in_ends_at ?? null);
+  const ended = Boolean(ends && ends.getTime() <= Date.now());
+  const endsOn = ends ? absoluteTime(ends) : '';
+  const testing =
+    'Google ends sign-ins from a client in Testing after 7 days. A Personal mode client (step 1) doesn’t need that.';
+  // Google left one out: its access can't be turned on until it is allowed.
+  const notAllowed = (app: string) =>
+    missing === app ? `Google wasn’t allowed ${app}` : undefined;
   return (
     <AccountRow
       anchor="google"
@@ -5142,13 +5182,32 @@ function GoogleAccount({
       tone="5"
       state={state}
       meta={
-        state === 'reconnect'
-          ? 'Gmail and Calendar · the sign-in expired or was turned down'
-          : state === 'unchecked'
-            ? 'Gmail and Calendar · signed in; Check confirms it works'
-            : signedIn(state)
-              ? 'Gmail and Calendar'
-              : 'Gmail and Calendar. Sending and changes always ask first.'
+        state === 'reconnect' && ended ? (
+          `Google ended this sign-in on ${endsOn}: its client is in Testing, and Google ends those after 7 days. Make a Personal mode client (step 1), then sign in once more.`
+        ) : state === 'reconnect' ? (
+          'Gmail and Calendar · the sign-in expired or was turned down'
+        ) : missing ? (
+          <>
+            {allowed} only · Google wasn’t allowed {missing}.{' '}
+            {usable && auth.canSignIn && (
+              <Button
+                className="settings-link"
+                disabled={auth.locked}
+                onClick={auth.start}
+              >
+                Allow {missing} too
+              </Button>
+            )}
+          </>
+        ) : ends && signedIn(state) ? (
+          `Gmail and Calendar · this sign-in ends on ${endsOn}. ${testing}`
+        ) : state === 'unchecked' ? (
+          'Gmail and Calendar · signed in; Check confirms it works'
+        ) : signedIn(state) ? (
+          'Gmail and Calendar'
+        ) : (
+          'Gmail and Calendar. Sending and changes always ask first.'
+        )
       }
       actions={
         usable && (
@@ -5159,73 +5218,103 @@ function GoogleAccount({
             onCheck={auth.check}
             onReconnect={configured && auth.canSignIn ? auth.start : undefined}
             onDisconnect={auth.disconnect}
+            nextInGuide={ended}
           />
         )
       }
       feedback={auth?.feedback}
+      guideOpen={ended}
       guide={[
-        {
-          id: 'project',
-          text: 'Sign in to Google Cloud and create a project for Row-Bot. Any name works.',
-          link: {
-            href: ACCOUNT_LINKS.googleProject,
-            label: 'Create a project',
-          },
-        },
-        {
-          id: 'apis',
-          text: 'Turn on the Gmail and Google Calendar APIs for that project, in one step.',
-          link: {
-            href: ACCOUNT_LINKS.googleApis,
-            label: 'Turn on both APIs',
-          },
-        },
-        {
-          id: 'branding',
-          text: 'Give your sign-in a name, such as “My Row-Bot”, and your email address.',
-          link: {
-            href: ACCOUNT_LINKS.googleBranding,
-            label: 'Open Branding',
-          },
-        },
-        {
-          id: 'audience',
-          text: 'Choose External, then add your own Google address as a test user.',
-          link: {
-            href: ACCOUNT_LINKS.googleAudience,
-            label: 'Open Audience',
-          },
-        },
         redirect
           ? {
-              id: 'client',
-              text: 'Create a client of type Web application, add this address under Authorised redirect URIs, and download its file straight away: Google shows its secret only then. Choose that file under Google sign-in file; any file name works.',
+              id: 'quick',
+              text: 'Open Google’s Quick setup for your own account. Keep the project Google suggests, choose Web application, add this address under Authorized redirect URIs, keep “Use this client for an AI-powered agent” ticked, agree to Google’s policy and choose Continue. It works only for your Google account, so Google doesn’t need to verify it.',
               link: {
-                href: ACCOUNT_LINKS.googleClient,
-                label: 'Create the client',
+                href: ACCOUNT_LINKS.googlePersonalWeb,
+                label: 'Open Quick setup',
               },
               copy: { value: redirect, label: 'Google redirect URI' },
-              done: configured && !wrongClient,
+              // An ended Testing sign-in needs a new client: this step is the fix.
+              done: configured && !wrongClient && !ended,
             }
           : {
-              id: 'client',
-              text: 'Create a client of type Desktop app and download its file straight away: Google shows its secret only then. Choose that file under Google sign-in file; any file name works.',
+              id: 'quick',
+              text: 'Open Google’s Quick setup for your own account. Keep the project Google suggests, Desktop app and “Use this client for an AI-powered agent”, agree to Google’s policy and choose Continue. It works only for your Google account, so Google doesn’t need to verify it.',
               link: {
-                href: ACCOUNT_LINKS.googleClient,
-                label: 'Create the client',
+                href: ACCOUNT_LINKS.googlePersonalDesktop,
+                label: 'Open Quick setup',
               },
-              done: configured,
+              done: configured && !ended,
             },
         {
+          id: 'client',
+          text: 'Paste the Client ID and Client secret Google shows. They stay in your keychain.',
+          done: configured && !wrongClient && !ended,
+          children: usable && (
+            <form
+              className="stack"
+              onSubmit={(event) => {
+                event.preventDefault();
+                auth.saveGoogleClient(clientId, clientSecret);
+                setNewClient(true);
+                setClientSecret('');
+              }}
+            >
+              <Field label="Client ID">
+                <Input
+                  value={clientId}
+                  autoComplete="off"
+                  spellCheck={false}
+                  placeholder={
+                    configured
+                      ? 'Saved; paste another to replace it'
+                      : 'Ends in …apps.googleusercontent.com'
+                  }
+                  onChange={(event) => setClientId(event.target.value)}
+                />
+              </Field>
+              <Field label="Client secret">
+                <Input
+                  type="password"
+                  value={clientSecret}
+                  autoComplete="off"
+                  spellCheck={false}
+                  onChange={(event) => setClientSecret(event.target.value)}
+                />
+              </Field>
+              <div className="action-cluster">
+                <Button
+                  type="submit"
+                  className="small"
+                  aria-label="Save Google client"
+                  disabled={
+                    auth.locked || !clientId.trim() || !clientSecret.trim()
+                  }
+                >
+                  Save
+                </Button>
+                <span className="muted">or use a client file you have</span>
+                <SignInFileButton
+                  disabled={auth.locked}
+                  onFile={(file) => {
+                    if (file) setNewClient(true);
+                    auth.importFile(file);
+                  }}
+                />
+              </div>
+            </form>
+          ),
+        },
+        {
           id: 'authenticate',
-          text: 'Sign in to Google in your browser. While your Google app is in Testing, Google asks you to sign in again every 7 days; publishing it in Audience stops that, and Google then warns that the app is unverified, which is fine for your own use.',
-          done: signedIn(state),
+          text: 'Sign in with Google in your browser, and allow Gmail and Calendar.',
+          done: signedIn(state) && !ended,
           children:
             usable &&
             (auth.canSignIn ? (
               <div className="action-cluster">
                 <Button
-                  variant="primary"
+                  variant={ended && !newClient ? undefined : 'primary'}
                   className="small"
                   disabled={auth.locked || !configured}
                   onClick={auth.start}
@@ -5245,6 +5334,7 @@ function GoogleAccount({
         label="Gmail access"
         help="Search, read and draft email. Sending always asks first."
         value={gmail.enabled}
+        unavailable={notAllowed('Gmail')}
         lists={[
           {
             field: 'gmail.operations',
@@ -5266,6 +5356,7 @@ function GoogleAccount({
         label="Calendar access"
         help="See and add events. Moving or deleting asks first."
         value={calendar.enabled}
+        unavailable={notAllowed('Calendar')}
         lists={[
           {
             field: 'calendar.operations',
@@ -5282,26 +5373,6 @@ function GoogleAccount({
             ],
           },
         ]}
-      />
-      <SettingsItem
-        sub
-        label="Google sign-in file"
-        help={`The client file from your Google Cloud project: a Desktop app, or a Web application to sign in from other devices. Its location stays ${place.on}.`}
-        bind={false}
-        control={
-          <>
-            <span className="settings-folder-chip">
-              <FileKey size={14} aria-hidden />
-              <span>{configured ? 'File saved' : 'No file yet'}</span>
-            </span>
-            {usable && (
-              <SignInFileButton
-                disabled={auth.locked}
-                onFile={auth.importFile}
-              />
-            )}
-          </>
-        }
       />
     </AccountRow>
   );
@@ -5537,10 +5608,11 @@ function XAccount({
 }
 
 /**
- * Outlook through the person's own Microsoft app (N10): the one-time app
- * registration in steps, the app's client ID, and a sign-in here (this
- * computer's browser) or with a code from any other device. Mail and
- * Calendar share the sign-in and each have a switch.
+ * Outlook (N10, O1): a sign-in with Row-Bot's Microsoft app, here (this
+ * computer's browser) or with a code from any other device. The person's
+ * own app registration, in steps, is an option under the sign-in; it is the
+ * guide itself while Row-Bot has no app of its own. Mail and Calendar share
+ * the sign-in and each have a switch.
  */
 function OutlookAccount({
   mail,
@@ -5561,8 +5633,131 @@ function OutlookAccount({
   const usable = auth && auth.snapshot;
   const address = auth?.snapshot?.address ?? mail.address ?? '';
   const byCode = auth?.snapshot?.sign_in === 'device';
+  // Row-Bot's own Microsoft app: nothing to register, so signing in is the guide.
+  const rowBotApp = auth?.snapshot?.app === 'row_bot';
+  const ownApp = configured && !rowBotApp;
   const [clientId, setClientId] = useState('');
   const [tenant, setTenant] = useState('');
+  const ownSteps: ConnectStep[] = [
+    {
+      id: 'register',
+      text: 'In Microsoft Entra, open App registrations and choose New registration. Name it Row-Bot.',
+      link: {
+        href: ACCOUNT_LINKS.microsoftRegistrations,
+        label: 'Open App registrations',
+      },
+      done: ownApp,
+    },
+    {
+      id: 'accounts',
+      text: 'Under Supported account types, choose accounts in any organizational directory and personal Microsoft accounts. That covers a work mailbox (GoDaddy’s Microsoft 365, say) and outlook.com.',
+      done: ownApp,
+    },
+    {
+      id: 'platform',
+      text: 'Under Redirect URI, choose Public client/native (mobile & desktop) and enter this address. Then, in Authentication, turn on Allow public client flows, so you can sign in with a code from a phone. No client secret is needed.',
+      copy: { value: 'http://localhost', label: 'Redirect URI' },
+      done: ownApp,
+    },
+    {
+      id: 'permissions',
+      text: 'In API permissions, add these Microsoft Graph delegated permissions.',
+      copy: {
+        value: OUTLOOK_PERMISSIONS,
+        label: 'Microsoft Graph permissions',
+      },
+      done: ownApp,
+    },
+    {
+      id: 'client',
+      text: 'Paste the Application (client) ID from the app’s Overview. Add the Directory (tenant) ID only to keep sign-in to your own organization.',
+      done: ownApp,
+      children: usable && (
+        <form
+          className="stack"
+          onSubmit={(event) => {
+            event.preventDefault();
+            auth.saveApp(clientId, tenant);
+          }}
+        >
+          <Field label="Application (client) ID">
+            <Input
+              value={clientId}
+              autoComplete="off"
+              spellCheck={false}
+              placeholder={
+                ownApp
+                  ? 'Saved; paste another to replace it'
+                  : '1a2b3c4d-1a2b-1a2b-1a2b-1a2b3c4d5e6f'
+              }
+              onChange={(event) => setClientId(event.target.value)}
+            />
+          </Field>
+          <Field label="Directory (tenant) ID (optional)">
+            <Input
+              value={tenant}
+              autoComplete="off"
+              spellCheck={false}
+              placeholder="Any organization or personal account"
+              onChange={(event) => setTenant(event.target.value)}
+            />
+          </Field>
+          <div className="action-cluster">
+            <Button
+              type="submit"
+              className="small"
+              disabled={auth.locked || !clientId.trim()}
+            >
+              Save
+            </Button>
+          </div>
+        </form>
+      ),
+    },
+  ];
+  const signIn: ConnectStep = {
+    id: 'authenticate',
+    text: byCode
+      ? 'Sign in to Microsoft with a code: Row-Bot shows it here, and you enter it on Microsoft’s page on this device or any other.'
+      : 'Sign in to Microsoft in your browser.',
+    done: signedIn(state),
+    children: usable && (
+      <>
+        {auth.canSignIn ? (
+          <div className="action-cluster">
+            <Button
+              variant="primary"
+              className="small"
+              disabled={auth.locked || !configured}
+              onClick={auth.start}
+            >
+              {byCode ? 'Sign in with a code' : 'Sign in with Microsoft'}
+            </Button>
+          </div>
+        ) : (
+          <p className="muted">{auth.blocked}</p>
+        )}
+        <p className="settings-help">
+          On a work mailbox your provider manages (GoDaddy, say), Microsoft may
+          show “Need admin approval”: only an admin can approve new apps there.
+          Ask your Microsoft 365 admin, or GoDaddy, to approve Row-Bot.
+        </p>
+        {rowBotApp && (
+          <Disclosure
+            className="settings-group-disclosure"
+            summary="Use your own Microsoft app"
+            meta="Optional"
+          >
+            <ConnectSheet
+              title="Connect Outlook with your own Microsoft app"
+              titleHidden
+              steps={ownSteps}
+            />
+          </Disclosure>
+        )}
+      </>
+    ),
+  };
   return (
     <AccountRow
       anchor="outlook"
@@ -5577,7 +5772,9 @@ function OutlookAccount({
             ? `${address || 'Signed in'} · Check confirms it works`
             : signedIn(state)
               ? address || 'Mail and calendar'
-              : 'Mail and calendar through your own Microsoft app. Sending and invitations always ask first.'
+              : rowBotApp
+                ? 'Mail and calendar. Sending and invitations always ask first.'
+                : 'Mail and calendar through your own Microsoft app. Sending and invitations always ask first.'
       }
       actions={
         usable && (
@@ -5594,114 +5791,7 @@ function OutlookAccount({
       }
       feedback={auth?.feedback}
       guideOpen={state === 'reconnect' && !configured}
-      guide={[
-        {
-          id: 'register',
-          text: 'In Microsoft Entra, open App registrations and choose New registration. Name it Row-Bot.',
-          link: {
-            href: ACCOUNT_LINKS.microsoftRegistrations,
-            label: 'Open App registrations',
-          },
-          done: configured,
-        },
-        {
-          id: 'accounts',
-          text: 'Under Supported account types, choose accounts in any organizational directory and personal Microsoft accounts. That covers a work mailbox (GoDaddy’s Microsoft 365, say) and outlook.com.',
-          done: configured,
-        },
-        {
-          id: 'platform',
-          text: 'Under Redirect URI, choose Public client/native (mobile & desktop) and enter this address. Then, in Authentication, turn on Allow public client flows, so you can sign in with a code from a phone. No client secret is needed.',
-          copy: { value: 'http://localhost', label: 'Redirect URI' },
-          done: configured,
-        },
-        {
-          id: 'permissions',
-          text: 'In API permissions, add these Microsoft Graph delegated permissions.',
-          copy: {
-            value: OUTLOOK_PERMISSIONS,
-            label: 'Microsoft Graph permissions',
-          },
-          done: configured,
-        },
-        {
-          id: 'client',
-          text: 'Paste the Application (client) ID from the app’s Overview. Add the Directory (tenant) ID only to keep sign-in to your own organization.',
-          done: configured,
-          children: usable && (
-            <form
-              className="stack"
-              onSubmit={(event) => {
-                event.preventDefault();
-                auth.saveApp(clientId, tenant);
-              }}
-            >
-              <Field label="Application (client) ID">
-                <Input
-                  value={clientId}
-                  autoComplete="off"
-                  spellCheck={false}
-                  placeholder={
-                    configured
-                      ? 'Saved; paste another to replace it'
-                      : '1a2b3c4d-1a2b-1a2b-1a2b-1a2b3c4d5e6f'
-                  }
-                  onChange={(event) => setClientId(event.target.value)}
-                />
-              </Field>
-              <Field label="Directory (tenant) ID (optional)">
-                <Input
-                  value={tenant}
-                  autoComplete="off"
-                  spellCheck={false}
-                  placeholder="Any organization or personal account"
-                  onChange={(event) => setTenant(event.target.value)}
-                />
-              </Field>
-              <div className="action-cluster">
-                <Button
-                  type="submit"
-                  className="small"
-                  disabled={auth.locked || !clientId.trim()}
-                >
-                  Save
-                </Button>
-              </div>
-            </form>
-          ),
-        },
-        {
-          id: 'authenticate',
-          text: byCode
-            ? 'Sign in to Microsoft with a code: Row-Bot shows it here, and you enter it on Microsoft’s page on this device or any other.'
-            : 'Sign in to Microsoft in your browser.',
-          done: signedIn(state),
-          children: usable && (
-            <>
-              {auth.canSignIn ? (
-                <div className="action-cluster">
-                  <Button
-                    variant="primary"
-                    className="small"
-                    disabled={auth.locked || !configured}
-                    onClick={auth.start}
-                  >
-                    {byCode ? 'Sign in with a code' : 'Sign in with Microsoft'}
-                  </Button>
-                </div>
-              ) : (
-                <p className="muted">{auth.blocked}</p>
-              )}
-              <p className="settings-help">
-                On a work mailbox your provider manages (GoDaddy, say),
-                Microsoft may show “Need admin approval”: only an admin can
-                approve new apps there. Ask your Microsoft 365 admin, or
-                GoDaddy, to approve your Row-Bot app.
-              </p>
-            </>
-          ),
-        },
-      ]}
+      guide={rowBotApp ? [signIn] : [...ownSteps, signIn]}
     >
       {/* Its switches once signed in: until then the guide is the one next step. */}
       {signedIn(state) && mail.enabled !== null && (

@@ -1,5 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, Laptop, Plus, Search, Trash2 } from 'lucide-react';
+import {
+  ArrowDown,
+  ArrowUp,
+  FileText,
+  Laptop,
+  Plus,
+  Search,
+  Trash2,
+} from 'lucide-react';
 import type { KnowledgeGraphNode } from './KnowledgeHome';
 import { typeSlot } from './knowledge-palette';
 import { When, plural } from './home-format';
@@ -65,6 +73,7 @@ export function PhoneMemoryList({
   onOpen,
   onDelete,
   onAdd,
+  onDocuments,
   onShowAll,
 }: {
   nodes: readonly KnowledgeGraphNode[];
@@ -75,6 +84,8 @@ export function PhoneMemoryList({
   onOpen: (id: string) => void;
   onDelete?: (id: string, subject: string) => void;
   onAdd?: () => void;
+  /** Documents: the files Row-Bot searches and learns from (Settings › Documents). */
+  onDocuments?: () => void;
   /** Load the memories not loaded yet (only some are). */
   onShowAll?: () => void;
 }) {
@@ -141,7 +152,16 @@ export function PhoneMemoryList({
       <div className="phone-memory-empty">
         <strong>No memories yet</strong>
         <p>Row-Bot remembers what it learns about you as you chat.</p>
-        {onAdd && <Button onClick={onAdd}>Add memory</Button>}
+        {(onAdd || onDocuments) && (
+          <div className="phone-memory-empty-actions">
+            {onAdd && <Button onClick={onAdd}>Add memory</Button>}
+            {onDocuments && (
+              <Button variant="secondary" onClick={onDocuments}>
+                Add documents
+              </Button>
+            )}
+          </div>
+        )}
       </div>
     );
   return (
@@ -170,6 +190,17 @@ export function PhoneMemoryList({
             onClick={onAdd}
           >
             <Plus size={20} aria-hidden />
+          </IconButton>
+        )}
+        {onDocuments && (
+          <IconButton
+            label="Documents"
+            hint="Documents: files Row-Bot can search and learn from"
+            variant="secondary"
+            className="phone-memory-add"
+            onClick={onDocuments}
+          >
+            <FileText size={20} aria-hidden />
           </IconButton>
         )}
       </div>

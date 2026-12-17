@@ -149,8 +149,10 @@ def s9_claude_plan(state: str, set_up_again: bool = False, x_fixture_token: str 
 
     def _update(cfg: dict) -> None:
         entry = cfg.setdefault("providers", {}).setdefault("claude_subscription", {"provider_id": "claude_subscription"})
-        # A model list an earlier spec's sign-in saved would make "signed out" read "Claude signed you out".
-        entry.pop("catalog_cache", None)
+        # An earlier spec's sign-in (its "signed in here" mark, a reply's context window, its model list) would
+        # make "signed out" read "Claude signed you out".
+        for used_here in ("catalog_cache", "signed_in_here", "context_windows"):
+            entry.pop(used_here, None)
         if set_up_again:
             entry["set_up_again"] = True
         else:

@@ -5,7 +5,8 @@
   at once as it always did; the moment is for later, at a break two hours on, and only if the workflow
   hasn't completed a run since.
 - **Sign-ins**: Monitor's kept checks (they run on their own schedule). A sign-in check that turns to an
-  error becomes one moment; the first pass only remembers where things stand.
+  error becomes one moment; the first pass only remembers where things stand. An account set up in Apps
+  (Google, Outlook, X) is left to Needs you, which already lists it once.
 """
 from __future__ import annotations
 
@@ -96,7 +97,10 @@ class SignInWatcher(Watcher):
 
     @staticmethod
     def _sign_in(check: dict[str, Any]) -> bool:
-        return (check.get("fix") or {}).get("kind") == "reconnect_account"
+        # An account set up in Apps (Google, Outlook, X) already needs the person in Needs you, once per
+        # account; a moment as well would say it twice (H1). Its watchers pause until it is signed in again.
+        fix = check.get("fix") or {}
+        return fix.get("kind") == "reconnect_account" and not str(fix.get("href") or "").startswith("/settings/apps/")
 
     def scan(self, cursor: dict[str, Any], now: float) -> tuple[list[Candidate], dict[str, Any]]:
         before: dict[str, str] | None = cursor.get("status")

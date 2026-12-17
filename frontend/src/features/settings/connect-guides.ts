@@ -164,13 +164,14 @@ export const START_NOTES: Record<string, string> = {
 export const ACCOUNT_LINKS = {
   githubToken: 'https://github.com/settings/personal-access-tokens/new',
   githubCli: 'https://cli.github.com/',
-  // Google's own setup pages, in the order the guide uses them (checked 2026-10-05).
-  googleProject: 'https://console.cloud.google.com/projectcreate',
-  googleApis:
-    'https://console.cloud.google.com/flows/enableapi?apiid=gmail.googleapis.com,calendar-json.googleapis.com',
-  googleBranding: 'https://console.cloud.google.com/auth/branding',
-  googleAudience: 'https://console.cloud.google.com/auth/audience',
-  googleClient: 'https://console.cloud.google.com/auth/clients/create',
+  // Google's Quick setup for personal use (Personal mode): one page makes the
+  // project and the client, for the person's own account only, with no
+  // verification (checked 2026-12-16). Desktop app here; Web application to
+  // sign in from another device through Row-Bot's public address.
+  googlePersonalDesktop:
+    'https://console.cloud.google.com/auth/overview/personal?apis=ws,wsmcp,tasksmcp&clientType=desktop&isAgent=true',
+  googlePersonalWeb:
+    'https://console.cloud.google.com/auth/overview/personal?apis=ws,wsmcp,tasksmcp&clientType=web&isAgent=true',
   xPortal: 'https://developer.x.com/en/portal/dashboard',
   // Microsoft Entra's app registrations, where Outlook's own app is made (checked 2026-10-22).
   microsoftRegistrations:
