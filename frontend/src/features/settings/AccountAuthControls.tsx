@@ -136,7 +136,7 @@ export type AccountAuth = {
   check: () => void;
   /** Sign in (again): in the browser here, or with a code from another device. */
   start: () => void;
-  /** Asks to remove the local tokens (confirmed in `feedback`). */
+  /** Asks to remove the saved sign-in (confirmed in `feedback`). */
   disconnect: () => void;
   /**
    * Asks to remove one X account (N7), confirmed in `feedback`: its numeric
@@ -375,7 +375,7 @@ export function useAccountAuth(
                 void send('disconnect', '', removing?.id ?? '');
               }}
             >
-              {removing ? `Remove ${removing.handle}` : 'Remove local tokens'}
+              {removing ? `Remove ${removing.handle}` : 'Remove sign-in'}
             </Button>
             <Button
               variant="ghost"

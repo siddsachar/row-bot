@@ -334,7 +334,7 @@ it('confirms a disconnect before removing the local sign-in', async () => {
   expect(
     screen.getByRole('link', { name: /Google’s connections page/ }),
   ).toHaveAttribute('href', 'https://myaccount.google.com/connections');
-  fireEvent.click(screen.getByRole('button', { name: 'Remove local tokens' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Remove sign-in' }));
   await waitFor(() =>
     expect(controller.accountAuthCommand).toHaveBeenCalledWith(
       'google',
