@@ -1,12 +1,15 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import {
   ChevronDown,
+  CircleCheck,
+  CircleX,
   Hash,
   MessageCircle,
   MessageSquare,
   MessagesSquare,
   MoreHorizontal,
   Send,
+  TriangleAlert,
   type LucideIcon,
 } from 'lucide-react';
 import {
@@ -28,7 +31,7 @@ import {
   SummaryChip,
 } from './anatomy';
 import { ConnectSheet, CopyValue, type ConnectStep } from './ConnectSheet';
-import { CHANNEL_GUIDES, START_NOTES } from './connect-guides';
+import { CHANNEL_GUIDES, START_NOTES, slackAppLink } from './connect-guides';
 
 export type ChannelFieldStatus = {
   key: string;
@@ -39,6 +42,8 @@ export type ChannelFieldStatus = {
   configured: boolean | null;
   source: string;
   fingerprint: string;
+  /** What the service said a saved secret reaches ("@row_bot in Acme"), when it was saved (S1). */
+  checked_as?: string | null;
   externally_managed: boolean;
   writable: boolean;
   /** A switch's current value (toggle fields only). */
@@ -119,6 +124,8 @@ export type ChannelReceipt = {
   status: string;
   operation?: ChannelOperation | null;
   code?: string | null;
+  /** Why the service refused a secret being saved (S1). */
+  detail?: string | null;
   pairing_code?: string | null;
   channel?: ChannelStatus | null;
 };
@@ -131,6 +138,8 @@ type State = {
   pending: Attempt | null;
   busy: '' | 'read' | 'review' | 'execute';
   message: string;
+  /** What the service said about a value just saved, under its field (S1). */
+  notes: Record<string, FieldNote>;
   pairingCode: string;
   refresh: number;
   active: boolean;
@@ -141,6 +150,7 @@ export function createChannelSettingsSession() {
     page: null,
     query: '',
     drafts: {},
+    notes: {},
     reviewed: null,
     pending: null,
     busy: '',
@@ -163,8 +173,16 @@ export function createChannelSettingsSession() {
       return () => listeners.delete(listener);
     },
     update,
-    setDraft: (key: string, value: string) =>
-      update({ drafts: { ...state.drafts, [key]: value }, reviewed: null }),
+    setDraft: (key: string, value: string) => {
+      // Editing a value the service refused clears what it said.
+      const notes = { ...state.notes };
+      delete notes[key];
+      update({
+        drafts: { ...state.drafts, [key]: value },
+        notes,
+        reviewed: null,
+      });
+    },
     beginRead: () => {
       const abort = new AbortController();
       if (!state.active) abort.abort();
@@ -182,6 +200,7 @@ export function createChannelSettingsSession() {
         page: null,
         query: '',
         drafts: {},
+        notes: {},
         reviewed: null,
         pending: null,
         busy: '',
@@ -290,15 +309,48 @@ function configuredLabel(channel: ChannelStatus): string {
 }
 
 /** "Saved via …" in words; an environment value says so (parity row 44). */
-function savedLine(field: ChannelFieldStatus): string {
+/** A field's or a save's status in the card's small text, with its icon (S1). */
+type FieldNote = { text: string; tone: 'success' | 'warning' | 'danger' | '' };
+const NOTE_ICONS: Record<FieldNote['tone'], LucideIcon | null> = {
+  success: CircleCheck,
+  warning: TriangleAlert,
+  danger: CircleX,
+  '': null,
+};
+function FieldStatus({ note }: { note: FieldNote }) {
+  const Icon = NOTE_ICONS[note.tone];
+  return (
+    <p role="status" className="settings-field-status" data-tone={note.tone}>
+      {Icon && <Icon size={14} aria-hidden />}
+      <span>{note.text}</span>
+    </p>
+  );
+}
+
+function savedLine(field: ChannelFieldStatus): FieldNote | null {
   // An empty field already says nothing is saved.
-  if (field.configured === false) return '';
-  if (field.configured !== true) return 'Saved state unavailable.';
+  if (field.configured === false) return null;
+  if (field.configured !== true)
+    return { text: 'Saved state unavailable.', tone: 'warning' };
   if (field.source === 'environment')
-    return 'Supplied by the environment. Saving a value here overrides it.';
+    return {
+      text: 'Supplied by the environment. Saving a value here overrides it.',
+      tone: '',
+    };
   if (field.source === 'legacy api_keys')
-    return 'Saved in the older key store; Row-Bot moves it to the channel keyring at start.';
-  return `Saved via ${field.source || 'channel storage'}${field.fingerprint ? ` (${field.fingerprint})` : ''}.`;
+    return {
+      text: 'Saved in the older key store; Row-Bot moves it to your keychain at start.',
+      tone: '',
+    };
+  const where =
+    !field.source || field.source === 'channel keyring'
+      ? 'your keychain'
+      : field.source;
+  // What the service said it reaches when it was saved (S1).
+  return {
+    text: `Saved in ${where}${field.checked_as ? ` · it’s ${field.checked_as}` : ''}`,
+    tone: 'success',
+  };
 }
 
 /**
@@ -374,6 +426,8 @@ export default function ChannelSettings({
   voiceSpeaks,
 }: ChannelSettingsProps) {
   const state = useSyncExternalStore(session.subscribe, session.getSnapshot);
+  // Slack's app follows a thread without a mention only when the person ticks it (S1).
+  const [slackThreads, setSlackThreads] = useState(false);
   // Outward or unlinking actions ask first: a test message to the person's
   // own account, and WhatsApp's Reset session.
   const [confirm, setConfirm] = useState<{
@@ -576,23 +630,41 @@ export default function ChannelSettings({
       if (!session.getSnapshot().active) return false;
       if (receipt.command_id !== attempt.command.command_id) throw Error();
       if (receipt.status === 'completed') {
+        // A secret the service refused isn't saved: it stays in its field to fix (S1).
+        const refused = receipt.code === 'channel_secret_rejected';
         const fieldKey = attempt.command.payload.field_key;
+        const draftKey = `${attempt.command.payload.channel_id}:${fieldKey}`;
         const drafts = { ...session.getSnapshot().drafts };
-        if (fieldKey)
-          delete drafts[`${attempt.command.payload.channel_id}:${fieldKey}`];
+        const notes = { ...session.getSnapshot().notes };
+        if (fieldKey && !refused) delete drafts[draftKey];
+        if (fieldKey) delete notes[draftKey];
+        if (fieldKey && refused)
+          notes[draftKey] = {
+            text: receipt.detail ?? 'That wasn’t accepted. Copy it again.',
+            tone: 'danger',
+          };
+        if (fieldKey && receipt.code === 'channel_secret_unchecked')
+          notes[draftKey] = {
+            text: 'Saved in your keychain · Row-Bot couldn’t reach the service to check it',
+            tone: 'warning',
+          };
         session.update({
           pending: null,
           busy: '',
           drafts,
+          notes,
           pairingCode: receipt.pairing_code ?? '',
-          message:
-            receipt.code === 'channel_start_failed'
+          message: refused
+            ? ''
+            : receipt.code === 'channel_start_failed'
               ? 'The adapter reported that it did not start. Review its configuration.'
-              : attempt.command.payload.operation === 'test'
-                ? 'Test message sent. Check the channel on your phone.'
-                : 'Channel action completed.',
+              : receipt.code === 'channel_secret_unchecked'
+                ? ''
+                : attempt.command.payload.operation === 'test'
+                  ? 'Test message sent. Check the channel on your phone.'
+                  : 'Channel action completed.',
         });
-        return receipt.code !== 'channel_start_failed';
+        return !refused && receipt.code !== 'channel_start_failed';
       } else if (receipt.status === 'rejected') {
         session.update({
           pending: null,
@@ -667,13 +739,17 @@ export default function ChannelSettings({
   const fieldEditor = (channel: ChannelStatus, field: ChannelFieldStatus) => {
     if (field.field_type === 'toggle') return switchRow(channel, field);
     const draftKey = `${channel.channel_id}:${field.key}`;
+    // What the service just said about this value, else how it is saved.
+    const note = state.notes[draftKey] ?? savedLine(field);
     return (
       <div className="stack" key={field.key}>
-        <Field
-          label={field.configured ? `Replace ${field.label}` : field.label}
-          hint={field.help_text || undefined}
-        >
+        <Field label={field.label} hint={field.help_text || undefined}>
           <Input
+            placeholder={
+              field.configured
+                ? 'Saved; paste another to replace it'
+                : undefined
+            }
             type={
               field.field_type === 'password'
                 ? 'password'
@@ -688,12 +764,8 @@ export default function ChannelSettings({
             onChange={(event) => session.setDraft(draftKey, event.target.value)}
           />
         </Field>
-        {(savedLine(field) || field.externally_managed) && (
-          <p>
-            {savedLine(field)}
-            {field.externally_managed ? ' Managed by the server operator.' : ''}
-          </p>
-        )}
+        {note && <FieldStatus note={note} />}
+        {field.externally_managed && <p>Managed by the server operator.</p>}
       </div>
     );
   };
@@ -725,6 +797,29 @@ export default function ChannelSettings({
     const guide = CHANNEL_GUIDES[channel.channel_id];
     const steps: ConnectStep[] = (guide ?? []).map((step, index) => {
       const field = step.field ? fields.get(step.field) : undefined;
+      if (step.slackApp)
+        return {
+          id: `guide-${index}`,
+          text: step.text,
+          link: {
+            href: slackAppLink(slackThreads),
+            label: 'Create the Slack app',
+          },
+          done: fields.get('bot_token')?.configured === true,
+          children: (
+            <label className="connect-check">
+              <input
+                type="checkbox"
+                checked={slackThreads}
+                onChange={(event) => setSlackThreads(event.target.checked)}
+              />
+              <span>
+                Also answer replies in a thread without a mention. Slack then
+                lets the app read messages in the channels you add it to.
+              </span>
+            </label>
+          ),
+        };
       return {
         id: `guide-${index}`,
         text: step.text,
@@ -977,11 +1072,7 @@ export default function ChannelSettings({
                     <li key={field.key}>
                       <strong>{field.label}</strong>
                       <span>
-                        {field.configured === true
-                          ? `Saved via ${field.source || 'channel storage'}${field.fingerprint ? ` (${field.fingerprint})` : ''}`
-                          : field.configured === false
-                            ? 'Not saved'
-                            : 'Saved state unavailable'}
+                        {savedLine(field)?.text ?? 'Not saved'}
                         {field.externally_managed
                           ? ' · Managed by the server operator'
                           : ''}

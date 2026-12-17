@@ -1,7 +1,8 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { Download, ExternalLink, Settings2 } from 'lucide-react';
+import { Download, ExternalLink, Server, Settings2 } from 'lucide-react';
 import { Button } from '../../ui/primitives';
+import { useInDocker } from './useInDocker';
 
 /** One way to run models on this computer, as an equal row. */
 type Way = {
@@ -45,10 +46,12 @@ export const LOCAL_WAYS: readonly Way[] = [
 ];
 
 /**
- * Every way to run models on this computer, with equal weight: Ollama, LM
- * Studio, vLLM, a llama.cpp server of your own, and Row-Bot's own download.
- * None is primary. A row's Set up opens its details below it (Ollama's steps,
- * Row-Bot's download) or the server form with that runtime picked.
+ * Every way to run models on this computer: Ollama, LM Studio, vLLM, a
+ * llama.cpp server of your own, and Row-Bot's own download. With equal weight,
+ * except that setup leads with Row-Bot's download, open and recommended, when
+ * nothing runs here yet (launch P1-3). A row's Set up opens its details below
+ * it (Ollama's steps, Row-Bot's download) or the server form with that runtime
+ * picked.
  */
 export default function LocalWays({
   ollama,
@@ -58,6 +61,8 @@ export default function LocalWays({
   from,
   open,
   onOpen,
+  lead = false,
+  leaveOut = [],
 }: {
   /** Ollama's own steps (install, start, pull), shown under its row. */
   ollama?: ReactNode;
@@ -70,35 +75,77 @@ export default function LocalWays({
   /** The row whose details show (controlled), and its change. */
   open?: Way['id'] | null;
   onOpen?: (id: Way['id'] | null) => void;
+  /** Nothing runs here yet: Row-Bot's download comes first, open (P1-3). */
+  lead?: boolean;
+  /** Ways already connected here, so not offered again (S7). */
+  leaveOut?: readonly Way['id'][];
 }) {
+  // Row-Bot in its own Docker container can't run a model itself.
+  const inDocker = useInDocker();
+  const leading = lead && !inDocker;
   const [own, setOwn] = useState<Way['id'] | null>(null);
+  // Opened once, when setup learns nothing runs here.
+  useEffect(() => {
+    if (leading) setOwn((was) => was ?? 'row_bot');
+  }, [leading]);
   const shown = open === undefined ? own : open;
   const toggle = (id: Way['id']) => {
     const next = shown === id ? null : id;
     if (onOpen) onOpen(next);
     else setOwn(next);
   };
+  const back = from ? `&from=${from}` : '';
   const formLink = (profile: string) =>
-    `/settings/models?add=custom-endpoint&type=${profile}${from ? `&from=${from}` : ''}`;
+    `/settings/models?add=custom-endpoint&type=${profile}${back}`;
+  const offered = LOCAL_WAYS.filter((way) => !leaveOut.includes(way.id));
   return (
     <ul className="local-ways" aria-label="Ways to run models on this computer">
-      {LOCAL_WAYS.map((way) => {
+      {(leading
+        ? [
+            ...offered.filter((way) => way.id === 'row_bot'),
+            ...offered.filter((way) => way.id !== 'row_bot'),
+          ]
+        : offered
+      ).map((way) => {
         const status =
           way.id === 'ollama'
             ? ollamaStatus
             : way.id === 'row_bot'
               ? downloadStatus
               : undefined;
+        // In Docker, Row-Bot's download has nothing to set up: the row says so
+        // and offers a model server by its address instead.
+        const notHere = inDocker && way.id === 'row_bot';
         const details =
-          way.id === 'ollama' ? ollama : way.id === 'row_bot' ? download : null;
+          way.id === 'ollama'
+            ? ollama
+            : way.id === 'row_bot' && !notHere
+              ? download
+              : null;
         const expanded = shown === way.id && details != null;
+        const first = leading && way.id === 'row_bot';
         return (
-          <li key={way.id} className="local-way" data-way={way.id}>
+          <li
+            key={way.id}
+            className="local-way"
+            data-way={way.id}
+            data-lead={first ? 'true' : undefined}
+          >
             <div className="local-way-row">
               <span className="local-way-text">
-                <strong>{way.name}</strong>
-                <span>{way.line}</span>
-                {status && <small>{status}</small>}
+                <strong>
+                  {way.name}
+                  {first && <em className="local-way-tag">Recommended</em>}
+                </strong>
+                <span>
+                  {notHere
+                    ? 'Not in Docker: Row-Bot can’t run a model inside its container. Connect a model server by its address instead.'
+                    : way.line}
+                </span>
+                {/* Open, the download's own fact line says the same (#1432 review). */}
+                {status && !notHere && !(expanded && way.id === 'row_bot') && (
+                  <small>{status}</small>
+                )}
               </span>
               <span className="local-way-actions">
                 {way.site && (
@@ -112,7 +159,15 @@ export default function LocalWays({
                     <ExternalLink size={14} aria-hidden /> Get it
                   </a>
                 )}
-                {details != null ? (
+                {/* Open as setup's lead, its Download is the action: no Set up beside it. */}
+                {notHere ? (
+                  <Link
+                    className="button secondary small"
+                    to={`/settings/models?add=custom-endpoint${back}`}
+                  >
+                    <Server size={14} aria-hidden /> Add a model server
+                  </Link>
+                ) : first && expanded ? null : details != null ? (
                   <Button
                     className="small"
                     aria-expanded={expanded}

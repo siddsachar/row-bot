@@ -73,7 +73,8 @@ function useLocalRuntimes(controller: ClientController) {
 /**
  * Settings › Models › Local: every way models run on this computer, as equal
  * rows. Connected runtimes are listed with their models; Row-Bot's own
- * download is one entry, with Stop, Repair and Remove. Add offers every way.
+ * download is one entry, with Stop, Repair and Remove. Add offers every way
+ * not already listed.
  */
 export default function LocalModelsSettings({
   controller,
@@ -97,6 +98,8 @@ export default function LocalModelsSettings({
       setWay('row_bot');
     }
   }
+  // Row-Bot's download, once set up, adds its models from its own card (S7 review).
+  const [choosing, setChoosing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const view = local.view;
@@ -109,6 +112,14 @@ export default function LocalModelsSettings({
       view.state === 'downloading' ||
       view.state === 'failed' ||
       view.disk_bytes > 0);
+  // Set up here, it has its own card, so + doesn't offer it again (S7 review).
+  const ownCard = managedShown && here;
+  // Add a provider › Download with Row-Bot opens that card's chooser instead.
+  if (ownCard && adding && way === 'row_bot') {
+    setAdding(false);
+    setWay(undefined);
+    setChoosing(true);
+  }
 
   async function act(
     run: () => Promise<LocalModelRuntimeView | null | undefined>,
@@ -175,6 +186,14 @@ export default function LocalModelsSettings({
       control={
         here && (
           <span className="local-model-settings-actions">
+            <IconButton
+              label="Add a model"
+              pressed={choosing}
+              disabled={busy || view.state === 'downloading'}
+              onClick={() => setChoosing((open) => !open)}
+            >
+              <Plus size={16} aria-hidden />
+            </IconButton>
             {view.state === 'running' && (
               <IconButton
                 label="Stop the model now (it starts again when a chat needs it)"
@@ -285,10 +304,15 @@ export default function LocalModelsSettings({
           ))}
         </ul>
       )}
-      {view.state === 'downloading' && here && (
-        <div className="local-model-settings-add">
+      {(view.state === 'downloading' || choosing) && here && (
+        <div
+          className="local-model-settings-add"
+          // Add a provider › Download with Row-Bot lands here once it is set up.
+          data-setting-anchor={adding ? undefined : 'download-with-row-bot'}
+        >
           <RunOnThisComputer
             controller={controller}
+            choose={choosing}
             view={view}
             speed={local.speed}
             update={local.update}
@@ -364,6 +388,14 @@ export default function LocalModelsSettings({
         >
           <LocalWays
             {...(way !== undefined && { open: way, onOpen: setWay })}
+            // Ollama and Row-Bot's download are one runtime each: listed above,
+            // they aren't offered again (S7). A model server can be added again.
+            leaveOut={[
+              ...(runtimes?.some((card) => card.provider_id === 'ollama')
+                ? (['ollama'] as const)
+                : []),
+              ...(ownCard ? (['row_bot'] as const) : []),
+            ]}
             download={
               <RunOnThisComputer
                 controller={controller}

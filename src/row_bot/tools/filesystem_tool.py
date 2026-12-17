@@ -70,7 +70,7 @@ class FileSystemTool(BaseTool):
 
     @property
     def destructive_tool_names(self) -> set[str]:
-        return {"workspace_move_file", "workspace_file_delete"}
+        return {"workspace_move_file", "workspace_delete_file"}
 
     @property
     def untrusted_tool_names(self) -> set[str]:
@@ -359,6 +359,13 @@ def _copy_chat_file(source: str, destination: str, root_dir: str, *, exact: bool
     return f"Copied {source} from this chat to {display_path(target)} in the workspace.{shadowed}"
 
 
+# Verb first, as every other file tool reads (workspace_file_delete is still accepted, tool_names.RENAMED).
+_RENAMED = {"file_delete": "workspace_delete_file"}
+# A model once called delete on a made-up path to see whether it existed, and stopped at the approval card.
+_DESCRIPTIONS = {"file_delete": "Delete a file the person asked to delete (asks first). Not to check a path: use "
+                                "workspace_find."}
+
+
 def _wrap_tool_with_path_fix(tool, root_dir: str, *, card_tool: str = ""):
     """Return a copy of *tool* that:
     1. Rejects absolute paths outside the workspace with a redirect hint.
@@ -457,8 +464,10 @@ def _wrap_tool_with_path_fix(tool, root_dir: str, *, card_tool: str = ""):
         return result
 
     # Rename to workspace_*; the scope note goes once, on the tool that saves a new file.
-    new_name = f"workspace_{tool.name}"
-    new_desc = f"{tool.description} {_SCOPE_NOTE}" if tool.name == "write_file" else tool.description
+    new_name = _RENAMED.get(tool.name, f"workspace_{tool.name}")
+    new_desc = _DESCRIPTIONS.get(tool.name, tool.description)
+    if tool.name == "write_file":
+        new_desc = f"{new_desc} {_SCOPE_NOTE}"
 
     # Preserve the original input schema so StructuredTool passes kwargs
     # correctly.  Class-based LangChain tools expose their schema via

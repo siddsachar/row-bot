@@ -1187,6 +1187,9 @@ export interface ClientTransport {
   ): Promise<Wire.PageView>;
   attention?(signal?: AbortSignal): Promise<Wire.AttentionSnapshot>;
   dismissMemoryNotice?(): Promise<Wire.MemoryNoticeDismissed>;
+  dismissWorkflowFailure?(
+    taskId: string,
+  ): Promise<Wire.WorkflowFailureDismissed>;
   pendingApprovals?(signal?: AbortSignal): Promise<Wire.PendingApprovalPage>;
   media?(
     filter: { query?: string; kind?: string },

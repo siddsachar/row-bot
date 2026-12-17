@@ -665,12 +665,20 @@ class DuplexSession:
     async def _answer_approval(self, pending: _Approval, answer: str, heard_at: float, over_voice: bool,
                                utterance_id: str) -> None:
         try:
-            # Only a plain yes or no, begun after its summary finished and not over Row-Bot's voice, counts:
-            # anything else (an echo, a "yes, but…") is ignored, and the card still waits. Silence never answers.
-            if answer == "unclear" or pending.armed_ms is None or heard_at < pending.armed_ms or over_voice:
+            # Only a plain yes or no, not over Row-Bot's voice, counts: anything else (an echo, a "yes, but…")
+            # is ignored, and the card still waits. Silence never answers.
+            if answer == "unclear" or over_voice:
+                _LOG.info("Row-Bot Voice left a spoken answer to its approval card: %s",
+                          "unclear" if answer == "unclear" else "said over Row-Bot's voice")
                 return
             if not pending.voice:
+                # A card that only a tap answers says so at once, whether its summary has played or not, so a
+                # yes is never met with silence.
                 self._enqueue(NEEDS_A_TAP, "control")
+                return
+            # A card a spoken answer may resolve waits for its summary to finish first.
+            if pending.armed_ms is None or heard_at < pending.armed_ms:
+                _LOG.info("Row-Bot Voice left a spoken answer to its approval card: said before its summary ended")
                 return
             result = await asyncio.to_thread(self.host.answer_approval, pending.approval_id, answer == "yes",
                                              utterance_id)
@@ -684,6 +692,8 @@ class DuplexSession:
 
     async def _ask_approval(self, notice: Mapping[str, Any]) -> None:
         approval = _Approval(str(notice["approval_id"]), bool(notice.get("voice")), str(notice.get("fallback") or ""))
+        _LOG.info("Row-Bot Voice has an approval card waiting: %s",
+                  "a spoken yes or no may answer it" if approval.voice else "it needs a tap")
         self._approval = approval
         self._deferred = [item for item in self._deferred if item[1] != "approval"]
         # The client words the card's title exactly as its card does and sends it back; the summary waits for it

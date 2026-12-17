@@ -104,6 +104,43 @@ export function remainingWords(
   return `about ${hours < 10 ? hours.toFixed(1) : Math.round(hours)} h`;
 }
 
+/** A typical home connection (100 Mbit/s), for a download's time before its own speed is known. */
+export const TYPICAL_BYTES_PER_SECOND = 12_500_000;
+
+/**
+ * "about 24 min": how long a download takes at the speed this computer last
+ * downloaded at, else on a typical home connection.
+ */
+export function downloadTimeWords(bytes: number, speed: number | null): string {
+  return remainingWords(
+    bytes,
+    speed && speed > 0 ? speed : TYPICAL_BYTES_PER_SECOND,
+  );
+}
+
+/**
+ * A quicker first download beside a large recommendation (launch P1-4): the
+ * largest smaller model that fits the card, when the recommendation is a
+ * Qwen3.8 27B build. None when the person chose a model themselves.
+ */
+export function quickStartModel(
+  view: LocalModelRuntimeView,
+  offered: LocalModelOption | null,
+): LocalModelOption | null {
+  if (!offered || offered.older || offered.installed) return null;
+  return (
+    view.models
+      .filter(
+        (model) =>
+          model.older &&
+          model.fit === 'gpu' &&
+          !model.installed &&
+          model.download_bytes < offered.download_bytes,
+      )
+      .sort((a, b) => b.download_bytes - a.download_bytes)[0] ?? null
+  );
+}
+
 /**
  * The models the sliders offer (W4): Qwen3.8 27B at the build sized to this
  * computer's card (the largest that fits on it, else the smallest), then the

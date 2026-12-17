@@ -95,7 +95,7 @@ Public documentation index for Row-Bot.
 - [Settings](/docs/settings/)
   Route: /docs/settings/. Find every Row-Bot settings page: six groups from General to System, with search for any setting.
 - [Settings: Preferences](/docs/settings/preferences)
-  Route: /docs/settings/preferences. Set the assistant's name and personality, how Row-Bot opens, the overnight Dream Cycle, and this device's appearance.
+  Route: /docs/settings/preferences. Set the assistant's name and personality, how Row-Bot opens, and this device's appearance.
 - [Settings: Buddy](/docs/settings/buddy)
   Route: /docs/settings/buddy. Use Buddy in the sidebar or as a desktop pet, message the selected thread from its bubble, handle approvals, make new looks, and configure how it moves.
 - [Settings: Learning](/docs/settings/learning)
@@ -107,7 +107,7 @@ Public documentation index for Row-Bot.
 - [Settings: Voice](/docs/settings/voice)
   Route: /docs/settings/voice. Configure Talk, dictation, Read aloud, the speech models, and the voice Row-Bot speaks with.
 - [Settings: Memory](/docs/settings/knowledge)
-  Route: /docs/settings/knowledge. Turn remembering on or off, check graph health, configure the wiki vault, and delete all knowledge in Settings Memory.
+  Route: /docs/settings/knowledge. Turn remembering on or off, set the overnight Dream Cycle, check graph health, configure the wiki vault, and delete all knowledge in Settings Memory.
 - [Settings: Documents](/docs/settings/documents)
   Route: /docs/settings/documents. Manage document ingestion, extraction, and vector indexing.
 - [Settings: Tracker](/docs/settings/tracker)
@@ -115,7 +115,7 @@ Public documentation index for Row-Bot.
 - [Settings: Tools](/docs/settings/tools)
   Route: /docs/settings/tools. Configure progressive external-tool loading, search and knowledge tools, built-in tools, and custom tools.
 - [Settings: Skills](/docs/settings/skills)
-  Route: /docs/settings/skills. Find, add, try, update, and remove skills, and open the skill editor to create or edit one.
+  Route: /docs/settings/skills. Find, add, try, update, and remove skills, open the skill editor to create or edit one, and choose whether Row-Bot offers new skills while chatting.
 - [Settings: Payments (preview)](/docs/settings/payments)
   Route: /docs/settings/payments. Turn Payments on, set a monthly limit, choose a way to pay, add allowances, see the latest payments and pause every payment at once.
 - [Settings: Apps](/docs/settings/apps)

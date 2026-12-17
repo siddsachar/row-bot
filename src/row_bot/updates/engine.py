@@ -25,6 +25,7 @@ import json
 import logging
 import os
 import platform
+import plistlib
 import tempfile
 import threading
 import time
@@ -80,7 +81,12 @@ _MESSAGES = {
     "download": "The download stopped. Row-Bot will try again.",
     "integrity": "A downloaded file did not match the release. Nothing was changed.",
     "manifest": "This release's update description could not be read. Nothing was changed.",
-    "full_installer": "This update needs the full installer.",
+    # Under the heading "Version X needs the full installer": why.
+    "full_installer": "It changes Row-Bot’s runtime, so it can’t be prepared in the background.",
+    "full_installer_mac_host": (
+        "Only the full installer updates Row-Bot’s menu-bar app, so Open Row-Bot, Open in Browser and Buddy "
+        "work from the menu bar again."
+    ),
     "disk": "There isn't enough free disk space to prepare the update.",
     "rolled_back": "The new version didn't start, so Row-Bot went back to the one that works.",
     "installed": "That version is already installed.",
@@ -178,6 +184,35 @@ def _current_lock_hash(version_root: Path) -> str | None:
     return None
 
 
+#: The oldest macOS app (``Row-Bot.app``, whose own program draws the menu-bar item) whose menu works with
+#: this Row-Bot. A background update replaces Python, never the app, so an older one gets the full
+#: installer (S13: the 5.5.0 app's Open Row-Bot, Open in Browser and Buddy do nothing).
+MINIMUM_MAC_HOST = "5.5.1"
+
+
+def mac_host_too_old(environ: Mapping[str, str] | None = None) -> bool:
+    """Whether the macOS app that started this Row-Bot is older than :data:`MINIMUM_MAC_HOST`.
+
+    False anywhere but under the macOS app (``ROW_BOT_NATIVE_TRAY_HOST``), and when its version can't be
+    read. An app older than 5.3 doesn't name its program (``ROW_BOT_HOST_EXECUTABLE``), so it is too old.
+    """
+    from packaging.version import Version
+
+    env = os.environ if environ is None else environ
+    if env.get("ROW_BOT_NATIVE_TRAY_HOST") != "1":
+        return False
+    program = env.get("ROW_BOT_HOST_EXECUTABLE", "")
+    if not program:
+        return True
+    try:
+        # Row-Bot.app/Contents/MacOS/Row-Bot -> Row-Bot.app/Contents/Info.plist
+        with (Path(program).parent.parent / "Info.plist").open("rb") as handle:
+            version = plistlib.load(handle).get("CFBundleShortVersionString")
+        return Version(str(version)) < Version(MINIMUM_MAC_HOST)
+    except (OSError, ValueError, AttributeError):  # InvalidVersion and a bad plist are ValueErrors
+        return False
+
+
 def _target_environment() -> tuple[dict[str, str], list[Any]]:
     from packaging.markers import default_environment
     from packaging.tags import sys_tags
@@ -199,6 +234,7 @@ class UpdateEngine:
         environment: Callable[[], tuple[dict[str, str], list[Any]]] = _target_environment,
         python_version: Callable[[], str] = platform.python_version,
         platform_id: Callable[[], str | None] = platform_key,
+        host_too_old: Callable[[], bool] = mac_host_too_old,
         on_change: Callable[[], None] | None = None,
         background: bool = True,
         idle_poll: float = IDLE_POLL_SECONDS,
@@ -216,6 +252,7 @@ class UpdateEngine:
         self._environment = environment
         self._python_version = python_version
         self._platform_id = platform_id
+        self._host_too_old = host_too_old
         self._on_change = on_change or (lambda: None)
         self._background = background
         self._sleep = sleep
@@ -494,6 +531,11 @@ class UpdateEngine:
         work = self.work_root / release.version
         keep_downloads = True
         try:
+            if self._host_too_old():
+                keep_downloads = False
+                self._needs_full_installer(release, f"the macOS app is older than {MINIMUM_MAC_HOST}",
+                                           message="full_installer_mac_host")
+                return
             transport = self._transport or HttpsTransport()
             downloader = Downloader(transport, cancel=self._cancel, sleep=self._sleep)
             work.mkdir(parents=True, exist_ok=True)
@@ -615,11 +657,11 @@ class UpdateEngine:
         self._set(version=release.version)
         self._needs_full_installer(release, reason)
 
-    def _needs_full_installer(self, release: ReleaseFiles, reason: str) -> None:
+    def _needs_full_installer(self, release: ReleaseFiles, reason: str, *, message: str = "full_installer") -> None:
         logger.info("Update %s needs the full installer: %s", release.version, reason)
         url = release.installer_url or release.page_url or None
         self._set(
-            phase="failed", step=None, error="full_installer", message=_MESSAGES["full_installer"],
+            phase="failed", step=None, error="full_installer", message=_MESSAGES[message],
             retryable=False, full_installer_url=url,
         )
 

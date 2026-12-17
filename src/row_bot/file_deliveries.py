@@ -862,8 +862,8 @@ def summary(delivery: Delivery) -> str:
     if delivery.status == "sent":
         if delivery.target == "devices":
             copied = any(item.sent and not item.media_ref for item in delivery.files)
-            return (head + f"sent {_names(delivery)} to the person's devices: it shows in this chat on each "
-                    "device signed in to Row-Bot" + (f", and a file too large for a chat downloads for "
+            return (head + f"sent {_names(delivery)} to the person's devices: it shows in this conversation in "
+                    "the Row-Bot app, on each device signed in" + (f", and a file too large for a chat downloads for "
                                                      f"{DEVICE_KEEP_DAYS} days." if copied else "."))
         return head + f"sent {_names(delivery)} to {where}."
     if delivery.status == "partly_sent":
