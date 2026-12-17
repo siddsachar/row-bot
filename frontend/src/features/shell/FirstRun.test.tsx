@@ -736,7 +736,8 @@ it('On this computer shows what is running first, then every way to run models a
     'llama.cpp server (your own)',
     'Download with Row-Bot (llama.cpp)',
   ]);
-  expect(ways.querySelector('.primary')).toBeNull(); // none is the primary way
+  // A server is running: none is the primary way.
+  expect(ways.querySelector('.primary')).toBeNull();
   expect(
     within(ways).getByRole('link', { name: 'Set up LM Studio' }),
   ).toHaveAttribute(
@@ -781,6 +782,42 @@ it('looks for Ollama every 3 s only while Setup is open, and stops when it close
     await vi.advanceTimersByTimeAsync(30_000);
   });
   expect(mock.controller.localRuntime).toHaveBeenCalledTimes(2);
+});
+
+it('with nothing running here, setup leads with Row-Bot’s download, open and recommended, the other ways below (P1-3)', async () => {
+  mock.controller.localModelRuntime.mockResolvedValue(localModels());
+  mock.controller.localServers.mockResolvedValue({
+    schema_version: 1,
+    servers: [],
+  });
+  show();
+  fireEvent.click(screen.getByRole('button', { name: /On this computer/ }));
+
+  // The Download button is there at once, naming its size, as the primary action.
+  const download = await screen.findByRole('button', {
+    name: 'Download 10.5 GB',
+  });
+  expect(download).toBeVisible();
+  expect(download).toHaveClass('primary');
+  const ways = screen.getByRole('list', {
+    name: 'Ways to run models on this computer',
+  });
+  const rows = within(ways).getAllByRole('listitem');
+  expect(rows.map((row) => row.querySelector('strong')?.textContent)).toEqual([
+    'Download with Row-Bot (llama.cpp)Recommended',
+    'Ollama',
+    'LM Studio',
+    'vLLM',
+    'llama.cpp server (your own)',
+  ]);
+  // Open, its Download is the action: no Set up beside it to repeat it.
+  expect(
+    within(rows[0]).queryByRole('button', {
+      name: 'Set up Download with Row-Bot (llama.cpp)',
+    }),
+  ).toBeNull();
+  // The others stay as they were, secondary.
+  expect(ways.querySelectorAll('.primary')).toHaveLength(1);
 });
 
 it('in Docker, setup looks on the computer that runs Docker and says what works there (P0-2)', async () => {
@@ -848,6 +885,9 @@ it('in Docker, setup looks on the computer that runs Docker and says what works 
   expect(
     within(download).getByRole('link', { name: 'Add a model server' }),
   ).toHaveAttribute('href', '/settings/models?add=custom-endpoint&from=setup');
+  // Nothing found, but in Docker Row-Bot's download can't lead.
+  expect(download).not.toHaveAttribute('data-lead');
+  expect(screen.queryByText('Recommended')).toBeNull();
 });
 
 it('names the port Ollama really answers on, not always its default (G20)', async () => {
