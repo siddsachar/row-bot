@@ -1018,7 +1018,7 @@ class ComputerUseService:
                 if pressed is not None and shot.scaling is not None:
                     self._check_window_at(session, window, shot.to_screen(*pressed), bar)
                 if self._sends_itself(action, shot, window, terminal):
-                    self._send_itself(session, window, shot, action, point, end, text)
+                    self._send_itself(session, window, shot, action, point, end, text, bar)
                     response = None
                 else:
                     response = self._call(session, tool, arguments)
@@ -1086,41 +1086,86 @@ class ComputerUseService:
         return front is not None and (front[0] == window.window_id or front[1] == window.pid)
 
     def _send_itself(self, session: _Session, window: Window, shot: Shot, action: str,
-                     point: tuple[float, float] | None, end: tuple[float, float] | None, text: str) -> None:
+                     point: tuple[float, float] | None, end: tuple[float, float] | None, text: str,
+                     bar: Any) -> None:
         self._check_cancelled()
         if action == "drag":
             assert point is not None and end is not None
-            aimed = shot.to_screen(*end)
+            start, aimed = shot.to_screen(*point), shot.to_screen(*end)
             with timing.phase("drag"):
-                took = self._real_input.drag(shot.to_screen(*point), aimed)
+                # Asked again with the pointer at the start, just before the press: a window may have come over.
+                result = self._real_input.drag(start, aimed, lambda: self._covering(window, start, bar) is None)
+            if result == "not_pressed":
+                self._check_window_at(session, window, start, bar)
+                raise ComputerError("A window came over that point as the drag began, so nothing was done.",
+                                    code="foreground", fix=f"Take a screenshot of {window.app} and try again.")
             pointer = self._cursor_position()
-            if not took or (pointer is not None and math.dist(pointer, aimed) > _POINTER_SLACK):
+            if result != "done" or (pointer is not None and math.dist(pointer, aimed) > _POINTER_SLACK):
                 where = f"ended at {pointer[0]},{pointer[1]}" if pointer else "didn't move"
                 raise ComputerError(
                     f"Windows didn't take the whole drag: the pointer {where}, not at the drag's end in "
                     f"{window.app} ({round(aimed[0])},{round(aimed[1])}), so the drag may not have happened.",
                     code="driver", fix="Take a screenshot to see what happened before going on.")
             return
+        # Real keys go to whatever has the keyboard: before each batch, the same window and control still must.
+        first = self._real_input.foreground()
+        moved: list[tuple[int, int, int] | None] = []
+
+        def same_field() -> bool:
+            if self._cancel.is_set():
+                return False
+            now = self._real_input.foreground()
+            if now != first:
+                moved.append(now)
+                return False
+            return True
+
+        characters = display.typed_characters(text[:4000])
         with timing.phase("type_text"):
-            took = self._real_input.type_text(text[:4000], self._cancel.is_set)
-        if not took:
-            self._check_cancelled()
-            raise ComputerError(f"Windows didn't take all of the typing in {window.app}, so only part of it may "
-                                "be there.", code="driver",
-                                fix="Take a screenshot to see what the field holds, then put it right.")
+            typed = self._real_input.type_text(characters, same_field)
+        if typed >= len(characters):
+            return
+        self._check_cancelled()
+        if moved:
+            now = moved[0]
+            if now is not None and first is not None and now[:2] == first[:2]:
+                where = f"the keyboard moved to another control in {window.app}"
+            else:
+                where = f"{(self._app_of(session, now[1]) if now else '') or 'another window'} came to the front"
+            logger.info("Computer use: stopped typing in %s after %d characters", window.app, typed)
+            raise ComputerError(f"Stopped typing: {where} after {typed} characters.", code="foreground",
+                                fix=f"Take a screenshot of {window.app} to see what the field holds, then type the "
+                                    "rest.")
+        raise ComputerError(f"Windows didn't take all of the typing in {window.app}: {typed} of {len(characters)} "
+                            "characters went in.", code="driver",
+                            fix="Take a screenshot to see what the field holds, then put it right.")
+
+    def _covering(self, window: Window, screen: tuple[float, float], bar: Any) -> tuple[int, int] | None:
+        """The window real mouse input at a screen point lands in, when it isn't the app's (or None)."""
+
+        found = self._real_input.window_at(*screen)
+        if found is None:
+            return None
+        window_id, pid = found
+        # The Stop bar moves off the point by itself (``avoid``).
+        if window_id == window.window_id or pid in {window.pid, getattr(bar, "pid", 0)}:
+            return None
+        return found
+
+    def _app_of(self, session: _Session, pid: int) -> str:
+        """An app's name by its process, for saying which window is in the way ("" when unknown)."""
+
+        if pid == os.getpid():
+            return "Row-Bot"
+        return next((item.app for item in self.windows(session) if item.pid == pid), "")
 
     def _check_window_at(self, session: _Session, window: Window, screen: tuple[float, float], bar: Any) -> None:
         """Real mouse input lands in the window at the point: refuse it there when that isn't the app's."""
 
-        found = self._real_input.window_at(*screen)
+        found = self._covering(window, screen, bar)
         if found is None:
             return
-        window_id, pid = found
-        # The Stop bar moves off the point by itself (``avoid``).
-        if window_id == window.window_id or pid in {window.pid, getattr(bar, "pid", 0)}:
-            return
-        app = "Row-Bot" if pid == os.getpid() else next(
-            (item.app for item in self.windows(session) if item.pid == pid), "")
+        app = self._app_of(session, found[1])
         cover = f"A {app} window" if app else "Another window"
         logger.info("Computer use: %s is over the point in %s; nothing was done", app or "another window", window.app)
         raise ComputerError(f"{cover} is over that point, in front of {window.app}, so the mouse would land on it. "

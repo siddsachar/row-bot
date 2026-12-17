@@ -30,7 +30,7 @@ import io
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
-from row_bot.computer_use.display import WindowDisplay
+from row_bot.computer_use.display import CHARACTERS_PER_BATCH, WindowDisplay
 from row_bot.mcp_client.results import RawCallContent, RawCallResult
 
 CUA_MAX_DIMENSION = 1568
@@ -113,6 +113,10 @@ class FakeDesktop:
     overlays: list[tuple[int, int, tuple[int, int, int, int]]] = field(default_factory=list)
     # An app that takes Cua's typed keys wrongly (raw WM_CHAR to a XAML editor): what the field gets instead.
     garble: Callable[[str], str] | None = None
+    # Real typing: after this many batches another window (its window_id) comes to the front.
+    switch_front: tuple[int, int] | None = None
+    # Real drag: a window (window_id, pid, screen rect) comes over the start as the pointer gets there.
+    cover_on_press: tuple[int, int, tuple[int, int, int, int]] | None = None
 
     def __post_init__(self) -> None:
         self.calls: list[tuple[str, dict[str, Any]]] = []
@@ -185,27 +189,41 @@ class FakeDesktop:
 
     # ── Row-Bot's own real input (Windows) ───────────────────────────────────
 
-    def foreground(self) -> tuple[int, int] | None:
+    def foreground(self) -> tuple[int, int, int] | None:
         window = next((window for window in self.windows if window.window_id == self.front), None)
-        return (window.window_id, window.pid) if window else None
+        return (window.window_id, window.pid, id(self.focused) if self.focused else 0) if window else None
 
-    def drag(self, start: tuple[float, float], end: tuple[float, float]) -> bool:
+    def drag(self, start: tuple[float, float], end: tuple[float, float], before_press: Callable[[], bool]) -> str:
         """A real drag: it goes to the window at its start, and leaves the pointer at its end."""
 
+        if self.cover_on_press is not None:
+            self.overlays.append(self.cover_on_press)  # A window comes over the point as the pointer gets there.
+        if not before_press():
+            return "not_pressed"
         at = self.window_at(*start)
         self.pointer = (int(end[0] + self.pointer_drift[0]), int(end[1] + self.pointer_drift[1]))
         self.inputs.append({"kind": "drag", "screen": start, "end": end, "window_id": at[0] if at else 0,
                             "delivery": "real"})
-        return True
+        return "done"
 
-    def type_text(self, text: str, cancelled: Callable[[], bool]) -> bool:
-        if cancelled():
-            return False
-        self.typed.append((self.front, text))
-        if self.focused is not None:
-            self.focused.value += self.garble(text) if self.garble else text
-        self.inputs.append({"kind": "type", "window_id": self.front, "delivery": "real"})
-        return True
+    def type_text(self, text: str, before_batch: Callable[[], bool]) -> int:
+        """Real keys, a batch at a time as Windows gets them; ``switch_front`` brings another window to the front
+        after that many batches (the person clicked it, or a notification took the focus)."""
+
+        done, target = 0, self.front  # Every key sent went to the window in front when its batch was let go.
+        while done < len(text):
+            if self.switch_front is not None and done >= self.switch_front[0] * CHARACTERS_PER_BATCH:
+                self.front, self.focused = self.switch_front[1], None
+            if not before_batch():
+                break
+            batch = text[done:done + CHARACTERS_PER_BATCH]
+            if self.focused is not None:
+                self.focused.value += self.garble(batch) if self.garble else batch
+            done += len(batch)
+        if done:
+            self.typed.append((target, text[:done]))
+            self.inputs.append({"kind": "type", "window_id": target, "delivery": "real"})
+        return done
 
     def call_raw(self, name: str, arguments: dict[str, Any] | None = None) -> RawCallResult:
         args = dict(arguments or {})

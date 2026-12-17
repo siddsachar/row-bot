@@ -262,6 +262,37 @@ def test_typing_is_real_keys_into_the_app_in_front_and_a_terminal_keeps_the_driv
     assert [text for _window, text in desktop.typed] == ["me@example.com", "Hi", "git status"]
 
 
+def test_typing_stops_at_once_when_another_window_takes_the_keyboard(turn, desktop):
+    turn.mode = "full"
+    mail = turn.call("screenshot", app="Mail")
+    click(turn, mail, "Message")
+    desktop.switch_front = (1, 701)  # Notepad comes to the front after the first batch of keys.
+    words = "Thanks for the photos from the weekend, see you soon"
+
+    stopped = turn.call("type", text=words)
+
+    assert stopped.startswith("Error: Stopped typing: Notepad came to the front after 16 characters.")
+    assert desktop.window(601).control("Message").value == words[:16]
+    # Not one key after the switch: Notepad got nothing.
+    assert [(window, text) for window, text in desktop.typed] == [(601, words[:16])]
+    assert desktop.window(701).control("Text editor").value == ""
+
+
+def test_a_window_that_comes_over_the_point_as_a_drag_begins_gets_no_press(turn, desktop):
+    turn.mode = "full"
+    turn.call("screenshot", app="Notepad")
+    x, y = _notepad_text(turn, desktop)
+    desktop.apps[7001] = "Teams"
+    desktop.windows.append(FakeWindow(pid=7001, window_id=990, process="Teams.exe", title="Call",
+                                      bounds=(150, 250, 1400, 400)))
+    desktop.cover_on_press = (990, 7001, (150, 250, 1400, 400))
+
+    refused = turn.call("drag", x=x, y=y, to_x=x + 100, to_y=y + 60)
+
+    assert refused.startswith("Error: A Teams window is over that point, in front of Notepad")
+    assert [entry for entry in desktop.inputs if entry["kind"] == "drag"] == []
+
+
 def test_a_model_that_sees_images_gets_the_window_after_each_action(turn, monkeypatch):
     from langchain_core.messages import AIMessage, ToolMessage
     from PIL import Image
