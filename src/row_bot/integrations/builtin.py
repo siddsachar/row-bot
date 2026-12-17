@@ -102,7 +102,7 @@ def _accounts(only: str = "") -> list[dict]:
                           tools=tools, description={"github": "Lets Row-Bot work with GitHub for skills and Developer.",
                                                     "google": "Gmail and Calendar through your own Google sign-in.",
                                                     "x": "Read and post on X through your own app.",
-                                                    "microsoft": "Outlook mail and calendar through your own Microsoft "
+                                                    "microsoft": "Outlook mail and calendar through your Microsoft "
                                                                  "sign-in."}[account]))
     return found
 
