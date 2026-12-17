@@ -543,7 +543,7 @@ def test_real_filesystem_composite_reads_but_never_changes_disposable_bytes(
     assert "read-only" in bound["workspace_write_file"].invoke(
         {"file_path": "retained.txt", "text": "changed"}
     )
-    assert "read-only" in bound["workspace_file_delete"].invoke(
+    assert "read-only" in bound["workspace_delete_file"].invoke(
         {"file_path": "retained.txt"}
     )
     assert original.read_text(encoding="utf-8") == "keep me"
