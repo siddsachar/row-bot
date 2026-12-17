@@ -122,7 +122,23 @@ def diag_stacks(x_fixture_token: str = Header(default="")) -> dict:
     names = {thread.ident: thread.name for thread in threading.enumerate()}
     stacks = {f"{names.get(ident, '?')} ({ident})": "".join(traceback.format_stack(frame)[-12:])
               for ident, frame in sys._current_frames().items()}
-    return {"threads": len(stacks), "stacks": stacks}
+    import anyio.from_thread
+
+    async def tasks() -> list[str]:
+        found = []
+        for task in asyncio.all_tasks():
+            frames = task.get_stack(limit=20)
+            where = " <- ".join(f"{Path(frame.f_code.co_filename).name}:{frame.f_lineno}:{frame.f_code.co_name}"
+                                for frame in reversed(frames))
+            found.append(f"{task.get_name()}: {where}")
+        return found
+
+    try:
+        loop_tasks = anyio.from_thread.run(tasks)
+    except Exception as error:  # noqa: BLE001 - a diagnostic
+        loop_tasks = [f"failed: {error!r}"]
+    busy = {name: stack for name, stack in stacks.items() if "_worker" not in stack.splitlines()[-2:][0]}
+    return {"threads": len(stacks), "busy_threads": busy, "tasks": loop_tasks}
 
 
 @app.post("/__look_fixture/{state}")
