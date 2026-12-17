@@ -28,7 +28,7 @@ const mock = vi.hoisted(() => ({
     startOpenRouterSignIn: vi.fn(),
     openRouterSignIn: vi.fn(),
     cancelOpenRouterSignIn: vi.fn(),
-    // The client state: only the handshake's capabilities are read here.
+    // The client state: only the handshake is read here.
     getSnapshot: vi.fn(),
     subscribe: vi.fn(),
   },
@@ -136,6 +136,75 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   setPlace(null);
+});
+
+it('a window that can only look says so before the choices, with the step for this computer (P1-5)', async () => {
+  mock.controller.getSnapshot.mockReturnValue({
+    handshake: { may_act: false },
+  });
+  show();
+  const note = await screen.findByRole('note');
+  // Before the person clicks through, not at Download.
+  expect(
+    note.compareDocumentPosition(
+      screen.getByRole('group', { name: 'How should Row-Bot think?' }),
+    ) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  await waitFor(() =>
+    expect(note).toHaveTextContent(
+      'This window can only look. To download a model or sign in, open Row-Bot from the Start menu, or choose Open in Browser from its tray icon.',
+    ),
+  );
+});
+
+it('says the Mac and Linux steps on those computers, and nothing in a signed-in window (P1-5)', async () => {
+  mock.controller.getSnapshot.mockReturnValue({
+    handshake: { may_act: false },
+  });
+  mock.controller.localRuntime.mockResolvedValue({
+    ...runtime('not_installed'),
+    platform: 'macos',
+  });
+  const { unmount } = render(
+    <MemoryRouter>
+      <FirstRun
+        snapshot={snapshot}
+        actions={{ choose: vi.fn(), finish: vi.fn() }}
+      />
+    </MemoryRouter>,
+  );
+  await waitFor(() =>
+    expect(screen.getByRole('note')).toHaveTextContent(
+      'open Row-Bot from Applications, or choose Open in Browser from its menu-bar icon.',
+    ),
+  );
+  unmount();
+
+  mock.controller.localRuntime.mockResolvedValue({
+    ...runtime('not_installed'),
+    platform: 'linux',
+  });
+  const linux = render(
+    <MemoryRouter>
+      <FirstRun
+        snapshot={snapshot}
+        actions={{ choose: vi.fn(), finish: vi.fn() }}
+      />
+    </MemoryRouter>,
+  );
+  await waitFor(() =>
+    expect(screen.getByRole('note')).toHaveTextContent(
+      'run row-bot in a terminal, or choose Open in Browser from its tray icon.',
+    ),
+  );
+  linux.unmount();
+
+  mock.controller.getSnapshot.mockReturnValue({
+    handshake: { may_act: true },
+  });
+  show();
+  await screen.findByRole('group', { name: 'How should Row-Bot think?' });
+  expect(screen.queryByText(/This window can only look/)).toBeNull();
 });
 
 it('on a phone reaching Row-Bot, local models are on the computer Row-Bot runs on (U7)', async () => {
