@@ -1008,6 +1008,9 @@ class SettingsMacPermissions(WireModel):
     asked: bool
     # The macOS app restarts Row-Bot when asked (a source run can't).
     can_restart: bool
+    # Another Row-Bot.app with this one's bundle id, while a grant is still missing after the ask: macOS
+    # keeps one grant per bundle id, so turning Row-Bot on in the list may have allowed that copy.
+    other_copy: str = ""
 
 
 class SettingsComputerUseSnapshot(SettingsRuntimeToggleSnapshot):

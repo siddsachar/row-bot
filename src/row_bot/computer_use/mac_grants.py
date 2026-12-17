@@ -219,6 +219,47 @@ def app_bundle(environ: dict[str, str] | None = None) -> Path | None:
     return None
 
 
+def other_copy() -> str:
+    """Another Row-Bot.app on this Mac with this one's bundle id ("" for none).
+
+    macOS keeps one grant per bundle id, for the copy that was allowed: switching Row-Bot on in the
+    list can allow the other copy, and this one still reads as off."""
+
+    global _OTHER_COPY
+    if _OTHER_COPY is None:
+        _OTHER_COPY = _find_other_copy()
+    return _OTHER_COPY
+
+
+_OTHER_COPY: str | None = None
+
+
+def _find_other_copy() -> str:
+    import plistlib
+
+    bundle = app_bundle()
+    if bundle is None:
+        return ""
+    try:
+        with (bundle / "Contents" / "Info.plist").open("rb") as handle:
+            identifier = str(plistlib.load(handle).get("CFBundleIdentifier") or "")
+        if not identifier or not all(part.isalnum() or part in ".-" for part in identifier):
+            return ""
+        found = subprocess.run(  # noqa: S603 - fixed executable; the id is checked above
+            ["mdfind", f"kMDItemCFBundleIdentifier == '{identifier}'"],
+            capture_output=True, text=True, timeout=10, check=False,
+        )
+    except Exception:  # noqa: BLE001 - the hint is only a hint
+        logger.debug("Could not look for another copy of Row-Bot", exc_info=True)
+        return ""
+    here = bundle.resolve()
+    for line in found.stdout.splitlines():
+        path = Path(line.strip())
+        if path.suffix.casefold() == ".app" and path.resolve() != here:
+            return str(path)
+    return ""
+
+
 def show_app() -> None:
     """Show Row-Bot.app in Finder, to drag into a list the prompt didn't add it to."""
 
@@ -237,35 +278,40 @@ def can_restart(environ: dict[str, str] | None = None) -> bool:
     return on_mac() and env.get("ROW_BOT_NATIVE_TRAY_HOST") == "1"
 
 
-def restart(conversation_id: str = "", *, now: float | None = None) -> None:
-    """Restart Row-Bot to finish the grants; the chat waiting for computer use then carries on."""
+def restart(conversation_id: str = "", revision: str = "", *, now: float | None = None) -> None:
+    """Restart Row-Bot to finish the grants; the chat waiting for computer use then carries on, if it
+    is still as it was (*revision*, its latest saved state when the person pressed Restart)."""
 
     from row_bot.access.launcher_control import request_launcher_relaunch
 
     if not can_restart():
         raise RuntimeError("Nothing here restarts Row-Bot")
     if conversation_id:
-        _save({RESUME_KEY: {"conversation_id": conversation_id, "at": time.time() if now is None else now}})
+        _save({RESUME_KEY: {"conversation_id": conversation_id, "revision": revision,
+                            "at": time.time() if now is None else now}})
     if not request_launcher_relaunch().accepted:
         _save({RESUME_KEY: None})
         raise RuntimeError("Row-Bot's launcher didn't take the restart")
 
 
-def take_resume(*, now: float | None = None) -> str:
-    """The chat to carry on after a restart for the grants ("" for none); read once."""
+def take_resume(*, now: float | None = None) -> tuple[str, str]:
+    """The chat to carry on after a restart for the grants and its revision then (("", "") for none);
+    read once."""
 
     marker = _settings().get(RESUME_KEY)
     if marker is None:
-        return ""
+        return "", ""
     _save({RESUME_KEY: None})
     if not isinstance(marker, dict):
-        return ""
+        return "", ""
     at = marker.get("at")
     elapsed = (time.time() if now is None else now) - (at if isinstance(at, (int, float)) else 0)
     conversation_id = marker.get("conversation_id")
-    if not isinstance(conversation_id, str) or not 0 <= elapsed <= RESUME_WITHIN_SECONDS:
-        return ""
-    return conversation_id
+    revision = marker.get("revision")
+    if (not isinstance(conversation_id, str) or not isinstance(revision, str)
+            or not 0 <= elapsed <= RESUME_WITHIN_SECONDS):
+        return "", ""
+    return conversation_id, revision
 
 
 def _settings() -> dict[str, Any]:

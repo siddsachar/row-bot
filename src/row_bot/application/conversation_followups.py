@@ -660,17 +660,43 @@ COMPUTER_USE_SETUP_PROMPT = (
     "now. Carry on with the request that needed it.")
 
 
+def chat_waiting_for_setup(service: Any, conversation_id: str = "") -> tuple[str, str]:
+    """The chat to carry on after the restart for computer use, and its latest saved revision now.
+
+    Only a chat whose computer-use step stopped at setup in its latest turn, which ended normally (not
+    stopped) and isn't running: *conversation_id* when given, else the last such chat. ("", "") for none.
+    """
+    from row_bot import threads
+    from row_bot.computer_use.service import get_computer_use_service
+
+    computer = get_computer_use_service()
+    conversation_id = conversation_id or computer.waiting_for_setup()
+    found = computer.problem(conversation_id) if conversation_id else None
+    if found is None or not found[0].code.startswith("setup") or service.registry.active(conversation_id):
+        return "", ""
+    generation = service.projection.snapshot(conversation_id).get("generation") or {}
+    if str(generation.get("generation_id") or "") != found[1] or generation.get("status") != "completed":
+        return "", ""  # The person wrote again or stopped it since: theirs to carry on.
+    return conversation_id, threads.get_latest_checkpoint_revision(conversation_id)
+
+
 def continue_after_computer_use_setup(service: Any) -> str:
     """After Row-Bot restarted for a macOS permission, the chat that waited for computer use carries on.
 
-    Only when the person pressed Restart in setup moments ago and computer use is ready now; the
-    chat ("" for none).
+    Once, and only when the person pressed Restart in setup moments ago, the chat is just as it was then
+    and computer use is ready now. The turn is an ordinary one: Cua's notice, Ask's approvals and every
+    other ask still come first. Returns the chat ("" for none).
     """
+    from row_bot import threads
     from row_bot.computer_use import mac_grants
     from row_bot.computer_use.readiness import ReadinessCode, readiness
 
-    conversation_id = mac_grants.take_resume()
+    conversation_id, revision = mac_grants.take_resume()
     if not conversation_id:
+        return ""
+    if (not revision or threads.get_latest_checkpoint_revision(conversation_id) != revision
+            or service.registry.active(conversation_id) or pending(conversation_id) is not None):
+        _LOG.info("The chat changed before the restart finished: it doesn't carry on by itself")
         return ""
     state = readiness()
     if state.code not in {ReadinessCode.READY, ReadinessCode.DEGRADED}:

@@ -3599,6 +3599,14 @@ a.settings-row-open:hover {
   margin: 0;
 }
 /* A Mac's two permissions: a list that ticks itself (CU-MAC-GRANTS). */
+.mac-permissions-step {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.mac-permissions-step > .settings-help {
+  margin: 0;
+}
 .mac-permissions {
   display: grid;
   gap: 6px;

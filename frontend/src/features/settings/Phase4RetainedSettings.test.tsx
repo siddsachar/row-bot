@@ -1351,6 +1351,7 @@ const macPermissions = (
   restart_needed: false,
   asked: false,
   can_restart: true,
+  other_copy: '',
   ...patch,
 });
 
@@ -1411,6 +1412,19 @@ it('asks macOS for both permissions as one step, then opens each missing one', a
       expect.any(String),
     ),
   );
+  // On in the list but not here: macOS gave it to another copy with the same id.
+  view.rerender(
+    mac(
+      macPermissions({
+        asked: true,
+        accessibility: true,
+        other_copy: '/Applications/Row-Bot.app',
+      }),
+    ),
+  );
+  expect(
+    screen.getByText(/macOS gave it to another copy of Row-Bot/),
+  ).toHaveTextContent('/Applications/Row-Bot.app');
   // Row-Bot missing from a list: the app, to drag in from Finder.
   fireEvent.click(screen.getByText('Row-Bot isn’t in the list?'));
   fireEvent.click(
@@ -1431,8 +1445,12 @@ it('asks macOS for both permissions as one step, then opens each missing one', a
   expect(screen.queryByRole('status')).toBeNull();
 });
 
-it('ticks each Mac permission as it lands, without a Check button', async () => {
+it('ticks each Mac permission as it lands, looking only while it is shown', async () => {
   vi.useFakeTimers();
+  let hidden = false;
+  const visibility = vi
+    .spyOn(document, 'visibilityState', 'get')
+    .mockImplementation(() => (hidden ? 'hidden' : 'visible'));
   try {
     mutation.page = 'system';
     const computer: SettingsSnapshot['system']['computer_use'] = {
@@ -1442,7 +1460,7 @@ it('ticks each Mac permission as it lands, without a Check button', async () => 
       runtime_state: 'permission_missing',
       mac_permissions: macPermissions({ asked: true }),
     };
-    const landed = {
+    let landed = {
       ...snapshot,
       system: {
         ...snapshot.system,
@@ -1471,7 +1489,36 @@ it('ticks each Mac permission as it lands, without a Check button', async () => 
     await act(() => vi.advanceTimersByTimeAsync(2000));
     expect(mutation.refreshSnapshot).toHaveBeenCalledTimes(1);
     expect(screen.getByRole('status')).toHaveTextContent('1 of 2 allowed');
+    // Hidden, it doesn't look; shown again, it does.
+    hidden = true;
+    act(() => document.dispatchEvent(new Event('visibilitychange')));
+    await act(() => vi.advanceTimersByTimeAsync(6000));
+    expect(mutation.refreshSnapshot).toHaveBeenCalledTimes(1);
+    hidden = false;
+    act(() => document.dispatchEvent(new Event('visibilitychange')));
+    landed = {
+      ...landed,
+      system: {
+        ...landed.system,
+        computer_use: {
+          ...computer,
+          mac_permissions: macPermissions({
+            asked: true,
+            accessibility: true,
+            screen_recording: true,
+            restart_needed: true,
+          }),
+        },
+      },
+    };
+    await act(() => vi.advanceTimersByTimeAsync(2000));
+    expect(mutation.refreshSnapshot).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole('status')).toHaveTextContent('2 of 2 allowed');
+    // Both allowed: nothing left to look for.
+    await act(() => vi.advanceTimersByTimeAsync(6000));
+    expect(mutation.refreshSnapshot).toHaveBeenCalledTimes(2);
   } finally {
+    visibility.mockRestore();
     vi.useRealTimers();
   }
 });

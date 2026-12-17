@@ -267,7 +267,7 @@ def _registered_tools() -> dict[str, dict[str, Any]]:
     return result
 
 
-def _mac_permissions(runtime_state: str) -> dict[str, bool] | None:
+def _mac_permissions(runtime_state: str) -> dict[str, bool | str] | None:
     """Each macOS permission, read fresh, while setup waits for them; None otherwise (and off macOS)."""
     if runtime_state != "permission_missing":
         return None
@@ -276,12 +276,15 @@ def _mac_permissions(runtime_state: str) -> dict[str, bool] | None:
     now = mac_grants.status()
     if now is None:
         return None
+    asked = mac_grants.asked()
     return {
         "accessibility": now.accessibility,
         "screen_recording": now.screen_recording,
         "restart_needed": now.restart_needed,
-        "asked": mac_grants.asked(),
+        "asked": asked,
         "can_restart": mac_grants.can_restart(),
+        # Looked for only once a grant is still missing after the ask: macOS may have given it to that copy.
+        "other_copy": mac_grants.other_copy() if asked and now.missing else "",
     }
 
 

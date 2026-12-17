@@ -106,7 +106,7 @@ def test_the_settings_snapshot_shows_the_live_permissions_only_while_setup_waits
 
     assert _mac_permissions("permission_missing") == {
         "accessibility": True, "screen_recording": False, "restart_needed": False, "asked": False,
-        "can_restart": True}
+        "can_restart": True, "other_copy": ""}
     assert _mac_permissions("ready") is None
 
 
@@ -129,63 +129,151 @@ def test_restart_saves_the_waiting_chat_once_and_only_a_launcher_restart_keeps_i
     assert asked == []
 
     monkeypatch.setenv("ROW_BOT_NATIVE_TRAY_HOST", "1")
-    mac_grants.restart("chat-a", now=1000.0)
+    mac_grants.restart("chat-a", "rev-1", now=1000.0)
     assert asked == ["relaunch"]
-    assert mac_grants.take_resume(now=1060.0) == "chat-a"
-    assert mac_grants.take_resume(now=1061.0) == ""  # Read once.
+    assert mac_grants.take_resume(now=1060.0) == ("chat-a", "rev-1")
+    assert mac_grants.take_resume(now=1061.0) == ("", "")  # Read once.
 
-    mac_grants.restart("chat-b", now=1000.0)
-    assert mac_grants.take_resume(now=1000.0 + mac_grants.RESUME_WITHIN_SECONDS + 1) == ""  # Too late.
+    mac_grants.restart("chat-b", "rev-1", now=1000.0)
+    assert mac_grants.take_resume(now=1000.0 + mac_grants.RESUME_WITHIN_SECONDS + 1) == ("", "")  # Too late.
 
     answer = LauncherControlStatus.ERROR
     with pytest.raises(RuntimeError):
-        mac_grants.restart("chat-c", now=1000.0)
-    assert mac_grants.take_resume(now=1001.0) == ""
+        mac_grants.restart("chat-c", "rev-1", now=1000.0)
+    assert mac_grants.take_resume(now=1001.0) == ("", "")
 
 
-@pytest.mark.parametrize(("ready", "carried_on"), [(True, "chat-a"), (False, "")])
-def test_after_the_restart_the_waiting_chat_carries_on_only_once_computer_use_is_ready(
-        data, monkeypatch, ready, carried_on) -> None:
+class _Platform:
+    """The chat service's parts the resume reads: what runs, and each chat's latest turn."""
+
+    def __init__(self) -> None:
+        self.running: set[str] = set()
+        self.turns: dict[str, dict] = {}
+        self.registry = self
+        self.projection = self
+
+    def active(self, conversation_id: str) -> bool:
+        return conversation_id in self.running
+
+    def snapshot(self, conversation_id: str) -> dict:
+        return {"generation": self.turns.get(conversation_id)}
+
+
+def _waiting_chats(monkeypatch) -> tuple[_Platform, dict[str, str]]:
+    """chat-a stopped at setup in turn-a, which ended normally; each chat's saved revision."""
+    from row_bot.computer_use.service import ComputerError, ComputerUseService
+
+    computer = ComputerUseService(client_factory=lambda: None)
+    computer.note_problem("chat-a", ComputerError("x", code="setup_permission_missing"), "turn-a")
+    computer.note_problem("chat-b", ComputerError("x", code="driver"), "turn-b")
+    monkeypatch.setattr("row_bot.computer_use.service.get_computer_use_service", lambda: computer)
+    platform = _Platform()
+    platform.turns = {"chat-a": {"generation_id": "turn-a", "status": "completed"},
+                      "chat-b": {"generation_id": "turn-b", "status": "completed"}}
+    revisions = {"chat-a": "rev-1", "chat-b": "rev-1"}
+    monkeypatch.setattr("row_bot.threads.get_latest_checkpoint_revision", lambda chat: revisions.get(chat, ""))
+    return platform, revisions
+
+
+def test_only_a_chat_whose_last_turn_stopped_at_setup_is_kept_for_the_restart(data, monkeypatch) -> None:
+    from row_bot.application.conversation_followups import chat_waiting_for_setup
+
+    platform, _revisions = _waiting_chats(monkeypatch)
+    assert chat_waiting_for_setup(platform, "chat-a") == ("chat-a", "rev-1")
+    assert chat_waiting_for_setup(platform) == ("chat-a", "rev-1")  # The one setup stopped last.
+    assert chat_waiting_for_setup(platform, "chat-b") == ("", "")  # Not a setup stop.
+    assert chat_waiting_for_setup(platform, "chat-z") == ("", "")  # No stop at all.
+
+    platform.turns["chat-a"]["status"] = "stopped"  # The person stopped that turn.
+    assert chat_waiting_for_setup(platform, "chat-a") == ("", "")
+    platform.turns["chat-a"] = {"generation_id": "turn-a2", "status": "completed"}  # They wrote again.
+    assert chat_waiting_for_setup(platform, "chat-a") == ("", "")
+    platform.turns["chat-a"] = {"generation_id": "turn-a", "status": "completed"}
+    platform.running.add("chat-a")  # It's working right now.
+    assert chat_waiting_for_setup(platform, "chat-a") == ("", "")
+
+
+def test_after_the_restart_the_waiting_chat_carries_on_once_never_twice(data, monkeypatch) -> None:
     from row_bot.application import conversation_followups as followups
 
-    mac = _Mac(monkeypatch, here={"accessibility": True, "screen_recording": True})
+    platform, revisions = _waiting_chats(monkeypatch)
+    _Mac(monkeypatch, here={"accessibility": True, "screen_recording": True})
     _installed_cua(data, monkeypatch, doctor_ok=False)
     monkeypatch.setattr("row_bot.tools.registry.is_enabled", lambda name: name == "computer_use")
-    mac_grants._save({mac_grants.RESUME_KEY: {"conversation_id": "chat-a", "at": __import__("time").time()}})
-    if not ready:
-        mac.here["screen_recording"] = False
     started: list[tuple[str, followups.Followup]] = []
     monkeypatch.setattr(followups, "start", lambda _service, conversation, followup: started.append(
         (conversation, followup)) or {"status": "accepted"})
+    mac_grants._save({mac_grants.RESUME_KEY: {"conversation_id": "chat-a", "revision": "rev-1",
+                                              "at": __import__("time").time()}})
 
-    assert followups.continue_after_computer_use_setup(object()) == carried_on
+    assert followups.continue_after_computer_use_setup(platform) == "chat-a"
+    assert followups.continue_after_computer_use_setup(platform) == ""  # Never twice.
+    assert [(conversation, followup.kind) for conversation, followup in started] == [("chat-a", "setup")]
+    assert started[0][1].prompt.startswith("This is Row-Bot, not the person")
 
-    if ready:
-        assert [(conversation, followup.kind) for conversation, followup in started] == [("chat-a", "setup")]
-        assert started[0][1].prompt.startswith("This is Row-Bot, not the person")
+
+@pytest.mark.parametrize("change", ["wrote", "running", "not_ready"])
+def test_after_the_restart_a_chat_that_changed_or_isnt_ready_waits_for_the_person(
+        data, monkeypatch, change) -> None:
+    from row_bot.application import conversation_followups as followups
+
+    platform, revisions = _waiting_chats(monkeypatch)
+    mac = _Mac(monkeypatch, here={"accessibility": True, "screen_recording": True})
+    _installed_cua(data, monkeypatch, doctor_ok=False)
+    monkeypatch.setattr("row_bot.tools.registry.is_enabled", lambda name: name == "computer_use")
+    started: list[str] = []
+    monkeypatch.setattr(followups, "start", lambda _service, conversation, _followup: started.append(
+        conversation) or {"status": "accepted"})
+    mac_grants._save({mac_grants.RESUME_KEY: {"conversation_id": "chat-a", "revision": "rev-1",
+                                              "at": __import__("time").time()}})
+    if change == "wrote":
+        revisions["chat-a"] = "rev-2"
+    elif change == "running":
+        platform.running.add("chat-a")
     else:
-        assert started == []
-    assert mac_grants.take_resume() == ""  # Either way, read once.
+        mac.here["screen_recording"] = False
+
+    assert followups.continue_after_computer_use_setup(platform) == ""
+    assert started == []
+    assert mac_grants.take_resume() == ("", "")  # Read once either way.
 
 
-def test_the_restart_action_takes_the_waiting_chat_or_the_one_setup_stopped_last(data, monkeypatch) -> None:
-    from row_bot.application import settings_commands
+def test_the_restart_action_keeps_only_the_chat_that_waits_for_setup(data, monkeypatch) -> None:
+    from row_bot.application import client_platform, settings_commands
     from row_bot.application.settings_commands import SettingsCommandError, _normal_value
-    from row_bot.computer_use.service import ComputerError, ComputerUseService
 
-    restarted: list[str] = []
-    monkeypatch.setattr(mac_grants, "restart", restarted.append)
-    service = ComputerUseService(client_factory=lambda: None)
-    service.note_problem("chat-a", ComputerError("x", code="setup_permission_missing"))
-    service.note_problem("chat-b", ComputerError("x", code="driver"))
-    service.note_problem("chat-c", ComputerError("x", code="setup_not_installed"))
-    service.note_problem("chat-a", ComputerError("x", code="setup_permission_missing"))
-    monkeypatch.setattr("row_bot.computer_use.service.get_computer_use_service", lambda: service)
+    platform, _revisions = _waiting_chats(monkeypatch)
+    monkeypatch.setattr(client_platform, "client_platform_service", platform)
+    restarted: list[tuple[str, str]] = []
+    monkeypatch.setattr(mac_grants, "restart", lambda chat, revision: restarted.append((chat, revision)))
 
     with pytest.raises(SettingsCommandError):
         _normal_value("system", "computer_use.restart", "../../not a chat")
     assert _normal_value("system", "computer_use.restart", "chat-z")[2] == "chat-z"
 
     assert settings_commands._restart_for_mac_permissions("chat-z")["code"] == "restarting"
+    settings_commands._restart_for_mac_permissions("chat-b")
     settings_commands._restart_for_mac_permissions(True)
-    assert restarted == ["chat-z", "chat-a"]
+    assert restarted == [("", ""), ("", ""), ("chat-a", "rev-1")]
+
+
+def test_another_copy_with_the_same_bundle_id_is_named(data, monkeypatch, tmp_path) -> None:
+    import plistlib
+    import subprocess
+
+    here = tmp_path / "Here" / "Row-Bot.app"
+    (here / "Contents" / "MacOS").mkdir(parents=True)
+    (here / "Contents" / "Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": "ai.row-bot.assistant"}))
+    other = tmp_path / "Applications" / "Row-Bot.app"
+    monkeypatch.setenv("ROW_BOT_HOST_EXECUTABLE", str(here / "Contents" / "MacOS" / "row-bot"))
+    asked: list[list[str]] = []
+
+    def _mdfind(command, **_kwargs):
+        asked.append(command)
+        return subprocess.CompletedProcess(command, 0, stdout=f"{here}\n{other}\n", stderr="")
+
+    monkeypatch.setattr(mac_grants.subprocess, "run", _mdfind)
+    monkeypatch.setattr(mac_grants, "_OTHER_COPY", None)
+    assert mac_grants.other_copy() == str(other)
+    assert mac_grants.other_copy() == str(other)  # Looked for once.
+    assert asked == [["mdfind", "kMDItemCFBundleIdentifier == 'ai.row-bot.assistant'"]]

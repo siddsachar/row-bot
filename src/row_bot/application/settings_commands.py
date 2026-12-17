@@ -973,20 +973,21 @@ def _design_elevenlabs_voice() -> None:
 
 
 def _restart_for_mac_permissions(value: Any) -> dict[str, str]:
-    """Restart Row-Bot for Screen Recording; the chat that waited for computer use carries on."""
+    """Restart Row-Bot for Screen Recording; the chat whose computer use stopped at setup carries on."""
 
     from row_bot.computer_use import mac_grants
 
-    conversation_id = value if isinstance(value, str) else ""
-    if not conversation_id:
-        try:
-            from row_bot.computer_use.service import get_computer_use_service
-
-            conversation_id = get_computer_use_service().waiting_for_setup()
-        except Exception:  # noqa: BLE001 - the restart still finishes the permission
-            conversation_id = ""
     try:
-        mac_grants.restart(conversation_id)
+        from row_bot.application.client_platform import client_platform_service
+        from row_bot.application.conversation_followups import chat_waiting_for_setup
+
+        conversation_id, revision = chat_waiting_for_setup(
+            client_platform_service, value if isinstance(value, str) else "")
+    except Exception:  # noqa: BLE001 - the restart still finishes the permission
+        _LOG.info("No chat to carry on after the restart for computer use", exc_info=True)
+        conversation_id, revision = "", ""
+    try:
+        mac_grants.restart(conversation_id, revision)
     except RuntimeError:
         _LOG.info("Row-Bot couldn't restart itself for the macOS permissions", exc_info=True)
         raise SettingsCommandError("settings_action_unavailable") from None

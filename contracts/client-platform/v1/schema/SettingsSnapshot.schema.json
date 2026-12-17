@@ -1568,6 +1568,11 @@
           "title": "Can Restart",
           "type": "boolean"
         },
+        "other_copy": {
+          "default": "",
+          "title": "Other Copy",
+          "type": "string"
+        },
         "restart_needed": {
           "title": "Restart Needed",
           "type": "boolean"

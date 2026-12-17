@@ -67,6 +67,7 @@ import {
   useSyncExternalStore,
   type ComponentType,
   type ReactNode,
+  type RefObject,
 } from 'react';
 import { clientError } from '../../api/errors';
 import { useWakeWordAvailable } from '../voice/WakeWord';
@@ -3656,32 +3657,6 @@ export function ComputerUseSetup({
 }) {
   const place = usePlace();
   const step = computerUseStep(computer);
-  const refresh = useRef(mutation);
-  refresh.current = mutation;
-  // While the Mac step waits, it looks again by itself: each switch ticks as it lands.
-  const watching =
-    step === 'allow' &&
-    computer.platform === 'macos' &&
-    computer.screen_actions_available;
-  useEffect(() => {
-    if (!watching) return;
-    let alive = true;
-    const timer = window.setInterval(() => {
-      const io = refresh.current;
-      io.refreshSnapshot?.().then(
-        (next) => {
-          if (alive) io.onSnapshot(next);
-        },
-        () => {
-          // The next look tries again.
-        },
-      );
-    }, MAC_PERMISSION_POLL_MS);
-    return () => {
-      alive = false;
-      window.clearInterval(timer);
-    };
-  }, [watching]);
   const done = useRef(onDone);
   done.current = onDone;
   // Only on reaching ready here: a card opened after setup was finished calls nothing.
@@ -3869,17 +3844,48 @@ function MacPermissions({
   conversationId?: string;
 }) {
   const permissions = computer.mac_permissions;
+  const allowed = MAC_PERMISSIONS.filter(
+    (item) => permissions?.[item.key],
+  ).length;
+  const box = useRef<HTMLDivElement>(null);
+  const shown = useShown(box);
+  const refresh = useRef(mutation);
+  refresh.current = mutation;
+  // While a switch is still off and the step is on screen, it looks again by
+  // itself, so each switch ticks as it lands. Hidden, closed, or off a Mac
+  // (this step is macOS only), it doesn't look at all.
+  const watching =
+    shown &&
+    computer.platform === 'macos' &&
+    computer.screen_actions_available &&
+    allowed < MAC_PERMISSIONS.length;
+  useEffect(() => {
+    if (!watching) return;
+    let alive = true;
+    const timer = window.setInterval(() => {
+      const io = refresh.current;
+      io.refreshSnapshot?.().then(
+        (next) => {
+          if (alive) io.onSnapshot(next);
+        },
+        () => {
+          // The next look tries again.
+        },
+      );
+    }, MAC_PERMISSION_POLL_MS);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, [watching]);
   if (!computer.screen_actions_available)
     return (
       <p className="settings-help">
         Allow Row-Bot on the Mac it runs on, in the Row-Bot app there.
       </p>
     );
-  const allowed = MAC_PERMISSIONS.filter(
-    (item) => permissions?.[item.key],
-  ).length;
   return (
-    <>
+    <div ref={box} className="mac-permissions-step">
       <p className="settings-help">
         macOS asks you to allow two things before Row-Bot can see and use apps.
       </p>
@@ -3963,6 +3969,13 @@ function MacPermissions({
             open it again.
           </p>
         ))}
+      {permissions?.other_copy && allowed < MAC_PERMISSIONS.length && (
+        <p className="settings-help mac-permissions-other">
+          Already on in the list, but not ticked here? macOS gave it to another
+          copy of Row-Bot, at {permissions.other_copy}. In the list, select
+          Row-Bot, remove it with −, then add this copy back with +.
+        </p>
+      )}
       {permissions?.asked && allowed < MAC_PERMISSIONS.length && (
         <Disclosure
           summary="Row-Bot isn’t in the list?"
@@ -3986,8 +3999,32 @@ function MacPermissions({
           </div>
         </Disclosure>
       )}
-    </>
+    </div>
   );
+}
+
+/** Whether the element is on screen: in view, in a page that isn't hidden. */
+function useShown(element: RefObject<HTMLElement | null>): boolean {
+  const [inView, setInView] = useState(true);
+  const [pageShown, setPageShown] = useState(
+    () => document.visibilityState !== 'hidden',
+  );
+  useEffect(() => {
+    const changed = () => setPageShown(document.visibilityState !== 'hidden');
+    document.addEventListener('visibilitychange', changed);
+    return () => document.removeEventListener('visibilitychange', changed);
+  }, []);
+  useEffect(() => {
+    const target = element.current;
+    if (!target || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver((entries) => {
+      const last = entries[entries.length - 1];
+      if (last) setInView(last.isIntersecting);
+    });
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, [element]);
+  return inView && pageShown;
 }
 
 const READ_OPERATIONS = ['read_file', 'list_directory', 'file_search'];
