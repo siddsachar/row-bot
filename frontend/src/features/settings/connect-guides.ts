@@ -11,6 +11,8 @@ export type GuideStep = {
   field?: string;
   /** Slack's step that creates the app from Row-Bot's manifest (S1). */
   slackApp?: true;
+  /** The field whose saved value Row-Bot builds this step's link from (Discord's invite, S2). */
+  linkFrom?: string;
 };
 
 /** The bot scopes Slack's runtime needs, and the two that let it follow a thread without a mention. */
@@ -105,19 +107,20 @@ export const CHANNEL_GUIDES: Record<string, GuideStep[]> = {
   ],
   discord: [
     {
-      text: 'Create an application in the Discord developer portal and add a bot to it.',
+      text: 'Create an application in the Discord developer portal and name it.',
       link: {
         href: 'https://discord.com/developers/applications',
         label: 'Open the developer portal',
       },
     },
     {
-      text: 'Under Bot, turn on the Message Content intent and copy the bot token.',
+      text: 'On its Bot page, turn on Message Content Intent and save. Then choose Reset Token and paste the token here.',
+      field: 'bot_token',
     },
     {
-      text: 'Under OAuth2 › URL Generator choose the bot scope with Send Messages, Attach Files, Read Message History and Add Reactions, then open the URL to invite the bot.',
+      text: 'Invite the bot to your server. Row-Bot builds the link from the token, with every permission it uses.',
+      linkFrom: 'bot_token',
     },
-    { text: 'Paste the bot token.', field: 'bot_token' },
     {
       text: 'Optional: paste your Discord user ID so Row-Bot knows it is you.',
       field: 'user_id',

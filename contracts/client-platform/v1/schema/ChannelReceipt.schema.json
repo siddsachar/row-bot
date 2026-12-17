@@ -90,6 +90,19 @@
           "default": null,
           "title": "Checked As"
         },
+        "checked_link": {
+          "anyOf": [
+            {
+              "maxLength": 2000,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Checked Link"
+        },
         "configured": {
           "anyOf": [
             {

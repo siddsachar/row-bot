@@ -5870,6 +5870,16 @@ def create_router(
 
         return await respond(request, dto.MemoryNoticeDismissed, {"dismissed": await call(dismiss)})
 
+    @router.delete("/monitor/workflow-failures/{task_id}")
+    async def monitor_dismiss_workflow_failure(task_id: str, request: Request) -> JSONResponse:
+        # The person dismissed a workflow's failed run from Needs you: it stays in the run history, and comes
+        # back only when a newer run needs them.
+        await session(request, lane="mutation")
+        from row_bot.tasks import settle_failed_run
+
+        dismissed = await call(settle_failed_run, task_id=task_id)
+        return await respond(request, dto.WorkflowFailureDismissed, {"dismissed": dismissed})
+
     @router.get("/monitor/approvals")
     async def monitor_approvals(request: Request) -> JSONResponse:
         # Every pending approval, wherever it was raised (B255). Each one is

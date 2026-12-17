@@ -503,7 +503,7 @@ _TASK_ID = re.compile(r"[A-Za-z0-9_-]{1,100}")
 
 
 def _workflow_problems() -> list[dict[str, Any]]:
-    """Workflows whose last run failed and that aren't running again."""
+    """Workflows whose last run failed, that aren't running again and that the person hasn't dealt with."""
     tasks = _MODULE.get("row_bot.tasks")
     if tasks is None:
         return []
@@ -513,6 +513,8 @@ def _workflow_problems() -> list[dict[str, Any]]:
         switched_off = row.get("disabled_reason") == "failures"
         if (words is None and not switched_off) or row.get("active_run_json"):
             continue
+        if row.get("last_settled") and not switched_off:
+            continue  # Dismissed, or carried on in its chat: it comes back only when a newer run needs them.
         task_id, name = str(row["id"]), str(row.get("name") or "A workflow")
         href = f"/?tab=workflows&workflow={task_id}" if _TASK_ID.fullmatch(task_id) else "/?tab=workflows"
         if switched_off:
