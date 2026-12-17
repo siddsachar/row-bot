@@ -78,11 +78,6 @@ export function stepsText(steps: readonly TraceItem[]): string {
     : shown.join('\n');
 }
 
-/**
- * What the latest turn produced: its newest words, or — when it ended with
- * tool steps only — what those steps did. `current` is false when the
- * latest message has no reply yet; `text` then holds the previous answer.
- */
 /** A finished reply in a line, for the desktop pet's peek: "Done: " and its first words. */
 export function peekLine(text: string, most = 90): string {
   const line =
@@ -101,6 +96,11 @@ export function peekLine(text: string, most = 90): string {
   return short ? `Done: ${short}` : 'Done';
 }
 
+/**
+ * What the latest turn produced: its newest words, or — when it ended with
+ * tool steps only — what those steps did. `current` is false when the
+ * latest message has no reply yet; `text` then holds the previous answer.
+ */
 export function latestResponse(rows: readonly TranscriptRow[]): {
   text: string;
   current: boolean;

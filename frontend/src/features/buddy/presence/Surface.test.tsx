@@ -24,13 +24,21 @@ const display = [0, 0, 1280, 800] as [number, number, number, number];
 function harness(
   events: PresenceEvent[],
   approvals: Record<string, unknown> = {},
+  withBuddy = false,
 ) {
   const commands: [string, string][] = [];
   /** The surfaces that opened a presence stream of their own. */
   const streams: string[] = [];
   const controller = {
     ...approvals,
-    getSnapshot: () => ({ handshake: null }),
+    getSnapshot: () => ({
+      handshake: withBuddy
+        ? { instance_id: 'i', client_session_id: 's' }
+        : null,
+    }),
+    globalBuddy: async () => BUDDY,
+    globalBuddyPack: async () => PACK,
+    globalBuddyMedia: vi.fn(),
     subscribe: () => () => {},
     presenceLive: (surface: string, signal: AbortSignal) =>
       (async function* () {
@@ -90,6 +98,42 @@ function stageWithPill(events: PresenceEvent[]) {
   };
 }
 
+const BUDDY = {
+  schema_version: 1,
+  revision: 'r',
+  placement: 'docked',
+  native_placement_retained: true,
+  preferences: {
+    visible: true,
+    collapsed: false,
+    display_name: 'Buddy',
+    personality: 'warm_mystical',
+    personality_description: '',
+    bubble_verbosity: 'normal',
+    animation_intensity: 'normal',
+    pack_id: 'glyph',
+  },
+  status: {
+    mood: 'curious',
+    animation: 'idle',
+    energy: 50,
+    focus: 50,
+    alert: 0,
+    event_id: 1,
+    label: 'Ready',
+  },
+};
+const PACK = {
+  id: 'glyph',
+  name: 'Glyph',
+  revision: 'r',
+  runtime: 'generated_motion_pack',
+  available: false,
+  generated: false,
+  assets: [],
+  animation_map: {},
+};
+
 const params = (surface: string, extra = '') =>
   new URLSearchParams(
     `surface=${surface}&display=${display.join(',')}${extra}`,
@@ -118,6 +162,45 @@ describe("Buddy's stage and pill pages", () => {
       () => expect(requests).toContainEqual({ action: 'stage_done' }),
       { timeout: 2000 },
     );
+  });
+
+  it('draws Buddy on the stage, but none while the desktop pet is out: one Buddy on screen', async () => {
+    const events = storyboard('sheet', display)
+      .map((beat) => beat.event)
+      .slice(0, 2);
+    for (const extra of ['', '&pet=1']) {
+      const { controller, platform } = harness(events, {}, true);
+      const pill = render(
+        <Surface
+          controller={controller}
+          platform={platform}
+          surface="pill"
+          params={params('pill')}
+        />,
+      );
+      const { container, unmount } = render(
+        <Surface
+          controller={controller}
+          platform={platform}
+          surface="stage"
+          params={params('stage', extra)}
+        />,
+      );
+      await vi.waitFor(() =>
+        expect(container.querySelector('.buddy-stage')).not.toBeNull(),
+      );
+      if (extra)
+        await act(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 50));
+        });
+      else
+        await vi.waitFor(() =>
+          expect(container.querySelector('.stage-buddy')).not.toBeNull(),
+        );
+      expect(container.querySelector('.stage-buddy') !== null).toBe(!extra);
+      unmount();
+      pill.unmount();
+    }
   });
 
   it('offers Show again after teach mode even with no Buddy on the stage (the pet is out)', async () => {

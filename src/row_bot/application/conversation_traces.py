@@ -542,6 +542,33 @@ def _summary_text(result_or_content: Any) -> str:
     return ""
 
 
+_COMPUTER_PAUSED = re.compile(r"^Paused \d+ s while the person used the computer\. ")
+_COMPUTER_POINTS = re.compile(r" (?:at|from|to) -?\d+,-?\d+")
+_COMPUTER_LABEL = re.compile(r" \(([^()]+)\)$")
+
+
+def computer_step_line(text: str) -> str:
+    """A computer step in one friendly line: what Row-Bot did and in which app ("Clicked "Edit" in Notepad").
+
+    Never what the tool read off the screen for the model (the person's open windows, a window's
+    controls) and never its instructions to the model: Buddy's bubble and the chat's trace show it.
+    """
+
+    lines = [line.strip() for line in str(text or "").strip().splitlines() if line.strip()]
+    if not lines:
+        return ""
+    lead = _COMPUTER_PAUSED.sub("", lines[0])
+    if lead.startswith("Open windows:"):
+        return "Looked at the open apps"
+    lead = re.split(r"(?<=[.;])\s", lead, maxsplit=1)[0].rstrip(".;")
+    lead = _COMPUTER_LABEL.sub(r' "\1"', _COMPUTER_POINTS.sub("", lead))
+    window = lines[1].split(" · ", 1)[0] if len(lines) > 1 and " · " in lines[1] else ""
+    app = re.sub(r"\.(?:exe|app)$", "", window, flags=re.IGNORECASE).strip()
+    if app and app.casefold() not in lead.casefold():
+        lead = f"{lead} in {app}"
+    return _clean_text(lead, 160)
+
+
 def bounded_safe_summary(
     result_or_content: Any, *, maximum: int = MAX_SUMMARY_CHARS
 ) -> tuple[str, bool]:
@@ -915,6 +942,8 @@ def build_trace_item(
     corrected = specialization is not None and specialization.kind == "request_corrected"
     # A call sent again is one quiet line: neither its error text nor its result body is public.
     summary, truncated = ("", False) if corrected else bounded_safe_summary(result)
+    if is_computer_tool_name(tool_name) and not corrected:
+        summary, truncated = computer_step_line(_summary_text(result)), False
     return TraceItem(
         item_id=_identifier(item_id, "item_id"),
         group_id=_identifier(group_id, "group_id"),

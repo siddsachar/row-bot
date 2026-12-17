@@ -48,12 +48,17 @@ def _box(display: ScreenArea) -> str:
     return ",".join(str(int(round(value))) for value in (display.x, display.y, display.width, display.height))
 
 
-def surface_url(port: int, surface: str, display: ScreenArea, displays: Iterable[ScreenArea] = ()) -> str:
-    """The overlay page as a stage (its display) or the pill (its display, and every display it may move to)."""
+def surface_url(port: int, surface: str, display: ScreenArea, displays: Iterable[ScreenArea] = (), *,
+                pet: bool = False) -> str:
+    """The overlay page as a stage (its display) or the pill (its display, and every display it may move to).
+
+    ``pet``: the desktop pet is out, so the stage draws no Buddy of its own.
+    """
 
     url = f"{buddy_overlay_url(port)}?surface={surface}&display={_box(display)}"
     every = ";".join(_box(area) for area in displays)
-    return f"{url}&displays={every}" if every else url
+    url = f"{url}&displays={every}" if every else url
+    return f"{url}&pet=1" if pet else url
 
 
 def pill_frame(display: ScreenArea, scale: float, side: str) -> Rect:
@@ -147,7 +152,8 @@ class StageHost:
         pill = surface == "pill"
         options = {
             "title": PILL_TITLE if pill else STAGE_TITLE,
-            "url": surface_url(self._port, surface, display, self._displays if pill else ()),
+            "url": surface_url(self._port, surface, display, self._displays if pill else (),
+                               pet=not pill and self._pet is not None and self._pet.out),
             "width": PILL_WIDTH if pill else 200,
             "height": PILL_HEIGHT if pill else 200,
             "frameless": True, "transparent": True, "on_top": True, "focus": False, "hidden": True,

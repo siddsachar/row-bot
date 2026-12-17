@@ -123,8 +123,9 @@ def test_without_the_os_helpers_or_a_display_there_is_no_stage_so_the_tk_bar_sta
 
 
 class Pet:
-    def __init__(self) -> None:
+    def __init__(self, out: bool = True) -> None:
         self.calls: list[tuple] = []
+        self.out = out
 
     def acting(self, on: bool) -> None:
         self.calls.append(("acting", on))
@@ -151,6 +152,23 @@ def test_buddy_stands_aside_while_the_stage_is_up_and_only_the_pill_says_where_r
     assert host.page(pill, {"action": "stage_target", "x": True, "y": 900}) is None
     host.hide()
     assert buddy.calls == [("acting", True), ("clear_of", 1200.0, 900.0), ("acting", False)]
+
+
+def test_with_buddy_out_on_the_desktop_the_stage_draws_no_buddy_of_its_own():
+    for out in (True, False):
+        made: list[Window] = []
+
+        def create(**options):
+            made.append(Window(options))
+            return made[-1]
+
+        host = StageHost(create_window=create, screens=lambda: [MAIN], attach=None, port=8476, native=Native(),
+                         on_ui_thread=lambda function, *args: function(*args), pet=Pet(out=out))
+        assert host.show()
+        stage, pill = made
+        assert ("&pet=1" in stage.options["url"]) is out
+        assert "&pet=1" not in pill.options["url"]  # the pill's Buddy is its own part
+        host.hide()
 
 
 def test_once_done_the_stage_takes_clicks_only_over_its_own_buttons_and_a_new_run_takes_none():

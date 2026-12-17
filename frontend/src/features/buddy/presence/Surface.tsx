@@ -66,6 +66,7 @@ export default function Surface({
   const { scene, connected, dismiss, replay } = useScene(source);
   const reduced = useReducedMotion();
   const { snapshot, pack } = useGlobalBuddy(controller);
+  const petOut = params.get('pet') === '1';
   const motion: Motion = snapshot?.preferences.animation_intensity ?? 'normal';
   const loadMedia = useMemo(
     () =>
@@ -171,7 +172,8 @@ export default function Surface({
         motion={motion}
         reduced={reduced}
         buddy={
-          snapshot && pack && snapshot.preferences.visible !== false
+          // One Buddy on screen: with the desktop pet out, it does the pointing and the stage draws none.
+          !petOut && snapshot && pack && snapshot.preferences.visible !== false
             ? { snapshot, pack, loadMedia }
             : null
         }

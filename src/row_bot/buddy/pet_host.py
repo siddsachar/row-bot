@@ -239,6 +239,12 @@ class PetController:
             offset_x, offset_y = self._pet_offset()
             self._pet = (float(x) + offset_x, float(y) + offset_y)
 
+    @property
+    def out(self) -> bool:
+        """Buddy is out on the desktop: the stage then draws no Buddy of its own (one Buddy on screen)."""
+        with self._lock:
+            return self._window is not None
+
     def position(self) -> tuple[float, float]:
         """Buddy's box on screen, in DIPs."""
         with self._lock:
