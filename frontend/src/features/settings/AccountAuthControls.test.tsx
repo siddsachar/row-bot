@@ -566,6 +566,12 @@ it('says which of Gmail and Calendar Google wasn’t allowed, and asks for it ag
   expect(
     await screen.findByText(/Gmail only · Google wasn’t allowed Calendar/),
   ).toBeVisible();
+  // Gmail's access is there to use; Calendar's can't be turned on until Google allows it.
+  expect(screen.getByRole('switch', { name: /Gmail access/ })).toBeVisible();
+  expect(screen.queryByRole('switch', { name: /Calendar access/ })).toBeNull();
+  expect(
+    screen.getByText('Calendar access').closest('.settings-item, li, div'),
+  ).toHaveTextContent('Google wasn’t allowed Calendar');
   fireEvent.click(
     await screen.findByRole('button', { name: 'Allow Calendar too' }),
   );
@@ -587,11 +593,22 @@ it('says when Google ended a Testing client’s sign-in, and opens the guide (G1
     await screen.findByText(/Google ended this sign-in on .*after 7 days/),
   ).toBeVisible();
   expect(screen.getByRole('link', { name: /Open Quick setup/ })).toBeVisible();
-  // Signing in is to do again, not ticked off.
+  // The fix is a new client (step 1): no step is ticked off, and the guide's
+  // steps are the one way on (no Reconnect for another 7-day sign-in).
   expect(
     screen.getByText('How to set up Google').closest('.settings-account'),
   ).not.toHaveTextContent('Done ·');
+  for (const step of [
+    /Open Google’s Quick setup/,
+    /Paste the Client ID/,
+    /Sign in with Google in your browser/,
+  ])
+    expect(screen.getByText(step).closest('li')).not.toHaveAttribute(
+      'data-done',
+    );
+  expect(screen.queryByRole('button', { name: 'Reconnect Google' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Check Google' })).toBeNull();
   expect(
-    screen.getByText(/Sign in with Google in your browser/).closest('li'),
-  ).not.toHaveAttribute('data-done');
+    screen.getByRole('button', { name: 'Disconnect Google' }),
+  ).toBeVisible();
 });

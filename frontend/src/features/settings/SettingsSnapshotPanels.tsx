@@ -4761,7 +4761,10 @@ function signedIn(state: AccountState) {
   return state !== 'not_connected' && state !== 'unavailable';
 }
 
-/** Check (or Reconnect when a sign-in expired) and a quiet Disconnect. */
+/**
+ * Check (or Reconnect when a sign-in expired) and a quiet Disconnect. With
+ * `nextInGuide` the open guide holds the one next step, so neither shows.
+ */
 function AccountActions({
   name,
   state,
@@ -4770,6 +4773,7 @@ function AccountActions({
   onReconnect,
   reconnectLabel = 'Reconnect',
   onDisconnect,
+  nextInGuide = false,
 }: {
   name: string;
   state: AccountState;
@@ -4778,11 +4782,12 @@ function AccountActions({
   onReconnect?: () => void;
   reconnectLabel?: string;
   onDisconnect?: () => void;
+  nextInGuide?: boolean;
 }) {
   if (state === 'not_connected') return null;
   return (
     <>
-      {state === 'reconnect' && onReconnect ? (
+      {nextInGuide ? null : state === 'reconnect' && onReconnect ? (
         <Button
           aria-label={`${reconnectLabel}${reconnectLabel === 'Reconnect' ? '' : ' to'} ${name}`}
           disabled={locked}
@@ -4891,6 +4896,7 @@ function AccessSwitch({
   help,
   value,
   lists,
+  unavailable,
 }: {
   mutation: SettingsMutationIO;
   field: string;
@@ -4898,6 +4904,8 @@ function AccessSwitch({
   help: string;
   value: boolean | null;
   lists: { field: string; label: string; value: string[]; options: string[] }[];
+  /** Why it can't be turned on yet (no switch then), as Google's partial grant. */
+  unavailable?: string;
 }) {
   const [choosing, setChoosing] = useState(false);
   const total = lists.reduce((sum, list) => sum + list.options.length, 0);
@@ -4923,7 +4931,14 @@ function AccessSwitch({
   );
   return (
     <>
-      {value === null ? (
+      {unavailable ? (
+        <SettingsItem
+          sub
+          label={label}
+          help={help}
+          status={<StatusLine>{unavailable}</StatusLine>}
+        />
+      ) : value === null ? (
         <SettingsItem sub label={label} help={help} status={status} />
       ) : (
         <SwitchSetting
@@ -5149,6 +5164,9 @@ function GoogleAccount({
   const endsOn = ends ? absoluteTime(ends) : '';
   const testing =
     'Google ends sign-ins from a client in Testing after 7 days. A Personal mode client (step 1) doesn’t need that.';
+  // Google left one out: its access can't be turned on until it is allowed.
+  const notAllowed = (app: string) =>
+    missing === app ? `Google wasn’t allowed ${app}` : undefined;
   return (
     <AccountRow
       anchor="google"
@@ -5158,7 +5176,7 @@ function GoogleAccount({
       state={state}
       meta={
         state === 'reconnect' && ended ? (
-          `Google ended this sign-in on ${endsOn}. ${testing}`
+          `Google ended this sign-in on ${endsOn}: its client is in Testing, and Google ends those after 7 days. Make a Personal mode client (step 1), then sign in once more.`
         ) : state === 'reconnect' ? (
           'Gmail and Calendar · the sign-in expired or was turned down'
         ) : missing ? (
@@ -5193,6 +5211,7 @@ function GoogleAccount({
             onCheck={auth.check}
             onReconnect={configured && auth.canSignIn ? auth.start : undefined}
             onDisconnect={auth.disconnect}
+            nextInGuide={ended}
           />
         )
       }
@@ -5208,7 +5227,8 @@ function GoogleAccount({
                 label: 'Open Quick setup',
               },
               copy: { value: redirect, label: 'Google redirect URI' },
-              done: configured && !wrongClient,
+              // An ended Testing sign-in needs a new client: this step is the fix.
+              done: configured && !wrongClient && !ended,
             }
           : {
               id: 'quick',
@@ -5217,12 +5237,12 @@ function GoogleAccount({
                 href: ACCOUNT_LINKS.googlePersonalDesktop,
                 label: 'Open Quick setup',
               },
-              done: configured,
+              done: configured && !ended,
             },
         {
           id: 'client',
           text: 'Paste the Client ID and Client secret Google shows. They stay in your keychain.',
-          done: configured && !wrongClient,
+          done: configured && !wrongClient && !ended,
           children: usable && (
             <form
               className="stack"
@@ -5240,7 +5260,7 @@ function GoogleAccount({
                   placeholder={
                     configured
                       ? 'Saved; paste another to replace it'
-                      : '1234567890-abc123.apps.googleusercontent.com'
+                      : 'Ends in …apps.googleusercontent.com'
                   }
                   onChange={(event) => setClientId(event.target.value)}
                 />
@@ -5303,6 +5323,7 @@ function GoogleAccount({
         label="Gmail access"
         help="Search, read and draft email. Sending always asks first."
         value={gmail.enabled}
+        unavailable={notAllowed('Gmail')}
         lists={[
           {
             field: 'gmail.operations',
@@ -5324,6 +5345,7 @@ function GoogleAccount({
         label="Calendar access"
         help="See and add events. Moving or deleting asks first."
         value={calendar.enabled}
+        unavailable={notAllowed('Calendar')}
         lists={[
           {
             field: 'calendar.operations',

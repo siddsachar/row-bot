@@ -5561,6 +5561,11 @@ button.settings-mcp-server-name:hover {
 .settings-account-guide .connect-sheet {
   padding: 4px 16px 16px 62px;
 }
+/* A field to fill in a set-up guide reads as editable, not as the near-identical
+   disabled grey of the sunken surface. */
+.connect-sheet .input:not(:disabled) {
+  background: var(--surface-raised);
+}
 /* A chat app's connect steps in their card (audit #8): one step per
    hairline-divided block, its control in place. */
 .settings-channel-connect .connect-sheet {
