@@ -3708,6 +3708,7 @@ class ChannelFieldStatus(WireModel):
     fingerprint: str = Field(max_length=128)
     # What the service said a saved secret reaches ("@row_bot in Acme"), checked when it was saved (S1).
     checked_as: str | None = Field(default=None, max_length=200)
+    checked_link: str | None = Field(default=None, max_length=2000)
     externally_managed: bool
     writable: bool
     # A switch's current value (field_type "toggle" only); other fields never show theirs.
@@ -6487,6 +6488,12 @@ class AttentionProblem(WireModel):
 
 class MemoryNoticeDismissed(WireModel):
     """The out-of-memory notice is gone until the next such restart (U8); false when there was none."""
+
+    dismissed: bool
+
+
+class WorkflowFailureDismissed(WireModel):
+    """A workflow's failed run left Needs you; false when its newest run didn't need the person."""
 
     dismissed: bool
 
