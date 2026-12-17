@@ -1943,7 +1943,14 @@ it('renders System, Tracker, Accounts, and Utilities controls from one snapshot'
   expect(accounts.container.textContent).not.toMatch(
     /[A-Z]:\\|\/Users\/|\/home\//,
   );
-  expect(screen.getByText('Google sign-in file')).toBeVisible();
+  // Google's guide starts at Google's Quick setup for personal use (G1).
+  fireEvent.click(screen.getByText('How to set up Google'));
+  expect(
+    screen.getByRole('link', { name: /Open Quick setup/ }),
+  ).toHaveAttribute(
+    'href',
+    expect.stringContaining('/auth/overview/personal?'),
+  );
   fireEvent.click(
     screen.getByRole('button', { name: 'Choose x access actions' }),
   );

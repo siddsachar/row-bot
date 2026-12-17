@@ -415,7 +415,7 @@ const CATALOG: Record<string, Entry> = {
     ACCOUNTS,
   ],
   account_credentials_invalid: [
-    'Choose a valid Google OAuth client file from Google Cloud Console.',
+    'That isn’t a Google client Row-Bot can use. Copy the Client ID (it ends in .apps.googleusercontent.com) and the Client secret again from Google’s Quick setup.',
     'review',
     GOOGLE,
   ],

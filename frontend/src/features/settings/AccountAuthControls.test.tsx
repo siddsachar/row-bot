@@ -187,7 +187,7 @@ function mount(
     refreshSnapshot: vi.fn(() => new Promise<SettingsSnapshot>(() => {})),
   };
   const platform = { openExternal: vi.fn(async () => null) };
-  const view = render(
+  const tree = (accounts: Accounts) => (
     <RuntimeContext.Provider
       value={{
         controller: controller as unknown as ClientController,
@@ -197,15 +197,18 @@ function mount(
       <MemoryRouter>
         <OverlayProvider>
           <AccountsSnapshotPanel
-            snapshot={snapshot}
+            snapshot={accounts}
             mutation={mutation}
             showActions
           />
         </OverlayProvider>
       </MemoryRouter>
-    </RuntimeContext.Provider>,
+    </RuntimeContext.Provider>
   );
-  return { controller, mutation, view, platform };
+  const view = render(tree(snapshot));
+  /** The page after the snapshot changes, as a finished sign-in brings. */
+  const update = (next: Accounts) => view.rerender(tree(next));
+  return { controller, mutation, view, platform, update };
 }
 /** An account's row: its name, one status and its actions. */
 function row(name: string) {
@@ -425,14 +428,14 @@ it('tells another device a Google Desktop app client can’t return to it, and w
   expect(
     (await screen.findAllByText(/Your Google client is a Desktop app/)).length,
   ).toBeGreaterThan(0);
-  expect(
-    screen.getAllByText(/Create a client of type Web application/).length,
-  ).toBeGreaterThan(0);
+  expect(screen.getAllByText(/choose Web application/).length).toBeGreaterThan(
+    0,
+  );
   expect(screen.getAllByText(redirect).length).toBeGreaterThan(0);
   expect(
     screen.getAllByRole('button', { name: 'Copy Google redirect URI' }).length,
   ).toBeGreaterThan(0);
-  expect(screen.queryByText(/type Desktop app/)).toBeNull();
+  expect(screen.queryByText(/keep Desktop app/)).toBeNull();
   expect(screen.queryByRole('button', { name: 'Reconnect Google' })).toBeNull();
 });
 
@@ -513,4 +516,131 @@ it('lists each X account with its handle, name and ID, adds another and removes 
       }),
     ),
   );
+});
+
+it('saves a Google client pasted from Quick setup and never keeps its secret on screen (G1)', async () => {
+  const { controller } = page({
+    ...accounts,
+    gmail: {
+      ...accounts.gmail,
+      configured: false,
+      authentication_state: 'not_configured',
+    },
+    calendar: {
+      ...accounts.calendar,
+      configured: false,
+      authentication_state: 'not_configured',
+    },
+  });
+  expect(
+    screen.getByRole('link', { name: /Open Quick setup/ }),
+  ).toHaveAttribute('href', expect.stringContaining('clientType=desktop'));
+  fireEvent.change(await screen.findByLabelText('Client ID'), {
+    target: { value: ' 123-abc.apps.googleusercontent.com ' },
+  });
+  const secret = screen.getByLabelText('Client secret');
+  expect(secret).toHaveAttribute('type', 'password');
+  fireEvent.change(secret, { target: { value: 'GOCSPX-private-fixture' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save Google client' }));
+  await waitFor(() =>
+    expect(controller.accountAuthCommand).toHaveBeenCalledWith(
+      'google',
+      expect.objectContaining({
+        action: 'import_credentials',
+        credentials_json: JSON.stringify({
+          client_id: '123-abc.apps.googleusercontent.com',
+          client_secret: 'GOCSPX-private-fixture',
+        }),
+      }),
+    ),
+  );
+  expect(screen.getByLabelText('Client secret')).toHaveValue('');
+});
+
+it('says which of Gmail and Calendar Google wasn’t allowed, and asks for it again (G1)', async () => {
+  const { controller } = page({
+    ...accounts,
+    gmail: { ...accounts.gmail, authentication_state: 'connected' },
+    calendar: {
+      ...accounts.calendar,
+      authentication_state: 'not_authenticated',
+    },
+  });
+  expect(
+    await screen.findByText(/Gmail only · Google wasn’t allowed Calendar/),
+  ).toBeVisible();
+  // Gmail's access is there to use; Calendar's can't be turned on until Google allows it.
+  expect(screen.getByRole('switch', { name: /Gmail access/ })).toBeVisible();
+  expect(screen.queryByRole('switch', { name: /Calendar access/ })).toBeNull();
+  expect(
+    screen.getByText('Calendar access').closest('.settings-item, li, div'),
+  ).toHaveTextContent('Google wasn’t allowed Calendar');
+  fireEvent.click(
+    await screen.findByRole('button', { name: 'Allow Calendar too' }),
+  );
+  await waitFor(() =>
+    expect(controller.accountAuthCommand).toHaveBeenCalledWith(
+      'google',
+      expect.objectContaining({ action: 'start' }),
+    ),
+  );
+});
+
+it('folds Google’s guide to its summary once the sign-in connects (G1)', async () => {
+  const google = (state: Item['authentication_state']): Accounts => ({
+    ...accounts,
+    gmail: { ...accounts.gmail, authentication_state: state },
+    calendar: { ...accounts.calendar, authentication_state: state },
+  });
+  const { update } = page(google('not_configured'), (controller) =>
+    controller.accountAuth.mockImplementation(async (account) =>
+      auth(account, { state: 'not_configured', token_files: 0 }),
+    ),
+  );
+  const guide = () => screen.getByRole('region', { name: 'Connect Google' });
+  const summary = () => screen.getByText('How to set up Google');
+  expect(await screen.findByLabelText('Client ID')).toBeVisible();
+  expect(guide()).toBeVisible();
+  update(google('connected'));
+  // Signed in: only the summary row is left, with its steps done.
+  expect(guide()).not.toBeVisible();
+  expect(screen.getByLabelText('Client ID')).not.toBeVisible();
+  expect(summary().closest('summary')).toHaveTextContent('Done · 3 steps');
+  // The person can still open it.
+  fireEvent.click(summary());
+  expect(guide()).toBeVisible();
+});
+
+it('says when Google ended a Testing client’s sign-in, and opens the guide (G1)', async () => {
+  page(accounts, (controller) =>
+    controller.accountAuth.mockImplementation(async (account) =>
+      auth(account, { ...DESKTOP, sign_in_ends_at: '2026-12-01T09:00:00Z' }),
+    ),
+  );
+  expect(
+    await screen.findByText(/Google ended this sign-in on .*after 7 days/),
+  ).toBeVisible();
+  expect(screen.getByRole('link', { name: /Open Quick setup/ })).toBeVisible();
+  // The fix is a new client (step 1): no step is ticked off, and the guide's
+  // steps are the one way on (no Reconnect for another 7-day sign-in).
+  expect(
+    screen.getByText('How to set up Google').closest('.settings-account'),
+  ).not.toHaveTextContent('Done ·');
+  for (const step of [
+    /Open Google’s Quick setup/,
+    /Paste the Client ID/,
+    /Sign in with Google in your browser/,
+  ])
+    expect(screen.getByText(step).closest('li')).not.toHaveAttribute(
+      'data-done',
+    );
+  expect(screen.queryByRole('button', { name: 'Reconnect Google' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Check Google' })).toBeNull();
+  // Signing in again leads only once step 2 has a new client.
+  expect(
+    screen.getByRole('button', { name: 'Sign in with Google' }),
+  ).not.toHaveClass('primary');
+  expect(
+    screen.getByRole('button', { name: 'Disconnect Google' }),
+  ).toBeVisible();
 });
