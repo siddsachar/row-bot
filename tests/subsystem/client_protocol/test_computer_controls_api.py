@@ -158,4 +158,5 @@ def test_the_stage_reads_the_scene_on_this_computer_and_counts_as_showing_while_
     event = json.loads(data[0][len("data: "):])
     assert (event["kind"], event["state"], event["app"]) == ("state", "acting", "Notepad")
     assert event["conversation_id"] == conversation
-    assert [count["pill"] for count in counts] == [1, 0]
+    # The desktop app's stage windows read the pill's stream: it counts as the stage too (the spark's lead).
+    assert [(count["pill"], count["stage"]) for count in counts] == [(1, 0), (1, 1), (1, 0), (0, 0)]

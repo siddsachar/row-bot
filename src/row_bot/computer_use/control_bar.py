@@ -52,9 +52,12 @@ _MOUSE_BUTTONS = frozenset({0x0201, 0x0204, 0x0207, 0x020B, 0x020A, 0x020E})  # 
 class InputWatch:
     """Tells the person's own mouse and keyboard from Row-Bot's (pure: the OS glue feeds it)."""
 
-    def __init__(self, emit: Callable[[dict[str, Any]], None], clock: Callable[[], float] = time.monotonic) -> None:
+    def __init__(self, emit: Callable[[dict[str, Any]], None], clock: Callable[[], float] = time.monotonic,
+                 on_pill: Callable[[int, int], bool] | None = None) -> None:
         self._emit = emit
         self._clock = clock
+        # Whether a point is on Buddy's pill: going to its Stop (or Deny, Approve) isn't taking over.
+        self._on_pill = on_pill
         self._last: tuple[int, int] | None = None
         self._travel = 0
         self._reported = -1e9
@@ -71,6 +74,9 @@ class InputWatch:
     def mouse(self, message: int, x: int, y: int, injected: bool) -> None:
         if injected:
             self._last = None  # Row-Bot moved the pointer: measure the person's travel from where it is now.
+            return
+        if self._on_pill is not None and self._on_pill(x, y):
+            self._last, self._travel = (x, y), 0
             return
         if message == WM_MOUSEMOVE:
             if self._last is not None:
@@ -253,6 +259,41 @@ class _Output:
                 pass
 
 
+class _PillArea:  # pragma: no cover - needs a real Windows desktop
+    """Windows: whether a point (physical pixels) is on Buddy's pill, its window found by title (looked up at
+    most every ``EVERY`` seconds, since the hook sees every mouse move)."""
+
+    EVERY = 0.25
+
+    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
+        import ctypes
+        from ctypes import wintypes
+
+        self._user32 = ctypes.WinDLL("user32", use_last_error=True)
+        self._user32.FindWindowW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR]
+        self._user32.FindWindowW.restype = wintypes.HWND
+        self._user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+        self._user32.IsWindowVisible.argtypes = [wintypes.HWND]
+        self._rect_type, self._byref = wintypes.RECT, ctypes.byref
+        from row_bot.buddy.stage_host import PILL_TITLE
+
+        self._title = PILL_TITLE
+        self._clock = clock
+        self._looked = -1e9
+        self._rect: tuple[int, int, int, int] | None = None
+
+    def __call__(self, x: int, y: int) -> bool:
+        now = self._clock()
+        if now - self._looked >= self.EVERY:
+            self._looked, self._rect = now, None
+            hwnd = self._user32.FindWindowW(None, self._title)
+            box = self._rect_type()
+            if hwnd and self._user32.IsWindowVisible(hwnd) and self._user32.GetWindowRect(hwnd, self._byref(box)):
+                self._rect = (box.left, box.top, box.right, box.bottom)
+        rect = self._rect
+        return rect is not None and rect[0] <= x < rect[2] and rect[1] <= y < rect[3]
+
+
 def _watch_windows(watch: InputWatch) -> None:  # pragma: no cover - needs a real Windows desktop
     import ctypes
     from ctypes import wintypes
@@ -364,7 +405,7 @@ def main() -> None:  # pragma: no cover - the helper process; exercised by the p
 
     output = _Output()
     commands: queue.Queue[dict[str, Any]] = queue.Queue()
-    watch = InputWatch(output)
+    watch = InputWatch(output, on_pill=_PillArea() if sys.platform == "win32" else None)
     stopping = threading.Event()
 
     def read() -> None:

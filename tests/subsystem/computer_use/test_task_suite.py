@@ -525,6 +525,35 @@ def test_esc_during_a_pause_ends_the_turn(turn, desktop, computer, clock, stoppe
     assert not [entry for entry in desktop.inputs if entry["kind"] == "click"]
 
 
+def test_the_pills_stop_during_a_pause_ends_the_run_at_once(turn, desktop, computer, clock):
+    import concurrent.futures
+
+    from row_bot.application.client_computer_controls import stop_computer_use
+
+    turn.mode = "full"
+    turn.call("screenshot", app="Notepad")
+    bar = FakeBar.instances[0]
+    bar.person_moves_the_mouse()  # Going to Buddy's pill paused Row-Bot (where the pill isn't known).
+    assert computer.status_snapshot()["state"] == "paused"
+    # The person keeps the mouse moving and presses the pill's Stop: the conversation's Stop command.
+    pressed: list[float] = []
+
+    def press_stop(now: float) -> None:
+        bar.on_input("mouse")
+        if not pressed:
+            pressed.append(now)
+            stop_computer_use("chat-1", computer=computer)
+
+    clock.meanwhile = press_stop
+
+    with pytest.raises(concurrent.futures.CancelledError):
+        turn.call("click", x=20, y=100)
+
+    assert clock.now - pressed[0] <= 0.1  # At once, not when the pause ends.
+    assert computer.status_snapshot()["active"] is False and bar.closed
+    assert not [entry for entry in desktop.inputs if entry["kind"] == "click"]
+
+
 def test_a_step_row_bot_asked_the_person_to_do_is_expected_and_row_bot_goes_on_after_it(turn, desktop, computer):
     turn.mode = "full"
     result = turn.call("screenshot", app="Mail")

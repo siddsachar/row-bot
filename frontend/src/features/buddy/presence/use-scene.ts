@@ -25,9 +25,51 @@ function step(scene: Scene, action: Action): Scene {
   return prune(scene, action.prune);
 }
 
-/** Where the stage's events come from: the server's stream, or a storyboard. */
+/**
+ * How the pill hands its events to the stage windows (same origin, same
+ * WebView2 profile): the pill posts each event (`event`), and a stage window
+ * that opens asks (`hello`) until the pill sends the ones so far (`scene`).
+ */
+export type RelayMessage =
+  | { kind: 'hello' }
+  | { kind: 'scene'; events: PresenceEvent[] }
+  | { kind: 'event'; event: PresenceEvent };
+export type PresenceRelay = {
+  post: (message: RelayMessage) => void;
+  listen: (on: (message: RelayMessage) => void) => void;
+  close: () => void;
+};
+
+/** The relay between one app's pill and stage windows. */
+export function broadcastRelay(): PresenceRelay {
+  const channel = new BroadcastChannel('row-bot-presence');
+  return {
+    post: (message) => channel.postMessage(message),
+    listen: (on) => {
+      channel.onmessage = (event: MessageEvent<RelayMessage>) => on(event.data);
+    },
+    close: () => channel.close(),
+  };
+}
+
+/** Events the pill keeps for a stage window that opens after them. */
+const KEPT_EVENTS = 200;
+/** How often a stage window asks again until the pill answers. */
+const HELLO_EVERY_MS = 300;
+
+/**
+ * Where the stage's events come from: the server's stream, or a storyboard.
+ * Only the pill reads the stream; the stage windows read it through the pill
+ * (`relay`). The app's windows share six connections to the server, and a
+ * stream per stage window left none for the pill's Stop, Deny and Approve.
+ */
 export type SceneSource =
-  | { kind: 'live'; controller: ClientController; surface: 'stage' | 'pill' }
+  | {
+      kind: 'live';
+      controller: ClientController;
+      surface: 'stage' | 'pill';
+      relay?: () => PresenceRelay;
+    }
   | { kind: 'storyboard'; beats: Beat[]; upTo?: number };
 
 /**
@@ -64,10 +106,46 @@ export function useScene(source: SceneSource): {
     return () => timers.forEach((timer) => window.clearTimeout(timer));
   }, [source]);
 
+  // A stage window: the pill's events, through the relay.
   useEffect(() => {
-    if (source.kind !== 'live') return;
+    if (source.kind !== 'live' || source.surface !== 'stage') return;
+    const relay = (source.relay ?? broadcastRelay)();
+    let answered = false;
+    relay.listen((message) => {
+      const now = performance.now();
+      // Events before the scene would hide its older ones (seq): the scene has them all.
+      if (message.kind === 'event' && answered)
+        dispatch({ event: message.event, now });
+      if (message.kind !== 'scene') return;
+      answered = true;
+      setConnected(true);
+      // Already seen (by seq) is passed over: a later scene overlaps the events.
+      for (const event of message.events) dispatch({ event, now });
+    });
+    relay.post({ kind: 'hello' });
+    const asking = window.setInterval(() => {
+      if (answered) window.clearInterval(asking);
+      else relay.post({ kind: 'hello' });
+    }, HELLO_EVERY_MS);
+    return () => {
+      window.clearInterval(asking);
+      relay.close();
+    };
+  }, [source]);
+
+  // The pill: the server's stream, handed on to the stage windows.
+  useEffect(() => {
+    if (source.kind !== 'live' || source.surface !== 'pill') return;
     const { controller, surface } = source;
     const abort = new AbortController();
+    const relay = (source.relay ?? broadcastRelay)();
+    const kept: PresenceEvent[] = [];
+    let reading = false;
+    relay.listen((message) => {
+      if (message.kind === 'hello' && reading)
+        relay.post({ kind: 'scene', events: [...kept] });
+    });
+    abort.signal.addEventListener('abort', () => relay.close());
     void (async () => {
       let attempt = 0;
       while (!abort.signal.aborted) {
@@ -77,8 +155,12 @@ export function useScene(source: SceneSource): {
             abort.signal,
           )) {
             attempt = 0;
+            reading = true;
             setConnected(true);
             dispatch({ event, now: performance.now() });
+            kept.push(event);
+            if (kept.length > KEPT_EVENTS) kept.shift();
+            relay.post({ kind: 'event', event });
           }
         } catch {
           if (abort.signal.aborted) return;

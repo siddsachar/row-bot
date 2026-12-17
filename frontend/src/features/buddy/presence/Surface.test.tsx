@@ -4,6 +4,7 @@ import {
   fireEvent,
   render,
   screen,
+  within,
 } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ClientController } from '../../../api/controller';
@@ -25,12 +26,15 @@ function harness(
   approvals: Record<string, unknown> = {},
 ) {
   const commands: [string, string][] = [];
+  /** The surfaces that opened a presence stream of their own. */
+  const streams: string[] = [];
   const controller = {
     ...approvals,
     getSnapshot: () => ({ handshake: null }),
     subscribe: () => () => {},
-    presenceLive: (_surface: string, signal: AbortSignal) =>
+    presenceLive: (surface: string, signal: AbortSignal) =>
       (async function* () {
+        streams.push(surface);
         for (const event of events) yield event;
         await new Promise((resolve) =>
           signal.addEventListener('abort', resolve),
@@ -48,7 +52,42 @@ function harness(
       return { status: 'ok' as const, value: { accepted: true } };
     }),
   } as unknown as ClientPlatform;
-  return { controller, platform, requests, commands };
+  return { controller, platform, requests, commands, streams };
+}
+
+/**
+ * The stage window as the desktop app opens it, with its pill: only the pill
+ * reads the server's stream, and the stage reads it through the pill.
+ */
+function stageWithPill(events: PresenceEvent[]) {
+  const made = harness(events);
+  const pillPlatform = {
+    buddyPet: vi.fn(async () => ({
+      status: 'ok' as const,
+      value: { accepted: true },
+    })),
+  } as unknown as ClientPlatform;
+  render(
+    <Surface
+      controller={made.controller}
+      platform={pillPlatform}
+      surface="pill"
+      params={params('pill')}
+    />,
+  );
+  const stage = render(
+    <Surface
+      controller={made.controller}
+      platform={made.platform}
+      surface="stage"
+      params={params('stage')}
+    />,
+  );
+  return {
+    ...made,
+    stage: within(stage.container),
+    container: stage.container,
+  };
 }
 
 const params = (surface: string, extra = '') =>
@@ -57,33 +96,28 @@ const params = (surface: string, extra = '') =>
   );
 
 describe("Buddy's stage and pill pages", () => {
-  it('shows the stage once its stream is open, points, and closes after done', async () => {
-    vi.useFakeTimers();
+  it("shows the stage once the pill's stream is open, points, and closes after done", async () => {
     const events = storyboard('sheet', display).map((beat) => beat.event);
-    const { controller, platform, requests } = harness([
+    const { requests, streams, container } = stageWithPill([
       ...events.slice(0, 2),
       { schema_version: 1, seq: 9, kind: 'state', state: 'done' },
     ]);
-    const { container } = render(
-      <Surface
-        controller={controller}
-        platform={platform}
-        surface="stage"
-        params={params('stage')}
-      />,
+    await vi.waitFor(() =>
+      expect(requests[0]).toEqual({ action: 'stage_ready' }),
     );
-    await act(async () => {});
-    expect(requests[0]).toEqual({ action: 'stage_ready' });
+    // One stream for the pill and every stage window: the app's windows share six connections, and a
+    // stream per stage window left none for the pill's Stop, Deny and Approve.
+    expect(streams).toEqual(['pill']);
     // While Row-Bot works nothing on the stage takes a click, and it asks for none.
     expect(container.querySelector('.stage-hit')).toBeNull();
     expect(requests.some((request) => request.action === 'stage_hit')).toBe(
       false,
     );
     expect(requests).not.toContainEqual({ action: 'stage_done' });
-    await act(async () => {
-      vi.advanceTimersByTime(1300);
-    });
-    expect(requests).toContainEqual({ action: 'stage_done' });
+    await vi.waitFor(
+      () => expect(requests).toContainEqual({ action: 'stage_done' }),
+      { timeout: 2000 },
+    );
   });
 
   it("says what Row-Bot is doing in the pill, and Stop stops that conversation's run", async () => {
@@ -151,27 +185,20 @@ describe("Buddy's stage and pill pages", () => {
   });
 
   it('once done, a card can be dismissed: the stage says where its buttons are', async () => {
-    const { controller, platform, requests } = harness(
+    const { requests, stage } = stageWithPill(
       storyboard('cards', display).map((beat) => beat.event),
     );
-    render(
-      <Surface
-        controller={controller}
-        platform={platform}
-        surface="stage"
-        params={params('stage')}
-      />,
-    );
-    await act(async () => {});
-    expect(screen.getByLabelText('From Outlook').textContent).toContain(
-      'From Outlook · 3 notes',
+    await vi.waitFor(() =>
+      expect(stage.getByLabelText('From Outlook').textContent).toContain(
+        'From Outlook · 3 notes',
+      ),
     );
     const hit = requests.filter((request) => request.action === 'stage_hit');
     expect(hit.at(-1)).toMatchObject({ action: 'stage_hit' });
     expect((hit.at(-1) as { rects: number[][] }).rects).toHaveLength(3);
-    fireEvent.click(screen.getByRole('button', { name: 'Dismiss Payroll' }));
-    expect(screen.queryByText('Payroll')).toBeNull();
-    expect(screen.getByText('Leah Ortiz')).toBeTruthy();
+    fireEvent.click(stage.getByRole('button', { name: 'Dismiss Payroll' }));
+    expect(stage.queryByText('Payroll')).toBeNull();
+    expect(stage.getByText('Leah Ortiz')).toBeTruthy();
   });
 
   it('waits for the person in amber', async () => {

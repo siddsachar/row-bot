@@ -34,6 +34,10 @@ async function start() {
       fixtureTransport = transport;
     },
   });
+  // Buddy's stage and pill show no app-wide state: no live-updates stream (see `useScene`).
+  const surface = params.get('surface');
+  if (surface === 'stage' || surface === 'pill')
+    controller.withoutLiveUpdates();
   await controller.start();
   let platform = await selectClientPlatform(
     controller,
@@ -56,7 +60,6 @@ async function start() {
       configurable: true,
     });
   // Buddy's stage and pill while Row-Bot uses the computer: their own small page.
-  const surface = params.get('surface');
   if (surface === 'stage' || surface === 'pill') {
     const { default: Surface } =
       await import('../features/buddy/presence/Surface');
