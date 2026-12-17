@@ -4874,6 +4874,10 @@ function AccountRow({
       </SettingsItem>
       {children}
       <Disclosure
+        // A new disclosure when the account is signed in or no longer is, so
+        // the guide folds once it is done and opens when it isn't (G1); the
+        // person may still open or fold it in between.
+        key={done ? 'done' : 'to-do'}
         className="settings-group-disclosure settings-divided settings-account-guide"
         summary={`How to set up ${name}`}
         meta={`${done ? 'Done · ' : ''}${guide.length} steps`}
@@ -5224,7 +5228,7 @@ function GoogleAccount({
         redirect
           ? {
               id: 'quick',
-              text: 'Open Google’s Quick setup for your own account. Create a new project (any name), choose Web application, add this address under Authorized redirect URIs, keep “Use this client for an AI-powered agent” ticked, agree to Google’s policy and choose Continue. It works only for your Google account, so Google doesn’t need to verify it.',
+              text: 'Open Google’s Quick setup for your own account. Keep the project Google suggests, choose Web application, add this address under Authorized redirect URIs, keep “Use this client for an AI-powered agent” ticked, agree to Google’s policy and choose Continue. It works only for your Google account, so Google doesn’t need to verify it.',
               link: {
                 href: ACCOUNT_LINKS.googlePersonalWeb,
                 label: 'Open Quick setup',
@@ -5235,7 +5239,7 @@ function GoogleAccount({
             }
           : {
               id: 'quick',
-              text: 'Open Google’s Quick setup for your own account. Create a new project (any name), keep Desktop app and “Use this client for an AI-powered agent”, agree to Google’s policy and choose Continue. It works only for your Google account, so Google doesn’t need to verify it.',
+              text: 'Open Google’s Quick setup for your own account. Keep the project Google suggests, Desktop app and “Use this client for an AI-powered agent”, agree to Google’s policy and choose Continue. It works only for your Google account, so Google doesn’t need to verify it.',
               link: {
                 href: ACCOUNT_LINKS.googlePersonalDesktop,
                 label: 'Open Quick setup',

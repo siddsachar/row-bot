@@ -187,7 +187,7 @@ function mount(
     refreshSnapshot: vi.fn(() => new Promise<SettingsSnapshot>(() => {})),
   };
   const platform = { openExternal: vi.fn(async () => null) };
-  const view = render(
+  const tree = (accounts: Accounts) => (
     <RuntimeContext.Provider
       value={{
         controller: controller as unknown as ClientController,
@@ -197,15 +197,18 @@ function mount(
       <MemoryRouter>
         <OverlayProvider>
           <AccountsSnapshotPanel
-            snapshot={snapshot}
+            snapshot={accounts}
             mutation={mutation}
             showActions
           />
         </OverlayProvider>
       </MemoryRouter>
-    </RuntimeContext.Provider>,
+    </RuntimeContext.Provider>
   );
-  return { controller, mutation, view, platform };
+  const view = render(tree(snapshot));
+  /** The page after the snapshot changes, as a finished sign-in brings. */
+  const update = (next: Accounts) => view.rerender(tree(next));
+  return { controller, mutation, view, platform, update };
 }
 /** An account's row: its name, one status and its actions. */
 function row(name: string) {
@@ -581,6 +584,31 @@ it('says which of Gmail and Calendar Google wasn’t allowed, and asks for it ag
       expect.objectContaining({ action: 'start' }),
     ),
   );
+});
+
+it('folds Google’s guide to its summary once the sign-in connects (G1)', async () => {
+  const google = (state: Item['authentication_state']): Accounts => ({
+    ...accounts,
+    gmail: { ...accounts.gmail, authentication_state: state },
+    calendar: { ...accounts.calendar, authentication_state: state },
+  });
+  const { update } = page(google('not_configured'), (controller) =>
+    controller.accountAuth.mockImplementation(async (account) =>
+      auth(account, { state: 'not_configured', token_files: 0 }),
+    ),
+  );
+  const guide = () => screen.getByRole('region', { name: 'Connect Google' });
+  const summary = () => screen.getByText('How to set up Google');
+  expect(await screen.findByLabelText('Client ID')).toBeVisible();
+  expect(guide()).toBeVisible();
+  update(google('connected'));
+  // Signed in: only the summary row is left, with its steps done.
+  expect(guide()).not.toBeVisible();
+  expect(screen.getByLabelText('Client ID')).not.toBeVisible();
+  expect(summary().closest('summary')).toHaveTextContent('Done · 3 steps');
+  // The person can still open it.
+  fireEvent.click(summary());
+  expect(guide()).toBeVisible();
 });
 
 it('says when Google ended a Testing client’s sign-in, and opens the guide (G1)', async () => {
