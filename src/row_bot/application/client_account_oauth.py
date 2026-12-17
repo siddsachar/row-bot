@@ -133,6 +133,7 @@ def sign_in_routes(device: Device) -> dict[str, dict[str, str | None]]:
 def read_account_auth(*, account: str, device: Device = Device()) -> dict[str, Any]:
     """Read the keychain's saved sign-in and remembered checks only; no provider or refresh call."""
     _account(account)
+    app = None
     if account == "google":
         configured = account_tokens.google_client() is not None
         signed_in = account_tokens.digest(account)
@@ -140,6 +141,7 @@ def read_account_auth(*, account: str, device: Device = Device()) -> dict[str, A
         saved = int(bool(signed_in))
     elif account == "microsoft":
         configured = microsoft_account.client() is not None
+        app = None if not configured else "own" if microsoft_account.own_client() else "row_bot"
         signed_in = account_tokens.digest(account)
         state = microsoft_account.state()  # A sign-in made with another app registration needs a new one.
         saved = int(bool(signed_in))
@@ -162,6 +164,8 @@ def read_account_auth(*, account: str, device: Device = Device()) -> dict[str, A
         "sign_in": route["sign_in"], "sign_in_blocker": route["sign_in_blocker"],
         # Who is signed in, for the account's row ("you@yourdomain.com"); Microsoft's only.
         "address": (microsoft_account.address() or None) if account == "microsoft" and signed_in else None,
+        # Which Microsoft app Outlook signs in with: Row-Bot's, or the person's own (Microsoft's only).
+        "app": app,
         # When Google said this sign-in ends (a client in Testing); None when it said nothing.
         "sign_in_ends_at": account_tokens.google_sign_in_ends_at() if account == "google" and signed_in else None,
     }
@@ -498,7 +502,7 @@ _REVIEWED_ACCESS = {"google": ("gmail", "calendar"), "microsoft": ("outlook_mail
 
 _MICROSOFT_FAILED = {
     "admin_consent": "Your organisation lets only an admin approve new apps. Ask your Microsoft 365 admin (or "
-                     "GoDaddy) to grant admin consent to your Row-Bot app, then sign in again.",
+                     "GoDaddy) to grant admin consent to Row-Bot, then sign in again.",
     "denied": "Microsoft didn't allow the sign-in. Your existing sign-in was kept.",
     "expired": "The code ran out before it was used. Sign in again for a new one.",
     "scopes": "Microsoft didn't grant all of Mail and Calendar. Check the app's API permissions (step 4), then "

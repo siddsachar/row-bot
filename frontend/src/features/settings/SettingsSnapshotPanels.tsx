@@ -4880,7 +4880,7 @@ function AccountRow({
         key={done ? 'done' : 'to-do'}
         className="settings-group-disclosure settings-divided settings-account-guide"
         summary={`How to set up ${name}`}
-        meta={`${done ? 'Done · ' : ''}${guide.length} steps`}
+        meta={`${done ? 'Done · ' : ''}${guide.length} ${guide.length === 1 ? 'step' : 'steps'}`}
         defaultOpen={!done}
       >
         <ConnectSheet title={`Connect ${name}`} titleHidden steps={guide} />
@@ -5608,10 +5608,11 @@ function XAccount({
 }
 
 /**
- * Outlook through the person's own Microsoft app (N10): the one-time app
- * registration in steps, the app's client ID, and a sign-in here (this
- * computer's browser) or with a code from any other device. Mail and
- * Calendar share the sign-in and each have a switch.
+ * Outlook (N10, O1): a sign-in with Row-Bot's Microsoft app, here (this
+ * computer's browser) or with a code from any other device. The person's
+ * own app registration, in steps, is an option under the sign-in; it is the
+ * guide itself while Row-Bot has no app of its own. Mail and Calendar share
+ * the sign-in and each have a switch.
  */
 function OutlookAccount({
   mail,
@@ -5632,8 +5633,131 @@ function OutlookAccount({
   const usable = auth && auth.snapshot;
   const address = auth?.snapshot?.address ?? mail.address ?? '';
   const byCode = auth?.snapshot?.sign_in === 'device';
+  // Row-Bot's own Microsoft app: nothing to register, so signing in is the guide.
+  const rowBotApp = auth?.snapshot?.app === 'row_bot';
+  const ownApp = configured && !rowBotApp;
   const [clientId, setClientId] = useState('');
   const [tenant, setTenant] = useState('');
+  const ownSteps: ConnectStep[] = [
+    {
+      id: 'register',
+      text: 'In Microsoft Entra, open App registrations and choose New registration. Name it Row-Bot.',
+      link: {
+        href: ACCOUNT_LINKS.microsoftRegistrations,
+        label: 'Open App registrations',
+      },
+      done: ownApp,
+    },
+    {
+      id: 'accounts',
+      text: 'Under Supported account types, choose accounts in any organizational directory and personal Microsoft accounts. That covers a work mailbox (GoDaddy’s Microsoft 365, say) and outlook.com.',
+      done: ownApp,
+    },
+    {
+      id: 'platform',
+      text: 'Under Redirect URI, choose Public client/native (mobile & desktop) and enter this address. Then, in Authentication, turn on Allow public client flows, so you can sign in with a code from a phone. No client secret is needed.',
+      copy: { value: 'http://localhost', label: 'Redirect URI' },
+      done: ownApp,
+    },
+    {
+      id: 'permissions',
+      text: 'In API permissions, add these Microsoft Graph delegated permissions.',
+      copy: {
+        value: OUTLOOK_PERMISSIONS,
+        label: 'Microsoft Graph permissions',
+      },
+      done: ownApp,
+    },
+    {
+      id: 'client',
+      text: 'Paste the Application (client) ID from the app’s Overview. Add the Directory (tenant) ID only to keep sign-in to your own organization.',
+      done: ownApp,
+      children: usable && (
+        <form
+          className="stack"
+          onSubmit={(event) => {
+            event.preventDefault();
+            auth.saveApp(clientId, tenant);
+          }}
+        >
+          <Field label="Application (client) ID">
+            <Input
+              value={clientId}
+              autoComplete="off"
+              spellCheck={false}
+              placeholder={
+                ownApp
+                  ? 'Saved; paste another to replace it'
+                  : '1a2b3c4d-1a2b-1a2b-1a2b-1a2b3c4d5e6f'
+              }
+              onChange={(event) => setClientId(event.target.value)}
+            />
+          </Field>
+          <Field label="Directory (tenant) ID (optional)">
+            <Input
+              value={tenant}
+              autoComplete="off"
+              spellCheck={false}
+              placeholder="Any organization or personal account"
+              onChange={(event) => setTenant(event.target.value)}
+            />
+          </Field>
+          <div className="action-cluster">
+            <Button
+              type="submit"
+              className="small"
+              disabled={auth.locked || !clientId.trim()}
+            >
+              Save
+            </Button>
+          </div>
+        </form>
+      ),
+    },
+  ];
+  const signIn: ConnectStep = {
+    id: 'authenticate',
+    text: byCode
+      ? 'Sign in to Microsoft with a code: Row-Bot shows it here, and you enter it on Microsoft’s page on this device or any other.'
+      : 'Sign in to Microsoft in your browser.',
+    done: signedIn(state),
+    children: usable && (
+      <>
+        {auth.canSignIn ? (
+          <div className="action-cluster">
+            <Button
+              variant="primary"
+              className="small"
+              disabled={auth.locked || !configured}
+              onClick={auth.start}
+            >
+              {byCode ? 'Sign in with a code' : 'Sign in with Microsoft'}
+            </Button>
+          </div>
+        ) : (
+          <p className="muted">{auth.blocked}</p>
+        )}
+        <p className="settings-help">
+          On a work mailbox your provider manages (GoDaddy, say), Microsoft may
+          show “Need admin approval”: only an admin can approve new apps there.
+          Ask your Microsoft 365 admin, or GoDaddy, to approve Row-Bot.
+        </p>
+        {rowBotApp && (
+          <Disclosure
+            className="settings-group-disclosure"
+            summary="Use your own Microsoft app"
+            meta="Optional"
+          >
+            <ConnectSheet
+              title="Connect Outlook with your own Microsoft app"
+              titleHidden
+              steps={ownSteps}
+            />
+          </Disclosure>
+        )}
+      </>
+    ),
+  };
   return (
     <AccountRow
       anchor="outlook"
@@ -5648,7 +5772,9 @@ function OutlookAccount({
             ? `${address || 'Signed in'} · Check confirms it works`
             : signedIn(state)
               ? address || 'Mail and calendar'
-              : 'Mail and calendar through your own Microsoft app. Sending and invitations always ask first.'
+              : rowBotApp
+                ? 'Mail and calendar. Sending and invitations always ask first.'
+                : 'Mail and calendar through your own Microsoft app. Sending and invitations always ask first.'
       }
       actions={
         usable && (
@@ -5665,114 +5791,7 @@ function OutlookAccount({
       }
       feedback={auth?.feedback}
       guideOpen={state === 'reconnect' && !configured}
-      guide={[
-        {
-          id: 'register',
-          text: 'In Microsoft Entra, open App registrations and choose New registration. Name it Row-Bot.',
-          link: {
-            href: ACCOUNT_LINKS.microsoftRegistrations,
-            label: 'Open App registrations',
-          },
-          done: configured,
-        },
-        {
-          id: 'accounts',
-          text: 'Under Supported account types, choose accounts in any organizational directory and personal Microsoft accounts. That covers a work mailbox (GoDaddy’s Microsoft 365, say) and outlook.com.',
-          done: configured,
-        },
-        {
-          id: 'platform',
-          text: 'Under Redirect URI, choose Public client/native (mobile & desktop) and enter this address. Then, in Authentication, turn on Allow public client flows, so you can sign in with a code from a phone. No client secret is needed.',
-          copy: { value: 'http://localhost', label: 'Redirect URI' },
-          done: configured,
-        },
-        {
-          id: 'permissions',
-          text: 'In API permissions, add these Microsoft Graph delegated permissions.',
-          copy: {
-            value: OUTLOOK_PERMISSIONS,
-            label: 'Microsoft Graph permissions',
-          },
-          done: configured,
-        },
-        {
-          id: 'client',
-          text: 'Paste the Application (client) ID from the app’s Overview. Add the Directory (tenant) ID only to keep sign-in to your own organization.',
-          done: configured,
-          children: usable && (
-            <form
-              className="stack"
-              onSubmit={(event) => {
-                event.preventDefault();
-                auth.saveApp(clientId, tenant);
-              }}
-            >
-              <Field label="Application (client) ID">
-                <Input
-                  value={clientId}
-                  autoComplete="off"
-                  spellCheck={false}
-                  placeholder={
-                    configured
-                      ? 'Saved; paste another to replace it'
-                      : '1a2b3c4d-1a2b-1a2b-1a2b-1a2b3c4d5e6f'
-                  }
-                  onChange={(event) => setClientId(event.target.value)}
-                />
-              </Field>
-              <Field label="Directory (tenant) ID (optional)">
-                <Input
-                  value={tenant}
-                  autoComplete="off"
-                  spellCheck={false}
-                  placeholder="Any organization or personal account"
-                  onChange={(event) => setTenant(event.target.value)}
-                />
-              </Field>
-              <div className="action-cluster">
-                <Button
-                  type="submit"
-                  className="small"
-                  disabled={auth.locked || !clientId.trim()}
-                >
-                  Save
-                </Button>
-              </div>
-            </form>
-          ),
-        },
-        {
-          id: 'authenticate',
-          text: byCode
-            ? 'Sign in to Microsoft with a code: Row-Bot shows it here, and you enter it on Microsoft’s page on this device or any other.'
-            : 'Sign in to Microsoft in your browser.',
-          done: signedIn(state),
-          children: usable && (
-            <>
-              {auth.canSignIn ? (
-                <div className="action-cluster">
-                  <Button
-                    variant="primary"
-                    className="small"
-                    disabled={auth.locked || !configured}
-                    onClick={auth.start}
-                  >
-                    {byCode ? 'Sign in with a code' : 'Sign in with Microsoft'}
-                  </Button>
-                </div>
-              ) : (
-                <p className="muted">{auth.blocked}</p>
-              )}
-              <p className="settings-help">
-                On a work mailbox your provider manages (GoDaddy, say),
-                Microsoft may show “Need admin approval”: only an admin can
-                approve new apps there. Ask your Microsoft 365 admin, or
-                GoDaddy, to approve your Row-Bot app.
-              </p>
-            </>
-          ),
-        },
-      ]}
+      guide={rowBotApp ? [signIn] : [...ownSteps, signIn]}
     >
       {/* Its switches once signed in: until then the guide is the one next step. */}
       {signedIn(state) && mail.enabled !== null && (

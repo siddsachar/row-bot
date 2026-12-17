@@ -1,6 +1,6 @@
 ---
 title: "Accounts And Authorisation"
-description: "Connect your GitHub, Google, Outlook and X accounts as apps, set Google up with Google's Quick setup and Outlook with your own app, use several X accounts, and keep scopes, tokens and data flow understandable."
+description: "Connect your GitHub, Google, Outlook and X accounts as apps, set Google up with Google's Quick setup, sign in to Outlook with Row-Bot's app, use several X accounts, and keep scopes, tokens and data flow understandable."
 ---
 
 # Accounts And Authorisation
@@ -46,14 +46,22 @@ A client made in Google Cloud the older way, with an app whose publishing status
 
 ## Outlook
 
-Row-Bot connects Outlook through a Microsoft app you register yourself, with no client secret. It works with a work or school mailbox, Microsoft 365, and personal outlook.com addresses. **Settings › Apps › Outlook** has the guide:
+Row-Bot connects Outlook through its own Microsoft app, so there is nothing to register. It works with a work or school mailbox, Microsoft 365, and personal outlook.com addresses. In **Settings › Apps › Outlook**, choose **Sign in with Microsoft** in your browser, or **Sign in with a code**: enter the code Row-Bot shows on Microsoft's page, on this device or any other. Your sign-in stays in your keychain, and Row-Bot talks to Microsoft directly (login.microsoftonline.com and graph.microsoft.com); nothing passes through a Row-Bot server.
+
+Microsoft's consent page marks Row-Bot "unverified" until its publisher is verified; you can still accept it for your own account. A personal outlook.com account can accept it itself.
+
+On a work or school mailbox, many organisations let people approve only apps from verified publishers, so until then Microsoft shows **Need admin approval** there (GoDaddy's Microsoft 365, say). Ask your Microsoft 365 admin, or GoDaddy, to approve Row-Bot, then sign in again. An app you register yourself needs the same approval there.
+
+### Use Your Own Microsoft App
+
+To sign in through an app you register yourself instead, open **Use your own Microsoft app** under the sign-in. It needs no client secret:
 
 1. In Microsoft Entra, open **App registrations** and choose **New registration**. Name it Row-Bot.
 2. Under **Supported account types**, choose accounts in any organisational directory and personal Microsoft accounts.
 3. Under **Redirect URI**, choose **Public client/native (mobile & desktop)** and enter `http://localhost`. Then, in **Authentication**, turn on **Allow public client flows**, so you can also sign in with a code from another device.
 4. In **API permissions**, add these Microsoft Graph delegated permissions: `User.Read Mail.ReadWrite Mail.Send Calendars.ReadWrite offline_access`.
 5. Paste the **Application (client) ID** from the app's Overview. Add the **Directory (tenant) ID** only to keep sign-in to your own organisation.
-6. **Sign in with Microsoft** in your browser, or **Sign in with a code**: enter the code Row-Bot shows on Microsoft's page, on this device or any other.
+6. Sign in again. A sign-in made with Row-Bot's app needs a new one once you save your own, and an app you saved before keeps being used.
 
 **Outlook mail access** and **Outlook calendar access** choose what Row-Bot may do. Row-Bot can:
 - search, read, draft, move and flag email;
