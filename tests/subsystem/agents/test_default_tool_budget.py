@@ -28,8 +28,10 @@ pytestmark = pytest.mark.subsystem
 # owner chose about 36,000 to keep the helper, page, wait, process and setup tools bound, with room for the
 # next few tools: the plain chat was 35,920 when this was set (16 Nov 2026). Raised to 39,000 (4 Dec 2026, 5.4.1)
 # to bind sandbox (1,848 characters, its detail in its help action): offered on demand, the model reached for one
-# in 3 of 15 runs where the person wanted something tried or shown safely; bound, in 13 to 15 of 15.
-BUDGET = 39_000
+# in 3 of 15 runs where the person wanted something tried or shown safely; bound, in 13 to 15 of 15. Lowered to
+# 35,000 (5.5.2, tools audit WP2, D8): the helper, process, wait and page follow-ups and copy/move are offered on
+# demand, named in the result of the call they follow; qwen3.8:27b still reached them in the reach tier.
+BUDGET = 35_000
 SNAPSHOT = Path(__file__).resolve().parents[2] / "snapshots" / "tools" / "plain_chat_tool_set.txt"
 OPTIONAL_DEFAULT_MODULES = ("row_bot.tools.developer_tool", "row_bot.tools.chart_tool", "row_bot.tools.browser_tool")
 MODEL = "anthropic:claude-test"
@@ -143,6 +145,23 @@ def test_a_tool_offered_on_demand_runs_when_called_by_its_own_name(plain_chat):
     plain_chat.run(call_by_name)
 
     assert seen == ["speak"]
+
+
+def test_a_destructive_follow_up_called_by_its_own_name_asks_on_the_same_card(plain_chat):
+    """Security (WP2): workspace_move_file is offered on demand; called by its name, it asks first as when bound."""
+    def call_by_name(graph, on_demand):
+        assert "workspace_move_file" in on_demand and "workspace_move_file" not in graph.tools.tools_by_name
+        request = SimpleNamespace(
+            tool=None,
+            tool_call={"name": "workspace_move_file", "id": "call-1",
+                       "args": {"source_path": "a.txt", "destination_path": "b.txt"}},
+            override=lambda **change: SimpleNamespace(tool=change["tool"], tool_call=request.tool_call),
+        )
+        return plain_chat.agent._wrap_platform_tool_call(request, lambda req: req.tool.invoke(req.tool_call["args"]))
+
+    plain_chat.run(call_by_name)
+
+    assert plain_chat.asked == ["workspace_move_file"]
 
 
 @pytest.mark.parametrize("low_latency", ["0", "1"])

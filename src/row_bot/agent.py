@@ -6457,6 +6457,10 @@ RARELY_USED_TOOLS = frozenset({
     "row_bot_update_setting", "agent_message", "agent_stop", "read_terminal", "clone_repository",
     "link_memories", "explore_connections", "list_memories", "task_run_now", "task_delete", "export_to_pdf",
     "list_conversations",
+    # Follow-ups (tools audit WP2): each makes sense only after another call, whose result names it, and runs by
+    # its name (F11); copy and move the person asks for, and run_command also does.
+    "agent_status", "agent_wait", "check_process", "stop_process", "waits", "wait_stop", "page_update",
+    "page_read", "workspace_copy_file", "workspace_move_file",
 })
 # M7: a chat that makes media keeps its media tools bound for the rest of it. Deferred, one video chat
 # reached them through 552 tool_invoke calls, and the delivery step was the one forgotten.

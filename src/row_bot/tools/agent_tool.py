@@ -577,7 +577,8 @@ def _delegate_work(
             "Continue useful independent work and give a natural concise update while "
             f"the required child runs. Before finalizing, call agent_wait(orchestration_id='{orchestration.get('id', '')}')."
             if not wait and required
-            else ""
+            else (f"Check it with agent_status(run_id='{(run or {}).get('id', '')}'); get its result with "
+                  f"agent_wait(run_id='{(run or {}).get('id', '')}').") if not wait else ""
         ),
     })
 

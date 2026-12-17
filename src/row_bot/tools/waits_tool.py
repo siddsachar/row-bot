@@ -179,11 +179,12 @@ def _wait_for(kind: str, label: str, then: str = "", process_id: str = "", comma
     except (waits.WaitError, LinkError, ValueError) as error:
         return f"Not set: {error}"
     view = waits.view(record)
+    after = f'waits lists it; wait_stop(wait_id="{view["wait_id"]}") cancels it.'
     if kind == "watch":
         return (f"Watching “{view['label']}” ({view['how']}, until {_until(view)}). It speaks up here only "
-                "when the result changes. End this turn now.")
+                f"when the result changes; {after} End this turn now.")
     return (f"Waiting for “{view['label']}” ({view['how']}, until {view['until'][11:]}). Nothing runs while it "
-            "waits; when it happens a turn starts here: carry on then. End this turn now.")
+            f"waits; when it happens a turn starts here: carry on then. {after} End this turn now.")
 
 
 def _waits() -> str:
