@@ -887,6 +887,8 @@ it('with nothing running here, setup leads with Row-Bot’s download, open and r
   ).toBeNull();
   // The others stay as they were, secondary.
   expect(ways.querySelectorAll('.primary')).toHaveLength(1);
+  // Open, its model's fact line is said once, not again as the row's caption (#1432 review).
+  expect(within(rows[0]).queryByText(/fits this computer ·/)).toBeNull();
 });
 
 it('in Docker, setup looks on the computer that runs Docker and says what works there (P0-2)', async () => {

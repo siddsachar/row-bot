@@ -138,7 +138,10 @@ export default function LocalWays({
                     ? 'Not in Docker: Row-Bot can’t run a model inside its container. Connect a model server by its address instead.'
                     : way.line}
                 </span>
-                {status && !notHere && <small>{status}</small>}
+                {/* Open, the download's own fact line says the same (#1432 review). */}
+                {status && !notHere && !(expanded && way.id === 'row_bot') && (
+                  <small>{status}</small>
+                )}
               </span>
               <span className="local-way-actions">
                 {way.site && (
