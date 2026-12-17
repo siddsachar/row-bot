@@ -289,6 +289,33 @@ describe('knowledge states', () => {
     expect(reload).toHaveBeenCalledOnce();
   });
 
+  it('opens Documents from the toolbar and from the empty memory map', async () => {
+    const user = userEvent.setup();
+    const onDocuments = vi.fn();
+    const { rerender } = render(<KnowledgeHome {...props({ onDocuments })} />);
+    const controls = screen.getByRole('toolbar', {
+      name: 'Knowledge controls',
+    });
+    await user.click(
+      within(controls).getByRole('button', { name: 'Documents' }),
+    );
+    expect(onDocuments).toHaveBeenCalledOnce();
+
+    rerender(<KnowledgeHome {...props({ snapshot: empty, onDocuments })} />);
+    expect(screen.getByText('Your memory map is empty')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Add documents' }));
+    expect(onDocuments).toHaveBeenCalledTimes(2);
+
+    // Without a way to open Documents, neither shows.
+    rerender(<KnowledgeHome {...props({ snapshot: empty })} />);
+    expect(
+      screen.queryByRole('button', { name: 'Add documents' }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Documents' }),
+    ).not.toBeInTheDocument();
+  });
+
   it('shows loading, refresh errors, and unavailable graphs honestly', async () => {
     const user = userEvent.setup();
     const reload = vi.fn();
@@ -1870,6 +1897,22 @@ const imported: KnowledgeGraphSnapshot = {
 };
 
 describe('on a phone', () => {
+  it('opens Documents from the memory list and from its empty state', async () => {
+    windowWidth(390);
+    const user = userEvent.setup();
+    const onDocuments = vi.fn();
+    const { rerender } = render(
+      <KnowledgeHome {...props({ snapshot: imported, onDocuments })} />,
+    );
+    await user.click(screen.getByRole('button', { name: 'Documents' }));
+    expect(onDocuments).toHaveBeenCalledOnce();
+
+    rerender(<KnowledgeHome {...props({ snapshot: empty, onDocuments })} />);
+    expect(screen.getByText('No memories yet')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Add documents' }));
+    expect(onDocuments).toHaveBeenCalledTimes(2);
+  });
+
   it('lists memories to search, filter by type, open and delete; the graph, filters, import, clean-up and Dream Cycle are not there', async () => {
     windowWidth(390);
     const user = userEvent.setup();

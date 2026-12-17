@@ -1,4 +1,4 @@
-"""Outlook mail and calendar through Microsoft Graph v1.0, signed in with the person's own Microsoft app.
+"""Outlook mail and calendar through Microsoft Graph v1.0, signed in with Row-Bot's Microsoft app or the person's own.
 
 Two tools, as Gmail and Calendar are: ``outlook_mail`` and ``outlook_calendar``, both through the one
 Microsoft sign-in (``microsoft_account``). Reading never asks. Sending, replying, forwarding and deleting
@@ -831,7 +831,7 @@ def _tools(table: dict) -> list:
 class _Outlook(BaseTool):
     @property
     def enabled_by_default(self) -> bool:
-        return False  # Needs the person's own Microsoft app and a sign-in first.
+        return False  # Needs a Microsoft sign-in first.
 
     @property
     def required_api_keys(self) -> dict[str, str]:
@@ -858,8 +858,8 @@ class OutlookMailTool(_Outlook):
 
     @property
     def description(self) -> str:
-        return ("Search, read, draft, send, reply to, forward, file and delete Outlook email through the person's "
-                "own Microsoft app. Use it when they ask about their Outlook or Microsoft 365 email.")
+        return ("Search, read, draft, send, reply to, forward, file and delete Outlook email in the person's "
+                "Microsoft account. Use it when they ask about their Outlook or Microsoft 365 email.")
 
     @property
     def destructive_tool_names(self) -> set[str]:
@@ -884,8 +884,8 @@ class OutlookCalendarTool(_Outlook):
 
     @property
     def description(self) -> str:
-        return ("See, create and change Outlook calendar events, find free times and answer invitations through "
-                "the person's own Microsoft app.")
+        return ("See, create and change Outlook calendar events, find free times and answer invitations in "
+                "the person's Microsoft account.")
 
     @property
     def destructive_tool_names(self) -> set[str]:
