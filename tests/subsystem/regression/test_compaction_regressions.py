@@ -333,6 +333,27 @@ def test_an_upstream_refusal_that_stays_too_long_ends_with_the_providers_reason(
     assert '"type":"context_length"' in agent._friendly_api_error(str(raised.value))
 
 
+def test_a_too_long_refusal_whose_token_count_holds_429_keeps_the_providers_reason() -> None:
+    """"actual":264429 is a token count, not HTTP 429: the refusal reads as too long, with the provider's reason."""
+    from types import SimpleNamespace
+
+    from row_bot.providers.transports.openai_compatible import _raise_for_status
+
+    raw = json.dumps({"message": "Invalid request", "type": "Bad Request", "code": 400, "details": {
+        "type": "context_length", "limit": UPSTREAM_WINDOW, "actual": 264_429}}, separators=(",", ":"))
+    body = {"error": {"message": "Provider returned error", "code": 400,
+                      "metadata": {"raw": raw, "provider_name": "CoreWeave"}}}
+    with pytest.raises(RuntimeError) as raised:
+        _raise_for_status(SimpleNamespace(status_code=400, json=lambda: body), {"display_name": "row-bot run"})
+
+    friendly = agent._friendly_api_error(str(raised.value))
+
+    assert friendly.startswith("⚠️ Context too long") and '"actual":264429' in friendly
+    # A real 429 still reads as a rate limit.
+    for limited in ("429 Too Many Requests: usage limit", "Error code: 429 - busy", "HTTP 429"):
+        assert agent._friendly_api_error(limited).startswith("⚠️ Rate limit reached"), limited
+
+
 def test_chat_only_compacts_and_asks_again_after_an_overflow(monkeypatch) -> None:
     raw = []
     for index in range(4):

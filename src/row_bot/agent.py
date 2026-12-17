@@ -1110,6 +1110,10 @@ PROVIDER_CUT_MESSAGE = (
 )
 
 
+# 429 as a number of its own: a token count such as "actual":264429 in a too-long refusal is no rate limit.
+_HTTP_429 = re.compile(r"(?<!\d)(?<!\d\.)429(?!\.?\d)")
+
+
 def _friendly_api_error(exc_str: str, model_name: str | None = None) -> str:
     """Return a user-friendly description for an API / provider error."""
     s = exc_str.lower()
@@ -1132,7 +1136,7 @@ def _friendly_api_error(exc_str: str, model_name: str | None = None) -> str:
         "payment required", "http 402", "status code: 402", "error code: 402",
     )):
         return "⚠️ Out of credits — add credits with the provider, or switch to another model."
-    if "rate_limit" in s or "rate limit" in s or "429" in s:
+    if "rate_limit" in s or "rate limit" in s or _HTTP_429.search(s):
         # Keep the provider's own wait, so a goal can wait for the reset (B244).
         wait = re.search(r"(?:try again|retry|resets?)\s+(?:in|after)\s+(?:\d+(?:\.\d+)?\s*[a-z]*\s?)+",
                          exc_str, re.IGNORECASE)
