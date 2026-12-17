@@ -5,6 +5,10 @@ by default, with its standard model list and a short timeout: Ollama (11434, ``/
 (1234), vLLM (8000) and a llama.cpp server (8080, 8081), each ``/v1/models``. Nothing goes anywhere
 but loopback; Row-Bot's own port is never asked. What answers is listed with its models.
 
+In Row-Bot's own Docker container, loopback is the container itself, so the same ports are asked on
+the computer that runs Docker instead (``host.docker.internal``, ``hosting.docker_host``), and nowhere
+else.
+
 **Use** connects one: Ollama through its own provider, the others as an ordinary local custom endpoint
 (the profile of that runtime), whose models are then read from the same loopback address. The chosen
 model is then checked with the probe an endpoint added by hand gets (a reply, a tool call, the tool-result
@@ -89,10 +93,19 @@ def _models(kind: str, payload: Any) -> list[str] | None:
     return names[:MAX_MODELS]
 
 
+def _host() -> str:
+    """Where the person's model servers run: loopback, or in Row-Bot's container the computer around it."""
+
+    from row_bot.hosting import docker_host
+
+    return docker_host() or HOST
+
+
 def _probe(target: Known) -> dict[str, Any] | None:
     import httpx
 
-    url = f"http://{HOST}:{target.port}{target.path}"
+    host = _host()
+    url = f"http://{host}:{target.port}{target.path}"
     try:
         with httpx.Client(trust_env=False, timeout=PROBE_SECONDS, follow_redirects=False) as client:
             response = client.get(url)
@@ -104,7 +117,7 @@ def _probe(target: Known) -> dict[str, Any] | None:
     if names is None:
         return None
     return {"kind": target.kind, "label": target.label, "port": target.port,
-            "base_url": f"http://{HOST}:{target.port}" + ("" if target.kind == "ollama" else "/v1"),
+            "base_url": f"http://{host}:{target.port}" + ("" if target.kind == "ollama" else "/v1"),
             "models": names}
 
 
@@ -126,7 +139,7 @@ def _saved_endpoints() -> dict[str, str]:
 
 
 def detect() -> dict[str, Any]:
-    """Ask each known loopback port once, together, and list the servers that answered."""
+    """Ask each known port once, together, and list the servers that answered."""
 
     own = _own_port()
     targets = [target for target in known() if target.port != own]

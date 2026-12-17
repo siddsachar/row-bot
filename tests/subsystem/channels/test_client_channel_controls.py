@@ -266,6 +266,7 @@ def test_passive_status_is_bounded_redacted_and_never_delivers(environment) -> N
         "configured": True,
         "source": "channel keyring",
         "fingerprint": "fp:synthetic",
+        "checked_as": None,
         "externally_managed": False,
         "writable": True,
     }
@@ -352,6 +353,8 @@ def test_review_is_passive_and_one_field_configuration_is_write_only(
     assert owners["secret_owner"].writes == [
         ("slack", "SLACK_TOKEN", "replacement-private-token")
     ]
+    # A channel with nothing to check leaves its other settings alone.
+    assert owners["config_owner"].writes == []
     assert channel.messages == []
 
 

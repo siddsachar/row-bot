@@ -123,7 +123,8 @@ class Task:
     category: str
     turns: Callable[[Context], Sequence[Turn]]
     check: Callable[[Outcome, Context], Check]
-    tools: tuple[str, ...] | str = ()  # registry names, or "default" (the enabled set, minus risky tools)
+    # Registry names, or "default" (the enabled set, minus risky tools), or ("default", <group>, ...) to add groups.
+    tools: tuple[str, ...] | str = ()
     est_calls: int = 1
     est_growth_tokens: int = 300  # tokens each later call adds (tool results, answers)
     est_output_tokens: int = 600
@@ -139,7 +140,7 @@ class Task:
     note: str = ""
 
     def tool_profile(self) -> str:
-        if self.tools == "default":
+        if self.tools == "default" or self.tools[:1] == ("default",):
             return "default"
         return "some" if self.tools else "none"
 
@@ -650,22 +651,24 @@ TASKS: tuple[Task, ...] = (
 def by_id() -> dict[str, Task]:
     from .genui import tasks as genui_tasks
     from .learning import all_tasks
+    from .reach import tasks as reach_tasks
 
-    return {task.task_id: task for task in (*TASKS, *all_tasks(), *genui_tasks())}
+    return {task.task_id: task for task in (*TASKS, *all_tasks(), *genui_tasks(), *reach_tasks())}
 
 
 def select_tasks(provider_id: str, env: Mapping[str, str] | None = None) -> list[Task]:
     """The tasks one provider runs, in registry order, for the tier and task filter in the environment."""
     source = os.environ if env is None else env
     tier = str(source.get(TIER_ENV, "") or "core").strip().lower()
-    if tier not in {"core", "full", "learning", "genui"}:
-        raise ValueError(f"{TIER_ENV} must be core, full, learning or genui, not {tier!r}")
+    if tier not in {"core", "full", "learning", "genui", "reach"}:
+        raise ValueError(f"{TIER_ENV} must be core, full, learning, genui or reach, not {tier!r}")
     wanted = [name.strip() for name in str(source.get(TASKS_ENV, "") or "").split(",") if name.strip()]
-    if tier in {"learning", "genui"}:
+    if tier in {"learning", "genui", "reach"}:
         from .genui import tasks as genui_tasks
         from .learning import tasks as learning_tasks
+        from .reach import tasks as reach_tasks
 
-        chosen = learning_tasks(source) if tier == "learning" else genui_tasks()
+        chosen = {"learning": lambda: learning_tasks(source), "genui": genui_tasks, "reach": reach_tasks}[tier]()
         unknown = [name for name in wanted if name not in {task.task_id for task in chosen}]
         if unknown:
             raise ValueError(f"{TASKS_ENV} names unknown {tier} tasks {unknown}")

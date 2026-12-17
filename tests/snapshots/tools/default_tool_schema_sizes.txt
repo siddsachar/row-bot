@@ -101,7 +101,7 @@ sandbox: 1854
 save_memory: 646
 search_conversations: 527
 search_memory: 506
-send_file: 885
+send_file: 1017
 speak: 1109
 start_process: 901
 stop_process: 306
@@ -127,11 +127,11 @@ wiki_rebuild: 301
 wiki_stats: 239
 wikipedia: 517
 workspace_copy_file: 395
-workspace_file_delete: 254
+workspace_delete_file: 336
 workspace_find: 423
 workspace_move_file: 397
 workspace_read_file: 626
 workspace_write_file: 556
 youtube_search: 660
 youtube_transcript: 725
-TOTAL (136 tools): 98681
+TOTAL (136 tools): 98895

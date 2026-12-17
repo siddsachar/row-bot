@@ -2,6 +2,144 @@
 
 ---
 
+## v5.5.1 - Settings From Your Chat, Calmer Reconnects, And Fixes From Real Use
+
+Row-Bot 5.5.1 fixes what people found using 5.5. Ask in a chat and Row-Bot changes a setting for you: the look,
+voice, the model, the window, updates and logs. It sets up voice, its browser and computer use with you, step by step,
+and anything it downloads waits for your OK. Settings reads more simply: cards, short choices, and no dead ends.
+
+A Row-Bot that stops answering now shows a calm "Reconnecting…" notice instead of an alarm. Something that changes the
+moment a window opens shows straight away. A published Designer deck can no longer script the Row-Bot window that opens
+it. 5.5.1 arrives through background updates.
+
+### Security
+
+- **Published Designer decks now run sandboxed** - a published deck runs in its own isolated origin, so it can no
+  longer reach a Row-Bot window that opens it. Decks look and work as before. (#1398)
+- **The window's sign-in stays private** - the app window's one-time sign-in is handed over privately, so another
+  account on the computer can't read it from the list of running programs. (#1340)
+
+### Settings From Your Chat
+
+- **Change a setting by asking** - Row-Bot can change the look (every open window follows at once), voice, window,
+  update channel and log choices, and pause Learning. It can make a chat stricter or set how hard it thinks.
+- **Set things up together** - Row-Bot can set up voice, its browser and the search model on your OK. It can download a
+  model to run on this computer, or Talk's speech model, when you say yes.
+- **Connect what's missing** - asking for a provider you haven't connected shows a Connect card. "Connect Slack" offers
+  the Slack channel, for talking to Row-Bot from Slack, beside Slack's app.
+- **Any model you name** - Row-Bot can switch to a model you haven't starred yet, and stars it for you.
+- **Computer use, step by step** - asking Row-Bot to use your computer before it's set up shows a Set up computer use
+  card with the same three steps as Settings. Only you can press them.
+
+### Settings, Simpler
+
+- **Cards and short choices** - Appearance, Tools, Storage, Devices, Data, Chat apps and Memory use card rows. Short
+  choices are segments, and colours are swatches.
+- **No dead ends** - Settings pages that left you with nothing to press now offer the next step. Settings search finds
+  where the approval level is chosen.
+- **Approval level** - Settings › System now says a new chat starts at the level you last chose, Auto until you
+  choose one. (#1451)
+- **Things where you'd look** - the Dream Cycle is in Memory, "Create skills while chatting" in Skills, and "Check
+  connections every hour" in Privacy. Importing from another assistant has one place, and sandboxes are one row on Data.
+- **Quicker set-up** - connect a chat app in one click. Payments turns on in one step, asking for your limit as you turn
+  it on. Computer use sets up in three numbered steps. Voice has one Set up voice card and one Speech models list.
+- **Clearer pages** - Memory settings say "your memories". Monitor's logs open on Problems. The Proactive log shows one
+  line per run of checks, each check on expand. Learning shows its training details only once training is on. The
+  Talk menu gives each Live voice one short line, and the Morning brief and End-of-day wrap say what they do.
+
+### Chats And Answers
+
+- **Calm when Row-Bot isn't answering** - a chat opened while Row-Bot is down, or one that keeps loading, shows the
+  calm "Reconnecting…" notice with Try now, not the red disconnected banner. (#1347)
+- **Nothing missed as a window opens** - something that changed in the first moments after a window opened (a new
+  watch, an approval, a run finishing) could stay hidden until it changed again; it now shows straight away. (#1423)
+- **Send is ready sooner** - after a reply ends, Send is ready as soon as Row-Bot has your message, not after the
+  sidebar's list reloads.
+- **Approve while a run ends** - an approval you answer while the run that asked is still finishing goes on once it
+  ends, instead of saying Row-Bot is still working. A spoken yes is no longer dropped.
+- **Buttons wait instead of refusing** - a card or reply button pressed while Row-Bot answers waits for the answer to
+  end, instead of showing a notice that stayed.
+- **Clicks open at once** - a guide, sheet or panel you open no longer waits behind Row-Bot's background reads.
+- **Helpers stop showing as working** - helpers whose parent turn ended without an answer are settled, so the chat and
+  Buddy no longer show them working until the next restart. Thanks to @mvanhorn. (#1407)
+- **Workspace skills are followed** - a short skill in your workspace is followed when it applies, not just seen.
+- **Questions you can answer** - a question card no longer offers a choice that asks you to type; Other… does that.
+- **Composer** - Markdown formats as you type, a phone's Return adds a new line, and every control in the phone's
+  composer works by touch. A chat's first-words name drops list marks. On a touch screen, Talk says why it can't start.
+
+### Interfaces And Shopping
+
+- **Tables** - a wide table keeps its first column in view when it scrolls sideways, and Compare keeps its row names
+  in view.
+- **Charts** - two series read apart in both themes, each chart has one name, and tables keep their currency signs.
+- **Breakdowns** - each amount reads from its place, sliders rest on the exact amounts, and the total says how far it
+  moved.
+- **Product photos** - photos are at most 1,600 px, so a whole gallery shows on a phone. A photo still loading keeps
+  its place, and a product with no photo in its data uses the picture the page shares.
+- **Gallery photos hold still** - a photo keeps its square until it's drawn, so the arrows don't jump on a phone, and
+  going back to a photo shows it at once. A photo that can't be read shows as missing. (#1449)
+
+### Chat Apps
+
+- **No tool log before a question** - a turn that stops to ask you posts no list of the tools it used, and words
+  before and after a tool stay apart. (Telegram, Slack and Discord.)
+- **Screenshots are found** - a screenshot taken in a chat app's turn is kept in that chat's files and found by its
+  name.
+- **Slack replies arrive** - fixed: a reply Slack streamed in a thread could stop at "I…" and never finish. If Slack
+  refuses a streamed reply, Row-Bot posts it as a message instead. (#1452)
+
+### Computer Use
+
+- **Keeps off its own Row-Bot** - computer use never acts on the Row-Bot it runs in, at any approval level. Any other
+  Row-Bot, such as a sandbox or demo copy, is an ordinary app.
+- **Your files, not a search** - Row-Bot doesn't search your whole user folder from a terminal. What it made is in
+  Outputs.
+- **Save dialogs** - a Save dialog is told to type the path, and a step after a pause for your mouse says so.
+
+### Models And Providers
+
+- **A model you just downloaded can chat** - fixed: a model you just downloaded with Row-Bot could refuse to chat until
+  you checked it by hand in Settings › Models; Row-Bot now waits for it to load. (#1425)
+- **Rapid-MLX** - Rapid-MLX is a Server type for custom endpoints: choose it for a Rapid-MLX server on an Apple Silicon
+  Mac, from Row-Bot on any computer. Images reach vision models, and Qwen models get their recommended sampling
+  settings. Thanks to @raullenchai. (#1412, closes #1046)
+- **Too long, behind a router** - a request a provider refuses as too long, when a router reports it only as "Provider
+  returned error", is recovered like any other too-long request.
+- **Reasoning kept** - a note or page picture at the end of a request no longer drops the turn's reasoning on custom
+  endpoints.
+- **Models in Settings** - Models shows Ollama once, adds models from one place, and lists keys as first run does.
+
+### Designer, Documents And Voice
+
+- **PDF previews in Safari** - each preview now loads from its own address, so Safari shows it. (#1397)
+- **Fonts aren't "missing pictures"** - a web font link for a family Row-Bot has offline no longer warns that pictures
+  couldn't be included.
+- **Documents free their space** - removing a document also deletes the copy of its source that processing kept.
+  (#1339)
+- **Voice in Firefox** - closing the voice no longer leaves a stray error. (#1399)
+- **A spoken yes to a tap-only card** - Talk now says the card needs a tap on the screen, instead of saying nothing.
+  (#1454)
+
+### Desktop And Sandboxes
+
+- **Sandboxes on Windows** - fixed: on Windows, a sandbox's status change could be lost if Row-Bot read it at the same
+  moment, so it could look stuck while starting. (#1437)
+- **Mac menu bar** - Open in Browser opens a signed-in tab, and `row-bot --quit` quits Row-Bot. (#1344)
+- **`--no-open`** - starts Row-Bot in the tray only. (#1338)
+- **Profiles** - tray tooltips name the profile, and Row-Bot never takes over a port another profile is using. (#1341)
+- On a Mac that updated to 5.5.1 in the background, the menu bar's Open Row-Bot, Open in Browser and Buddy items, and
+  the Dock icon once the window is closed, may do nothing. Choose Quit in the menu bar and open Row-Bot again to bring
+  it back. Installing 5.5.1 from the DMG fixes this for good.
+
+### For Hosts
+
+- **No breaking changes or new dependencies.** Existing setups, data volumes, ports and environment variables work as
+  before.
+- **Published decks:** files under `/published/` are now served with a sandboxing Content-Security-Policy, so a deck's
+  scripts run in an opaque origin.
+
+---
+
 ## v5.5.0 - Answers You Can Use, Computer Use That Keeps Going, And Room To Breathe
 
 Row-Bot 5.5 answers with something you can use. A reply can draw a small interface right in the chat: a chart, a
