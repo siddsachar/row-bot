@@ -8,7 +8,7 @@ import GeneratedNotice from '@site/src/components/GeneratedNotice';
 # Tools
 
 <!-- generated-from: scripts/docs/collect_inventory.py -->
-<!-- inventory-hash: 645eb6ce4cd5d2ed -->
+<!-- inventory-hash: 3d7299d50adc11ea -->
 
 <GeneratedNotice source="scripts/docs/collect_inventory.py" />
 
@@ -30,7 +30,7 @@ import GeneratedNotice from '@site/src/components/GeneratedNotice';
 | documents | Documents | Document retrieval tool - searches the local FAISS vector store. | No tool-wide destructive classification |  | `src/row_bot/tools/documents_tool.py` |
 | duckduckgo | Duckduckgo | DuckDuckGo web search tool - no API key required. | No tool-wide destructive classification |  | `src/row_bot/tools/duckduckgo_tool.py` |
 | file_delivery | file_delivery_guide | Show a finished file in this chat with present, once; send_file sends files to the person's devices or a chat app. | Operation-dependent approval | `tool_guides/file_delivery_guide/SKILL.md` | `src/row_bot/tools/file_delivery_tool.py` |
-| filesystem | filesystem_guide | Guidance for workspace file tools vs shell commands. | Approval-gated: workspace_file_delete, workspace_move_file | `tool_guides/filesystem_guide/SKILL.md` | `src/row_bot/tools/filesystem_tool.py` |
+| filesystem | filesystem_guide | Guidance for workspace file tools vs shell commands. | Approval-gated: workspace_delete_file, workspace_move_file | `tool_guides/filesystem_guide/SKILL.md` | `src/row_bot/tools/filesystem_tool.py` |
 | gmail | Gmail | Gmail tool - search, read, draft, and send emails via the Gmail API | Approval-gated: send_gmail_message |  | `src/row_bot/tools/gmail_tool.py` |
 | goal | goal_guide | Guidance for durable /goal progress tracking. | Operation-dependent approval | `tool_guides/goal_guide/SKILL.md` | `src/row_bot/tools/goal_tool.py` |
 | image_gen | Image Gen | Image generation tool - generate and edit images with any provider in providers/media.py | Operation-dependent approval |  | `src/row_bot/tools/image_gen_tool.py` |
@@ -38,7 +38,7 @@ import GeneratedNotice from '@site/src/components/GeneratedNotice';
 | mcp | mcp_guide | Guidance for using external MCP tools safely. | Approval-gated: MCP destructive tool lookup failed: %s | `tool_guides/mcp_guide/SKILL.md` | `src/row_bot/tools/mcp_tool.py` |
 | media | Media | Library Media for the agent (5.3.1 B3): ``media_find``, ``media_tag`` and ``media_bring`` | No tool-wide destructive classification |  | `src/row_bot/tools/media_tool.py` |
 | memory | Memory | Memory tool - save, search, list, update, delete, link, and explore memories | Approval-gated: delete_memory |  | `src/row_bot/tools/memory_tool.py` |
-| outlook | Outlook | Outlook mail and calendar through Microsoft Graph v1.0, signed in with the person's own Microsoft app | Operation-dependent approval |  | `src/row_bot/tools/outlook_tool.py` |
+| outlook | Outlook | Outlook mail and calendar through Microsoft Graph v1.0, signed in with Row-Bot's Microsoft app or the person's own | Operation-dependent approval |  | `src/row_bot/tools/outlook_tool.py` |
 | pages | pages_guide | Guidance for making interactive pages beside the chat with page_create, page_update and page_read. | Operation-dependent approval | `tool_guides/pages_guide/SKILL.md` | `src/row_bot/tools/pages_tool.py` |
 | present | Present | Present the finished work in the chat (finals first): one ``present`` tool, in its own group | No tool-wide destructive classification |  | `src/row_bot/tools/present_tool.py` |
 | row_bot_status | row_bot_status_guide | How Row-Bot answers about itself, walks the person through its guides, changes its settings and fixes what needs attention. | Operation-dependent approval | `tool_guides/row_bot_status_guide/SKILL.md` | `src/row_bot/tools/row_bot_status_tool.py` |

@@ -12,7 +12,7 @@ The Row-Bot user guide: install, first steps, everyday use, settings, connection
 
 Row-Bot is a personal AI assistant that runs on your own computer. It chats, remembers what matters to you, works with your documents and apps, browses the web and uses the apps on your computer while you watch, runs workflows on a schedule, and makes designs and code. Your data stays on your machine, and you choose which models it uses, from a free local model to the ChatGPT, Claude or Grok plan you already have. Use it on your desktop, from your phone, or as a private server.
 
-These pages describe Row-Bot 5.5.1.
+These pages describe Row-Bot 5.5.2.
 
 ## Start Here
 
@@ -564,7 +564,7 @@ Pick one of four cards. You can add other providers later.
 | **With an API key** | OpenAI, Anthropic, Google, OpenRouter and more, or your own endpoint. | Needs an API key and internet access; the provider bills per use and receives the prompts you send it. |
 | **Try it free** | No plan or key: OpenRouter's free models. | Needs a free OpenRouter account and internet access; about 50 messages a day; your messages go to OpenRouter and the free model's host, and some free hosts may keep what you send. Free models don't make pictures. |
 
-- **On this computer** opens one page. **Found on this computer** lists the model servers already running here (Ollama, LM Studio, vLLM or a llama.cpp server on its usual port), each with its models and **Use**; Row-Bot asks this computer only (127.0.0.1), and only when the page opens or you choose **Check again**. Below, every way to run models locally is a row of equal weight: Ollama, LM Studio, vLLM, a llama.cpp server of your own, and **Download with Row-Bot (llama.cpp)**, each with one line, **Set up** and, for the others, **Get it**. Row-Bot's download suggests the model that fits this computer (Qwen3.8 27B at the build that fits the graphics card, or Qwen3.5 9B or 4B, "a smaller model for this computer (older generation)"), and downloads it when you press **Download** (the button names the size). The bar shows how much has arrived and about how long is left; the pause icon stops it, and it carries on from there next time. The sliders icon (**Choose another model**) lists every model with how it would run here. When it's ready, **Use** makes it the default and sends the test message. From a phone, the download is offered only in Row-Bot on the computer. See [Local](/docs/settings/models#local).
+- **On this computer** opens one page. **Found on this computer** lists the model servers already running here (Ollama, LM Studio, vLLM or a llama.cpp server on its usual port), each with its models and **Use**; Row-Bot asks this computer only (127.0.0.1), and only when the page opens or you choose **Check again**. Below, every way to run models locally is a row: Ollama, LM Studio, vLLM, a llama.cpp server of your own, and **Download with Row-Bot (llama.cpp)**, each with one line, **Set up** and, for the others, **Get it**. When nothing is running here yet, **Download with Row-Bot** comes first, marked **Recommended** and already open, and the other ways follow below it; when a server is found, every way has equal weight. Row-Bot's download suggests the model that fits this computer (Qwen3.8 27B at the build that fits the graphics card, or Qwen3.5 9B or 4B, "a smaller model for this computer (older generation)"), and downloads it when you press **Download** (the button names the size). The bar shows how much has arrived and about how long is left; the pause icon stops it, and it carries on from there next time. The sliders icon (**Choose another model**) lists every model with how it would run here. When it's ready, **Use** makes it the default and sends the test message. From a phone, the download is offered only in Row-Bot on the computer. See [Local](/docs/settings/models#local).
 - **Set up Ollama** walks you through Ollama: **Install Ollama** if it is missing, **Start Ollama** if it isn't running, **Download a model**, then **Pick a model** from the models on this computer. Up to three are tagged **Recommended**: your saved choice first, then the largest models that use tools. A variant with its safety training removed ("abliterated" or "uncensored") is never recommended, but stays under **Show all models**.
 - **With my subscription** lets you choose ChatGPT, Claude or Grok. ChatGPT and Grok sign in in your browser. Claude offers **Use my Claude plan**: Row-Bot installs Claude Code from Anthropic if it isn't there yet, then opens Claude's own sign-in in a small panel. Row-Bot never handles your Claude sign-in. See [Claude (Your Claude Plan)](/docs/settings/providers#claude-your-claude-plan).
 - **Try it free** says what happens before anything is sent: about 50 messages a day (each step of a longer task counts as one), who sees your messages, and that free models don't make pictures. **Sign in with OpenRouter** opens OpenRouter's page in your browser; it makes you a free account if you don't have one. When you approve, OpenRouter gives Row-Bot a key of your own, saved like a pasted one, and Row-Bot lists the free models with one marked **Recommended**. **Use an API key** is there if you have one. When the day's free messages are used up, the chat says when they come back and offers **Use this computer**, **Sign in with a plan** or **Add credits** (once you've ever bought credits, OpenRouter allows about 1,000 free messages a day).
@@ -1171,10 +1171,12 @@ Each thing Row-Bot brings up is a **moment**: one line, what was prepared, and a
 | **Meeting prep** | "Design review with Priya and Tom in 10 min." | A brief: who's coming, the last thread, open items and files |
 | **Dates** | "Dad's birthday is Sunday." "Car insurance renews on 2 Dec." | What you've saved about it |
 | **Changes** | "Your 1:1 with Ana moved to 15:30." "The visa appointments page changed." | What changed |
-| | "The weekly report didn't finish." "Gmail needs you to sign in again." | The run, or the fix |
+| | "The weekly report didn't finish." | The run |
 | **Workflow ideas** | "You've asked for the sales summary 3 Mondays running. Make it a workflow?" | A workflow ready to save; nothing is scheduled until you save it |
 | **Morning brief** | "Good morning. 3 meetings, 2 follow-ups, and Dad's birthday is Sunday." | Your day in a few lines. See [Your Morning Brief](/docs/guides/morning-brief) |
 | **End-of-day wrap** | "Wrap-up: 4 things done, 1 moved to tomorrow." | What got done and what moved. Off until you turn it on |
+
+When an account's sign-in stops working (it expired, or the service turned it down), it shows once, in **Needs you** on Home, with its Sign in fix: one item for the account, not one per app. Row-Bot stops reading mail and the calendar through that account until you sign in again, then carries on by itself.
 
 Row-Bot checks again just before it shows anything. If the meeting was cancelled or the reply arrived in the meantime, the moment is dropped and you never see it. It never acts on a question: asking about a restaurant is not booking it.
 
@@ -2621,7 +2623,7 @@ For the relationship between thread history, memory, documents, the graph, Wiki 
 
 - **Home › Knowledge** is where you see and manage memories.
 - **Settings › Memory** turns memory on or off, shows graph health, configures the [Wiki Vault](/docs/knowledge/wiki-vault), and holds **Delete all memories**.
-- **Settings › Documents** configures document search and its embedding model.
+- **Settings › Documents** is where you add documents for Row-Bot to search and learn from, and where document search and its embedding model are set. The **Documents** button in Knowledge's toolbar opens it, and so does **Add documents** when the memory map is empty.
 
 ## Views
 
@@ -2663,7 +2665,7 @@ Memories are local Row-Bot data. They are sent to a model provider only as relev
 
 ## Troubleshooting
 
-- If Knowledge is empty, turn on memory in Settings › Memory or add documents in Settings › Documents.
+- If Knowledge is empty, turn on memory in Settings › Memory, or choose **Add documents** to add files in Settings › Documents.
 - If a memory is wrong, edit, merge or archive it rather than deleting whole topics.
 - If recall feels noisy, review the **Review** queue and archive stale memories.
 
@@ -3580,7 +3582,7 @@ Computer use is off by default. It works in Row-Bot on this computer: in a chat,
 1. Open **Settings › System** and choose **Browser and computer use › Set up…**.
 2. Under **Desktop apps**, read the notice about Cua Driver (the open-source program Row-Bot uses for the mouse, keyboard and window pictures) and accept it if you agree.
 3. Choose **Install Cua Driver**. Row-Bot downloads the reviewed Cua Driver 0.20.0 for your computer, checks its SHA-256 and keeps it in Row-Bot's data folder.
-4. On a Mac, allow Row-Bot in **Accessibility** and **Screen Recording** (the buttons open them), then choose **Check setup**.
+4. On a Mac, **Allow on this Mac** asks for **Accessibility** and **Screen Recording**: choose **Allow**, then turn on Row-Bot in each list macOS shows (the button beside each one opens it). The list ticks each one as it's allowed. macOS turns on Screen Recording once Row-Bot restarts: choose **Restart to finish**, and a chat that was waiting carries on by itself. If Row-Bot isn't in a list, **Row-Bot isn't in the list?** shows it in Finder to drag in. Then choose **Check setup**. The first time Row-Bot looks at your screen, macOS asks once more, about skipping the window picker: choose **Allow**.
 5. Turn on **Computer use**. **Test with Calculator** opens Calculator and takes a picture of it to show it works.
 
 If you ask Row-Bot to use an app before computer use is set up, the chat shows these same steps on a card. Only you press them, at any approval level, Hands-off included. Once it's ready, the chat carries on with your request.
@@ -3589,9 +3591,13 @@ If you ask Row-Bot to use an app before computer use is set up, the chat shows t
 
 ## What You See
 
-- **The Stop bar.** While Row-Bot uses an app, a slim bar stays on top of your screen: "Row-Bot is using Microsoft Edge · Esc to stop · **Stop**". Press **Esc** or **Stop** to end the reply at once; the chat's own Stop does the same from any device.
+- **Buddy shows where.** In the desktop app, a see-through layer over your screen shows what Row-Bot is about to do before it does it. Buddy stands beside the place in its look and says the step: "Clicking "D14"" before the click, "Clicked "D14"" after it, and that it is thinking between steps. A spark in Buddy's colour moves to the control and fades into a ring around it, so you can still read what the control says. You also see the words it is about to type beside the field and short notes, placed in empty space where there is any, and an amber ring round a control while it waits for your OK. Cards it leaves (such as "From Outlook · 3 notes") are numbered like the messages they are about, show a line to the message while you point at one, and have **×** to dismiss them once Row-Bot is done. While Row-Bot works, the layer never takes a click or the keyboard. It closes a few seconds after Row-Bot is done.
+- **Buddy's pill, or the Stop bar.** At the top of the screen Buddy's pill says what Row-Bot is doing ("Working in Microsoft Edge", "Paused while you use the computer", "Waiting for your OK in Row-Bot") with **Esc** and **Stop**. When it waits for a plain yes or no, the pill asks the question ("Send from Outlook?") with **Deny** and **Approve**. Row-Bot sends no input while it waits, so only you can press them. Payments are only approved in Row-Bot itself. It moves to the bottom when Row-Bot works under it. Press **Esc** or **Stop** to end the reply at once; the chat's own Stop does the same from any device. If the pill can't show (for example in Row-Bot in a browser, or on Linux), the slim Stop bar shows instead: "Row-Bot is using Microsoft Edge · Esc to stop · **Stop**". The Motion setting under **Settings › Buddy** sets how fast the spark moves (**Calm**, **Normal** or **Lively**), and reduced motion turns its movement off.
+- **Your desktop Buddy steps aside.** Row-Bot's clicks pass through it, and it hops along the floor if it sits where Row-Bot is about to click.
+- **What shows in pictures.** Buddy's layer and pill are never in the pictures the model sees: Row-Bot pictures only the app's own window. They are on your screen, so they show in a screen recording, Row-Bot's own included.
 - **In the chat.** A step shows **Using Microsoft Edge**, the window, what Row-Bot just did ("Clicked "Leak"") and a live picture of the window, with **Stop**. The picture is only on this computer's Row-Bot app and is never saved.
-- **You can use your computer too.** If you move the mouse, click or type while Row-Bot works, it pauses, and the bar and the chat say "Paused while you use the computer". About two seconds after you stop, it looks at the screen again and carries on by itself; nothing it was about to do happens without that fresh look. Only **Esc** or **Stop** end it. If you keep using the computer for a minute, the step it was about to take isn't done, and Row-Bot says so.
+- **You can use your computer too.** If you move the mouse, click or type while Row-Bot works, it pauses, and the pill (or bar) and the chat say "Paused while you use the computer". About two seconds after you stop, it looks at the screen again and carries on by itself; nothing it was about to do happens without that fresh look. Only **Esc** or **Stop** end it. If you keep using the computer for a minute, the step it was about to take isn't done, and Row-Bot says so.
+- **"Show me where".** When you ask how or where to do something yourself, Row-Bot can mark the place instead: a circle, box, arrow or label with a few words on your screen. Each step is numbered on its mark, and Buddy says the step it is on; another step's words show beside it only where they cover nothing. It clicks and types nothing; you do the step, and it looks again to see what you did. The marks stay for half a minute after the reply, with **Show again** to go through the steps once more, and go when Row-Bot next works. The first use of each app in a chat asks first, as for any other step.
 - **Steps it asks you for.** When Row-Bot asks you to do something yourself, such as signing in, typing a code or allowing a permission, your typing is expected and doesn't pause it. It carries on once you answer.
 
 ## What Asks First
@@ -3626,11 +3632,12 @@ For the exact allowlist and reviewed dependency record, see [Computer Use: archi
 
 ## Troubleshooting
 
-- **"Computer use isn't set up yet"**: the chat's step links to **Settings › System › Browser and computer use**; finish the setup there.
+- **"Computer use isn't set up yet"**: the chat's step shows the setup steps that are left; finish them there or in **Settings › System › Browser and computer use**.
 - **"Windows didn't let Row-Bot bring … to the front"**: unlock the screen, or click the app's window once, then ask again.
 - **"Row-Bot is using the computer in another chat"**: wait for that reply to finish, or stop it there (or press Esc).
 - **No window found**: Row-Bot lists open windows with their titles; name the app, or words from its window's title. It can open an app by its name after asking.
-- On a Mac, if Row-Bot reports missing permission, allow it in Accessibility and Screen Recording, then **Check setup**.
+- On a Mac, if Row-Bot reports missing permission, the chat's step shows **Allow on this Mac**: turn on Row-Bot in each list, then **Restart to finish** if it asks.
+- On a Mac, if Row-Bot is on in a list but the step doesn't tick, macOS gave the permission to another copy of Row-Bot (the step names it): in the list, select Row-Bot, remove it with −, then add this copy with +.
 
 ## Monitor
 
@@ -4172,6 +4179,8 @@ Open **Settings**, then choose **Buddy** in the **General** group, or search for
 
 When Buddy sits on a window, it rides along as that window moves. If you switch to another window and keep using it for a few seconds, Buddy hops over to it (at most every 20 seconds, never while its bubble is open or while you drag it). If its window closes, is minimised, maximised or goes full screen, Buddy floats down to the floor. Drop it on the taskbar or desktop to stop it following until you drop it on a window again, or turn off **Sit on the window I'm using** below.
 
+Buddy keeps out of the way. While Row-Bot uses your computer, clicks pass through Buddy, so none of Row-Bot's lands on it, and Buddy hops aside along the floor if it sits where Row-Bot is about to act; it stays put until Row-Bot is done. On Windows, Buddy hides while another app has the whole screen (a video, a game or a presentation) and comes back when it ends. On a Mac, full-screen apps have a Space of their own, where Buddy doesn't appear.
+
 The desktop pet requires the native Windows or macOS application. Browser/server mode, Linux browser-first launch, and the phone layout keep Buddy inside Row-Bot.
 
 ## Message The Selected Thread
@@ -4185,7 +4194,7 @@ The title at the top of the bubble identifies the thread that will receive your 
 - Sending captures the thread and the Chat, Code, or Design context shown at that moment, so changing the main-window selection during a run does not silently retarget the request.
 - After sending, the bubble shows current progress, the latest response, or an error. If a response was interrupted (for example by a restart), **Resume** continues it.
 - Use **Stop** to stop the selected thread's active response. Buddy does not retry the turn by itself.
-- Attachments, transcript history, tool traces, model selection, and microphone controls remain in the full Row-Bot thread. Use **Open full thread** when you need them.
+- **Talk to Row-Bot** (the microphone) starts Row-Bot Voice in Buddy's thread; Row-Bot's window listens, as for its own Talk button. Attachments, transcript history, tool traces, model selection, Dictate and the microphone choice remain in the full Row-Bot thread. Use **Open full thread** when you need them.
 
 The bubble is a text composer, not a second microphone session. While you talk with Row-Bot in the main window (Row-Bot Voice or Live voice), Buddy shows that it is listening and its mouth moves with Row-Bot's voice, docked or on the desktop; it does the same when Row-Bot reads a reply aloud. Talk and Dictate remain in the full thread. A voice turn submitted there belongs to the same conversation and its progress can still appear in Buddy.
 
@@ -4213,7 +4222,7 @@ Right-click Buddy (or use the buttons in its bubble):
 The Buddy page follows the conversation you have open, because Buddy uses that conversation's profile and approvals; open a conversation first if it asks.
 
 - **Show Buddy** shows or hides the companion.
-- **Look** chooses one of the six bundled Buddies or one you made. **New look…** makes one with your image model; **Refresh looks** reads them again.
+- **Look** chooses one of the bundled Buddies, **Minimal** (a quiet orb in place of a character: it breathes at rest, turns while Row-Bot works, shows a ring while it listens and swells as it speaks), or one you made. **New look…** makes one with your image model; **Refresh looks** reads them again.
 - **Personality** changes the tone of Buddy's status cues.
 - **Bubbles** changes how visual status appears.
 - **Sit on the window I'm using** (native apps) lets the desktop Buddy follow you from window to window.
@@ -4224,7 +4233,7 @@ Buddy's picture is also the speaker mark beside Row-Bot's replies in conversatio
 
 ## Make A New Look
 
-**New look…** opens the hatch. Describe the Buddy you want, optionally pick a body (**Floater**, **Little biped**, **Winged**, or **Pick for me**, which chooses from your description), and choose **Hatch Buddy**. Your image model paints the character, then paints six small edits of it (eyes closed, mouth open, happy, worried, focused and surprised); Row-Bot cuts it out, fits it with bones and turns the edits into its expressions, all on your computer. That is seven image requests to your provider, which may cost credits. Your current look stays until the new one is ready, and **Stop Hatch** stops it.
+**New look…** opens the hatch. Describe the Buddy you want, optionally pick a body (**Floater**, **Little biped**, **Winged**, or **Pick for me**, which chooses from your description), and choose **Hatch Buddy**. Your image model paints the character, then paints eight small edits of it (eyes closed, mouth open, happy, worried, focused, surprised, and the mouth shaped for "oo" and for "ee", both made from the open mouth so they keep its style: a beak stays a beak and a glowing face keeps its glow); Row-Bot cuts it out, fits it with bones and turns the edits into its expressions, all on your computer. That is nine image requests to your provider, which may cost credits. When Buddy speaks, Row-Bot reads the shape of the sound on your computer and blends the painted mouths to match; a look made before them keeps its one open mouth. Your current look stays until the new one is ready, and **Stop Hatch** stops it.
 
 Image models that only make new pictures (such as Imagen) cannot paint the expressions; choose a GPT Image or Nano Banana model in Settings › Models.
 
@@ -4630,7 +4639,7 @@ Open **Settings**, then choose **Voice** in the **Models** group, or search for 
 
 - **Talk** chooses what listens to you (**Listen with**): Whisper on the computer running Row-Bot (the default), or a cloud speech service with your own key: **Deepgram Nova-3**, **AssemblyAI Realtime**, **OpenAI Live Transcribe** or **Gemini Transcribe Live**. Each cloud choice shows its approximate price a minute, says your voice goes to that company while you talk, and says **needs key** until its key is saved. Deepgram and AssemblyAI keys are added right there (**Add**); OpenAI and Google use the key in **Settings › Models › Providers**. **Live captions** shows your words while you speak.
 - **When you pause** sets how soon Row-Bot answers after you stop speaking: **Give me time**, **Balanced** (the default) or **Answer quickly**.
-- **Push to talk** makes Row-Bot listen only while you hold **Hold to talk** in the voice bar, or hold **Space** while you aren't typing in Row-Bot's window. With it on, the Windows app adds **Hold a key to talk** (**Off**, the default, **Ctrl + Alt + Space**, **Ctrl + Shift + Space** or **F13**): that key works while voice is open, even when another app is in front. It is kept on this computer. The Mac app doesn't offer it yet.
+- **Push to talk** makes Row-Bot listen only while you hold **Hold to talk** in the voice bar, or hold **Space** while you aren't typing in Row-Bot's window. With it on, the Windows and Mac apps add **Hold a key to talk** (**Off**, the default, **Ctrl + Alt + Space**, **Ctrl + Shift + Space** or **F13**; on a Mac, **Control + Option + Space**, **Control + Shift + Space** or **F13**): that key works while voice is open, even when another app is in front. It is kept on this computer, and needs no permission on a Mac.
 - **On a phone** says when a phone stops listening (see [Phones](/docs/voice-and-buddy/#home-and-phones)).
 - **Faster speech models** (under **Talk**) lists the speech models Row-Bot can download for Talk, with the one recommended for this computer first and why: **Moonshine Base** (111 MB, English) on a processor or a Mac, **Nemotron Speech Streaming** (464 MB, English) on an NVIDIA graphics card the speech runtime can use. A faster speech model writes your words down as you speak, so your side of the captions appears live and Row-Bot answers sooner after you stop. Nothing downloads until you press **Download**; the button names the size, the row shows progress, **Stop** keeps what arrived and the next **Download** resumes it. A finished download becomes what Talk listens with. **Remove** deletes a model (Talk goes back to Whisper if it was using it). **Talk listens with** chooses between Whisper and the models you downloaded. Whisper stays available, and Dictate keeps using Whisper.
 - **Microphone and speaker** chooses the **Microphone** Talk and Dictate listen with and, where the browser can play to a chosen device (Chrome, Edge and the Windows app), the **Speaker** Row-Bot's voice plays through. The choice is kept in this browser only. Until Row-Bot may use the microphone, the browser doesn't name your devices: **Show my devices** asks for it.
@@ -5274,7 +5283,7 @@ Open **Settings**, then choose **System** in the **System** group, or search for
 
 Risky actions still ask first, as each conversation's **Approvals** setting decides.
 
-- **Approval level** is not set here: each chat chooses it with the shield beside the message box (**Ask**, the default, **Auto**, **Hands-off** or **Block**). This row says so, so **Find a setting** finds it; actions you always allow are in Settings › Activity.
+- **Approval level** is not set here: each chat chooses it with the shield beside the message box (**Ask**, **Auto**, **Hands-off** or **Block**). A new chat starts at the level you last chose, and at **Auto** until you choose one (see [Approvals](/docs/chat/tools-approvals-and-terminal#approvals)). This row says so, so **Find a setting** finds it; actions you always allow are in Settings › Activity.
 - **Run commands** turns the shell tool on or off. The command palette can flip it too ("turn off shell").
 - **Work with files** controls the file tools.
 - **Browser and computer use** opens their setup:
@@ -5478,7 +5487,7 @@ Policies saved before `run_without_asking` existed have no entries in it, so the
 
 Route: /docs/integrations/accounts
 
-Connect your GitHub, Google, Outlook and X accounts as apps, set Google and Outlook up with your own app, use several X accounts, and keep scopes, tokens and data flow understandable.
+Connect your GitHub, Google, Outlook and X accounts as apps, set Google up with Google's Quick setup, sign in to Outlook with Row-Bot's app, use several X accounts, and keep scopes, tokens and data flow understandable.
 
 # Accounts And Authorisation
 
@@ -5495,7 +5504,7 @@ Each account is an app in **Settings › Apps**: **GitHub**, **Google**, **Outlo
 5. Back in Row-Bot, **Check** confirms the account works.
 6. Test a read-only action before approving writes, posts, email, calendar, or repository changes.
 
-Each account shows its state (**Connected**, **Not checked yet**, **Needs reconnecting** or **Not connected**) with **Check**, **Reconnect** when a sign-in expired, and **Disconnect**. Disconnecting asks first and removes the sign-in from this computer; it doesn't revoke access at the service, which you can do in the service's own settings.
+Each account shows its state (**Connected**, **Not checked yet**, **Needs reconnecting** or **Not connected**) with **Check**, **Reconnect** when a sign-in expired, and **Disconnect**. Disconnecting asks first and removes the sign-in from this computer; it doesn't take away Row-Bot's access at the service. The confirmation links to where you do that: Google's connections page, X's connected apps, or Microsoft's app permissions (My Apps for a work or school account).
 
 ## GitHub
 
@@ -5507,40 +5516,38 @@ GitHub's page also lists GitHub's hosted server and its server on this computer 
 
 ## Google
 
-Row-Bot has no Google sign-in of its own. You create an OAuth client in your own Google Cloud project, give Row-Bot its file, and sign in with it. The account connects **Gmail** and **Google Calendar**. The guide, **How to set up Google**, links straight to each Google page:
+Row-Bot has no Google sign-in of its own. You make a Google client for your own account with Google's **Quick setup**, paste it into Row-Bot, and sign in with it. The account connects **Gmail** and **Google Calendar**. The guide, **How to set up Google**, has three steps:
 
-1. **Create a project**: sign in to Google Cloud and create a project for Row-Bot. Any name works.
-2. **Turn on both APIs**: one link turns on the Gmail and Google Calendar APIs for that project.
-3. **Open Branding**: give your sign-in a name, such as "My Row-Bot", and your email address.
-4. **Open Audience**: choose **External**, then add your own Google address as a test user.
-5. **Create the client**: in the Row-Bot desktop app, create a client of type **Desktop app**. To sign in from another device, create a **Web application** client instead and add the redirect URI the guide shows under **Authorised redirect URIs** (see [Sign In From Another Device](#sign-in-from-another-device)). Download its file straight away, because Google shows its secret only then. In Row-Bot, choose that file with **Choose file…** under **Google sign-in file**; any file name works.
-6. **Sign in with Google**, then finish signing in in your browser.
+1. **Open Quick setup**: Google's page for a client in **Personal mode**, which works only for your own Google account, so Google doesn't need to verify it and shows no "unverified app" warning. Keep the project Google suggests, **Desktop app** and **Use this client for an AI-powered agent**, agree to Google's policy and choose **Continue**. To sign in from another device, choose **Web application** instead and add the redirect URI the guide shows (see [Sign In From Another Device](#sign-in-from-another-device)).
+2. **Paste the client**: copy the **Client ID** and **Client secret** Google shows into Row-Bot and choose **Save**. They stay in your keychain. A client file you already have works too: **Choose file…** beside **Save**.
+3. **Sign in with Google**, then allow Gmail and Calendar in your browser.
 
 **Gmail access** and **Calendar access** choose what Row-Bot may do: it can search, read and draft email, but sending always asks first; it can see events, and adding, changing, moving or deleting one asks first. An event that invites guests, or emails them a change, is yours to approve even under Auto.
 
-Google's own hosted Workspace servers are a developer preview open only to testers, so the Google account with your own client is the recommended way to connect Google.
+Google lets you untick Gmail or Calendar when you sign in. Row-Bot then uses only what you allowed: the account says, for example, **Gmail only**, with **Allow Calendar too** to sign in again with both.
 
-### Google Sign-Ins In Testing Last 7 Days
+### Clients In Testing Sign Out After 7 Days
 
-Google limits apps whose publishing status is **Testing**, as a new app made with the steps above is:
-
-- A sign-in lasts 7 days from when you agree to it; after that Google stops Row-Bot renewing it.
-- At most 100 test users can sign in.
-
-When the sign-in expires, Row-Bot shows it: **Apps › Google** says **Sign in needed** with **Sign in again**, the account's settings say **Needs reconnecting** with **Reconnect**, and Overview's **Needs you** lists **Sign in to Google**. Signing in again gives you another 7 days.
-
-To stop it, publish your app: in Google Cloud, open **Audience** and choose **Publish app**, so its status is **In production**, then sign in again. Because Gmail and Calendar access are sensitive or restricted Google scopes and your app isn't verified by Google, Google then shows its unverified-app warning when you sign in; continuing is fine for an app you made for yourself. An unverified app can be used by at most 100 people, and you don't need Google's verification for your own use.
+A client made in Google Cloud the older way, with an app whose publishing status is **Testing**, gets sign-ins that Google ends 7 days after you agree. When Google says so as you sign in, the account shows the date: **this sign-in ends on …**. Once it has ended, the account says **Google ended this sign-in**, and Overview's **Needs you** lists **Sign in to Google**. Make a Personal mode client with step 1 and paste it in place of the old one, then sign in again.
 
 ## Outlook
 
-Row-Bot connects Outlook through a Microsoft app you register yourself, with no client secret. It works with a work or school mailbox, Microsoft 365, and personal outlook.com addresses. **Settings › Apps › Outlook** has the guide:
+Row-Bot connects Outlook through its own Microsoft app, so there is nothing to register. It works with a work or school mailbox, Microsoft 365, and personal outlook.com addresses. In **Settings › Apps › Outlook**, choose **Sign in with Microsoft** in your browser, or **Sign in with a code**: enter the code Row-Bot shows on Microsoft's page, on this device or any other. Your sign-in stays in your keychain, and Row-Bot talks to Microsoft directly (login.microsoftonline.com and graph.microsoft.com); nothing passes through a Row-Bot server.
+
+Microsoft's consent page marks Row-Bot "unverified" until its publisher is verified; you can still accept it for your own account. A personal outlook.com account can accept it itself.
+
+On a work or school mailbox, many organisations let people approve only apps from verified publishers, so until then Microsoft shows **Need admin approval** there (GoDaddy's Microsoft 365, say). Ask your Microsoft 365 admin, or GoDaddy, to approve Row-Bot, then sign in again. An app you register yourself needs the same approval there.
+
+### Use Your Own Microsoft App
+
+To sign in through an app you register yourself instead, open **Use your own Microsoft app** under the sign-in. It needs no client secret:
 
 1. In Microsoft Entra, open **App registrations** and choose **New registration**. Name it Row-Bot.
 2. Under **Supported account types**, choose accounts in any organisational directory and personal Microsoft accounts.
 3. Under **Redirect URI**, choose **Public client/native (mobile & desktop)** and enter `http://localhost`. Then, in **Authentication**, turn on **Allow public client flows**, so you can also sign in with a code from another device.
 4. In **API permissions**, add these Microsoft Graph delegated permissions: `User.Read Mail.ReadWrite Mail.Send Calendars.ReadWrite offline_access`.
 5. Paste the **Application (client) ID** from the app's Overview. Add the **Directory (tenant) ID** only to keep sign-in to your own organisation.
-6. **Sign in with Microsoft** in your browser, or **Sign in with a code**: enter the code Row-Bot shows on Microsoft's page, on this device or any other.
+6. Sign in again. A sign-in made with Row-Bot's app needs a new one once you save your own, and an app you saved before keeps being used.
 
 **Outlook mail access** and **Outlook calendar access** choose what Row-Bot may do. Row-Bot can:
 - search, read, draft, move and flag email;
@@ -5579,7 +5586,7 @@ Microsoft's hosted Microsoft 365 server (Work IQ) is listed on Outlook's page as
 
 In the Row-Bot desktop app, signing in to Google or X opens the browser on the computer Row-Bot runs on. From any other signed-in device, such as your phone, another computer's browser or a Row-Bot server, signing in works when Row-Bot has exactly one public HTTPS address, set up in **Settings › Devices & remote access**: Row-Bot opens the service's sign-in page in that device's browser, and the service sends you back to Row-Bot at that address. If the page doesn't open, choose **Open Google's sign-in page** (or X's). Finish within five minutes, on the device that started it.
 
-- **Google** returns only to addresses the client lists. A Desktop app client lists only the computer Row-Bot runs on, so another device needs a **Web application** client whose **Authorised redirect URIs** include the address the guide shows there: Row-Bot's public address followed by `/api/v1/accounts/google/auth/callback`. Row-Bot checks the file lists it before saving it.
+- **Google** returns only to addresses the client lists. A Desktop app client lists only the computer Row-Bot runs on, so another device needs a **Web application** client whose **Authorized redirect URIs** include the address the guide shows there: Row-Bot's public address followed by `/api/v1/accounts/google/auth/callback`. A client pasted on that device is saved as that Web application client; a client file must list the address.
 - **X** returns to the callback address the guide shows on that device, which must be listed in your app's sign-in settings.
 
 Without a public HTTPS address, or with a Google client that doesn't list it, the account's settings say what's missing. **Check** and **Disconnect** work from every device.
@@ -5596,10 +5603,10 @@ Overview's **Needs you** shows the app, such as **Sign in to Google**, with a bu
 
 - Confirm the system browser returned to the same Row-Bot instance that started the flow.
 - For GitHub CLI, refresh CLI authorisation after signing in or changing accounts.
-- If Row-Bot says the Google file isn't a valid Google OAuth client file, create a client of type **Desktop app** (or **Web application**, to sign in from another device) and download its file again.
-- If Google shows `redirect_uri_mismatch`, or Row-Bot says the client doesn't list its sign-in address, add the redirect URI the guide shows to the Web application client in Google Cloud, download its file again and choose it. Google accepts only an `https` address on a domain name, not an IP address.
+- If Row-Bot says the Google client isn't valid, copy the **Client ID** (it ends in `.apps.googleusercontent.com`) and the **Client secret** again from Google, with nothing before or after them.
+- If Google shows `redirect_uri_mismatch`, or Row-Bot says the client doesn't list its sign-in address, add the redirect URI the guide shows to the Web application client in Google Cloud, then paste the client again. Google accepts only an `https` address on a domain name, not an IP address.
 - If a sign-in from another device says it has expired or isn't valid, start it again from that device: each one works once, for five minutes.
-- If Google asks you to sign in again every week, your Google app is still in Testing; publish it in **Audience** (see [Google Sign-Ins In Testing Last 7 Days](#google-sign-ins-in-testing-last-7-days)).
+- If Google asks you to sign in again every week, your Google client is in Testing; make a Personal mode client instead (see [Clients In Testing Sign Out After 7 Days](#clients-in-testing-sign-out-after-7-days)).
 - If a callback fails, repeat the supported flow instead of copying browser storage.
 - If an action is denied after connection, review both the service scopes and the Row-Bot approval policy.
 
@@ -5624,6 +5631,27 @@ Each channel is an app in **Settings › Apps**, under the **Communication** cat
 5. Pair or approve your account before trusting private messages: **Get pairing code for _channel_**, then send the code to the bot from the account you want to approve.
 6. **Send a test message to me** to check it works with a low-risk message.
 
+### Telegram
+
+1. Choose **Open @BotFather** and send `/newbot`. Pick a name and a username for the bot.
+2. Paste the bot token BotFather sends (a number, a colon, then letters). When you save it, Row-Bot asks Telegram once which bot it is, and the field then says, for example, "It's @row_bot". A token Telegram refuses is not saved: Row-Bot says why and leaves it in the field to fix.
+3. Choose **Message @userinfobot**. It replies with your user ID, a number. Paste it, so the bot answers only you.
+4. Choose **Connect Telegram**.
+
+### Slack
+
+1. Choose **Create the Slack app**. Slack opens with Row-Bot's app already described: pick your workspace, check what it asks for and choose **Create**. The app uses Socket Mode, so Slack needs no public address for Row-Bot. To let Row-Bot answer plain replies in its threads, tick **Also answer replies in a thread without a mention** first (see [Conversations](#conversations)).
+2. Choose **Install to Workspace** and **Allow**, then paste the **Bot User OAuth Token** (it starts `xoxb-`) from **OAuth & Permissions**. When you connect, Row-Bot asks Slack once who the token signs in as, and the field then says, for example, "It's @row_bot in Acme". A token Slack refuses is not saved: Row-Bot says why and leaves it in the field to fix.
+3. Under **Basic Information › App-Level Tokens**, choose **Generate Token and Scopes**, add `connections:write`, and paste the token (it starts `xapp-`).
+4. Choose **Connect Slack**, then pair your account as above.
+
+### Discord
+
+1. Choose **Open the developer portal** and create an application; its name is the bot's name.
+2. On its **Bot** page, turn on **Message Content Intent** and save. Then choose **Reset Token** and paste the token.
+3. Choose **Invite the bot**. Row-Bot builds the invite from the token without asking Discord, with every permission it uses (sending messages and files, reading history, reactions, and threads). Pick your server and choose **Authorize**.
+4. Choose **Connect Discord**, then pair your account as above. If Discord refuses to start the bot, Row-Bot says why under **Connect** and what to change, for example turning on Message Content Intent.
+
 ## Controls
 
 - **Save** and **Clear** beside each field store or remove that value. Saved values are never shown again.
@@ -5642,8 +5670,8 @@ Each channel is an app in **Settings › Apps**, under the **Communication** cat
 
 Every chat with Row-Bot on a channel is also a conversation in Row-Bot, with its history, tools, approvals and goal, so you can open it in the app and carry on there.
 
-- **Slack channels.** Each Slack thread is its own conversation. Mention @Row-Bot in a channel to start one: Row-Bot replies in a thread under your message, and that thread continues the same conversation. Mention Row-Bot again in the thread to continue. To continue with a plain reply instead, your Slack app also needs the `message.channels` event and the `channels:history` scope (`message.groups` and `groups:history` for private channels). They are optional: with them, Slack sends Row-Bot every message in the channels it is in, and Row-Bot ignores all but replies in its own threads from accounts you approved.
-- **Discord servers.** Mention @Row-Bot in a channel to start a conversation. Row-Bot opens a Discord thread from your message and replies there, and replies in that thread continue the conversation without a mention. Invite the bot with the **Create Public Threads** and **Send Messages in Threads** permissions. Without them, or in a channel that has no threads, the channel keeps one conversation.
+- **Slack channels.** Each Slack thread is its own conversation. Mention @Row-Bot in a channel to start one: Row-Bot replies in a thread under your message, and that thread continues the same conversation. Mention Row-Bot again in the thread to continue. To continue with a plain reply instead, your Slack app also needs the `message.channels` event and the `channels:history` scope (`message.groups` and `groups:history` for private channels): tick **Also answer replies in a thread without a mention** before **Create the Slack app**, or add them to an app you already have. They are optional: with them, Slack sends Row-Bot every message in the channels it is in, and Row-Bot ignores all but replies in its own threads from accounts you approved.
+- **Discord servers.** Mention @Row-Bot in a channel to start a conversation. Row-Bot opens a Discord thread from your message and replies there, and replies in that thread continue the conversation without a mention. The invite Row-Bot builds includes the **Create Public Threads** and **Send Messages in Threads** permissions. Without them (a bot invited another way, say), or in a channel that has no threads, the channel keeps one conversation.
 - **Direct messages, Telegram, WhatsApp and SMS.** Each direct message or chat keeps one conversation going.
 - **Starting fresh.** Send `/new` to start a new conversation, on any channel (Telegram also accepts `/newthread`). In a Slack or Discord thread, the thread continues in the new conversation. Earlier conversations stay in Row-Bot. An approval the earlier conversation was waiting for no longer holds up the chat; answer it in Row-Bot.
 - **Names.** A Slack thread's conversation is named from its first message and a Discord thread's from the thread's name. A name you give a conversation in Row-Bot is kept.
@@ -5662,12 +5690,15 @@ When work starts from a channel and a child agent asks for approval, Row-Bot sen
 ## Troubleshooting
 
 - If Telegram encounters one transient network failure during initialization, Row-Bot cleans up the partial runtime and retries once. Persistent network failures remain stopped with an actionable diagnostic; invalid bot tokens are not retried.
+- If Telegram refuses a bot token, send `/mybots` to @BotFather, choose your bot, then **API Token**, and copy it again. If Row-Bot can't reach Telegram to check it, the token is saved anyway and the channel's start says whether it works.
 - If Telegram starts but its command menu cannot be registered, polling remains available and the menu failure is logged as non-fatal.
 - If a channel cannot start, check its fields and the public link. Automatic tunnel startup runs outside the UI event loop, so a slow tunnel helper should report status without freezing app startup.
 - If a channel stopped, Monitor offers **Restart _channel_** for it.
 - If inbound messages fail, verify webhook URLs and platform permissions.
+- If Slack refuses a bot token, copy the **Bot User OAuth Token** again from your app's **OAuth & Permissions** page; a token from another app or workspace, or one revoked by reinstalling, is refused. If Row-Bot can't reach Slack to check it, the token is saved anyway and the channel's start says whether it works.
 - If a plain reply in a Slack thread gets no answer, mention Row-Bot in the thread, or add the optional message events described in [Conversations](#conversations).
-- If Row-Bot answers a Discord mention in the channel instead of opening a thread, give the bot the **Create Public Threads** and **Send Messages in Threads** permissions, then stop and start the channel.
+- If Row-Bot answers a Discord mention in the channel instead of opening a thread, give the bot the **Create Public Threads** and **Send Messages in Threads** permissions (or invite it again with **Invite the bot**), then stop and start the channel.
+- If Discord refuses the bot token, choose **Reset Token** on the app's **Bot** page and paste the new one; a token Row-Bot can't read as a Discord bot token isn't saved.
 - If the wrong person has access, revoke them from **Paired accounts**.
 
 ## Skills
@@ -5943,7 +5974,7 @@ If the microphone you chose is disconnected while you talk, Row-Bot keeps listen
 
 ## Push To Talk
 
-Hands-free is the default: Row-Bot hears when you start and stop. Turn on **Push to talk** under Settings › Voice › Talk to have it listen only while you hold **Hold to talk** in the voice bar, or hold **Space** while you aren't typing in Row-Bot's window. In the Windows app you can also choose a key to hold anywhere, even while another app is in front (**Hold a key to talk**: Ctrl + Alt + Space, Ctrl + Shift + Space or F13). It is off until you choose one, works only while voice is open with push to talk, and Row-Bot listens for that one key only; while it is on, other apps don't get that key. On a Mac this isn't offered yet.
+Hands-free is the default: Row-Bot hears when you start and stop. Turn on **Push to talk** under Settings › Voice › Talk to have it listen only while you hold **Hold to talk** in the voice bar, or hold **Space** while you aren't typing in Row-Bot's window. In the Windows and Mac apps you can also choose a key to hold anywhere, even while another app is in front (**Hold a key to talk**: Ctrl + Alt + Space, Ctrl + Shift + Space or F13; on a Mac, Control + Option + Space, Control + Shift + Space or F13). It is off until you choose one, works only while voice is open with push to talk, and Row-Bot listens for that one key only; while it is on, other apps don't get that key. A Mac asks for no permission for it.
 
 ## Home And Phones
 
@@ -5968,7 +5999,7 @@ See [Settings: Buddy](/docs/settings/buddy) for the complete drag, messaging, ap
 
 ## Talk To Buddy
 
-Buddy's bubble accepts typed messages for the thread named at its top. It does not contain a separate microphone control: Talk and Dictate remain in the full Row-Bot thread, where device state, transcription, and provider disclosure are visible. Use **Open full thread**, start Talk or Dictate there, and Buddy will continue reflecting that selected conversation.
+Buddy's bubble accepts typed messages for the thread named at its top, and its **Talk to Row-Bot** button (the microphone) starts Row-Bot Voice in that thread without leaving what you are doing. Row-Bot's own window does the listening, with the same microphone, checks and voice bar as its Talk button, so nothing about voice changes: the window can stay in the background. While voice is on, Buddy shows that it is listening and the button reads **End voice**. If Row-Bot's window shows another chat (or none), the button opens Buddy's thread there first and starts voice in it. Dictate stays in the full thread.
 
 While you talk, Buddy shows that it is listening and its mouth moves with Row-Bot's voice, with Row-Bot Voice, Live voice and Read aloud alike, in the sidebar and as the desktop pet. Undocking Buddy does not change which voice provider is used, create a new voice session, or bypass tool approvals.
 
@@ -6517,8 +6548,9 @@ The version you left stays installed, and Row-Bot doesn't switch back to it by i
 Most updates download in the background. A few can't, and Settings › Updates shows **Version X needs the full installer** with **Download the full installer**, which downloads the installer for your system from GitHub. This happens when:
 
 - the release moves Row-Bot to a newer version of Python,
-- a library that changed has no ready-made package for your system, or
-- your version is too old to update in place.
+- a library that changed has no ready-made package for your system,
+- your version is too old to update in place, or
+- on a Mac, Row-Bot.app itself is older than 5.5.1. A background update never replaces the app, and an older app's menu-bar **Open Row-Bot**, **Open in Browser** and **Buddy** do nothing; the full installer updates it.
 
 Run the installer as you did the first time. Your data and settings stay.
 
@@ -6907,6 +6939,16 @@ First launch is the same in desktop, source, and Docker installations: answer **
 In Docker, the downloaded files live in the `/data` cache, so the named volume preserves them across restarts and container replacement. Install it for the recommended semantic search experience. Until then, Row-Bot still works and uses bounded lexical and graph fallback; install the model from [Settings → Documents](/docs/settings/documents) under **Search model files**.
 
 After changing an embedding provider or model, rebuild the document and memory vectors from this screen. A cloud embedding provider is a separate opt-in choice and sends the indexed text to that provider; the recommended default stays local after the initial download.
+
+## Use A Model On The Computer That Runs Docker
+
+Row-Bot in Docker doesn't download or run a chat model itself. To keep your chats on your own hardware, run a model server on the computer that runs Docker, and Row-Bot finds it there:
+
+- **Ollama:** in its container, Row-Bot looks for Ollama at `host.docker.internal:11434`, so a running Ollama with a model pulled shows in setup under **Found on the computer that runs Docker**. To use an Ollama somewhere else, set `OLLAMA_HOST` in the container's environment.
+- **LM Studio, vLLM or a llama.cpp server:** setup asks the same computer on each one's usual port and lists what answers; **Use** connects it.
+- **Any other OpenAI-compatible server:** **Add a model server** opens Settings → Models with its address to fill in.
+
+Docker Desktop on Windows and macOS gives every container the name `host.docker.internal`. On Linux, the compose file adds it (`extra_hosts`), and the model server has to listen beyond loopback for the container to reach it, for example `OLLAMA_HOST=0.0.0.0 ollama serve`. That also opens the port to your local network unless a firewall blocks it.
 
 ## Stop, Restart, Reboot, And Replace
 
@@ -7587,7 +7629,7 @@ Row-Bot also contacts these on its own, as Settings › System › Privacy lists
 | Download with Row-Bot (llama.cpp) | GitHub (llama.cpp's official releases) and Hugging Face (the Qwen3.8 and Qwen3.5 model files) | When you press **Download** (the button names the size), or **Update** in Settings › Models | Nothing personal; every file is checked against its pinned fingerprint. The model then runs on this computer, offline, and is never sent anything from outside |
 | Notifications on a phone | That phone's browser push service: Google (Chrome, Edge on Android), Apple (an installed iPhone app), Mozilla (Firefox) or Microsoft (Edge on Windows) | Only while **Notifications on this device** is on, when Row-Bot starts waiting for you (an approval or a question) | A short notice, end-to-end encrypted for that phone: a title and one line saying what it's about (or only "Row-Bot is waiting for you" with **Show details in notifications** off). The push service can't read it. See [Notifications On A Phone](#notifications-on-a-phone) |
 
-Computer use is a distinct opt-in boundary: Row-Bot works in an app with your real mouse and keyboard while a Stop bar shows on screen, and it asks before the first use of each app in a chat and before paying, sending, deleting or changing settings. Row-Bot downloads the pinned Cua Driver only after an explicit Install or Repair action, verifies the selected archive, and requires the current telemetry disclosure before any executable invocation. The reviewed 0.20.0 upstream telemetry includes pseudonymous identifiers and bounded product, platform, client, tool/outcome, duration/output, aggregate usage, permission, and lifecycle categories; its tagged event builders exclude prompts, tool arguments/results, typed text, screenshots, accessibility trees, app/window names, URLs, paths, raw values, and raw errors. See [Computer Use](/docs/computer-use/) for the full boundary.
+Computer use is a distinct opt-in boundary: Row-Bot works in an app with your real mouse and keyboard while Buddy's pill (or a Stop bar) shows on screen, and it asks before the first use of each app in a chat and before paying, sending, deleting or changing settings. Row-Bot downloads the pinned Cua Driver only after an explicit Install or Repair action, verifies the selected archive, and requires the current telemetry disclosure before any executable invocation. The reviewed 0.20.0 upstream telemetry includes pseudonymous identifiers and bounded product, platform, client, tool/outcome, duration/output, aggregate usage, permission, and lifecycle categories; its tagged event builders exclude prompts, tool arguments/results, typed text, screenshots, accessibility trees, app/window names, URLs, paths, raw values, and raw errors. See [Computer Use](/docs/computer-use/) for the full boundary.
 
 Speech on this computer (Kokoro, the voice filter, turn detection and the **Hey Row-Bot** wake word) runs on Microsoft's ONNX Runtime. On Windows, ONNX Runtime has its own usage events (process information, model metadata, errors and timings) that Windows' diagnostic data service may collect. Row-Bot switches them off before any voice model loads, so they are never sent; on macOS and Linux ONNX Runtime has no telemetry. The faster speech models (Moonshine and Nemotron) run on sherpa-onnx's own copy of ONNX Runtime, which is built without Microsoft's telemetry, so Windows' diagnostic data service doesn't collect its events. This is a library's telemetry, not Row-Bot's.
 
@@ -7937,7 +7979,7 @@ Start with what Row-Bot already tells you. The sidebar's attention indicator app
 ## macOS
 
 - **The first time Row-Bot works in your Documents folder**, macOS asks for permission and the command waits until you answer. This is a known issue.
-- **After allowing Screen Recording or Accessibility** for computer use, choose **Check setup** in Settings › System. If it still says a permission is missing, choose **Row-Bot › Quit** and open Row-Bot again: macOS sometimes applies Screen Recording only to a fresh start.
+- **After allowing Screen Recording** for computer use, choose **Restart to finish** in the setup step: macOS applies Screen Recording only after Row-Bot restarts. Run from source, quit Row-Bot and start it again.
 - **If Row-Bot doesn't start after you replaced the app by hand**, macOS may be waiting for you to allow keychain access for the new copy. Look for the keychain dialog and choose **Always Allow**.
 
 ## Linux And Docker
@@ -7992,7 +8034,7 @@ An app that isn't ready shows one status and one fix: the main action on its pag
 - **Install Docker Desktop, then try again**, or **Docker Desktop isn't running on this computer**: the app runs as a container image. Install or open Docker Desktop, or choose another way to connect on the app's page.
 - **Signing in to an app from your phone**: without a public address, the browser ends on a page that doesn't load at `http://127.0.0.1`. Copy that page's whole address and paste it into the sign-in step; see [Sign in from a phone or another computer](/docs/settings/apps/#sign-in-from-a-phone-or-another-computer). If it says the address is from a different sign-in, open the sign-in page from the step again and paste the new address.
 - **_App_ needs your own OAuth app to sign in**: the service accepts only an OAuth app you create. Create one at the service, register the callback address the step shows, and paste its **Client ID** (and **Client secret (optional)**, if it has one).
-- If Google asks you to sign in every 7 days, your Google app is still in **Testing**; see [Google sign-ins in Testing last 7 days](/docs/integrations/accounts#google-sign-ins-in-testing-last-7-days).
+- If Google asks you to sign in every 7 days, your Google app is still in **Testing**; see [Clients in Testing sign out after 7 days](/docs/integrations/accounts#clients-in-testing-sign-out-after-7-days).
 - If an app's tools never appear in chat, check that it is **Ready**, that it is checked in the chat's **+ › Apps**, that the chat's agent profile allows it, and that **Use apps** is on in **Apps › Advanced**.
 - Channels and accounts are apps too (for example **Apps › Telegram** or **Apps › Google**); **Open** on the app's page opens their own settings. A stopped channel shows **Restart** in Monitor, and an account whose sign-in expired shows **Reconnect** there.
 - Skills need to be in **Your skills** in **Settings › Skills**, turned on, and relevant to the prompt; you can also call one with its slash command.
@@ -8029,7 +8071,7 @@ The full route, authentication, Docker, proxy, and recovery guidance is in [Remo
 - For Live voice or a cloud speech service, check that its key is saved: Settings › Voice says when one is missing.
 - If docked Buddy is missing, enable **Show Buddy** in Settings › Buddy. If a torn-off overlay was hidden, use the tray's **Show Buddy** action.
 - Drag Buddy itself out of the sidebar in the native Windows or macOS app. Browser/server and phone layouts cannot create the native overlay.
-- Use **Open full thread** for microphone controls, complex approvals, attachments, tool traces, and complete conversation history.
+- Use **Open full thread** for Dictate, the microphone choice, complex approvals, attachments, tool traces, and complete conversation history. If **Talk to Row-Bot** in Buddy does nothing, open Row-Bot's window: the window does the listening.
 - Restart Row-Bot to return Buddy placement to the sidebar dock; a saved hidden preference must still be turned back on.
 
 ## Fix A Hosted Row-Bot
@@ -8327,7 +8369,7 @@ Generated reference for Row-Bot tools and tool guides.
 | documents | Documents | Document retrieval tool - searches the local FAISS vector store. | No tool-wide destructive classification |  | `src/row_bot/tools/documents_tool.py` |
 | duckduckgo | Duckduckgo | DuckDuckGo web search tool - no API key required. | No tool-wide destructive classification |  | `src/row_bot/tools/duckduckgo_tool.py` |
 | file_delivery | file_delivery_guide | Show a finished file in this chat with present, once; send_file sends files to the person's devices or a chat app. | Operation-dependent approval | `tool_guides/file_delivery_guide/SKILL.md` | `src/row_bot/tools/file_delivery_tool.py` |
-| filesystem | filesystem_guide | Guidance for workspace file tools vs shell commands. | Approval-gated: workspace_file_delete, workspace_move_file | `tool_guides/filesystem_guide/SKILL.md` | `src/row_bot/tools/filesystem_tool.py` |
+| filesystem | filesystem_guide | Guidance for workspace file tools vs shell commands. | Approval-gated: workspace_delete_file, workspace_move_file | `tool_guides/filesystem_guide/SKILL.md` | `src/row_bot/tools/filesystem_tool.py` |
 | gmail | Gmail | Gmail tool - search, read, draft, and send emails via the Gmail API | Approval-gated: send_gmail_message |  | `src/row_bot/tools/gmail_tool.py` |
 | goal | goal_guide | Guidance for durable /goal progress tracking. | Operation-dependent approval | `tool_guides/goal_guide/SKILL.md` | `src/row_bot/tools/goal_tool.py` |
 | image_gen | Image Gen | Image generation tool - generate and edit images with any provider in providers/media.py | Operation-dependent approval |  | `src/row_bot/tools/image_gen_tool.py` |
@@ -8335,7 +8377,7 @@ Generated reference for Row-Bot tools and tool guides.
 | mcp | mcp_guide | Guidance for using external MCP tools safely. | Approval-gated: MCP destructive tool lookup failed: %s | `tool_guides/mcp_guide/SKILL.md` | `src/row_bot/tools/mcp_tool.py` |
 | media | Media | Library Media for the agent (5.3.1 B3): ``media_find``, ``media_tag`` and ``media_bring`` | No tool-wide destructive classification |  | `src/row_bot/tools/media_tool.py` |
 | memory | Memory | Memory tool - save, search, list, update, delete, link, and explore memories | Approval-gated: delete_memory |  | `src/row_bot/tools/memory_tool.py` |
-| outlook | Outlook | Outlook mail and calendar through Microsoft Graph v1.0, signed in with the person's own Microsoft app | Operation-dependent approval |  | `src/row_bot/tools/outlook_tool.py` |
+| outlook | Outlook | Outlook mail and calendar through Microsoft Graph v1.0, signed in with Row-Bot's Microsoft app or the person's own | Operation-dependent approval |  | `src/row_bot/tools/outlook_tool.py` |
 | pages | pages_guide | Guidance for making interactive pages beside the chat with page_create, page_update and page_read. | Operation-dependent approval | `tool_guides/pages_guide/SKILL.md` | `src/row_bot/tools/pages_tool.py` |
 | present | Present | Present the finished work in the chat (finals first): one ``present`` tool, in its own group | No tool-wide destructive classification |  | `src/row_bot/tools/present_tool.py` |
 | row_bot_status | row_bot_status_guide | How Row-Bot answers about itself, walks the person through its guides, changes its settings and fixes what needs attention. | Operation-dependent approval | `tool_guides/row_bot_status_guide/SKILL.md` | `src/row_bot/tools/row_bot_status_tool.py` |
@@ -8977,6 +9019,7 @@ Generated reference for launcher, access, server, and plugin command-line option
 | row-bot | --restore-data | Restore known SQLite DBs from a recovery backup directory or latest backup |  | `src/row_bot/launcher.py` |
 | row-bot | --server | Run the server without tray integration |  | `src/row_bot/launcher.py` |
 | row-bot | --tray | Force the system tray launcher |  | `src/row_bot/launcher.py` |
+| row-bot | --version |  |  | `src/row_bot/launcher.py` |
 | row-bot access doctor | --allowed-host |  |  | `src/row_bot/access/cli.py` |
 | row-bot access doctor | --data-dir | Persistent Row-Bot data directory |  | `src/row_bot/access/cli.py` |
 | row-bot access doctor | --deployment-mode |  |  | `src/row_bot/access/cli.py` |
