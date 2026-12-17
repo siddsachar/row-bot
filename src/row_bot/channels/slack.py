@@ -3,21 +3,16 @@ Row-Bot – Slack Channel Adapter
 ================================
 Socket Mode Slack bot that bridges messages to the Row-Bot agent.
 
-Setup:
-    1. Go to https://api.slack.com/apps → **Create New App** → From Scratch
-    2. Under **OAuth & Permissions**, add Bot Token Scopes:
+Setup (Settings › Apps › Slack, S1):
+    1. **Create the Slack app** from Row-Bot's manifest (the bot scopes
        ``app_mentions:read``, ``chat:write``, ``im:history``, ``im:read``,
-       ``files:read``, ``files:write``, ``reactions:write``, ``users:read``
-    3. Under **Socket Mode**, enable it → create an App-Level Token
-       with ``connections:write`` scope
-    4. Under **Event Subscriptions**, enable events and subscribe to:
-       ``app_mention``, ``message.im``
-    5. Under **App Home** → **Show Tabs**, enable **Messages Tab** and
-       check *"Allow users to send Slash commands and messages from the
-       messages tab"*
-    6. Install the app to your workspace
-    7. Copy the **Bot Token** (``xoxb-…``) and **App Token** (``xapp-…``)
-    8. Paste both in Settings › Apps › Slack
+       ``files:read``, ``files:write``, ``reactions:write``, ``users:read``;
+       Socket Mode; the ``app_mention`` and ``message.im`` events; the App
+       Home messages tab; interactivity for approval buttons)
+    2. Install it to the workspace and paste the **Bot Token** (``xoxb-…``);
+       Row-Bot checks it with Slack's ``auth.test`` on Save
+    3. Generate an App-Level Token with ``connections:write`` and paste it
+       (``xapp-…``)
 
 Required keys (stored via api_keys):
     SLACK_BOT_TOKEN  – Bot user OAuth token (xoxb-…)
@@ -55,6 +50,31 @@ from row_bot.channels.streaming import (
 )
 
 log = logging.getLogger("row_bot.slack")
+
+SLACK_API = "https://slack.com/api"
+_SLACK_ERROR = _re.compile(r"[a-z_]{1,64}")
+
+
+def check_bot_token(token: str) -> str:
+    """Slack's ``auth.test`` for a bot token being saved (its one call, on Save): who it signs in as, in which
+    workspace ("@row_bot in Acme"). Raises ``ChannelSecretRejected`` when Slack refuses it."""
+    from row_bot.channels.base import ChannelSecretRejected
+    from row_bot.providers.transports.cancellable_http import cancellable_http_client
+
+    with cancellable_http_client(timeout=15, follow_redirects=False) as http:
+        response = http.post(f"{SLACK_API}/auth.test", headers={"Authorization": f"Bearer {token}"})
+    answer = response.json()
+    if not isinstance(answer, dict):
+        raise ValueError("auth.test answered without an object")
+    if answer.get("ok") is not True:
+        error = str(answer.get("error") or "")
+        why = f" ({error})" if _SLACK_ERROR.fullmatch(error) else ""
+        raise ChannelSecretRejected(
+            f"Slack didn't accept this bot token{why}. Copy the Bot User OAuth Token again from your app's "
+            "OAuth & Permissions page."
+        )
+    user, team = str(answer.get("user") or "")[:80], str(answer.get("team") or "")[:80]
+    return f"@{user} in {team}" if user and team else ""
 
 
 def _agent_mod():
@@ -2224,26 +2244,19 @@ class SlackChannel(Channel):
     def setup_guide(self) -> str:
         return (
             "### Quick Setup\n"
-            "1. Go to [api.slack.com/apps](https://api.slack.com/apps) → "
-            "**Create New App** → From Scratch\n"
-            "2. **OAuth & Permissions** → add scopes: `app_mentions:read`, "
-            "`chat:write`, `im:history`, `im:read`, `files:read`, "
-            "`files:write`, `reactions:write`, `users:read`\n"
-            "3. **Socket Mode** → enable → create App-Level Token "
-            "with `connections:write`\n"
-            "4. **Event Subscriptions** → enable → subscribe to: "
-            "`app_mention`, `message.im`\n"
-            "5. **App Home** → **Show Tabs** → enable **Messages Tab** "
-            "and check *\"Allow users to send Slash commands and messages "
-            "from the messages tab\"*\n"
-            "6. Install to workspace, copy **Bot Token** (`xoxb-…`) "
-            "and **App Token** (`xapp-…`)\n"
-            "7. Paste both below and click **Save**, then **▶️ Start Bot**\n\n"
+            "1. In Settings › Apps › Slack, choose **Create the Slack app**: "
+            "Slack opens with Row-Bot's manifest. Pick the workspace and "
+            "choose **Create**.\n"
+            "2. **Install to Workspace**, then paste the **Bot User OAuth "
+            "Token** (`xoxb-…`) from OAuth & Permissions.\n"
+            "3. Under **Basic Information › App-Level Tokens**, generate a "
+            "token with `connections:write` and paste it (`xapp-…`).\n"
+            "4. Choose **Connect**.\n\n"
             "In a channel, each Slack thread is its own conversation: mention "
             "the bot to start one, and mention it in the thread to continue. "
-            "To continue a thread without mentioning the bot, also add the "
-            "`channels:history` scope and the `message.channels` event "
-            "(`groups:history` and `message.groups` for private channels). "
+            "To continue a thread without mentioning the bot, tick that "
+            "option before creating the app: it adds the `channels:history` "
+            "and `groups:history` scopes and their message events. "
             "A DM is one conversation; send `/new` to start a fresh one."
         )
 
@@ -2290,6 +2303,22 @@ class SlackChannel(Channel):
                 help_text="Lets Row-Bot recognise you straight away. Or pair by sending the bot a direct message.",
             ),
         ]
+
+    def check_secret(self, key: str, value: str) -> str | None:
+        from row_bot.channels.base import ChannelSecretRejected
+
+        if key == "bot_token":
+            if not value.startswith("xoxb-"):
+                raise ChannelSecretRejected(
+                    "A bot token starts xoxb-: it is the Bot User OAuth Token on your app's OAuth & Permissions page."
+                )
+            return check_bot_token(value)
+        if key == "app_token" and not value.startswith("xapp-"):
+            raise ChannelSecretRejected(
+                "An app token starts xapp-: generate it under Basic Information › App-Level Tokens, with "
+                "connections:write."
+            )
+        return None
 
     async def start(self) -> bool:
         return await start_bot()
