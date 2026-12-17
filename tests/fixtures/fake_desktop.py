@@ -107,6 +107,8 @@ class FakeDesktop:
     permission_denied: bool = False
     # Windows keeps another window in front (a locked screen): no window comes forward, no input is sent.
     foreground_refused: bool = False
+    # The input goes through, then Cua says the foreground was refused (a Close button that closed its window).
+    refused_after_input: bool = False
 
     def __post_init__(self) -> None:
         self.calls: list[tuple[str, dict[str, Any]]] = []
@@ -135,6 +137,19 @@ class FakeDesktop:
     def front_window(self) -> FakeWindow:
         return self.window(self.front)
 
+    def open_window(self, window: FakeWindow) -> None:
+        """An app opens a window (a menu, a dialog): it comes to the front."""
+
+        self.windows.append(window)
+        self.front = window.window_id
+
+    def close_window(self, window_id: int) -> None:
+        """A window closes; the front goes to the newest window left."""
+
+        self.windows = [window for window in self.windows if window.window_id != window_id]
+        if self.front == window_id:
+            self.front = self.windows[-1].window_id if self.windows else 0
+
     # ── What Windows says (``display``) ──────────────────────────────────────
 
     def window_display(self, window_id: int) -> WindowDisplay | None:
@@ -162,7 +177,10 @@ class FakeDesktop:
         handler = getattr(self, f"_{name}", None)
         if handler is None:
             return self._error("unsupported", f"unknown tool {name}")
-        return handler(args)
+        result = handler(args)
+        if self.refused_after_input and name in {"click", "double_click", "type_text", "press_key", "hotkey"}:
+            return self._error("foreground_unavailable", f"{name}: Windows kept foreground on another window")
+        return result
 
     @staticmethod
     def _result(structured: dict[str, Any], *, text: str = "ok", image: bytes | None = None) -> RawCallResult:
