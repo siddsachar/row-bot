@@ -57,7 +57,7 @@ MODELS = {name: getattr(schemas, name) for name in (
     "McpRuntimeReviewRequest", "McpRuntimeReview", "McpRuntimeOutcome",
     "McpPolicyPage", "McpPolicyRequest", "McpPolicyReview",
     "McpChatState", "McpChatReviewRequest", "McpChatReview", "McpChatOutcome",
-    "ProblemLink", "AttentionProblem", "AttentionUpdate", "AttentionSnapshot", "MemoryNoticeDismissed", "PendingApproval", "PendingApprovalPage",
+    "ProblemLink", "AttentionProblem", "AttentionUpdate", "AttentionSnapshot", "MemoryNoticeDismissed", "WorkflowFailureDismissed", "PendingApproval", "PendingApprovalPage",
     "ScheduledPost", "ScheduledPostPage", "ScheduledPostCancelled", "ScheduledPostRetry", "ScheduledPostRetried",
     "ScheduledPostEdited", "XPostEdit",
     "RuntimeInstallationSnapshot", "RuntimeInstallationReviewRequest", "RuntimeInstallationReview", "RuntimeInstallationReceipt",
@@ -328,6 +328,7 @@ OPERATIONS = (
     ("post", "/pages/{page_id}/decisions", "PageDecisionWrite", "PageView"),
     ("get", "/monitor/attention", None, "AttentionSnapshot"),
     ("delete", "/monitor/memory-notice", None, "MemoryNoticeDismissed"),
+    ("delete", "/monitor/workflow-failures/{task_id}", None, "WorkflowFailureDismissed"),
     ("get", "/monitor/approvals", None, "PendingApprovalPage"),
     ("get", "/monitor/scheduled-posts", None, "ScheduledPostPage"),
     ("delete", "/monitor/scheduled-posts/{post_id}", None, "ScheduledPostCancelled"),
@@ -1303,6 +1304,9 @@ export const getAttention = (base: string, proof: SessionProof, signal?: AbortSi
 /** The person read the out-of-memory notice (U8): it stays away until the next such restart. */
 export const dismissMemoryNotice = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<MemoryNoticeDismissed> =>
   jsonRequest(base, '/monitor/memory-notice', 'MemoryNoticeDismissed', proof, 'DELETE', undefined, undefined, signal);
+/** The person dismissed a workflow's failed run from Needs you: it comes back only when a newer run needs them. */
+export const dismissWorkflowFailure = (base: string, proof: SessionProof, task: string, signal?: AbortSignal): Promise<WorkflowFailureDismissed> =>
+  jsonRequest(base, `/monitor/workflow-failures/${id(task)}`, 'WorkflowFailureDismissed', proof, 'DELETE', undefined, undefined, signal);
 export const getPendingApprovals = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<PendingApprovalPage> =>
   jsonRequest(base, '/monitor/approvals', 'PendingApprovalPage', proof, 'GET', undefined, undefined, signal);
 export const getScheduledPosts = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<ScheduledPostPage> =>

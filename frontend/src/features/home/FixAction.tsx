@@ -9,6 +9,7 @@ import {
   RefreshCw,
   RotateCw,
   Wrench,
+  X,
 } from 'lucide-react';
 import type { ClientController } from '../../api/controller';
 import type { ProblemFix } from '../../api/types';
@@ -303,20 +304,20 @@ export function RunAgain({
 }: {
   taskId: string;
   name: string;
-  /** It started: re-read the workflows. */
+  /** It started, or the person dismissed it: re-read the workflows. */
   onStarted?: () => void;
 }) {
   const { controller } = useRuntime();
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState('');
   const [error, setError] = useState('');
-  async function run() {
+  async function act(step: () => Promise<unknown>, note: string) {
     if (busy) return;
     setBusy(true);
     setError('');
     try {
-      await taskRuns(controller).run(await controller.taskRunReview(taskId));
-      setDone(`${name} is running again.`);
+      await step();
+      setDone(note);
       onStarted?.();
     } catch (cause) {
       setError(clientError(cause).message);
@@ -332,9 +333,29 @@ export function RunAgain({
         label={`Run ${name} again`}
         disabled={busy}
         aria-busy={busy || undefined}
-        onClick={() => void run()}
+        onClick={() =>
+          void act(
+            async () =>
+              taskRuns(controller).run(await controller.taskRunReview(taskId)),
+            `${name} is running again.`,
+          )
+        }
       >
         <Play size={15} aria-hidden />
+      </IconButton>
+      {/* Seen, or put right some other way: it leaves Needs you until a newer run needs the person. */}
+      <IconButton
+        size="sm"
+        label={`Dismiss ${name}`}
+        disabled={busy}
+        onClick={() =>
+          void act(
+            () => controller.dismissWorkflowFailure(taskId),
+            `${name} dismissed.`,
+          )
+        }
+      >
+        <X size={15} aria-hidden />
       </IconButton>
       {error && <Note alert>{error}</Note>}
     </>

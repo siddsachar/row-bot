@@ -578,7 +578,7 @@ class DiscordStreamTransport:
 
     async def send_typing(self) -> None:
         try:
-            await self.channel.trigger_typing()
+            await self.channel.typing()  # discord.py 2 has no trigger_typing(); awaiting typing() shows it once (S18).
         except Exception:
             pass
 
@@ -1623,7 +1623,7 @@ async def _process_message(client, message, is_mention: bool = False) -> None:
     except Exception:
         pass
     try:
-        await channel.trigger_typing()
+        await channel.typing()
     except Exception:
         pass
 
