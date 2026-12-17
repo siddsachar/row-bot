@@ -29,6 +29,8 @@ def microsoft(tmp_path, monkeypatch):
     monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path / "profile"))
     secret_store._set_backend_for_tests(MemoryKeyring())
     monkeypatch.setattr(owner, "_pause", lambda job, seconds: None)  # No real waits between asks for a code.
+    # The person's own app registration: the tests of Row-Bot's own Microsoft app set its ID themselves.
+    monkeypatch.setattr(microsoft_account, "ROW_BOT_CLIENT_ID", "")
     try:
         with fake_microsoft(monkeypatch) as fake:
             yield fake
