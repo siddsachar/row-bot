@@ -742,6 +742,7 @@ export default function Home({
                     : undefined
                 }
                 onImport={() => setImporting(true)}
+                onDocuments={() => navigate('/settings/documents')}
                 onReview={() => setReviewing({})}
                 onMerge={mergeMemory}
                 onDelete={(id, subject) => deleteMemories([{ id, subject }])}
