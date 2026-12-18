@@ -66,8 +66,8 @@ find. 5.5.2 arrives through background updates. If the Updates page keeps loadin
   Allow, which shows macOS's own prompt, and a live checklist ticks itself as you switch each one on. If you said no,
   press Allow again: it also opens the exact System Settings page. macOS asks once more the first time Row-Bot looks
   at the screen, about skipping the window picker: press Allow. If Row-Bot needs a restart to use a permission,
-  **Restart to finish** does it, checks the setup and opens the chat that was waiting, which carries on by itself. If Row-Bot isn't in
-  a list, the step shows how to drag it in. (#1491)
+  **Restart to finish** does it, checks the setup, and opens the chat that was waiting, which carries on by itself.
+  If Row-Bot isn't in a list, the step shows how to drag it in. (#1491, #PRNUM)
 
 ### Easier Connections
 
