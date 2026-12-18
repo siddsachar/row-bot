@@ -1,0 +1,20 @@
+import { detectShortcutPlatform } from './ui/format';
+
+const SLOW_MS = 5_000;
+
+/**
+ * Opening usually takes a moment. When it doesn't, the page says what it may
+ * be waiting for: on a Mac, Row-Bot can't go on until the person answers
+ * macOS's question about the saved sign-ins, which can be behind the window.
+ * Returns what to call once the workspace has answered.
+ */
+export function explainSlowStart(status: Element | null): () => void {
+  const timer = setTimeout(() => {
+    if (!status) return;
+    status.textContent =
+      detectShortcutPlatform() === 'mac'
+        ? 'Still opening your workspace. If macOS asks to let Row-Bot use its saved sign-ins (Keychain), answer it to go on. The question may be behind this window.'
+        : 'Still opening your workspace. This is taking longer than usual…';
+  }, SLOW_MS);
+  return () => clearTimeout(timer);
+}

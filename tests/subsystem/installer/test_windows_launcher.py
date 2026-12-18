@@ -181,6 +181,21 @@ def test_a_version_that_bundles_chromium_keeps_using_its_own_copy(install):
     assert not (install.data / "playwright-browsers").exists()
 
 
+def test_asking_for_the_version_writes_nothing_and_is_no_launch(install):
+    """Two asks right after an update counted as failed starts and would have rolled it back."""
+    install.version("5.2.0", 0)
+    install.version("5.2.1", 0, 0, 0)
+    layout.write_state(install.root, layout.InstallState(active="5.2.1", previous="5.2.0", pending_verification=True))
+    before = (install.root / "state.json").read_bytes()
+
+    for _ in range(3):
+        assert install.run("--version").returncode == 0
+
+    assert [(launch["version"], launch["args"]) for launch in install.launches()] == [("5.2.1", ["--version"])] * 3
+    assert (install.root / "state.json").read_bytes() == before
+    assert not install.data.exists()
+
+
 def _named(value):
     if isinstance(value, dict):
         return {key: _named(item) for key, item in value.items()}

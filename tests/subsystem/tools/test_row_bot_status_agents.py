@@ -520,7 +520,7 @@ def test_row_bot_status_model_setting_refuses_an_unstarred_model_whose_provider_
 
     result = status_tool._update_setting("model", "model:openai:gpt-4o-mini")
 
-    assert "not configured" in result
+    assert "isn't connected" in result
     assert asked == []
     assert "model:openai:gpt-4o-mini" not in read_model_visibility().favourites
 

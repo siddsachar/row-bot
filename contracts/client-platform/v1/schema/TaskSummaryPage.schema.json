@@ -10,6 +10,11 @@
           "title": "Id",
           "type": "string"
         },
+        "retrying": {
+          "default": false,
+          "title": "Retrying",
+          "type": "boolean"
+        },
         "started_at": {
           "maxLength": 80,
           "title": "Started At",

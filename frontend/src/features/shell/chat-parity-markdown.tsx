@@ -100,7 +100,9 @@ function SettingsChip({ to, label }: SettingsLink) {
  * opened in place. A Settings link to a page or row that isn't there reads
  * as its words. Null for any other link.
  */
-function inAppLink(label: string, target: string, key: number): ReactNode {
+function inAppLink(words: string, target: string, key: number): ReactNode {
+  // A chip has its own look: its words without their bold, code or strike marks.
+  const label = words.replace(/(\*\*|__|~~|`)(.+?)\1/g, '$2');
   // A key Row-Bot kept out of the person's message (V17): a quiet chip in its
   // place. It names nothing and opens nothing.
   if (target === KEPT_OUT_TARGET)
@@ -155,7 +157,8 @@ function inline(text: string, links = true): ReactNode[] {
     if (math?.tex) return <MathTex key={index} {...math} />;
     const link =
       /^\[([^\]]+)\]\(((?!\))[^\s()]*(?:\([^\s()]*\)[^\s()]*)*)\)$/.exec(part);
-    if (link && !links) return <Fragment key={index}>{link[1]}</Fragment>;
+    if (link && !links)
+      return <Fragment key={index}>{inline(link[1], false)}</Fragment>;
     if (link) {
       const place = inAppLink(link[1], link[2], index);
       if (place) return place;
@@ -171,7 +174,7 @@ function inline(text: string, links = true): ReactNode[] {
           rel="noreferrer noopener"
           title={domain(href)}
         >
-          {link[1]}
+          {inline(link[1], false)}
         </a>
       ) : (
         <Fragment key={index}>{part}</Fragment>

@@ -24,7 +24,8 @@ def media_tool_selection(text: str, enabled: list[str], *, has_design: bool) -> 
     design_destination = has_design and re.search(
         r"\b(design|deck|slides?|presentation|storyboard|poster|social post)\b", request,
     )
-    excluded = {"image_gen", "video_gen"} if design_destination else {"designer"}
+    # Without a design its tools aren't here to leave out: naming them would only say it can't start one (N14).
+    excluded = {"image_gen", "video_gen"} if design_destination else {"designer"} if has_design else set()
     if not video:
         excluded.add("video_gen")
     return [name for name in enabled if name not in excluded]

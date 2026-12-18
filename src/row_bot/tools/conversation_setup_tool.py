@@ -51,7 +51,7 @@ _DESIGN_WORDS = {
 GUIDANCE = (
     "CREATING A DESIGN OR CODE FOLDER: when the person asks you to build, make or write an app, "
     "website, script, program or other code project, call create_code_folder first (name it from "
-    "the request); for a deck, slides, a presentation, a document to design, a landing page, a "
+    "the request); for a deck, slides, a presentation, a document or poster to design, a landing page, a "
     "mockup or a storyboard, call create_design. Not for questions, explanations, a short snippet, "
     "an image, a video or its storyboard (the video tool's), a workflow, results wanted in the chat or the "
     "app only, or a file in their workspace "

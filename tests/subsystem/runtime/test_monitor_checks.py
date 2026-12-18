@@ -210,6 +210,30 @@ def test_account_sign_in_checks_follow_the_switch(profile, monkeypatch):
     assert calls == ["accounts", "github"]
 
 
+def test_an_account_that_couldnt_be_reached_is_no_account_issue(profile, monkeypatch):
+    """No network isn't the account's fault: no toast, and the words kept for Settings are plain (T, 18 Dec)."""
+    from row_bot import app as app_module, github_account
+    from row_bot.tools import registry
+
+    def unreachable(*_args, **_kwargs):
+        raise OSError("[WinError 10051] A socket operation was attempted to an unreachable network")
+
+    token = github_account.GitHubToken("fixture-token", "environment", "fp")
+    monkeypatch.setattr(github_account.urllib.request, "urlopen", unreachable)
+    offline = github_account.check_github_token_access(token)
+    assert offline.message == "Row-Bot couldn't reach GitHub. Check your internet connection, then try again."
+    monkeypatch.setattr(github_account, "get_verified_github_account_status", lambda **_options: offline)
+    assert app_module._check_github_account_health() == []
+
+    gmail = SimpleNamespace(is_authenticated=lambda: True,
+                            check_token_health=lambda: ("error", "Token check failed: TransportError"))
+    monkeypatch.setattr(registry, "is_enabled", lambda name: name == "gmail")
+    monkeypatch.setattr(registry, "get_tool", lambda _name: gmail)
+    assert app_module._check_oauth_tokens() == []
+    gmail.check_token_health = lambda: ("expired", "Sign in again")
+    assert len(app_module._check_oauth_tokens()) == 1, "a sign-in that ran out is still said"
+
+
 def test_a_channel_started_or_stopped_is_checked_again_now(profile, monkeypatch):
     """Phase 18: after Monitor's Restart (or Settings' Start and Stop) the kept
     channel result and its fix follow at once, not at the next 15-minute run."""

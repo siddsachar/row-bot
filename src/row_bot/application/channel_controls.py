@@ -284,7 +284,7 @@ def _field_status(
                 "source": "channel config" if present else "",
                 "fingerprint": "",
                 "externally_managed": False,
-                "writable": True,
+                "writable": not getattr(channel, "passive_only", False),
                 "value": raw if type(raw) is bool else default,
             },
             {"key": key, "value": proof},

@@ -200,6 +200,23 @@ def test_a_second_start_while_row_bot_runs_neither_counts_nor_supervises(tmp_pat
 
 
 @pytest.mark.slow
+def test_asking_for_the_version_writes_nothing_and_is_no_launch(tmp_path):
+    root = tmp_path / "row-bot"
+    _release(root, "1.0.0", "0")
+    _release(root, "2.0.0", "0", "0", "0")
+    layout.set_linux_current(root, "2.0.0")
+    layout.write_state(root, layout.InstallState(active="2.0.0", previous="1.0.0", pending_verification=True))
+
+    for _ask in range(3):
+        assert _run([str(root / "current" / "bin" / "row-bot"), "--version"], _env(tmp_path)).returncode == 0
+
+    state = layout.read_state(root)
+    assert (state.active, state.unverified_launches) == ("2.0.0", 0)
+    assert [run[6] for run in _runs(tmp_path)] == ["--version"] * 3
+    assert not (tmp_path / "data").exists()
+
+
+@pytest.mark.slow
 def test_a_current_release_that_cannot_start_is_reported_not_entered(tmp_path):
     root = tmp_path / "row-bot"
     _release(root, "2.0.0", runnable=False)

@@ -45,6 +45,12 @@ def _free_limit(text: str) -> str:
     return ""
 
 
+def sign_in_reason(provider: str) -> str:
+    """The reason kept with a turn whose model isn't signed in: a reload offers the sign-in again, never Resume.
+    The client reads whose sign-in from these words (``signInFrom`` in Conversation.tsx)."""
+    return f"Sign in to {provider} again."
+
+
 def failure_reason(error_text: str) -> str:
     """The reason shown on a failed turn, with secrets taken out and kept short."""
     from row_bot.evolution import redact_secrets
