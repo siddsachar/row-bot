@@ -216,6 +216,48 @@ def test_each_other_shape_is_exported_once_and_a_picture_given_is_the_thumbnail(
     assert "Publish kit for Instagram Reels:" in summary and "- 9:16 video for Instagram Reels: being made" in summary
 
 
+def test_an_export_still_getting_ready_is_not_started_again_by_a_second_kit(studio, monkeypatch):  # noqa: F811
+    from row_bot import video_projects, video_publish
+
+    project = _made_project(studio, "Desk")
+    ready, make, asked = threading.Event(), video_projects._make, []
+
+    def slowly(*args):
+        asked.append(args[-1])
+        assert ready.wait(10)
+        make(*args)
+
+    monkeypatch.setattr(video_projects, "_make", slowly)
+    video_publish.make(project, ["reels"])
+    video_publish.make(project, ["reels"])  # The first has saved nothing yet: its voice and footage take a moment.
+    ready.set()
+    for thread in [item for item in threading.enumerate() if item.name.startswith("row-bot-vid-")]:
+        thread.join(timeout=10)
+    video_publish.make(project, ["reels"])
+    assert asked == ["9:16"] and len(studio["started"]) == 2, "the video, then its one tall export"
+
+
+def test_two_exports_that_end_together_are_both_kept(studio, monkeypatch):  # noqa: F811
+    from row_bot import video_projects, video_publish
+
+    project = _made_project(studio, "Desk")
+    update, meet = video_projects._update, threading.Barrier(2)
+
+    def together(*args, **changes):
+        if any(changes.get("exports", {}).values()):
+            try:
+                meet.wait(0.5)  # Both have read the version before either saves, where nothing prevents it.
+            except threading.BrokenBarrierError:
+                pass
+        update(*args, **changes)
+
+    monkeypatch.setattr(video_projects, "_update", together)
+    video_publish.make(project, ["reels", "instagram"])
+    for thread in [item for item in threading.enumerate() if item.name.startswith("row-bot-vid-")]:
+        thread.join(timeout=10)
+    assert set(video_projects.get(project.project_id).latest.exports) == {"9:16", "4:5"}
+
+
 def test_a_thumbnails_still_is_the_videos_longest_scene_read_from_its_own_footage(studio):  # noqa: F811
     from row_bot import video_projects
     from row_bot.application.attachments import register_attachment

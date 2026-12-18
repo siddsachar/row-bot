@@ -101,6 +101,8 @@ RECIPES: dict[str, dict[str, Any]] = {
 EXPORTS = SHAPES + ("gif",)
 _FOLDER = "video-projects"
 _LOCK = threading.RLock()
+# Exports asked for whose edit isn't saved with the version yet: (project, version number, shape).
+_EXPORTS_STARTING: set[tuple[str, int, str]] = set()
 
 
 class ProjectError(ValueError):
@@ -996,6 +998,19 @@ def _update(project: Project, number: int, **changes: Any) -> None:
         _save(fresh)
 
 
+def _set_export(project: Project, number: int, shape: str, *, edit_id: str = "", problem: str = "") -> None:
+    """One shape's export, its problem, or neither; the other shapes' stay, also when two end at once."""
+    with _LOCK:
+        fresh = get(project.project_id, project.conversation_id)
+        version = fresh.version(number) if fresh is not None else None
+        if version is None:
+            return
+        exports = {key: value for key, value in version.exports.items() if key != shape}
+        problems = {key: value for key, value in version.export_problems.items() if key != shape}
+        _update(project, number, exports={**exports, shape: edit_id} if edit_id else exports,
+                export_problems={**problems, shape: problem} if problem else problems)
+
+
 def narrator(version: Version) -> tuple[str, float]:
     """The voice and speed a version's lines are said in: its own, else the brand kit's."""
     from row_bot import video_brand
@@ -1046,7 +1061,8 @@ def _says_lines(version: Version) -> bool:
 
 
 def export(project: Project, shape: str, number: int | None = None, *, download: bool = False) -> Version:
-    """The same version in another shape, or as a GIF, in the background (a made version's export)."""
+    """The same version in another shape, or as a GIF, in the background (a made version's export). One being made
+    isn't made again."""
     project = get(project.project_id, project.conversation_id) or project
     version = project.version(number)
     if version is None:
@@ -1058,11 +1074,26 @@ def export(project: Project, shape: str, number: int | None = None, *, download:
     made = video_edits.get(version.edit_id) if version.edit_id else None
     if made is None or made.status != "saved":
         raise ProjectError("Make this version first: its exports come from it.")
-    if shape in version.export_problems or shape in version.exports:  # Made again: the last one's gone.
-        _update(project, version.number,
-                exports={key: value for key, value in version.exports.items() if key != shape},
-                export_problems={key: value for key, value in version.export_problems.items() if key != shape})
+    starting = (project.project_id, version.number, shape)
+    with _LOCK:
         version = (get(project.project_id, project.conversation_id) or project).version(version.number) or version
+        last = video_edits.get(version.exports.get(shape, ""))
+        if starting in _EXPORTS_STARTING or (last is not None and last.active):
+            return version
+        _EXPORTS_STARTING.add(starting)
+        _set_export(project, version.number, shape)  # Made again: the last one's gone.
+    try:
+        _start_export(project, version, made, shape, download)
+    except BaseException:
+        _EXPORTS_STARTING.discard(starting)
+        raise
+    return project.version(version.number) or version
+
+
+def _start_export(project: Project, version: Version, made: Any, shape: str, download: bool) -> None:
+    from row_bot import video_edits
+
+    starting = (project.project_id, version.number, shape)
     if shape == "gif":
         from row_bot.media_sources import resolve
 
@@ -1071,13 +1102,16 @@ def export(project: Project, shape: str, number: int | None = None, *, download:
                                                                                project.conversation_id),
             output_name=_file_name(project.title, ".gif"), download=download, gif=True,
             role="draft", output_id=project.project_id, version=version.number))
-        _update(project, version.number, exports={**version.exports, shape: edit.edit_id})
+        _set_export(project, version.number, shape, edit_id=edit.edit_id)
+        _EXPORTS_STARTING.discard(starting)
     else:
-        thread = threading.Thread(target=_make, args=(project.project_id, project.conversation_id, version.number,
-                                                      download, shape), daemon=True,
-                                  name=f"row-bot-{project.project_id}-{shape}")
-        thread.start()
-    return project.version(version.number) or version
+        def run() -> None:
+            try:
+                _make(project.project_id, project.conversation_id, version.number, download, shape)
+            finally:
+                _EXPORTS_STARTING.discard(starting)
+
+        threading.Thread(target=run, daemon=True, name=f"row-bot-{project.project_id}-{shape}").start()
 
 
 def make(project: Project, number: int | None = None, *, download: bool = False) -> Version:
@@ -1403,9 +1437,7 @@ def _make(project_id: str, conversation_id: str, number: int, download: bool, sh
             loudness=kit.loudness if version.brand else None, covers=covers,
         ))
         if shape:
-            fresh = get(project_id, conversation_id)
-            current = fresh.version(number) if fresh else None
-            _update(project, number, exports={**(current.exports if current else {}), shape: edit.edit_id})
+            _set_export(project, number, shape, edit_id=edit.edit_id)
         else:
             _update(project, number, status="rendering", edit_id=edit.edit_id)
     except (SourceError, ValueError) as error:
@@ -1520,8 +1552,7 @@ def _record_failure(project_id: str, conversation_id: str, number: int, shape: s
     if not shape:
         _update(project, number, status="failed", problem=words)
         return
-    current = project.version(number)
-    _update(project, number, export_problems={**(current.export_problems if current else {}), shape: words})
+    _set_export(project, number, shape, problem=words)
 
 
 # ── Reading ─────────────────────────────────────────────────────────────────

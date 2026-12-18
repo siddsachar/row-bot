@@ -616,6 +616,31 @@ async def _run_startup_sequence_guarded():
         )
 
 
+async def _open_document_queue() -> None:
+    """Start-up's step for the saved document queue. Trouble with it never stops start-up."""
+    try:
+        from row_bot.document_jobs import open_document_queue
+
+        with _startup_phase("document_ingestion_supervisor"):
+            opened = await asyncio.to_thread(open_document_queue)
+        if not opened:
+            _startup_warning(
+                "Row-Bot can't read your document queue right now, so new documents wait. It keeps trying, and "
+                "carries on by itself when it can. Documents already added stay searchable.",
+                source="documents",
+            )
+    except Exception as exc:
+        logger.warning(
+            "Document ingestion startup recovery skipped (non-fatal): %s",
+            exc,
+        )
+        _startup_warning(
+            "Document ingestion could not start. Existing document search remains available; "
+            "restart Row-Bot or review System Diagnosis before uploading more files.",
+            source="documents",
+        )
+
+
 async def _load_cached_model_catalog(set_status: Callable[[str], None]) -> None:
     """The saved Brain model, once a cloud provider is set up.
 
@@ -839,21 +864,7 @@ async def _run_startup_sequence():
         await asyncio.to_thread(schedule_idle_extraction)
 
     _set("Recovering document ingestion…")
-    try:
-        from row_bot.document_jobs import ensure_document_supervisor
-
-        with _startup_phase("document_ingestion_supervisor"):
-            await asyncio.to_thread(ensure_document_supervisor)
-    except Exception as exc:
-        logger.warning(
-            "Document ingestion startup recovery skipped (non-fatal): %s",
-            exc,
-        )
-        _startup_warning(
-            "Document ingestion could not start. Existing document search remains available; "
-            "restart Row-Bot or review System Diagnosis before uploading more files.",
-            source="documents",
-        )
+    await _open_document_queue()
 
     _set("🌙 Starting dream cycle daemon…")
     with _startup_phase("dream_cycle_daemon"):
