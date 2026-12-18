@@ -1018,7 +1018,7 @@ test('Document queue reviews pause resume cancellation and clearing while preser
     await accessibility(page, info, `document-queue-review-${appearance}`);
   }
   await confirmation
-    .getByRole('button', { name: 'Confirm cancellation', exact: true })
+    .getByRole('button', { name: 'Cancel the rest', exact: true })
     .click();
   await expect(status).toHaveText('Cancelled.');
   expect((await saved()).status).toBe('cancelled');

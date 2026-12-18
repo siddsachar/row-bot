@@ -1,4 +1,11 @@
-import { useEffect, useEffectEvent, useState, type ReactNode } from 'react';
+import {
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
+import { clientError } from '../../api/errors';
 import type { SettingsSnapshot } from '../../api/types';
 import { useClientState, useRuntime } from '../../runtime';
 import { useNotify, useOptionalOverlay } from '../../ui/overlays';
@@ -33,7 +40,7 @@ function removedWords({ label, outcome }: DocumentRemoved) {
     return `${label} had nothing to remove: it never reached search.`;
   const memories = outcome.derived_entities_removed;
   return memories
-    ? `Removed ${label} and ${plural(memories, 'memory', 'memories')} from it.`
+    ? `Removed ${label} and ${plural(memories, 'memory', 'memories')} from ${outcome.document_id === null ? 'them' : 'it'}.`
     : `Removed ${label}.`;
 }
 
@@ -74,6 +81,13 @@ export default function DocumentsPage({
     setChanges((value) => value + 1);
     onChanged();
   };
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const queueMoved = useEffectEvent(readAgain);
   useEffect(() => {
     if (!queue) return;
@@ -96,18 +110,53 @@ export default function DocumentsPage({
     if (queue && !queue.hasRetained())
       void queue.session.load().catch(() => undefined);
   };
-  const remove = (id: string | null, label: string, listOnly = false) =>
+  const remove = (id: string, label: string, listOnly: boolean) =>
     overlay?.open({
       kind: 'alert',
       title: `Remove ${label}?`,
       description: listOnly
         ? 'It never reached search, so it only leaves this list.'
-        : id === null
-          ? 'Every document leaves search, and the memories Row-Bot took from them are deleted. Row-Bot keeps recovery copies.'
-          : 'It leaves search, and the memories Row-Bot took from it are deleted. Row-Bot keeps a recovery copy.',
+        : 'It leaves search, and the memories Row-Bot took from it are deleted. Row-Bot keeps a recovery copy.',
       confirmLabel: 'Remove',
       onConfirm: () => void removals?.remove(id, label),
     });
+  const [counting, setCounting] = useState(false);
+  const [countProblem, setCountProblem] = useState('');
+  // Say how many first, and remove only that many: if the documents changed
+  // since, nothing is removed and the new number is asked about.
+  const removeAll = async (changed = false) => {
+    if (!removals || counting) return;
+    // One that stopped waits above the documents, with its next step.
+    if (removals.removingAll()) return showYourDocuments();
+    setCounting(true);
+    setCountProblem('');
+    let count: number;
+    try {
+      count = await removals.count();
+    } catch (error) {
+      setCountProblem(clientError(error).message);
+      return;
+    } finally {
+      setCounting(false);
+    }
+    if (!mounted.current) return;
+    removals.dismiss('*');
+    if (!count) {
+      notify('There are no documents to remove.');
+      return;
+    }
+    const label = count === 1 ? 'your only document' : `all ${count} documents`;
+    overlay?.open({
+      kind: 'alert',
+      title: `Remove ${label}?`,
+      description: `${changed ? 'Your documents changed, so nothing was removed yet. ' : ''}${count === 1 ? 'It leaves search, and the memories Row-Bot took from it are deleted. Row-Bot keeps a recovery copy.' : 'They leave search, and the memories Row-Bot took from them are deleted. Row-Bot keeps recovery copies.'}`,
+      confirmLabel: 'Remove all',
+      onConfirm: () =>
+        void removals.remove(null, label, count).then((again) => {
+          if (again && mounted.current) void removeAll(true);
+        }),
+    });
+  };
   // Settings processes on its own, never through whichever chat was open last.
   const processBatch = (
     batch: Parameters<typeof batchTitle>[0] & { revision: string },
@@ -220,6 +269,7 @@ export default function DocumentsPage({
         {removals && (
           <UnfinishedRemovals
             owner={removals}
+            onRemoveAll={() => void removeAll()}
             onRemoved={(removed) => {
               notify(removedWords(removed));
               loadQueue();
@@ -247,11 +297,17 @@ export default function DocumentsPage({
           >
             <Button
               variant="danger"
-              onClick={() => remove(null, 'all documents')}
+              disabled={counting}
+              onClick={() => void removeAll()}
             >
               Remove all documents
             </Button>
           </DangerAction>
+          {countProblem && (
+            <p role="alert" className="settings-divided document-queue-note">
+              {countProblem}
+            </p>
+          )}
         </SettingsDangerZone>
       )}
     </div>

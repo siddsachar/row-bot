@@ -3,6 +3,7 @@ import { X } from 'lucide-react';
 import { Button, IconButton } from '../../ui/primitives';
 import {
   createDocumentRemovalSession,
+  refusal,
   type DocumentRemovalOutcome,
   type DocumentRemovalSession,
   type DocumentRemovalTransport,
@@ -34,6 +35,11 @@ export function createDocumentRemovals(transport: DocumentRemovalTransport) {
     state = { ...state, ...patch, revision: state.revision + 1 };
     listeners.forEach((notify) => notify());
   };
+  /** On its way, not confirmed or stopped part way: to settle, not to start again. */
+  const unsettled = ({ session }: { session: DocumentRemovalSession }) => {
+    const { busy, pending, receipt } = session.getSnapshot();
+    return busy || pending || !!receipt?.removal;
+  };
   return {
     getSnapshot: () => state,
     subscribe(notify: () => void) {
@@ -43,9 +49,23 @@ export function createDocumentRemovals(transport: DocumentRemovalTransport) {
       };
     },
     entries: () => [...sessions.entries()],
-    /** Remove what the person just confirmed, or carry on where it stopped. */
-    async remove(id: string | null, label: string) {
-      if (disposed) return;
+    /** Removing every document has started and isn't settled. */
+    removingAll: () => {
+      const all = sessions.get('*');
+      return !!all && unsettled(all);
+    },
+    /** How many documents removing every one would take. */
+    async count() {
+      const { source_count } = await transport.review(null);
+      if (disposed) throw new Error('authentication_required');
+      return source_count;
+    },
+    /**
+     * Remove what the person just confirmed, or carry on where it stopped.
+     * True when the documents changed since, so nothing was removed: ask again.
+     */
+    async remove(id: string | null, label: string, count?: number) {
+      if (disposed) return false;
       const key = id ?? '*';
       let row = sessions.get(key);
       if (!row) {
@@ -58,32 +78,29 @@ export function createDocumentRemovals(transport: DocumentRemovalTransport) {
         row = { label, session };
         sessions.set(key, row);
       }
+      row.label = label;
       const { session } = row;
       const before = session.getSnapshot();
-      if (before.busy) return;
+      if (before.busy) return false;
       try {
         if (before.pending) await session.refresh();
         else if (before.receipt?.removal) await session.finish();
-        else await session.remove();
-      } catch {
+        else await session.remove(count);
+      } catch (error) {
         // The session says what is left to do; its row shows it.
-        return;
+        return !disposed && refusal(error) === 'document_review_changed';
       }
       const outcome = session.getSnapshot().receipt?.removal;
-      if (disposed || outcome?.status !== 'complete') return;
+      if (disposed || outcome?.status !== 'complete') return false;
       sessions.delete(key);
       emit({ removed: { label, outcome } });
+      return false;
     },
     /** Stop showing a removal that changed nothing. */
     dismiss(key: string) {
       if (sessions.delete(key)) emit();
     },
-    hasRetained: () =>
-      !disposed &&
-      [...sessions.values()].some(({ session }) => {
-        const current = session.getSnapshot();
-        return current.busy || current.pending || !!current.receipt?.removal;
-      }),
+    hasRetained: () => !disposed && [...sessions.values()].some(unsettled),
     dispose() {
       if (disposed) return;
       disposed = true;
@@ -157,9 +174,12 @@ function UnfinishedRemoval({
 /** Removals that aren't finished, above the documents they are about. */
 export default function UnfinishedRemovals({
   owner,
+  onRemoveAll,
   onRemoved,
 }: {
   owner: DocumentRemovals;
+  /** Removing every document again asks again: there may be more of them now. */
+  onRemoveAll: () => void;
   /** A removal finished while this page is open. */
   onRemoved: (removed: DocumentRemoved) => void;
 }) {
@@ -171,15 +191,16 @@ export default function UnfinishedRemovals({
     seen.current = removed;
     announce(removed);
   }, [removed]);
-  return owner
-    .entries()
-    .map(([key, { label, session }]) => (
-      <UnfinishedRemoval
-        key={key}
-        label={label}
-        session={session}
-        onContinue={() => void owner.remove(key === '*' ? null : key, label)}
-        onDismiss={() => owner.dismiss(key)}
-      />
-    ));
+  return owner.entries().map(([key, { label, session }]) => (
+    <UnfinishedRemoval
+      key={key}
+      label={label}
+      session={session}
+      onContinue={() => {
+        if (key === '*' && !owner.removingAll()) onRemoveAll();
+        else void owner.remove(key === '*' ? null : key, label);
+      }}
+      onDismiss={() => owner.dismiss(key)}
+    />
+  ));
 }

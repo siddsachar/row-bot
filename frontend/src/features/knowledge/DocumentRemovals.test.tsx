@@ -45,10 +45,15 @@ function transport(): DocumentRemovalTransport {
 function open(api = transport()) {
   const owner = createDocumentRemovals(api);
   const onRemoved = vi.fn();
+  const onRemoveAll = vi.fn();
   const view = render(
-    <UnfinishedRemovals owner={owner} onRemoved={onRemoved} />,
+    <UnfinishedRemovals
+      owner={owner}
+      onRemoveAll={onRemoveAll}
+      onRemoved={onRemoved}
+    />,
   );
-  return { api, owner, onRemoved, view };
+  return { api, owner, onRemoveAll, onRemoved, view };
 }
 
 it('removes the document and tells the page once, with nothing left to settle', async () => {
@@ -74,7 +79,7 @@ it('removes the document and tells the page once, with nothing left to settle', 
 });
 
 it('says when a removal was not confirmed, and checks it without removing again', async () => {
-  const { api, owner, onRemoved, view } = open();
+  const { api, owner, onRemoveAll, onRemoved, view } = open();
   vi.mocked(api.execute).mockRejectedValueOnce(new Error('response lost'));
   await owner.remove('one', 'report.pdf');
   expect(
@@ -83,7 +88,13 @@ it('says when a removal was not confirmed, and checks it without removing again'
   expect(owner.hasRetained()).toBe(true);
   // It stays for when the page is opened again.
   view.unmount();
-  render(<UnfinishedRemovals owner={owner} onRemoved={onRemoved} />);
+  render(
+    <UnfinishedRemovals
+      owner={owner}
+      onRemoveAll={onRemoveAll}
+      onRemoved={onRemoved}
+    />,
+  );
   fireEvent.click(
     screen.getByRole('button', { name: 'Check again: report.pdf' }),
   );

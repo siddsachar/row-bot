@@ -147,9 +147,7 @@ it('keeps destructive cancellation review across conversation navigation without
   f.state.selectedConversationId = 'other';
   f.notify();
   render(<DocumentQueuePanel owner={f.owner} />);
-  expect(
-    screen.getByRole('button', { name: 'Confirm cancellation' }),
-  ).toBeEnabled();
+  expect(screen.getByRole('button', { name: 'Cancel the rest' })).toBeEnabled();
   expect(f.controller.documentQueue).toHaveBeenCalledTimes(1);
   expect(f.owner.hasRetained()).toBe(true);
   f.owner.dispose();

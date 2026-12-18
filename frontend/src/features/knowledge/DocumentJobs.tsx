@@ -151,12 +151,12 @@ const CONFIRM: Partial<
   'document.batch.cancel': {
     question: 'Cancel the rest of this batch?',
     note: 'What Row-Bot already added stays.',
-    confirm: 'Confirm cancellation',
+    confirm: 'Cancel the rest',
   },
   'document.job.cancel': {
     question: 'Cancel this document?',
     note: 'The other files in this upload go on.',
-    confirm: 'Confirm cancellation',
+    confirm: 'Cancel this document',
   },
   'document.jobs.clear_finished': {
     question: 'Clear the selected finished batches?',

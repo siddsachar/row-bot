@@ -44,7 +44,7 @@ type Attempt = {
   receipt: DocumentRemovalReceipt | null;
 };
 /** The server's code for a refused request; none when its answer was lost. */
-const refusal = (error: unknown) =>
+export const refusal = (error: unknown) =>
   error && typeof error === 'object'
     ? (error as { code?: string }).code
     : undefined;
@@ -182,8 +182,8 @@ export function createDocumentRemovalSession(
         listeners.delete(notify);
       };
     },
-    /** The person confirmed removing it: check its state now, then remove exactly that. */
-    remove: () =>
+    /** The person confirmed removing it (that many, for every document): check its state now, then remove exactly that. */
+    remove: (count?: number) =>
       run(async () => {
         if (state.pending) throw new Error('document_outcome_uncertain');
         if (
@@ -199,6 +199,10 @@ export function createDocumentRemovalSession(
           !review.source_revision
         )
           throw new Error('document_review_changed');
+        if (count !== undefined && review.source_count !== count)
+          throw Object.assign(new Error('document_review_changed'), {
+            code: 'document_review_changed',
+          });
         await send(review);
       }),
     /** Carry on a removal that stopped part way, as the same removal. */

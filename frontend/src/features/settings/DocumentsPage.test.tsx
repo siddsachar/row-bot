@@ -186,3 +186,89 @@ it('reads the list and the searchable count again when a document finishes', asy
   expect(onChanged).toHaveBeenCalledTimes(1);
   expect(controller.savedDocuments).toHaveBeenCalledTimes(2);
 });
+
+async function askRemoveAll(name: string) {
+  fireEvent.click(screen.getByRole('button', { name: 'Remove all documents' }));
+  return within(await screen.findByRole('alertdialog', { name }));
+}
+
+it('says how many documents removing all of them takes, and removes them once', async () => {
+  const { transport } = open();
+  const counted = await transport.review(null);
+  transport.review.mockResolvedValue({ ...counted, source_count: 12 });
+  const ask = await askRemoveAll('Remove all 12 documents?');
+  expect(transport.execute).not.toHaveBeenCalled();
+  fireEvent.click(ask.getByRole('button', { name: 'Remove all' }));
+  expect(
+    await screen.findByText(
+      'Removed all 12 documents and 2 memories from them.',
+    ),
+  ).toBeVisible();
+  expect(transport.execute).toHaveBeenCalledTimes(1);
+});
+
+it('asks again with the new number when the documents changed before it was sent', async () => {
+  const { transport } = open();
+  const counted = await transport.review(null);
+  transport.review.mockResolvedValueOnce({ ...counted, source_count: 12 });
+  transport.review.mockResolvedValue({ ...counted, source_count: 13 });
+  const ask = await askRemoveAll('Remove all 12 documents?');
+  fireEvent.click(ask.getByRole('button', { name: 'Remove all' }));
+  const again = within(
+    await screen.findByRole('alertdialog', {
+      name: 'Remove all 13 documents?',
+    }),
+  );
+  expect(transport.execute).not.toHaveBeenCalled();
+  fireEvent.click(again.getByRole('button', { name: 'Remove all' }));
+  await waitFor(() => expect(transport.execute).toHaveBeenCalledTimes(1));
+});
+
+it('asks again when the server says the documents changed as it was sent', async () => {
+  const { transport } = open();
+  const counted = await transport.review(null);
+  transport.review.mockResolvedValue({ ...counted, source_count: 12 });
+  transport.execute.mockRejectedValueOnce({
+    code: 'document_review_changed',
+    status: 409,
+  });
+  transport.receipt.mockRejectedValueOnce({
+    code: 'document_operation_unavailable',
+    status: 409,
+  });
+  const ask = await askRemoveAll('Remove all 12 documents?');
+  fireEvent.click(ask.getByRole('button', { name: 'Remove all' }));
+  expect(
+    await screen.findByText(/changed, so nothing was removed yet/),
+  ).toBeVisible();
+  expect(transport.execute).toHaveBeenCalledTimes(1);
+});
+
+it('never asks to remove all of nothing', async () => {
+  const { transport } = open();
+  const counted = await transport.review(null);
+  transport.review.mockResolvedValue({ ...counted, source_count: 0 });
+  fireEvent.click(screen.getByRole('button', { name: 'Remove all documents' }));
+  expect(
+    await screen.findByText('There are no documents to remove.'),
+  ).toBeVisible();
+  expect(screen.queryByRole('alertdialog')).toBeNull();
+});
+
+it('keeps a removal of everything that was not confirmed, rather than starting another', async () => {
+  const { transport } = open();
+  const counted = await transport.review(null);
+  transport.review.mockResolvedValue({ ...counted, source_count: 12 });
+  transport.execute.mockRejectedValueOnce(new Error('response lost'));
+  const ask = await askRemoveAll('Remove all 12 documents?');
+  fireEvent.click(ask.getByRole('button', { name: 'Remove all' }));
+  expect(
+    await screen.findByText(/couldn't confirm the removal of all 12 documents/),
+  ).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Remove all documents' }));
+  expect(
+    screen.getByText(/couldn't confirm the removal of all 12 documents/),
+  ).toBeVisible();
+  expect(screen.queryByRole('alertdialog')).toBeNull();
+  expect(transport.execute).toHaveBeenCalledTimes(1);
+});
