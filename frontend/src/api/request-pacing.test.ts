@@ -12,6 +12,7 @@ import {
   getGlobalBuddyPack,
   getDelivery,
   getGuidePage,
+  getOutputs,
   getPage,
   getRowBotSandboxes,
   getScheduledPosts,
@@ -893,7 +894,7 @@ it('opens a cited guide at once while background reads wait', async () => {
   expect(vi.getTimerCount()).toBe(0);
 });
 
-it('paces the composer\u2019s state and a design panel\u2019s reads as views, as the server counts them', async () => {
+it('paces the composer\u2019s state, a chat\u2019s Outputs and a design panel\u2019s reads as views, as the server counts them', async () => {
   vi.useFakeTimers();
   const { proof, fetcher } = mutationFixture();
   // The mutation lane is full: eight autosaves, the ninth waits.
@@ -917,6 +918,7 @@ it('paces the composer\u2019s state and a design panel\u2019s reads as views, as
   expect(fetcher).toHaveBeenCalledTimes(28);
   const reads = [
     queryComposer('', proof, 'conversation-a', { draft: '' }),
+    getOutputs('', proof, { conversation_id: 'conversation-a' }),
     getArtifactLifecycle('', proof, 'conversation-a', 'binding-a', 'r1'),
     getDesignReview('', proof, 'conversation-a', 'binding-a', {
       page_id: 'page-a',
@@ -925,13 +927,14 @@ it('paces the composer\u2019s state and a design panel\u2019s reads as views, as
   ].map((read) => read.catch(() => undefined));
   for (let i = 0; i < 10; i++) await Promise.resolve();
   // None of them waited behind the commands or the background reads.
-  expect(fetcher).toHaveBeenCalledTimes(31);
+  expect(fetcher).toHaveBeenCalledTimes(32);
   expect(
     fetcher.mock.calls
       .slice(28)
       .map(([url]) => new URL(url, 'http://local').pathname),
   ).toEqual([
     '/api/v1/conversations/conversation-a/composer/query',
+    '/api/v1/outputs',
     '/api/v1/conversations/conversation-a/artifacts/binding-a/lifecycle',
     '/api/v1/conversations/conversation-a/artifacts/binding-a/design-review',
   ]);

@@ -1,3 +1,5 @@
+import { onThisComputer } from '../page-lifecycle';
+
 export type PwaPhase =
   | 'idle'
   | 'unsupported'
@@ -72,7 +74,8 @@ export function browserPwaEnvironment(): PwaEnvironment {
   }
   return {
     origin: window.location.origin,
-    online: () => navigator.onLine,
+    // A page from this computer reaches Row-Bot with no network: it isn't offline.
+    online: () => navigator.onLine || onThisComputer(window.location.hostname),
     userActivation: () => navigator.userActivation?.isActive ?? true,
     reload: () => window.location.reload(),
     serviceWorker,

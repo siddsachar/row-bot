@@ -11,7 +11,7 @@ type PageLifecycle = {
 };
 
 /** Row-Bot opened on this computer: reaching it never needs the network. */
-function onThisComputer(hostname: string) {
+export function onThisComputer(hostname: string) {
   const host = hostname.replace(/^\[|\]$/g, '');
   return (
     host === 'localhost' ||

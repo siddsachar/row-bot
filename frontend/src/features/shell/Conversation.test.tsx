@@ -4842,6 +4842,26 @@ it('re-reads its sidebar row when its agents report in (B302)', async () => {
   );
 });
 
+it('reads its sidebar row again when a turn ends, not each time a chat opens', async () => {
+  idleConversation();
+  const view = await act(async () => conversation());
+  expect(mock.refreshListedConversation).not.toHaveBeenCalled();
+  const turn = async (status: string, quiesced: boolean) => {
+    mock.state.projection = {
+      ...mock.state.projection!,
+      generation: { generation_id: 'turn-1', status, quiesced },
+    } as unknown as typeof mock.state.projection;
+    mock.version++;
+    await act(async () => {
+      view.rerender(<Conversation onPanel={vi.fn()} />);
+    });
+  };
+  await turn('running', false);
+  expect(mock.refreshListedConversation).not.toHaveBeenCalled();
+  await turn('completed', true);
+  expect(mock.refreshListedConversation).toHaveBeenCalledTimes(1);
+});
+
 it('says an incognito chat is incognito in its header and its composer, and nowhere else (N11)', async () => {
   idleConversation();
   mock.state.conversation = { ...mock.state.conversation!, incognito: true };

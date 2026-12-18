@@ -3,7 +3,11 @@ import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import { createElement } from 'react';
 import PwaStatus from './PwaStatus';
-import { PwaClient, type PwaEnvironment } from './client';
+import {
+  browserPwaEnvironment,
+  PwaClient,
+  type PwaEnvironment,
+} from './client';
 
 class FakeWorker extends EventTarget {
   state: ServiceWorkerState = 'installed';
@@ -250,4 +254,16 @@ it('captures an install prompt in memory and invokes it only from activation', a
   expect(prompt.prompt).toHaveBeenCalledTimes(1);
   expect(client.getSnapshot().installAvailable).toBe(false);
   client.dispose();
+});
+
+it('a page from this computer is not offline when the network drops; one from another is', () => {
+  const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+  vi.stubGlobal('location', new URL('http://127.0.0.1:8080/app-v2/'));
+  expect(browserPwaEnvironment().online()).toBe(true);
+  vi.stubGlobal('location', new URL('https://row-bot.example/app-v2/'));
+  expect(browserPwaEnvironment().online()).toBe(false);
+  online.mockReturnValue(true);
+  expect(browserPwaEnvironment().online()).toBe(true);
+  vi.unstubAllGlobals();
+  online.mockRestore();
 });
