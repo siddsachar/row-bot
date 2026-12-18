@@ -11,6 +11,7 @@ import base64
 import bisect
 import threading
 import shutil
+import time
 from typing import Literal
 from dataclasses import dataclass
 
@@ -333,6 +334,20 @@ def _file_revision(info: os.stat_result) -> str:
 def list_directory_page(workspace_path: str, directory: str = "", *,
                         cursor: str | None = None, limit: int = 50,
                         expected_revision: str | None = None) -> DirectoryPage:
+    """One page of a folder. A first page is listed again when the folder changed meanwhile (an agent writing files)."""
+    for _attempt in range(2):
+        try:
+            return _directory_page(workspace_path, directory, cursor, limit, expected_revision)
+        except (ValueError, FileNotFoundError) as error:
+            if cursor or expected_revision or (isinstance(error, ValueError)
+                                               and str(error) != "directory_revision_conflict"):
+                raise
+            time.sleep(0.05)
+    return _directory_page(workspace_path, directory, cursor, limit, expected_revision)
+
+
+def _directory_page(workspace_path: str, directory: str, cursor: str | None, limit: int,
+                    expected_revision: str | None) -> DirectoryPage:
     """Enumerate only the expanded directory, retaining at most limit+1 rows."""
     if not 1 <= limit <= 100:
         raise ValueError("invalid_limit")
