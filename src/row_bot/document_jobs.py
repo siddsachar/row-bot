@@ -2548,7 +2548,11 @@ class DocumentSupervisor:
         if not self._process_lock.acquire():
             logger.info("Document supervisor already owns the process lock")
             return False
-        recovery = self.service.recover_unfinished()
+        try:
+            recovery = self.service.recover_unfinished()
+        except BaseException:
+            self._process_lock.release()  # Kept, no later start could ever take it.
+            raise
         if any(recovery.values()):
             logger.info("Recovered unfinished document ingestion: %s", recovery)
         self._thread = threading.Thread(
@@ -2567,6 +2571,7 @@ class DocumentSupervisor:
         self._wake.set()
 
     def _run(self) -> None:
+        failed = False
         try:
             while not self._stop.is_set():
                 job = self.service.claim_next(self.owner)
@@ -2606,9 +2611,18 @@ class DocumentSupervisor:
                 finally:
                     self.service.heartbeat(self.owner)
                     self._finalize_ready_batches()
+        except (sqlite3.Error, OSError):
+            failed = True
+            logger.warning("The document queue couldn't be read; Row-Bot opens it again shortly", exc_info=True)
         finally:
-            self.service.release_lease(self.owner)
-            self._process_lock.release()
+            try:
+                self.service.release_lease(self.owner)
+            except (sqlite3.Error, OSError):
+                logger.debug("The document worker's lease runs out by itself", exc_info=True)
+            finally:
+                self._process_lock.release()
+            if failed and _supervisor is self and not self._stop.is_set():
+                _open_queue_later(self.service)
 
     def _process_job(self, job: DocumentJob) -> None:
         from row_bot.documents import index_document_job
@@ -2718,6 +2732,41 @@ def ensure_document_supervisor(
         elif not _supervisor.running:
             _supervisor.start()
         return _supervisor
+
+
+_QUEUE_RETRY_SECONDS = 30.0
+_queue_opener: threading.Thread | None = None
+
+
+def open_document_queue() -> bool:
+    """Start-up's supervisor. False: the saved queue can't be read now (locked, a full disk); a thread keeps trying."""
+    try:
+        ensure_document_supervisor()
+    except (sqlite3.Error, OSError):
+        logger.warning("The document queue couldn't be opened; Row-Bot keeps trying", exc_info=True)
+        _open_queue_later()
+        return False
+    return True
+
+
+def _open_queue_later(service: DocumentJobService | None = None) -> None:
+    global _queue_opener
+
+    def keep_trying() -> None:
+        while True:
+            time.sleep(_QUEUE_RETRY_SECONDS)
+            try:
+                ensure_document_supervisor(service)
+            except (sqlite3.Error, OSError) as error:
+                logger.debug("The document queue still can't be opened: %s", type(error).__name__)
+            else:
+                logger.info("The document queue is open again")
+                return
+
+    with _supervisor_lock:
+        if _queue_opener is None or not _queue_opener.is_alive():
+            _queue_opener = threading.Thread(target=keep_trying, daemon=True, name="row-bot-document-queue-opener")
+            _queue_opener.start()
 
 
 def _wake_supervisor() -> None:

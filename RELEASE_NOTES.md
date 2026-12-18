@@ -151,7 +151,10 @@ find. 5.5.2 arrives through background updates. If the Updates page keeps loadin
 - **Apps › Advanced** - the server list loads when an app you installed has saved settings.
 - **Home** - with For you on, Home says when it couldn't read your workflows or health checks.
 - **Document queue** - Retry and other queue actions work again when the disk is busy for a moment, and a locked queue
-  or a full disk no longer makes Row-Bot set your queue aside as damaged.
+  or a full disk no longer makes Row-Bot set your queue aside as damaged. If the queue can't be read when Row-Bot
+  starts, it keeps trying and carries on by itself; you no longer need to restart.
+- **Video exports** - asking for a publish kit twice in a row no longer makes the same video twice, and two exports that
+  finish together are both kept.
 - **Files in the Developer panel** - the file list no longer says "Folder unavailable" because Row-Bot was writing files
   at that moment.
 - **Self-improvement store** - a read during a save sees the previous store, never an empty one. (#1460)
