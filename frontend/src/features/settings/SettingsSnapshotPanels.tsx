@@ -3649,6 +3649,39 @@ const STEP_ORDER: ComputerUseStep[] = [
 // How often the Mac step looks again while it waits for a switch (CU-MAC-GRANTS).
 const MAC_PERMISSION_POLL_MS = 2000;
 
+/** While *watching*, looks at the settings again every couple of seconds, so what lands elsewhere shows here. */
+function useSettingsWatch(
+  watching: boolean,
+  mutation: SettingsMutationIO,
+  onSeen?: () => void,
+) {
+  const refresh = useRef(mutation);
+  refresh.current = mutation;
+  const seen = useRef(onSeen);
+  seen.current = onSeen;
+  useEffect(() => {
+    if (!watching) return;
+    let alive = true;
+    const timer = window.setInterval(() => {
+      const io = refresh.current;
+      io.refreshSnapshot?.().then(
+        (next) => {
+          if (!alive) return;
+          seen.current?.();
+          io.onSnapshot(next);
+        },
+        () => {
+          // The next look tries again.
+        },
+      );
+    }, MAC_PERMISSION_POLL_MS);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, [watching]);
+}
+
 /**
  * Computer use as three steps (audit #2): accept Cua's notice, turn on and
  * install, check. Each step is the existing reviewed action, run only by the
@@ -3677,6 +3710,20 @@ export function ComputerUseSetup({
   // on by itself after the restart, once, so this card doesn't as well.
   const viaRestart = useRef(false);
   const permissions = computer.mac_permissions;
+  // After Restart to finish, Row-Bot runs the check by itself: the step ticks when it is done.
+  const checking = useRef<HTMLLIElement>(null);
+  const checkShown = useShown(checking);
+  useSettingsWatch(
+    checkShown &&
+      step === 'check' &&
+      computer.platform === 'macos' &&
+      computer.screen_actions_available,
+    mutation,
+    () => {
+      // Not checked by a click here: the chat carries on after the restart by itself.
+      viaRestart.current = true;
+    },
+  );
   useEffect(() => {
     if (permissions)
       viaRestart.current = Boolean(
@@ -3817,7 +3864,7 @@ export function ComputerUseSetup({
           )}
         </li>
       )}
-      <li className="access-step" data-state={state('check')}>
+      <li ref={checking} className="access-step" data-state={state('check')}>
         <h4>Check setup</h4>
         {step === 'check' && (
           <>
@@ -3881,8 +3928,6 @@ function MacPermissions({
   ).length;
   const box = useRef<HTMLDivElement>(null);
   const shown = useShown(box);
-  const refresh = useRef(mutation);
-  refresh.current = mutation;
   // While a switch is still off and the step is on screen, it looks again by
   // itself, so each switch ticks as it lands. Hidden, closed, or off a Mac
   // (this step is macOS only), it doesn't look at all.
@@ -3891,25 +3936,7 @@ function MacPermissions({
     computer.platform === 'macos' &&
     computer.screen_actions_available &&
     allowed < MAC_PERMISSIONS.length;
-  useEffect(() => {
-    if (!watching) return;
-    let alive = true;
-    const timer = window.setInterval(() => {
-      const io = refresh.current;
-      io.refreshSnapshot?.().then(
-        (next) => {
-          if (alive) io.onSnapshot(next);
-        },
-        () => {
-          // The next look tries again.
-        },
-      );
-    }, MAC_PERMISSION_POLL_MS);
-    return () => {
-      alive = false;
-      window.clearInterval(timer);
-    };
-  }, [watching]);
+  useSettingsWatch(watching, mutation);
   if (!computer.screen_actions_available)
     return (
       <p className="settings-help">

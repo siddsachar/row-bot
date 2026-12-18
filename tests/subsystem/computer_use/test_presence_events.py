@@ -248,11 +248,11 @@ def test_the_stage_learns_where_the_window_shows_words_but_never_the_words(turn,
 
 
 def test_the_pill_names_the_app_as_people_know_it_not_its_exe(turn, desktop, stage):
-    # Cua's list of apps on Windows names Notepad by its file; the model still sees that name.
+    # Cua's list of apps on Windows names Notepad by its file; the file's name still finds it.
     desktop.apps[3001] = "Notepad.exe"
     turn.mode = "full"
     result = turn.call("screenshot", app="Notepad.exe")
-    assert "Notepad.exe" in result
+    assert "Notepad ·" in result and "Notepad.exe" not in result
     turn.call("click", x=300, y=300)
     shown = [event for event in events(stage, "state") if event["state"] in {"acting", "thinking"}]
     assert shown and {event["label"] for event in shown} == {"Row-Bot is using Notepad"}

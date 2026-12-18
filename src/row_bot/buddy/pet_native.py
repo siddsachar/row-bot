@@ -31,6 +31,9 @@ class PetNative(Protocol):
     def keep_on_top(self, window: Any) -> None:
         """Above the other apps' windows again, without moving it or taking the keyboard."""
 
+    def on_every_space(self, window: Any) -> None:
+        """Show the window on every desktop of a Mac, an app in full screen's own included."""
+        ...
     def place(self, window: Any, frame: Rect) -> bool: ...
     def cursor(self) -> tuple[float, float] | None: ...
     def frame(self, window: Any) -> Rect | None: ...
@@ -132,6 +135,9 @@ class _Windows:
             self.user32.SetWindowPos(self._hwnd(window), self.wt.HWND(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010 | 0x4000)
         except Exception:
             logger.debug("Buddy pet: it couldn't be kept on top", exc_info=True)
+
+    def on_every_space(self, window: Any) -> None:
+        """Windows keeps an always-on-top window over an app in full screen by itself."""
 
     def set_click_through(self, window: Any, through: bool) -> bool:
         try:
@@ -297,6 +303,14 @@ class _Mac:
         except Exception:
             logger.warning("Buddy pet: window setup failed", exc_info=True)
             return False
+
+    def on_every_space(self, window: Any) -> None:
+        try:
+            # NSWindowCollectionBehavior: can join all Spaces, beside an app in full screen too, and stays out of
+            # the window cycle.
+            self.on_main(window.native.setCollectionBehavior_, (1 << 0) | (1 << 6) | (1 << 8))
+        except Exception:
+            logger.warning("Buddy's stage stays on one desktop", exc_info=True)
 
     def set_click_through(self, window: Any, through: bool) -> bool:
         try:

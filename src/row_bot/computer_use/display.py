@@ -10,8 +10,10 @@ way Cua and the Stop bar see the screen, and puts the thread back after.
 from __future__ import annotations
 
 import logging
+import re
 import sys
 import time
+import unicodedata
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -151,6 +153,72 @@ def window_at(x: float, y: float) -> tuple[int, int] | None:
     except (AttributeError, OSError):
         return None
     return int(root), int(pid.value)
+
+
+# Windows' own apps whose files don't say the name people know.
+_KNOWN_NAMES = {"mspaint": "Paint", "notepad": "Notepad", "explorer": "File Explorer", "cmd": "Command Prompt",
+                "powershell": "Windows PowerShell", "pwsh": "PowerShell", "windowsterminal": "Windows Terminal",
+                "msedge": "Microsoft Edge", "systemsettings": "Settings", "snippingtool": "Snipping Tool"}
+# What a file says when it names its framework or its host, not the app.
+_NOT_A_NAME = frozenset({"electron", "application", "application frame host"})
+
+
+def known_name(app: str) -> str:
+    """The name people know one of Windows' own apps by, for its program's name ("mspaint"), else *app*."""
+
+    return _KNOWN_NAMES.get(re.sub(r"\.exe$", "", app.strip().casefold()), app)
+
+
+def is_known_name(name: str) -> bool:
+    """Whether *name* is one that only Windows' own programs go by here."""
+
+    plain = " ".join(unicodedata.normalize("NFKC", name).casefold().split())
+    return plain in {known.casefold() for known in _KNOWN_NAMES.values()}
+
+
+def app_name(pid: int) -> str:
+    """The name a process's own file gives its app ("Microsoft Edge" for msedge.exe), or "" when it says none
+    (and off Windows)."""
+
+    if sys.platform != "win32":
+        return ""
+    import ctypes
+    from ctypes import wintypes
+
+    try:
+        kernel32, version = ctypes.WinDLL("kernel32"), ctypes.WinDLL("version")
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        kernel32.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR,
+                                                        ctypes.POINTER(wintypes.DWORD)]
+        process = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not process:
+            return ""
+        path, length = ctypes.create_unicode_buffer(1024), wintypes.DWORD(1024)
+        try:
+            if not kernel32.QueryFullProcessImageNameW(process, 0, path, ctypes.byref(length)):
+                return ""
+        finally:
+            kernel32.CloseHandle(process)
+        size = version.GetFileVersionInfoSizeW(path.value, None)
+        data = ctypes.create_string_buffer(size) if size else None
+        if data is None or not version.GetFileVersionInfoW(path.value, 0, size, data):
+            return ""
+        value, count = ctypes.c_void_p(), wintypes.UINT()
+        if not (version.VerQueryValueW(data, "\\VarFileInfo\\Translation", ctypes.byref(value), ctypes.byref(count))
+                and count.value >= 4):
+            return ""
+        language, codepage = (ctypes.c_uint16 * 2).from_address(value.value)
+        where = f"\\StringFileInfo\\{language:04x}{codepage:04x}\\FileDescription"
+        if not (version.VerQueryValueW(data, where, ctypes.byref(value), ctypes.byref(count)) and count.value):
+            return ""
+        said = " ".join(ctypes.wstring_at(value.value, count.value).split("\0")[0].split())
+    except (AttributeError, OSError, ValueError):
+        return ""
+    if len(said) > 40 or said.casefold() in _NOT_A_NAME or said.casefold().endswith((".exe", ".dll")):
+        return ""
+    return said
 
 
 def foreground() -> tuple[int, int, int] | None:
@@ -306,6 +374,55 @@ def type_text(text: str, before_batch: Callable[[], bool] = lambda: True,
     except (AttributeError, OSError):
         logger.debug("Windows didn't take typing", exc_info=True)
     return done
+
+
+_KEYS = {"return": 0x0D, "escape": 0x1B, "tab": 0x09, "delete": 0x2E, "backspace": 0x08, "space": 0x20, "up": 0x26,
+         "down": 0x28, "left": 0x25, "right": 0x27, "home": 0x24, "end": 0x23, "pageup": 0x21, "pagedown": 0x22,
+         "insert": 0x2D, "ctrl": 0x11, "shift": 0x10, "alt": 0x12}
+# Keys Windows wants marked as the ones beside the number pad, not on it.
+_EXTENDED = frozenset({"delete", "up", "down", "left", "right", "home", "end", "pageup", "pagedown", "insert"})
+
+
+def press_keys(modifiers: tuple[str, ...], key: str) -> bool:
+    """Press one key or chord with real keyboard input in the window in front; whether Windows took it (False off
+    Windows, and for a key it can't name, with nothing pressed)."""
+
+    if sys.platform != "win32":
+        return False
+    codes: list[tuple[int, int]] = []
+    for name in (*modifiers, key):
+        code = _KEYS.get(name)
+        if code is None and re.fullmatch(r"[a-z0-9]", name):
+            code = ord(name.upper())
+        elif code is None and re.fullmatch(r"f([1-9]|1\d|2[0-4])", name):
+            code = 0x6F + int(name[1:])
+        if code is None:
+            return False
+        codes.append((code, 0x0001 if name in _EXTENDED else 0))
+    try:
+        return _send([("key", (code, 0, flag)) for code, flag in codes]
+                     + [("key", (code, 0, flag | _KEY_UP)) for code, flag in reversed(codes)])
+    except (AttributeError, OSError):
+        logger.debug("Windows didn't take the keys", exc_info=True)
+        return False
+
+
+def activate_app(pid: int) -> bool:
+    """Make a running Mac app the active one, as a click on it in the Dock does: macOS then switches to the desktop
+    its windows are on. Whether macOS was asked (False off a Mac, and for a program that isn't an app)."""
+
+    if sys.platform != "darwin":
+        return False
+    import subprocess
+
+    try:
+        found = subprocess.run(["/bin/ps", "-o", "comm=", "-p", str(int(pid))], capture_output=True, text=True, timeout=5)
+        app = re.match(r"(/.+?\.app)/", found.stdout.strip())
+        return app is not None and subprocess.run(
+            ["/usr/bin/open", app[1]], capture_output=True, timeout=10).returncode == 0
+    except (OSError, subprocess.SubprocessError, ValueError):
+        logger.debug("macOS didn't bring the app forward", exc_info=True)
+        return False
 
 
 def cursor_position() -> tuple[int, int] | None:
