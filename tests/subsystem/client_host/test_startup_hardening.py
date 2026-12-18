@@ -946,7 +946,7 @@ def test_direct_native_mode_writes_window_state(tmp_path, monkeypatch):
         lambda server, owns_server, **_kwargs: None,
     )
 
-    def fake_open_window(port, control_port=None, *, client_v2=True):
+    def fake_open_window(port, control_port=None, page="", *, client_v2=True):
         opened.append((port, control_port, client_v2))
         return SimpleNamespace(pid=2222, wait=lambda: 0)
 
@@ -1023,8 +1023,8 @@ def test_direct_mode_honours_saved_native_preference(tmp_path, monkeypatch, save
     monkeypatch.setattr(launcher, "_RowBotProcess", FakeServer)
     monkeypatch.setattr(launcher, "_block_until_interrupted", lambda *_args, **_kwargs: None)
 
-    def fake_open_window(port, control_port=None, *, client_v2=True):
-        opened.append((port, control_port, client_v2))
+    def fake_open_window(port, control_port=None, page="", *, client_v2=True):
+        opened.append((port, control_port, page))
         return SimpleNamespace(pid=2223, wait=lambda: 0)
 
     monkeypatch.setattr(launcher, "_open_window", fake_open_window)
@@ -1039,9 +1039,11 @@ def test_direct_mode_honours_saved_native_preference(tmp_path, monkeypatch, save
         browser=False,
     )
 
+    monkeypatch.setattr(launcher, "_page_after_restart", lambda _host: "conversations/chat-a")
+
     launcher._run_direct(args)
 
-    assert opened == [(8093, 18093, True)]
+    assert opened == [(8093, 18093, "conversations/chat-a")]
     assert terminated == [(2223, "Row-Bot window", 3, True)]
     state = json.loads((tmp_path / "launcher_state.json").read_text(encoding="utf-8"))
     assert state["requested_mode"] == "saved"

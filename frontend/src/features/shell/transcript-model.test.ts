@@ -6,6 +6,7 @@ import type {
 } from '../../api/types';
 import {
   buildTranscript,
+  carriedOnAfterSetup,
   foldLive,
   keepUnchanged,
   liveMedia,
@@ -837,4 +838,21 @@ describe('a tool result whose step is in an older part of a long chat (V6)', () 
       reply.id,
     ]);
   });
+});
+
+it('knows when Row-Bot carried a chat on after its computer use setup card', () => {
+  const item = (row: Partial<TranscriptRow>, card = false) =>
+    ({
+      row: { ...user, ...row },
+      cards: card ? [{ kind: 'computer_use', callId: 'call-1' }] : [],
+    }) as unknown as TranscriptItem;
+  const asked = item({ id: 'u1' });
+  const card = item({ id: 'a1', role: 'assistant' }, true);
+  const carried = item({ id: 'u2', note: 'continuation' });
+  expect(carriedOnAfterSetup([asked, card])).toBe(false);
+  expect(carriedOnAfterSetup([asked, card, item({ id: 'u2' })])).toBe(false);
+  expect(carriedOnAfterSetup([asked, card, carried])).toBe(true);
+  // A note with no card, or from before the card: nothing was carried on from setup.
+  expect(carriedOnAfterSetup([asked, carried])).toBe(false);
+  expect(carriedOnAfterSetup([carried, card])).toBe(false);
 });

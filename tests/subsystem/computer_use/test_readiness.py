@@ -387,6 +387,8 @@ def test_macos_permission_diagnostics_do_not_expose_upstream_internal_hints(
             return None
 
     _real_client(monkeypatch, _PermissionDoctor)
+    monkeypatch.setattr("row_bot.computer_use.mac_grants._here",
+                        lambda: {"accessibility": True, "screen_recording": True})
 
     result = readiness_module.run_cua_diagnostics()
 
@@ -395,4 +397,6 @@ def test_macos_permission_diagnostics_do_not_expose_upstream_internal_hints(
     assert "CuaDriver" not in result.remediation
     assert "bundle_identity" not in result.remediation
     assert "cua-driver mcp" not in result.remediation
+    # Both permissions are on as Row-Bot reads them, so setup stays at its Check step: never a dead end.
+    assert readiness_module.readiness(enabled=True).code is ReadinessCode.DEGRADED
     assert result.details is not None

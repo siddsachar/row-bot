@@ -181,6 +181,7 @@ import {
   answerStreaming,
   browserOffers,
   buildTranscript,
+  carriedOnAfterSetup,
   foldLive,
   finishedLiveSteps,
   keepUnchanged,
@@ -3033,8 +3034,10 @@ export default function Conversation({
     continueWith: () =>
       send("It's connected now. Please continue with my request."),
     notNow: () => send('Not now. Carry on without it.'),
-    computerUseReady: () =>
-      send('Computer use is set up now. Please continue with my request.'),
+    computerUseReady: () => {
+      if (!carriedOnAfterSetup(items))
+        send('Computer use is set up now. Please continue with my request.');
+    },
     conversationId: id ?? undefined,
   };
   // Retry and Send again resend the last message as it was (its words and

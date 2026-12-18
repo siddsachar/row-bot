@@ -94,13 +94,12 @@ def _in_docker() -> bool:
 
 
 # Settings actions that act on this computer's screen (Computer Use's test
-# opens Calculator; the others ask macOS, open System Settings or Finder, or restart
+# opens Calculator; the others ask macOS, open Finder, or restart
 # Row-Bot for a Mac permission): desktop app only.
 _SCREEN_SETTINGS_ACTIONS = frozenset({
     ("system", "computer_use.test"),
-    ("system", "computer_use.open_accessibility"),
-    ("system", "computer_use.open_screen_recording"),
-    ("system", "computer_use.ask_permissions"),
+    ("system", "computer_use.ask_accessibility"),
+    ("system", "computer_use.ask_screen_recording"),
     ("system", "computer_use.show_app"),
     ("system", "computer_use.restart"),
 })

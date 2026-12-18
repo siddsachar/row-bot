@@ -62,7 +62,7 @@ def test_off_a_mac_there_are_no_permissions_and_setup_is_unchanged(data, monkeyp
     assert mac_grants.missing_here() == ()
     assert mac_grants.can_restart({"ROW_BOT_NATIVE_TRAY_HOST": "1"}) is False
     with pytest.raises(RuntimeError):
-        mac_grants.ask()
+        mac_grants.ask("accessibility")
 
 
 def test_a_mac_without_its_permissions_asks_for_them_before_any_diagnostics(data, monkeypatch) -> None:
@@ -78,25 +78,90 @@ def test_a_mac_without_its_permissions_asks_for_them_before_any_diagnostics(data
     assert readiness(enabled=True).code is ReadinessCode.READY
 
 
-def test_allow_raises_macos_own_prompts_once_only_for_what_is_missing(data, monkeypatch) -> None:
-    mac = _Mac(monkeypatch, here={"accessibility": False, "screen_recording": True})
+def test_allow_asks_macos_for_that_one_permission(data, monkeypatch) -> None:
+    mac = _Mac(monkeypatch, here={"accessibility": False, "screen_recording": False})
+    monkeypatch.setattr(mac_grants, "open_pane", lambda grant: pytest.fail("macOS's own prompt comes first"))
 
-    assert mac_grants.asked() is False
-    mac_grants.ask()
+    assert mac_grants.asked() == ()
+    assert mac_grants.ask("screen_recording") is False
+    assert mac.prompts == ["screen_recording"]
+    assert mac_grants.ask("accessibility") is False
+    assert mac.prompts == ["screen_recording", "accessibility"]
+    assert mac_grants.asked() == ("accessibility", "screen_recording")
+    with pytest.raises(ValueError):
+        mac_grants.ask("camera")
 
-    assert mac.prompts == ["accessibility"]
-    assert mac_grants.asked() is True
+
+def test_screen_recording_is_asked_for_from_a_fresh_process(data, monkeypatch) -> None:
+    # macOS 27 ignores the request from the long-running app process: no prompt, and Row-Bot not in the list.
+    monkeypatch.setattr(mac_grants.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(mac_grants, "_framework", lambda name: pytest.fail(f"{name} asked from the app itself"))
+    ran: list[list[str]] = []
+    monkeypatch.setattr(mac_grants.subprocess, "run", lambda argv, **_kw: ran.append(argv))
+
+    assert mac_grants.ask("screen_recording") is False
+
+    assert [argv[0] for argv in ran] == [mac_grants.sys.executable]
+    assert "CGRequestScreenCaptureAccess()" in ran[0][-1]
+    assert "Preflight" not in ran[0][-1]  # Reading the grant first is what keeps the prompt away.
 
 
-def test_screen_recording_ticks_when_it_lands_and_a_restart_finishes_it(data, monkeypatch) -> None:
-    # This run started without Screen Recording; macOS has it now (a fresh process reads it).
-    _Mac(monkeypatch, here={"accessibility": True, "screen_recording": False},
-         now={"accessibility": True, "screen_recording": True})
+def test_an_unanswered_screen_recording_dialog_counts_as_asked_and_a_failure_does_not(data, monkeypatch) -> None:
+    import subprocess
+
+    monkeypatch.setattr(mac_grants.platform, "system", lambda: "Darwin")
+    opened: list[str] = []
+    monkeypatch.setattr(mac_grants, "open_pane", opened.append)
+    problem: list[Exception] = [subprocess.CalledProcessError(1, "python")]
+
+    def _run(argv, **_kwargs):
+        raise problem[0]
+
+    monkeypatch.setattr(mac_grants.subprocess, "run", _run)
+    with pytest.raises(subprocess.CalledProcessError):
+        mac_grants.ask("screen_recording")
+    assert mac_grants.asked() == ()
+
+    # The request may not return until the person answers: the dialog is up, so it was asked.
+    problem[0] = subprocess.TimeoutExpired("python", 10)
+    assert mac_grants.ask("screen_recording") is False
+    assert mac_grants.asked() == ("screen_recording",)
+    assert mac_grants.ask("screen_recording") is True
+    assert opened == ["screen_recording"]
+
+
+def test_after_a_denial_allow_asks_again_and_opens_that_permissions_settings(data, monkeypatch) -> None:
+    from row_bot.application.settings_commands import _run_system_action
+
+    mac = _Mac(monkeypatch, here={"accessibility": False, "screen_recording": False})
+    opened: list[str] = []
+    monkeypatch.setattr(mac_grants, "open_pane", opened.append)
+
+    first = _run_system_action("computer_use.ask_screen_recording")
+    assert (first["code"], opened) == ("asked", [])
+    # Denied, or macOS showed nothing: it may never show its prompt again, so the pane opens too.
+    again = _run_system_action("computer_use.ask_screen_recording")
+
+    assert mac.prompts == ["screen_recording", "screen_recording"]
+    assert (again["code"], opened) == ("opened", ["screen_recording"])
+    assert "Screen Recording" in again["message"] and "Turn on Row-Bot" in again["remediation"]
+
+
+@pytest.mark.parametrize("unusable", [("accessibility",), ("screen_recording",), ("accessibility", "screen_recording")])
+def test_a_permission_ticks_when_it_lands_and_a_restart_finishes_it(data, monkeypatch, unusable) -> None:
+    # This run started without it; macOS has it now (a fresh process reads it).
+    on = {"accessibility": True, "screen_recording": True}
+    mac = _Mac(monkeypatch, here={name: name not in unusable for name in on}, now=on)
+    _installed_cua(data, monkeypatch)
 
     now = mac_grants.status()
 
     assert now == mac_grants.MacPermissions(accessibility=True, screen_recording=True, restart_needed=True)
     assert now.missing == ()
+    assert readiness(enabled=True).code is ReadinessCode.PERMISSION_MISSING
+    mac.here = on  # Restarted.
+    assert mac_grants.status().restart_needed is False
+    assert readiness(enabled=True).code is ReadinessCode.READY
 
 
 def test_the_settings_snapshot_shows_the_live_permissions_only_while_setup_waits(data, monkeypatch) -> None:
@@ -107,7 +172,7 @@ def test_the_settings_snapshot_shows_the_live_permissions_only_while_setup_waits
     monkeypatch.setenv("ROW_BOT_NATIVE_TRAY_HOST", "1")
 
     assert _mac_permissions("permission_missing") == {
-        "accessibility": True, "screen_recording": False, "restart_needed": False, "asked": False,
+        "accessibility": True, "screen_recording": False, "restart_needed": True, "asked": False,
         "can_restart": True, "other_copy": ""}
     assert _mac_permissions("ready") is None
 
@@ -170,6 +235,7 @@ def _waiting_chats(monkeypatch) -> tuple[_Platform, dict[str, str]]:
     computer.note_problem("chat-b", ComputerError("x", code="driver"), "turn-b")
     monkeypatch.setattr("row_bot.computer_use.service.get_computer_use_service", lambda: computer)
     platform = _Platform()
+    monkeypatch.setattr("row_bot.threads.get_latest_checkpoint_messages", lambda _chat: [])
     platform.turns = {"chat-a": {"generation_id": "turn-a", "status": "completed"},
                       "chat-b": {"generation_id": "turn-b", "status": "completed"}}
     revisions = {"chat-a": "rev-1", "chat-b": "rev-1"}
@@ -193,6 +259,105 @@ def test_only_a_chat_whose_last_turn_stopped_at_setup_is_kept_for_the_restart(da
     platform.turns["chat-a"] = {"generation_id": "turn-a", "status": "completed"}
     platform.running.add("chat-a")  # It's working right now.
     assert chat_waiting_for_setup(platform, "chat-a") == ("", "")
+
+
+def _first_run_chat(monkeypatch, platform: _Platform, revisions: dict[str, str]) -> list:
+    """chat-c, computer use still off: the model showed the setup card and the computer tool never ran."""
+    from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+
+    import row_bot.tools.computer_use_tool  # noqa: F401  (registers the Computer use tool)
+    from row_bot import self_settings
+
+    monkeypatch.setattr("row_bot.tools.registry.is_enabled", lambda _name: False)
+    monkeypatch.setattr(readiness_module, "disclosure_acknowledged", lambda: False)
+    call = {"id": "call-1", "name": "row_bot_update_setting",
+            "args": {"setting": "tool_toggle", "value": "computer_use:on"}}
+    messages = [
+        HumanMessage(content="Type hello in TextEdit"),
+        AIMessage(content="", tool_calls=[call]),
+        ToolMessage(name="row_bot_update_setting", tool_call_id="call-1",
+                    content=self_settings.change("tool_toggle", "computer_use:on")),
+        AIMessage(content="Once it's set up, I'll type it."),
+    ]
+    chats = {"chat-c": messages, "chat-b": [HumanMessage(content="Hi"), AIMessage(content="Hello")]}
+    monkeypatch.setattr("row_bot.threads.get_latest_checkpoint_messages", lambda chat: chats.get(chat, []))
+    platform.turns["chat-c"] = {"generation_id": "turn-c", "status": "completed"}
+    revisions["chat-c"] = "rev-1"
+    return messages
+
+
+def test_a_first_run_chat_shown_the_setup_card_carries_on_after_the_restart(data, monkeypatch) -> None:
+    from row_bot.application import client_platform, conversation_followups as followups, settings_commands
+
+    platform, revisions = _waiting_chats(monkeypatch)
+    _first_run_chat(monkeypatch, platform, revisions)
+    monkeypatch.setattr(client_platform, "client_platform_service", platform)
+    monkeypatch.setattr(mac_grants, "can_restart", lambda: True)
+    monkeypatch.setattr("row_bot.access.launcher_control.request_launcher_relaunch",
+                        lambda: type("Answer", (), {"accepted": True})())
+
+    settings_commands._restart_for_mac_permissions("chat-c")
+
+    _Mac(monkeypatch, here={"accessibility": True, "screen_recording": True})
+    monkeypatch.setattr(readiness_module, "disclosure_acknowledged", lambda: True)
+    _installed_cua(data, monkeypatch, doctor_ok=False)
+    monkeypatch.setattr("row_bot.tools.registry.is_enabled", lambda name: name == "computer_use")
+    started: list[tuple[str, str]] = []
+    monkeypatch.setattr(followups, "start", lambda _service, conversation, followup: started.append(
+        (conversation, followup.kind)) or {"status": "accepted"})
+    # The launcher looks first, to open the window on that chat; the server then takes it, once.
+    assert mac_grants.waiting_resume() == ("chat-c", "rev-1")
+    assert followups.continue_after_computer_use_setup(platform) == "chat-c"
+    assert followups.continue_after_computer_use_setup(platform) == ""
+    assert started == [("chat-c", "setup")]
+
+
+@pytest.mark.parametrize("change", ["wrote", "stopped", "running", "no_card"])
+def test_a_first_run_chat_is_kept_only_while_the_card_is_its_latest_finished_turn(
+        data, monkeypatch, change) -> None:
+    from langchain_core.messages import AIMessage, HumanMessage
+
+    from row_bot.application.conversation_followups import chat_waiting_for_setup
+
+    platform, revisions = _waiting_chats(monkeypatch)
+    messages = _first_run_chat(monkeypatch, platform, revisions)
+    assert chat_waiting_for_setup(platform, "chat-c") == ("chat-c", "rev-1")
+    chat = "chat-c"
+    if change == "wrote":
+        messages += [HumanMessage(content="Never mind"), AIMessage(content="OK")]
+        platform.turns[chat] = {"generation_id": "turn-c2", "status": "completed"}
+    elif change == "stopped":
+        platform.turns[chat]["status"] = "stopped"
+    elif change == "running":
+        platform.running.add(chat)
+    else:
+        chat = "chat-b"  # The id alone proves nothing: its latest turn showed no such card.
+
+    assert chat_waiting_for_setup(platform, chat) == ("", "")
+
+
+def test_a_restart_for_accessibility_alone_carries_the_chat_on(data, monkeypatch) -> None:
+    from row_bot.application import client_platform, conversation_followups as followups, settings_commands
+
+    platform, _revisions = _waiting_chats(monkeypatch)
+    mac = _Mac(monkeypatch, here={"accessibility": False, "screen_recording": True},
+               now={"accessibility": True, "screen_recording": True})
+    _installed_cua(data, monkeypatch, doctor_ok=False)
+    monkeypatch.setenv("ROW_BOT_NATIVE_TRAY_HOST", "1")
+    monkeypatch.setattr(client_platform, "client_platform_service", platform)
+    monkeypatch.setattr("row_bot.tools.registry.is_enabled", lambda name: name == "computer_use")
+    monkeypatch.setattr("row_bot.access.launcher_control.request_launcher_relaunch",
+                        lambda: type("Answer", (), {"accepted": True})())
+    started: list[str] = []
+    monkeypatch.setattr(followups, "start", lambda _service, conversation, _followup: started.append(
+        conversation) or {"status": "accepted"})
+    assert mac_grants.status().restart_needed is True
+
+    settings_commands._restart_for_mac_permissions("chat-a")
+    mac.here["accessibility"] = True  # The new run can use it.
+
+    assert followups.continue_after_computer_use_setup(platform) == "chat-a"
+    assert started == ["chat-a"]
 
 
 def test_after_the_restart_the_waiting_chat_carries_on_once_never_twice(data, monkeypatch) -> None:

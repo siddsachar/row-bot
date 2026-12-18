@@ -3630,9 +3630,21 @@ a.settings-row-open:hover {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  gap: 10px;
+  gap: 6px 10px;
   min-height: 44px;
   padding: 6px 8px 6px 12px;
+}
+/* A row's button stays on its first line; what it says goes on a line of its own. */
+.mac-permissions .settings-inline-action {
+  display: contents;
+}
+.mac-permissions li > *,
+.mac-permissions .settings-inline-action > button:first-child {
+  grid-row: 1;
+}
+.mac-permissions .settings-inline-action > :not(:first-child) {
+  grid-column: 2 / -1;
+  justify-self: start;
 }
 .mac-permissions li + li {
   border-top: 1px solid var(--border-hairline);
