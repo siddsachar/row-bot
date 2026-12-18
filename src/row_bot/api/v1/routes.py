@@ -12740,6 +12740,8 @@ def create_router(
                 "summary",
                 "action_label",
                 "reason",
+                "actions",
+                "changed",
                 "risk_class",
                 "scope",
                 "safe_argument_summary",

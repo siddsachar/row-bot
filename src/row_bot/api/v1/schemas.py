@@ -10096,6 +10096,8 @@ class GenerationActivity(WireModel):
 class SandboxAsking(WireModel):
     name: str = Field(min_length=1, max_length=80)
     hint: str = Field(default="", max_length=160)
+    # The tool one of its approvals asks for, which the card names in the same words as the sandbox's own card.
+    action: str = Field(default="", max_length=180)
 
 
 class SandboxKeepChange(WireModel):
@@ -10164,7 +10166,12 @@ class ApprovalRequired(WireModel):
     status: Literal["waiting_approval"]
     approval_id: OpaqueId | None = None
     action_label: str = Field(default="Requested action", max_length=180)
-    reason: str = Field(default="", max_length=1024)
+    reason: str = Field(default="", max_length=16384)
+    # Every action one yes covers, when several are asked together: the card names each.
+    actions: list[Annotated[str, StringConstraints(min_length=1, max_length=16384)]] = Field(default_factory=list,
+                                                                                             max_length=200)
+    # Asked again because what it asks changed after the person answered.
+    changed: bool = False
     risk_class: Literal["low", "medium", "high", "critical", "unknown"] = "unknown"
     scope: str = Field(default="", max_length=1024)
     safe_argument_summary: str = Field(default="", max_length=1024)
@@ -11589,7 +11596,12 @@ class ApprovalView(WireModel):
     expires_at: str | None = Field(default=None, max_length=80)
     summary: str | None = Field(default=None, max_length=4096)
     action_label: str = Field(default="Requested action", max_length=180)
-    reason: str = Field(default="", max_length=1024)
+    reason: str = Field(default="", max_length=16384)
+    # Every action one yes covers, when several are asked together: the card names each.
+    actions: list[Annotated[str, StringConstraints(min_length=1, max_length=16384)]] = Field(default_factory=list,
+                                                                                             max_length=200)
+    # Asked again because what it asks changed after the person answered.
+    changed: bool = False
     risk_class: Literal["low", "medium", "high", "critical", "unknown"] = "unknown"
     scope: str = Field(default="", max_length=1024)
     safe_argument_summary: str = Field(default="", max_length=1024)

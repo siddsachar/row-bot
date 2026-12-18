@@ -8,6 +8,7 @@ import pytest
 from langgraph.types import interrupt
 
 from row_bot.tools import browser_tool
+from row_bot.payments import store
 from tests.fixtures.payments import CHECKOUT
 from tests.helpers.learning_turns import AgentTurns, ScriptedModel, asks, call, says
 from tests.subsystem.payments.test_pay_on_website import _payments, browser  # noqa: F401
@@ -40,6 +41,19 @@ def test_one_answer_to_the_payment_card_pays_once_or_not_at_all(buying, browser,
     assert browser.shop.presses == presses and [payment.status for payment in _payments()] == [status]
 
 
+def test_a_payment_left_waiting_by_an_earlier_turn_asks_again_and_counts_when_it_is_paid(buying, browser):  # noqa: F811
+    _cards(buying.send("Buy it"))  # Never answered: the person writes again instead.
+    with store._db() as db:
+        db.execute("UPDATE payments SET created_at = 1000")
+    buying.model.responses, buying.model.i = [asks(call("browser_click", "c2", ref="e9")), says("Done.")], 0
+
+    [again] = _cards(buying.send("Buy it now"))
+    assert again["question"] == "Pay £35.99 to shop.example?" and browser.shop.presses == 0
+
+    assert _cards(_answer(buying, True, again)) == [] and browser.shop.presses == 1
+    assert store.spent("GBP", since=2000) == 3599, "in the month it was paid, not the month it first waited"
+
+
 def test_a_total_that_changed_while_the_card_was_up_is_asked_again_and_the_old_yes_never_pays_it(
         buying, browser):  # noqa: F811
     [card] = _cards(buying.send("Buy it"))
@@ -47,6 +61,7 @@ def test_a_total_that_changed_while_the_card_was_up_is_asked_again_and_the_old_y
 
     [again] = _cards(_answer(buying, True, card))
     assert again["question"] == "Pay £39.99 to shop.example?" and browser.shop.presses == 0
+    assert again["changed"] is True and "changed" not in card
 
     assert _cards(_answer(buying, True, again)) == [] and browser.shop.presses == 1
     assert [payment.total.words() for payment in _payments() if payment.status == "paid"] == ["£39.99"]

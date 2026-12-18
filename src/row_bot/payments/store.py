@@ -104,6 +104,8 @@ def quote(payment: Payment, *, now: float | None = None, chat_id: str = "") -> P
                              "status = 'quoted' AND reference = '' ORDER BY created_at DESC", (chat_id,)).fetchall()
         for earlier in map(_payment, waiting):
             if replace(earlier, id=payment.id) == payment:
+                # Asked about now: what is paid counts towards this month's limits, not the month it first waited in.
+                db.execute("UPDATE payments SET created_at = ?, updated_at = ? WHERE id = ?", (at, at, earlier.id))
                 return earlier
         db.execute(f"INSERT INTO payments ({_COLUMNS}, created_at, updated_at, chat_id) VALUES "
                    "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'quoted', '', '', ?, ?, ?)",

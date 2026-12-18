@@ -217,7 +217,7 @@ def test_a_command_its_lane_turns_away_for_a_moment_is_sent_again_unchanged_and_
 class _HostChat:
     """The person's chat: a real Agent graph whose model answers what the sandbox waits on, then says Done."""
 
-    def __init__(self, monkeypatch, client, interrupt: dict) -> None:
+    def __init__(self, monkeypatch, client, *interrupts: dict) -> None:
         from types import SimpleNamespace
 
         from langchain_core.tools import tool
@@ -227,7 +227,8 @@ class _HostChat:
         from tests.helpers.learning_turns import AgentTurns, ScriptedModel, asks, call, says
 
         self.sent: list[dict] = []  # Each answer the sandbox got from here.
-        self.fake = ScriptedAgentStream((("interrupt", [{"__interrupt_id": "asked", **interrupt}]),),
+        self.fake = ScriptedAgentStream((("interrupt", [
+            {"__interrupt_id": f"asked{number or ''}", **interrupt} for number, interrupt in enumerate(interrupts)]),),
                                         _answer("Went on.", "after"))
         self.resumed: list = []
         client.app_service.stream_factory = self.fake.stream
@@ -312,7 +313,7 @@ def host(service, monkeypatch):
     """Opens a person's chat with a sandbox (its client platform) waiting on one thing."""
     with _client(service) as client:
         client.app_service = service
-        yield lambda interrupt: _HostChat(monkeypatch, client, interrupt)
+        yield lambda *interrupts: _HostChat(monkeypatch, client, *interrupts)
 
 
 @pytest.mark.parametrize("approved", [True, False])
@@ -327,6 +328,54 @@ def test_one_answer_to_a_sandboxs_approval_goes_to_it_once_and_it_goes_on(host, 
     assert [sent["decision"] for sent in chat.sent] == ["approve" if approved else "reject"]
     assert [call.get("approved") for call in chat.fake.calls[1:]] == [approved]
     assert '"Demo" sandbox replied: «Went on.' in chat.result
+
+
+@pytest.mark.parametrize("asked", [
+    {"tool": "workspace_delete_file", "label": "Delete file", "description": "Delete file: 'notes-552.txt'",
+     "args": {"file_path": "notes-552.txt"}},
+    {"tool": "run_command", "label": "Run shell command", "args": {},
+     "description": "Run shell command: echo " + "a" * 3_000 + " && rm notes-552.txt"},
+    _email("customer@example.test")])
+def test_the_card_for_a_sandboxs_approval_says_what_the_sandboxs_own_card_says(host, asked):
+    from row_bot.application.approval_projection import project_approval_context
+
+    chat = host(asked)
+    shown = project_approval_context(chat.card)
+
+    assert shown["reason"] == asked["description"], "the file, the whole command, the address"
+    assert shown["sandbox"]["action"] == asked["tool"], "what the card names it by, as the sandbox's own does"
+    assert asked["tool"] not in shown["question"]
+    chat.change_request({**asked, "description": asked["description"] + " (and another)"})
+    chat.answer(True)
+    assert chat.sent == [], "the answer holds only for what was shown"
+
+
+def test_several_actions_a_sandbox_asks_together_are_all_on_the_card(host):
+    from row_bot.application.approval_projection import project_approval_context
+
+    chat = host(_email("one@example.test"), _email("two@example.test"))
+    shown = project_approval_context(chat.card)
+
+    assert shown["question"] == "Demo sandbox asks: Allow these 2 actions?"
+    assert shown["actions"] == ["Send an email to one@example.test", "Send an email to two@example.test"]
+
+
+def test_a_yes_that_came_too_late_is_never_logged_as_approved(host, monkeypatch):
+    """Answered in its own window just after the card was read again here."""
+    from row_bot import activity_log
+
+    activity_log.clear()
+    chat = host(_email("customer@example.test"))
+
+    def late(*_args, **_kwargs):
+        raise sandbox_chat.NoLongerWaiting()
+
+    monkeypatch.setattr(chat.box, "resolve", late)
+    chat.answer(True)
+
+    assert f"waits on no {chat.waiting.approval_id} now" in chat.result
+    assert activity_log.flush()
+    assert [row["outcome"] for row in activity_log.query(conversation="host-chat")[0]] == ["changed"]
 
 
 def test_one_answer_to_a_sandboxs_question_goes_to_it_once(host):
@@ -354,6 +403,7 @@ def test_a_request_that_changed_while_its_card_was_up_is_asked_again_and_the_old
     chat.answer(True)
 
     assert chat.sent == [] and chat.card["description"] == changed["description"]
+    assert chat.card["changed"] is True, "its card says why it's asked again"
     chat.answer(True)
     assert chat.card is None and [sent["decision"] for sent in chat.sent] == ["approve"]
 
@@ -364,7 +414,7 @@ def test_a_question_that_changed_while_its_card_was_up_is_asked_again_and_the_ol
 
     chat.pick(1)
 
-    assert chat.sent == []
+    assert chat.sent == [] and chat.card["changed"] is True
     assert [option["label"] for option in chat.card["questions"][0]["options"]] == ["Send them all", "Delete them all"]
     chat.pick(0)
     assert chat.card is None and [sent["answers"] for sent in chat.sent] == [[{"choices": [0], "other": ""}]]

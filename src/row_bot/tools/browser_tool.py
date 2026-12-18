@@ -1411,12 +1411,15 @@ def _sandbox_approval(item: Any, view: dict[str, Any]) -> dict[str, Any]:
     """An approval the sandbox waits on, as the approval card the person knows, named for the sandbox."""
     from row_bot.approval_messages import plain_tool_call
 
-    # Without its own question, the tool it asks for, in words ("Run command").
-    label = str(view.get("question") or plain_tool_call(str(view.get("action_label") or "An action"), {}))
+    app = view.get("app") or {}
+    own = str(view.get("question") or (f"{app['name']} · {app['tool']}" if app.get("tool") else ""))
+    action = str(view.get("action_label") or "An action")
+    label = own or plain_tool_call(action, {})  # The app's card names it in the same words as the sandbox's own.
     detail = str(view.get("reason") or view.get("safe_argument_summary") or "")
     return {"tool": "sandbox", "label": label[:120], "question": _sandbox_asks(item, label, 240),
             "description": detail if detail and detail != label else label, "args": {},
-            "sandbox": {"name": item.name,
+            **({"actions": view["actions"]} if view.get("actions") else {}),
+            "sandbox": {"name": item.name, "action": "" if own else action,
                         "hint": "It goes ahead this once, in the sandbox, with whatever it's connected to."}}
 
 
@@ -1480,15 +1483,23 @@ def _sandbox_ask_and_answer(item: Any, approval_id: str) -> str:
         done = "The person answered it." if approve else "The person skipped it."
     else:
         # Only the person answers it, bound to exactly this card: no level, reviewer or allowance does.
+        card = _sandbox_approval(item, view)
         approve, line = approval_gate.person_approval(
-            _sandbox_approval(item, view), binding=binding, reason="Only you answer what a sandbox waits on.")
+            card, binding=binding, reason="Only you answer what a sandbox waits on.")
         if line == approval_gate.APPROVAL_CHANGED:  # Neither a yes nor a no to what it asks now.
             return f"What it asks changed after the person answered, so it still waits: {approval_id}."
         # A no is the person's Deny, or a helper's card left a day: never said to be the person's own.
         done = ("Approval: the person approved it." if approve
                 else "Approval: not approved, so the sandbox's Row-Bot was told no.")
-    sandbox_chat.signed_in(item.sandbox_id, lambda client: client.resolve(approval_id, view, approve=approve,
-                                                                           answers=answers))
+    try:
+        sandbox_chat.signed_in(item.sandbox_id, lambda client: client.resolve(approval_id, view, approve=approve,
+                                                                               answers=answers))
+    except sandbox_chat.SandboxUnreachable:  # It may have got the answer.
+        raise
+    except sandbox_chat.SandboxChatError:
+        if not view.get("questions"):
+            approval_gate.approval_not_used(card)
+        raise
     exchange = sandbox_chat.signed_in(item.sandbox_id, lambda client: client.follow(found.chat))
     return f"{done}\n{_exchange_text(item, exchange, went_on=True)}"
 

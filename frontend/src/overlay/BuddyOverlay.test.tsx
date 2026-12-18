@@ -622,6 +622,37 @@ describe('BuddyOverlay', () => {
     expect(screen.getByRole('button', { name: 'Deny' })).toBeDisabled();
   });
 
+  it('sends several actions, or a sandbox’s request, to the chat rather than approving them from one line', async () => {
+    const controller = fakeController({
+      projection: {
+        rows: [row('u1', 'user', 'Tidy up')],
+        generation: generation({
+          status: 'waiting_approval',
+          quiesced: true,
+          approval_id: 'approval-1',
+        }),
+      } as ClientState['projection'],
+    });
+    const read = controller.approval;
+    controller.approval = vi.fn(async (...args: Parameters<typeof read>) => ({
+      ...(await read(...args)),
+      question: 'Allow these 2 actions?',
+      actions: ['Run shell command: npm test', "Delete file: 'notes.txt'"],
+    }));
+    const platform = nativePlatform();
+    renderOverlay(controller, platform);
+
+    expect(await screen.findByText('Allow these 2 actions?')).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
+    fireEvent.keyDown(screen.getByRole('textbox', { name: 'Buddy message' }), {
+      key: 'Enter',
+      ctrlKey: true,
+    });
+    expect(controller.intent).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Review' }));
+    await waitFor(() => expect(platform.calls).toContain('showMainWindow'));
+  });
+
   it('docks, hides and opens the full thread through the host', async () => {
     const buddyPlacement = vi.fn().mockResolvedValue({
       status: 'ok',

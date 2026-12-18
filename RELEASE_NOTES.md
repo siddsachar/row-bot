@@ -136,7 +136,10 @@ find. 5.5.2 arrives through background updates. If the Updates page keeps loadin
   older one. (#1497)
 - **Buddy's Stop button** - the red Stop on Buddy's pill has the same shape as the buttons beside it. (#1501)
 - **A sandbox's approvals and questions** - Approve, Deny or a choice in your main chat reaches the sandbox the first
-  time; the same card no longer comes back. A request that changed while its card was up is asked again. (#1503)
+  time; the same card no longer comes back. The card now says what you approve: the file, the command or the address. A
+  request that changed while its card was up is asked again, and the card says so. (#1503)
+- **Approvals for several actions** - when Row-Bot asks for several actions at once, the card lists every one of them,
+  not only the first. A text too long for the card says it was cut, and how long it is. (#1503)
 - **Paying on a website** (Payments, preview) - your answer to the payment card counts the first time, and the shop's
   button is pressed once. (#1503)
 - **Chats that message each other** - Deny on "Keep going?" now stops the message, and a chat that waited for your

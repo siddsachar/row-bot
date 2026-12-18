@@ -1172,7 +1172,7 @@ def test_its_approval_is_the_persons_own_card_at_every_level_and_only_their_appr
     [card] = asked  # Asked even under Auto and Hands-off: only the person answers what a sandbox waits on.
     assert card["question"] == "Demo sandbox asks: Send an email"
     assert card["description"] == "To customer@example.test"
-    assert card["sandbox"] == {"name": "Demo",
+    assert card["sandbox"] == {"name": "Demo", "action": "Send an email",
                                "hint": "It goes ahead this once, in the sandbox, with whatever it's connected to."}
     assert card["person_only"] is True
     assert talk.resolved == [("appr-1", approved, None)]

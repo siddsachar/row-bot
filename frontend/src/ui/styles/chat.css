@@ -1261,6 +1261,39 @@ button.conversation-waiting-chip:hover {
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 8;
 }
+/* Several actions one yes covers: each on its own line, none left out; a long one ends in "…", Details has it all. */
+.approval-card-actions-list {
+  display: grid;
+  gap: 4px;
+  margin: 2px 0 0;
+  padding-inline-start: 20px;
+  color: var(--text-secondary);
+}
+.approval-card-actions-list span {
+  display: -webkit-box;
+  overflow: hidden;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 6;
+}
+.approval-card-actions-list li::marker {
+  color: var(--text-muted);
+}
+.approval-detail .approval-card-actions-list span {
+  -webkit-line-clamp: none;
+}
+.approval-card-changed {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 2px 0;
+  color: var(--status-warning-text);
+  font-weight: var(--weight-medium);
+}
+.approval-card-changed svg {
+  flex: none;
+}
 .approval-detail-reason {
   white-space: pre-wrap;
   overflow-wrap: anywhere;

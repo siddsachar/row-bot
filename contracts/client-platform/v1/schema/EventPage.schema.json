@@ -389,6 +389,16 @@
           "title": "Action Label",
           "type": "string"
         },
+        "actions": {
+          "items": {
+            "maxLength": 16384,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 200,
+          "title": "Actions",
+          "type": "array"
+        },
         "app": {
           "anyOf": [
             {
@@ -414,6 +424,11 @@
           ],
           "default": null,
           "title": "Approval Id"
+        },
+        "changed": {
+          "default": false,
+          "title": "Changed",
+          "type": "boolean"
         },
         "folder": {
           "default": "",
@@ -465,7 +480,7 @@
         },
         "reason": {
           "default": "",
-          "maxLength": 1024,
+          "maxLength": 16384,
           "title": "Reason",
           "type": "string"
         },
@@ -3174,6 +3189,12 @@
     "SandboxAsking": {
       "additionalProperties": false,
       "properties": {
+        "action": {
+          "default": "",
+          "maxLength": 180,
+          "title": "Action",
+          "type": "string"
+        },
         "hint": {
           "default": "",
           "maxLength": 160,

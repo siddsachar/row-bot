@@ -460,6 +460,16 @@ def goes_on(conversation_id: str, *, paused: str, generation_id: str) -> None:
                      (generation_id, conversation_id, paused))
 
 
+def never_goes_on(conversation_id: str, paused: set[str]) -> None:
+    """These turns waited for the person and end unanswered (Stop, a day without an answer, a new message): so do
+    the messages they answered, and the next waiting message is delivered."""
+    def run() -> None:  # On its own: the caller holds the platform's command lock, taken after _DELIVERY.
+        for generation_id in paused:
+            after_turn(conversation_id, generation_id=generation_id, status="stopped", reply="")
+    if paused := {generation_id for generation_id in paused if generation_id}:
+        threading.Thread(target=run, name="linked-ended", daemon=True).start()
+
+
 def after_turn(conversation_id: str, *, generation_id: str, status: str, reply: str) -> None:
     """A turn ended: answer the message that started it, and deliver the next waiting message."""
     if status == "waiting_approval":

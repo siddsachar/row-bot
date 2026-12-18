@@ -39,13 +39,36 @@ def test_approval_context_has_truthful_unknown_risk_and_multi_action_scope():
     assert projected["safe_argument_summary"] == ""
 
 
+def test_one_yes_for_several_actions_names_every_one_of_them():
+    projected = project_approval_context([
+        {"tool": "run_command", "description": "Run shell command: npm test", "args": {"command": "npm test"}},
+        {"tool": "workspace_delete_file", "description": "Delete file: 'notes.txt'"},
+        {"tool": "calendar_create", "question": "Invite 3 people to Planning?", "description": "Monday at 10:00"},
+    ])
+    assert projected["question"] == "Allow these 3 actions?"
+    assert projected["actions"] == ["Run shell command: npm test", "Delete file: 'notes.txt'",
+                                    "Invite 3 people to Planning?\nMonday at 10:00"]
+    assert all(action in projected["reason"] for action in projected["actions"]), "surfaces that show one text too"
+    assert projected["safe_argument_summary"] == "", "never only the first one's"
+
+
+def test_a_text_too_long_for_a_card_says_it_was_cut_and_how_long_it_is():
+    command = "echo " + "a" * 9_000 + " && rm -rf notes"
+    whole = project_approval_context({"tool": "run_command", "description": command})
+    assert whole["reason"] == command, "a long command is shown to its end"
+
+    longer = "echo " + "a" * 40_000 + " && rm -rf notes"
+    cut = project_approval_context({"tool": "run_command", "description": longer})["reason"]
+    assert len(cut) <= 16_000 and cut.endswith("… (cut here: 40,021 characters in all)")
+
+
 def test_what_a_sandbox_waits_on_is_named_for_it_on_its_card():
     asked = {"tool": "sandbox", "question": "Demo sandbox asks: Send an email", "description": "To a customer",
              "args": {}, "sandbox": {"name": "Demo", "hint": "It goes ahead this once, in the sandbox."}}
     projected = project_approval_context(asked)
     assert projected["question"] == "Demo sandbox asks: Send an email"
     assert projected["reason"] == "To a customer"
-    assert projected["sandbox"] == {"name": "Demo", "hint": "It goes ahead this once, in the sandbox."}
+    assert projected["sandbox"] == {"name": "Demo", "hint": "It goes ahead this once, in the sandbox.", "action": ""}
     assert "sandbox" not in project_approval_context([asked, {"tool": "second"}]), "only a card of its own"
 
 

@@ -216,10 +216,10 @@ def test_a_chain_asks_the_person_to_keep_going_after_ten_messages(linked, platfo
     settle(platform, "conversation-b", "conversation-a")
 
 
-@pytest.mark.parametrize("approved", [True, False])
-def test_the_persons_answer_to_a_long_chain_holds_when_the_turn_goes_on_and_its_reply_goes_back(
-        linked, platform, monkeypatch, approved):  # noqa: F811
-    """The Agent's real graph in a real turn: it pauses at the card, and goes on from it as another run."""
+@pytest.fixture
+def long_chain(linked, platform, monkeypatch):  # noqa: F811
+    """conversation-b's eleventh message in a row, in the Agent's real graph and a real turn of conversation-a, which
+    pauses at "Keep going?": its waiting cards, as a function."""
     from row_bot import agent, threads
     from row_bot.tools.linked_conversations_tool import LinkedConversationsTool
     from tests.helpers.learning_turns import AgentTurns, ScriptedModel, asks, call, says
@@ -245,14 +245,65 @@ def test_the_persons_answer_to_a_long_chain_holds_when_the_turn_goes_on_and_its_
                 "SELECT id FROM approval_requests WHERE source_thread_id = 'conversation-a' AND status = 'pending'")]
 
     assert linked._deliver("conversation-a")
-    [asked] = waits()  # The eleventh message asks the person.
+    return waits
+
+
+def said(platform, conversation_id: str) -> list[str]:  # noqa: F811
+    return [block["text"] for row in rows(platform, conversation_id) for block in row["blocks"] if block.get("text")]
+
+
+@pytest.mark.parametrize("approved", [True, False])
+def test_the_persons_answer_to_a_long_chain_holds_when_the_turn_goes_on_and_its_reply_goes_back(
+        linked, platform, long_chain, approved):  # noqa: F811
+    [asked] = long_chain()
     platform._resolve_approval(asked, {"decision": "approve" if approved else "reject"})
-    assert not waits(), "one answer, one card"
+    assert not long_chain(), "one answer, one card"
     settle(platform, "conversation-a", "conversation-b")
 
-    got = [block["text"] for row in rows(platform, "conversation-b") for block in row["blocks"] if block.get("text")]
+    got = said(platform, "conversation-b")
     assert any("And again." in text for text in got) is approved
     assert any("That's where it stands." in text for text in got), "its answer still goes back to who asked"
+
+
+@pytest.mark.parametrize("ends", ["stop", "a day without an answer"])
+def test_a_paused_turn_that_never_goes_on_ends_its_message_and_the_next_one_is_delivered(
+        linked, platform, long_chain, ends):  # noqa: F811
+    from datetime import datetime, timedelta
+
+    assert long_chain()
+    linked._insert(source_id="conversation-b", target_id="conversation-a", kind="message", status="queued",
+                   message="Something else.", hops=1, reply_expected=0)
+    if ends == "stop":
+        platform.stop_conversation("conversation-a")
+    else:
+        platform.withdraw_stale_approvals(datetime.now() + timedelta(days=2))
+    settle(platform, "conversation-a", "conversation-b")
+
+    assert not long_chain()
+    assert any("Something else." in text for text in said(platform, "conversation-a"))
+    assert not any("And again." in text for text in said(platform, "conversation-b"))
+
+
+def test_an_answer_whose_turn_could_not_start_can_be_given_again_and_the_chain_holds(
+        linked, platform, long_chain, monkeypatch):  # noqa: F811
+    from row_bot.application.client_platform import ClientPlatformError
+
+    [asked] = long_chain()
+    admit = platform.admit_execution
+
+    def full(*_args, **_kwargs):
+        monkeypatch.setattr(platform, "admit_execution", admit)
+        raise ClientPlatformError("dependency_unavailable")
+
+    monkeypatch.setattr(platform, "admit_execution", full)
+    with pytest.raises(ClientPlatformError):
+        platform._resolve_approval(asked, {"decision": "approve"})
+    assert long_chain() == [asked], "the answer wasn't used, so the card still waits"
+
+    platform._resolve_approval(asked, {"decision": "reject"})
+    settle(platform, "conversation-a", "conversation-b")
+    assert not any("And again." in text for text in said(platform, "conversation-b")), "only the answer used counts"
+    assert any("That's where it stands." in text for text in said(platform, "conversation-b"))
 
 
 def test_a_turn_starts_at_most_three_conversations_and_proposes_the_rest(linked, platform):  # noqa: F811

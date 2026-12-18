@@ -375,6 +375,16 @@ def person_approval(
     return outcome == "allow", line
 
 
+def approval_not_used(payload: dict[str, Any]) -> None:
+    """The person's answer came too late: what it was for had been settled elsewhere. The tool's result says so in its
+    own words, with no line that it was approved or denied, and the activity log never says a yes was used."""
+
+    decisions = _decisions_var.get()
+    if decisions and decisions[-1] in {APPROVAL_GIVEN, APPROVAL_DENIED}:
+        decisions.pop()
+    _activity_note("decided", {**payload, "person_only": True}, current_approval_mode(), outcome="changed", by="person")
+
+
 def person_answer(card: dict[str, Any], *, binding: str) -> Any:
     """The person's answer to a question card, only for exactly *binding* (what the question was made from).
 
@@ -385,7 +395,8 @@ def person_answer(card: dict[str, Any], *, binding: str) -> Any:
     noted = _activity_var.set(None)  # A question's pause is no approval's row in the activity log.
     try:
         return _decide({"tool": str(card.get("tool") or ""), "label": "Question", "binding": str(binding)},
-                       approval_mode=current_approval_mode(), approval_callback=lambda _payload: _interrupt(card),
+                       approval_mode=current_approval_mode(),
+                       approval_callback=lambda asked: _interrupt({**card, "changed": asked.get("changed") is True}),
                        person_only="Only you can answer this.")[0]
     finally:
         _activity_var.reset(noted)
@@ -563,6 +574,13 @@ def _person_line(mode: str, response: Any, reason: str) -> str:
     return after_review(line, reason) if reason else line
 
 
+def _record_of(payload: dict[str, Any], review: str | None, reason: str = "") -> dict[str, Any]:
+    """The answer list's record of a question; one bound to its arguments keeps its tool, to tell it changed."""
+
+    return {_RECORD_KEY: question_id(payload), "review": review, "reason": reason,
+            **({"bound": str(payload.get("tool") or "")} if payload.get("binding") else {})}
+
+
 def _with_review(payload: dict[str, Any], reason: str) -> dict[str, Any]:
     """The card the person is asked with: the reviewer's reason, and the scope a rule from it would cover."""
 
@@ -684,6 +702,7 @@ def _decide_in_graph(payload: dict[str, Any], *, mode: str, risks: Iterable[str]
 
     question = question_id(payload)
     kept = ledger.kept
+    bound = payload.get("binding") and str(payload.get("tool") or "")
     index = ledger.advance()
     while index < len(kept):
         entry = kept[index]
@@ -702,6 +721,8 @@ def _decide_in_graph(payload: dict[str, Any], *, mode: str, risks: Iterable[str]
                     response = False
                 return response, _person_line(mode, response, reason)
         # Another question's entry (one this run didn't ask again), or an answer kept for none: pass it.
+        if bound and _asked_the_person(entry) and entry.get("bound") == bound:
+            payload = {**payload, "changed": True}  # This question as it was when they answered: its card says so.
         index = ledger.advance()
     if index != len(kept):
         # Can't happen while every card reads the list in order; if it does, no kept or waiting answer
@@ -769,20 +790,19 @@ def _decide_afresh(payload: dict[str, Any], *, mode: str, risks: Iterable[str], 
     if person_only:
         reason = person_only
         if ledger is not None:
-            ledger.append({_RECORD_KEY: question_id(payload), "review": "ask", "reason": reason})
+            ledger.append(_record_of(payload, "ask", reason))
     elif mode == "auto":
         from row_bot.approval_review import review
 
         verdict = review(payload, risks=risks)
         reason = verdict.reason
         if ledger is not None:
-            ledger.append({_RECORD_KEY: question_id(payload), "review": "approve" if verdict.approved else "ask",
-                           "reason": reason})
+            ledger.append(_record_of(payload, "approve" if verdict.approved else "ask", reason))
         if verdict.approved:
             _decided_by("reviewer", reason)
             return True, approved_by_reviewer(reason)
     elif ledger is not None:
-        ledger.append({_RECORD_KEY: question_id(payload), "review": None, "reason": ""})
+        ledger.append(_record_of(payload, None))
     _asking(payload, mode, reason)
     response = ask(_with_review(payload, reason))
     return response, _person_line(mode, response, reason)
