@@ -199,3 +199,15 @@ def test_scheduler_is_idempotent_and_disabled_for_dev_installs(tmp_path, monkeyp
     updater.stop_update_scheduler()
 
     assert updater._scheduler_thread is None
+
+
+def test_open_windows_hear_of_an_update_found_by_itself(tmp_path, monkeypatch, reload_for_data_dir) -> None:
+    from row_bot.application import live_updates as live_module
+
+    updater = _reload_updater(reload_for_data_dir, tmp_path)
+    live = live_module.LiveUpdates()
+    monkeypatch.setattr(live_module, "live_updates", live)
+    monkeypatch.setattr(updater, "_fetch_releases_payload", lambda channel: [])
+    monkeypatch.setattr(updater, "get_engine", lambda: None)
+    updater.scheduler_tick()
+    assert live.frame()["topics"]["monitor"] >= 2  # it started, and it ended

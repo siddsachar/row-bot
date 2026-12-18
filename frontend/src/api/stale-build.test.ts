@@ -15,8 +15,7 @@ function page(served: string | Error, running = 'index-Old111.js') {
     document: { querySelector: () => script },
     location: { reload: vi.fn() },
   });
-  reloadAfterUpdate(target);
-  return target;
+  return Object.assign(target, { check: reloadAfterUpdate(target) });
 }
 async function failedLoad(target: EventTarget) {
   target.dispatchEvent(new Event('vite:preloadError'));
@@ -37,5 +36,16 @@ describe('a page left open across an update (#568)', () => {
     await failedLoad(away);
     expect(same.location.reload).not.toHaveBeenCalled();
     expect(away.location.reload).not.toHaveBeenCalled();
+  });
+});
+
+describe('an answer this build does not understand', () => {
+  it('reloads only when Row-Bot serves another build', async () => {
+    const updated = page('index-New222.js');
+    await updated.check();
+    expect(updated.location.reload).toHaveBeenCalledOnce();
+    const same = page('index-Old111.js');
+    await same.check();
+    expect(same.location.reload).not.toHaveBeenCalled();
   });
 });

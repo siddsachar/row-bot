@@ -329,6 +329,10 @@ def _notify() -> None:
             cb(st)
         except Exception:
             logger.exception("Updater listener raised")
+    # Open windows read the update again (Settings › Updates, the sidebar's link).
+    from row_bot.application.live_updates import publish
+
+    publish("monitor")
 
 
 def is_checking() -> bool:

@@ -299,6 +299,11 @@ export class ClientController {
   readonly live: LiveUpdates;
   private liveUpdates = true;
   /**
+   * Told when an answer isn't one this page understands: Row-Bot was updated
+   * while the page stayed open, and its new build does.
+   */
+  onRefusedAnswer: () => void = () => undefined;
+  /**
    * A window that never shows app-wide state (Buddy's stage and pill) opens
    * no live-updates stream: the app's windows share six connections to the
    * server. Call before `start`.
@@ -680,6 +685,7 @@ export class ClientController {
     // mends itself (SB9): reconnecting, not the red banner kept for an
     // offline device (R12).
     const failure = failureStatus(safe);
+    if (failure === 'incompatible') this.onRefusedAnswer();
     const status =
       failure === 'disconnected' && this.online ? 'reconnecting' : failure;
     if (status === 'unauthorized' || status === 'incompatible') {
@@ -2486,6 +2492,8 @@ export class ClientController {
         clientError(error).recovery === 'authenticate'
       )
         this.failed(error);
+      if (failureStatus(clientError(error)) === 'incompatible')
+        this.onRefusedAnswer();
       throw error;
     }
   }

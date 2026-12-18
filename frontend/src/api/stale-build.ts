@@ -1,6 +1,5 @@
 type Page = {
   addEventListener(type: string, listener: EventListener): void;
-  removeEventListener(type: string, listener: EventListener): void;
   fetch(input: string, init?: RequestInit): Promise<Response>;
   document: { querySelector(selector: string): Element | null };
   location: { reload(): void };
@@ -12,9 +11,10 @@ const ENTRY = /index-[\w-]+\.js/;
  * After an update, a page still running the old build can't load the parts
  * it hasn't opened yet: their files are gone (#568). When one fails to load
  * and Row-Bot now serves a different build, reload to the new one. A load
- * that failed for any other reason shows its error as before.
+ * that failed for any other reason shows its error as before. Returns that
+ * check, for an answer of Row-Bot's this build doesn't understand.
  */
-export function reloadAfterUpdate(page: Page = window): () => void {
+export function reloadAfterUpdate(page: Page = window): () => Promise<void> {
   let checking = false;
   const check = async () => {
     if (checking) return;
@@ -36,5 +36,5 @@ export function reloadAfterUpdate(page: Page = window): () => void {
     }
   };
   page.addEventListener('vite:preloadError', check);
-  return () => page.removeEventListener('vite:preloadError', check);
+  return check;
 }
