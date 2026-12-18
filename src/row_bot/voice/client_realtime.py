@@ -23,7 +23,7 @@ from uuid import uuid4
 from row_bot.voice.agent_bridge import VoiceAgentBridge
 from row_bot.voice.client_transport import (
     ClientDictationTransport, DictationError, DictationHandle, DictationOperation,
-    DictationOwner, REALTIME_LEASE_SECONDS, _CONVERSATION, _uuid,
+    DictationOwner, REALTIME_LEASE_SECONDS, REALTIME_SESSION_SECONDS, _CONVERSATION, _uuid,
 )
 from row_bot.voice.tickets import RedeemedTicket, VoiceTicket, VoiceTickets
 
@@ -194,7 +194,7 @@ class ClientRealtimeTransport:
             ("stopping" if lease.starting or lease.operation or live else "stopped") if lease.revoked
             else self.coordinator.realtime_state,
             not lease.starting and lease.operation is None and not live,
-            max(0, int((min(lease.expires, lease.started_at + 600) - self._transport._clock()) * 1000)),
+            max(0, int((min(lease.expires, lease.started_at + REALTIME_SESSION_SECONDS) - self._transport._clock()) * 1000)),
             lease.run_id or None, lease.realtime.transport if lease.realtime is not None else "openai_realtime")
 
     def start(self, owner: DictationOwner, *, request_id: str, validate: Callable[[], None],
@@ -301,10 +301,13 @@ class ClientRealtimeTransport:
             lease = self._lease(owner, handle)
             return _generation_id(self._active(owner)) or lease.run_id
 
-    def keepalive(self, owner: DictationOwner, handle: DictationHandle) -> None:
+    def keepalive(self, owner: DictationOwner, handle: DictationHandle) -> float:
+        """Keep the lease of a live socket; the seconds its call still has."""
         with self.coordinator._dictation_lock:
             lease = self._lease(owner, handle)
-            lease.expires = min(self._transport._clock() + REALTIME_LEASE_SECONDS, lease.started_at + 600)
+            now, ends = self._transport._clock(), lease.started_at + REALTIME_SESSION_SECONDS
+            lease.expires = min(now + REALTIME_LEASE_SECONDS, ends)
+            return ends - now
 
     def snapshot(self, owner: DictationOwner, handle: DictationHandle, *,
                  validate: Callable[[], None]) -> RealtimeSnapshot:

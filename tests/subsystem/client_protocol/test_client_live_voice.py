@@ -470,7 +470,7 @@ def test_a_front_that_sees_images_is_shown_stills_at_a_low_rate_while_sharing(li
         socket.send_text(json.dumps({"type": "share", "source": "camera"}))
         assert until(socket, "sharing")["source"] == "camera"
         show(b"GIF89a" + b"\0" * 32)
-        assert until(socket, "error")["code"] == "voice_still_refused"
+        assert until(socket, "notice")["code"] == "voice_still_refused"
         show(still)
         show(still)
         socket.send_text(json.dumps({"type": "share", "source": None}))
@@ -487,5 +487,34 @@ def test_a_front_that_cannot_take_images_is_never_shown_one(live):
     with live.client.websocket_connect(LIVE, headers=ORIGIN) as socket:
         assert hello(socket, started)["sees_images"] is False
         socket.send_text(json.dumps({"type": "share", "source": "screen"}))
-        assert until(socket, "error")["code"] == "voice_share_unavailable"
+        assert until(socket, "notice")["code"] == "voice_share_unavailable"
         socket.send_text(json.dumps({"type": "end"}))
+
+
+@pytest.mark.parametrize("provider", ["openai", "gemini"])
+def test_a_call_is_told_a_minute_before_its_time_is_up_and_then_ends_with_the_reason(live, provider):
+    transport, clock = live.service.realtime._transport, FakeClock()
+    transport._clock = transport.coordinator._dictation_clock = clock
+    started = start(live, provider)
+    with live.client.websocket_connect(LIVE, headers=ORIGIN) as socket:
+        hello(socket, started)
+        lease = transport.coordinator._dictation_lease
+
+        def at(seconds: float) -> None:
+            """Move the call on to *seconds*, its lease kept on the way as a live page's is."""
+            while clock.now < lease.started_at + seconds:
+                clock.now = min(clock.now + 100, lease.started_at + seconds)
+                for _ in range(200):
+                    if lease.expires >= min(clock.now + 120, lease.started_at + 600):
+                        break
+                    time.sleep(0.01)
+
+        at(539)
+        # Nothing was said yet: the next thing told is the answer to this.
+        socket.send_text(json.dumps({"type": "share", "source": "picture frame"}))
+        assert until(socket, "notice")["code"] == "voice_share_unavailable"
+        at(541)
+        assert until(socket, "notice")["code"] == "voice_ending_soon"
+        at(599.5)
+        assert until(socket, "error")["code"] == "voice_time_up"
+    assert all(relay.closed for relay in live.relays)

@@ -228,6 +228,12 @@ it.
   menu there. If a check can't tell, Stop checking is beside it, so the chat can always send again. (#1531)
 - **Reloading while you talk** - after a reload, voice could say it was busy for up to 6 minutes. Now the new page can
   start it again at once, and a Live voice session that's cut off always ends its call with the provider. (#1526)
+- **Gemini Live calls that ended early** - a call broke off after 2 minutes of sharing your camera or screen, after 2
+  minutes on mute, and when Google ended its connection. Now it goes on.
+- **A picture that can't be sent** - in Live voice, one refused picture of what you share ended the call. Now the voice
+  bar says so and you keep talking.
+- **The end of a Live voice call** - a call lasts up to ten minutes. The voice bar now says when a minute is left, and
+  why the call ended.
 - **OpenAI Realtime** - Live voice says Listening only once the call is connected, so your first words aren't lost.
   (#1516)
 - **Dictate without ffmpeg** - Dictate and narrating in Show Row-Bot how work on a computer without ffmpeg; before,

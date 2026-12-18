@@ -8,13 +8,24 @@ events. The consult is asynchronous (``NON_BLOCKING``), so Gemini keeps talking
 while the agent works; its answer comes back as a ``toolResponse``. While the
 person shares their camera or screen, the host relays stills to it as video
 frames (at most one a second).
+
+Google ends a session after 2 minutes with video (15 without), a connection
+after about 10 and a socket it hears nothing on after 120 seconds. Compression
+lifts the first, resumption carries the call into a new connection when Google
+says it is ending the old one (``goAway``), and a moment of silence now and
+then keeps a muted call.
 """
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
+import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
+from time import monotonic
 from typing import Any
+
+from websockets.exceptions import ConnectionClosed
 
 from row_bot.voice.agent_bridge import realtime_bridge_tool_declarations
 from row_bot.voice.closing import close_apart
@@ -23,10 +34,15 @@ from row_bot.voice.live_front import RUN_ANSWER, RUN_STATUS, front_instructions
 from row_bot.voice.live_relay import LiveOutput, connect_socket
 from row_bot.voice.provider_base import VoiceProviderStatus, live_voice_status, provider_api_key
 
+logger = logging.getLogger(__name__)
+
 GEMINI_LIVE_URL = ("wss://generativelanguage.googleapis.com/ws/"
                    "google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent")
 GEMINI_LIVE_MODEL = "gemini-3.8-live"
 INPUT_RATE = 16000
+# Google closes a socket after 120 s without a message from the client; a WebSocket ping is none.
+QUIET_SECONDS = 60.0
+_SILENCE = b"\0\0" * (INPUT_RATE // 10)
 _CONSULT = "row_bot_agent_consult"
 # The bridge's consult runs while the front keeps talking (asynchronous function calling).
 _NON_BLOCKING = {_CONSULT}
@@ -80,6 +96,9 @@ class GeminiLiveProvider:
             "tools": [{"functionDeclarations": function_declarations()}],
             "inputAudioTranscription": {},
             "outputAudioTranscription": {},
+            # The oldest of a long call is dropped from what Gemini keeps, not the call.
+            "contextWindowCompression": {"slidingWindow": {}},
+            "sessionResumption": {},
         }}
 
     async def open_relay(self, instructions: str, *,
@@ -87,37 +106,70 @@ class GeminiLiveProvider:
         api_key = self._api_key()
         if not api_key:
             raise RuntimeError("Google API key is not configured.")
-        socket = await connect(GEMINI_LIVE_URL, headers={"x-goog-api-key": api_key})
-        relay = GeminiRelay(socket)
-        try:
-            await relay.open(self.setup_message(instructions=instructions))
-        except BaseException:  # Cut off too: nobody else has the connection to close it.
-            close_apart(relay.close)
-            raise
-        return relay
+        setup = self.setup_message(instructions=instructions)
+
+        async def open_socket(handle: str = "") -> Any:
+            """A connection that has taken the setup: a new session, or the one *handle* names, gone on with."""
+            if handle:
+                setup["setup"]["sessionResumption"] = {"handle": handle}
+            socket = await connect(GEMINI_LIVE_URL, headers={"x-goog-api-key": api_key})
+            try:
+                await socket.send(json.dumps(setup, ensure_ascii=False))
+                # Nothing else may be sent until Gemini has taken the setup.
+                while "setupComplete" not in _decode(await socket.recv()):
+                    pass
+            except BaseException:  # Cut off too: nobody else has the connection to close it.
+                close_apart(socket.close)
+                raise
+            return socket
+
+        return GeminiRelay(await open_socket(), reopen=open_socket)
 
 
 class GeminiRelay:
     """One Gemini Live session's socket: Row-Bot's events out of Gemini's messages."""
 
-    def __init__(self, socket: Any) -> None:
+    def __init__(self, socket: Any, *, reopen: Callable[[str], Awaitable[Any]] | None = None) -> None:
         self._socket = socket
+        self._reopen = reopen
+        # Held while the call moves to a new connection: what is said meanwhile goes there.
+        self._sending = asyncio.Lock()
+        self._sent_at = monotonic()
+        self._leaving = False  # Google said it is ending this connection.
+        self._handle = ""  # Where the call can go on from, and whether that is up to now.
+        self._resumable = False
         self._counter = 0
         self._heard = ""
         self._heard_item = ""
         self._turn: dict[str, Any] | None = None
         self._row_bot_next = False
         self._names: dict[str, str] = {}
+        self._left_open: set[str] = set()  # The calls made before the last move.
 
-    async def _send(self, message: dict) -> None:
-        await self._socket.send(json.dumps(message, ensure_ascii=False))
+    async def _send(self, message: dict) -> bool:
+        """False when the call moved first, and the tool call *message* answers stayed behind."""
+        data = json.dumps(message, ensure_ascii=False)
+        async with self._sending:
+            try:
+                await self._socket.send(data)
+            except ConnectionClosed:
+                if not self._goes_on(self._socket):
+                    raise
+                await self._move()
+                if "toolResponse" in message:
+                    return False
+                await self._socket.send(data)
+            self._sent_at = monotonic()
+            return True
 
-    async def open(self, setup: dict) -> None:
-        await self._send(setup)
-        # Nothing else may be sent until Gemini has taken the setup.
-        while True:
-            if "setupComplete" in _decode(await self._socket.recv()):
-                return
+    async def keep_alive(self) -> None:
+        """A tenth of a second of silence when nothing was sent for a while (the person is muted)."""
+        if monotonic() - self._sent_at >= QUIET_SECONDS:
+            await self.send_audio(_SILENCE)
+
+    async def audio_paused(self) -> None:
+        """The microphone stopped: Gemini answers what it heard instead of listening on for its end."""
+        await self._send({"realtimeInput": {"audioStreamEnd": True}})
 
     async def send_audio(self, pcm16: bytes) -> None:
         await self._send({"realtimeInput": {"audio": {
@@ -139,12 +191,19 @@ class GeminiRelay:
             except ValueError:
                 parsed = None
             response = parsed if isinstance(parsed, dict) else {"output": output.text}
+            if output.call_id in self._left_open:
+                # Nothing says the new connection knows the call: its answer goes there as Row-Bot's words.
+                if name != _CONSULT or output.silent:
+                    return False
+                return await self.send_output(LiveOutput(output.id, "final",
+                                                         str(response.get("answer") or output.text)))
             if name == _CONSULT:
                 # The agent's answer, said now; a silent result is only kept.
                 response = {**response, "scheduling": "SILENT" if output.silent else "INTERRUPT"}
                 self._row_bot_next = not output.silent
-            await self._send({"toolResponse": {"functionResponses": [{"id": output.call_id, "name": name,
-                                                                      "response": response}]}})
+            if not await self._send({"toolResponse": {"functionResponses": [
+                    {"id": output.call_id, "name": name, "response": response}]}}):
+                return await self.send_output(output)
             return name == _CONSULT and not output.silent
         if output.kind == "status" and self._turn is not None:
             return False  # A status waits for nothing: dropped while the front is speaking.
@@ -226,10 +285,50 @@ class GeminiRelay:
             actions += self._end_turn("response_done")
         return actions
 
+    def _note(self, message: dict) -> None:
+        """Where the call can go on from, and that this connection is about to end."""
+        update = message.get("sessionResumptionUpdate")
+        if isinstance(update, dict):
+            handle = str(update.get("newHandle") or "")
+            self._resumable = bool(update.get("resumable") and handle)
+            self._handle = handle if self._resumable else self._handle
+        self._leaving = self._leaving or "goAway" in message
+
+    def _goes_on(self, socket: Any) -> bool:
+        """Whether the call outlives *socket*: it moved already, or Google said the end was coming."""
+        return self._socket is not socket or bool(self._leaving and self._handle)
+
+    async def _move(self) -> None:
+        """Go on with the call in a new connection (``_sending`` is held)."""
+        await self._socket.close()
+        self._socket = await self._reopen(self._handle)
+        self._sent_at = monotonic()
+        self._leaving = self._resumable = False
+        self._left_open = set(self._names)
+        logger.info("Gemini Live went on in a new connection")
+
     async def actions(self) -> AsyncIterator[tuple]:
-        async for frame in self._socket:
-            for action in self.map_message(_decode(frame)):
+        while True:
+            socket = self._socket
+            try:
+                async for frame in socket:
+                    message = _decode(frame)
+                    self._note(message)
+                    for action in self.map_message(message):
+                        yield action
+                    if self._leaving and self._resumable and self._turn is None and not self._heard:
+                        break  # Between two turns, with time left.
+                else:
+                    if not self._goes_on(socket):
+                        return
+            except ConnectionClosed:
+                if not self._goes_on(socket):
+                    raise
+            for action in [*self._end_heard(), *self._end_turn("response_cancelled")]:
                 yield action
+            async with self._sending:
+                if self._socket is socket:
+                    await self._move()
 
 
 def _decode(frame: Any) -> dict:

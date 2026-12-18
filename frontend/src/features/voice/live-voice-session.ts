@@ -40,6 +40,7 @@ import {
   microphoneError,
   askingForMic,
   voiceError,
+  VoiceNotices,
   type VoiceOrb,
   type VoiceSnapshot,
 } from './voice-session';
@@ -97,7 +98,18 @@ const ERRORS: Record<string, string> = {
   realtime_provider_unavailable:
     'The provider isn’t responding. Try again in a moment.',
   realtime_disconnected: 'Live voice disconnected.',
+  voice_time_up:
+    'The call reached ten minutes, the most a Live voice call lasts. Start it again to go on talking.',
 };
+
+const NOTICES: Record<string, string> = {
+  voice_share_unavailable:
+    'This Live voice can’t see what you share, so nothing is sent.',
+  voice_still_refused:
+    'A picture of what you share couldn’t be sent. You can keep talking.',
+};
+const ENDING_SOON =
+  'This call ends in a minute: a Live voice call lasts up to ten minutes.';
 
 /** Only the whitelisted fields of one of the call's events, checked. */
 export function projectEvent(
@@ -150,6 +162,7 @@ const INITIAL: VoiceSnapshot = {
   // Live voice answers approvals on their cards only.
   approval: null,
   error: '',
+  notice: '',
   heard: null,
   unspoken: null,
   share: null,
@@ -176,6 +189,7 @@ export class LiveVoiceSession {
   private share: VoiceShare;
   private showing: ReturnType<typeof setInterval> | null = null;
   private presence: VoicePresence | null = null;
+  private notices = new VoiceNotices((notice) => this.set({ notice }), NOTICES);
   // OpenAI's call: its speech's loudness for Buddy, and the device choice it follows.
   private unfollowLevel: (() => void) | null = null;
   private unchoose: (() => void) | null = null;
@@ -454,6 +468,20 @@ export class LiveVoiceSession {
       case 'event_result':
         this.result(event);
         break;
+      case 'notice': {
+        const code = String(event.code ?? '');
+        if (code === 'voice_ending_soon') {
+          this.notices.stay(ENDING_SOON);
+          break;
+        }
+        // The host took no share: the camera or screen is let go of here too.
+        if (code === 'voice_share_unavailable') {
+          this.share.stop('', false);
+          this.showStills(false);
+        }
+        this.notices.say(code);
+        break;
+      }
       case 'error':
         this.finish(String(event.code ?? ''));
         break;
@@ -620,8 +648,10 @@ export class LiveVoiceSession {
     this.share.stop('', false);
     void this.runtime?.stop();
     setBuddyVoiceLevel(0);
+    this.notices.clear();
     this.set({
       orb: 'ended',
+      notice: '',
       error: code ? (ERRORS[code] ?? voiceError(code)) : '',
     });
     setBuddyListening(false);

@@ -1005,7 +1005,8 @@ class DuplexSession:
         """Start (``camera`` or ``screen``) or stop sharing; never while the model can't see images."""
         wanted = source if source in SHARE_SOURCES and self.sees_images and not self.paused else None
         if source and wanted is None:
-            await self.link.send_event({"type": "error", "code": "voice_share_unavailable"})
+            await self.link.send_event({"type": "notice", "code": "voice_share_paused" if self.sees_images
+                                        else "voice_share_unavailable"})
         if wanted != self.sharing:
             self.sharing = wanted
             self._still = None
@@ -1020,7 +1021,7 @@ class DuplexSession:
                 raise ValueError("voice_still_invalid")
             self._still = checked_still(data, self.sharing)
         except ValueError:
-            await self.link.send_event({"type": "error", "code": "voice_still_refused"})
+            await self.link.send_event({"type": "notice", "code": "voice_still_refused"})
             return
         if self._still_arrived is not None:
             self._still_arrived.set()

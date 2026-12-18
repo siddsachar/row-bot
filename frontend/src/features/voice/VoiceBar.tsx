@@ -10,6 +10,7 @@ import {
   CaptionsOff,
   Gauge,
   ImageOff,
+  Info,
   KeyRound,
   Keyboard,
   Languages,
@@ -424,6 +425,12 @@ export default function VoiceBar(props: {
         {Boolean(props.targets?.length) && (
           <p className="voice-bar-targets">
             Spoken requests can change {props.targets!.join(' and ')}
+          </p>
+        )}
+        {state.notice && (
+          <p className="voice-bar-notice" role="status">
+            <Info size={16} aria-hidden />
+            <span>{state.notice}</span>
           </p>
         )}
         {state.error && (
