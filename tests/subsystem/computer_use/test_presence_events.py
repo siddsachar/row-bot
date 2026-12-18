@@ -196,9 +196,10 @@ def test_buddys_stage_and_pill_are_never_apps_row_bot_can_use(turn, desktop):
     desktop.windows += [
         FakeWindow(pid=4003, window_id=906, process="python.exe", title="Row-Bot stage", bounds=(0, 0, 2560, 1440)),
         FakeWindow(pid=4003, window_id=907, process="python.exe", title="Row-Bot pill", bounds=(1040, 12, 480, 64)),
+        FakeWindow(pid=4003, window_id=908, process="python.exe", title="Row-Bot Buddy", bounds=(900, 900, 1040, 320)),
     ]
     listed = turn.call("list_apps")
-    assert "Row-Bot stage" not in listed and "Row-Bot pill" not in listed
+    assert not any(title in listed for title in ("Row-Bot stage", "Row-Bot pill", "Row-Bot Buddy"))
     assert "Notepad" in listed
 
 

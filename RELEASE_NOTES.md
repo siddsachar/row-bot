@@ -20,8 +20,8 @@ find. 5.5.2 arrives through background updates. If the Updates page keeps loadin
   When Row-Bot waits for a plain yes or no, the pill asks with Deny and Approve. Row-Bot itself can't press them.
   Wherever the pill can't show (Row-Bot in a browser, Linux), the slim Stop bar still does.
 - **A peek when a reply is done** - a finished reply shows one short line beside the desktop pet ("Done: …"), which
-  fades after a few seconds. Click it to open the chat. Approvals, questions and problems still open the full bubble
-  at once.
+  fades after a few seconds. Click it to open Buddy's bubble and read the reply. Approvals, questions and problems
+  still open the full bubble at once.
 - **"Show me where"** - ask how or where to do something yourself and Row-Bot marks it on screen with numbered steps:
   circles, boxes, arrows and labels. It clicks and types nothing. Show again walks the steps from the first.
   You can keep using the mouse meanwhile: marks don't wait for you, and each goes where its control is now. (#1511)
@@ -39,6 +39,11 @@ find. 5.5.2 arrives through background updates. If the Updates page keeps loadin
   show it, Row-Bot's own included.
 - **Fixed: the pet jumping on click** - on Windows displays scaled above 100%, the desktop pet jumped toward the
   top-left of the screen when clicked or moved. This came in with 5.5.0. (#1450)
+- **Fixed: Buddy flickering as its bubble opens** - the desktop pet jumped or blinked for a moment each time its
+  bubble, peek or right-click menu opened or closed. Now Buddy stays exactly where it is, and the bubble eases in and
+  out beside it, or just appears with reduced motion. Popping Buddy out no longer flashes a white box. (#1506)
+- **Fixed: Buddy on two screens (Windows)** - dragged between screens with different scaling, Buddy stays under the
+  cursor. Buddy is also put on top again each time it shows. (#1512)
 
 ### Computer Use
 
@@ -150,15 +155,29 @@ find. 5.5.2 arrives through background updates. If the Updates page keeps loadin
   still work without an account. (#1497)
 - **Updated to** - after you install a newer version yourself, Settings › Updates no longer says it was updated to the
   older one. (#1497)
+- **Installs in Settings** - while a voice, Cua Driver or Row-Bot's browser installs, its button says what it's
+  doing instead of "Checking…". (#1505)
 - **Buddy's Stop button** - the red Stop on Buddy's pill has the same shape as the buttons beside it. (#1501)
 - **Links with brackets** - a link whose address has brackets, as many Wikipedia pages do, opens the right page and no
-  longer leaves a stray bracket, in chats and in messages sent to Slack and Telegram. (#1500)
+  longer leaves a stray bracket, in chats, cards and guides, spoken answers, and messages sent to Slack and Telegram.
+  (#1500, #1507)
+- **Long chats** - steps from earlier replies no longer show again under every new one, and the start of a long open
+  chat is still there when you scroll back. (#1507)
+- **"Check message"** - no longer flashes by on every send. Only when a send couldn't be confirmed, the chat offers
+  Check if it was sent. (#1507)
+- **Buddy after a reply** - Buddy's line in the sidebar catches up as soon as a reply ends. It could say it was still
+  working for a while longer. (#1507)
 - **Claude plan** - Home says Claude signed you out only after you used Claude in Row-Bot. (#1468)
 - **Subscriptions** - a sign-in that connects in the dialog says Connected. (#1467)
 - **Updates on a Mac** - a Mac whose menu-bar app is older than 5.5.1 is offered the full installer. (#1458)
 - **Windows PowerShell** - the version Row-Bot reports comes from PowerShell itself, not an out-of-date registry
   entry. (#1461)
 - **Pages that reload** - a page closing a sheet as it reloads no longer hangs. (#1482)
+- **Voice after a reload** - if the page closes or reloads while you talk, Talk starts again at once. It could say
+  voice was busy for up to six minutes.
+- **Steps you opened stay open** - steps you open while Row-Bot works no longer close when the reply ends.
+- **Apps › Advanced** - the server list loads when an app you installed has saved settings.
+- **Home** - with For you on, Home says when it couldn't read your workflows or health checks.
 - **Self-improvement store** - a read during a save sees the previous store, never an empty one. (#1460)
 - **`row-bot --version`** - prints the version and exits. (#1485)
 - **Line endings on Windows** - saving over a file keeps its line endings. Files with Unix line endings were turned

@@ -7,6 +7,7 @@ import {
   latestResponse,
   overlayPhase,
   phaseLabel,
+  peekLine,
   plainText,
   progressLabel,
   stepsText,
@@ -61,12 +62,15 @@ describe('plainText', () => {
   it('reads Markdown as compact words without rendering anything', () => {
     expect(
       plainText(
-        '# Title\n\n**Bold** and `code` with [a link](https://x.test) and ![alt](y.png)\n\n- one\n2. two\n```js\nlet x\n```\n<b>tag</b>\r\n\n\n\nend',
+        '# Title\n\n**Bold** and `code` with [a link](https://x.test/a_(b)) and ![alt](y_(1).png)\n\n- one\n2. two\n```js\nlet x\n```\n<b>tag</b>\r\n\n\n\nend',
       ),
     ).toBe(
       'Title\n\nBold and code with a link and alt\n\none\ntwo\n\nlet x\n\ntag\n\nend',
     );
     expect(plainText('   ')).toBe('');
+    expect(
+      peekLine('See [ISBN](https://x.test/ISBN_(identifier)) first.'),
+    ).toBe('Done: See ISBN first.');
   });
 });
 

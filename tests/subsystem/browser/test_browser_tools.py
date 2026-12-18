@@ -406,23 +406,23 @@ def test_the_wait_counts_from_the_last_key_the_page_received_however_long_the_ty
 
 
 def test_while_the_person_uses_the_page_the_agent_waits_until_they_are_still(browser, page_open, monkeypatch):
-    monkeypatch.setattr(service_module, "PERSON_STILL_SECONDS", 0.4)
     browser.targets["e2"] = NEXT
     engine = browser.engine
     engine.person_input("conversation-a", [{"type": "mouse", "action": "down", "x": 5, "y": 5}])
-    waiting: list[str] = []
+    looks: list[tuple[str, list]] = []
 
-    def look() -> None:
-        time.sleep(0.15)
-        waiting.append(engine.pane_state("conversation-a")["waiting"])
+    def still_for(_engine, thread_id: str) -> float:
+        # The person is at the page for the first looks, then still.
+        looks.append((engine.pane_state(thread_id)["waiting"], list(browser.acts)))
+        return 0.0 if len(looks) < 4 else 60.0
 
-    threading.Thread(target=look).start()
-    started = time.monotonic()
+    monkeypatch.setattr(BrowserEngine, "person_still_for", still_for)
     result = _tool("browser_click", ref="e2")
 
-    assert waiting == ["Waiting while you use the page"]
-    assert time.monotonic() - started >= 0.2
-    assert result.endswith(": done") and engine.pane_state("conversation-a")["waiting"] == ""
+    # While it waited the pane said so, and nothing was done under the person's hand.
+    assert looks[1:4] == [("Waiting while you use the page", [])] * 3
+    assert len(browser.acts) == 1 and result.endswith(": done")
+    assert engine.pane_state("conversation-a")["waiting"] == ""
 
 
 def test_stop_ends_the_wait_while_the_person_uses_the_page(browser, page_open):

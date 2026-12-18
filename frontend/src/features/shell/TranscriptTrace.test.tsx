@@ -84,6 +84,51 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+// A disclosure says it toggled just after the click, as in a browser.
+const toggled = () => act(() => new Promise<void>((done) => setTimeout(done)));
+
+// What a test opened stays open for the next row with those steps: close it.
+afterEach(() => {
+  for (const details of document.querySelectorAll('details[open]')) {
+    (details as HTMLDetailsElement).open = false;
+    fireEvent(details, new Event('toggle'));
+  }
+});
+
+it('keeps what you opened while it ran open in the stored row that replaces it', async () => {
+  const pending = {
+    ...groups[0],
+    status: 'pending' as const,
+    items: [{ ...groups[0].items[0], status: 'pending' as const }],
+  };
+  const live = render(
+    <TranscriptTrace
+      conversation="conversation-a"
+      groups={[pending]}
+      live={{ running: true }}
+    />,
+  );
+  openRow();
+  fireEvent.click(
+    row().querySelector('.activity-step-details > summary') as HTMLElement,
+  );
+  await toggled();
+  live.unmount();
+
+  // The turn ended: its saved row takes the live row's place.
+  const saved = render(
+    <TranscriptTrace conversation="conversation-a" groups={groups} />,
+  );
+  expect(row().querySelector('details')).toHaveAttribute('open');
+  expect(step()).toHaveAttribute('open');
+  // Closed by the person, it stays closed.
+  openRow();
+  await toggled();
+  saved.unmount();
+  render(<TranscriptTrace conversation="conversation-a" groups={groups} />);
+  expect(row().querySelector('details')).not.toHaveAttribute('open');
+});
+
 it('shows one quiet collapsed line per turn with stable status hooks', () => {
   render(<TranscriptTrace conversation="conversation-a" groups={groups} />);
   expect(row()).toHaveAttribute('data-trace-status', 'succeeded');
@@ -1173,7 +1218,7 @@ const browserTurn: TranscriptTraceGroup[] = [
         group_kind: 'browser',
         safe_input: '',
         safe_summary:
-          'Opened https://www.wikipedia.org/wiki/Tea.\nPage: Tea - Wikipedia (https://www.wikipedia.org/wiki/Tea)',
+          'Opened https://www.wikipedia.org/wiki/Tea.\nPage: Tea (drink) - Wikipedia (https://www.wikipedia.org/wiki/Tea_(drink))',
         specialization: null,
       },
     ],

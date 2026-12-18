@@ -1,9 +1,11 @@
 """The desktop pet's OS adapter on this machine: it loads, reads the cursor and
 lists other apps' windows as bare frames (read-only), and on macOS lets the
-click that brings Row-Bot forward reach the pet. No window is shown."""
+click that brings Row-Bot forward reach the pet and its window go where it is
+put. No window is shown."""
 
 from __future__ import annotations
 
+import ctypes
 import math
 import sys
 from types import SimpleNamespace
@@ -72,5 +74,57 @@ def test_on_macos_one_click_reaches_the_pet_while_other_windows_keep_webkits_ans
     assert first_click(main_view) == webkit(main_view, click_on(main_view))
 
 
+@pytest.mark.skipif(sys.platform != "darwin", reason="AppKit's menu-bar rule is macOS's")
+def test_on_macos_the_pets_window_goes_where_it_is_put_even_past_the_menu_bar():
+    """AppKit keeps a titled window (pywebview's frameless ones are) below the menu bar. The pet's window has
+    empty room above Buddy, so that pushed Buddy off the window it sits on. No window is shown."""
+    import AppKit
+    from webview.platforms.cocoa import BrowserView
+
+    def window():
+        return BrowserView.WindowHost.alloc().initWithContentRect_styleMask_backing_defer_(
+            AppKit.NSMakeRect(0, 0, 200, 200), AppKit.NSWindowStyleMaskTitled, AppKit.NSBackingStoreBuffered, False)
+
+    pet, main = window(), window()
+    assert pet_native().prepare(SimpleNamespace(native=pet))
+    screen = AppKit.NSScreen.screens()[0]
+    above = AppKit.NSMakeRect(40, screen.frame().size.height - 100, 200, 200)  # half of it over the top edge
+
+    assert pet.constrainFrameRect_toScreen_(above, screen).origin.y == above.origin.y
+    assert main.constrainFrameRect_toScreen_(above, screen).origin.y < above.origin.y
+
+
 def test_elsewhere_there_is_no_adapter_and_the_pet_stays_an_ordinary_window():
     assert pet_native("linux") is None
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Win32's own window order")
+def test_on_windows_buddy_is_put_above_other_windows_without_moving_it_or_taking_the_keyboard():
+    native = pet_native()
+    asked: list[tuple] = []
+    native.user32 = SimpleNamespace(SetWindowPos=lambda *values: asked.append(values))
+    native.keep_on_top(SimpleNamespace(native=SimpleNamespace(Handle=SimpleNamespace(ToInt64=lambda: 77))))
+
+    (hwnd, after, *_box, flags), = asked
+    topmost = 2 ** (8 * ctypes.sizeof(ctypes.c_void_p)) - 1  # HWND_TOPMOST, -1
+    assert hwnd.value == 77 and after.value == topmost
+    stays, keeps_size, no_focus = 0x0002, 0x0001, 0x0010
+    assert flags & stays and flags & keeps_size and flags & no_focus and not flags & 0x0004
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Win32's own monitors")
+@pytest.mark.parametrize(("dpis", "mixed"), [([144], False), ([96, 96], False), ([144, 96], True), ([], False)])
+def test_on_windows_screens_of_different_scales_are_told_from_screens_of_one(monkeypatch, dpis, mixed):
+    native = pet_native()
+
+    class Dpi:
+        def __call__(self, monitor, _kind, across, down) -> int:
+            across._obj.value = down._obj.value = dpis[monitor - 1]
+            return 0
+
+    def monitors(_dc, _clip, visit, _data) -> bool:
+        return all(visit(number, None, None, 0) for number in range(1, len(dpis) + 1))
+
+    native.user32 = SimpleNamespace(EnumDisplayMonitors=monitors)
+    monkeypatch.setattr(native.ctypes, "windll", SimpleNamespace(shcore=SimpleNamespace(GetDpiForMonitor=Dpi())))
+    assert native.mixed_scales() is mixed

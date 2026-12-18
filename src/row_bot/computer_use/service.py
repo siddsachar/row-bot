@@ -63,7 +63,7 @@ SETUP_FIX = "Open Settings › System › Browser and computer use › Set up…
 _SHELL_TITLES = frozenset({
     "program manager", "windows input experience", "microsoft text input application", "task switching",
     "task view", "start", "search", "notification center", "action center", "new notification",
-    "row-bot stage", "row-bot pill",  # Buddy's stage: never an app to use (the model never sees it either).
+    "row-bot stage", "row-bot pill", "row-bot buddy",  # Buddy and its stage: never an app to use.
 })
 _SHELL_PROCESSES = frozenset({
     "textinputhost", "shellexperiencehost", "startmenuexperiencehost", "searchhost", "searchapp", "lockapp",

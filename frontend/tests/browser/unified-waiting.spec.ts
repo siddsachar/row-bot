@@ -113,7 +113,7 @@ test('a message waiting at Stop stays listed and goes with Send now', async ({
       .filter({ hasText: 'A message is waiting to be sent.' });
     await expect(alert).toBeVisible();
     await expect(
-      page.getByRole('button', { name: 'Check message', exact: true }),
+      page.getByRole('button', { name: 'Check if it was sent', exact: true }),
     ).toHaveCount(0);
     await expect(composer(page)).toHaveValue('A newer message');
     mark('refused');

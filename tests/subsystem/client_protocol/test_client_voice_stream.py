@@ -9,6 +9,8 @@ from __future__ import annotations
 import json
 import struct
 import threading
+import time
+from dataclasses import replace
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -16,6 +18,7 @@ import pytest
 from langchain_core.messages import AIMessage, ToolMessage
 from starlette.websockets import WebSocketDisconnect
 
+from row_bot.voice.client_transport import DictationError
 from row_bot.voice.coordinator import VoiceSessionCoordinator
 from tests.helpers.client_platform_fakes import CheckpointCommit, ScriptedAgentStream
 from tests.helpers.voice_fakes import (
@@ -113,6 +116,33 @@ def test_the_socket_needs_a_live_single_use_ticket(voice):
     url = f"/api/v1/conversations/{voice.conversation}/voice/talk/{handle['lease_id']}/ticket"
     identity = {"voice_session_id": handle["voice_session_id"], "server_epoch": handle["server_epoch"]}
     assert voice.client.post(url, headers=voice.headers, json=identity).status_code == 410
+
+
+def test_a_reloaded_page_starts_voice_at_once_but_never_over_a_live_session(voice):
+    started = _start(voice.client, voice.headers, voice.conversation, voice.body)
+    _, reloaded = bootstrap(voice.client)  # The same person's new page.
+    again = {**voice.body, "request_id": str(uuid4())}
+    url = f"/api/v1/conversations/{voice.conversation}/voice/talk"
+    with voice.client.websocket_connect(STREAM, headers={"Origin": "http://localhost"}) as socket:
+        socket.send_text(json.dumps({"type": "hello", "ticket": started["ticket"]}))
+        _until(socket, "ready")
+        busy = voice.client.post(url, headers=reloaded, json=again)
+        assert busy.status_code == 429 and busy.json()["code"] == "voice_session_busy"
+    # The old page went without ending voice: once its socket is gone, the new one isn't kept waiting.
+    deadline = time.monotonic() + 10
+    while (reply := voice.client.post(url, headers=reloaded, json=again)).status_code == 429:
+        assert time.monotonic() < deadline
+        time.sleep(0.01)
+    assert reply.status_code == 200, reply.text
+
+
+def test_another_devices_voice_session_is_never_taken_over(voice):
+    _start(voice.client, voice.headers, voice.conversation, voice.body)
+    transport = voice.service.dictation
+    holder = transport.coordinator._dictation_lease.owner
+    other = replace(holder, client_session_id=str(uuid4()), access_binding="session:another-device:http://localhost")
+    with pytest.raises(DictationError, match="voice_session_busy"):
+        transport.start(other, request_id=str(uuid4()), validate=lambda: None)
 
 
 def test_another_origin_or_a_stopped_lease_is_refused(voice):

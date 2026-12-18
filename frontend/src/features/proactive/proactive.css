@@ -804,6 +804,8 @@
 
 /* The desktop pet's moment bubble: smaller than its chat bubble. */
 .buddy-bubble[data-variant='moment'] {
+  top: calc(100% - 152px);
+  bottom: auto;
   width: 300px;
   height: auto;
   padding: 12px;

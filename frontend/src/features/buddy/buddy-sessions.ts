@@ -35,13 +35,20 @@ export function createBuddySessions(controller: ClientController) {
     if (disposed || !authentication || identity() !== authentication)
       throw new Error('authentication_required');
   };
-  // New activity in the open chat (a tool, a reply, an approval) is when
-  // Buddy's status moves, so its saved view is read soon (F19).
+  // New activity in the open chat (a tool, an approval), and its turn starting
+  // or ending, is when Buddy's status moves, so its saved view is read soon (F19).
+  const turn = () => {
+    const generation = controller.getSnapshot().projection?.generation;
+    return generation && `${generation.generation_id}:${generation.status}`;
+  };
   let activity = controller.getSnapshot().activity;
+  let generation = turn();
   const stopFollowing = controller.subscribe(() => {
     const current = controller.getSnapshot();
-    if (current.activity === activity) return;
+    const now = turn();
+    if (current.activity === activity && now === generation) return;
     activity = current.activity;
+    generation = now;
     if (current.selectedConversationId)
       entries.get(current.selectedConversationId)?.nudge();
   });
