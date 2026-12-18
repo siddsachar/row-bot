@@ -334,7 +334,7 @@ def test_one_answer_to_a_sandboxs_question_goes_to_it_once(host):
 
     activity_log.clear()
     chat = host(_tone("Warm", "Brief"))
-    # A question that waits is no approval: Settings › Activity doesn't list it.
+    # A question that waits is no approval: Settings â€º Activity doesn't list it.
     assert activity_log.flush() and activity_log.query(conversation="host-chat")[0] == []
 
     chat.pick(1)
@@ -347,6 +347,7 @@ def test_one_answer_to_a_sandboxs_question_goes_to_it_once(host):
 @pytest.mark.parametrize("changed", [_email("stranger@example.test"), _email("customer@example.test", "Pay me")])
 def test_a_request_that_changed_while_its_card_was_up_is_asked_again_and_the_old_answer_never_used(host, changed):
     chat = host(_email("customer@example.test"))
+    assert chat.card["question"] == "Demo sandbox asks: Send email"  # In words, never the tool's own name.
     assert chat.card["description"] == "Send an email to customer@example.test"
     chat.change_request(changed)  # What its card says, or only what its card leaves out.
 

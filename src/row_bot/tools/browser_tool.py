@@ -1409,7 +1409,10 @@ def _sandbox_question(item: Any, view: dict[str, Any]) -> dict[str, Any]:
 
 def _sandbox_approval(item: Any, view: dict[str, Any]) -> dict[str, Any]:
     """An approval the sandbox waits on, as the approval card the person knows, named for the sandbox."""
-    label = str(view.get("question") or view.get("action_label") or "An action")
+    from row_bot.approval_messages import plain_tool_call
+
+    # Without its own question, the tool it asks for, in words ("Run command").
+    label = str(view.get("question") or plain_tool_call(str(view.get("action_label") or "An action"), {}))
     detail = str(view.get("reason") or view.get("safe_argument_summary") or "")
     return {"tool": "sandbox", "label": label[:120], "question": _sandbox_asks(item, label, 240),
             "description": detail if detail and detail != label else label, "args": {},
