@@ -28,6 +28,8 @@ import logging
 from typing import Any
 from uuid import uuid4
 
+from row_bot.voice.closing import close_apart
+
 logger = logging.getLogger(__name__)
 
 OUTPUT_RATE = 24000
@@ -53,7 +55,8 @@ async def connect_socket(url: str, *, headers: dict[str, str]) -> Any:
     """The provider's WebSocket, from the host (the key goes in its headers, never in a page)."""
     from websockets.asyncio.client import connect
 
-    return await connect(url, additional_headers=headers, max_size=4 * 1024 * 1024, open_timeout=10)
+    return await connect(url, additional_headers=headers, max_size=4 * 1024 * 1024, open_timeout=10,
+                         close_timeout=2)
 
 
 async def run_live_socket(transport: Any, redeemed: Any, *, link: Any, receive: Callable[[], Awaitable[Any]],
@@ -269,12 +272,9 @@ async def run_live_socket(transport: Any, redeemed: Any, *, link: Any, receive: 
             task.cancel()
         if waiter is not None:
             waiter.cancel()
+        closing = close_apart(*([relay.close] if relay is not None else []),
+                              after=[*workers, *([waiter] if waiter is not None else [])])
         try:
-            await asyncio.gather(*workers, *([waiter] if waiter is not None else []), return_exceptions=True)
-            if relay is not None:
-                try:
-                    await relay.close()
-                except Exception:
-                    logger.debug("Live voice relay close failed", exc_info=True)
+            await asyncio.shield(closing)
         finally:  # However its end goes, it lets go of voice.
             transport.detach(redeemed, stop=stop_requested)

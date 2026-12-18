@@ -17,6 +17,7 @@ import logging
 import time
 from typing import Any, Literal, Protocol
 
+from row_bot.voice.closing import close_apart
 from row_bot.voice.client_transport import (
     LEASE_SECONDS,
     ClientDictationTransport,
@@ -371,11 +372,10 @@ async def run_socket_session(transport: DuplexTalkTransport, redeemed: RedeemedT
             task.cancel()
         if waiter is not None:
             waiter.cancel()
+        close_end = getattr(parts.end_of_turn, "close", None)
+        closing = close_apart(session.close, *([close_end] if close_end is not None else []),
+                              after=[*workers, *([waiter] if waiter is not None else [])])
         try:
-            await asyncio.gather(*workers, *([waiter] if waiter is not None else []), return_exceptions=True)
-            await session.close()
-            close_end = getattr(parts.end_of_turn, "close", None)
-            if close_end is not None:
-                await close_end()
+            await asyncio.shield(closing)
         finally:  # However its end goes, it lets go of voice.
             transport.detach(redeemed, stop=stop_requested)

@@ -133,6 +133,27 @@ def test_gemini_relay_opens_from_the_host_with_the_key_sends_the_setup_and_waits
                                                          "mimeType": "image/jpeg"}}}
 
 
+@pytest.mark.parametrize("provider", [GeminiLiveProvider, GrokVoiceProvider])
+def test_a_connection_cut_off_before_its_setup_is_taken_is_closed(provider):
+    class Stuck(FakeSocket):
+        async def send(self, data):
+            await asyncio.sleep(3600)
+
+    socket = Stuck()
+    connect, _ = connector(socket)
+
+    async def cut_off():
+        opening = asyncio.create_task(provider(api_key="synthetic").open_relay("Be brief.", connect=connect))
+        await asyncio.sleep(0.01)
+        opening.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await opening
+        await asyncio.sleep(0.01)
+
+    asyncio.run(cut_off())
+    assert socket.closed
+
+
 def test_gemini_messages_become_row_bot_events_and_its_consult_is_answered_with_a_tool_response():
     socket = FakeSocket()
     from row_bot.voice.gemini_live import GeminiRelay
