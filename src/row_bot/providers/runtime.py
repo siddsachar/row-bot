@@ -750,8 +750,10 @@ def provider_status(provider_id: str, *, refresh_tokens: bool = True) -> dict:
     if provider_id == "ollama":
         try:
             from row_bot.models import _ollama_reachable, list_local_models
+            from row_bot.providers.model_visibility import withheld
             running = _ollama_reachable()
-            count = len(list_local_models()) if running else 0
+            # As everywhere models are offered: without Learning's personal models.
+            count = sum(not withheld("ollama", name) for name in list_local_models()) if running else 0
         except Exception:
             running = False
             count = 0

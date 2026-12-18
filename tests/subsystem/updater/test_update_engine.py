@@ -506,6 +506,13 @@ def test_after_repair_the_version_left_is_offered_again_without_downloading(tmp_
     state = install_layout.read_state(layout.root)
     assert (state.active, state.previous) == ("5.2.1", "5.2.0")
 
+    # Switching forward with Repair leaves an older version: nothing to hold back.
+    _engine(layout, FakeTransport({})).rollback()
+    _engine(newer, FakeTransport({})).rollback()
+    state = install_layout.read_state(layout.root)
+    assert state.active == "5.2.1" and state.last_rollback["from"] == "5.2.0"
+    assert switcher.held_back(newer) is None
+
 
 def test_the_active_version_is_refused_before_anything_is_downloaded(tmp_path):
     layout = make_install(tmp_path)

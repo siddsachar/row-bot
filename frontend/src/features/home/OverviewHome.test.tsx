@@ -38,6 +38,7 @@ const runtime = vi.hoisted(() => ({
   taskRunReview: vi.fn(),
   command: vi.fn(),
   taskRun: vi.fn(),
+  localModelRuntime: vi.fn(async (): Promise<unknown> => null),
   waits: vi.fn(async () => ({ schema_version: 1, items: [] as unknown[] })),
   stopWait: vi.fn(async () => ({ schema_version: 1, items: [] })),
   dismissMemoryNotice: vi.fn(async () => ({ dismissed: true })),
@@ -409,6 +410,27 @@ it('first run: the "Choose a model" step is the only thing under the greeting', 
   expect(screen.queryByRole('textbox', { name: 'Ask Row-Bot' })).toBeNull();
   expect(screen.queryByRole('group', { name: 'Quick starts' })).toBeNull();
   expect(sections()).toEqual([]);
+});
+
+it('first run: the step follows a model Row-Bot is downloading', async () => {
+  runtime.localModelRuntime.mockResolvedValueOnce({
+    state: 'downloading',
+    build_installed: false,
+    models: [],
+    download: { done_bytes: 43, total_bytes: 100 },
+  });
+  show({
+    setup: setupSnapshot({
+      setup_complete: false,
+      needs_model: true,
+      completed_steps: [],
+    }),
+  });
+  const step = screen.getByRole('region', { name: 'Continue setup' });
+  await waitFor(() =>
+    expect(step).toHaveTextContent('Downloading a model · 43%'),
+  );
+  expect(step).not.toHaveTextContent('Row-Bot needs a model');
 });
 
 it('empty profile: the greeting, "All quiet", the Ask box and three quick starts, and nothing empty', async () => {

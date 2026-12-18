@@ -1190,6 +1190,8 @@ def test_computer_use_disclosure_and_check_are_explicit_and_recoverable(
         == readiness.DISCLOSURE_TEXT
     )
     assert snapshot["system"]["computer_use"]["runtime_state"] == "disabled"
+    # Left out, not null: a page left open by 5.5.1 refuses a field it doesn't know.
+    assert "mac_permissions" not in snapshot["system"]["computer_use"]
     assert calls == []
     assert not (data / "computer_use_settings.json").exists()
 

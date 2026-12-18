@@ -947,7 +947,9 @@ it('in Docker, setup looks on the computer that runs Docker and says what works 
   // Row-Bot's own download has nothing to set up in a container: its row
   // says so and offers a model server by its address instead.
   const download = screen
-    .getByRole('list', { name: 'Ways to run models on this computer' })
+    .getByRole('list', {
+      name: 'Ways to run models on the computer that runs Docker',
+    })
     .querySelector<HTMLElement>('[data-way="row_bot"]')!;
   expect(download).toHaveTextContent(
     'Not in Docker: Row-Bot can’t run a model inside its container. Connect a model server by its address instead.',
@@ -1033,4 +1035,13 @@ it('a model Row-Bot downloaded is picked like any other and becomes the default'
       'model:custom_openai_llamacpp:qwen3.8-27b-q2',
     ),
   );
+});
+
+it('with no Ollama, the local row names the model Row-Bot can download itself', async () => {
+  mock.controller.localRuntime.mockResolvedValue(runtime('not_installed'));
+  mock.controller.localModelRuntime.mockResolvedValue(localModels());
+  show();
+  const row = await screen.findByRole('button', { name: /On this computer/ });
+  await waitFor(() => expect(row).toHaveTextContent('fits this computer'));
+  expect(row).not.toHaveTextContent('Ollama isn’t installed yet');
 });

@@ -431,37 +431,42 @@ async function start() {
       </RenderBoundary>
     </ThemeProvider>,
   );
-  reloadAfterUpdate();
+  const hasUnsavedDraft = () =>
+    controller.hasUnsavedDraft() ||
+    workspaceEditSessions.hasRetained() ||
+    workspaceProcessSessions.hasRetained() ||
+    workspaceImportSessions.hasRetained() ||
+    workspaceUndoSessions.hasRetained() ||
+    taskEditSessions.hasRetained() ||
+    providerSettingsSessions.hasRetained() ||
+    defaultModelOwner.hasRetained() ||
+    capabilitySettingsOwner.hasRetained() ||
+    buddyOwner.hasRetained() ||
+    subscriptionAccountsOwner.hasRetained() ||
+    subscriptionOptionsOwner.hasRetained() ||
+    subscriptionProbesOwner.hasRetained() ||
+    runtimeInstallationsOwner.hasRetained() ||
+    documentRemovalsOwner.hasRetained() ||
+    documentQueueOwner.hasRetained() ||
+    documentUploadOwner.hasRetained() ||
+    documentProcessingOwner.hasRetained() ||
+    wikiOwner.hasRetained() ||
+    channelOwner.hasRetained() ||
+    pluginOwner.hasRetained() ||
+    skillsOwner.hasRetained() ||
+    goalProfileOwner.hasRetained() ||
+    conversationActionsOwner.hasRetained() ||
+    knowledgeOwner.hasRetained() ||
+    providerConfigurationOwner.hasRetained() ||
+    artifactDesignSessions.hasRetained();
+  const reload = reloadAfterUpdate();
+  // Never over something the person typed: the page then says what failed.
+  controller.onRefusedAnswer = () => {
+    if (!hasUnsavedDraft()) void reload();
+  };
   bindPageLifecycle({
     setOnline: (value) => controller.setOnline(value),
-    hasUnsavedDraft: () =>
-      controller.hasUnsavedDraft() ||
-      workspaceEditSessions.hasRetained() ||
-      workspaceProcessSessions.hasRetained() ||
-      workspaceImportSessions.hasRetained() ||
-      workspaceUndoSessions.hasRetained() ||
-      taskEditSessions.hasRetained() ||
-      providerSettingsSessions.hasRetained() ||
-      defaultModelOwner.hasRetained() ||
-      capabilitySettingsOwner.hasRetained() ||
-      buddyOwner.hasRetained() ||
-      subscriptionAccountsOwner.hasRetained() ||
-      subscriptionOptionsOwner.hasRetained() ||
-      subscriptionProbesOwner.hasRetained() ||
-      runtimeInstallationsOwner.hasRetained() ||
-      documentRemovalsOwner.hasRetained() ||
-      documentQueueOwner.hasRetained() ||
-      documentUploadOwner.hasRetained() ||
-      documentProcessingOwner.hasRetained() ||
-      wikiOwner.hasRetained() ||
-      channelOwner.hasRetained() ||
-      pluginOwner.hasRetained() ||
-      skillsOwner.hasRetained() ||
-      goalProfileOwner.hasRetained() ||
-      conversationActionsOwner.hasRetained() ||
-      knowledgeOwner.hasRetained() ||
-      providerConfigurationOwner.hasRetained() ||
-      artifactDesignSessions.hasRetained(),
+    hasUnsavedDraft,
     dispose: () => {
       workspaceEditSessions.dispose();
       workspaceProcessSessions.dispose();

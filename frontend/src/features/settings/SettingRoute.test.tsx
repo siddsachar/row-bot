@@ -1,4 +1,5 @@
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -308,4 +309,37 @@ it.each([
   await waitFor(() =>
     expect(screen.getByLabelText('Location').textContent).toBe(target),
   );
+});
+
+it('says the settings could not be read after a restart, not loading bars for ever', async () => {
+  let state = {
+    conversations: [],
+    selectedConversationId: null,
+    handshake: { client_session_id: 'before', server_epoch: 'one' },
+  };
+  const listeners = new Set<() => void>();
+  // Row-Bot's new version answers with something this page doesn't know.
+  const settingsSnapshot = vi
+    .fn()
+    .mockRejectedValue(new Error('protocol_incompatible'));
+  const controller = {
+    getSnapshot: () => state,
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
+    settingsSnapshot,
+  } as unknown as ClientController;
+  renderAt('/settings/voice', controller);
+  await waitFor(() => expect(settingsSnapshot).toHaveBeenCalledOnce());
+  await act(async () => {
+    state = {
+      ...state,
+      handshake: { client_session_id: 'after', server_epoch: 'two' },
+    };
+    listeners.forEach((listener) => listener());
+  });
+  expect(await screen.findByText('Saved Settings unavailable')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+  await waitFor(() => expect(settingsSnapshot).toHaveBeenCalledTimes(3));
 });

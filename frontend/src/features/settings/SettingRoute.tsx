@@ -305,7 +305,7 @@ export default function SettingRoute() {
     snapshotPages[leaf.id],
   );
   const snapshotState = !settingsSnapshot ? (
-    settingsSnapshotLoading || loadedSettingsSnapshot?.session !== session ? (
+    settingsSnapshotLoading || !settingsSnapshotError || !session ? (
       <Skeleton label="Loading saved Settings" />
     ) : (
       <ErrorState

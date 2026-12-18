@@ -6,6 +6,23 @@ export function sizeWords(bytes: number): string {
   return `${Math.max(1, Math.round(bytes / 1_000_000))} MB`;
 }
 
+/** Row-Bot's download while it runs ("Downloading a model · 43%") or once it is there ("… is ready"), else undefined. */
+export function downloadProgressWords(
+  view: LocalModelRuntimeView | null | undefined,
+): string | undefined {
+  if (!view || view.state === 'unavailable') return undefined;
+  if (view.state === 'downloading' && view.download) {
+    const share = view.download.total_bytes
+      ? Math.floor((view.download.done_bytes / view.download.total_bytes) * 100)
+      : 0;
+    return `Downloading a model · ${share}%`;
+  }
+  const ready = view.models.find((model) => model.installed);
+  return ready && view.build_installed
+    ? `${modelLabel(ready)} is ready`
+    : undefined;
+}
+
 /** What a smaller model of the generation before says about itself. */
 export const OLDER_NOTE =
   'A smaller model for this computer (older generation). For long tasks use a larger model or a provider.';

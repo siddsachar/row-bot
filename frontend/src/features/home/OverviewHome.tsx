@@ -65,6 +65,8 @@ import { MediaTile, XPostEditor } from '../shell/XPostDetails';
 import { useOverlay } from '../../ui/overlays';
 import { fallbackDue } from '../../api/live-updates';
 import { useLive, useLiveUpdate } from '../../live';
+import { useLocalModelRuntime } from '../local-runtime/useLocalModelRuntime';
+import { downloadProgressWords } from '../local-runtime/words';
 import { parseTimestamp, relativeTime } from '../../ui/format';
 import { useReducedMotion } from '../buddy/BuddyAvatar';
 import { ConversationGlyph } from '../shell/ConversationGlyph';
@@ -568,6 +570,17 @@ function ScheduledMedia({
       )}
     </span>
   );
+}
+
+/** Under "Choose how Row-Bot thinks": the model Row-Bot downloads meanwhile, as it goes. */
+function ModelStepWords() {
+  const { view } = useLocalModelRuntime(true);
+  const progress = downloadProgressWords(view);
+  if (!progress)
+    return 'Row-Bot needs a model before it can answer. It takes a minute.';
+  return view?.state === 'downloading'
+    ? `${progress}. Choose it once it’s there, or another one now.`
+    : `${progress}. Choose it to start.`;
 }
 
 export default function OverviewHome({
@@ -1230,7 +1243,7 @@ export default function OverviewHome({
                 Choose how Row-Bot thinks
               </strong>
               <span className="overview-row-meta">
-                Row-Bot needs a model before it can answer. It takes a minute.
+                <ModelStepWords />
               </span>
             </span>
             <Link className="button primary small" to="/setup">

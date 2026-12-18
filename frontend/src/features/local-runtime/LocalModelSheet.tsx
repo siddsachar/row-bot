@@ -86,18 +86,19 @@ function gigabytes(bytes: number, digits = 1): string {
 }
 
 /**
- * What the model and its context take loaded, out of what this computer has:
+ * What the model and its context take loaded, out of what the computer (`where`) has:
  * "model and context about 8.1 GB of your card's 12 GB", where Row-Bot knows it.
  */
 function memoryWords(
   bytes: number | null | undefined,
   context: LocalModelSettingsView['context'],
+  where: string,
 ): string {
   if (!bytes || !context.memory_place) return '';
   const room = context.room_bytes
     ? context.memory_place === 'card'
       ? ` of your card’s ${gigabytes(context.room_bytes, 0)}`
-      : ` of this computer’s ${gigabytes(context.room_bytes, 0)}`
+      : ` of ${where}’s ${gigabytes(context.room_bytes, 0)}`
     : '';
   return `model and context about ${gigabytes(bytes)}${room}`;
 }
@@ -291,6 +292,7 @@ export function LocalModelSheet({
           ? chosen?.memory_bytes
           : context.automatic_memory_bytes,
         context,
+        place.name,
       )
     : '';
   const reading = context?.current
@@ -299,7 +301,6 @@ export function LocalModelSheet({
   const automaticReply = view?.reply_limit.automatic
     ? `Automatic · up to ${windowWords(view.reply_limit.automatic)} tokens`
     : 'Automatic · the server’s own limit';
-  const where = place.kind === 'this_computer' ? 'this computer' : place.name;
   const sampling = view?.sampling;
   const samplingChoice = customPending ? 'custom' : (sampling?.value ?? 'auto');
 
@@ -328,8 +329,8 @@ export function LocalModelSheet({
       title={view?.name ?? 'Model settings'}
       description={
         view
-          ? `Runs in ${view.engine_name} on ${where}.`
-          : 'How this model runs on this computer.'
+          ? `Runs in ${view.engine_name} on ${place.name}.`
+          : `How this model runs on ${place.name}.`
       }
     >
       {/* Focus lands here on open: no ring for a click or tap, one for the keyboard (B1). */}
