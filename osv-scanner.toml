@@ -8,45 +8,29 @@ name = "setuptools"
 version = "81.0.0"
 ecosystem = "PyPI"
 vulnerability.ignore = true
-effectiveUntil = 2026-11-30
-reason = "Fixed in 83.0.0, but Torch 2.11 requires setuptools<82 (re-checked 2026-10-29); it moves with Torch once a matching Torchaudio CPU release exists."
+effectiveUntil = 2027-01-31
+reason = "PYSEC-2026-3447 and GHSA-xmj3-9gf7-h52w are fixed in 83.0.0 and 84.1.0, but Torch 2.11 requires setuptools<82 (re-checked 2026-12-18); it moves with Torch. Row-Bot calls neither: the first is about building a source package with exclusions on a Mac, and Row-Bot builds none; the second is the old install_as_egg path on Windows, and packages are installed with pip or uv, which don't use it."
 
 [[PackageOverrides]]
 name = "torch"
 version = "2.11.0"
 ecosystem = "PyPI"
 vulnerability.ignore = true
-effectiveUntil = 2026-11-30
-reason = "Fixed in 2.13.0, but Torchaudio has no release after 2.11.1 on PyPI or the CPU index (re-checked 2026-10-29) and FunASR needs it, so the two stay pinned as a pair. The advisory is torch.jit.script memory corruption with local access; Row-Bot never scripts untrusted code."
+effectiveUntil = 2027-01-31
+reason = "GHSA-rrmf-rvhw-rf47 is fixed in 2.13.0, but Torchaudio has no release after 2.11.1 on PyPI or the CPU index (re-checked 2026-12-18) and FunASR needs it, so the two stay pinned as a pair. The advisory is memory corruption in torch.jit.script, by someone who can already run code here and chooses the function to compile; only FunASR's own functions are compiled, never a person's file or text."
 
 [[PackageOverrides]]
 name = "torch"
 version = "2.11.0+cpu"
 ecosystem = "PyPI"
 vulnerability.ignore = true
-effectiveUntil = 2026-11-30
-reason = "Fixed in 2.13.0, but Torchaudio has no release after 2.11.1 on PyPI or the CPU index (re-checked 2026-10-29) and FunASR needs it, so the two stay pinned as a pair. The advisory is torch.jit.script memory corruption with local access; Row-Bot never scripts untrusted code."
+effectiveUntil = 2027-01-31
+reason = "GHSA-rrmf-rvhw-rf47 is fixed in 2.13.0, but Torchaudio has no release after 2.11.1 on PyPI or the CPU index (re-checked 2026-12-18) and FunASR needs it, so the two stay pinned as a pair. The advisory is memory corruption in torch.jit.script, by someone who can already run code here and chooses the function to compile; only FunASR's own functions are compiled, never a person's file or text."
 
 [[PackageOverrides]]
-name = "deepmerge"
-version = "4.3.1"
-ecosystem = "npm"
+name = "orjson"
+version = "3.11.9"
+ecosystem = "PyPI"
 vulnerability.ignore = true
-effectiveUntil = 2026-11-30
-reason = "GHSA-gcqx-w48m-w2h4 (prototype poisoning of merged objects, low) lists no fixed release; 4.3.1 is the latest (re-checked 2026-10-29). Only the docs-site build uses it, through @svgr/plugin-svgo merging its own SVGO config; nothing Row-Bot ships includes it."
-
-[[PackageOverrides]]
-name = "minimatch"
-version = "3.1.5"
-ecosystem = "npm"
-vulnerability.ignore = true
-effectiveUntil = 2026-11-30
-reason = "GHSA-g3hv-75wg-m249 (glob pattern amplification) is fixed only in 11.0.1, and serve-handler (6.1.7, the latest) pins minimatch 3.1.5 exactly (re-checked 2026-11-01). Only the docs-site's local preview server uses it, on the repository's own patterns; nothing Row-Bot ships includes it."
-
-[[PackageOverrides]]
-name = "minimatch"
-version = "10.2.6"
-ecosystem = "npm"
-vulnerability.ignore = true
-effectiveUntil = 2026-11-30
-reason = "GHSA-g3hv-75wg-m249 (glob pattern amplification) is fixed only in 11.0.1, and ESLint 10.14.0 (the latest) and its config and TypeScript parsers require ^10.2 (re-checked 2026-11-01). A dev-only lint dependency of the client, run on the repository's own patterns; nothing Row-Bot ships includes it."
+effectiveUntil = 2027-01-31
+reason = "orjson has open advisories without a fixed release (3.13.0 is the latest, re-checked 2026-12-18). LangSmith and the LangGraph SDK require it; Row-Bot doesn't call it, and charts are written with Python's own JSON."

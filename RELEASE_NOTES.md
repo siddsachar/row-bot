@@ -116,6 +116,13 @@ it.
   Removed instead of Completed, the searchable count goes down, and the status filter has Removed. (#1466, #1504)
 - **The documents list** - your newest documents come first, the panel to process a batch goes when you cancel it, and
   when a batch needs a model you choose it right there. (#1504)
+- **Why a document failed** - when the search model is the problem, a document says so and how to fix it: the key was
+  refused, there's no credit left, the limit is reached, the provider can't be reached, or the model isn't there. It's
+  called damaged only when the file itself can't be read. Memory search and Rebuild give the same reasons. (#1534)
+- **Search model files** - Settings › Documents › Advanced offers Download, or Retry and Repair, only when it fits, and
+  shows only the progress while the model downloads. (#1534)
+- **Process right after a start** - the first Process no longer fails with "Document settings couldn't be read".
+  (#1534)
 - **Dates in the morning brief** - a birthday, deadline or renewal date you mention in a chat now reaches the morning
   brief's dates. (#1428)
 
@@ -180,6 +187,8 @@ it.
 - **Row-Bot on a server** - local models and Learning say where Row-Bot runs, not "this computer", and a container
   with no camera no longer offers Camera 1. (#1508)
 - **Collapsed sidebar** - no sideways scrollbar under Buddy on Windows. (#1508)
+- **Long messages in Settings** - when an install or a check fails, the message gets its own line, and the text beside
+  the button stays readable. (#1534)
 - **Installs in Settings** - while a voice, Cua Driver or Row-Bot's browser installs, its button says what it's
   doing instead of "Checking…". (#1505)
 - **Buddy's Stop button** - the red Stop on Buddy's pill has the same shape as the buttons beside it. (#1501)
@@ -212,6 +221,11 @@ it.
   slow to finish saving something else. (#1526)
 - **A message that couldn't be saved** - when Row-Bot can't save what you send, it now says nothing was sent and you can
   send it again. Before, the chat could stay stuck on "Check if it was sent" and take no more messages. (#1529)
+- **After a change that was cut short** - when Row-Bot closed during an install or a settings change, it could refuse
+  every later change to that setting, even after a restart. Now the next one just works, and Row-Bot says what to
+  check first. Settings already stuck this way work again too. (#1535)
+- **Checking a message** - "Check if it was sent" is in the notice above the message box, on a phone too. It was hidden in a
+  menu there. If a check can't tell, Stop checking is beside it, so the chat can always send again. (#1531)
 - **Reloading while you talk** - after a reload, voice could say it was busy for up to 6 minutes. Now the new page can
   start it again at once, and a Live voice session that's cut off always ends its call with the provider. (#1526)
 - **OpenAI Realtime** - Live voice says Listening only once the call is connected, so your first words aren't lost.
@@ -254,7 +268,7 @@ it.
   on a Mac or Linux. (#1522)
 - **MCP servers you add** - start in a folder of their own in your data folder unless you name one, not inside the
   installed Row-Bot. (#1522)
-- **Downloads in Settings** - The search model, Whisper, Kokoro, SenseVoice and Cua Driver show how far they are, also when you leave
+- **Downloads in Settings** - the search model, Whisper, Kokoro, SenseVoice and Cua Driver show how far they are, also when you leave
   Settings and come back. Cua Driver says its size before you install it, Whisper's sizes are the real ones, and a
   Whisper download that stopped halfway is no longer shown as installed. Python for your projects says its real size
   too (22 to 35 MB, not 70). (#1522)
@@ -281,6 +295,7 @@ it.
 - **`row-bot run` with redirected output** - on Windows, a finished task no longer exits with an error when its answer
   has a character such as "→". The answer is printed as UTF-8.
 - **Charts** - charts are written with Python's own JSON: orjson has open advisories without a fixed release. (#1537)
+- **WhatsApp** - the libraries behind the WhatsApp bridge are up to date. (#1536)
 
 ### Downloads You Can Check
 

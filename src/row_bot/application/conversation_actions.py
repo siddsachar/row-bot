@@ -435,7 +435,7 @@ def execute_conversation_action(service: Any, conversation_id: str, command: dic
 
     if previous is not None:
         try:
-            saved = admissions.claim_command(owner_id, key, command, conversation_id, exclusive_target=True)
+            saved = admissions.claim_command(owner_id, key, command, conversation_id, exclusive_target=True, same_type=True)
             if saved is not None:
                 if saved.get("status") != "partial" or saved.get("code") != "conversation_export_unconfirmed":
                     return _public_receipt(saved)
@@ -458,7 +458,7 @@ def execute_conversation_action(service: Any, conversation_id: str, command: dic
     data, name = _export_file(conversation_id, review["fields"], review["checkpoint_revision"],
                               validate=validate)
     try:
-        admissions.claim_command(owner_id, key, command, conversation_id, exclusive_target=True,
+        admissions.claim_command(owner_id, key, command, conversation_id, exclusive_target=True, same_type=True,
                                  initial_result={"command_id": command_id, "status": "accepted", "action": action})
     except admissions.AdmissionError as exc:
         raise _error(str(exc), exc.current_revision) from exc

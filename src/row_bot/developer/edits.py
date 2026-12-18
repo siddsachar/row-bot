@@ -1331,6 +1331,25 @@ def _publish_text_at(parent: int, target: str, data: bytes, *, relative_path: st
             os.close(descriptor)
 
 
+def put_back_interrupted(root: pathlib.Path, publication: dict) -> bool:
+    """Put back the file a save had set aside when Row-Bot closed before the new one took its name.
+
+    The whole old file or nothing: a file that is there stays as it is, and a kept copy that isn't exactly the
+    one set aside is left where it is.
+    """
+    recovery = FileEditRecovery(**publication)
+    target = _edit_path(root, recovery.relative_path)
+    kept = target.parent / ".row-bot-edit-recovery" / str(uuid.UUID(recovery.command_id))
+    if (os.path.lexists(target) or _edit_identity(root.stat()) != recovery.root_identity
+            or not os.path.lexists(kept / "previous")):
+        return False
+    _data, digest, identity, _mode = read_edit_bytes(kept, "previous", max_bytes=8 * 1024 * 1024)
+    if digest != recovery.before_digest or identity != recovery.original_identity:
+        return False
+    _rename_edit_no_replace(kept / "previous", target)
+    return True
+
+
 def publish_text_revision(root: pathlib.Path, relative_path: str, content: str, *,
                           expected_digest: str, command_id: str,
                           persist_recovery: Callable[[FileEditRecovery], None],

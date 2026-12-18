@@ -2593,12 +2593,15 @@ class DocumentSupervisor:
                             error_message="Cancelled by the user.",
                         )
                 except Exception as exc:
+                    from row_bot.embedding_providers import search_model_failure
+
                     logger.exception("Document ingestion failed for %s", job.original_name)
                     current = self.service.get_job(job.id)
+                    search_model = search_model_failure(exc)
                     if current.status in ACTIVE_JOB_STATUSES:
                         self.service.mark_failed(
                             job.id,
-                            f"{current.stage}_failed",
+                            search_model.code if search_model is not None else f"{current.stage}_failed",
                             str(exc),
                             stage=current.stage,
                         )

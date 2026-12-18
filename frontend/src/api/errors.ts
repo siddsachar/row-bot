@@ -577,6 +577,26 @@ const CATALOG: Record<string, Entry> = {
     'retry',
     RETRY,
   ],
+  operation_cut_short: [
+    "This was cut short, so Row-Bot can't tell if it finished. Check how it is now, then try again.",
+    'review',
+  ],
+  channel_test_cut_short: [
+    'This may have been sent. Check the channel before you try again.',
+    'review',
+  ],
+  custom_tool_test_cut_short: [
+    'This command may have run. Check what it changed before you try again.',
+    'review',
+  ],
+  push_cut_short: [
+    "This may have been pushed. Check the branch on the repository's site before you try again.",
+    'review',
+  ],
+  pull_request_cut_short: [
+    "This may have been opened. Check the pull requests on the repository's site before you try again.",
+    'review',
+  ],
   operation_uncertain: [
     "Row-Bot couldn't confirm whether that finished. Check again before doing anything new.",
     'review',
@@ -2894,6 +2914,11 @@ const CATALOG: Record<string, Entry> = {
     "This chat can't process documents: its Approvals are set to Block, or its agent profile leaves documents out. Open a new chat, then try again.",
     'none',
   ],
+  document_processing_search_key_missing: [
+    'Documents need the search model, and Row-Bot has no API key for it. Save the key in Settings › Models, or choose another search model in Documents › Advanced.',
+    'none',
+    PROVIDERS,
+  ],
   document_processing_search_model_missing: [
     (place) =>
       `Documents need the search model ${place.on} first. In Documents › Advanced, under Search model files, choose Download.`,
@@ -3597,6 +3622,12 @@ export function clientError(value: unknown): ClientError {
     recovery: 'retry',
     action: RETRY,
   };
+}
+
+/** The words for a change that was cut short, or ''. Nothing runs it any more: its page stops waiting for it. */
+export function cutShort(value: unknown): string {
+  const { code, message } = clientError(value);
+  return code.endsWith('cut_short') ? message : '';
 }
 
 export function failureStatus(error: ClientError): ClientStatus {

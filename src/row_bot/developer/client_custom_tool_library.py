@@ -180,7 +180,9 @@ def execute_custom_tool_library(command: dict, *, owner_id: str, validate: Calla
         _tool(tool_id)
     if draft_id:
         _draft(draft_id)
-    prior = admissions.claim_command(owner_id, command["command_id"], wire, TARGET, exclusive_target=True)
+    prior = admissions.claim_command(
+        owner_id, command["command_id"], wire, TARGET, exclusive_target=True,
+        cut_short="custom_tool_test_cut_short" if action == "test" else "operation_cut_short")
     if prior is not None:
         return prior
     validate()
