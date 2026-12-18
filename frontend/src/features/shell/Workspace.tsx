@@ -793,11 +793,14 @@ export default function Workspace() {
             panelPresentation(layout, panel) === 'tab',
         )
       : undefined;
-  // Home and an open chat have the connection banner. On other pages, and
-  // behind a full panel or terminal, the app's own offline line says it.
+  const chatOpening = state.status === 'loading' || state.loadingConversation;
+  // Home and an open chat have the connection banner. On other pages, behind a
+  // full panel or terminal, and while a chat opens, the app's own offline line
+  // says it.
   const bannerShown =
     state.status === 'disconnected' &&
-    (homeOpen || !(routeOpen || compact || terminalSheet));
+    Boolean(state.error) &&
+    (homeOpen || !(chatOpening || routeOpen || compact || terminalSheet));
   useLayoutEffect(() => {
     appPwaClient.showBanner(bannerShown);
     return () => appPwaClient.showBanner(false);
@@ -2258,8 +2261,7 @@ export default function Workspace() {
                               : state.status}
                           </span>
                         </div>
-                        {state.status === 'loading' ||
-                        state.loadingConversation ? (
+                        {chatOpening ? (
                           <>
                             {loadStalled && (
                               <ReconnectingNotice

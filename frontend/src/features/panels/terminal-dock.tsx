@@ -1,8 +1,12 @@
-import { forwardRef, lazy, Suspense, useState } from 'react';
+import { forwardRef, Suspense, useState } from 'react';
+import { loadedPage } from '../shell/loaded-page';
 import { Skeleton } from '../../ui/primitives';
 
 // xterm.js and the terminal load when the dock first opens, never at startup.
-const NativeTerminal = lazy(() => import('./NativeTerminal'));
+const NativeTerminal = loadedPage(
+  () => import('./NativeTerminal'),
+  'The terminal couldn’t load.',
+);
 
 const HEIGHT_KEY = 'row-bot:terminal-dock:v1';
 export const TERMINAL_MIN_HEIGHT = 120;

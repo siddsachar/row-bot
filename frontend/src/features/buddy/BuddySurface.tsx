@@ -421,7 +421,7 @@ export default function BuddySurface({
   /** Settings: the conversation whose profile and approvals Buddy uses. */
   conversationId?: string | null;
 }) {
-  const { buddyOwner } = useRuntime();
+  const { buddyOwner, controller } = useRuntime();
   const state = useClientState();
   // Buddy's reads wait until the first screen is up (B29).
   const shellSettled = useBackgroundReady();
@@ -445,11 +445,13 @@ export default function BuddySurface({
     );
   if (!buddyOwner?.get())
     return settings ? (
-      <EmptyState title="Buddy is reconnecting">
-        The authenticated Buddy session is not available yet.
-        <Button onClick={() => refresh((value) => value + 1)}>
-          Check Buddy connection
-        </Button>
+      <EmptyState
+        title="Buddy is reconnecting"
+        action={
+          <Button onClick={() => void controller.reconnect()}>Try again</Button>
+        }
+      >
+        Buddy comes back when Row-Bot reconnects.
       </EmptyState>
     ) : (
       <aside
@@ -467,11 +469,15 @@ export default function BuddySurface({
     session = buddyOwner.get()!.get(conversation);
   } catch {
     return settings ? (
-      <EmptyState title="Buddy sessions need attention">
+      <EmptyState
+        title="Buddy sessions need attention"
+        action={
+          <Button onClick={() => refresh((value) => value + 1)}>
+            Check Buddy sessions
+          </Button>
+        }
+      >
         Finish or discard retained Buddy edits before opening another session.
-        <Button onClick={() => refresh((value) => value + 1)}>
-          Check Buddy sessions
-        </Button>
       </EmptyState>
     ) : (
       <aside
