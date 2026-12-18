@@ -1032,7 +1032,9 @@ test('Document queue reviews pause resume cancellation and clearing while preser
   await confirmation
     .getByRole('button', { name: 'Confirm clear selected', exact: true })
     .click();
-  await expect(status).toHaveText('Cleared 1 finished upload from the list.');
+  // The queue says nothing once it is empty, so when this was its only upload
+  // the sentence leaves with it: the upload itself is gone either way.
+  await expect(queue.getByText('Synthetic queue.txt')).toHaveCount(0);
   expect(await saved()).toEqual({
     status: null,
     paused: null,
@@ -1982,6 +1984,22 @@ test('A document is removed from its row, and one that stopped part way is finis
   await page.goto('/app-v2/settings/documents');
   let row = await findDocumentRow(page, target);
   await expect(row).toContainText('Completed');
+  // Removing every document says how many, and can still be called off.
+  await page.getByText('Danger zone', { exact: true }).click();
+  await page
+    .getByRole('button', { name: 'Remove all documents', exact: true })
+    .click();
+  const askAll = page.getByRole('alertdialog', {
+    name: /^Remove (your only document|all \d+ documents)\?$/,
+  });
+  await expect(askAll).toBeVisible();
+  for (const appearance of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: appearance });
+    await screenshot(page, info, `document-remove-all-ask-${appearance}`);
+    await accessibility(page, info, `document-remove-all-ask-${appearance}`);
+  }
+  await askAll.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(askAll).toHaveCount(0);
   await row
     .getByRole('button', { name: `Remove ${target.name}`, exact: true })
     .click();
@@ -2027,6 +2045,12 @@ test('A document is removed from its row, and one that stopped part way is finis
   row = await findDocumentRow(page, target, { removed: true });
   await expect(row).toContainText('Removed');
   await expect(row).not.toContainText('Completed');
+  for (const appearance of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: appearance });
+    await expect(row).toContainText('Removed');
+    await assertNoOverflow(page);
+    await screenshot(page, info, `document-removed-${appearance}`);
+  }
   await page
     .getByLabel('Saved document status', { exact: true })
     .selectOption('completed');
