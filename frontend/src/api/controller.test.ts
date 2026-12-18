@@ -2649,6 +2649,32 @@ describe('earlier history above the live window', () => {
     expect(value.getSnapshot().earlierAvailable).toBe(true);
   });
 
+  it.each([
+    // The window holds rows again that had left it.
+    ['into the rows it had left behind', [1, 5], [0, 1, 2, 3, 4]],
+    // None of the rows it held, or kept above it, is in the chat any more.
+    ['past every row it held', [0, 2], [0, 1]],
+  ])(
+    'never brings back messages taken out of the chat, nor shows one twice: back %s',
+    async (_name, [from, to], left) => {
+      vi.useFakeTimers();
+      const transport = new MovingWindow(),
+        value = client(transport);
+      await value.start();
+      await value.selectConversation('conversation-a');
+      await flush();
+      const shown = () =>
+        [
+          ...value.getSnapshot().earlier,
+          ...(value.getSnapshot().projection?.rows ?? []),
+        ].map((row) => row.id);
+      await transport.moveTo(3, 7);
+      expect(shown()).toEqual([0, 1, 2, 3, 4, 5, 6].map((at) => `row-${at}`));
+      await transport.moveTo(from!, to!);
+      expect(shown()).toEqual(left.map((at) => `row-${at}`));
+    },
+  );
+
   it("forgets a turn's live steps once another turn begins", async () => {
     vi.useFakeTimers();
     const transport = new MovingWindow(),

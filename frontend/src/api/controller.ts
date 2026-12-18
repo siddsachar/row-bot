@@ -1725,14 +1725,18 @@ export class ClientController {
     const shown = this.state.projection?.rows ?? [];
     const kept = new Set(snapshot.rows.map((row) => row.id));
     const from = shown.findIndex((row) => kept.has(row.id));
-    if (from === 0 || !shown.some((row) => row.message_id)) return {};
+    // Moved back, as when messages are taken out of the chat: what the window
+    // holds again isn't above it too.
+    const above = this.state.earlier.filter((row) => !kept.has(row.id));
+    if (from === 0 || !shown.some((row) => row.message_id))
+      return above.length < this.state.earlier.length ? { earlier: above } : {};
     // Nothing in common: what lies between isn't known, so scrolling up reads it.
     if (from < 0)
       return snapshot.rows.length
         ? { earlier: [], earlierAvailable: true }
         : {};
     const rows = [
-      ...this.state.earlier,
+      ...above,
       ...shown.slice(0, from).filter((row) => row.message_id),
     ];
     return {
