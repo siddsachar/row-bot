@@ -32,7 +32,7 @@ from row_bot.voice.agent_bridge import realtime_bridge_tool_declarations
 from row_bot.voice.closing import close_apart
 from row_bot.voice.engine.stills import Still
 from row_bot.voice.live_front import RUN_ANSWER, RUN_STATUS, front_instructions
-from row_bot.voice.live_relay import CallNotResumed, LiveOutput, connect_socket
+from row_bot.voice.live_relay import CallNotResumed, LiveOutput, connect_socket, remember
 from row_bot.voice.provider_base import VoiceProviderStatus, live_voice_status, provider_api_key
 
 logger = logging.getLogger(__name__)
@@ -282,9 +282,9 @@ class GeminiRelay:
             self._turn["text"] += spoken
         for call in (message.get("toolCall") or {}).get("functionCalls") or []:
             call_id, name = str(call.get("id") or ""), str(call.get("name") or "")
-            if not call_id or len(call_id) > 128 or len(self._names) >= 200:
+            if not call_id or len(call_id) > 128:
                 continue
-            self._names[call_id] = name
+            remember(self._names, call_id, name)
             actions += self._end_heard()
             actions.append(("event", {"type": "function_call_ready", "call_id": call_id, "name": name,
                                       "arguments": json.dumps(call.get("args") or {})[:8192],

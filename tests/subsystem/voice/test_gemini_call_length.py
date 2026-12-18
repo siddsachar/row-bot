@@ -18,6 +18,7 @@ from websockets.exceptions import ConnectionClosedError
 from websockets.frames import Close
 
 from row_bot.voice import gemini_live, live_relay
+from row_bot.voice.client_realtime import TimeLeft
 from row_bot.voice.gemini_live import GeminiLiveProvider
 from row_bot.voice.live_front import RUN_ANSWER
 from row_bot.voice.live_relay import LiveOutput, run_live_socket
@@ -175,7 +176,8 @@ class Call:
         transport = SimpleNamespace(
             attach=lambda redeemed, end: ("gemini_live", SimpleNamespace(open_relay=open_relay), "Synthetic front"),
             generation=lambda owner, handle: "", event=event, run_view=None, tick_seconds=0.0, poll_seconds=3600.0,
-            keepalive=lambda owner, handle: 3600.0, detach=lambda redeemed, *, stop: None)
+            keepalive=lambda owner, handle: TimeLeft(3600.0, "voice_quiet", 5), used=lambda owner, handle: None,
+            detach=lambda redeemed, *, stop: None)
         try:
             await run_live_socket(transport, SimpleNamespace(owner=None, handle=None), link=self,
                                   receive=self.incoming.get, validate=lambda: None, revalidate=tick,

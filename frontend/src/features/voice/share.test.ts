@@ -325,24 +325,47 @@ it.each([
   },
 );
 
-it('a Live call says it is about to end until it does, and then why it ended', async () => {
+it('Live voice says it is about to stop, takes that back once it is used, and says why it stopped', async () => {
   const { session, sockets } = live('gemini_live');
   const socket = await ready(session, sockets, { sees_images: true });
+  const notice = () => session.getSnapshot().notice;
   vi.useFakeTimers();
   const soon =
-    'This call ends in 1 minute, at Row-Bot’s 10-minute limit for Live voice.';
-  socket.emit({ type: 'notice', code: 'voice_ending_soon', minutes: 10 });
-  expect(session.getSnapshot().notice).toBe(soon);
+    'Live voice stops in a minute because it’s quiet. Say something to keep it on.';
+  socket.emit({ type: 'ending', code: 'voice_quiet', minutes: 5 });
+  expect(notice()).toBe(soon);
   // A passing notice gives way to it again.
   socket.emit({ type: 'notice', code: 'voice_still_refused' });
   await vi.advanceTimersByTimeAsync(20_000);
-  expect(session.getSnapshot().notice).toBe(soon);
-  socket.emit({ type: 'ended', code: 'voice_time_up', minutes: 10 });
-  // It ran its time: nothing about it reads as a failure, and the words stay.
+  expect(notice()).toBe(soon);
+  socket.emit({ type: 'ending', code: null, minutes: 5 });
+  expect(notice()).toBe('');
+  session.setMuted(true);
+  socket.emit({ type: 'ending', code: 'voice_quiet', minutes: 5 });
+  expect(notice()).toMatch(/Unmute to keep it on\.$/);
+  socket.emit({ type: 'ended', code: 'voice_quiet', minutes: 5 });
+  // Nobody talked: nothing about it reads as a failure, and the words stay.
   await vi.advanceTimersByTimeAsync(20_000);
   expect(session.getSnapshot()).toMatchObject({
     orb: 'ended',
-    notice: 'The call reached Row-Bot’s 10-minute limit for Live voice.',
+    notice:
+      'Live voice stopped after 5 quiet minutes. Start it again to go on talking.',
+    error: '',
+  });
+});
+
+it('a provider’s own longest session is said with its name', async () => {
+  const { session, sockets } = live('openai_realtime');
+  const socket = await ready(session, sockets, {});
+  const limit = { code: 'voice_provider_limit', minutes: 60 };
+  socket.emit({ type: 'ending', ...limit });
+  expect(session.getSnapshot().notice).toBe(
+    'Live voice stops in a minute. OpenAI ends it after 60 minutes.',
+  );
+  socket.emit({ type: 'ended', ...limit });
+  expect(session.getSnapshot()).toMatchObject({
+    notice:
+      'OpenAI ends Live voice after 60 minutes. Start it again to go on talking.',
     error: '',
   });
 });

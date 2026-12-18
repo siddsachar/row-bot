@@ -99,7 +99,7 @@ const ERRORS: Record<string, string> = {
     'The provider isn’t responding. Try again in a moment.',
   realtime_disconnected: 'Live voice disconnected.',
   realtime_not_resumed:
-    'The provider ended its connection, and the call couldn’t go on in a new one.',
+    'The provider ended its connection, and Live voice couldn’t go on in a new one.',
 };
 
 const NOTICES: Record<string, string> = {
@@ -108,9 +108,11 @@ const NOTICES: Record<string, string> = {
   voice_still_refused:
     'A picture of what you share couldn’t be sent. You can keep talking.',
 };
-/** Row-Bot's own limit, as long as the host says it is. */
-const limit = (event: Record<string, unknown>) =>
-  `Row-Bot’s ${Number(event.minutes)}-minute limit for Live voice`;
+const COMPANIES: Record<LiveTransport, string> = {
+  openai_realtime: 'OpenAI',
+  gemini_live: 'Google',
+  grok_voice: 'xAI',
+};
 
 /** Only the whitelisted fields of one of the call's events, checked. */
 export function projectEvent(
@@ -430,6 +432,7 @@ export class LiveVoiceSession {
     }
     switch (event.type) {
       case 'ready':
+        this.notices.clear(); // A new connection tells the time left again.
         this.audio?.setOutputRate(Number(event.output_sample_rate) || 24000);
         this.set({
           orb: this.relayed || this.called ? 'listening' : 'connecting',
@@ -471,10 +474,6 @@ export class LiveVoiceSession {
         break;
       case 'notice': {
         const code = String(event.code ?? '');
-        if (code === 'voice_ending_soon') {
-          this.notices.stay(`This call ends in 1 minute, at ${limit(event)}.`);
-          break;
-        }
         // The host took no share: the camera or screen is let go of here too.
         if (code === 'voice_share_unavailable') {
           this.share.stop('', false);
@@ -483,13 +482,35 @@ export class LiveVoiceSession {
         this.notices.say(code);
         break;
       }
+      case 'ending':
+        if (event.code) this.notices.stay(this.ending(event));
+        else this.notices.clear();
+        break;
       case 'ended':
-        this.finish('', `The call reached ${limit(event)}.`);
+        this.finish('', this.over(event));
         break;
       case 'error':
         this.finish(String(event.code ?? ''));
         break;
     }
+  }
+
+  /** Why voice stops in a minute: nobody talks, or the provider allows no longer. */
+  private ending(event: Record<string, unknown>) {
+    if (event.code === 'voice_provider_limit')
+      return `Live voice stops in a minute. ${COMPANIES[this.deps.transport]} ends it after ${Number(event.minutes)} minutes.`;
+    return `Live voice stops in a minute because it’s quiet. ${
+      this.snapshot.muted ? 'Unmute' : 'Say something'
+    } to keep it on.`;
+  }
+
+  private over(event: Record<string, unknown>) {
+    const minutes = Number(event.minutes);
+    return `${
+      event.code === 'voice_provider_limit'
+        ? `${COMPANIES[this.deps.transport]} ends Live voice after ${minutes} minutes.`
+        : `Live voice stopped after ${minutes} quiet minutes.`
+    } Start it again to go on talking.`;
   }
 
   private meta(extra: Record<string, unknown> = {}) {
@@ -616,8 +637,8 @@ export class LiveVoiceSession {
   hold() {}
 
   stopSpeaking() {
-    if (this.runtime) this.runtime.cancelActiveOutput('stop_speaking');
-    else this.send({ type: 'stop_speaking' });
+    this.runtime?.cancelActiveOutput('stop_speaking');
+    this.send({ type: 'stop_speaking' });
   }
 
   async resume() {}

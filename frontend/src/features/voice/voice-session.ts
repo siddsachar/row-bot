@@ -205,7 +205,9 @@ export class VoiceNotices {
   }
 
   clear() {
+    this.staying = '';
     clearTimeout(this.timer);
+    this.show('');
   }
 }
 
@@ -466,6 +468,11 @@ export class VoiceSession {
       }
       case 'error':
         this.set({ error: voiceError(String(event.code ?? '')) });
+        break;
+      case 'error_over':
+        // What went wrong works again; another fault's words stay.
+        if (this.snapshot.error === voiceError(String(event.code ?? '')))
+          this.set({ error: '' });
         break;
       case 'notice': {
         const code = String(event.code ?? '');

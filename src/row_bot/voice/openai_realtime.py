@@ -35,6 +35,7 @@ class OpenAIRealtimeProvider:
     credential = "openai"
     # WebRTC: the host exchanges the SDP with the ephemeral secret; the browser never holds one.
     transport = "openai_realtime"
+    session_seconds = 3600  # "The maximum duration of a Realtime session is 60 minutes."; nothing carries it on.
 
     def __init__(
         self,

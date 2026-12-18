@@ -363,12 +363,12 @@ it('a Live call that reached its limit says so plainly and starts again on one p
   });
   expect(screen.queryByRole('button', { name: 'Start again' })).toBeNull();
   await act(async () =>
-    sockets[0].emit({ type: 'ended', code: 'voice_time_up', minutes: 10 }),
+    sockets[0].emit({ type: 'ended', code: 'voice_quiet', minutes: 5 }),
   );
   expect(screen.getByText('Gemini Live · Voice ended')).toBeVisible();
   expect(
     screen.getByText(
-      'The call reached Row-Bot’s 10-minute limit for Live voice.',
+      'Live voice stopped after 5 quiet minutes. Start it again to go on talking.',
     ),
   ).toBeVisible();
   expect(screen.queryByRole('alert')).toBeNull();
