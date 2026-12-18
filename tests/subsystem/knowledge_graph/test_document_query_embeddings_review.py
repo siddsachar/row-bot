@@ -6,6 +6,7 @@ from threading import Barrier
 
 import pytest
 
+from row_bot.embedding_providers import LocalEmbeddingUnavailable
 from tests.subsystem.knowledge_graph.test_document_query_embeddings import stores as _stores_fixture
 
 pytestmark = pytest.mark.subsystem
@@ -45,9 +46,12 @@ def test_concurrent_requests_do_not_share_vectors_or_failure_state(stores, monke
     with ThreadPoolExecutor(max_workers=2) as executor:
         first = executor.submit(facade.similarity_search_with_score, "first", 1)
         second = executor.submit(facade.similarity_search_with_score, "second", 1)
-        a, b = first.result(timeout=10), second.result(timeout=10)
+        b = second.result(timeout=10)
+        if first_fails:
+            with pytest.raises(LocalEmbeddingUnavailable):
+                first.result(timeout=10)
+        else:
+            a = first.result(timeout=10)
+            assert [(document.page_content, score) for document, score in a] == [("legacy", 0.0)]
     assert sorted(calls) == ["first", "second"]
-    assert [(document.page_content, score) for document, score in a] == (
-        [] if first_fails else [("legacy", 0.0)]
-    )
     assert [(document.page_content, score) for document, score in b] == [("managed-0", 0.0)]

@@ -153,6 +153,16 @@ def search_model_failure(exc: BaseException | None) -> SearchModelError | LocalE
     return None
 
 
+def query_failure(exc: Exception, config: dict[str, Any]) -> SearchModelError | LocalEmbeddingUnavailable:
+    """Why the search model couldn't read a question: its own reason, else a plain one without the error's text."""
+    if failure := search_model_failure(exc):
+        return failure
+    logger.warning("The search model couldn't read a question: %s", type(exc).__name__)
+    if config.get("provider") == "cloud":
+        return SearchModelError("search_service_failed", str(CLOUD_MODELS[str(config["cloud_model"])]["provider"]))
+    return LocalEmbeddingUnavailable("local_model_failed", "The search model didn't work for this search.")
+
+
 def _search_model_error(exc: Exception, provider: str) -> SearchModelError | None:
     """What a cloud search model's failure means for the person; None when the service isn't the cause."""
     import httpx
@@ -335,7 +345,9 @@ class _CloudEmbeddings(Embeddings):
         except Exception as exc:
             error = _search_model_error(exc, self.provider)
             if error is None:
-                raise
+                # Not a failure Row-Bot knows; its own words could hold part of the key.
+                logger.warning("The search model at %s failed: %s", self.provider, type(exc).__name__)
+                error = SearchModelError("search_service_failed", self.provider)
         raise error
 
     def embed_query(self, text: str) -> list[float]:
@@ -411,7 +423,7 @@ def _classify_local_load_error(exc: Exception) -> tuple[str, str]:
     if "localentrynotfound" in exception_name or any(marker in lowered for marker in missing_markers):
         return (
             "local_model_missing",
-            "The selected local embedding model is not available in the local cache.",
+            "The search model isn't downloaded yet.",
         )
     if isinstance(exc, ImportError):  # Its packages are installed (checked first): they failed to load (RM4).
         return (

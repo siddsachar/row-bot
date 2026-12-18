@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 from langchain_core.documents import Document
 
+from row_bot.embedding_providers import LocalEmbeddingUnavailable
 from tests.subsystem.knowledge_graph.test_document_index_shards import FakeEmbeddings
 
 pytestmark = pytest.mark.subsystem
@@ -115,7 +116,12 @@ def test_no_query_embedding_without_usable_stores(stores, condition):
             manifest = json.loads(path.read_text())
             manifest["complete"] = False
             path.write_text(json.dumps(manifest), encoding="utf-8")
-    assert facade.similarity_search("query") == []
+    if condition in {"missing", "empty"}:
+        assert facade.similarity_search("query") == []
+    else:  # Nothing was searched, so "nothing found" would be wrong.
+        with pytest.raises(module.DocumentSearchUnavailable) as failed:
+            facade.similarity_search("query")
+        assert failed.value.code == ("document_index_stale" if condition == "stale" else "document_index_unreadable")
     assert embedding.queries == []
 
 
@@ -130,11 +136,13 @@ def test_corrupt_segment_and_tombstoned_legacy_preserve_healthy_results(stores):
     assert embedding.queries == ["query"]
 
 
-def test_embedding_failure_is_not_retried_per_segment_or_cached_next_request(stores):
+def test_embedding_failure_is_not_retried_per_segment_or_cached_next_request(stores, caplog):
     _module, embedding, _root, _legacy, _paths, _active, build = stores
     facade = build()
     embedding.error = RuntimeError("Fake provider unavailable")
-    assert facade.similarity_search("query", k=10) == []
+    with pytest.raises(LocalEmbeddingUnavailable) as failed:
+        facade.similarity_search("query", k=10)
+    assert "Fake provider" not in str(failed.value) + caplog.text
     assert embedding.queries == ["query"]
     embedding.error = None
     assert len(facade.similarity_search("query", k=10)) == 4
@@ -149,16 +157,18 @@ def test_invalid_query_vector_never_reaches_the_search(stores, monkeypatch, vect
     searched = []
     monkeypatch.setattr(module, "nearest", lambda *_a, **_kw: searched.append(True) or [])
     embedding.vector = vector
-    assert facade.similarity_search("query") == []
+    with pytest.raises(LocalEmbeddingUnavailable):
+        facade.similarity_search("query")
     assert embedding.queries == ["query"] and searched == []
 
 
 def test_next_request_rechecks_active_fingerprint(stores):
-    _module, embedding, _root, _legacy, _paths, active, build = stores
+    module, embedding, _root, _legacy, _paths, active, build = stores
     facade = build()
     assert len(facade.similarity_search("query", k=10)) == 4
     active["model"] = "v2"
-    assert facade.similarity_search("query", k=10) == []
+    with pytest.raises(module.DocumentSearchUnavailable):
+        facade.similarity_search("query", k=10)
     assert embedding.queries == ["query"]
 
 
@@ -246,7 +256,9 @@ def test_a_library_with_documents_still_says_the_embedding_model_is_missing(docu
 
     answer = tool.invoke({"query": "travel policy"})
 
-    assert answer == "Error in 📄 Documents: The selected local embedding model is not available in the local cache."
+    assert "The search model isn't downloaded yet." in answer
+    assert "under Search model files choose Download" in answer
+    assert "No results found" not in answer
     assert attempts == ["load"]
 
 

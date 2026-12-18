@@ -215,7 +215,8 @@ def test_forged_compatible_corpus_cannot_execute_legacy_payload(codec, monkeypat
         legacy_root=root / "absent" if managed else directory,
         embedding_factory=lambda: embedding,
     )
-    assert facade.similarity_search("query") == []
+    with pytest.raises(module.DocumentSearchUnavailable):
+        facade.similarity_search("query")
     assert not marker.exists()
     assert (directory / "index.pkl").read_bytes() == payload
 
