@@ -4785,6 +4785,20 @@ a.settings-row-open:hover {
 .settings-inline-action.is-link {
   display: inline;
 }
+/* Under its label on a narrow page, the button and its message start at the left. */
+@container settings-page (max-width: 560px) {
+  .settings-row:not([data-layout='inline'])
+    > .settings-row-control
+    > .settings-inline-action {
+    justify-content: flex-start;
+  }
+  .settings-row:not([data-layout='inline'])
+    > .settings-row-control
+    > .settings-inline-action
+    > p {
+    text-align: start;
+  }
+}
 .settings-page-alert {
   margin: 0;
   color: var(--status-danger-text);

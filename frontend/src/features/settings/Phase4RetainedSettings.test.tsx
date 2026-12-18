@@ -1228,6 +1228,105 @@ it('runs Computer Use diagnostics only after the explicit click', async () => {
   ).toBeVisible();
 });
 
+it.each([
+  ['Kokoro', 'Install Kokoro TTS', 'Downloading Kokoro… 206 MB'],
+  ['SenseVoice', 'Install SenseVoice Small', 'Downloading…'],
+  ['Cua Driver', 'Install Cua Driver', 'Installing Cua Driver…'],
+])(
+  'the %s install says what it does until it is done, and runs once however often it is pressed',
+  async (what, name, words) => {
+    let finish = () => {};
+    const run = mutation.execute;
+    mutation.execute = vi.fn(async (...sent: Parameters<typeof run>) => {
+      await new Promise<void>((resolve) => (finish = resolve));
+      return run(...sent);
+    });
+    if (what === 'Cua Driver') {
+      mutation.page = 'system';
+      render(
+        <SystemSnapshotPanel
+          snapshot={systemWithComputer({
+            enabled: true,
+            runtime_state: 'not_installed',
+          })}
+          mutation={mutation}
+        />,
+      );
+      openSetup();
+    } else
+      render(
+        <MemoryRouter>
+          <VoiceSnapshotPanel
+            snapshot={{
+              ...snapshot.voice,
+              tts: { ...snapshot.voice.tts, installed: false },
+            }}
+            conversationId="conversation-a"
+            mutation={mutation}
+          />
+        </MemoryRouter>,
+      );
+    const install = screen.getByRole('button', { name });
+    fireEvent.click(install);
+    fireEvent.click(install);
+    await waitFor(() => expect(mutation.execute).toHaveBeenCalledTimes(1));
+    const busy = screen.getByRole('button', { name: words });
+    expect(busy).toBeDisabled();
+    fireEvent.click(busy);
+    // Nothing is in doubt yet, so there is nothing to check.
+    expect(screen.queryByRole('button', { name: /^Check/ })).toBeNull();
+    await act(async () => finish());
+    expect(await screen.findByText(`${name} completed.`)).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Check again' })).toBeNull();
+    expect(mutation.review).toHaveBeenCalledTimes(1);
+    expect(mutation.execute).toHaveBeenCalledTimes(1);
+  },
+);
+
+it('an install whose answer was lost can only be checked, never sent again', async () => {
+  let lose = () => {};
+  mutation.execute = vi.fn(
+    () =>
+      new Promise<SettingsMutationReceipt>((_, reject) => {
+        lose = () => reject(new Error('synthetic response lost'));
+      }),
+  );
+  mutation.receipt = vi.fn(
+    async (commandId): Promise<SettingsMutationReceipt> => ({
+      command_id: commandId,
+      status: 'completed',
+      settings_revision: 'settings-b',
+      snapshot: { ...snapshot, revision: 'settings-b' },
+    }),
+  );
+  render(
+    <MemoryRouter>
+      <VoiceSnapshotPanel
+        snapshot={{
+          ...snapshot.voice,
+          tts: { ...snapshot.voice.tts, installed: false },
+        }}
+        conversationId="conversation-a"
+        mutation={mutation}
+      />
+    </MemoryRouter>,
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Install Kokoro TTS' }));
+  await screen.findByRole('button', { name: 'Downloading Kokoro… 206 MB' });
+  await waitFor(() => expect(mutation.execute).toHaveBeenCalledTimes(1));
+  await act(async () => lose());
+  const check = await screen.findByRole('button', { name: 'Check again' });
+  expect(screen.queryByRole('button', { name: /Kokoro/ })).toBeNull();
+  fireEvent.click(check);
+  expect(
+    await screen.findByText('Install Kokoro TTS confirmed.'),
+  ).toBeVisible();
+  expect(mutation.receipt).toHaveBeenCalledWith(
+    vi.mocked(mutation.execute).mock.calls[0][2],
+  );
+  expect(mutation.execute).toHaveBeenCalledTimes(1);
+});
+
 it('says a failed Computer Use install failed, and what to do (B377)', async () => {
   mutation.page = 'system';
   mutation.execute = vi.fn(async (_request, _review, commandId) => ({
