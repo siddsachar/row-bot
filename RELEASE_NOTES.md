@@ -57,6 +57,7 @@ it.
 - **Fixed: menus and messages (Windows)** - Row-Bot carries on in a submenu instead of saying the click failed, and
   reads what a message box says. When an app stops responding, it says so and stops instead of trying on. The submenu
   and message fixes pass our tests but haven't been tried in a real app yet. (#1514)
+- **Known limit** - in Paint, Row-Bot usually doesn't see the dialog that Edit colours opens. (#1514)
 - **Ctrl+A and other shortcuts in newer Windows apps** - they now work in apps such as the new Notepad. (#1511)
 - **Apps in full screen on a Mac** - Row-Bot switches to an app that is in full screen or on another desktop, and
   Buddy's pill and marks show there too. If macOS doesn't switch, Row-Bot says why and what to do. (#1511)
