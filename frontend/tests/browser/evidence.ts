@@ -164,6 +164,7 @@ export const test = base.extend<{
             await route.abort();
           },
         );
+      const heard = new Set<string>();
       const observe = (observed: Page) => {
         observed.on('request', (request) => {
           const url = new URL(request.url());
@@ -183,6 +184,12 @@ export const test = base.extend<{
             event.text().includes('status=2152398850 ')
           )
             return;
+          // An installed Edge or Chrome keeps sandboxed frames in a process of
+          // their own, and repeats that process's log whenever another frame
+          // opens there: the same message, from the same frame, at the same time.
+          const message = `${event.timestamp()} ${event.location().url} ${event.text()}`;
+          if (event.location().url && heard.has(message)) return;
+          heard.add(message);
           evidence.console.push({
             type: event.type(),
             text: safeText(event.text()),

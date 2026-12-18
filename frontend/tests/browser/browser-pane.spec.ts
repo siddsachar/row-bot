@@ -44,8 +44,11 @@ const RUNNING = {
 type Fit = { width: number; height: number; scale: number };
 const DESKTOP_PAGE: Fit = { width: 1280, height: 800, scale: 1 };
 
-/** The fixture page as Row-Bot's browser shows it: a JPEG of the page at its size and pixel ratio. */
-async function still(page: Page, name: Still, fit: Fit): Promise<string> {
+/**
+ * The fixture page as Row-Bot's browser shows it: a JPEG of the page at its
+ * size and pixel ratio, and a control's box on it in the page's CSS pixels.
+ */
+async function still(page: Page, name: Still, fit: Fit, control = 'body') {
   const browser = page.context().browser();
   if (!browser)
     throw new Error('The spec needs its own browser to picture pages');
@@ -56,9 +59,14 @@ async function still(page: Page, name: Still, fit: Fit): Promise<string> {
   });
   const tab = await context.newPage();
   await tab.goto(new URL(`/__n12_fixture/site/${name}`, page.url()).href);
+  const box = await tab.locator(control).first().boundingBox();
+  if (!box) throw new Error(`No ${control} on ${name}`);
   const jpeg = await tab.screenshot({ type: 'jpeg', quality: 75 });
   await context.close();
-  return jpeg.toString('base64');
+  return {
+    image: jpeg.toString('base64'),
+    box: [box.x, box.y, box.width, box.height],
+  };
 }
 
 async function show(
@@ -128,7 +136,7 @@ async function paint(
 ) {
   const fit = await settledFit(page, conversation);
   await show(page, conversation, state, {
-    image: await still(page, name, fit),
+    image: (await still(page, name, fit)).image,
     fit,
   });
 }
@@ -298,27 +306,6 @@ test('the Browser pane in every state, from nothing open to a crash', async ({
   await expect(pane(page).getByRole('alert')).toHaveCount(0);
 });
 
-/** A control's box on the fixture page at the engine's size, in the page's CSS pixels. */
-async function boxOn(
-  page: Page,
-  name: Still,
-  fit: Fit,
-  selector: string,
-): Promise<number[]> {
-  const browser = page.context().browser();
-  if (!browser) throw new Error('The spec needs its own browser');
-  const context = await browser.newContext({
-    storageState: SIGNED_IN_STATE,
-    viewport: { width: fit.width, height: fit.height },
-  });
-  const tab = await context.newPage();
-  await tab.goto(new URL(`/__n12_fixture/site/${name}`, page.url()).href);
-  const box = await tab.locator(selector).first().boundingBox();
-  await context.close();
-  if (!box) throw new Error(`No ${selector} on ${name}`);
-  return [box.x, box.y, box.width, box.height];
-}
-
 test('while Row-Bot acts, the pane rings the control it is about to use, as Buddy does on the desktop', async ({
   page,
 }, info) => {
@@ -327,12 +314,12 @@ test('while Row-Bot acts, the pane rings the control it is about to use, as Budd
   await openPane(page);
   const aimed = async () => {
     const fit = await settledFit(page, conversation);
-    const target = await boxOn(page, 'claim', fit, 'button');
+    const { image, box: target } = await still(page, 'claim', fit, 'button');
     await show(
       page,
       conversation,
       { ...RUNNING, acting: 'Clicking button "Next"', target },
-      { image: await still(page, 'claim', fit), fit },
+      { image, fit },
     );
     // The ring sits on the button in the picture (1:1 with the page here).
     const picture = await pane(page).locator('.browser-picture').boundingBox();
