@@ -1762,6 +1762,121 @@ it('clears Check message from a composer remounted mid-send once the send is acc
   ).toBeNull();
 });
 
+describe.each(['a wide', 'a compact'] as const)(
+  'an unconfirmed action in %s composer',
+  (width) => {
+    beforeEach(() => {
+      vi.stubGlobal(
+        'ResizeObserver',
+        class {
+          callback: ResizeObserverCallback;
+          constructor(callback: ResizeObserverCallback) {
+            this.callback = callback;
+          }
+          observe(target: Element) {
+            if (target.classList.contains('composer'))
+              this.callback(
+                [
+                  {
+                    contentRect: { width: width === 'a wide' ? 900 : 340 },
+                  } as ResizeObserverEntry,
+                ],
+                this as unknown as ResizeObserver,
+              );
+          }
+          disconnect() {}
+        },
+      );
+    });
+    afterEach(() => vi.unstubAllGlobals());
+
+    it.each([
+      [
+        'submit',
+        'Check if it was sent',
+        "Row-Bot couldn't confirm whether your message was sent.",
+        "Row-Bot still can't tell whether your message was sent. Check again in a moment.",
+      ],
+      [
+        'steering',
+        'Check if it’s waiting',
+        "Row-Bot couldn't confirm whether your message is waiting.",
+        "Row-Bot still can't tell whether your message is waiting. Check again in a moment.",
+      ],
+      [
+        'resume',
+        'Check if it resumed',
+        "Row-Bot couldn't confirm whether Resume went through.",
+        "Row-Bot still can't tell whether Resume went through. Check again in a moment.",
+      ],
+    ] as const)(
+      'is said and checked in one place, the alert: %s',
+      async (kind, label, unconfirmed, still) => {
+        const key =
+            kind === 'submit'
+              ? idleConversation()
+              : kind === 'steering'
+                ? activeConversation()
+                : interruptedConversation(),
+          saved = {
+            commandId: crypto.randomUUID(),
+            steeringId: kind === 'resume' ? null : crypto.randomUUID(),
+          };
+        commandReceipts.reserve(key, saved);
+        mock.receipt.mockResolvedValueOnce({
+          command_id: saved.commandId,
+          conversation_id: 'conversation-a',
+          status: 'admitting',
+        });
+        await act(async () => conversation());
+        const alert = screen.getByRole('alert');
+        expect(alert).toHaveTextContent(unconfirmed);
+        // One button, on phone and desktop; nothing to dismiss, since it is the only way on.
+        expect(screen.getAllByRole('button', { name: label })).toHaveLength(1);
+        expect(within(alert).getAllByRole('button')).toHaveLength(1);
+        expect(
+          screen.queryByRole('button', { name: 'Message actions' }),
+        ).toBeNull();
+
+        await act(async () => {
+          fireEvent.click(within(alert).getByRole('button', { name: label }));
+        });
+        expect(screen.getByRole('alert')).toHaveTextContent(still);
+        expect(commandReceipts.read(key)).toEqual(saved);
+
+        mock.receipt.mockResolvedValueOnce({
+          command_id: saved.commandId,
+          conversation_id: 'conversation-a',
+          status: 'accepted',
+        });
+        await act(async () => {
+          fireEvent.click(screen.getByRole('button', { name: label }));
+        });
+        expect(screen.queryByRole('alert')).toBeNull();
+        expect(commandReceipts.read(key)).toBeNull();
+        expect(mock.intent).not.toHaveBeenCalled();
+      },
+    );
+  },
+);
+
+it('asks to check a send whose answer was lost, not to reconnect', async () => {
+  idleConversation();
+  mock.intent.mockRejectedValue(new TypeError('Failed to fetch'));
+  await act(async () => conversation());
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+  });
+  const alert = screen.getByRole('alert');
+  expect(alert).toHaveTextContent(
+    "Row-Bot couldn't confirm whether your message was sent.",
+  );
+  expect(
+    within(alert).getByRole('button', { name: 'Check if it was sent' }),
+  ).toBeEnabled();
+  expect(screen.queryByRole('button', { name: 'Reconnect' })).toBeNull();
+});
+
 it('drops a claim whose check reads a refusal instead of looping on Check (B107)', async () => {
   const key = idleConversation(),
     saved = { commandId: crypto.randomUUID(), steeringId: crypto.randomUUID() };
