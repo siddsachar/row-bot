@@ -521,9 +521,8 @@ def _check_oauth_tokens(at_startup: bool = False) -> list[str]:
                 warnings.append(msg)
                 _safe_console_print(f"[oauth] {msg}")
             elif status == "error":
-                msg = f"⚠️ {display} token error: {detail}"
-                warnings.append(msg)
-                _safe_console_print(f"[oauth] {msg}")
+                # It couldn't be asked (no network, a busy service): nothing for the person to fix in the account.
+                logger.info("%s sign-in couldn't be checked: %s", display, detail)
         except Exception as exc:
             logger.warning("OAuth check failed for %s: %s", display, exc)
 
@@ -544,8 +543,7 @@ def _check_github_account_health(at_startup: bool = False) -> list[str]:
             github_account.GITHUB_STATE_INVALID_TOKEN,
             github_account.GITHUB_STATE_RATE_LIMITED,
             github_account.GITHUB_STATE_SECONDARY_LIMITED,
-            github_account.GITHUB_STATE_OFFLINE,
-        }:
+        }:  # Not when GitHub couldn't be reached: that isn't the account's fault.
             msg = f"GitHub account needs attention: {status.settings_message or status.message}"
             warnings.append(msg)
             _safe_console_print(f"[github] {msg}")
