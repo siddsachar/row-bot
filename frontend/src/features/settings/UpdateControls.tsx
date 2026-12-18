@@ -830,7 +830,7 @@ export function UpdateControls({
         <>
           <SettingsItem
             label="Check for updates automatically"
-            help="Row-Bot looks for a new release a few times a day."
+            help="Row-Bot looks for a new release about once a day."
             control={
               <Toggle
                 label="Check for updates automatically"

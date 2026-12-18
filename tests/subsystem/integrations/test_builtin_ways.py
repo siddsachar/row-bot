@@ -54,6 +54,22 @@ def owners(monkeypatch):
     return state
 
 
+@pytest.mark.parametrize("state", ["anonymous", "rate_limited", "secondary_limited", "offline"])
+def test_github_is_an_app_to_connect_until_someone_signs_in(owners, monkeypatch, state):
+    """The start-up check finds whether public GitHub answers. With no credential that is nobody's account: not
+    "Ready" among your apps. A token GitHub limits, or couldn't be asked about, is still the person's."""
+    from row_bot.application import settings_snapshot
+
+    status = github_account.GitHubAccountStatus(connected=False, state=state)
+    monkeypatch.setattr(github_account, "shared_github_status", lambda: status)
+    assert builtin.read("builtin:account:github")["lifecycle"] == "available"
+    assert settings_snapshot._github_state() == "not_configured"
+    if state != "anonymous":  # Only a check without a credential says anonymous.
+        status = github_account.GitHubAccountStatus(connected=False, state=state, source="keyring")
+        assert builtin.read("builtin:account:github")["lifecycle"] == "installed"
+        assert settings_snapshot._github_state() != "not_configured"
+
+
 def test_outlook_with_only_row_bots_app_is_an_app_to_connect_until_someone_signs_in(owners, monkeypatch):
     """O1: Row-Bot's own Microsoft app is built in, so everyone's Outlook reads "not signed in". Until the person
     signs in, or saves their own app, it is an app to connect: not one of theirs, and not one they turned off."""
