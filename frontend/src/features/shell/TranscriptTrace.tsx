@@ -106,6 +106,22 @@ function approvalTiming(step: TranscriptTraceItem) {
   return { ran, text: `${waited} · ran ${formatElapsed(ran)}` };
 }
 
+// What the person opened stays open when the live row gives way to the stored
+// one as the turn ends, or when the row scrolls away and back.
+const opened = new Set<string>();
+function useKeptOpen(key: string) {
+  const details = useRef<HTMLDetailsElement>(null);
+  useLayoutEffect(() => {
+    if (details.current && opened.has(key)) details.current.open = true;
+  }, [key]);
+  const keep = (open: boolean) => {
+    opened.delete(key);
+    if (open) opened.add(key);
+    while (opened.size > 512) opened.delete(opened.values().next().value!);
+  };
+  return [details, keep] as const;
+}
+
 function prettyInput(value: string) {
   try {
     return JSON.stringify(JSON.parse(value), null, 2);
@@ -224,7 +240,7 @@ function TraceItem({
   const request = useRef<AbortController | null>(null);
   const generation = useRef(0);
   const attempted = useRef(false);
-  const details = useRef<HTMLDetailsElement>(null);
+  const [details, keepOpen] = useKeptOpen(`${conversation}:${item.call_id}`);
   const loadRef = useRef<(nextCursor?: string) => Promise<void>>(
     async () => {},
   );
@@ -249,6 +265,7 @@ function TraceItem({
     };
   }, [
     conversation,
+    details,
     item.item_id,
     item.result_message_id,
     item.content_ref,
@@ -295,6 +312,7 @@ function TraceItem({
 
   function toggle(isOpen: boolean) {
     setOpen(isOpen);
+    keepOpen(isOpen);
     if (isOpen && item.content_ref && !attempted.current && !request.current)
       void load();
     if (!isOpen) {
@@ -573,6 +591,9 @@ export default function TranscriptTrace({
   children?: ReactNode;
 }) {
   const steps = orderedSteps(groups);
+  const [disclosure, keepOpen] = useKeptOpen(
+    `${conversation}:steps:${steps[0]?.call_id}`,
+  );
   const summary = summarizeActivity(groups);
   // Streaming answer text settles the live line: nothing spins below it.
   const answering = Boolean(live?.answering) && summary.pending === 0;
@@ -725,7 +746,15 @@ export default function TranscriptTrace({
       role="group"
     >
       {steps.length > 0 ? (
-        <details className="activity-disclosure">
+        <details
+          ref={disclosure}
+          className="activity-disclosure"
+          onToggle={(event) => {
+            // A step's own toggle bubbles here in React.
+            if (event.target === event.currentTarget)
+              keepOpen(event.currentTarget.open);
+          }}
+        >
           <summary className="activity-summary">
             <span className="activity-summary-icon" aria-hidden>
               {running ? (

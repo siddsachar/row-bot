@@ -188,18 +188,21 @@ class DuplexTalkTransport:
     def attach(self, redeemed: RedeemedTicket, end: Callable[[], None]) -> None:
         """Bind a socket to its lease; ``end`` closes it when the lease is stopped."""
         with self.coordinator._dictation_lock:
-            self._lease(redeemed.owner, redeemed.handle)
+            lease = self._lease(redeemed.owner, redeemed.handle)
             if redeemed.handle.lease_id in self._live:
                 raise DictationError("voice_session_busy")
             self._live[redeemed.handle.lease_id] = end
+            lease.connected = True
 
     def detach(self, redeemed: RedeemedTicket, *, stop: bool) -> None:
         with self.coordinator._dictation_lock:
             self._live.pop(redeemed.handle.lease_id, None)
             self._listeners.pop(redeemed.owner.conversation_id, None)
             lease = self.coordinator._dictation_lease
-            if stop and lease is not None and lease.handle == redeemed.handle:
-                self._transport._invalidate(lease)
+            if lease is not None and lease.handle == redeemed.handle:
+                lease.connected = False
+                if stop:
+                    self._transport._invalidate(lease)
 
     def listen(self, redeemed: RedeemedTicket, session: Any) -> None:
         """Hear every run event of the conversation while the socket is open."""

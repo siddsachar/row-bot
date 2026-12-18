@@ -134,6 +134,8 @@ find. 5.5.2 arrives through background updates. If the Updates page keeps loadin
   still work without an account. (#1497)
 - **Updated to** - after you install a newer version yourself, Settings › Updates no longer says it was updated to the
   older one. (#1497)
+- **Installs in Settings** - while a voice, Cua Driver or Row-Bot's browser installs, its button says what it's
+  doing instead of "Checking…". (#1505)
 - **Buddy's Stop button** - the red Stop on Buddy's pill has the same shape as the buttons beside it. (#1501)
 - **Links with brackets** - a link whose address has brackets, as many Wikipedia pages do, opens the right page and no
   longer leaves a stray bracket, in chats and in messages sent to Slack and Telegram. (#1500)
@@ -143,6 +145,11 @@ find. 5.5.2 arrives through background updates. If the Updates page keeps loadin
 - **Windows PowerShell** - the version Row-Bot reports comes from PowerShell itself, not an out-of-date registry
   entry. (#1461)
 - **Pages that reload** - a page closing a sheet as it reloads no longer hangs. (#1482)
+- **Voice after a reload** - if the page closes or reloads while you talk, Talk starts again at once. It could say
+  voice was busy for up to six minutes.
+- **Steps you opened stay open** - steps you open while Row-Bot works no longer close when the reply ends.
+- **Apps › Advanced** - the server list loads when an app you installed has saved settings.
+- **Home** - with For you on, Home says when it couldn't read your workflows or health checks.
 - **Self-improvement store** - a read during a save sees the previous store, never an empty one. (#1460)
 - **`row-bot --version`** - prints the version and exits. (#1485)
 - **Line endings on Windows** - saving over a file keeps its line endings. Files with Unix line endings were turned

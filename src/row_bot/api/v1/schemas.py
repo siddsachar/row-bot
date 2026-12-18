@@ -2217,8 +2217,8 @@ class McpServerSummary(WireModel):
     enabled: bool | None
     runtime_status: str | None = Field(max_length=64)
     configured_fields: list[
-        Literal["command", "args", "cwd", "url", "env", "headers"]
-    ] = Field(max_length=6)
+        Literal["command", "args", "cwd", "url", "env", "headers", "input_values"]
+    ] = Field(max_length=7)
     tool_count: int | None = Field(ge=0, le=10000)
     connection_present: bool | None
     requirements: list[McpRequirementSummary] = Field(
