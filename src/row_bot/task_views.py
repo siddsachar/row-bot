@@ -28,6 +28,7 @@ class TaskActiveRun:
     started_at: str
     steps_done: int
     steps_total: int
+    retrying: bool = False
 
 
 @dataclass(frozen=True)
@@ -105,6 +106,7 @@ def _active_run(value: object) -> TaskActiveRun | None:
         str(row.get("started_at") or "")[:80],
         done if type(done) is int and done >= 0 else 0,
         total if type(total) is int and total >= 0 else 0,
+        bool(row.get("retrying")),
     )
 
 

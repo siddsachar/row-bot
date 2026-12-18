@@ -60,6 +60,28 @@ def test_a_change_inside_a_subfolder_leaves_the_folders_next_page_valid(tmp_path
         list_directory_page(str(tmp_path), cursor=first.next_cursor, limit=50)
 
 
+@pytest.mark.parametrize("changes", [1, 1000])
+def test_a_folder_that_changes_while_it_is_listed_is_listed_again(tmp_path, monkeypatch, changes):
+    (tmp_path / "first.txt").write_text("fixture")
+    original, left = os.scandir, [changes]
+    def scan(path):
+        entries = original(path)
+        if left[0]:
+            left[0] -= 1
+            (tmp_path / f"written-{left[0]}.txt").write_text("by the agent")
+            stamp = tmp_path.stat().st_mtime_ns + 10**9
+            os.utime(tmp_path, ns=(stamp, stamp))
+        return entries
+    monkeypatch.setattr(os, "scandir", scan)
+    if changes == 1:
+        page = list_directory_page(str(tmp_path))
+        assert [row.relative_path for row in page.items] == ["first.txt", "written-0.txt"]
+    else:
+        # One that never stops changing is still refused, after a few tries.
+        with pytest.raises(ValueError, match="directory_revision_conflict"):
+            list_directory_page(str(tmp_path))
+
+
 @pytest.mark.parametrize("relative", ["../secret", "/absolute", "C:secret", "\\\\host\\share", ".git/config", "nested/../secret", "a\0b"])
 def test_untrusted_path_rejected_without_read(tmp_path, relative):
     result = read_bounded_file(str(tmp_path), relative)

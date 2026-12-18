@@ -14,6 +14,7 @@ import json
 import os
 import subprocess
 import sys
+import uuid
 from pathlib import Path
 
 import pytest
@@ -661,6 +662,29 @@ def test_a_sandbox_made_from_a_chat_on_a_local_model_answers_with_it_at_once(fak
     assert "no model yet" in made, "a sign-in that wasn't lent is never carried over"
 
 
+def test_a_sandbox_starts_on_the_model_on_this_computer_the_person_named(fake_process, home, monkeypatch):
+    """N16: whatever this chat runs on; a model here needs no sign-in, so nothing is asked and none is lent."""
+    from row_bot import models
+    from row_bot.tools import browser_tool
+
+    asked: list[dict] = []
+    monkeypatch.setattr("langgraph.types.interrupt", lambda payload: asked.append(payload))
+    monkeypatch.setattr(sandboxes, "offered_sign_ins", lambda: [{"provider_id": "codex", "name": "ChatGPT", "how": "lent"}])
+    monkeypatch.setattr(browser_tool, "_chat_model", lambda: "model:codex:gpt-6.1-sol")
+    monkeypatch.setattr(models, "list_local_models", lambda: ["llama4:latest", "qwen3.8:27b"])
+    for named, model in (("Qwen3.8:27b", "qwen3.8:27b"), ("model:ollama:qwen3.8:27b", "qwen3.8:27b"),
+                         ("llama4", "llama4:latest")):
+        made = browser_tool.sandbox("create", name=named, model=named)
+        assert f"its model: {model}" in made, made
+    assert asked == [] and all(not item.sign_ins for item in sandboxes.list_sandboxes())
+
+    before = len(sandboxes.list_sandboxes())
+    said = browser_tool.sandbox("create", name="Other", model="mistral:7b")
+    assert "llama4:latest, qwen3.8:27b" in said and len(sandboxes.list_sandboxes()) == before, "none is made on a guess"
+    monkeypatch.setattr(models, "list_local_models", lambda: [])
+    assert "Ollama" in browser_tool.sandbox("create", name="Other", model="mistral:7b")
+
+
 # ── SB4: the person's sign-ins, with one OK ──────────────────────────────────
 
 
@@ -1012,8 +1036,8 @@ class _Talk:
         self.resolved: list[tuple] = []
         self.reply = "Three orders came in; one reply is ready to send."
         self.waits = [Waiting("appr-1", "approval", "Send an email", "To customer@example.test", "chat-1")]
-        self.view = view or {"nonce": "n" * 32, "revision": "4", "question": "", "action_label": "Send an email",
-                             "summary": "To customer@example.test", "questions": []}
+        self.view = view or {"revision": "4", "question": "", "action_label": "Send an email",
+                             "reason": "To customer@example.test", "questions": []}
         self._exchange, self._waiting = Exchange, Waiting
 
     def send(self, text, model, chat=""):
@@ -1031,7 +1055,7 @@ class _Talk:
         return bool(self.waits)
 
     def approval(self, approval_id):
-        return self.view
+        return {**self.view, "nonce": uuid.uuid4().hex}  # New on every read, as its real route gives it.
 
     def resolve(self, approval_id, view, *, approve, answers=None):
         self.resolved.append((approval_id, approve, answers))
@@ -1171,11 +1195,38 @@ def test_its_approval_is_the_persons_own_card_at_every_level_and_only_their_appr
     [card] = asked  # Asked even under Auto and Hands-off: only the person answers what a sandbox waits on.
     assert card["question"] == "Demo sandbox asks: Send an email"
     assert card["description"] == "To customer@example.test"
-    assert card["sandbox"] == {"name": "Demo",
+    assert card["sandbox"] == {"name": "Demo", "action": "Send an email",
                                "hint": "It goes ahead this once, in the sandbox, with whatever it's connected to."}
-    assert card["person_only"] is True and card["binding"] == f"{box}:appr-1:{'n' * 32}"
+    assert card["person_only"] is True
     assert talk.resolved == [("appr-1", approved, None)]
     assert result.startswith(said) and '"Demo" sandbox replied: «Sent the reply.»' in result
+
+
+def test_an_approval_of_something_else_is_neither_a_yes_nor_a_no_to_what_it_asks_now(talking, monkeypatch):
+    from row_bot.tools import browser_tool
+
+    box, talk = talking
+    monkeypatch.setattr("langgraph.types.interrupt", lambda _card: {"approved": True, "binding": "another card"})
+    assert browser_tool.sandbox("answer", sandbox=box, approval="appr-1") == (
+        "What it asks changed after the person answered, so it still waits: appr-1.")
+    assert talk.resolved == []
+
+
+@pytest.mark.parametrize("step", ["approval", "resolve"])
+def test_one_that_stops_waiting_as_it_is_answered_says_so_in_one_line(talking, monkeypatch, step):
+    from row_bot import sandbox_chat
+    from row_bot.tools import browser_tool
+
+    box, talk = talking
+
+    def gone(*_args, **_kwargs):
+        raise sandbox_chat._refused(409, {"code": "approval_expired"})
+
+    monkeypatch.setattr(talk, step, gone)
+    monkeypatch.setattr("langgraph.types.interrupt", lambda card: {"approved": True, "binding": card["binding"]})
+    assert browser_tool.sandbox("answer", sandbox=box, approval="appr-1") == (
+        '"Demo" sandbox waits on no appr-1 now: it was answered there, ran out of time or was withdrawn, so no answer '
+        "went from here. send with its chat and no message to see where it stands.")
 
 
 @pytest.mark.parametrize("value", [{"row_bot_answer": "timed_out"}, {"row_bot_answer": "no_person"}])

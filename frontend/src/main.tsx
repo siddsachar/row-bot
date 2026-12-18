@@ -9,6 +9,7 @@ import { shareBuddyVoice } from './features/buddy/living/voice';
 import { reloadAfterUpdate } from './api/stale-build';
 import { keepNativeLease } from './native-lease';
 import { keepAccessSessionRenewed } from './api/access-renewal';
+import { explainSlowStart } from './slow-start';
 import { claimLauncherSignIn, forgetSetupCode } from './api/sign-in';
 import { createKnowledgeSessions } from './features/knowledge/knowledge-sessions';
 import { Component, lazy, Suspense, type ReactNode } from 'react';
@@ -155,6 +156,9 @@ async function start() {
   installInputModality();
   // A setup page's sign-in link opened in a browser already signed in: its code leaves the address (A1).
   forgetSetupCode();
+  const opened = explainSlowStart(
+    document.querySelector('#root [role=status]'),
+  );
   // The window or browser the launcher opened signs in before the first handshake (A0).
   await claimLauncherSignIn();
   const query = new URLSearchParams(location.search).get('fixture');
@@ -179,6 +183,7 @@ async function start() {
     browserSessionStorage(),
   );
   await controller.start();
+  opened();
   // Background state reaches the sidebar, Home and Monitor at once (B407).
   provideLive(controller.live);
   // Proactive: opening the window is a break (the day's first brings the brief).
@@ -431,37 +436,42 @@ async function start() {
       </RenderBoundary>
     </ThemeProvider>,
   );
-  reloadAfterUpdate();
+  const hasUnsavedDraft = () =>
+    controller.hasUnsavedDraft() ||
+    workspaceEditSessions.hasRetained() ||
+    workspaceProcessSessions.hasRetained() ||
+    workspaceImportSessions.hasRetained() ||
+    workspaceUndoSessions.hasRetained() ||
+    taskEditSessions.hasRetained() ||
+    providerSettingsSessions.hasRetained() ||
+    defaultModelOwner.hasRetained() ||
+    capabilitySettingsOwner.hasRetained() ||
+    buddyOwner.hasRetained() ||
+    subscriptionAccountsOwner.hasRetained() ||
+    subscriptionOptionsOwner.hasRetained() ||
+    subscriptionProbesOwner.hasRetained() ||
+    runtimeInstallationsOwner.hasRetained() ||
+    documentRemovalsOwner.hasRetained() ||
+    documentQueueOwner.hasRetained() ||
+    documentUploadOwner.hasRetained() ||
+    documentProcessingOwner.hasRetained() ||
+    wikiOwner.hasRetained() ||
+    channelOwner.hasRetained() ||
+    pluginOwner.hasRetained() ||
+    skillsOwner.hasRetained() ||
+    goalProfileOwner.hasRetained() ||
+    conversationActionsOwner.hasRetained() ||
+    knowledgeOwner.hasRetained() ||
+    providerConfigurationOwner.hasRetained() ||
+    artifactDesignSessions.hasRetained();
+  const reload = reloadAfterUpdate();
+  // Never over something the person typed: the page then says what failed.
+  controller.onRefusedAnswer = () => {
+    if (!hasUnsavedDraft()) void reload();
+  };
   bindPageLifecycle({
     setOnline: (value) => controller.setOnline(value),
-    hasUnsavedDraft: () =>
-      controller.hasUnsavedDraft() ||
-      workspaceEditSessions.hasRetained() ||
-      workspaceProcessSessions.hasRetained() ||
-      workspaceImportSessions.hasRetained() ||
-      workspaceUndoSessions.hasRetained() ||
-      taskEditSessions.hasRetained() ||
-      providerSettingsSessions.hasRetained() ||
-      defaultModelOwner.hasRetained() ||
-      capabilitySettingsOwner.hasRetained() ||
-      buddyOwner.hasRetained() ||
-      subscriptionAccountsOwner.hasRetained() ||
-      subscriptionOptionsOwner.hasRetained() ||
-      subscriptionProbesOwner.hasRetained() ||
-      runtimeInstallationsOwner.hasRetained() ||
-      documentRemovalsOwner.hasRetained() ||
-      documentQueueOwner.hasRetained() ||
-      documentUploadOwner.hasRetained() ||
-      documentProcessingOwner.hasRetained() ||
-      wikiOwner.hasRetained() ||
-      channelOwner.hasRetained() ||
-      pluginOwner.hasRetained() ||
-      skillsOwner.hasRetained() ||
-      goalProfileOwner.hasRetained() ||
-      conversationActionsOwner.hasRetained() ||
-      knowledgeOwner.hasRetained() ||
-      providerConfigurationOwner.hasRetained() ||
-      artifactDesignSessions.hasRetained(),
+    hasUnsavedDraft,
     dispose: () => {
       workspaceEditSessions.dispose();
       workspaceProcessSessions.dispose();

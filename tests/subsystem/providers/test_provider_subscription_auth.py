@@ -498,7 +498,7 @@ def test_codex_runtime_is_not_accidentally_routed_to_api_key_provider(tmp_path, 
         try:
             runtime.create_chat_model("gpt-5.4", provider_id="codex")
         except ValueError as exc:
-            assert "in-app ChatGPT login" in str(exc)
+            assert "ChatGPT isn't signed in" in str(exc)
         else:
             raise AssertionError("Expected Codex runtime to require in-app OAuth tokens")
     finally:

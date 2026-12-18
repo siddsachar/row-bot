@@ -13,6 +13,7 @@ import {
   GraduationCap,
   KeyRound,
   Pencil,
+  RefreshCw,
   Repeat2,
   RotateCcw,
   CircleStop,
@@ -788,6 +789,19 @@ export const TranscriptMessage = memo(function TranscriptMessage({
             text={item.text}
           />
         ))}
+        {row.run_retry ? (
+          <div className="transcript-note" role="note" data-note="run_retry">
+            <RefreshCw aria-hidden />
+            <span>
+              <strong>{row.run_retry.split(': ', 1)[0]}</strong>
+              {row.run_retry.includes(': ') ? (
+                <span className="transcript-note-body">
+                  {row.run_retry.slice(row.run_retry.indexOf(': ') + 2)}
+                </span>
+              ) : null}
+            </span>
+          </div>
+        ) : null}
         {row.run_failure ? (
           <div
             className="transcript-note transcript-note-failure"

@@ -8,6 +8,7 @@ import {
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, expect, it, vi } from 'vitest';
 import type { ClientController } from '../../api/controller';
+import { setPlace } from '../../api/place';
 import type { LocalModelRuntimeView } from '../../api/types';
 import { OverlayProvider } from '../../ui/overlays';
 import LocalModelsSettings from './LocalModelsSettings';
@@ -20,6 +21,8 @@ const mock = vi.hoisted(() => ({
     stopLocalModelRuntime: vi.fn(),
     removeLocalModelRuntime: vi.fn(),
     repairLocalModelRuntime: vi.fn(),
+    localServers: vi.fn(),
+    connectLocalServer: vi.fn(),
   },
 }));
 
@@ -372,4 +375,78 @@ it('a model downloaded before it could see images offers its image reader; one t
       0.6 * GB,
     ),
   );
+});
+
+const lmStudio = (provider_id: string | null) => ({
+  schema_version: 1,
+  servers: [
+    {
+      kind: 'lmstudio',
+      label: 'LM Studio',
+      port: 1234,
+      base_url: 'http://127.0.0.1:1234/v1',
+      models: ['qwen3.8-27b', 'gemma-4'],
+      provider_id,
+    },
+  ],
+});
+
+it('Add shows a server that is already running, as setup does, and connects it', async () => {
+  mock.controller.localModelRuntime.mockResolvedValue(view([]));
+  mock.controller.liveProviderStatus.mockResolvedValue({
+    schema_version: 1,
+    providers: [card('ollama', 'Ollama', 3)],
+  });
+  mock.controller.localServers.mockResolvedValue(lmStudio(null));
+  mock.controller.connectLocalServer.mockImplementation(async () => {
+    mock.controller.localServers.mockResolvedValue(
+      lmStudio('custom_openai_lmstudio-1234'),
+    );
+    mock.controller.liveProviderStatus.mockResolvedValue({
+      schema_version: 1,
+      providers: [
+        card('ollama', 'Ollama', 3),
+        card('custom_openai_lmstudio-1234', 'LM Studio', 2),
+      ],
+    });
+    return {};
+  });
+  show();
+  const add = await screen.findByRole('button', {
+    name: 'Add a way to run models locally',
+  });
+  // Nothing is asked until the person opens Add.
+  expect(mock.controller.localServers).not.toHaveBeenCalled();
+  fireEvent.click(add);
+
+  expect(
+    await screen.findByText('Running on port 1234 · 2 models'),
+  ).toBeVisible();
+  expect(screen.queryByRole('link', { name: 'Set up LM Studio' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Connect LM Studio' }));
+
+  expect(
+    await screen.findByRole('link', { name: 'Manage LM Studio' }),
+  ).toBeVisible();
+  expect(mock.controller.connectLocalServer).toHaveBeenCalledWith(
+    'lmstudio',
+    1234,
+  );
+  expect(screen.getByText('LM Studio is connected.')).toBeVisible();
+  expect(screen.queryByText('Running on port 1234 · 2 models')).toBeNull();
+});
+
+it('names the server Row-Bot runs on, not this computer', async () => {
+  setPlace({ kind: 'hosted' });
+  try {
+    mock.controller.localModelRuntime.mockResolvedValue(view([]));
+    show();
+    const group = await screen.findByRole('region', { name: 'Local' });
+    expect(group).toHaveTextContent(
+      'Models that run on your Row-Bot server: private and free.',
+    );
+    expect(group).not.toHaveTextContent('this computer');
+  } finally {
+    setPlace(null);
+  }
 });

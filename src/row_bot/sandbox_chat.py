@@ -221,6 +221,13 @@ class NoSuchChat(SandboxChatError):
     """The chat (or approval) isn't in the sandbox any more: a reset clears its chats."""
 
 
+class NoLongerWaiting(SandboxChatError):
+    """What the person answered isn't waiting any more: answered in the sandbox itself, or out of time."""
+
+    def __init__(self) -> None:
+        super().__init__("The sandbox doesn't wait on that any more.")
+
+
 def _refused(status: int, answer: Any) -> SandboxChatError:
     code = str(answer.get("code") or "") if isinstance(answer, dict) else ""
     if status == 429:
@@ -230,6 +237,8 @@ def _refused(status: int, answer: Any) -> SandboxChatError:
     if code == "generation_active":
         return SandboxChatError("That chat is still answering: send with this chat and no message to read its "
                                 "reply; don't send the message again.")
+    if code in {"approval_expired", "approval_already_resolved"}:
+        return NoLongerWaiting()
     if code in {"revision_conflict", "approval_not_pending"}:
         return SandboxChatError("That changed in the sandbox meanwhile: send with its chat and no message to see "
                                 "what it waits on now.")

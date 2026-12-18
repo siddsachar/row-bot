@@ -294,7 +294,7 @@ def held_back(layout: InstallLayout) -> tuple[str, str] | None:
 
     Row-Bot does not prepare that version again by itself: it failed to start
     (the launcher rolled it back) or the person chose to leave it (Repair).
-    Once the running version is that one again, nothing is held back.
+    Once the running version is that one again, or a newer one, nothing is held back.
     """
     if not layout.self_updating or layout.root is None:
         return None
@@ -303,7 +303,9 @@ def held_back(layout: InstallLayout) -> tuple[str, str] | None:
     if not isinstance(rollback, dict):
         return None
     version = rollback.get("from")
-    if not install_layout.is_valid_version_name(version) or version == layout.version:
+    if not install_layout.is_valid_version_name(version):
+        return None
+    if install_layout.compare_versions(str(version), layout.version or "0") <= 0:
         return None
     reason = "repair" if rollback.get("reason") == "repair" else "rolled_back"
     return str(version), reason

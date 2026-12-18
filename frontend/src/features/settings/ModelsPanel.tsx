@@ -38,6 +38,7 @@ import {
 import { useNotify } from '../../ui/overlays';
 import { relativeTime } from '../../ui/format';
 import { useLiveUpdate } from '../../live';
+import { useInDocker } from '../local-runtime/useInDocker';
 import {
   SettingsAdvanced,
   SettingsGroup,
@@ -282,6 +283,24 @@ export default function ModelsPanel({
     );
     return () => abort.abort();
   }, [controller]);
+
+  // A container rarely has a camera: there the row looks first, rather than
+  // offer one that isn't there. On a computer, looking can light a camera up.
+  const inDocker = useInDocker(controller);
+  const visionOn = state?.vision.enabled === true;
+  useEffect(() => {
+    if (!inDocker || !visionOn) return;
+    let stopped = false;
+    controller.refreshModelCameras().then(
+      (result) => {
+        if (!stopped) setCameras(result.cameras);
+      },
+      () => undefined,
+    );
+    return () => {
+      stopped = true;
+    };
+  }, [controller, inDocker, visionOn]);
 
   useEffect(() => {
     setLimiting(contextSelectedCap != null);
@@ -817,28 +836,31 @@ export default function ModelsPanel({
                   ) : undefined
                 }
                 control={
-                  <Select
-                    className="settings-camera-select settings-picker-select"
-                    value={state.camera_index}
-                    disabled={!!busy && busy !== 'cameras'}
-                    onFocus={() => void loadCameras()}
-                    onPointerDown={() => void loadCameras()}
-                    onChange={(event) =>
-                      void saveMedia(
-                        'vision',
-                        'camera',
-                        Number(event.target.value),
-                      )
-                    }
-                  >
-                    {[...new Set([state.camera_index, ...(cameras ?? [])])].map(
-                      (camera) => (
+                  cameras?.length === 0 ||
+                  (inDocker && !cameras) ? undefined : (
+                    <Select
+                      className="settings-camera-select settings-picker-select"
+                      value={state.camera_index}
+                      disabled={!!busy && busy !== 'cameras'}
+                      onFocus={() => void loadCameras()}
+                      onPointerDown={() => void loadCameras()}
+                      onChange={(event) =>
+                        void saveMedia(
+                          'vision',
+                          'camera',
+                          Number(event.target.value),
+                        )
+                      }
+                    >
+                      {[
+                        ...new Set([state.camera_index, ...(cameras ?? [])]),
+                      ].map((camera) => (
                         <option key={camera} value={camera}>
                           Camera {camera + 1}
                         </option>
-                      ),
-                    )}
-                  </Select>
+                      ))}
+                    </Select>
+                  )
                 }
               />
             ),

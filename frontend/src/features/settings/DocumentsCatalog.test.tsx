@@ -135,3 +135,46 @@ it('updates statuses by itself while documents are being added, then stops readi
   await act(() => vi.advanceTimersByTimeAsync(DOCUMENTS_POLL_MS * 3));
   expect(load).toHaveBeenCalledTimes(3);
 });
+
+it('reads itself again when the documents change elsewhere, keeping the rows meanwhile', async () => {
+  let finish!: (value: DocumentSummaryPage) => void;
+  const load = vi
+    .fn()
+    .mockResolvedValueOnce(page({ name: 'gone.md', record_state: 'saved' }))
+    .mockImplementationOnce(
+      () =>
+        new Promise<DocumentSummaryPage>((resolve) => {
+          finish = resolve;
+        }),
+    );
+  const view = render(<DocumentsCatalog load={load} changes={0} />);
+  const row = async () =>
+    within((await screen.findByText('gone.md')).closest('li') as HTMLElement);
+  expect((await row()).getByText('Completed')).toBeVisible();
+  view.rerender(<DocumentsCatalog load={load} changes={1} />);
+  expect(load).toHaveBeenCalledTimes(2);
+  expect((await row()).getByText('Completed')).toBeVisible();
+  await act(async () =>
+    finish(page({ name: 'gone.md', record_state: 'removed' })),
+  );
+  expect((await row()).getByText('Removed')).toBeVisible();
+  expect((await row()).queryByText('Completed')).toBeNull();
+});
+
+it('filters the removed documents like any other state', async () => {
+  const load = vi.fn(async () => page({ name: 'kept.md' }));
+  render(<DocumentsCatalog load={load} />);
+  await screen.findByText('kept.md');
+  fireEvent.change(screen.getByLabelText('Saved document status'), {
+    target: { value: 'removed' },
+  });
+  expect(
+    screen.getByRole('option', { name: 'Removed', selected: true }),
+  ).toBeInTheDocument();
+  expect(load).toHaveBeenLastCalledWith(
+    '',
+    'removed',
+    undefined,
+    expect.anything(),
+  );
+});

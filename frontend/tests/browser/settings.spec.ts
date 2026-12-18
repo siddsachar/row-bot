@@ -1018,7 +1018,7 @@ test('Document queue reviews pause resume cancellation and clearing while preser
     await accessibility(page, info, `document-queue-review-${appearance}`);
   }
   await confirmation
-    .getByRole('button', { name: 'Confirm cancellation', exact: true })
+    .getByRole('button', { name: 'Cancel the rest', exact: true })
     .click();
   await expect(status).toHaveText('Cancelled.');
   expect((await saved()).status).toBe('cancelled');
@@ -1032,7 +1032,9 @@ test('Document queue reviews pause resume cancellation and clearing while preser
   await confirmation
     .getByRole('button', { name: 'Confirm clear selected', exact: true })
     .click();
-  await expect(status).toHaveText('Cleared 1 finished upload from the list.');
+  // The queue says nothing once it is empty, so when this was its only upload
+  // the sentence leaves with it: the upload itself is gone either way.
+  await expect(queue.getByText('Synthetic queue.txt')).toHaveCount(0);
   expect(await saved()).toEqual({
     status: null,
     paused: null,
@@ -1968,7 +1970,7 @@ test('MCP connection setup survives navigation and turns the owned fake session 
   await turnOff(page);
 });
 
-test('Document removal retains its review and original partial cleanup until explicit recovery', async ({
+test('A document is removed from its row, and one that stopped part way is finished there', async ({
   page,
 }, info) => {
   const seeded = await page.request.post('/__p4_fixture/document-removal', {
@@ -1981,61 +1983,81 @@ test('Document removal retains its review and original partial cleanup until exp
   const target = await seeded.json();
   await page.goto('/app-v2/settings/documents');
   let row = await findDocumentRow(page, target);
+  await expect(row).toContainText('Completed');
+  // Removing every document says how many, and can still be called off.
+  await page.getByText('Danger zone', { exact: true }).click();
+  await page
+    .getByRole('button', { name: 'Remove all documents', exact: true })
+    .click();
+  const askAll = page.getByRole('alertdialog', {
+    name: /^Remove (your only document|all \d+ documents)\?$/,
+  });
+  await expect(askAll).toBeVisible();
+  for (const appearance of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: appearance });
+    await screenshot(page, info, `document-remove-all-ask-${appearance}`);
+    await accessibility(page, info, `document-remove-all-ask-${appearance}`);
+  }
+  await askAll.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(askAll).toHaveCount(0);
   await row
     .getByRole('button', { name: `Remove ${target.name}`, exact: true })
     .click();
-  const removal = page.getByRole('region', {
-    name: 'Document removal',
+  const ask = page.getByRole('alertdialog', {
+    name: `Remove ${target.name}?`,
     exact: true,
   });
-  await removal
-    .getByRole('button', { name: 'Remove document', exact: true })
-    .click();
+  await expect(ask).toBeVisible();
+  for (const appearance of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: appearance });
+    await screenshot(page, info, `document-removal-ask-${appearance}`);
+    await accessibility(page, info, `document-removal-ask-${appearance}`);
+  }
+  await ask.getByRole('button', { name: 'Remove', exact: true }).click();
+  const unfinished = page
+    .getByRole('alert')
+    .filter({ hasText: `Removing ${target.name} didn't finish.` });
+  await expect(unfinished).toBeVisible();
+  // It waits where the documents are, also after leaving the page.
   await openHomeThroughNavigation(page);
   await expectFocusedHome(page);
   await openDocumentsFromHome(page);
-  await removal
-    .getByRole('button', { name: 'Confirm document removal', exact: true })
-    .click();
-  await expect(
-    removal.getByText('Removal is incomplete. Completed stages are saved.', {
-      exact: true,
-    }),
-  ).toBeVisible();
-  await removal
-    .getByRole('button', { name: 'Refresh original removal', exact: true })
-    .click();
-  await expect(
-    removal.getByText('Removal is incomplete. Completed stages are saved.', {
-      exact: true,
-    }),
-  ).toBeVisible();
-  await removal
-    .getByRole('button', { name: 'Continue cleanup', exact: true })
-    .click();
-  await removal
-    .getByRole('button', { name: 'Confirm remaining cleanup', exact: true })
-    .click();
-  await expect(
-    removal.getByText('Removal complete.', { exact: true }),
-  ).toBeVisible();
-  await expect(
-    removal.getByText('Derived knowledge removed: 1', { exact: true }),
-  ).toBeVisible();
+  await expect(unfinished).toBeVisible();
   for (const appearance of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme: appearance });
     await assertNoOverflow(page);
     await screenshot(page, info, `document-removal-${appearance}`);
     await accessibility(page, info, `document-removal-${appearance}`);
   }
-  await page.reload();
+  await unfinished
+    .getByRole('button', {
+      name: `Finish removing: ${target.name}`,
+      exact: true,
+    })
+    .click();
   await expect(
-    page.getByRole('heading', { name: 'Documents', exact: true }),
+    page.getByText(`Removed ${target.name} and 1 memory from it.`, {
+      exact: true,
+    }),
   ).toBeVisible();
-  // The canonical owner retains ingestion history, while removing search data.
-  // A removed document is listed as Removed, with nothing left to remove (S5).
+  await expect(unfinished).toHaveCount(0);
+  // The open page says so at once: Removed, with nothing left to remove (S5).
   row = await findDocumentRow(page, target, { removed: true });
   await expect(row).toContainText('Removed');
+  await expect(row).not.toContainText('Completed');
+  for (const appearance of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: appearance });
+    await expect(row).toContainText('Removed');
+    await assertNoOverflow(page);
+    await screenshot(page, info, `document-removed-${appearance}`);
+  }
+  await page
+    .getByLabel('Saved document status', { exact: true })
+    .selectOption('completed');
+  await expect(row).toHaveCount(0);
+  await page
+    .getByLabel('Saved document status', { exact: true })
+    .selectOption('removed');
   await row.locator('summary').click();
   await expect(
     row.getByText('Removed from search. Its history is kept.', {

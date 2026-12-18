@@ -21,7 +21,8 @@ import type { LiveFrame } from './types';
  * - `approvals`: approvals and questions raised, answered or expired.
  * - `helpers`: helper (agent) runs started, changing state or ended.
  * - `processes`: background processes started, stopped or ended.
- * - `monitor`: what Monitor lists as needing the person.
+ * - `monitor`: what Monitor lists as needing the person, and Row-Bot's own
+ *   update (checked, found, moving, ready).
  * - `models`: the saved model catalog: refreshed, or a provider connected or
  *   disconnected (B411).
  * - `notices`: a new background notice, for windows with no conversation

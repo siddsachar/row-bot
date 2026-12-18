@@ -1922,9 +1922,10 @@ function voiceProviderLabel(
   kind: 'listen' | 'speak',
   option: { value: string; label: string },
   place: PlaceWords,
+  /** The engine that listens where Row-Bot runs, when it isn't Whisper. */
+  engine = kind === 'listen' ? 'Whisper' : 'Kokoro',
 ) {
-  if (option.value === 'local')
-    return `${kind === 'listen' ? 'Whisper' : 'Kokoro'} · on ${place.name}`;
+  if (option.value === 'local') return `${engine} · on ${place.name}`;
   return option.label;
 }
 
@@ -2515,7 +2516,14 @@ export function VoiceSnapshotPanel({
               value: option.value,
               label: cloud
                 ? cloudChoiceLabel(cloud)
-                : voiceProviderLabel('listen', option, place),
+                : voiceProviderLabel(
+                    'listen',
+                    option,
+                    place,
+                    talkEngines.find(
+                      (engine) => engine.value === snapshot.runtime.talk_model,
+                    )?.label,
+                  ),
             };
           })}
           onDraftChange={setTalkProvider}
@@ -2650,7 +2658,14 @@ export function VoiceSnapshotPanel({
           row={localDictation ? needsBigger : undefined}
           options={snapshot.dictation_providers.map((option) => ({
             value: option.value,
-            label: voiceProviderLabel('listen', option, place),
+            label: voiceProviderLabel(
+              'listen',
+              option,
+              place,
+              speechEngines.find(
+                (engine) => engine.value === snapshot.runtime.dictation_model,
+              )?.label,
+            ),
           }))}
         />
       </SettingsGroup>
@@ -6592,6 +6607,7 @@ export function DocumentEmbeddingSnapshot({
           {local && (
             <SettingsItem
               label="Search model files"
+              anchor="search-model-files"
               help={`${localRuntime.detail} Normal recall never downloads a model; saving a field does not rebuild either index.`}
               bind={false}
               status={

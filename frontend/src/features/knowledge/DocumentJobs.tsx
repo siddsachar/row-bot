@@ -1,7 +1,13 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import { CircleX, Eye, Files, RefreshCw } from 'lucide-react';
 import { Button, IconButton } from '../../ui/primitives';
-import { batchTitle, documentFailure, jobStatus } from './document-words';
+import { clientError } from '../../api/errors';
+import {
+  batchTitle,
+  documentFailure,
+  jobStatus,
+  terminalBatch as terminal,
+} from './document-words';
 
 export type DocumentQueueItem = {
   id: string;
@@ -107,7 +113,6 @@ type State = {
   revoked: boolean;
   error: string;
 };
-const terminal = new Set(['completed', 'completed_with_errors', 'cancelled']);
 const outcomes: Record<DocumentJobAction, DocumentControlReceipt['outcome']> = {
   'document.batch.pause': 'paused',
   'document.batch.resume': 'resumed',
@@ -139,13 +144,25 @@ function outcomeWords(receipt: DocumentControlReceipt) {
   }
 }
 
-const ACTION_QUESTIONS: Record<DocumentJobAction, string> = {
-  'document.batch.pause': 'Pause this batch?',
-  'document.batch.resume': 'Resume this batch?',
-  'document.batch.cancel': 'Cancel the rest of this batch?',
-  'document.job.cancel': 'Cancel this document?',
-  'document.job.retry': 'Retry this document?',
-  'document.jobs.clear_finished': 'Clear the selected finished batches?',
+/** What the actions that can't be taken back ask first; the others just run. */
+const CONFIRM: Partial<
+  Record<DocumentJobAction, { question: string; note: string; confirm: string }>
+> = {
+  'document.batch.cancel': {
+    question: 'Cancel the rest of this batch?',
+    note: 'What Row-Bot already added stays.',
+    confirm: 'Cancel the rest',
+  },
+  'document.job.cancel': {
+    question: 'Cancel this document?',
+    note: 'The other files in this upload go on.',
+    confirm: 'Cancel this document',
+  },
+  'document.jobs.clear_finished': {
+    question: 'Clear the selected finished batches?',
+    note: 'They only leave this list. Your documents stay.',
+    confirm: 'Confirm clear selected',
+  },
 };
 
 /** Root retains this session for the authenticated lifetime, never browser storage. */
@@ -206,8 +223,9 @@ export function createDocumentJobsSession(
     } catch (error) {
       if (ticket === epoch)
         emit({
-          error:
-            'The queue action could not be confirmed. Refresh the original command if its outcome is unknown.',
+          error: state.pending
+            ? "Row-Bot couldn't confirm that. Check again before doing anything else."
+            : clientError(error).message,
         });
       throw error;
     } finally {
@@ -217,7 +235,9 @@ export function createDocumentJobsSession(
   }
   function page(value: DocumentQueuePage) {
     if (value.availability === 'unavailable')
-      throw new Error('document_queue_unavailable');
+      throw Object.assign(new Error('document_queue_unavailable'), {
+        code: 'document_queue_unavailable',
+      });
     return value;
   }
   function accept(value: DocumentControlReceipt) {
@@ -394,6 +414,12 @@ export function createDocumentJobsSession(
         payload = draft;
         emit({ review: structuredClone(review), receipt: null });
       }),
+    dismissReview() {
+      authority();
+      if (operation || state.pending) return;
+      payload = null;
+      emit({ review: null });
+    },
     confirm: () =>
       run(async () => {
         if (!state.review || !payload)
@@ -506,6 +532,7 @@ export function DocumentJobs({
     );
     return () => clearInterval(timer);
   }, [active, session]);
+  const ask = state.review && CONFIRM[state.review.action];
   // An empty queue says nothing: the documents list below already does (U39).
   if (state.batches && !items.length && !state.error) return null;
   return (
@@ -634,7 +661,7 @@ export function DocumentJobs({
               disabled={disabled}
               onClick={() => invoke(session.nextBatches)}
             >
-              Next batches
+              More uploads
             </Button>
           )}
           {state.selected.length > 0 && (
@@ -718,41 +745,35 @@ export function DocumentJobs({
               disabled={disabled}
               onClick={() => invoke(session.nextJobs)}
             >
-              Next jobs
+              More files
             </Button>
           )}
         </div>
       )}
-      {state.review && (
+      {ask && (
         <div
           role="group"
           aria-label="Confirm document queue action"
           className="settings-divided settings-confirm-change document-queue-confirm"
         >
           <p>
-            <strong>{ACTION_QUESTIONS[state.review.action]}</strong>
+            <strong>{ask.question}</strong>
           </p>
-          {state.review.provider_work && (
-            <p>
-              This explicitly resumes queued parsing, embedding or knowledge
-              work under the current provider and approval policy.
-            </p>
-          )}
-          {state.review.retains_work && (
-            <p>
-              Existing source and work copies are retained for recovery.
-              Clearing finished removes only selected queue records.
-            </p>
-          )}
+          <p>{ask.note}</p>
           <div className="action-cluster">
             <Button
               variant="primary"
               disabled={disabled}
               onClick={() => invoke(session.confirm)}
             >
-              {state.review.action === 'document.jobs.clear_finished'
-                ? 'Confirm clear selected'
-                : 'Confirm cancellation'}
+              {ask.confirm}
+            </Button>
+            <Button
+              variant="ghost"
+              disabled={disabled}
+              onClick={session.dismissReview}
+            >
+              Not now
             </Button>
           </div>
         </div>
@@ -763,7 +784,7 @@ export function DocumentJobs({
             disabled={state.busy || state.revoked}
             onClick={() => invoke(session.refresh)}
           >
-            Refresh original queue command
+            Check again
           </Button>
         </div>
       )}
@@ -772,8 +793,8 @@ export function DocumentJobs({
           {state.receipt.status === 'completed'
             ? outcomeWords(state.receipt)
             : state.receipt.status === 'partial'
-              ? 'The original outcome is uncertain. Do not repeat the action.'
-              : 'The queue action was rejected.'}
+              ? "Row-Bot couldn't confirm that yet."
+              : "That wasn't done. Try again."}
         </p>
       )}
     </section>

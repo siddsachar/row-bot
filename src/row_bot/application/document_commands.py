@@ -124,6 +124,10 @@ class _Page:
 
 def _saved_rows(path, required, sql, params=()) -> tuple[_Source, ...]:
     used = 0
+    def read() -> _Page:
+        nonlocal used
+        used = 0
+        return knowledge_views._read(path, required, sql, params, build, _Page, "document-removal", 0, None, 1_000_000)
     def build(row: Row) -> _Source:
         nonlocal used
         identifier, role, identity = row["id"], row["role"], row["identity"]
@@ -134,7 +138,7 @@ def _saved_rows(path, required, sql, params=()) -> tuple[_Source, ...]:
         if used > _REVIEW_BYTES:
             raise ValueError("Source identity budget exceeded")
         return _Source(identifier, role, identity, bool(row["active"]))
-    page = knowledge_views._read(path, required, sql, params, build, _Page, "document-removal", 0, None, 1_000_000)
+    page = knowledge_views.read_for_command(read)
     if page.availability == "unavailable" or page.next_cursor:
         raise ClientPlatformError("document_review_unavailable")
     return page.items
@@ -255,10 +259,11 @@ def _saved_removal(removal_id: str) -> dict | None:
         if any(not isinstance(item, str) for item in (value.id, value.target, value.snapshot, value.result)):
             raise ValueError("Invalid saved removal")
         return value
-    page = knowledge_views._read(get_row_bot_data_dir(create=False) / "document_ingestion" / "jobs.db",
+    page = knowledge_views.read_for_command(lambda: knowledge_views._read(
+        get_row_bot_data_dir(create=False) / "document_ingestion" / "jobs.db",
         {"document_removals": "id target snapshot result"},
         "SELECT id,target,snapshot,result,1 matched FROM document_removals WHERE id=?", (removal_id,),
-        build, _Page, "removal-receipt", 0, None, 1)
+        build, _Page, "removal-receipt", 0, None, 1))
     if page.availability == "unavailable":
         raise ClientPlatformError("document_operation_unavailable")
     if not page.items:

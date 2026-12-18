@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import subprocess
 import time
@@ -31,6 +32,8 @@ _status_cache: tuple[float, str, "GitHubAccountStatus"] | None = None
 _last_verified: tuple[str, "GitHubAccountStatus"] | None = None
 
 GITHUB_STATE_NOT_CONFIGURED = "not_configured"
+logger = logging.getLogger(__name__)
+
 GITHUB_STATE_CONFIGURED_UNCHECKED = "configured_unchecked"
 GITHUB_STATE_CONNECTED = "connected"
 GITHUB_STATE_ANONYMOUS = "anonymous"
@@ -299,6 +302,14 @@ def get_passive_github_account_status() -> GitHubAccountStatus:
     )
 
 
+def _no_answer(exc: BaseException) -> str:
+    """Why GitHub couldn't be checked, in plain words; the error itself goes to the log."""
+    logger.info("GitHub couldn't be checked: %s", exc)
+    if isinstance(exc, urllib.error.HTTPError):
+        return f"GitHub isn't answering right now (HTTP {exc.code}). Try again in a few minutes."
+    return "Row-Bot couldn't reach GitHub. Check your internet connection, then try again."
+
+
 def check_github_token_access(token: GitHubToken | str, source: str = "", timeout: int = 10) -> GitHubAccountStatus:
     """Verify an explicit GitHub token against the public API."""
     token_obj = token if isinstance(token, GitHubToken) else GitHubToken(str(token or ""), source, secret_store.fingerprint(str(token or "")))
@@ -358,7 +369,7 @@ def check_github_token_access(token: GitHubToken | str, source: str = "", timeou
             token_valid = True
             token_limited = True
         else:
-            message = f"GitHub API check failed: HTTP {exc.code}"
+            message = _no_answer(exc)
             state = GITHUB_STATE_OFFLINE
             action = "Check GitHub"
             token_valid = False
@@ -378,7 +389,7 @@ def check_github_token_access(token: GitHubToken | str, source: str = "", timeou
             settings_message=message,
         )
     except Exception as exc:
-        message = f"GitHub API check failed: {exc}"
+        message = _no_answer(exc)
         return GitHubAccountStatus(
             connected=False,
             source=source,
@@ -426,7 +437,7 @@ def check_github_anonymous_access(timeout: int = 10) -> GitHubAccountStatus:
         body = _safe_error_body(exc)
         rate = rate_limit_from_headers(exc.headers, status_code=exc.code, body=body)
         state = GITHUB_STATE_SECONDARY_LIMITED if rate.secondary else GITHUB_STATE_RATE_LIMITED if rate.limited else GITHUB_STATE_OFFLINE
-        message = rate_limit_message(rate) if rate.limited else f"Anonymous GitHub API check failed: HTTP {exc.code}"
+        message = rate_limit_message(rate) if rate.limited else _no_answer(exc)
         return GitHubAccountStatus(
             connected=False,
             message=message,
@@ -439,7 +450,7 @@ def check_github_anonymous_access(timeout: int = 10) -> GitHubAccountStatus:
             settings_message=message,
         )
     except Exception as exc:
-        message = f"Anonymous GitHub API check failed: {exc}"
+        message = _no_answer(exc)
         return GitHubAccountStatus(
             connected=False,
             message=message,

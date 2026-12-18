@@ -55,6 +55,15 @@ def _positive_int(value: Any, default: int | None = None) -> int | None:
     return parsed if parsed > 0 else default
 
 
+def _not_connected(provider_id: str) -> str:
+    """What a person reads when a model's provider can't be used until it is started or connected."""
+    if provider_id == "ollama":
+        return "Ollama isn't running. Start it, then try again."
+    from row_bot.providers.selection import provider_display_label
+
+    return f"{provider_display_label(provider_id)} isn't connected. Connect it in Settings › Models, then try again."
+
+
 @dataclass(frozen=True)
 class AgentReadinessResult:
     ready: bool
@@ -80,6 +89,8 @@ class AgentReadinessResult:
     def user_message(self) -> str:
         if self.ready:
             return f"{self.model_id} via {self.provider_id} is Agent-ready."
+        if self.credential_status == "missing":
+            return _not_connected(self.provider_id)
         reasons = "; ".join(self.errors) or "Agent Mode requirements were not met."
         actions = " ".join(self.actions)
         suffix = f" Next steps: {actions}" if actions else ""
@@ -113,6 +124,8 @@ class ChatReadinessResult:
     def user_message(self) -> str:
         if self.ready:
             return f"{self.model_id} via {self.provider_id} is ready for Chat Only."
+        if self.credential_status == "missing":
+            return _not_connected(self.provider_id)
         reasons = "; ".join(self.errors) or "Chat Only requirements were not met."
         actions = " ".join(self.actions)
         suffix = f" Next steps: {actions}" if actions else ""

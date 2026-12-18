@@ -282,6 +282,21 @@ def test_passive_status_is_bounded_redacted_and_never_delivers(environment) -> N
     assert owners["secret_owner"].writes == []
 
 
+def test_a_channel_reads_the_same_in_settings_before_and_after_it_loads():
+    """The list read before the channels load lacked "Reply to voice notes with a voice note"."""
+    from row_bot.channels.discord_channel import DiscordChannel
+    from row_bot.channels.passive_catalog import passive_core_channels
+    from row_bot.channels.slack import SlackChannel
+    from row_bot.channels.sms import SMSChannel
+    from row_bot.channels.telegram import TelegramChannel
+    from row_bot.channels.whatsapp import WhatsAppChannel
+
+    before = {channel.name: channel.config_fields for channel in passive_core_channels()}
+    after = {channel.name: channel.config_fields for channel in (
+        DiscordChannel(), SlackChannel(), SMSChannel(), TelegramChannel(), WhatsAppChannel())}
+    assert before == after
+
+
 def test_empty_default_registry_projects_five_passive_core_channels(
     monkeypatch,
 ) -> None:

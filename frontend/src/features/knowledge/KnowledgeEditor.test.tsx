@@ -114,7 +114,7 @@ describe('retained knowledge editor', () => {
     ).toBeDisabled();
     fireEvent.click(
       screen.getByRole('button', {
-        name: 'Refresh original knowledge command',
+        name: 'Check again',
       }),
     );
     await screen.findByText(/Knowledge saved./);

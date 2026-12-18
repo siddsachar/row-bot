@@ -2461,6 +2461,10 @@
   gap: 6px 10px;
   margin: 0;
 }
+/* The tick stays beside its sentence; the link goes under it when there's no room. */
+.document-added > span {
+  max-width: calc(100% - 25px);
+}
 .document-added > svg {
   flex: none;
   color: var(--status-success-text);
@@ -4142,12 +4146,9 @@ a.settings-row-open:hover {
 .settings-pane-status:empty {
   display: none;
 }
+/* Runs like a sentence, so a long part wraps on a phone without leaving its dot or a "·" alone on a line. */
 .settings-pane-title .settings-status-line,
 .settings-status-line {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 8px;
   margin: 8px 0 0;
   color: var(--text-secondary);
   font-size: var(--text-12);
@@ -4158,6 +4159,14 @@ a.settings-row-open:hover {
   color: inherit;
   font-size: inherit;
   line-height: inherit;
+}
+.settings-status-line .status-indicator {
+  display: inline;
+}
+.settings-status-line .status-indicator-dot {
+  display: inline-block;
+  margin-inline-end: 7px;
+  vertical-align: 1px;
 }
 .settings-status-sep {
   color: var(--text-muted);
@@ -5155,6 +5164,13 @@ a.settings-row-open:hover {
   margin: 0;
   padding: 12px 16px;
   border-radius: 0;
+}
+.settings-page-content .document-processing > .button {
+  justify-self: start;
+}
+.settings-page-content .document-processing .settings-row.settings-row {
+  padding: 0;
+  border: 0;
 }
 .settings-page-content .document-processing > h3 {
   margin: 0;

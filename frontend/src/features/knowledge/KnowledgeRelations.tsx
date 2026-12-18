@@ -154,8 +154,7 @@ export function createKnowledgeRelationsSession(
     } catch (error) {
       if (ticket === epoch)
         emit({
-          error:
-            'The relation action could not be confirmed. Selections are retained; refresh the original command if its outcome is unknown.',
+          error: "Row-Bot couldn't confirm that. What you chose is kept.",
         });
       throw error;
     } finally {
@@ -597,7 +596,7 @@ export default function KnowledgeRelations({
           role="group"
           aria-label="Confirm relation removal"
         >
-          <p>Remove this relation? Both entities are retained.</p>
+          <p>Remove this relation? Both entries stay.</p>
           <Button
             disabled={locked}
             variant="primary"
@@ -612,24 +611,28 @@ export default function KnowledgeRelations({
       )}
       {state.receipt?.status === 'completed' && (
         <p role="status">
-          Knowledge change saved. Projection readiness is{' '}
-          {state.receipt.projection_state}. Reload relations to continue.
+          Knowledge change saved.{' '}
+          {state.receipt.projection_state === 'pending'
+            ? 'Search and the wiki catch up in a moment.'
+            : ''}{' '}
+          Reload relations to continue.
         </p>
       )}
       {state.receipt?.status === 'rejected' && (
         <p role="status">
-          The relation changed or is invalid. Selections are retained; reload
-          and review.
+          The relation changed meanwhile. What you chose is kept. Reload, then
+          check it.
         </p>
       )}
       {state.pending && (
         <p role="status">
-          Outcome unknown. Refresh the original command before another change.
+          Row-Bot couldn&apos;t confirm the change. Check again before changing
+          anything else.
         </p>
       )}
       {(state.pending || state.receipt) && (
         <Button disabled={state.busy} onClick={() => perform(session.refresh)}>
-          Refresh original relation command
+          Check again
         </Button>
       )}
       {state.error && (

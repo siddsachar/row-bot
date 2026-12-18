@@ -239,7 +239,11 @@ function WorkflowSection({ conversationId }: { conversationId: string }) {
             ) : null}
           </span>
           <span className="context-live-meta">
-            {task.active_run ? 'Running now' : `Last run: ${last.label}`}
+            {task.active_run?.retrying
+              ? 'Trying again soon'
+              : task.active_run
+                ? 'Running now'
+                : `Last run: ${last.label}`}
           </span>
         </span>
         <IconButton

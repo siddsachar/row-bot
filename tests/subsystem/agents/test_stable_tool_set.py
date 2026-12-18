@@ -97,7 +97,7 @@ def test_the_graph_and_its_tools_stay_byte_stable_across_media_app_and_skill_tur
 
     first = _graph(conversation)
     block = _tools_block(first)
-    media = with_tools_left_out(None, media_left_out("Make an image of a lighthouse.", GROUPS, has_design=False))
+    media = with_tools_left_out(None, media_left_out("Make an image of a lighthouse.", GROUPS, has_design=True))
     assert media["exclude_tools"] == ["designer", "video_gen"]
     turns = {
         "media request": media,

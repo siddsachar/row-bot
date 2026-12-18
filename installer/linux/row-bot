@@ -34,7 +34,10 @@ while [ -L "$SOURCE" ]; do
 done
 SELF="$(cd -P "$(dirname "$SOURCE")/.." && pwd)"
 DATA_DIR="${ROW_BOT_DATA_DIR:-$HOME/.row-bot}"
-mkdir -p "$DATA_DIR"
+# `row-bot --version` only prints: it writes nothing, and is no launch the loop guard counts.
+only_version=""
+[ "$#" -eq 1 ] && [ "$1" = "--version" ] && only_version=1
+[ -n "$only_version" ] || mkdir -p "$DATA_DIR"
 
 if [ "$#" -eq 0 ]; then
     set -- --browser --no-tray
@@ -68,7 +71,7 @@ use_version() {
     if [ -d "$VROOT/python/playwright-browsers" ]; then
         export PLAYWRIGHT_BROWSERS_PATH="$VROOT/python/playwright-browsers"
     else
-        mkdir -p "$DATA_DIR/playwright-browsers"
+        [ -n "$only_version" ] || mkdir -p "$DATA_DIR/playwright-browsers"
         export PLAYWRIGHT_BROWSERS_PATH="$DATA_DIR/playwright-browsers"
     fi
     cd "$VROOT/app" || exit 1
@@ -101,7 +104,9 @@ unset ROW_BOT_LAUNCH_ERROR_RELAUNCHES ROW_BOT_LAUNCH_QUICK_RELAUNCHES
 
 # The supervising wrapper holds this lock (python inherits it) until the app exits.
 supervising=1
-if command -v flock >/dev/null 2>&1; then
+if [ -n "$only_version" ]; then
+    supervising=""
+elif command -v flock >/dev/null 2>&1; then
     # A relaunch keeps the lock it already holds on fd 9.
     if [ "${ROW_BOT_LAUNCH_LOCKED:-}" != 1 ] || ! { true >&9; } 2>/dev/null; then
         lock_key="$(printf '%s' "$DATA_DIR" | cksum | cut -d ' ' -f 1)"
@@ -111,7 +116,7 @@ if command -v flock >/dev/null 2>&1; then
 fi
 unset ROW_BOT_LAUNCH_LOCKED
 if [ -z "$supervising" ]; then
-    # Row-Bot already runs from this install: launcher.py shows it and exits.
+    # Row-Bot already runs from this install (launcher.py shows it and exits), or only its version is asked.
     active="$(current_release)" || active="$SELF"
     runnable "$active" || active="$SELF"
     use_version "$active"

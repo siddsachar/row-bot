@@ -651,6 +651,32 @@ def test_documents_saved_states_paths_and_orphans(document_store):
     assert views.list_saved_documents(query="REPORT-2").items[0].id == jobs[2].id
 
 
+def test_documents_list_the_newest_first_across_pages(document_store):
+    service, jobs = document_store
+    days = {jobs[0].id: "2026-12-11", jobs[1].id: "2026-12-15", jobs[2].id: "2026-12-18"}
+    with sqlite3.connect(service.db_path) as conn:
+        for job, day in days.items():
+            conn.execute("UPDATE document_jobs SET updated_at=? WHERE id=?", (f"{day}T09:00:00+00:00", job))
+        conn.execute("UPDATE document_records SET completed_at='2026-12-13T09:00:00+00:00'")
+    first = views.list_saved_documents(limit=2)
+    rest = views.list_saved_documents(limit=2, cursor=first.next_cursor)
+    assert [item.id for item in (*first.items, *rest.items)] == [jobs[2].id, jobs[1].id, "orphan", jobs[0].id]
+
+
+def test_removed_documents_have_their_own_filter_and_leave_completed(document_store):
+    service, jobs = document_store
+    job = service.get_job(jobs[0].id)
+    record = {"original_name": job.original_name, "staged_path": job.staged_path,
+              "content_sha256": job.content_sha256, "size_bytes": job.size_bytes}
+    with sqlite3.connect(service.db_path) as conn:
+        conn.execute("DELETE FROM document_records WHERE document_id=?", (job.id,))
+    assert [item.id for item in views.list_saved_documents(status="completed").items] == [job.id]
+    service.begin_removal(job.id, {"record": record}, {"removal_id": "a" * 32, "document_id": job.id,
+                                                       "status": "complete"}, removal_id="a" * 32)
+    assert [item.id for item in views.list_saved_documents(status="removed").items] == [job.id]
+    assert views.list_saved_documents(status="completed").total == 0
+
+
 def test_documents_include_sorted_deduplicated_legacy_markers(document_store):
     service, _ = document_store
     marker_path = service.data_dir / "processed_files.json"

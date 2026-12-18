@@ -846,7 +846,7 @@ class BuddySettingsPack(WireModel):
     pack_id: str = Field(min_length=1, max_length=128)
     name: str = Field(max_length=256)
     version: str = Field(max_length=64)
-    runtime: Literal["living", "orb", "generated_still", "generated_motion_pack"]
+    runtime: Literal["living", "generated_still", "generated_motion_pack"]
     status: str = Field(max_length=64)
     message: str = Field(max_length=512)
     motion_clip_count: int = Field(ge=0, le=128)
@@ -1672,6 +1672,8 @@ class TaskActiveRun(WireModel):
     started_at: str = Field(max_length=80)
     steps_done: int = Field(ge=0)
     steps_total: int = Field(ge=0)
+    # Its turn failed for a passing reason, and it waits to try again.
+    retrying: bool = False
 
 
 class TaskSummary(WireModel):
@@ -10096,6 +10098,8 @@ class GenerationActivity(WireModel):
 class SandboxAsking(WireModel):
     name: str = Field(min_length=1, max_length=80)
     hint: str = Field(default="", max_length=160)
+    # The tool one of its approvals asks for, which the card names in the same words as the sandbox's own card.
+    action: str = Field(default="", max_length=180)
 
 
 class SandboxKeepChange(WireModel):
@@ -10164,7 +10168,10 @@ class ApprovalRequired(WireModel):
     status: Literal["waiting_approval"]
     approval_id: OpaqueId | None = None
     action_label: str = Field(default="Requested action", max_length=180)
+    # The start of it: the card reads it in full, and every action it covers, with the approval.
     reason: str = Field(default="", max_length=1024)
+    # Asked again because what it asks changed after the person answered.
+    changed: bool = False
     risk_class: Literal["low", "medium", "high", "critical", "unknown"] = "unknown"
     scope: str = Field(default="", max_length=1024)
     safe_argument_summary: str = Field(default="", max_length=1024)
@@ -10191,7 +10198,6 @@ class ApprovalRequired(WireModel):
     payment: ApprovalPayment | None = None
     # What one of the person's sandboxes waits on (SB5): its name and the card's hint line.
     sandbox: SandboxAsking | None = None
-    sandbox_keep: SandboxKeep | None = None
 
 
 class GenerationError(WireModel):
@@ -11142,6 +11148,8 @@ class TranscriptRow(WireModel):
     kept_out: list[KeptOut] = Field(default_factory=list, max_length=8)
     # A workflow run's last line, when the run didn't finish: why, in plain words.
     run_failure: str | None = Field(default=None, max_length=512)
+    # A workflow run's last line, while the run waits to try a failed turn again: when, and why.
+    run_retry: str | None = Field(default=None, max_length=512)
     # A delegated agent's approval announced in its parent conversation: the
     # row is answered in place with the approval card.
     approval_id: str | None = Field(default=None, max_length=128)
@@ -11589,7 +11597,12 @@ class ApprovalView(WireModel):
     expires_at: str | None = Field(default=None, max_length=80)
     summary: str | None = Field(default=None, max_length=4096)
     action_label: str = Field(default="Requested action", max_length=180)
-    reason: str = Field(default="", max_length=1024)
+    reason: str = Field(default="", max_length=16384)
+    # Every action one yes covers, when several are asked together: the card names each.
+    actions: list[Annotated[str, StringConstraints(min_length=1, max_length=16384)]] = Field(default_factory=list,
+                                                                                             max_length=200)
+    # Asked again because what it asks changed after the person answered.
+    changed: bool = False
     risk_class: Literal["low", "medium", "high", "critical", "unknown"] = "unknown"
     scope: str = Field(default="", max_length=1024)
     safe_argument_summary: str = Field(default="", max_length=1024)
@@ -11622,6 +11635,9 @@ class ApprovalView(WireModel):
     sandbox: SandboxAsking | None = None
     sandbox_keep: SandboxKeep | None = None
     policy_revision: Revision
+    # The whole request's own keyed digest, the same on every read until anything in it changes: an answer given
+    # elsewhere (a sandbox's, in the person's chat) is bound to it. The nonce is new on every read.
+    action_digest: str = Field(default="", max_length=128)
     nonce: str = Field(min_length=32, max_length=256)
 
 

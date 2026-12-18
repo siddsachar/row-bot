@@ -69,7 +69,11 @@ import {
 } from '../local-runtime/useInDocker';
 import RunOnThisComputer from '../local-runtime/RunOnThisComputer';
 import { useLocalModelRuntime } from '../local-runtime/useLocalModelRuntime';
-import { modelLabel, sizeWords } from '../local-runtime/words';
+import {
+  downloadProgressWords,
+  modelLabel,
+  sizeWords,
+} from '../local-runtime/words';
 
 /** "Set up later" for this window: Home stops opening Setup until next time. */
 export const SETUP_LATER_KEY = 'row-bot:setup-later:v1';
@@ -668,14 +672,8 @@ function downloadWords(
 ): string | undefined {
   if (!view || !view.on_this_computer || view.state === 'unavailable')
     return undefined;
-  if (view.state === 'downloading' && view.download) {
-    const share = view.download.total_bytes
-      ? Math.floor((view.download.done_bytes / view.download.total_bytes) * 100)
-      : 0;
-    return `Downloading a model · ${share}%`;
-  }
-  const ready = view.models.find((model) => model.installed);
-  if (ready && view.build_installed) return `${modelLabel(ready)} is ready`;
+  const progress = downloadProgressWords(view);
+  if (progress) return progress;
   const pick = view.models.find((model) => model.id === view.recommended);
   return pick
     ? `${modelLabel(pick)} fits this computer · ${sizeWords(pick.download_bytes)} download`
@@ -1411,13 +1409,16 @@ export default function FirstRun({
   const endpoints = cards.filter(
     (card) => card.group === 'custom' && card.configured,
   );
-  // Ollama running with models says so; a model Row-Bot downloaded says it is ready or downloading.
+  // Ollama running with models says so; then a model Row-Bot downloaded or is
+  // downloading. With no Ollama here, the model Row-Bot can download itself.
   const inDocker = useInDocker();
   const ownStatus = inDocker ? undefined : downloadWords(local.view);
   const localStatus =
     runtime?.state === 'running' && runtime.models.length > 0
       ? ollamaWords(runtime)
-      : ownStatus && !ownStatus.includes('fits')
+      : ownStatus &&
+          (downloadProgressWords(local.view) ||
+            runtime?.state === 'not_installed')
         ? ownStatus
         : ollamaWords(runtime, inDocker);
 

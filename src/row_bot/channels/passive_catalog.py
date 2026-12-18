@@ -18,11 +18,22 @@ from row_bot.channels.base import ChannelCapabilities, ConfigField
 class PassiveCoreChannel:
     name: str
     display_name: str
-    config_fields: tuple[ConfigField, ...]
+    setup_fields: tuple[ConfigField, ...]
     capabilities: ChannelCapabilities
     required_fields: tuple[str, ...]
     packaged_configuration: Path | None = None
     passive_only: bool = True
+    answers_by_voice: bool = False
+
+    @property
+    def config_fields(self) -> list[ConfigField]:
+        """Every field the channel itself shows, so Settings reads the same before it loads."""
+
+        if not self.answers_by_voice:
+            return list(self.setup_fields)
+        from row_bot.channels.voice_replies import voice_replies_field
+
+        return [*self.setup_fields, voice_replies_field()]
 
     def is_configured(self) -> None:
         """The redacted control owner derives this from field statuses."""
@@ -73,7 +84,7 @@ def passive_core_channels() -> list[PassiveCoreChannel]:
                     "user_id",
                     "Your Telegram user ID",
                     "TELEGRAM_USER_ID",
-                    "The number @userinfobot gives you. Only this account can talk to Row-Bot.",
+                    "The number @userinfobot replies with. Only this account can talk to Row-Bot.",
                     password=False,
                 ),
             ),
@@ -89,6 +100,7 @@ def passive_core_channels() -> list[PassiveCoreChannel]:
                 reactions=True,
             ),
             ("bot_token", "user_id"),
+            answers_by_voice=True,
         ),
         PassiveCoreChannel(
             "slack",
@@ -169,7 +181,7 @@ def passive_core_channels() -> list[PassiveCoreChannel]:
                     "bot_token",
                     "Bot token",
                     "DISCORD_BOT_TOKEN",
-                    "From the Discord Developer Portal, under Bot.",
+                    "From your app's Bot page in the Discord developer portal.",
                 ),
                 _secret(
                     "user_id",
@@ -218,6 +230,7 @@ def passive_core_channels() -> list[PassiveCoreChannel]:
             ),
             (),
             PACKAGE_DIR / "channels" / "whatsapp_bridge" / "bridge.js",
+            answers_by_voice=True,
         ),
     ]
 
@@ -226,7 +239,7 @@ def core_channel_secret_names() -> frozenset[str]:
     return frozenset(
         field.env_key
         for channel in passive_core_channels()
-        for field in channel.config_fields
+        for field in channel.setup_fields
         if field.env_key
     )
 

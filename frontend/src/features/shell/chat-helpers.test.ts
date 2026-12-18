@@ -142,6 +142,12 @@ describe('tool activity', () => {
     expect(imperative('Saving a memory')).toBe('Save a memory');
     expect(imperative('Scrolling')).toBe('Scroll');
     expect(approvalQuestion('send_gmail_message')).toBe('Send an email?');
+    // A tool this doesn't know is never said to only check the email or the calendar.
+    expect(approvalQuestion('send_email')).toBe('Allow Send email?');
+    expect(approvalAction('delete_calendar_series')).toBe(
+      'Delete calendar series',
+    );
+    expect(approvalAction('get_gmail_thread')).toBe('Check email');
     expect(approvalQuestion('fixture_action')).toBe('Allow Fixture action?');
     expect(approvalQuestion('developer_create_pull_request')).toBe(
       'Open a pull request?',

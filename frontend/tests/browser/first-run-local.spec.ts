@@ -127,7 +127,7 @@ test('in Docker, setup looks on the computer that runs Docker and every way says
   await reviewShots(page, 'docker-1-found', panel);
 
   const ways = page.getByRole('list', {
-    name: 'Ways to run models on this computer',
+    name: 'Ways to run models on the computer that runs Docker',
   });
   await ways.getByRole('button', { name: 'Set up Ollama' }).click();
   await expect(

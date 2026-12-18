@@ -81,7 +81,7 @@ function StatusParts({
         .map((part, index) => (
           <Fragment key={index}>
             <span className="settings-status-sep" aria-hidden>
-              ·
+              {' · '}
             </span>
             <span>{part}</span>
           </Fragment>
