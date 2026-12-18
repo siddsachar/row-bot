@@ -4250,7 +4250,7 @@ export default function Conversation({
                     <span>
                       {claudeSignedOut
                         ? 'Sign in again to keep using your plan.'
-                        : `Your ${signInNeeded} sign-in can't be used any more. Reconnect it, then send your message again.`}
+                        : `Your ${signInNeeded} sign-in can't be used any more. Reconnect it, then ${rows.some((row) => row.run_failure) ? 'run the workflow' : 'send your message'} again.`}
                     </span>
                   </div>
                   <div className="turn-notice-actions">

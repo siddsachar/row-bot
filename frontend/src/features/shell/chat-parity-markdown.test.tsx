@@ -309,7 +309,5 @@ it('shows a bold link’s words in bold, never their asterisks', () => {
   expect(link).toHaveAttribute('href', 'http://127.0.0.1:51234/app-v2/');
   expect(within(link).getByText('plot-test').tagName).toBe('STRONG');
   expect(screen.getByRole('link', { name: 'the box one' })).toBeVisible();
-  expect(container).toHaveTextContent(
-    'Made plot-test, the box one and Home.',
-  );
+  expect(container).toHaveTextContent('Made plot-test, the box one and Home.');
 });

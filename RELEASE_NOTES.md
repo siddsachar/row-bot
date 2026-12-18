@@ -151,7 +151,21 @@ find. 5.5.2 arrives through background updates. If the Updates page keeps loadin
 - **Apps › Advanced** - the server list loads when an app you installed has saved settings.
 - **Home** - with For you on, Home says when it couldn't read your workflows or health checks.
 - **Self-improvement store** - a read during a save sees the previous store, never an empty one. (#1460)
-- **`row-bot --version`** - prints the version and exits. (#1485)
+- **`row-bot --version`** - prints the version and exits. (#1485) On Windows and Linux it leaves nothing in your data
+  folder, and asking it right after an update no longer counts as a failed start.
+- **Workflows whose model isn't signed in** - the run ends at once and says which sign-in to renew, instead of trying
+  for two and a half minutes. A run that will try again says when, in its chat and beside it.
+- **Skipped questions** - when you skip a question and Row-Bot goes on with its own pick, that pick is never saved to
+  memory as yours.
+- **Account checks** - a check that couldn't reach GitHub, Google, Outlook or X, because you're offline for example, no
+  longer warns about your account.
+- **A slow start says why** - when opening takes more than a few seconds, the page says so. On a Mac it says to answer
+  macOS's question about your saved sign-ins, which can be behind the window.
+- **Posters** - ask for a poster in any chat and Row-Bot starts a design, also when it needs a picture.
+- **Sandboxes** - ask for a sandbox on a model on this computer by name, and it starts on that model with none of your
+  sign-ins.
+- **Links in bold** - a bold link in a reply shows its words, not asterisks.
+- **Telegram and WhatsApp settings** - "Reply to voice notes with a voice note" shows before the channel has loaded.
 - **Line endings on Windows** - saving over a file keeps its line endings. Files with Unix line endings were turned
   into Windows ones.
 - **`row-bot run` with redirected output** - on Windows, a finished task no longer exits with an error when its answer
