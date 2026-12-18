@@ -285,6 +285,7 @@ const EXACT: Record<string, Verb> = {
   ),
   read_file: verb('Read a file', 'Reading a file', FileText),
   write_file: verb('Wrote a file', 'Writing a file', FilePen),
+  edit_file: verb('Edited a file', 'Editing a file', FilePen),
   list_directory: verb('Listed files', 'Listing files', Folder),
   file_search: verb('Searched files', 'Searching files', Search),
   find: verb('Looked for files', 'Looking for files', Search),

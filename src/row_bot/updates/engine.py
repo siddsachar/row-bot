@@ -352,6 +352,9 @@ class UpdateEngine:
                 finally:
                     self._install_lock.release()
             status = EngineStatus("idle", saved.version, message="Preparing the update was interrupted.")
+        elif saved.phase == "verified" and saved.version != running:
+            # Another version was installed since (its full installer was run): that update is history.
+            status = EngineStatus()
         # A rollback by the native launcher, however the version was switched
         # to (Restart now, on quit, the tray, the macOS host): reported once.
         rollback = state.last_rollback if state is not None else None

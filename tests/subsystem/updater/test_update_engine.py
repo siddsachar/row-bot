@@ -539,6 +539,24 @@ def test_a_stale_applying_state_is_reset_and_saved(tmp_path):
         json.dumps({"schema": 1, "phase": "applying", "version": "5.2.0", "apply_when": "now"}), encoding="utf-8")
     assert _engine(layout, FakeTransport({})).status().phase == "verified"
     assert _saved_phase(layout)["phase"] == "verified"
+    # Still said at the next start of that version.
+    assert _engine(layout, FakeTransport({})).status().message == "Row-Bot is now 5.2.0."
+
+
+def test_an_update_verified_before_another_version_was_installed_is_history(tmp_path):
+    """The last background update ended on 5.1.9; then the full installer put 5.2.0 over it."""
+    layout = make_install(tmp_path)
+    work = layout.root / ".updates"
+    work.mkdir()
+    (work / "engine.json").write_text(json.dumps({
+        "schema": 1, "phase": "verified", "version": "5.1.9", "message": "Row-Bot is now 5.1.9.",
+        "noted_rollback": "2026-12-01T00:00:00Z"}), encoding="utf-8")
+
+    status = _engine(layout, FakeTransport({})).status()
+
+    assert (status.phase, status.version, status.message) == ("idle", None, None)
+    saved = _saved_phase(layout)
+    assert (saved["phase"], saved["noted_rollback"]) == ("idle", "2026-12-01T00:00:00Z")  # Told once, still.
 
 
 def _failed_update(layout, version: str):
