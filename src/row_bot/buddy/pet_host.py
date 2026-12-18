@@ -6,7 +6,12 @@ changes many times a second while the pet is out. One daemon thread ticks at
 direction feeds Buddy's gaze, eased moves step the window, and ten times a
 second the follower decides whether Buddy rides with its window, falls to the
 floor or hops to the window you are using. The page reports its hit mask and
-its layout, and reads the state, through the attested bridge.
+whether its bubble is open, and reads the state, through the attested bridge.
+
+The window keeps one size and Buddy one place in it (the bottom centre, with
+room for the bubble on both sides), so the bubble and the menu open and close
+without moving or resizing a window. Growing it for the bubble drew Buddy up
+to 124 DIP (388 sideways) out of place until the page caught up.
 
 Buddy gets out of the way (WP9): while Row-Bot uses the computer the whole
 window lets clicks through, so none of Row-Bot's lands on Buddy, and Buddy
@@ -19,6 +24,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
+from dataclasses import replace
 from typing import Any, Callable
 
 from .pet import (
@@ -44,7 +50,12 @@ logger = logging.getLogger(__name__)
 BUBBLE_WIDTH = 380
 BUBBLE_HEIGHT = 236
 GAP = 8
-EXPANDED_HEIGHT = BUBBLE_HEIGHT + 64
+#: The bubble's shadow, past its outer side.
+SHADOW = 48
+#: The window, with the OS helpers that let clicks through everything but Buddy and its open bubble. The bubble's
+#: foot is 56 above the window's (overlay.css).
+WINDOW_WIDTH = PET_WIDTH + 2 * (GAP + BUBBLE_WIDTH + SHADOW)
+WINDOW_HEIGHT = BUBBLE_HEIGHT + 56 + 28
 TICK = 1 / 30
 DECIDE_EVERY = 0.1
 CONFIG_EVERY = 2.0
@@ -125,23 +136,24 @@ class PetController:
     def _factor(self) -> float:
         return self._host._factor()
 
-    def _window_frame(self) -> Rect:
-        """The window in DIPs for the current pet position and layout."""
-        x, y = self._pet
-        if not self._expanded:
+    def window_at(self, x: float, y: float) -> Rect:
+        """The window in DIPs with Buddy's box at (x, y): Buddy stands at its bottom centre.
+
+        Without the OS helpers the room around Buddy would take clicks, so that window is only as big as
+        Buddy while nothing is open.
+        """
+        if self._native is None and not self._expanded:
             return Rect(x, y, PET_WIDTH, PET_HEIGHT)
-        width = PET_WIDTH + GAP + BUBBLE_WIDTH
-        left = x if self._side == "right" else x - GAP - BUBBLE_WIDTH
-        return Rect(left, y - (EXPANDED_HEIGHT - PET_HEIGHT), width, EXPANDED_HEIGHT)
+        return Rect(x - (WINDOW_WIDTH - PET_WIDTH) / 2, y - (WINDOW_HEIGHT - PET_HEIGHT), WINDOW_WIDTH, WINDOW_HEIGHT)
 
     def _pet_offset(self) -> tuple[float, float]:
-        frame = self._window_frame()
+        frame = self.window_at(*self._pet)
         return self._pet[0] - frame.x, self._pet[1] - frame.y
 
     def _place(self) -> None:
         if self._window is None:
             return
-        frame = self._window_frame()
+        frame = self.window_at(*self._pet)
         if self._native is not None:
             factor = self._factor()
             self._native.place(self._window, Rect(frame.x * factor, frame.y * factor,
@@ -196,26 +208,29 @@ class PetController:
 
     # Page-facing --------------------------------------------------------
     def layout(self, expanded: bool) -> dict[str, Any]:
-        """Grow the window for the bubble or menu (toward the side with room) or shrink it back."""
+        """The bubble or menu opened (Buddy stays with its window, its side is settled) or closed."""
         with self._lock:
-            if expanded and not self._expanded:
-                screen = min(self._screens() or [None], key=lambda area: 0 if area is None else area.distance_squared(
-                    self._pet[0], self._pet[1]))
-                room_right = (screen.right - (self._pet[0] + PET_WIDTH)) if screen else 10**6
-                self._side = "right" if room_right >= GAP + BUBBLE_WIDTH else "left"
+            self._side = self._bubble_side()
             collapsing = self._expanded and not expanded
             self._expanded = bool(expanded)
-            self._mask = None  # stale until the page reports the new layout's mask
-            self._place()
+            if self._mask is not None and not expanded:
+                self._mask = replace(self._mask, bubble=None, menu=None)  # closed: its place takes no more clicks
+            if self._native is None and self._window is not None:
+                frame = self.window_at(*self._pet)
+                self._host._on_ui(self._window.resize, round(frame.width), round(frame.height))
+                self._place()
             if collapsing and self._move is None:
                 self._drop()  # dragged while open: land now
-            return self._geometry()
+            return {"side": self._side}
 
-    def _geometry(self) -> dict[str, Any]:
-        frame = self._window_frame()
-        offset_x, offset_y = self._pet_offset()
-        return {"side": self._side, "expanded": self._expanded, "width": round(frame.width),
-                "height": round(frame.height), "petX": round(offset_x), "petY": round(offset_y)}
+    def _bubble_side(self) -> str:
+        """Which side of Buddy has room for the bubble; settled while one is open."""
+        if self._expanded:
+            return self._side
+        screen = min(self._screens() or [None], key=lambda area: 0 if area is None else area.distance_squared(
+            self._pet[0], self._pet[1]))
+        room_right = (screen.right - (self._pet[0] + PET_WIDTH)) if screen else 10**6
+        return "right" if room_right >= GAP + BUBBLE_WIDTH else "left"
 
     def hit(self, mask: HitMask) -> None:
         with self._lock:
@@ -257,7 +272,7 @@ class PetController:
             if self._cursor is not None:
                 cursor = {"x": round(self._cursor[0], 1), "y": round(self._cursor[1], 1),
                           "age": round(min(60.0, now - self._cursor_moved), 2)}
-            return {**self._geometry(), "cursor": cursor, "landed": self._landed,
+            return {"side": self._bubble_side(), "cursor": cursor, "landed": self._landed,
                     "perched": self._follower.perched_on is not None,
                     "following": self._following_enabled and self._follower.following}
 
@@ -319,8 +334,11 @@ class PetController:
         if self._cursor is None or abs(relative[0] - self._cursor[0]) + abs(relative[1] - self._cursor[1]) > 0.5:
             self._cursor_moved = now
         self._cursor = relative
-        # Only Buddy's silhouette (and its open bubble) take clicks; a drag keeps them; none while Row-Bot acts.
-        inside = not self._acting and (self._dragging or self._mask is None or self._mask.hit(*local))
+        # Only Buddy's silhouette (its box until the page reads it) and its open bubble take clicks; a drag keeps
+        # them; none while Row-Bot acts.
+        over = (self._mask.hit(*local) if self._mask is not None
+                else Rect(0, 0, PET_WIDTH, PET_HEIGHT).contains(*relative))
+        inside = not self._acting and (self._dragging or over)
         through = not inside
         if through != self._through and native.set_click_through(self._window, through):
             self._through = through

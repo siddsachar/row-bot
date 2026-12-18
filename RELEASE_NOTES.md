@@ -38,6 +38,9 @@ find. 5.5.2 arrives through background updates. If the Updates page keeps loadin
   show it, Row-Bot's own included.
 - **Fixed: the pet jumping on click** - on Windows displays scaled above 100%, the desktop pet jumped toward the
   top-left of the screen when clicked or moved. This came in with 5.5.0. (#1450)
+- **Fixed: Buddy flickering as its bubble opens** - the desktop pet jumped or blinked for a moment each time its
+  bubble, peek or right-click menu opened or closed. Now Buddy stays exactly where it is, and the bubble eases in and
+  out beside it, or just appears with reduced motion. Popping Buddy out no longer flashes a white box. (#PRNUM)
 
 ### Computer Use
 

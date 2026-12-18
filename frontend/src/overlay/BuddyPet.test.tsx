@@ -4,35 +4,52 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
 } from '@testing-library/react';
 import { useState } from 'react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ClientPlatform } from '../platform';
 import type { BuddyPetRequest } from '../platform/types';
 import { BuddyPet } from './BuddyPet';
 
+// jsdom lays nothing out: Buddy's box is where the stylesheet puts it.
+beforeEach(() => {
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(
+    function (this: Element) {
+      return this.classList.contains('buddy-pet')
+        ? new DOMRect(436, 144, 168, 176)
+        : new DOMRect(0, 0, 0, 0);
+    },
+  );
+});
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
-function platform() {
+const bubble = () => screen.queryByRole('region', { name: 'Buddy’s bubble' });
+const press = (pet: HTMLElement) => {
+  fireEvent.pointerDown(pet, { button: 0, pointerId: 1 });
+  fireEvent.pointerUp(pet, { pointerId: 1 });
+};
+
+/** The host's answers; `layout` stays unanswered when the host is slow. */
+function platform({ slow = false, side = 'left' as 'left' | 'right' } = {}) {
   const requests: BuddyPetRequest[] = [];
   const moves: [number, number][] = [];
   const fake = {
     buddyPet: vi.fn(async (request: BuddyPetRequest) => {
       requests.push(request);
-      if (request.action === 'layout')
-        return {
-          status: 'ok' as const,
-          value: request.expanded
-            ? { side: 'left' as const, petX: 388, petY: 124, expanded: true }
-            : { side: 'right' as const, petX: 0, petY: 0, expanded: false },
-        };
+      if (request.action === 'layout') {
+        if (slow) await new Promise(() => {});
+        return { status: 'ok' as const, value: { side } };
+      }
       if (request.action === 'state')
         return {
           status: 'ok' as const,
-          value: { cursor: { x: 10, y: 20, age: 0.1 }, landed: 0 },
+          value: { side, cursor: { x: 10, y: 20, age: 0.1 }, landed: 0 },
         };
       return { status: 'ok' as const, value: { accepted: true } };
     }),
@@ -70,7 +87,7 @@ describe('BuddyPet', () => {
     await act(async () => {});
     expect(requests).toContainEqual({ action: 'layout', expanded: false });
     const mask = requests.find((request) => request.action === 'hit');
-    expect(mask).toMatchObject({ pet: [0, 0, 168, 176], bubble: null });
+    expect(mask).toMatchObject({ pet: [436, 144, 168, 176], bubble: null });
     // Until Buddy's silhouette is read, the whole box takes clicks.
     expect(atob((mask as { cells: string }).cells)).toHaveLength(72);
 
@@ -85,14 +102,52 @@ describe('BuddyPet', () => {
     await act(async () => {});
     expect(screen.getByText('Card content')).toBeInTheDocument();
     expect(requests).toContainEqual({ action: 'layout', expanded: true });
-    // The bubble sits on the side the host chose, Buddy where the host put it.
-    expect(
-      screen.getByRole('region', { name: 'Buddy’s bubble' }),
-    ).toHaveAttribute('data-side', 'left');
-    expect(pet).toHaveStyle({ left: '388px', top: '124px' });
+    expect(bubble()).toHaveAttribute('data-side', 'left');
 
     fireEvent.keyDown(window, { key: 'Escape' });
-    await act(async () => {});
+    await waitFor(() =>
+      expect(screen.queryByText('Card content')).not.toBeInTheDocument(),
+    );
+  });
+
+  it('opens on the side with room, and places Buddy, without waiting for the host', async () => {
+    vi.useFakeTimers();
+    const { fake, requests } = platform({ slow: true });
+    render(<Pet host={fake} />);
+    await act(() => vi.advanceTimersByTimeAsync(300));
+    const pet = screen.getByRole('button', { name: 'Show Buddy’s bubble' });
+    press(pet);
+    // At once, with the host's answer still to come; only the stylesheet places Buddy.
+    expect(requests).toContainEqual({ action: 'layout', expanded: true });
+    expect(bubble()).toHaveAttribute('data-side', 'left');
+    expect(pet).not.toHaveAttribute('style');
+  });
+
+  it('eases the bubble out, taking no clicks, and drops it at once with reduced motion', async () => {
+    vi.useFakeTimers();
+    const { fake } = platform();
+    const view = render(<Pet host={fake} />);
+    const pet = screen.getByRole('button', { name: 'Show Buddy’s bubble' });
+    press(pet);
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    press(pet);
+    const leaving = screen.getByText('Card content').parentElement;
+    expect(leaving).toHaveAttribute('data-leaving', 'true');
+    expect(leaving).toHaveAttribute('inert');
+    await act(() => vi.advanceTimersByTimeAsync(200));
+    expect(screen.queryByText('Card content')).not.toBeInTheDocument();
+
+    view.unmount();
+    vi.stubGlobal('matchMedia', () => ({
+      matches: true,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+    render(<Pet host={fake} />);
+    const still = screen.getByRole('button', { name: 'Show Buddy’s bubble' });
+    press(still);
+    expect(screen.getByText('Card content')).toBeInTheDocument();
+    press(still);
     expect(screen.queryByText('Card content')).not.toBeInTheDocument();
   });
 

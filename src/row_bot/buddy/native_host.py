@@ -238,8 +238,6 @@ class BuddyWindowHost:
         *,
         x: int | None = None,
         y: int | None = None,
-        width: int = PET_WIDTH,
-        height: int = PET_HEIGHT,
     ) -> bool:
         config = self._load_config()
         state = placement_state_from_config(config)
@@ -254,8 +252,8 @@ class BuddyWindowHost:
                 finite_coordinate(requested_x),
                 finite_coordinate(requested_y),
                 self.screen_areas(),
-                width=width,
-                height=height,
+                width=PET_WIDTH,
+                height=PET_HEIGHT,
             )
             self._save(state, x=x, y=y)
         else:
@@ -265,7 +263,8 @@ class BuddyWindowHost:
         if existing is not None:
             try:
                 if x is not None and y is not None:
-                    self._on_ui(existing.move, int(x), int(y))
+                    frame = self.pet.window_at(x, y)
+                    self._on_ui(existing.move, int(frame.x), int(frame.y))
                 try:
                     self._on_ui(existing.restore)
                 except Exception:
@@ -280,8 +279,17 @@ class BuddyWindowHost:
         window = None
         url = buddy_overlay_url(self._port)
         transparent = self._pet_native is not None or self._platform != "win32"
+        # x and y are Buddy's place; its window has room around it for the bubble.
+        frame = self.pet.window_at(x or 0, y or 0)
+        top = frame.y
+        if self._pet_native is not None and self._platform == "win32":
+            # pywebview shows a transparent window as its page starts to load, and until _prepare it is a white
+            # box: it opens below the screens, and the pet puts it in place once it is shown.
+            top = max([frame.y, *(area.bottom for area in self.screen_areas())])
         for options in overlay_window_options(
-            url, width=width, height=height, x=x, y=y, platform=self._platform, transparent=transparent
+            url, width=int(frame.width), height=int(frame.height),
+            x=None if x is None else int(frame.x), y=None if y is None else int(top),
+            platform=self._platform, transparent=transparent,
         ):
             try:
                 window = self._create_window(**options)

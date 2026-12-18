@@ -121,13 +121,8 @@ export type BuddyPetRequest =
   | { action: 'stage_target'; x: number; y: number }
   | { action: 'stage_hit'; rects: number[][] };
 export type BuddyPetState = {
+  /** The side of Buddy with room for its bubble. */
   side: 'left' | 'right';
-  expanded: boolean;
-  width: number;
-  height: number;
-  /** Buddy's box inside the window, in CSS pixels. */
-  petX: number;
-  petY: number;
   /** The cursor relative to Buddy's box, and seconds since it last moved. */
   cursor: { x: number; y: number; age: number } | null;
   landed: number;

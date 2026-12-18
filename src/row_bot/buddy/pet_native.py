@@ -252,13 +252,14 @@ class _Mac:
         self.on_main = AppHelper.callAfter
 
     def prepare(self, window: Any) -> bool:
-        """pywebview's Cocoa window is already transparent and takes clicks; make the first one count."""
+        """pywebview's Cocoa window is already transparent and takes clicks: make the first one count,
+        and let the window go where it is put."""
         try:
-            _first_click_where_marked()
-            setattr(window.native, _FIRST_CLICK, True)
+            _pet_windows_where_marked()
+            setattr(window.native, _PET_WINDOW, True)
             return True
         except Exception:
-            logger.warning("Buddy pet: first-click setup failed", exc_info=True)
+            logger.warning("Buddy pet: window setup failed", exc_info=True)
             return False
 
     def set_click_through(self, window: Any, through: bool) -> bool:
@@ -353,16 +354,20 @@ class _Mac:
         return window_in_use(self._listed(1), self.pid)
 
 
-_FIRST_CLICK = "row_bot_first_click"  # set on the pet's NSWindow
+_PET_WINDOW = "row_bot_pet_window"  # set on the pet's NSWindow
 
 
 @functools.cache
-def _first_click_where_marked() -> None:
-    """Let pywebview's web views act on the click that activates Row-Bot, in marked windows only.
+def _pet_windows_where_marked() -> None:
+    """Two AppKit answers of pywebview's windows, changed in marked windows only.
 
-    WebKit says no, so a click on an inactive window only brings it forward;
-    every unmarked window (the main one) keeps that answer. The method is added
-    to pywebview's class once: swapping a live web view's class instead crashed
+    Its web view acts on the click that activates Row-Bot: WebKit says no, so a
+    click on an inactive window only brings it forward. And the window stays
+    where it is put: AppKit moves a window with a title bar (pywebview's
+    frameless ones have a hidden one) below the menu bar, which would push Buddy
+    down when the bubble's empty room above it reaches off the screen. Every
+    unmarked window (the main one) keeps both answers. The methods are added to
+    pywebview's classes once: swapping a live web view's class instead crashed
     macOS 27, as WebKit observes its views.
     """
     import objc
@@ -371,11 +376,19 @@ def _first_click_where_marked() -> None:
     host = BrowserView.WebKitHost
 
     def acceptsFirstMouse_(self, event):
-        if getattr(self.window(), _FIRST_CLICK, False):
+        if getattr(self.window(), _PET_WINDOW, False):
             return True
         return objc.super(host, self).acceptsFirstMouse_(event)
 
+    frame_host = BrowserView.WindowHost
+
+    def constrainFrameRect_toScreen_(self, frame, screen):
+        if getattr(self, _PET_WINDOW, False):
+            return frame
+        return objc.super(frame_host, self).constrainFrameRect_toScreen_(frame, screen)
+
     objc.classAddMethods(host, [acceptsFirstMouse_])
+    objc.classAddMethods(frame_host, [constrainFrameRect_toScreen_])
 
 
 def pet_native(platform: str | None = None) -> PetNative | None:

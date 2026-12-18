@@ -1,6 +1,7 @@
 """The desktop pet's OS adapter on this machine: it loads, reads the cursor and
 lists other apps' windows as bare frames (read-only), and on macOS lets the
-click that brings Row-Bot forward reach the pet. No window is shown."""
+click that brings Row-Bot forward reach the pet and its window go where it is
+put. No window is shown."""
 
 from __future__ import annotations
 
@@ -70,6 +71,26 @@ def test_on_macos_one_click_reaches_the_pet_while_other_windows_keep_webkits_ans
     assert first_click(pet_view) is True
     webkit = objc.lookUpClass("WKWebView").instanceMethodForSelector_(b"acceptsFirstMouse:")
     assert first_click(main_view) == webkit(main_view, click_on(main_view))
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="AppKit's menu-bar rule is macOS's")
+def test_on_macos_the_pets_window_goes_where_it_is_put_even_past_the_menu_bar():
+    """AppKit keeps a titled window (pywebview's frameless ones are) below the menu bar. The pet's window has
+    empty room above Buddy, so that pushed Buddy off the window it sits on. No window is shown."""
+    import AppKit
+    from webview.platforms.cocoa import BrowserView
+
+    def window():
+        return BrowserView.WindowHost.alloc().initWithContentRect_styleMask_backing_defer_(
+            AppKit.NSMakeRect(0, 0, 200, 200), AppKit.NSWindowStyleMaskTitled, AppKit.NSBackingStoreBuffered, False)
+
+    pet, main = window(), window()
+    assert pet_native().prepare(SimpleNamespace(native=pet))
+    screen = AppKit.NSScreen.screens()[0]
+    above = AppKit.NSMakeRect(40, screen.frame().size.height - 100, 200, 200)  # half of it over the top edge
+
+    assert pet.constrainFrameRect_toScreen_(above, screen).origin.y == above.origin.y
+    assert main.constrainFrameRect_toScreen_(above, screen).origin.y < above.origin.y
 
 
 def test_elsewhere_there_is_no_adapter_and_the_pet_stays_an_ordinary_window():

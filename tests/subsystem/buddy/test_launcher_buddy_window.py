@@ -184,9 +184,9 @@ def test_tear_off_opens_the_react_overlay_with_its_own_restricted_bridge(tmp_pat
     options = report["buddy_options"]
     assert "js_api" not in options
     assert {key: options[key] for key in ("width", "height", "frameless", "on_top", "hidden",
-                                          "resizable", "easy_drag", "x", "y")} == {
-        "width": 168, "height": 176, "frameless": True, "on_top": True, "hidden": True,
-        "resizable": False, "easy_drag": False, "x": 816, "y": 503}
+                                          "resizable", "easy_drag", "x")} == {
+        **report["buddy_window"], "frameless": True, "on_top": True, "hidden": True,
+        "resizable": False, "easy_drag": False}
     # The OS helpers keep a transparent pet clickable on Windows too (D11).
     assert options["transparent"] is True
     assert report["buddy_exposed"] == ["native_client_dispatch", "native_client_rebind"]
@@ -220,7 +220,7 @@ def test_tear_off_opens_the_react_overlay_with_its_own_restricted_bridge(tmp_pat
     assert report["pet_drag"] == {"status": "ok", "value": {"accepted": True}}
     assert report["pet_after_move"] == [pytest.approx(1234), pytest.approx(567)]
     state = report["pet_state"]["value"]
-    assert report["pet_state"]["status"] == "ok" and state["width"] == 168 and state["expanded"] is False
+    assert report["pet_state"]["status"] == "ok" and state["side"] in {"left", "right"}
     assert report["pet_bad"] == {"status": "unavailable", "reason": "invalid_request"}
     assert report["pet_bad_mask"] == {"status": "unavailable", "reason": "invalid_request"}
 

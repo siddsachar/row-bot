@@ -15,6 +15,8 @@ from row_bot.buddy.native_host import (
     valid_conversation_id,
 )
 from row_bot.buddy.overlay import ScreenArea
+from row_bot.buddy.pet import Rect
+from row_bot.buddy.pet_host import WINDOW_HEIGHT, WINDOW_WIDTH
 from row_bot.native_client import NativeClientBridge, NativeDocumentAuthority, PyWebViewDriver
 
 pytestmark = [pytest.mark.subsystem, pytest.mark.platform]
@@ -69,7 +71,7 @@ class Window:
         self.events = Hooks(self._events)
 
     def __getattr__(self, name: str):
-        if name in {"show", "hide", "restore", "destroy", "move"}:
+        if name in {"show", "hide", "restore", "destroy", "move", "resize"}:
             def call(*args):
                 self.calls.append((name, *args))
                 if name == "destroy":
@@ -84,7 +86,8 @@ class Window:
 class Harness:
     def __init__(self, *, config: dict[str, Any] | None = None, fail: int = 0,
                  screens: list[ScreenArea] | None = None, attach_error: bool = False,
-                 platform: str = "win32", on_ui_thread: Callable[..., Any] | None = None) -> None:
+                 platform: str = "win32", on_ui_thread: Callable[..., Any] | None = None,
+                 pet_native: Any = None) -> None:
         self.config: dict[str, Any] = dict(config or {})
         self.windows: list[Window] = []
         self.attached: list[Window] = []
@@ -119,6 +122,7 @@ class Harness:
             platform=platform,
             start_timer=lambda delay, callback: self.timers.append((delay, callback)),
             on_ui_thread=on_ui_thread,
+            pet_native=pet_native,
             pet_threaded=False,
         )
 
@@ -352,6 +356,43 @@ def test_opening_the_bubble_leaves_buddy_where_it_was_clicked_on_a_scaled_displa
     shrunk = [call for call in window.calls if call[0] == "move"][-1]
     window._events.fire("moved", shrunk[1], shrunk[2])
     assert harness.host.pet.position() == where
+
+
+class PetHelpers:
+    """The OS helpers as far as opening a window goes."""
+
+    def __init__(self) -> None:
+        self.placed: list[Rect] = []
+        self.prepared = False
+
+    def prepare(self, window: Any) -> bool:
+        self.prepared = True
+        return True
+
+    def place(self, window: Any, frame: Rect) -> bool:
+        self.placed.append(frame)
+        return True
+
+    def windows(self) -> list:
+        return []
+
+
+def test_the_desktop_pets_window_opens_with_room_for_the_bubble_and_buddy_where_it_was_dropped() -> None:
+    helpers = PetHelpers()
+    harness = Harness(pet_native=helpers)
+    assert harness.host.tear_off(1280, 700) is True
+    options = harness.windows[0].options
+    room = ((WINDOW_WIDTH - 168) / 2, WINDOW_HEIGHT - 176)
+    assert (options["width"], options["height"]) == (WINDOW_WIDTH, WINDOW_HEIGHT) and options["transparent"] is True
+    # A white box until it is made transparent, the window waits below the screens.
+    assert options["x"] + room[0] == 1196 and options["y"] >= 1392 and not helpers.placed
+    assert harness.config["overlay"] == {"x": 1196, "y": 603}  # remembered as Buddy's place, not the window's
+    # Torn off again while open, the same window moves there the same way.
+    assert harness.host.tear_off(500, 400) is True
+    x, y = [call for call in harness.windows[0].calls if call[0] == "move"][-1][1:]
+    assert (x + room[0], y + room[1]) == (416, 303)
+    assert harness.host.mark_ready() is True
+    assert helpers.prepared and (helpers.placed[0].x, helpers.placed[0].y) == (x, y)
 
 
 def test_tear_off_and_dock_repeat_and_the_main_window_bridge_keeps_working() -> None:

@@ -5,6 +5,7 @@ import {
   useState,
   type PointerEvent,
   type ReactNode,
+  type Ref,
 } from 'react';
 import { EyeOff, PanelLeft, SquareArrowOutUpRight } from 'lucide-react';
 import type { ClientPlatform } from '../platform';
@@ -14,17 +15,17 @@ import {
   type BuddyMediaLoader,
 } from '../features/buddy/BuddyAvatar';
 import type { LivingBuddyHandle } from '../features/buddy/living/LivingBuddy';
+import { useReducedMotion } from '../features/buddy/media';
 import type { BuddyPack, BuddySnapshot } from '../features/shell/BuddyControls';
 
-/** Buddy's box in the pet window (the host's PET_WIDTH × PET_HEIGHT). */
-export const PET_BOX = { width: 168, height: 176 };
 const STATE_EVERY_MS = 80;
 const MASK_EVERY_MS = 250;
 const DRAG_SLOP = 4;
 /** Every cell set: the whole box takes clicks until Buddy's silhouette is read. */
 const FULL_MASK = btoa(String.fromCharCode(...new Uint8Array(72).fill(255)));
 
-type Geometry = Pick<BuddyPetState, 'side' | 'petX' | 'petY'>;
+/** How long the bubble or menu takes to leave (overlay.css has the same time). */
+const LEAVE_MS = 200;
 
 const rect = (
   element: Element | null,
@@ -41,11 +42,48 @@ const rect = (
     : null;
 };
 
+/** Something beside Buddy that eases in and out: its last content stays while it leaves. */
+function Beside({
+  as: Tag = 'section',
+  shown,
+  children,
+  ...rest
+}: {
+  as?: 'section' | 'nav';
+  ref: Ref<HTMLElement>;
+  className: string;
+  'aria-label': string;
+  'data-side': BuddyPetState['side'];
+  'data-variant'?: string;
+  shown: boolean;
+  children: ReactNode;
+}) {
+  const reduced = useReducedMotion();
+  const [present, setPresent] = useState(shown);
+  const [content, setContent] = useState(children);
+  if (shown && !present) setPresent(true);
+  if (shown && content !== children) setContent(children);
+  useEffect(() => {
+    if (shown) return;
+    const timer = window.setTimeout(() => setPresent(false), LEAVE_MS);
+    return () => window.clearTimeout(timer);
+  }, [shown]);
+  if (!shown && (!present || reduced)) return null;
+  return (
+    <Tag {...rest} data-leaving={shown ? undefined : 'true'} inert={!shown}>
+      {shown ? children : content}
+    </Tag>
+  );
+}
+
 /**
  * The desktop pet (D5–D9): Buddy alone on the desktop, its bubble (the card's
- * content) beside it on the side with room, a small menu on right-click. The
- * host learns the layout and which pixels take clicks; the page reads where
- * the cursor is (Buddy's gaze) and when Buddy lands.
+ * content) beside it on the side with room, a small menu on right-click.
+ * Buddy stands at the bottom centre of a window that never changes size
+ * (overlay.css), so nothing that opens moves it or waits for the host. The
+ * host learns whether something is open and which pixels take clicks; the page
+ * reads the side with room, where the cursor is (Buddy's gaze) and when Buddy
+ * lands.
  */
 export function BuddyPet({
   platform,
@@ -81,40 +119,46 @@ export function BuddyPet({
   children: ReactNode;
 }) {
   const handle = useRef<LivingBuddyHandle | null>(null);
+  const pet = useRef<HTMLDivElement>(null);
   const bubble = useRef<HTMLElement>(null);
   const momentBubble = useRef<HTMLElement>(null);
   const showMoment = !open && Boolean(moment);
   const menu = useRef<HTMLElement>(null);
   const [menuOpen, setMenuOpen] = useState(false);
-  const [geometry, setGeometry] = useState<Geometry>({
-    side: 'right',
-    petX: 0,
-    petY: 0,
-  });
+  const [side, setSide] = useState<BuddyPetState['side']>('right');
   const [cursor, setCursor] = useState<BuddyPetState['cursor']>(null);
   const expanded = open || menuOpen || showMoment;
 
-  // The window grows for the bubble or menu (toward the side with room) and shrinks back.
+  // Buddy stays on its window while something is open, and the side it opens on is settled.
   useEffect(() => {
     let active = true;
     void platform.buddyPet({ action: 'layout', expanded }).then((result) => {
-      if (!active || result.status !== 'ok') return;
-      const { side, petX, petY } = result.value;
-      if (side && petX !== undefined && petY !== undefined)
-        setGeometry({ side, petX, petY });
+      if (active && expanded && result.status === 'ok' && result.value.side)
+        setSide(result.value.side);
     });
     return () => {
       active = false;
     };
   }, [platform, expanded]);
 
-  // Where the cursor is (Buddy's gaze) and whether Buddy just landed.
+  // Where the cursor is (Buddy's gaze), whether Buddy just landed, and the side with room now, known
+  // before anything opens there. One that is still leaving keeps its side.
+  const closedAt = useRef(0);
+  useEffect(() => {
+    if (!expanded) closedAt.current = performance.now();
+  }, [expanded]);
   const landed = useRef<number | null>(null);
   const read = useEffectEvent(async () => {
     const result = await platform.buddyPet({ action: 'state' });
     if (result.status !== 'ok') return;
     const value = result.value;
     setCursor(value.cursor ?? null);
+    if (
+      value.side &&
+      !expanded &&
+      performance.now() - closedAt.current > LEAVE_MS
+    )
+      setSide(value.side);
     if (typeof value.landed === 'number') {
       if (landed.current !== null && value.landed > landed.current)
         handle.current?.trigger('land');
@@ -129,15 +173,12 @@ export function BuddyPet({
   // Which pixels take clicks: Buddy's silhouette, the open bubble, the menu.
   const lastMask = useRef('');
   const sendMask = useEffectEvent(() => {
+    const box = rect(pet.current);
+    if (!box) return;
     handle.current?.requestMask();
     const payload = {
       action: 'hit' as const,
-      pet: [geometry.petX, geometry.petY, PET_BOX.width, PET_BOX.height] as [
-        number,
-        number,
-        number,
-        number,
-      ],
+      pet: box,
       cells: handle.current?.mask() ?? FULL_MASK,
       bubble: open
         ? rect(bubble.current)
@@ -153,9 +194,11 @@ export function BuddyPet({
   });
   useEffect(() => {
     const timer = window.setInterval(sendMask, MASK_EVERY_MS);
-    sendMask();
     return () => window.clearInterval(timer);
   }, []);
+  useEffect(() => {
+    sendMask();
+  }, [open, showMoment, menuOpen, side]);
 
   // Esc tucks the bubble and menu away.
   useEffect(() => {
@@ -236,19 +279,17 @@ export function BuddyPet({
     onOpenChange(!open);
   }
 
-  const bubbleLeft =
-    geometry.side === 'right' ? geometry.petX + PET_BOX.width + 8 : 0;
   return (
     <main
       className="buddy-overlay buddy-pet-window"
       aria-label="Buddy"
       data-mode="pet"
-      data-side={geometry.side}
+      data-side={side}
       data-open={open ? 'true' : 'false'}
     >
       <div
+        ref={pet}
         className="buddy-pet"
-        style={{ left: geometry.petX, top: geometry.petY }}
         role="button"
         tabIndex={0}
         aria-label={open ? 'Hide Buddy’s bubble' : 'Show Buddy’s bubble'}
@@ -281,69 +322,53 @@ export function BuddyPet({
           />
         )}
       </div>
-      {showMoment && (
-        <section
-          ref={momentBubble}
-          className="buddy-bubble"
-          data-variant="moment"
-          aria-label="Something for you"
-          data-side={geometry.side}
-          style={{
-            left:
-              geometry.side === 'right'
-                ? bubbleLeft
-                : Math.max(0, geometry.petX - 308),
-            top: Math.max(0, geometry.petY + 24),
-          }}
-        >
-          {moment}
-        </section>
-      )}
-      {open && (
-        <section
-          ref={bubble}
-          className="buddy-bubble"
-          aria-label="Buddy’s bubble"
-          data-side={geometry.side}
-          style={{ left: bubbleLeft }}
-        >
-          {children}
-        </section>
-      )}
-      {menuOpen && (
-        <nav
-          ref={menu}
-          className="buddy-pet-menu"
-          aria-label="Buddy menu"
-          style={{
-            left:
-              geometry.side === 'right'
-                ? geometry.petX + PET_BOX.width - 24
-                : Math.max(0, geometry.petX - 176),
-            top: Math.max(0, geometry.petY + 24),
-          }}
-        >
-          {(
-            [
-              ['Open Row-Bot', SquareArrowOutUpRight, onOpenMain],
-              ['Dock Buddy', PanelLeft, onDock],
-              ['Hide Buddy', EyeOff, onHide],
-            ] as const
-          ).map(([label, Icon, action]) => (
-            <button
-              key={label}
-              type="button"
-              onClick={() => {
-                setMenuOpen(false);
-                action();
-              }}
-            >
-              <Icon size={14} aria-hidden />
-              {label}
-            </button>
-          ))}
-        </nav>
-      )}
+      <Beside
+        ref={momentBubble}
+        className="buddy-bubble"
+        data-variant="moment"
+        aria-label="Something for you"
+        data-side={side}
+        shown={showMoment}
+      >
+        {moment}
+      </Beside>
+      <Beside
+        ref={bubble}
+        className="buddy-bubble"
+        aria-label="Buddy’s bubble"
+        data-side={side}
+        shown={open}
+      >
+        {children}
+      </Beside>
+      <Beside
+        as="nav"
+        ref={menu}
+        className="buddy-pet-menu"
+        aria-label="Buddy menu"
+        data-side={side}
+        shown={menuOpen}
+      >
+        {(
+          [
+            ['Open Row-Bot', SquareArrowOutUpRight, onOpenMain],
+            ['Dock Buddy', PanelLeft, onDock],
+            ['Hide Buddy', EyeOff, onHide],
+          ] as const
+        ).map(([label, Icon, action]) => (
+          <button
+            key={label}
+            type="button"
+            onClick={() => {
+              setMenuOpen(false);
+              action();
+            }}
+          >
+            <Icon size={14} aria-hidden />
+            {label}
+          </button>
+        ))}
+      </Beside>
     </main>
   );
 }
