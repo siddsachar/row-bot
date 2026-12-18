@@ -216,22 +216,72 @@ def test_a_short_wide_menu_that_lists_nothing_is_followed_and_stays_in_use(turn,
     assert 'this is "menu" now.' in turn.call("wait", seconds=1)
 
 
-def test_an_app_that_stops_answering_is_said_to_and_the_click_that_happened_is_told(turn, desktop, painting):
-    """Paint froze after one click (18 Dec): told to look for a minimized window, the model tried on for two minutes."""
+def reads(desktop: FakeDesktop) -> int:
+    return sum(name == "get_window_state" for name, _args in desktop.calls)
 
-    def freeze(desk, window):
-        window.frozen = True
 
-    desktop.window(5101).control("File").on_click = freeze
+def test_a_window_whose_dialog_is_still_opening_is_not_read(turn, desktop, painting, monkeypatch):
+    """Paint froze for good when its controls were read 0.9 s after "Edit colours" (18 Dec), as the tooltip showed;
+    every read from 4.5 s on was fine (17 Dec)."""
+
+    clock, read, opened = turn.service._clock, desktop._get_window_state, []
+
+    def edit_colours(desk: FakeDesktop, window: FakeWindow) -> None:
+        opened.append(clock())
+        window.controls.append(FakeControl("Button", "Red", (300, 400, 100, 30), dialog=True))
+        desk.open_window(tooltip("", 84))
+
+    def freezes_while_opening(args):
+        if opened and args["window_id"] == 5101 and clock() - opened[0] < 4:
+            desktop.window(5101).frozen = True
+        return read(args)
+
+    monkeypatch.setattr(desktop, "_get_window_state", freezes_while_opening)
+    desktop.window(5101).controls.append(FakeControl("Button", "Edit colours", (560, 30, 40, 24),
+                                                     on_click=edit_colours))
+    result = click(turn, turn.call("screenshot"), "Edit colours")
+    assert "Error" not in result and "Red" in controls(result)
+
+
+def test_a_busy_app_gets_time_to_answer_before_it_is_read(turn, desktop, painting):
+    before = reads(desktop)
+    desktop.window(5101).busy = 3
+    assert turn.call("screenshot").startswith("Took a screenshot.")
+    assert reads(desktop) == before + 1
+
+
+def test_a_frozen_app_is_said_so_and_let_be_after_two_tries(turn, desktop, painting):
+    """Paint froze after one click (18 Dec): told to look for a minimized window, the model tried on for two minutes,
+    and each try sent it another read."""
+
+    desktop.window(5101).control("File").on_click = lambda _desk, window: setattr(window, "frozen", True)
+    before = reads(desktop)
     clicked = click(turn, painting, "File")
-    assert clicked.startswith("Error: Clicked at ") and "(File). But then: " in clicked
-    assert "Paint isn't responding." in clicked and "minimized" not in clicked
+    assert clicked.startswith("Error: Clicked at ") and "(File). But then: Paint isn't responding." in clicked
+    assert "one more screenshot" in clicked and "minimized" not in clicked
 
-    again = turn.call("screenshot", app="Paint")
-    assert again.startswith("Error: Paint isn't responding.") and "tell the person" in again
+    second = turn.call("screenshot", app="Paint")
+    assert second.startswith("Error: Paint still isn't responding") and "tell the person" in second
+
+    asked = turn.service._clock()
+    assert "tell the person" in turn.call("click", x=10, y=10)
+    assert turn.service._clock() - asked < 1  # At once: it isn't tried, or waited for, again.
+    assert reads(desktop) <= before + 1  # The click's own look before it; none once it was frozen.
 
     desktop.window(5101).frozen = False
+    turn.service._wait(61)
     assert turn.call("screenshot", app="Paint").startswith("Took a screenshot.")
+
+
+def test_a_read_that_runs_out_of_time_counts_as_not_responding(turn, desktop, painting, monkeypatch):
+    """Where the system can't say whether an app answers (macOS), Cua's own time limit does."""
+
+    monkeypatch.setattr(desktop, "answers", lambda _window_id: True)
+    desktop.window(5101).frozen = True
+    assert turn.call("screenshot").startswith("Error: Paint isn't responding.")
+    assert "tell the person" in turn.call("screenshot")
+    before = reads(desktop)
+    assert "tell the person" in turn.call("screenshot") and reads(desktop) == before
 
 
 def test_a_click_is_told_when_its_window_cant_be_pictured_after_it(turn, desktop, painting):

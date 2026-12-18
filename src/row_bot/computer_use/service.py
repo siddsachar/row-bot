@@ -37,7 +37,7 @@ import re
 import threading
 import time
 from contextlib import contextmanager
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Iterator
 
 from langgraph.errors import GraphBubbleUp
@@ -174,6 +174,8 @@ class _Session:
     # A browser titled as a Row-Bot page whose address couldn't be read: it may be this Row-Bot, so its
     # approval cards are never decided from here (R15).
     maybe_own: bool = False
+    # Apps whose windows couldn't be read because they don't respond: how often in a row, and when last.
+    frozen: dict[int, tuple[int, float]] = field(default_factory=dict)
 
 
 def _this_instance() -> tuple[int, frozenset[str]]:
@@ -224,6 +226,12 @@ class ComputerUseService:
     """The one computer use session, the chats' app approvals, and what went wrong last."""
 
     SETTLE_SECONDS = 0.5
+    # A tooltip over an action means something may still be opening in the app's own window. Paint froze for good
+    # when its controls were read 0.9 s after "Edit colours"; 4.5 s after it, and later, they read well.
+    OPENING_SECONDS = 4.0
+    # How long a busy app gets to answer before its window is read, and how long one that didn't, twice, is let be.
+    ANSWER_SECONDS = 5.0
+    FROZEN_SECONDS = 60.0
     LAUNCH_WAIT_SECONDS = 10.0
     # How long macOS has to switch to a full-screen app's desktop.
     SPACE_WAIT_SECONDS = 3.0
@@ -1044,18 +1052,17 @@ class ComputerUseService:
         if current is None:
             self._window_gone(session, window)
         assert current is not None
+        self._wait_for_app(session, current, ours=not controls)
         response = self._call(session, "get_window_state", {
             "pid": current.pid, "window_id": current.window_id, "include_screenshot": True,
             "max_elements": 1500 if controls else 1, "max_depth": 25 if controls else 1,
         })
         if response.is_error and "timed out" in response.text.casefold():
-            # Paint froze as its "Edit colours" opened, and the model went on trying for two minutes (18 Dec).
-            raise ComputerError(f"{current.shown} isn't responding.", code="not_responding",
-                                fix="Wait 10 seconds and take one more screenshot of it. If it still isn't responding, "
-                                    "stop and tell the person: more clicks or another way to look won't help.")
+            raise self._not_responding(session, current)
         if response.is_error or response.image_bytes is None:
             raise ComputerError(f"Row-Bot couldn't take a picture of {current.shown}.", code="no_picture",
                                 fix="Make sure its window is on the screen and not minimized, then try again.")
+        session.frozen.pop(current.pid, None)
         port, hosts = _this_instance()
         own = policy.own_address(response.elements, port, hosts)
         if own:
@@ -1084,6 +1091,37 @@ class ComputerUseService:
             session.live = (shot.thumbnail(), self._clock())
             self._revision += 1
         return shot
+
+    def _wait_for_app(self, session: _Session, window: Window, *, ours: bool) -> None:
+        """A busy app gets time to answer before its window is read, and a frozen one isn't read: a read that gets
+        no answer stays with the app, and the next ones pile up behind it. *ours*: the small live picture, which
+        nobody waits for."""
+
+        tries, last = session.frozen.get(window.pid, (0, 0.0))
+        if tries >= 2 and self._clock() - last < self.FROZEN_SECONDS:
+            raise self._not_responding(session, window, again=False)
+        until = self._clock() + self.ANSWER_SECONDS
+        while not self._real_input.answers(window.window_id):
+            if ours:
+                raise ComputerError(f"{window.shown} isn't responding.", code="not_responding")
+            if self._clock() >= until:
+                raise self._not_responding(session, window)
+            self._pause(0.25, "answer")
+
+    def _not_responding(self, session: _Session, window: Window, *, again: bool = True) -> ComputerError:
+        """Paint froze, was called minimized, and the model went on trying for two minutes (18 Dec)."""
+
+        tries = session.frozen.get(window.pid, (0, 0.0))[0]
+        if again:
+            tries += 1
+            session.frozen[window.pid] = (tries, self._clock())
+        if tries < 2:
+            return ComputerError(f"{window.shown} isn't responding.", code="not_responding",
+                                 fix="Wait 10 seconds, then take one more screenshot of it.")
+        return ComputerError(f"{window.shown} still isn't responding, so Row-Bot has stopped trying.",
+                             code="not_responding",
+                             fix=f"Stop here and tell the person that {window.shown} isn't responding. More clicks, "
+                                 "opening it again or another way to look at the screen won't help.")
 
     def screenshot(self, app: str = "") -> Shot:
         if app:
@@ -1446,7 +1484,7 @@ class ComputerUseService:
                             code="foreground", fix=f"Take a screenshot of {window.shown} and try again; if the same "
                                                    "window is still in the way, ask the person to move it.")
 
-    def _after(self, session: _Session, window: Window) -> tuple[str, Shot | None]:
+    def _after(self, session: _Session, window: Window, *, opened: bool = False) -> tuple[str, Shot | None]:
         """After an action: what changed among the app's windows, and the picture of the one to use next.
 
         On Windows a menu, a submenu or a Save As dialog is a window of its own (K3, R24): when one opens, the
@@ -1460,6 +1498,7 @@ class ComputerUseService:
         same = [item for item in listed if item.pid == window.pid and not item.minimized
                 and (not window.hosted or item.window_id == window.window_id)]
         new = [item for item in same if item.window_id not in session.seen]
+        before, tooltip = session.shot, False
         for target in new:
             reason = policy.unusable_app(target.app, target.title, ours=target.pid not in self._other_instances())
             if reason:
@@ -1471,9 +1510,16 @@ class ComputerUseService:
             if shot.is_tooltip() and len(same) > 1:
                 # Paint's "Edit colours" opens a dialog inside Paint, and shows a tooltip: following that sent the
                 # next actions to it, and its Esc closed the dialog (the WP1 Paint checks, 17 Dec).
+                tooltip = True
                 continue
             return (f' A new {target.shown} window opened: "{_title_of(target)[:60]}". The picture is of it, and your '
                     "next actions go to it."), shot
+        if tooltip:
+            with self._lock:
+                session.window, session.shot = window, before
+            if not opened:
+                self._pause(self.OPENING_SECONDS, "opening")
+                return self._after(session, window, opened=True)
         if any(item.window_id == window.window_id for item in listed):
             return "", self._capture(session, window=window, listed=listed)
         closed = f' The "{_title_of(window)[:60]}" window closed'

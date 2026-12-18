@@ -62,6 +62,7 @@ class FakeWindow:
     controls: list[FakeControl] = field(default_factory=list)
     minimized: bool = False
     frozen: bool = False  # the app has stopped answering
+    busy: int = 0  # how many more times it doesn't answer
     # On another desktop of a Mac (an app in full screen has its own): only activating the app shows it.
     elsewhere: bool = False
     window_dpi: int = 96
@@ -204,6 +205,13 @@ class FakeDesktop:
         return self.file_names.get(pid, "")
 
     # ── Row-Bot's own real input (Windows) ───────────────────────────────────
+
+    def answers(self, window_id: int) -> bool:
+        window = next((window for window in self.windows if window.window_id == window_id), None)
+        if window is None or not window.busy:
+            return window is None or not window.frozen
+        window.busy -= 1
+        return False
 
     def foreground(self) -> tuple[int, int, int] | None:
         window = next((window for window in self.windows if window.window_id == self.front), None)
