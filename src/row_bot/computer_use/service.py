@@ -1872,8 +1872,13 @@ def _in_front_on_mac(response: CuaResponse) -> bool:
     the keyboard, so input can't go to another."""
 
     effect = response.structured.get("exact_window_effect")
-    return (isinstance(effect, dict) and response.structured.get("process_activated") is True
-            and effect.get("target_visible_ordinary") is True and effect.get("focused") is True)
+    effect = effect if isinstance(effect, dict) else {}
+    facts = (response.structured.get("process_activated"), effect.get("target_visible_ordinary"), effect.get("focused"))
+    if all(fact is True for fact in facts):
+        return True
+    logger.info("Computer use: the window isn't in front: app in front %s, window on screen %s, has the keyboard %s",
+                *facts)
+    return False
 
 
 def _no_foreground(window: Window) -> ComputerError:

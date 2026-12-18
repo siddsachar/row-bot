@@ -503,11 +503,38 @@ def _on_every_mac_desktop() -> None:  # pragma: no cover - needs a Mac
         from AppKit import NSApplication
 
         for window in NSApplication.sharedApplication().windows():
+            if not window.isVisible():  # Tk keeps an empty window of its own.
+                continue
             # NSWindowCollectionBehavior: joins all Spaces, stays out of the window cycle, beside full screen.
             window.setCollectionBehavior_((1 << 0) | (1 << 6) | (1 << 8))
+            window.setLevel_(25)  # NSStatusWindowLevel, as Buddy's pill: Tk's "-topmost" leaves it among the apps'.
             window.orderFrontRegardless()
     except Exception:
         logger.debug("The Stop bar stays on one desktop", exc_info=True)
+
+
+class _MacFront:  # pragma: no cover - needs a Mac
+    """Tk makes its process the app in front as it starts: hand that back to the app Row-Bot is using."""
+
+    def __init__(self) -> None:
+        from AppKit import NSWorkspace
+
+        self._workspace, self._app = NSWorkspace.sharedWorkspace(), None
+        self.keep()
+
+    def keep(self) -> None:
+        from AppKit import NSApplication
+
+        front = self._workspace.frontmostApplication()
+        if front is None:
+            return
+        if front.processIdentifier() != os.getpid():
+            self._app = front
+        elif self._app is not None:
+            ours = NSApplication.sharedApplication()
+            if ours.respondsToSelector_("yieldActivationToApplication:"):  # macOS 14 and later ask for this first.
+                ours.yieldActivationToApplication_(self._app)
+            self._app.activateWithOptions_(0)
 
 
 def main() -> None:  # pragma: no cover - the helper process; exercised by the platform smoke
@@ -522,6 +549,12 @@ def main() -> None:  # pragma: no cover - the helper process; exercised by the p
         except Exception:
             pass
         in_front = ctypes.windll.user32.GetForegroundWindow()
+    mac_front: _MacFront | None = None
+    if sys.platform == "darwin":
+        try:
+            mac_front = _MacFront()
+        except Exception:
+            logger.debug("The app in front can't be read", exc_info=True)
     import tkinter as tk
 
     output = _Output()
@@ -637,8 +670,12 @@ def main() -> None:  # pragma: no cover - the helper process; exercised by the p
         except Exception:
             logger.debug("The desktop in view can't be read", exc_info=True)
             pill = bar = False
+        if mac_front is not None:
+            mac_front.keep()
         if state["told"]:
             show_bar(reach.bar(time.monotonic(), wanted=state["bar"], pill=pill))
+            if state["shown"] and not bar:
+                _on_every_mac_desktop()
         now = pill or (state["shown"] and bar)
         if now is not reached:
             reached = now
