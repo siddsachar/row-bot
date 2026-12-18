@@ -255,6 +255,26 @@ it('retains an uncertain goal attempt across remount for explicit recovery', asy
   expect(props.reviewGoal).toHaveBeenCalledTimes(1);
 });
 
+it('stops waiting for a goal change that was cut short and reads the goals again', async () => {
+  const props = options();
+  props.executeGoal
+    .mockRejectedValueOnce(Error('transport lost'))
+    .mockRejectedValueOnce({ code: 'operation_cut_short' });
+  render(<GoalProfileSettings {...props} />);
+  await screen.findByText('Complete the migration');
+  fireEvent.click(screen.getByRole('button', { name: 'Pause' }));
+  fireEvent.click(
+    await screen.findByRole('button', { name: 'Check original change' }),
+  );
+  await screen.findByText(/This was cut short/);
+  expect(
+    screen.queryByRole('button', { name: 'Check original change' }),
+  ).toBeNull();
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: 'Pause' })).toBeEnabled(),
+  );
+});
+
 it('preserves stored profile instructions unless replacement is explicit', async () => {
   const props = options();
   render(<GoalProfileSettings {...props} />);

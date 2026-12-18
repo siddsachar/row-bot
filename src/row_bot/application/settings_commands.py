@@ -1382,8 +1382,23 @@ def execute_settings_update(
             "action_result": action_result,
         }
     except Exception as exc:
+        from row_bot.embedding_providers import search_model_failure
+
         failure = _ACTION_FAILURES.get((intent["page"], intent["field"]))
-        if failure is None:
+        if (search_model := search_model_failure(exc)) is not None:
+            from row_bot.memory_policy import fallback_next_action
+
+            _LOG.warning("Settings action %s.%s failed: %s", intent["page"], intent["field"], search_model.code)
+            result = {
+                "command_id": command_id,
+                "status": "rejected",
+                "code": "settings_action_failed",
+                "settings_revision": None,
+                "snapshot": None,
+                "action_result": {"code": "failed", "message": search_model.detail,
+                                  "remediation": fallback_next_action(search_model.code)},
+            }
+        elif failure is None:
             result = {
                 "command_id": command_id,
                 "status": "partial",

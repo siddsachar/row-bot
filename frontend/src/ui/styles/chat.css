@@ -2614,6 +2614,19 @@ button.conversation-waiting-chip:hover {
   flex: 1;
   min-width: 0;
 }
+/* Check and Stop checking: beside the words, or under them where they don't fit. */
+.chat-check {
+  flex-wrap: wrap;
+}
+.chat-check > span {
+  flex-basis: 240px;
+}
+.chat-check-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-inline-start: auto;
+}
 .chat-error-dismiss {
   display: grid;
   place-items: center;

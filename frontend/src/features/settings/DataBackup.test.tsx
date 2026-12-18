@@ -67,6 +67,20 @@ function owner(first: DataBackupState = idle) {
   } satisfies DataBackupOwner;
 }
 
+/**
+ * The page looks at a running job again and finds it as ``next``. On a busy
+ * computer it can start watching only after the clock was moved on, so move
+ * it until the page has looked, not once.
+ */
+async function nextLook(fake: ReturnType<typeof owner>, next: DataBackupState) {
+  fake.read.mockClear();
+  fake.read.mockResolvedValue(next);
+  while (!fake.read.mock.calls.length)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+}
+
 afterEach(() => {
   vi.useRealTimers();
   setPlace(null);
@@ -102,10 +116,7 @@ it('backs up in the background, then says where it went and offers the folder', 
     await screen.findByRole('button', { name: 'Backing up…' }),
   ).toBeDisabled();
   expect(fake.send).toHaveBeenCalledWith('backup', undefined);
-  fake.read.mockResolvedValue(done);
-  await act(async () => {
-    await vi.advanceTimersByTimeAsync(1000);
-  });
+  await nextLook(fake, done);
   expect(
     await screen.findByText(
       'Saved “Row-Bot backup 2026-09-29 0700.zip” in Row-Bot › Backups.',
@@ -256,10 +267,7 @@ it('another device backs up too, without the file manager of the computer it run
     await screen.findByRole('button', { name: 'Backing up…' }),
   ).toBeDisabled();
   expect(fake.send).toHaveBeenCalledWith('backup', undefined);
-  fake.read.mockResolvedValue(done);
-  await act(async () => {
-    await vi.advanceTimersByTimeAsync(1000);
-  });
+  await nextLook(fake, done);
   expect(
     await screen.findByText(
       'Saved “Row-Bot backup 2026-10-11 0900.zip” in Row-Bot › Backups.',
@@ -498,10 +506,7 @@ it('a hosted Row-Bot moves to a computer: a fresh backup downloads, with what it
   const [made] = fake.download.mock.calls[0];
   expect(typeof made).toBe('function');
   await screen.findAllByRole('button', { name: 'Backing up…' });
-  fake.read.mockResolvedValue(done);
-  await act(async () => {
-    await vi.advanceTimersByTimeAsync(1000);
-  });
+  await nextLook(fake, done);
   await expect((made as () => Promise<string>)()).resolves.toBe(MOVED);
   const moved = await screen.findByText(`Downloaded “${MOVED}”.`);
   expect(fake.download).toHaveBeenCalledOnce();
@@ -528,10 +533,7 @@ it('a backup made for moving waits for a second click only when the browser won�
     await screen.findByRole('button', { name: 'Download backup' }),
   );
   await screen.findAllByRole('button', { name: 'Backing up…' });
-  fake.read.mockResolvedValue(done);
-  await act(async () => {
-    await vi.advanceTimersByTimeAsync(1000);
-  });
+  await nextLook(fake, done);
   expect(
     await screen.findByText(
       `“${MOVED}” is ready. Choose Download backup to save it.`,
@@ -570,10 +572,7 @@ it('Download backup lists exactly what the backup says to sign in to again, and 
       await screen.findByRole('button', { name: 'Download backup' }),
     );
     await screen.findAllByRole('button', { name: 'Backing up…' });
-    fake.read.mockResolvedValue(done);
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(1000);
-    });
+    await nextLook(fake, done);
     await screen.findByText(`Downloaded “${MOVED}”.`);
     return view;
   };
@@ -679,7 +678,7 @@ it.each([
 
     fireEvent.click(backUp);
     await screen.findAllByRole('button', { name: 'Backing up…' });
-    fake.read.mockResolvedValue({
+    await nextLook(fake, {
       ...away,
       last_backup_at: '2026-11-05T09:00:00',
       last_backup_name: 'Row-Bot backup 2026-11-05 0900.zip',
@@ -688,9 +687,6 @@ it.each([
         status: 'completed',
         name: 'Row-Bot backup 2026-11-05 0900.zip',
       },
-    });
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(1000);
     });
     expect(
       await screen.findByText(
@@ -730,7 +726,7 @@ it('the desktop names no host and says where its backup went, as before (F3)', a
   expect(screen.queryByText(/can also keep its own backups/)).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Back up now' }));
   await screen.findByRole('button', { name: 'Backing up…' });
-  fake.read.mockResolvedValue({
+  await nextLook(fake, {
     ...idle,
     last_backup_at: '2026-11-05T09:00:00',
     last_backup_name: 'Row-Bot backup 2026-11-05 0900.zip',
@@ -739,9 +735,6 @@ it('the desktop names no host and says where its backup went, as before (F3)', a
       status: 'completed',
       name: 'Row-Bot backup 2026-11-05 0900.zip',
     },
-  });
-  await act(async () => {
-    await vi.advanceTimersByTimeAsync(1000);
   });
   const saved = await screen.findByRole('status');
   expect(saved).toHaveTextContent(

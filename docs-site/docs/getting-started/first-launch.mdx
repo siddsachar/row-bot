@@ -72,7 +72,7 @@ The links at the bottom import from Hermes or OpenClaw, or set up private knowle
 
 Row-Bot can search your memories and documents by meaning with **Mixedbread Embed Large v1**, a separate local model for semantic memory and document search. It is a 671 MB download from Hugging Face and is not the model that writes chat responses.
 
-Install it from **Settings › Documents** (Setup Center's **Set up private knowledge embeddings** link goes there). Under **Index health and maintenance**, **Search model files** offers **Download** for the first install, **Retry** to load an already cached model again, and **Repair** to replace a damaged download. Files go into Row-Bot's private cache; documents and memories are not uploaded, and normal recall stays offline after the download. Docker keeps this cache in its named `/data` volume.
+Install it from **Settings › Documents** (Setup Center's **Set up private knowledge embeddings** link goes there). Under **Index health and maintenance**, **Search model files** offers **Download** for the first install. After that it offers **Repair**, which replaces a damaged download, and **Retry** when the model didn't load. Files go into Row-Bot's private cache; documents and memories are not uploaded, and normal recall stays offline after the download. Docker keeps this cache in its named `/data` volume.
 
 Until it is installed, Row-Bot continues with bounded lexical and graph fallback, so chat and memory do not stop working. Rebuild the document and memory vectors after changing the search model.
 

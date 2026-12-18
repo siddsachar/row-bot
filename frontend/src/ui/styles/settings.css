@@ -629,8 +629,9 @@
 @media (prefers-reduced-motion: reduce) {
   .settings-page-content [data-search-hit='true'] {
     animation: none;
+    /* Inside, as the glow's ring: a clipped surface cuts off one outside. */
     outline: 2px solid var(--accent-solid);
-    outline-offset: 4px;
+    outline-offset: -2px;
   }
 }
 
@@ -4820,6 +4821,40 @@ a.settings-row-open:hover {
     > .settings-inline-action
     > p {
     text-align: start;
+  }
+}
+/* Beside its label, an action's message takes its own line under the row: in the action's column, a long
+   one left the description no width (N31). A row with several controls keeps its description this share. */
+@container settings-page (min-width: 560.02px) {
+  .settings-row:not([data-layout='stacked']):has(
+      > .settings-row-control :is([role='alert'], p[role='status'])
+    ) {
+    grid-template-columns: minmax(45%, 1fr) auto;
+  }
+  .settings-row[data-icon='true']:not([data-layout='stacked']):has(
+      > .settings-row-control :is([role='alert'], p[role='status'])
+    ) {
+    grid-template-columns: 32px minmax(45%, 1fr) auto;
+  }
+  .settings-row:not([data-layout='stacked'])
+    > .settings-row-control:has(> .settings-inline-action:only-child > p),
+  .settings-row:not([data-layout='stacked'])
+    > .settings-row-control
+    > .settings-inline-action:only-child:has(> p) {
+    display: contents;
+  }
+  .settings-row:not([data-layout='stacked'])
+    > .settings-row-control
+    > .settings-inline-action:only-child
+    > p {
+    grid-column: 1 / -1;
+    text-align: start;
+  }
+  .settings-row[data-icon='true']:not([data-layout='stacked'])
+    > .settings-row-control
+    > .settings-inline-action:only-child
+    > p {
+    grid-column: 2 / -1;
   }
 }
 .settings-page-alert {

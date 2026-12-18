@@ -450,23 +450,20 @@ class McpRuntimeInstallationService:
             # The archive, its unpacked files and the previous generation kept until the new one works.
             if disk_space.shortfall(requirements.runtimes_dir(), plan.size_bytes * UNPACK_FACTOR) is not None:
                 raise RuntimeInstallationError("runtime_disk_full")
+        installation = {"runtime_id": runtime_id, "operation": operation, "stage": "admitted",
+                        "cancel_requested": False, "quiesced": False, "installed": None, "plan": asdict(_view(plan)) if plan else None}
         with _LOCK:
             unfinished = admissions.read_unfinished_target_commands(_target(runtime_id), limit=1)
             if runtime_id in _OPERATIONS or unfinished["items"] or unfinished["overflow"]:
                 raise RuntimeInstallationError("runtime_installation_pending")
-            admissions.claim_command(owner_id, key, command, _target(runtime_id), exclusive_target=True)
+            # Saved with its claim, its process included: recovery settles an install cut short at any point.
+            admissions.claim_command(
+                owner_id, key, command, _target(runtime_id), exclusive_target=True,
+                initial_result={"command_id": identity, "status": "accepted", "installation": installation, _PRIVATE: {
+                    "runtime_id": runtime_id, "operation": operation,
+                    "owner_pid": os.getpid(), "owner_birth": psutil.Process(os.getpid()).create_time()}})
             active = _Operation(owner_id, identity, runtime_id, operation)
             _OPERATIONS[runtime_id] = active
-        installation = {"runtime_id": runtime_id, "operation": operation, "stage": "admitted",
-                        "cancel_requested": False, "quiesced": False, "installed": None, "plan": asdict(_view(plan)) if plan else None}
-        try:
-            _merge(owner_id, identity, {"command_id": identity, "status": "accepted", "installation": installation},
-                   {"runtime_id": runtime_id, "operation": operation,
-                    "owner_pid": os.getpid(), "owner_birth": psutil.Process(os.getpid()).create_time()})
-        except Exception:
-            with _LOCK:
-                _OPERATIONS.pop(runtime_id, None)
-            raise
 
         stage = "admitted"
         checked = time.monotonic()

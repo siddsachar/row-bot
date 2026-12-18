@@ -21,6 +21,7 @@ from langchain_core.documents import Document
 
 from row_bot.data_paths import get_row_bot_data_dir
 from row_bot.document_jobs import (
+    DocumentCancelled,
     EMBEDDING_BATCH_SIZE,
     TERMINAL_JOB_STATUSES,
     UNFINISHED_TERMINAL_JOB_STATUSES,
@@ -300,6 +301,23 @@ def get_vector_store():
     return _vector_store
 
 
+def _read_chunks(chunks: Iterable[Document], job: DocumentJob, service: DocumentJobService) -> Iterator[Document]:
+    """The file's chunks, with the job at "parse" only while the file is being read (T34): a failure at any other
+    moment isn't the file's."""
+    reading = True
+    try:
+        for chunk in chunks:
+            if reading:
+                service.update_progress(job.id, stage="embed", current=0, total=0)
+                reading = False
+            yield chunk
+    except DocumentCancelled:
+        raise
+    except Exception:
+        service.update_progress(job.id, stage="parse", current=0, total=0)
+        raise
+
+
 def index_document_job(job: DocumentJob, service: DocumentJobService, *,
                        embedding_config: dict | None = None, embedding=None,
                        validate: Callable[[], None] | None = None,
@@ -333,7 +351,7 @@ def index_document_job(job: DocumentJob, service: DocumentJobService, *,
         original_name=job.original_name,
         stored_name=job.stored_name,
         content_sha256=job.content_sha256,
-        chunks=chunks,
+        chunks=_read_chunks(chunks, job, service),
         work_document_dir=work_document_dir,
         embedding=embedding if embedding is not None else get_embedding_model(embedding_config),
         check_cancelled=check,
