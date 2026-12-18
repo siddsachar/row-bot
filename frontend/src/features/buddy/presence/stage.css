@@ -536,6 +536,32 @@ html[data-surface] #root {
     opacity: 0.35;
   }
 }
+/* The overlay loads no app button styles: the pill draws its own (Deny, Approve and Stop). */
+.buddy-pill .button {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-control);
+  background: var(--surface-raised);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 13px;
+  font-weight: var(--weight-medium);
+  line-height: 1;
+  cursor: pointer;
+}
+.buddy-pill .button:focus-visible {
+  outline: 2px solid var(--focus-ring, var(--accent-solid));
+  outline-offset: 2px;
+}
+.buddy-pill .button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
 /* One solid Stop in both themes. */
 .buddy-pill .pill-stop {
   background: #d92d20;
@@ -554,18 +580,6 @@ html[data-surface] #root {
   display: flex;
   gap: 6px;
 }
-/* The overlay loads no app button styles: the pill draws its own two. */
-.buddy-pill .pill-answer-button {
-  min-height: 30px;
-  padding: 0 12px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-control);
-  background: var(--surface-raised);
-  color: var(--text-primary);
-  font: 500 13px / 1 inherit;
-  font-family: inherit;
-  cursor: pointer;
-}
 .buddy-pill .pill-answer-button.primary {
   background: var(--accent-solid);
   border-color: var(--accent-solid);
@@ -573,14 +587,6 @@ html[data-surface] #root {
 }
 .buddy-pill .pill-answer-button:hover:not(:disabled) {
   filter: brightness(1.08);
-}
-.buddy-pill .pill-answer-button:focus-visible {
-  outline: 2px solid var(--focus-ring, var(--accent-solid));
-  outline-offset: 2px;
-}
-.buddy-pill .pill-answer-button:disabled {
-  opacity: 0.55;
-  cursor: default;
 }
 .pill-key {
   flex: none;
