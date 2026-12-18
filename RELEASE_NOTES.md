@@ -120,7 +120,7 @@ it.
   refused, there's no credit left, the limit is reached, the provider can't be reached, or the model isn't there. It's
   called damaged only when the file itself can't be read. Memory search and Rebuild give the same reasons. (#1534)
 - **A document search that can't run says so** - when the search model fails, or your documents need a new index,
-  Row-Bot says why and how to fix it instead of "No results found". (#PRNUM)
+  Row-Bot says why and how to fix it instead of "No results found". (#1539)
 - **Search model files** - Settings › Documents › Advanced offers Download, or Retry and Repair, only when it fits, and
   shows only the progress while the model downloads. (#1534)
 - **Process right after a start** - the first Process no longer fails with "Document settings couldn't be read".
