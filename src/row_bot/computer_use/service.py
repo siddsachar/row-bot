@@ -47,7 +47,7 @@ from row_bot.cancellation import current_cancellation_scope
 from row_bot.computer_use import display, policy, timing
 from row_bot.computer_use.client import MAX_FIELD_CHARS, CuaClient, CuaResponse
 from row_bot.computer_use.control_bar import ControlBar
-from row_bot.computer_use.screen import Shot, Window, take
+from row_bot.computer_use.screen import TOOLTIP_HEIGHT, Shot, Window, take
 from row_bot.computer_use.stage_bar import StageBar
 
 logger = logging.getLogger(__name__)
@@ -85,9 +85,6 @@ _POINTER_SLACK = 3
 _INVOKED_ROLES = frozenset({"button", "splitbutton", "menubutton", "hyperlink", "link", "menuitem", "menubaritem"})
 # Controls that hold typed words, whose value Cua reads back after a type.
 _HOLDS_WORDS = frozenset({"edit", "textfield", "textbox", "textarea", "searchfield", "combobox", "document"})
-# A new window that lists no controls, its picture shorter than this (pixels) both ways, holds nothing to use:
-# Row-Bot stays where it was.
-_EMPTY_POPUP = 160
 
 
 def _busy(shot: Shot | None, window: Window) -> list[tuple[float, float, float, float]]:
@@ -958,7 +955,24 @@ class ComputerUseService:
                                     fix="Wait a moment and call list_apps.")
             self._pause(0.25, "launch_wait")
 
+    def _past_tooltip(self, session: _Session, window: Window) -> Window:
+        """The app's own window or menu when *window* is only a tooltip: an app's front window while the pointer
+        rests on one of its buttons."""
+
+        if window.bounds[3] >= TOOLTIP_HEIGHT or window.hosted:
+            return window
+        others = [item for item in self.windows(session) if item.pid == window.pid and not item.minimized
+                  and item.window_id != window.window_id and item.bounds[3] >= TOOLTIP_HEIGHT]
+        if not others:
+            return window
+        with self._acting:
+            if not self._capture(session, window=window, keep=False).is_tooltip():
+                return window
+        followed = session.window.window_id if session.window else 0  # An open menu stays the one in use.
+        return next((item for item in others if item.window_id == followed), others[0])
+
     def _select(self, session: _Session, window: Window) -> Shot:
+        window = self._past_tooltip(session, window)
         with self._lock:
             session.window = window
             session.words = ""
@@ -1051,7 +1065,8 @@ class ComputerUseService:
             facts = self._window_display(current.window_id)
         with timing.phase("picture"):
             shot = take(current, response.image_bytes, (response.image_width, response.image_height),
-                        response.elements if controls else (), facts.scaling if facts else None)
+                        response.elements if controls else (), facts.scaling if facts else None,
+                        says=response.says if controls else "")
         if controls:
             timing.controls(len(response.elements))
         with self._lock:
@@ -1227,11 +1242,12 @@ class ComputerUseService:
             finally:
                 bar.busy(False)
             if response is not None:
-                refused = response.is_error and _refused_foreground(response)
+                went = _clicked_anyway(response)
+                refused = response.is_error and _refused_foreground(response) and not went
                 if refused and any(item.window_id == window.window_id for item in self.windows(session)):
                     raise _no_foreground(window)
                 # Refused, but the window closed since: the input went through (a Close button, K3).
-                if response.is_error and not refused:
+                if response.is_error and not refused and not went:
                     raise ComputerError(f"That didn't go through: {response.text[:200] or 'Cua Driver refused it'}.",
                                         code="driver", fix="Take a screenshot and try again.")
                 if action in _DONE and shot.scaling is not None and not refused:
@@ -1433,8 +1449,7 @@ class ComputerUseService:
         same = [item for item in listed if item.pid == window.pid and not item.minimized
                 and (not window.hosted or item.window_id == window.window_id)]
         new = [item for item in same if item.window_id not in session.seen]
-        if new:
-            target = new[0]
+        for target in new:
             reason = policy.unusable_app(target.app, target.title, ours=target.pid not in self._other_instances())
             if reason:
                 with self._lock:
@@ -1442,19 +1457,20 @@ class ComputerUseService:
                     self._revision += 1
                 raise ComputerError(reason, code="not_allowed")
             shot = self._capture(session, window=target, listed=listed)
-            if (max(shot.size) < _EMPTY_POPUP and not shot.controls(4096)
-                    and any(item.window_id == window.window_id for item in listed)):
-                # Paint's colour button leaves an 84×61 host window that lists no controls (one unnamed pane):
-                # following it sent the next actions to a blank box (the WP1 Paint checks, 17 Dec).
-                return "", self._capture(session, window=window, listed=listed)
+            if shot.is_tooltip() and len(same) > 1:
+                # Paint's "Edit colours" opens a dialog inside Paint, and shows a tooltip: following that sent the
+                # next actions to it, and its Esc closed the dialog (the WP1 Paint checks, 17 Dec).
+                continue
             return (f' A new {target.shown} window opened: "{_title_of(target)[:60]}". The picture is of it, and your '
                     "next actions go to it."), shot
         if any(item.window_id == window.window_id for item in listed):
             return "", self._capture(session, window=window, listed=listed)
         closed = f' The "{_title_of(window)[:60]}" window closed'
+        # The app's front window, but a tooltip only when nothing else is left.
         if same:
-            shot = self._capture(session, window=same[0], listed=listed)
-            return f'{closed}; this is "{_title_of(same[0])[:60]}" now.', shot
+            left = min(same, key=lambda item: item.bounds[3] < TOOLTIP_HEIGHT)
+            shot = self._capture(session, window=left, listed=listed)
+            return f'{closed}; this is "{_title_of(left)[:60]}" now.', shot
         with self._lock:
             session.window = session.shot = None
             self._revision += 1
@@ -1637,6 +1653,13 @@ def _refused_foreground(response: CuaResponse) -> bool:
     """Windows kept another window in front (a locked screen, or the focus held elsewhere)."""
 
     return response.error_code == "foreground_unavailable" or "foreground_unavailable" in response.text
+
+
+def _clicked_anyway(response: CuaResponse) -> bool:
+    """Cua clicked, then found another window in front than it wanted: a submenu the click opened (Paint's File,
+    Save as). Every other refusal comes before any input."""
+
+    return response.is_error and "after the click" in response.text and _refused_foreground(response)
 
 
 def _no_foreground(window: Window) -> ComputerError:

@@ -143,21 +143,125 @@ def test_a_menu_that_says_save_as_isnt_a_save_dialog(turn, desktop, painting):
     assert "A Save dialog" not in menu and "A Save dialog" not in painting
 
 
-def test_an_empty_pop_up_host_is_not_followed_and_actions_stay_with_the_app(turn, desktop, painting):
-    # The WP1 Paint checks (17 Dec): the colour button left an 84×61 "Pop-upHost" listing no controls, and
-    # following it sent the next actions to a blank box.
-    paint_window = desktop.window(5101)
-    paint_window.controls.append(FakeControl(
-        "Button", "Edit colours", (560, 30, 40, 24),
-        on_click=lambda desk, _window: desk.open_window(FakeWindow(
-            pid=5001, window_id=5104, process="mspaint.exe", title="Pop-upHost", bounds=(660, 160, 84, 61),
-            controls=[FakeControl("Pane", "", (0, 0, 84, 61))]))))  # One unnamed pane, as in Paint.
+def tooltip(words: str, width: int) -> FakeWindow:
+    """A tooltip as Windows lists it: a window like a menu's, with its words in it and nothing to press."""
+
+    return FakeWindow(pid=5001, window_id=5104, process="mspaint.exe", title="Pop-upHost",
+                      bounds=(660, 160, width, 61), controls=[FakeControl("Pane", words, (8, 8, width - 16, 40))])
+
+
+@pytest.mark.parametrize(("words", "width"), [("", 84), ("Black", 84), ("Edit colours", 138),
+                                              ("Choose a colour from the whole range of colours", 420)])
+def test_a_tooltip_is_not_followed_and_the_dialog_the_click_opened_is_what_comes_back(
+        turn, desktop, painting, words, width):
+    """The WP1 Paint checks (17 Dec): "Edit colours" opened its dialog inside Paint, and Row-Bot followed the
+    tooltip over it; the next actions went there, and Esc closed the dialog nobody had seen."""
+
+    def edit_colours(desk: FakeDesktop, window: FakeWindow) -> None:
+        window.controls += [FakeControl("Button", label, (300 + index * 110, 400, 100, 30), dialog=True)
+                            for index, label in enumerate(("Red", "OK"))]
+        desk.open_window(tooltip(words, width))
+
+    desktop.window(5101).controls.append(FakeControl("Button", "Edit colours", (560, 30, 40, 24),
+                                                     on_click=edit_colours))
 
     result = click(turn, turn.call("screenshot"), "Edit colours")
 
     assert "A new" not in result and "Error" not in result
-    assert {"File", "Edit colours"} <= set(controls(result))  # Still Paint's picture and controls.
-    assert 'A new Paint window opened: "Pop-upHost"' in click(turn, turn.call("screenshot"), "File")
+    assert [label for label in controls(result)][:2] == ["Red", "OK"]
+    assert "Clicked at" in click(turn, result, "Red") and desktop.inputs[-1]["control"] == "Red"
+
+
+def test_a_menu_that_opens_under_a_tooltip_is_still_followed(turn, desktop, painting):
+    file = desktop.window(5101).control("File")
+    opens = file.on_click
+
+    def menu_and_tooltip(desk: FakeDesktop, window: FakeWindow) -> None:
+        opens(desk, window)
+        desk.open_window(tooltip("File", 60))  # In front of the menu.
+
+    file.on_click = menu_and_tooltip
+
+    menu = click(turn, painting, "File")
+
+    assert 'A new Paint window opened: "Pop-upHost"' in menu and "Save as" in controls(menu)
+
+
+def test_an_app_asked_for_by_name_is_its_window_or_menu_never_the_tooltip_in_front(turn, desktop, painting):
+    desktop.open_window(tooltip("Edit colours", 138))
+    assert "File" in controls(turn.call("screenshot", app="Paint"))
+
+    click(turn, turn.call("screenshot", app="Paint"), "File")
+    desktop.close_window(5104)
+    desktop.open_window(tooltip("New", 60))
+    assert "Save as" in controls(turn.call("screenshot", app="Paint"))
+    assert not any(name == "bring_to_front" and args["window_id"] == 5104 for name, args in desktop.calls)
+
+
+def test_a_menu_item_that_opened_its_submenu_is_done_and_the_submenu_is_followed(turn, desktop, painting):
+    """Run 3 (17 Dec): the click on Save as opened its submenu, which took the front; Cua called that refused, and
+    the model was told nothing was done. It took six more steps to find the submenu that was open all along."""
+
+    def submenu(desk: FakeDesktop, _menu: FakeWindow) -> None:
+        desk.open_window(FakeWindow(
+            pid=5001, window_id=5105, process="mspaint.exe", title="Pop-upHost", bounds=(530, 400, 199, 273),
+            controls=[FakeControl("MenuItem", "PNG picture", (10, 10, 180, 40))]))
+
+    menu = click(turn, painting, "File")
+    desktop.window(5102).control("Save as").on_click = submenu
+    desktop.refused_after_input = True
+
+    result = click(turn, menu, "Save as")
+
+    assert result.startswith("Clicked at ") and "A new Paint window opened" in result
+    assert "PNG picture" in controls(result)
+    assert [item["control"] for item in desktop.inputs if item["kind"] == "click"] == ["File", "Save as"]
+
+
+# ── What a message says ──────────────────────────────────────────────────────
+
+def test_a_message_box_comes_with_its_words_and_isnt_called_a_save_dialog(turn, desktop, painting):
+    """Run 3 (17 Dec): "Save as" showed a message of the same title, and the model read only Close and OK."""
+
+    desktop.open_window(FakeWindow(
+        pid=5001, window_id=5106, process="mspaint.exe", title="Save as", bounds=(400, 300, 604, 206), controls=[
+            FakeControl("Text", "k3.png\nFile name is not valid.", (60, 60, 500, 40)),
+            FakeControl("Text", "OK", (520, 160, 30, 20)),  # A button's own words aren't said twice.
+            FakeControl("Button", "Close", (570, 10, 24, 24)), FakeControl("Button", "OK", (500, 155, 80, 30))]))
+
+    box = turn.call("wait", seconds=1)
+
+    assert 'It says: "k3.png File name is not valid."' in box.splitlines()
+    assert "A Save dialog" not in box and {"Close", "OK"} == set(controls(box))
+
+
+def parsed(tree: list[str], labels: dict[int, tuple[str, str]]):
+    return parse_cua_result(RawCallResult(content=(), is_error=False, structured_content={
+        "tree_markdown": "\n".join(tree),
+        "elements": [{"element_index": index, "role": role, "label": label, "enabled": True,
+                      "frame": {"x": 5, "y": 5 + 20 * index, "w": 40, "h": 18}}
+                     for index, (role, label) in labels.items()]}))
+
+
+def test_a_dialog_in_a_busy_window_says_its_own_words_only():
+    buttons = {index: ("Button", f"Tool {index}") for index in range(40)}
+    tree = ['- Window "Untitled - Paint"', '  - Text "Ready"',
+            *(f'  - [{index}] Button "{label}"' for index, (_role, label) in buttons.items())]
+    assert parsed(tree, buttons).says == ""  # An app's own page isn't a message.
+
+    asks = ['  - Window "Save your work?"', '    - [40] Text "Do you want to save changes to Untitled?" [actions=[text]]',
+            "    - [41] Button \"Don't save\""]
+    said = parsed([*tree[:1], *asks, *tree[1:2]], {40: ("Text", "Do you want to save changes to Untitled?"),
+                                                   41: ("Button", "Don't save"), **buttons})
+    assert said.says == "Do you want to save changes to Untitled?"
+
+
+def test_a_mac_sheet_says_its_words_and_a_long_one_is_cut_and_a_fields_value_never_shows():
+    tree = ['- AXWindow "Notes"', "  - AXSheet", '    - AXStaticText = "Enter the password for the disk."',
+            '    - [0] AXSecureTextField "Password" = "hunter2"', '    - AXStaticText = "' + "word " * 100 + '"']
+    says = parsed(tree, {0: ("AXSecureTextField", "Password")}).says
+    assert says.startswith("Enter the password for the disk. word word") and "hunter2" not in says
+    assert len(says) <= 300 and says.endswith("…")
 
 
 def test_an_open_dialogs_controls_come_first_however_full_the_window(turn, desktop):
