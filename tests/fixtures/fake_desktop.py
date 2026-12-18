@@ -44,6 +44,7 @@ class FakeControl:
     box: tuple[float, float, float, float]  # x, y, width, height where the window drew it in Cua's bitmap
     on_click: Callable[["FakeDesktop", "FakeWindow"], None] | None = None
     value: str = ""
+    dialog: bool = False  # in a dialog open inside the window
     colour: tuple[int, int, int] | None = None  # filled with it in the picture, for a test to find it by eye
 
     def centre(self) -> tuple[int, int]:
@@ -103,6 +104,7 @@ class FakeWindow:
 class FakeDesktop:
     windows: list[FakeWindow] = field(default_factory=list)
     apps: dict[int, str] = field(default_factory=dict)  # pid → the name list_apps gives it
+    file_names: dict[int, str] = field(default_factory=dict)  # pid → the name its program's file gives it
     launchable: dict[str, Callable[["FakeDesktop"], FakeWindow]] = field(default_factory=dict)
     permission_denied: bool = False
     # Windows keeps another window in front (a locked screen): no window comes forward, no input is sent.
@@ -186,6 +188,9 @@ class FakeDesktop:
         order = sorted(self.windows, key=lambda window: window.window_id != self.front)
         return next(((window.window_id, window.pid) for window in order
                      if not window.minimized and inside(window.bounds)), None)
+
+    def app_name(self, pid: int) -> str:
+        return self.file_names.get(pid, "")
 
     # ── Row-Bot's own real input (Windows) ───────────────────────────────────
 
@@ -340,7 +345,12 @@ class FakeDesktop:
             self.ratios.pop(window.pid, None)
         limit = int(args.get("max_elements") or 5000)
         elements = []
-        for index, control in enumerate(window.controls[:limit]):
+        # As Cua has it: an open dialog is a window inside the window, its controls first. Cua leaves unnamed
+        # containers out, so the window's own controls look as if they were in the dialog too.
+        controls = sorted(window.controls, key=lambda control: not control.dialog)[:limit]
+        tree = [f'- Window "{window.title}"', *(['      - Window "Dialog"'] if any(c.dialog for c in controls) else [])]
+        for index, control in enumerate(controls):
+            tree.append(f'        - [{index}] {control.role} "{control.label}"')
             x, y = window.screen_point(control.box[:2])
             elements.append({
                 "element_index": index, "element_token": f"s1:{index}", "role": control.role, "label": control.label,
@@ -349,6 +359,7 @@ class FakeDesktop:
                 **({"value": control.value} if control.value else {}),
             })
         return self._result({"pid": window.pid, "window_id": window.window_id, "elements": elements,
+                             "tree_markdown": "\n".join(tree),
                              "screenshot_width": width, "screenshot_height": height},
                             image=png if args.get("include_screenshot", True) else None)
 

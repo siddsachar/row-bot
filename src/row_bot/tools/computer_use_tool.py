@@ -142,7 +142,7 @@ def _result(done: str, shot: Any, thread_id: str) -> str:
         return done
     sees = model_view.model_sees_images()
     window = shot.window
-    head = (f'{done}\n{window.app} · "{window.title[:90]}" · screenshot {shot.size[0]}×{shot.size[1]}'
+    head = (f'{done}\n{window.shown} · "{window.title[:90]}" · screenshot {shot.size[0]}×{shot.size[1]}'
             + ("" if sees else " (no picture: this model reads the controls below)"))
     if save := _save_dialog(shot):
         head += "\n" + save
@@ -150,7 +150,7 @@ def _result(done: str, shot: Any, thread_id: str) -> str:
     controls = shot.controls(max(0, budget))
     if sees:
         model_view.keep(thread_id, shot.image, caption=(
-            f"{window.app} after that action ({shot.size[0]}×{shot.size[1]}; x,y are in this picture)."))
+            f"{window.shown} after that action ({shot.size[0]}×{shot.size[1]}; x,y are in this picture)."))
     else:
         model_view.forget(thread_id)
     return head + (f"\nControls: {controls}" if controls else "\nControls: none listed; aim by the picture.")

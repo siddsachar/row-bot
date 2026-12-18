@@ -103,3 +103,48 @@ def test_a_card_fields_value_never_reaches_the_model():
     assert "4242" not in text and "314" not in text and "12 / 30" not in text and "Sam Doe" not in text
     assert '- textbox "Card number" [ref=e1]: [hidden]' in text
     assert "Leave at the door" in text and "1234567890123" in text  # not card numbers
+
+
+def long_page(scrolled: int) -> str:
+    """An article's 300 links, 100 px apart, read when the page is *scrolled* down that far."""
+
+    lines = ["- document [ref=e1] [box=0,%d,1200,30000]:" % -scrolled]
+    for n in range(300):
+        top = n * 100 - scrolled
+        lines += [f"  - paragraph [ref=e{n * 2 + 2}] [box=0,{top},1200,90]:", f"    - text: About topic {n}",
+                  f'    - link "Reference {n}" [ref=e{n * 2 + 3}] [cursor=pointer] [box=10,{top},200.5,20]']
+    return "\n".join(lines)
+
+
+def test_a_long_page_shows_the_part_in_view_first_so_scrolling_brings_the_rest():
+    refs = RefMap()
+    top, _ = compact(long_page(0), refs, max_chars=2000, view=(1200, 800))
+    assert "Reference 0" in top and "Reference 250" not in top and "[box=" not in top
+    assert "\n…\n" not in top  # one piece from the top, as a page always read
+
+    down, _ = compact(long_page(25_000), refs, max_chars=2000, view=(1200, 800))
+    shown = [int(line.rsplit('"', 2)[1].split()[1]) for line in down.splitlines() if "Reference" in line]
+    assert set(range(250, 258)) <= set(shown) and shown == sorted(shown) and min(shown) >= 250
+    assert "About topic 250" in down  # the words beside a control come with it
+    assert down.endswith("more lines not shown: scroll, or use browser_extract for the page's text.")
+    assert len(down) < 2200
+    # The same control keeps its ref wherever the page is.
+    assert '"Reference 0" [ref=e1]' in top and '"Reference 250" [ref=e251]' in down
+    # At the page's end the room left shows what comes before.
+    end, _ = compact(long_page(29_200), refs, max_chars=2000, view=(1200, 800))
+    assert "Reference 299" in end and "Reference 291" in end
+
+
+def test_what_is_off_to_the_side_or_in_a_frame_below_isnt_in_view():
+    filler = [f'- link "Filler {n}" [ref=e{n + 50}] [box=0,{900 + n * 30},100,20]' for n in range(200)]
+    raw = "\n".join([
+        '- link "Skip to content" [ref=e1] [box=-9999,0,100,20]',
+        "- iframe [ref=e2] [box=0,5000,600,400]:",  # A frame's boxes start at the frame.
+        '  - button "Pay in the frame" [ref=f1e2] [box=10,10,80,30]',
+        *filler,
+        '- button "Sticky help" [ref=e3] [box=1100,700,80,30]',
+    ])
+    text, _ = compact(raw, RefMap(), max_chars=1500, view=(1200, 800))
+    assert 'button "Sticky help"' in text.splitlines()[-2]  # in view, though last on the page
+    below, _ = compact(raw, RefMap(), max_chars=140, view=(1200, 800))
+    assert "Sticky help" in below and "Pay in the frame" not in below and "Skip to content" not in below

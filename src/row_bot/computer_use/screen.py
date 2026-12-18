@@ -65,6 +65,12 @@ class Window:
     front: int = 0
     # A Store or Python app's window: its process hosts other apps' windows too (ApplicationFrameHost).
     hosted: bool = False
+    # The name people know the app by ("Paint"), for words; ``app`` ("mspaint") is what the rules go by.
+    name: str = ""
+
+    @property
+    def shown(self) -> str:
+        return self.name or self.app
 
 
 @dataclass(frozen=True)
@@ -190,11 +196,12 @@ class Shot:
         return Control(role=chosen.role, label=label)
 
     def controls(self, budget: int) -> str:
-        """``button "Leak" 640,412; field "Postcode" 400,220`` within *budget* characters."""
+        """``button "Leak" 640,412; field "Postcode" 400,220`` within *budget* characters: an open dialog's
+        first and in their own order, as the rest of the window waits for it."""
 
         seen: set[tuple[str, str]] = set()
-        rows: list[tuple[int, int, int, str]] = []
-        for element in self.elements:
+        rows: list[tuple[int, int, int, int, str]] = []
+        for element in sorted(self.elements, key=lambda item: not item.in_dialog):
             words = _ROLE_WORDS.get(role_of(element.role))
             label = " ".join(str(element.label or "").split())[:60]
             if not words or not label or element.enabled is False:
@@ -207,12 +214,13 @@ class Shot:
                 continue
             seen.add((words, label.casefold()))
             label = label.replace('"', "'")
-            rows.append((0 if element.in_web_content else 1, _ORDER.get(words, 1), cy, cx,
-                         f'{words} "{label}" {cx},{cy}'))
-        rows.sort(key=lambda row: (row[0], row[1], row[2] // 8, row[3]))
+            place = ((0, len(rows), 0, 0) if element.in_dialog else
+                     (1 if element.in_web_content else 2, _ORDER.get(words, 1), cy // 8, cx))
+            rows.append((*place, f'{words} "{label}" {cx},{cy}'))
+        rows.sort(key=lambda row: row[:4])
         out: list[str] = []
         used = 0
-        for _web, _group, _y, _x, line in rows:
+        for _part, _group, _y, _x, line in rows:
             if used + len(line) + 2 > budget:
                 break
             out.append(line)

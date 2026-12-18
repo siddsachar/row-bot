@@ -1479,10 +1479,15 @@ class BrowserEngine:
 
     async def _outline(self, tab: _Tab) -> tuple[str, int]:
         try:
-            raw = await tab.page.locator(":root").aria_snapshot(mode="ai", timeout=ACTION_TIMEOUT_MS)
+            raw = await tab.page.locator(":root").aria_snapshot(mode="ai", boxes=True, timeout=ACTION_TIMEOUT_MS)
         except Exception:
             raw = ""
-        return compact(raw, tab.refs)
+        try:
+            width, height = await tab.page.evaluate("() => [innerWidth, innerHeight]")
+            view = float(width), float(height)
+        except Exception:
+            view = None
+        return compact(raw, tab.refs, view=view)
 
     async def _report(self, chat: _Chat, said: str) -> ActionResult:
         tab = chat.active

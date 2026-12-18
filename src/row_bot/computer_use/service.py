@@ -37,7 +37,7 @@ import re
 import threading
 import time
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Callable, Iterator
 
 from langgraph.errors import GraphBubbleUp
@@ -271,6 +271,8 @@ class ComputerUseService:
         self._session: _Session | None = None
         self._revision = 0
         self._names: dict[int, str] = {}
+        # The name a process's own file gives its app (Windows), asked once.
+        self._file_names: dict[int, str] = {}
         # Per chat: the apps it may use ({app key: "person" | "reviewer"}) and what went wrong last.
         self._allowed: dict[str, dict[str, str]] = {}
         self._problems: dict[str, tuple[ComputerError, str]] = {}
@@ -326,6 +328,7 @@ class ComputerUseService:
             session, self._session = self._session, None
             self._cancel.set()
             self._names.clear()
+            self._file_names.clear()
             self._revision += 1
             totals, self._totals = self._totals, timing.Totals()
         if session is None:
@@ -479,8 +482,7 @@ class ComputerUseService:
             return
         if session.state == "working" and words:
             session.words = words
-        # The pill says the name people know (Cua's list of apps calls Notepad "Notepad.exe" on Windows).
-        app = re.sub(r"\.(?:exe|app)$", "", window.app, flags=re.IGNORECASE) or window.app
+        app = window.shown
         words = words or (session.words if session.state == "working" else "") or f"Row-Bot is using {app}"
         if session.bar is not None:
             session.bar.show(words, window.bounds)
@@ -676,9 +678,23 @@ class ComputerUseService:
                 app = title  # A Store or Python app's window (Calculator, Settings) goes by its title.
             if (policy.own_window(app, title) or policy.own_window(process, title)) and pid not in others:
                 continue  # This Row-Bot's own window; another Row-Bot's (a demo copy) is an ordinary app.
-            found.append(Window(pid, window_id, app[:80], title, box, minimized, front, hosted))
+            found.append(Window(pid, window_id, app[:80], title, box, minimized, front, hosted,
+                                "" if hosted else self._known_name(pid, app, process)[:80]))
         found.sort(key=lambda window: (window.minimized, -window.front))
         return found
+
+    def _known_name(self, pid: int, app: str, process: str) -> str:
+        """The name people know an app by: "Paint", where Cua knows only its program's name ("mspaint.exe")."""
+
+        plain = re.sub(r"\.(?:exe|app)$", "", app, flags=re.IGNORECASE) or app
+        if _key(app) != _key(process):
+            return plain
+        known = display.known_name(plain)
+        if known != plain:
+            return known
+        if pid not in self._file_names:
+            self._file_names[pid] = self._real_input.app_name(pid)
+        return self._file_names[pid] or plain
 
     def list_apps(self) -> str:
         session = self._current()
@@ -687,7 +703,7 @@ class ComputerUseService:
             return "No app windows are open. Open one with open_app."
         apps: dict[str, list[str]] = {}
         for window in windows:
-            apps.setdefault(window.app, []).append(window.title + (" (minimized)" if window.minimized else ""))
+            apps.setdefault(window.shown, []).append(window.title + (" (minimized)" if window.minimized else ""))
         lines = ["Open windows:"]
         for app, titles in list(apps.items())[:25]:
             shown = "; ".join(f'"{title[:70]}"' for title in titles[:4])
@@ -706,8 +722,9 @@ class ComputerUseService:
                                 fix="Call list_apps to see what's open.")
         best: tuple[int, Window] | None = None
         for window in self.windows(session):
-            name, title = _key(window.app), _words_of(window.title)
-            score = (4 if name == wanted else 3 if words <= _words_of(window.app) or wanted in name
+            names, title = (window.shown, window.app), _words_of(window.title)
+            score = (4 if wanted in {_key(name) for name in names}
+                     else 3 if any(words <= _words_of(name) or wanted in _key(name) for name in names)
                      else 2 if words and words <= title else 1 if wanted in _key(window.title) else 0)
             if score and (best is None or score > best[0]):
                 best = (score, window)
@@ -724,8 +741,8 @@ class ComputerUseService:
 
     # ── Asking first ─────────────────────────────────────────────────────────
 
-    def _allow(self, session: _Session, app: str, *, opening: bool = False) -> None:
-        """The first use of an app in a chat asks once (by the chat's approval level)."""
+    def _allow(self, session: _Session, app: str, *, name: str = "", opening: bool = False) -> None:
+        """The first use of an app in a chat asks once (by the chat's approval level), by the *name* people know."""
 
         from row_bot.approval_policy import normalize_approval_mode
         from row_bot.tools.approval_gate import APPROVAL_FULL_AUTONOMY, current_approval_mode
@@ -735,6 +752,7 @@ class ComputerUseService:
             given = self._allowed.get(session.thread_id, {}).get(key)
         if given == "person" or (given == "reviewer" and normalize_approval_mode(current_approval_mode()) == "auto"):
             return
+        app = name or display.known_name(app)
         question = f"Let Row-Bot {'open and use' if opening else 'use'} {app} in this chat?"
         line = self._approve(
             session,
@@ -840,7 +858,7 @@ class ComputerUseService:
             self._approve(
                 session,
                 {"tool": "run_command", "label": "Run shell command",
-                 "description": f"Type into {window.app} and run: {command[:2000]}",
+                 "description": f"Type into {window.shown} and run: {command[:2000]}",
                  "args": {"command": command[:2000]}},
                 risks=("runs a command in a terminal on this computer",),
                 blocked_message=(f"BLOCKED: This command requires approval and cannot run in Block approval "
@@ -864,7 +882,7 @@ class ComputerUseService:
         reason = policy.unusable_app(window.app, window.title, ours=window.pid not in self._other_instances())
         if reason:
             raise ComputerError(reason, code="not_allowed")
-        self._allow(session, window.app)
+        self._allow(session, window.app, name=window.shown)
         return self._select(session, window)
 
     def open_app(self, app: str) -> Shot:
@@ -896,7 +914,7 @@ class ComputerUseService:
         deadline = self._clock() + self.LAUNCH_WAIT_SECONDS
         while True:
             for window in self.windows(session):
-                if (launched and window.pid == launched) or _key(window.app) == _key(name) or (
+                if (launched and window.pid == launched) or _key(name) in {_key(window.app), _key(window.shown)} or (
                         _words_of(name) <= _words_of(window.title)):
                     ours = window.pid not in self._other_instances()
                     if policy.unusable_app(window.app, window.title, ours=ours):
@@ -939,11 +957,11 @@ class ComputerUseService:
 
     def _window_gone(self, session: _Session, window: Window) -> None:
         if any(item.window_id == window.window_id for item in self.windows(session)):
-            raise ComputerError(f"Row-Bot couldn't bring {window.app} to the front.", code="driver",
+            raise ComputerError(f"Row-Bot couldn't bring {window.shown} to the front.", code="driver",
                                 fix="Try again in a moment.")
         with self._lock:
             session.window = session.shot = None
-        raise ComputerError(f'The {window.app} window ("{window.title[:60]}") closed.', code="no_window",
+        raise ComputerError(f'The {window.shown} window ("{window.title[:60]}") closed.', code="no_window",
                             fix="Call list_apps and choose a window, or open_app.")
 
     # ── Pictures ─────────────────────────────────────────────────────────────
@@ -964,7 +982,7 @@ class ComputerUseService:
             "max_elements": 1500 if controls else 1, "max_depth": 25 if controls else 1,
         })
         if response.is_error or response.image_bytes is None:
-            raise ComputerError(f"Row-Bot couldn't take a picture of {current.app}.", code="no_picture",
+            raise ComputerError(f"Row-Bot couldn't take a picture of {current.shown}.", code="no_picture",
                                 fix="Make sure its window is on the screen and not minimized, then try again.")
         port, hosts = _this_instance()
         own = policy.own_address(response.elements, port, hosts)
@@ -1081,6 +1099,7 @@ class ComputerUseService:
             control=control if action != "type" else session.last_control, keys=parsed_keys, text=text,
         )
         if consequence is not None:
+            consequence = replace(consequence, app=window.shown)
             self._ask_first(session, consequence, point)
 
         arguments: dict[str, Any] = {"pid": window.pid, "window_id": window.window_id, "delivery_mode": "foreground"}
@@ -1230,13 +1249,13 @@ class ComputerUseService:
             if result == "not_pressed":
                 self._check_window_at(session, window, start, bar)
                 raise ComputerError("A window came over that point as the drag began, so nothing was done.",
-                                    code="foreground", fix=f"Take a screenshot of {window.app} and try again.")
+                                    code="foreground", fix=f"Take a screenshot of {window.shown} and try again.")
             pointer = self._cursor_position()
             if result != "done" or (pointer is not None and math.dist(pointer, aimed) > _POINTER_SLACK):
                 where = f"ended at {pointer[0]},{pointer[1]}" if pointer else "didn't move"
                 raise ComputerError(
                     f"Windows didn't take the whole drag: the pointer {where}, not at the drag's end in "
-                    f"{window.app} ({round(aimed[0])},{round(aimed[1])}), so the drag may not have happened.",
+                    f"{window.shown} ({round(aimed[0])},{round(aimed[1])}), so the drag may not have happened.",
                     code="driver", fix="Take a screenshot to see what happened before going on.")
             return
         # Real keys go to whatever has the keyboard: before each batch, the same window and control still must.
@@ -1261,14 +1280,14 @@ class ComputerUseService:
         if moved:
             now = moved[0]
             if now is not None and first is not None and now[:2] == first[:2]:
-                where = f"the keyboard moved to another control in {window.app}"
+                where = f"the keyboard moved to another control in {window.shown}"
             else:
                 where = f"{(self._app_of(session, now[1]) if now else '') or 'another window'} came to the front"
             logger.info("Computer use: stopped typing in %s after %d characters", window.app, typed)
             raise ComputerError(f"Stopped typing: {where} after {typed} characters.", code="foreground",
-                                fix=f"Take a screenshot of {window.app} to see what the field holds, then type the "
+                                fix=f"Take a screenshot of {window.shown} to see what the field holds, then type the "
                                     "rest.")
-        raise ComputerError(f"Windows didn't take all of the typing in {window.app}: {typed} of {len(characters)} "
+        raise ComputerError(f"Windows didn't take all of the typing in {window.shown}: {typed} of {len(characters)} "
                             "characters went in.", code="driver",
                             fix="Take a screenshot to see what the field holds, then put it right.")
 
@@ -1289,7 +1308,7 @@ class ComputerUseService:
 
         if pid == os.getpid():
             return "Row-Bot"
-        return next((item.app for item in self.windows(session) if item.pid == pid), "")
+        return next((item.shown for item in self.windows(session) if item.pid == pid), "")
 
     def _check_window_at(self, session: _Session, window: Window, screen: tuple[float, float], bar: Any) -> None:
         """Real mouse input lands in the window at the point: refuse it there when that isn't the app's."""
@@ -1300,9 +1319,9 @@ class ComputerUseService:
         app = self._app_of(session, found[1])
         cover = f"A {app} window" if app else "Another window"
         logger.info("Computer use: %s is over the point in %s; nothing was done", app or "another window", window.app)
-        raise ComputerError(f"{cover} is over that point, in front of {window.app}, so the mouse would land on it. "
+        raise ComputerError(f"{cover} is over that point, in front of {window.shown}, so the mouse would land on it. "
                             "Nothing was done.",
-                            code="foreground", fix=f"Take a screenshot of {window.app} and try again; if the same "
+                            code="foreground", fix=f"Take a screenshot of {window.shown} and try again; if the same "
                                                    "window is still in the way, ask the person to move it.")
 
     def _after(self, session: _Session, window: Window) -> tuple[str, Shot | None]:
@@ -1333,7 +1352,7 @@ class ComputerUseService:
                 # Paint's colour button leaves an 84×61 host window that lists no controls (one unnamed pane):
                 # following it sent the next actions to a blank box (the WP1 Paint checks, 17 Dec).
                 return "", self._capture(session, window=window, listed=listed)
-            return (f' A new {target.app} window opened: "{_title_of(target)[:60]}". The picture is of it, and your '
+            return (f' A new {target.shown} window opened: "{_title_of(target)[:60]}". The picture is of it, and your '
                     "next actions go to it."), shot
         if any(item.window_id == window.window_id for item in listed):
             return "", self._capture(session, window=window, listed=listed)
@@ -1344,7 +1363,7 @@ class ComputerUseService:
         with self._lock:
             session.window = session.shot = None
             self._revision += 1
-        return f"{closed}; no {window.app} window is open now.", None
+        return f"{closed}; no {window.shown} window is open now.", None
 
     def show(self, shape: str, *, x: float | None = None, y: float | None = None, to_x: float | None = None,
              to_y: float | None = None, text: str = "") -> str:
@@ -1381,7 +1400,7 @@ class ComputerUseService:
                     rect = (left, top, right - left, bottom - top)
             event = presence.annotate(shape, rect=rect, text=words)
             target = shot.control_at(*point)
-        self._show(session, f"Showing you in {window.app}")
+        self._show(session, f"Showing you in {window.shown}")
         self._publish(event)
         named = f' "{target.label[:60]}"' if target is not None and target.label else ""
         return (f"Showed the person{named} with a {shape}{f' ({words})' if words else ''}. Nothing was clicked: "
@@ -1406,7 +1425,7 @@ class ComputerUseService:
             return
         raise ComputerError(
             f"The pointer went to {pointer[0]},{pointer[1]} on the screen, not to the point Row-Bot aimed at in "
-            f"{window.app} ({round(aimed[0])},{round(aimed[1])}), so the click may have landed somewhere else.",
+            f"{window.shown} ({round(aimed[0])},{round(aimed[1])}), so the click may have landed somewhere else.",
             code="driver", fix="Take a screenshot to see what happened before going on.")
 
     @staticmethod
@@ -1431,7 +1450,7 @@ class ComputerUseService:
                 "thread_id": session.thread_id if session else "",
                 "generation_id": session.generation_id if session else "",
                 "state": session.state if session else "ready",
-                "app": window.app if window else "",
+                "app": window.shown if window else "",
                 "window": _title_of(window) if window else "",
                 "doing": session.doing if session else "",
                 "has_thumbnail": bool(session and session.live),
@@ -1495,9 +1514,10 @@ def _spawn(work: Callable[[], None]) -> None:
 def _title_of(window: Window) -> str:
     """A window's title without the app's name it ends with ("Inbox - Microsoft Edge" → "Inbox")."""
 
-    for dash in (" - ", " – ", " — "):
-        if window.title.endswith(dash + window.app):
-            return window.title[: -len(dash + window.app)]
+    for name in (window.shown, window.app):
+        for dash in (" - ", " – ", " — "):
+            if window.title.endswith(dash + name):
+                return window.title[: -len(dash + name)]
     return window.title
 
 
@@ -1509,11 +1529,11 @@ def _refused_foreground(response: CuaResponse) -> bool:
 
 def _no_foreground(window: Window) -> ComputerError:
     # Named only where it is that system's doing; never "Windows" on a Mac.
-    said = (f"Windows didn't let Row-Bot bring {window.app} to the front" if platform.system() == "Windows"
-            else f"Row-Bot couldn't bring {window.app} to the front")
+    said = (f"Windows didn't let Row-Bot bring {window.shown} to the front" if platform.system() == "Windows"
+            else f"Row-Bot couldn't bring {window.shown} to the front")
     return ComputerError(f"{said}, so nothing was done.",
                          code="foreground",
-                         fix=f"If the screen is locked, unlock it. Otherwise click {window.app}'s window once, "
+                         fix=f"If the screen is locked, unlock it. Otherwise click {window.shown}'s window once, "
                              "then try again.")
 
 
