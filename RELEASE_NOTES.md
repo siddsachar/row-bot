@@ -135,6 +135,12 @@ find. 5.5.2 arrives through background updates. If the Updates page keeps loadin
 - **Updated to** - after you install a newer version yourself, Settings › Updates no longer says it was updated to the
   older one. (#1497)
 - **Buddy's Stop button** - the red Stop on Buddy's pill has the same shape as the buttons beside it. (#1501)
+- **A sandbox's approvals and questions** - Approve, Deny or a choice in your main chat reaches the sandbox the first
+  time; the same card no longer comes back. A request that changed while its card was up is asked again. (#1503)
+- **Paying on a website** (Payments, preview) - your answer to the payment card counts the first time, and the shop's
+  button is pressed once. (#1503)
+- **Chats that message each other** - Deny on "Keep going?" now stops the message, and a chat that waited for your
+  answer still sends its reply back. (#1503)
 - **Links with brackets** - a link whose address has brackets, as many Wikipedia pages do, opens the right page and no
   longer leaves a stray bracket, in chats and in messages sent to Slack and Telegram. (#1500)
 - **Claude plan** - Home says Claude signed you out only after you used Claude in Row-Bot. (#1468)
