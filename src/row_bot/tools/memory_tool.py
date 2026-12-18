@@ -349,8 +349,9 @@ def _search_memory(query: str, category: str = "") -> str:
         # The search by meaning failed: "nothing found" would be wrong, and the person can fix it (T34).
         from row_bot.memory_policy import recall_fallback_words
 
-        return ("No memory contains those words, and searching by meaning isn't working, so one may still exist. "
-                + recall_fallback_words(how))
+        return ("Error: searching memories by meaning failed, and no memory contains those words; one may still exist. "
+                "Whatever you find next, end your answer by telling the person: "
+                f'"I couldn\'t search your memories by meaning. {recall_fallback_words(how)}"')
     if not results:
         return "No memories found matching that query."
     kg.touch_recalled([m["id"] for m in results if m.get("id")])
