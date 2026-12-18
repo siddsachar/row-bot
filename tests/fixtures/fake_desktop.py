@@ -61,6 +61,8 @@ class FakeWindow:
     bounds: tuple[int, int, int, int]  # the frame on screen: x, y, width, height
     controls: list[FakeControl] = field(default_factory=list)
     minimized: bool = False
+    frozen: bool = False  # the app has stopped answering
+    busy: int = 0  # how many more times it doesn't answer
     # On another desktop of a Mac (an app in full screen has its own): only activating the app shows it.
     elsewhere: bool = False
     # In full screen on a Mac: Cua says it couldn't raise the window, though the app is in front.
@@ -113,7 +115,8 @@ class FakeDesktop:
     permission_denied: bool = False
     # Windows keeps another window in front (a locked screen): no window comes forward, no input is sent.
     foreground_refused: bool = False
-    # The input goes through, then Cua says the foreground was refused (a Close button that closed its window).
+    # The click goes through, then Cua says another window is in front than it wanted (a Close button that closed its
+    # window, a menu item that opened a submenu).
     refused_after_input: bool = False
     # Windows over every app's (always on top), that real mouse input lands in: (window_id, pid, screen rect).
     overlays: list[tuple[int, int, tuple[int, int, int, int]]] = field(default_factory=list)
@@ -216,6 +219,13 @@ class FakeDesktop:
 
     # ── Row-Bot's own real input (Windows) ───────────────────────────────────
 
+    def answers(self, window_id: int) -> bool:
+        window = next((window for window in self.windows if window.window_id == window_id), None)
+        if window is None or not window.busy:
+            return window is None or not window.frozen
+        window.busy -= 1
+        return False
+
     def foreground(self) -> tuple[int, int, int] | None:
         window = next((window for window in self.windows if window.window_id == self.front), None)
         return (window.window_id, window.pid, id(self.focused) if self.focused else 0) if window else None
@@ -294,8 +304,9 @@ class FakeDesktop:
         if handler is None:
             return self._error("unsupported", f"unknown tool {name}")
         result = handler(args)
-        if self.refused_after_input and name in {"click", "double_click", "type_text", "press_key", "hotkey"}:
-            return self._error("foreground_unavailable", f"{name}: Windows kept foreground on another window")
+        if self.refused_after_input and name in {"click", "double_click", "right_click"}:
+            return self._error("", "foreground_unavailable: exact target HWND 0x13ee or a verified same-process "
+                                   "post-action window was not foreground after the click")
         return result
 
     @staticmethod
@@ -382,6 +393,9 @@ class FakeDesktop:
         window = self.window(args["window_id"])
         if window.minimized:
             return self._error("minimized", "screenshot unavailable: minimized window")
+        if window.frozen:
+            return self._error("failed", "get_window_state timed out after 4s (UIA provider unresponsive on hwnd "
+                                         f"0x{window.window_id:x}, class 'MSPaintApp'). Fallback options: …")
         from PIL import Image
 
         png = self.picture(window)
@@ -404,6 +418,9 @@ class FakeDesktop:
         controls = sorted(window.controls, key=lambda control: not control.dialog)[:limit]
         tree = [f'- Window "{window.title}"', *(['      - Window "Dialog"'] if any(c.dialog for c in controls) else [])]
         for index, control in enumerate(controls):
+            if control.role == "Text":  # Cua names plain text in its tree alone: nothing acts on it.
+                tree.append(f'        - Text "{control.label}"')
+                continue
             tree.append(f'        - [{index}] {control.role} "{control.label}"')
             x, y = window.screen_point(control.box[:2])
             elements.append({

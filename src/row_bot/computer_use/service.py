@@ -85,9 +85,6 @@ _POINTER_SLACK = 3
 _INVOKED_ROLES = frozenset({"button", "splitbutton", "menubutton", "hyperlink", "link", "menuitem", "menubaritem"})
 # Controls that hold typed words, whose value Cua reads back after a type.
 _HOLDS_WORDS = frozenset({"edit", "textfield", "textbox", "textarea", "searchfield", "combobox", "document"})
-# A new window that lists no controls, its picture shorter than this (pixels) both ways, holds nothing to use:
-# Row-Bot stays where it was.
-_EMPTY_POPUP = 160
 
 
 def _busy(shot: Shot | None, window: Window) -> list[tuple[float, float, float, float]]:
@@ -181,6 +178,8 @@ class _Session:
     stopped: bool = False
     # "Show again", after the run: a look at its window, not a run of its own.
     apart: bool = False
+    # Apps whose windows couldn't be read because they don't respond: how often in a row, and when last.
+    frozen: dict[int, tuple[int, float]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -287,6 +286,9 @@ class ComputerUseService:
     """The one computer use session, the chats' app approvals, and what went wrong last."""
 
     SETTLE_SECONDS = 0.5
+    # How long a busy app gets to answer before its window is read, and how long one that didn't, twice, is let be.
+    ANSWER_SECONDS = 5.0
+    FROZEN_SECONDS = 60.0
     LAUNCH_WAIT_SECONDS = 10.0
     # How long macOS has to switch to a full-screen app's desktop.
     SPACE_WAIT_SECONDS = 3.0
@@ -1145,13 +1147,17 @@ class ComputerUseService:
         if current is None:
             self._window_gone(session, window)
         assert current is not None
+        self._wait_for_app(session, current, ours=not controls)
         response = self._call(session, "get_window_state", {
             "pid": current.pid, "window_id": current.window_id, "include_screenshot": True,
             "max_elements": 1500 if controls else 1, "max_depth": 25 if controls else 1,
         })
+        if response.is_error and "timed out" in response.text.casefold():
+            raise self._not_responding(session, current)
         if response.is_error or response.image_bytes is None:
             raise ComputerError(f"Row-Bot couldn't take a picture of {current.shown}.", code="no_picture",
                                 fix="Make sure its window is on the screen and not minimized, then try again.")
+        session.frozen.pop(current.pid, None)
         port, hosts = _this_instance()
         own = policy.own_address(response.elements, port, hosts)
         if own:
@@ -1166,7 +1172,8 @@ class ComputerUseService:
             facts = self._window_display(current.window_id)
         with timing.phase("picture"):
             shot = take(current, response.image_bytes, (response.image_width, response.image_height),
-                        response.elements if controls else (), facts.scaling if facts else None)
+                        response.elements if controls else (), facts.scaling if facts else None,
+                        says=response.says if controls else "")
         if controls:
             timing.controls(len(response.elements))
         with self._lock:
@@ -1179,6 +1186,37 @@ class ComputerUseService:
             session.live = (shot.thumbnail(), self._clock())
             self._revision += 1
         return shot
+
+    def _wait_for_app(self, session: _Session, window: Window, *, ours: bool) -> None:
+        """A busy app gets time to answer before its window is read, and a frozen one isn't read: a read that gets
+        no answer stays with the app, and the next ones pile up behind it. *ours*: the small live picture, which
+        nobody waits for."""
+
+        tries, last = session.frozen.get(window.pid, (0, 0.0))
+        if tries >= 2 and self._clock() - last < self.FROZEN_SECONDS:
+            raise self._not_responding(session, window, again=False)
+        until = self._clock() + self.ANSWER_SECONDS
+        while not self._real_input.answers(window.window_id):
+            if ours:
+                raise ComputerError(f"{window.shown} isn't responding.", code="not_responding")
+            if self._clock() >= until:
+                raise self._not_responding(session, window)
+            self._pause(0.25, "answer")
+
+    def _not_responding(self, session: _Session, window: Window, *, again: bool = True) -> ComputerError:
+        """Paint froze, was called minimized, and the model went on trying for two minutes (18 Dec)."""
+
+        tries = session.frozen.get(window.pid, (0, 0.0))[0]
+        if again:
+            tries += 1
+            session.frozen[window.pid] = (tries, self._clock())
+        if tries < 2:
+            return ComputerError(f"{window.shown} isn't responding.", code="not_responding",
+                                 fix="Wait 10 seconds, then take one more screenshot of it.")
+        return ComputerError(f"{window.shown} still isn't responding, so Row-Bot has stopped trying.",
+                             code="not_responding",
+                             fix=f"Stop here and tell the person that {window.shown} isn't responding. More clicks, "
+                                 "opening it again or another way to look at the screen won't help.")
 
     def screenshot(self, app: str = "") -> Shot:
         if app:
@@ -1343,11 +1381,12 @@ class ComputerUseService:
             finally:
                 bar.busy(False)
             if response is not None:
-                refused = response.is_error and _refused_foreground(response)
+                went = _clicked_anyway(response)
+                refused = response.is_error and _refused_foreground(response) and not went
                 if refused and any(item.window_id == window.window_id for item in self.windows(session)):
                     raise _no_foreground(window)
                 # Refused, but the window closed since: the input went through (a Close button, K3).
-                if response.is_error and not refused:
+                if response.is_error and not refused and not went:
                     raise ComputerError(f"That didn't go through: {response.text[:200] or 'Cua Driver refused it'}.",
                                         code="driver", fix="Take a screenshot and try again.")
                 if action in _DONE and shot.scaling is not None and not refused:
@@ -1361,7 +1400,13 @@ class ComputerUseService:
                     session.last_point = shot.to_screen(*point)
                     session.last_box = shot.control_box(*point)
             self._pause(self.SETTLE_SECONDS, "settle")
-            note, after = self._after(session, window)
+            try:
+                note, after = self._after(session, window)
+            except ComputerError as exc:
+                if exc.code not in {"no_picture", "not_responding"}:
+                    raise
+                # The action itself happened: without that, the model does it again.
+                raise ComputerError(f"{done} But then: {exc}", code=exc.code, fix=exc.fix) from exc
         self._arm(session)
         self._think(session, True)
         if action == "type" and after is not None and after.window.window_id == window.window_id:
@@ -1574,11 +1619,8 @@ class ComputerUseService:
                     self._revision += 1
                 raise ComputerError(reason, code="not_allowed")
             shot = self._capture(session, window=target, listed=listed)
-            if (max(shot.size) < _EMPTY_POPUP and not shot.controls(4096)
-                    and any(item.window_id == window.window_id for item in listed)):
-                # Paint's colour button leaves an 84×61 host window that lists no controls (one unnamed pane):
-                # following it sent the next actions to a blank box (the WP1 Paint checks, 17 Dec).
-                return "", self._capture(session, window=window, listed=listed)
+            # Also when it is a tooltip (Paint's "Edit colours" shows one): its window isn't read in its place. Paint froze
+            # for good both times that was done, 1.3 s and 5.5 s after the click (18 Dec).
             return (f' A new {target.shown} window opened: "{_title_of(target)[:60]}". The picture is of it, and your '
                     "next actions go to it."), shot
         if any(item.window_id == window.window_id for item in listed):
@@ -1879,6 +1921,13 @@ def _in_front_on_mac(response: CuaResponse) -> bool:
     logger.info("Computer use: the window isn't in front: app in front %s, window on screen %s, has the keyboard %s",
                 *facts)
     return False
+
+
+def _clicked_anyway(response: CuaResponse) -> bool:
+    """Cua clicked, then found another window in front than it wanted: a submenu the click opened (Paint's File,
+    Save as). Every other refusal comes before any input."""
+
+    return response.is_error and "after the click" in response.text and _refused_foreground(response)
 
 
 def _no_foreground(window: Window) -> ComputerError:

@@ -11,10 +11,15 @@ const SLOW_MS = 5_000;
 export function explainSlowStart(status: Element | null): () => void {
   const timer = setTimeout(() => {
     if (!status) return;
-    status.textContent =
+    const title = status.querySelector('strong');
+    if (title) title.textContent = 'Still opening your workspace…';
+    const why = document.createElement('p');
+    why.style.cssText = 'margin: 0; max-width: 46ch; text-wrap: balance';
+    why.textContent =
       detectShortcutPlatform() === 'mac'
-        ? 'Still opening your workspace. If macOS asks to let Row-Bot use its saved sign-ins (Keychain), answer it to go on. The question may be behind this window.'
-        : 'Still opening your workspace. This is taking longer than usual…';
+        ? 'If macOS asks to let Row-Bot use its saved sign-ins (Keychain), answer it to go on. The question may be behind this window.'
+        : 'This is taking longer than usual.';
+    status.append(why);
   }, SLOW_MS);
   return () => clearTimeout(timer);
 }

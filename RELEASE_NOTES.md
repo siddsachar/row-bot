@@ -56,6 +56,10 @@ it.
 - **Nothing lands in the wrong window** - on Windows, before a mouse click or a drag, Row-Bot checks that the app is
   the window under the pointer. If another window is in the way, it stops and names it. Typing stops at once if
   another window takes the keyboard, and Row-Bot says how much of the text arrived and where the rest went. (#1511)
+- **Fixed: menus and messages (Windows)** - Row-Bot carries on in a submenu instead of saying the click failed, and
+  reads what a message box says. When an app stops responding, it says so and stops instead of trying on. The submenu
+  and message fixes pass our tests but haven't been tried in a real app yet. (#1514)
+- **Known limit** - in Paint, Row-Bot usually doesn't see the dialog that Edit colours opens. (#1514)
 - **Ctrl+A and other shortcuts in newer Windows apps** - they now work in apps such as the new Notepad. (#1511)
 - **Apps in full screen on a Mac** - Row-Bot switches to an app that is in full screen or on another desktop, and
   Buddy's pill and marks show there too. If macOS doesn't switch, Row-Bot says why and what to do. When the app also
@@ -203,6 +207,14 @@ it.
 - **Pages that reload** - a page closing a sheet as it reloads no longer hangs. (#1482)
 - **OpenAI Realtime** - Live voice says Listening only once the call is connected, so your first words aren't lost.
   (#1516)
+- **The chat you picked stays open** - renaming or pinning a chat and quickly opening another no longer brings the first
+  one back. (#1520)
+- **Quick chat switching** - going back and forth between chats stays fast for much longer. (#1520)
+- **Outputs right away** - a picture or file Row-Bot just made shows in the chat's Outputs at once. It could take over
+  ten seconds. (#1520)
+- **No false "Row-Bot is offline"** - on the computer Row-Bot runs on, losing the network no longer says that Row-Bot
+  is offline. It isn't, and the chat carries on. A phone or another computer that loses its network says so once, not
+  twice. (#1520)
 - **Voice after a reload** - if the page closes or reloads while you talk, Talk starts again at once. It could say
   voice was busy for up to six minutes.
 - **Steps you opened stay open** - steps you open while Row-Bot works no longer close when the reply ends.
@@ -216,8 +228,8 @@ it.
 - **Files in the Developer panel** - the file list no longer says "Folder unavailable" because Row-Bot was writing files
   at that moment.
 - **Self-improvement store** - a read during a save sees the previous store, never an empty one. (#1460)
-- **`row-bot --version`** - prints the version and exits. (#1485) On Windows and Linux it leaves nothing in your data
-  folder, and asking it right after an update no longer counts as a failed start.
+- **`row-bot --version`** - prints the version and exits. (#1485) It leaves nothing in your data folder, and asking it
+  right after an update no longer counts as a failed start. On a Mac it no longer opens Row-Bot.
 - **Workflows whose model isn't signed in** - the run ends at once and says which sign-in to renew, instead of trying
   for two and a half minutes. A run that will try again says when, in its chat and beside it.
 - **Skipped questions** - when you skip a question and Row-Bot goes on with its own pick, that pick is never saved to
@@ -229,6 +241,7 @@ it.
 - **Posters** - ask for a poster in any chat and Row-Bot starts a design, also when it needs a picture.
 - **Sandboxes** - ask for a sandbox on a model on this computer by name, and it starts on that model with none of your
   sign-ins.
+- **Skill suggestions** - asking for a smaller circle in a drawing no longer offers the skill for making a page.
 - **Links in bold** - a bold link in a reply shows its words, not asterisks.
 - **Telegram and WhatsApp settings** - "Reply to voice notes with a voice note" shows before the channel has loaded.
 - **Line endings on Windows** - saving over a file keeps its line endings. Files with Unix line endings were turned

@@ -112,7 +112,7 @@ An app that isn't ready shows one status and one fix: the main action on its pag
 - If a code cannot be used, create it for the exact scheme, host, and port currently used by that browser. Expired, used and stale-route codes must be recreated.
 - If Tailscale reports a conflict, Funnel, or an unowned route, inspect that configuration manually. Row-Bot deliberately refuses to reset or overwrite it.
 - If a remote microphone is unavailable, use `localhost` or HTTPS, grant browser permission, and install the local voice model explicitly.
-- "Disconnected. What you last saw is kept." means the browser lost its connection to Row-Bot: check that Row-Bot is running and the network is up, then **Reconnect**. "Something went wrong. Try again. Details: client_error" is a fault in the app, not the connection; reload the page, and report the details if it happens again.
+- "Disconnected. What you last saw is kept" means the browser lost its connection to Row-Bot: check that Row-Bot is running and the network is up, then **Reconnect**. "Something went wrong. Try again. Details: client_error" is a fault in the app, not the connection; reload the page, and report the details if it happens again.
 - Run `row-bot access doctor` for a secret-free server and route safety report.
 
 The full route, authentication, Docker, proxy, and recovery guidance is in [Remote Access And Server Mode](/docs/operations/remote-access).

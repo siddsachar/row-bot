@@ -1165,6 +1165,17 @@ it('opens reviewed conversation management from the existing action menu', async
     execute: mock.executeConversationAction,
     onDelete: expect.any(Function),
   });
+
+  // A name or pin saved here shows in the chat…
+  mock.selectConversation.mockClear();
+  options.content.props.onChanged();
+  expect(mock.selectConversation).toHaveBeenCalledWith('conversation-a');
+  // …but one that finishes saving once another chat is open never brings
+  // the person back.
+  mock.selectConversation.mockClear();
+  mock.state.selectedConversationId = 'conversation-b';
+  options.content.props.onChanged();
+  expect(mock.selectConversation).not.toHaveBeenCalled();
 });
 
 it('publishes how far the composer reaches up from the bottom, so notices float above it', async () => {
@@ -1977,17 +1988,27 @@ it('after a reload a signed-out model asks for the sign-in again, never Resume',
   expect(within(log).queryByRole('button', { name: 'Resume' })).toBeNull();
 });
 
-it('a workflow whose model is signed out asks to run it again, not to send a message', async () => {
+const signedOutRun = {
+  id: 'user:submission:run-1',
+  message_id: 'run-1',
+  role: 'user',
+  note: 'continuation',
+  blocks: [{ id: 'b', type: 'markdown', text: 'Scheduled run' }],
+  run_failure: "The run didn't finish: ChatGPT isn't signed in.",
+  tool_call_ids: [],
+  tool_call_id: '',
+};
+
+it("an earlier run that failed keeps its reason when the person's own message needs the sign-in", async () => {
   interruptedConversation();
   mock.state.projection = {
     rows: [
+      signedOutRun,
       {
-        id: 'user:submission:run-1',
-        message_id: 'run-1',
+        id: 'user:submission:message-1',
+        message_id: 'message-1',
         role: 'user',
-        note: 'continuation',
-        blocks: [{ id: 'b', type: 'markdown', text: 'Scheduled run' }],
-        run_failure: "The run didn't finish: ChatGPT isn't signed in.",
+        blocks: [{ id: 'c', type: 'markdown', text: 'And now?' }],
         tool_call_ids: [],
         tool_call_id: '',
       },
@@ -2002,6 +2023,26 @@ it('a workflow whose model is signed out asks to run it again, not to send a mes
   } as unknown as Snapshot;
   await act(async () => conversation());
   const log = screen.getByRole('log', { name: 'Conversation' });
+  expect(log).toHaveTextContent("ChatGPT isn't signed in.");
+  expect(log).toHaveTextContent('then send your message again.');
+});
+
+it('a workflow whose model is signed out says why once, and asks to run it again', async () => {
+  interruptedConversation();
+  mock.state.projection = {
+    rows: [signedOutRun],
+    generation: {
+      generation_id: 'interrupted-run',
+      quiesced: true,
+      can_stop: false,
+      status: 'interrupted',
+      failure_reason: 'Sign in to ChatGPT again.',
+    },
+  } as unknown as Snapshot;
+  await act(async () => conversation());
+  const log = screen.getByRole('log', { name: 'Conversation' });
+  expect(log).toHaveTextContent("The run didn't finish");
+  expect(log).not.toHaveTextContent("ChatGPT isn't signed in.");
   expect(log).toHaveTextContent('then run the workflow again.');
   expect(log).not.toHaveTextContent('send your message');
 });
@@ -4840,6 +4881,26 @@ it('re-reads its sidebar row when its agents report in (B302)', async () => {
     'conversation-a',
     expect.any(AbortSignal),
   );
+});
+
+it('reads its sidebar row again when a turn ends, not each time a chat opens', async () => {
+  idleConversation();
+  const view = await act(async () => conversation());
+  expect(mock.refreshListedConversation).not.toHaveBeenCalled();
+  const turn = async (status: string, quiesced: boolean) => {
+    mock.state.projection = {
+      ...mock.state.projection!,
+      generation: { generation_id: 'turn-1', status, quiesced },
+    } as unknown as typeof mock.state.projection;
+    mock.version++;
+    await act(async () => {
+      view.rerender(<Conversation onPanel={vi.fn()} />);
+    });
+  };
+  await turn('running', false);
+  expect(mock.refreshListedConversation).not.toHaveBeenCalled();
+  await turn('completed', true);
+  expect(mock.refreshListedConversation).toHaveBeenCalledTimes(1);
 });
 
 it('says an incognito chat is incognito in its header and its composer, and nowhere else (N11)', async () => {

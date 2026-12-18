@@ -445,6 +445,7 @@ export const TranscriptMessage = memo(function TranscriptMessage({
   agents = NO_AGENTS,
   turnStart = false,
   latest = false,
+  reasonBelow = false,
   computer,
   offerBrowser = false,
   streaming = false,
@@ -476,6 +477,8 @@ export const TranscriptMessage = memo(function TranscriptMessage({
   turnStart?: boolean;
   /** The newest assistant turn keeps its actions visible. */
   latest?: boolean;
+  /** A card under the chat says why this workflow run stopped. */
+  reasonBelow?: boolean;
   /** What computer use is doing now, for a computer step in progress. */
   computer?: string;
   /** This turn used Row-Bot's browser: its last activity row offers the pane (U16). */
@@ -811,7 +814,7 @@ export const TranscriptMessage = memo(function TranscriptMessage({
             <TriangleAlert aria-hidden />
             <span>
               <strong>The run didn't finish</strong>
-              {runFailureDetail(row.run_failure) ? (
+              {!reasonBelow && runFailureDetail(row.run_failure) ? (
                 <span className="transcript-note-body">
                   {runFailureDetail(row.run_failure)}
                 </span>

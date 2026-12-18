@@ -121,9 +121,10 @@ _FILE_NAME_BOX = re.compile(r"^\s*(?:file\s*name|save\s+as)\s*:?\s*$", re.IGNORE
 
 def _save_dialog(shot: Any) -> str:
     """The Save dialog's line when *shot* is one, else empty: a window titled "Save As", or a file-name field
-    beside a Save button (macOS's sheet). A menu or a toolbar that says "Save as" isn't one (K3)."""
+    beside a Save button (macOS's sheet). A menu or a toolbar that says "Save as" isn't one (K3), nor is a message
+    of the dialog's own ("Path does not exist."), which has its title and no field."""
 
-    titled = bool(_SAVE_TITLE.match(shot.window.title or ""))
+    titled = bool(_SAVE_TITLE.match(shot.window.title or "")) and (shot.has_field() or not shot.elements)
     box = shot.field_at(_FILE_NAME_BOX)
     sheet = box is not None and any(label.strip().casefold() == "save" for label in shot.labels())
     if not (titled or sheet):
@@ -146,6 +147,8 @@ def _result(done: str, shot: Any, thread_id: str) -> str:
             + ("" if sees else " (no picture: this model reads the controls below)"))
     if save := _save_dialog(shot):
         head += "\n" + save
+    if shot.says:
+        head += f'\nIt says: "{shot.says}"'
     budget = (TEXT_BUDGET_WITH_PICTURE if sees else TEXT_BUDGET_WITHOUT_PICTURE) - len(head) - 12
     controls = shot.controls(max(0, budget))
     if sees:

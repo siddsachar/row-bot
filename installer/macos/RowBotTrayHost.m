@@ -479,7 +479,6 @@ static NSString *RowBotInstallCopy(NSString *source, NSString *folder, NSString 
     self.launchArguments = self.argumentsGiven
         ? [argv subarrayWithRange:NSMakeRange(separator + 1, argv.count - separator - 1)]
         : @[@"--no-tray", @"--native"];
-    RowBotEnsureDirectory(self.dataDir);
     return self;
 }
 
@@ -609,6 +608,7 @@ static NSString *RowBotInstallCopy(NSString *source, NSString *folder, NSString 
 
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
     (void)notification;
+    RowBotEnsureDirectory(self.dataDir);
     [self handleTermination];
     [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
     if ([self offerMoveToApplications]) {
@@ -1127,6 +1127,7 @@ static int RowBotQuitCommand(void) {
     NSString *folder = active ? [host folderForVersion:active] : nil;
     host.versionDir = folder ?: host.seedDir;
     host.activeVersion = folder ? active : host.seedVersion;
+    RowBotEnsureDirectory(host.dataDir);
     NSTask *task = [host startPythonLauncherWithArguments:@[@"--quit"]];
     if (!task) {
         fprintf(stderr, "row-bot: couldn't start the launcher to quit Row-Bot\n");
@@ -1134,6 +1135,18 @@ static int RowBotQuitCommand(void) {
     }
     [task waitUntilExit];
     return task.terminationStatus;
+}
+
+// row-bot --version: prints the version that would start (prepareLaunch's seed rule) and opens nothing. It writes
+// nothing and is no launch the loop guard counts.
+static int RowBotVersionCommand(void) {
+    RowBotHost *host = [[RowBotHost alloc] init];
+    NSString *active = RowBotVersionOrNil(RowBotReadState()[@"active"]);
+    if (!active || RowBotCompareVersions(host.seedVersion, active) == NSOrderedDescending || ![host folderForVersion:active]) {
+        active = host.seedVersion;
+    }
+    printf("%s %s\n", [RowBotAppName UTF8String], [active UTF8String]);
+    return 0;
 }
 
 static int RowBotSelfTest(void) {
@@ -1277,6 +1290,9 @@ int main(int argc, const char * argv[]) {
         }
         if (argc > 1 && strcmp(argv[1], "--quit") == 0) {
             return RowBotQuitCommand();
+        }
+        if (argc > 1 && strcmp(argv[1], "--version") == 0) {
+            return RowBotVersionCommand();
         }
         for (int index = 1; index < argc; index++) {
             if (strcmp(argv[index], "--") == 0) {

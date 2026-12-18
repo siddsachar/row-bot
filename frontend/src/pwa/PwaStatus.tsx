@@ -22,10 +22,9 @@ export default function PwaStatus({ client }: { client?: PwaClient }) {
   }, [owned]);
   useEffect(() => followThemeColor(), []);
   const visible =
-    state.phase === 'offline' ||
-    state.updateAvailable ||
-    state.installAvailable ||
-    Boolean(actionError);
+    state.phase === 'offline'
+      ? !state.bannerShown
+      : state.updateAvailable || state.installAvailable || Boolean(actionError);
   // The composer keeps clear of it (styles.css), so it needs the height,
   // which grows when the text wraps on a narrow screen.
   const status = useRef<HTMLElement>(null);
@@ -61,7 +60,8 @@ export default function PwaStatus({ client }: { client?: PwaClient }) {
     >
       <span role="status" aria-live="polite">
         {state.phase === 'offline' &&
-          'Row-Bot is offline. Your unsent draft stays on this device.'}
+          !state.bannerShown &&
+          'This device is offline. Your unsent message is kept.'}
         {state.updateAvailable &&
           state.phase !== 'offline' &&
           'A new version of Row-Bot is ready.'}
