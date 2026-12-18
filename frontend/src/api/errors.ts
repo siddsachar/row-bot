@@ -2894,6 +2894,11 @@ const CATALOG: Record<string, Entry> = {
     "This chat can't process documents: its Approvals are set to Block, or its agent profile leaves documents out. Open a new chat, then try again.",
     'none',
   ],
+  document_processing_search_key_missing: [
+    'Documents need the search model, and Row-Bot has no API key for it. Save the key in Settings › Models, or choose another search model in Documents › Advanced.',
+    'none',
+    PROVIDERS,
+  ],
   document_processing_search_model_missing: [
     (place) =>
       `Documents need the search model ${place.on} first. In Documents › Advanced, under Search model files, choose Download.`,

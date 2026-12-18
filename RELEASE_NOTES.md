@@ -116,6 +116,13 @@ it.
   Removed instead of Completed, the searchable count goes down, and the status filter has Removed. (#1466, #1504)
 - **The documents list** - your newest documents come first, the panel to process a batch goes when you cancel it, and
   when a batch needs a model you choose it right there. (#1504)
+- **Why a document failed** - when the search model is the problem, a document says so and how to fix it: the key was
+  refused, there's no credit left, the limit is reached, the provider can't be reached, or the model isn't there. It's
+  called damaged only when the file itself can't be read. Memory search and Rebuild give the same reasons. (#1534)
+- **Search model files** - Settings › Documents › Advanced offers Download, or Retry and Repair, only when it fits, and
+  shows only the progress while the model downloads. (#1534)
+- **Process right after a start** - the first Process no longer fails with "Document settings couldn't be read".
+  (#1534)
 - **Dates in the morning brief** - a birthday, deadline or renewal date you mention in a chat now reaches the morning
   brief's dates. (#1428)
 
@@ -180,6 +187,8 @@ it.
 - **Row-Bot on a server** - local models and Learning say where Row-Bot runs, not "this computer", and a container
   with no camera no longer offers Camera 1. (#1508)
 - **Collapsed sidebar** - no sideways scrollbar under Buddy on Windows. (#1508)
+- **Long messages in Settings** - when an install or a check fails, the message gets its own line, and the text beside
+  the button stays readable. (#1534)
 - **Installs in Settings** - while a voice, Cua Driver or Row-Bot's browser installs, its button says what it's
   doing instead of "Checking…". (#1505)
 - **Buddy's Stop button** - the red Stop on Buddy's pill has the same shape as the buttons beside it. (#1501)
