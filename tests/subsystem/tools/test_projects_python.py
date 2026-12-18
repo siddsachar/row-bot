@@ -99,8 +99,9 @@ def test_a_command_needing_python_asks_once_then_runs_with_the_one_installed(she
 
     assert [card["label"] for card in cards] == ["Install Python"], "asked once, then silent"
     assert cards[0]["question"] == "Install Python for your projects?"
+    size = {"win32": "22", "darwin": "25"}.get(sys.platform, "35")
     assert cards[0]["description"].startswith("This command needs Python, and this computer has none. Row-Bot "
-                                              "downloads Python 3.13 (about 70 MB), checks it,")
+                                              f"downloads Python 3.13 (about {size} MB), checks it,")
     assert cards[0]["args"]["kept in"] and cards[0]["args"]["from"] == "github.com, by uv", "the rest under Details"
     assert ran == ["python --version", "pip --version"] and "Python 3.13.9" in first and "Python 3.13.9" in second
     install = next(call for call in calls if call[1:3] == ["python", "install"])

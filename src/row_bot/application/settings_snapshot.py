@@ -60,10 +60,10 @@ _TOOL_CREDENTIALS = {
     "wolfram_alpha": (("Wolfram Alpha App ID", "WOLFRAM_ALPHA_APPID"),),
 }
 _WHISPER_OPTIONS = {
-    "tiny": "Tiny (~39 MB, fastest)",
-    "base": "Base (~74 MB, balanced)",
-    "small": "Small (~244 MB, accurate)",
-    "medium": "Medium (~769 MB, best accuracy)",
+    "tiny": "Tiny (~78 MB, fastest)",
+    "base": "Base (~148 MB, balanced)",
+    "small": "Small (~486 MB, accurate)",
+    "medium": "Medium (~1.5 GB, best accuracy)",
 }
 _REALTIME_VOICE_OPTIONS = {
     "alloy": "Alloy",
@@ -446,12 +446,10 @@ def _buddy(root: Path) -> dict[str, Any]:
 
 
 def _whisper_installed(size: str) -> bool:
-    from row_bot.data_paths import downloads_dir
+    from row_bot.voice import whisper_installed
 
-    cache = Path(os.environ.get("ROW_BOT_WHISPER_CACHE_DIR") or downloads_dir() / "cache" / "whisper")
-    model_dir = cache / f"models--Systran--faster-whisper-{size}"
     try:
-        return model_dir.is_dir() and any(model_dir.iterdir())
+        return whisper_installed(size)
     except OSError:
         return False
 

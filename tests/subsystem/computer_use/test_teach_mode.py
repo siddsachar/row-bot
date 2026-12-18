@@ -7,6 +7,8 @@ still asked for first, exactly as for using it.
 from __future__ import annotations
 
 import math
+import threading
+from typing import Callable, Iterator
 
 import pytest
 
@@ -84,6 +86,128 @@ def test_show_refuses_a_point_outside_the_picture_and_an_unknown_mark(turn, stag
     assert "outside the screenshot" in turn.call("show", shape="circle", x=99999, y=5)
     assert "isn't a mark" in turn.call("show", shape="star", x=5, y=5)
     assert marks(stage) == []
+
+
+def test_a_mark_goes_on_the_app_brought_forward_and_never_on_another_window(turn, desktop, stage):
+    """Row-Bot's own window lay over the app, and the circle was drawn on Row-Bot's chat (T28)."""
+
+    turn.mode = "full"
+    x, y = controls(turn.call("screenshot", app="Microsoft Edge"))["Sign out"]
+    desktop.front = 901  # Row-Bot's window
+    assert turn.call("show", shape="circle", x=x, y=y).startswith("Showed the person")
+    assert desktop.front == 501 and len(marks(stage)) == 1
+
+    desktop.overlays = [(901, 4001, (-2560, 0, 2560, 1440))]  # One that stays on top.
+    said = turn.call("show", shape="circle", x=x, y=y)
+    assert said.startswith("Error: A Row-Bot window is over that place, in front of Microsoft Edge")
+    assert len(marks(stage)) == 1
+
+
+@pytest.fixture
+def watched(computer, clock, stage) -> Iterator[Callable[[Callable[[], bool]], None]]:
+    """The marks' watch as it really runs, in a thread of its own; call it with what must come true."""
+
+    computer.MARKS_LOOK_SECONDS = 0.01
+    threads: list[threading.Thread] = []
+
+    def spawn(work: Callable[[], None]) -> None:
+        threads.append(threading.Thread(target=work, daemon=True))
+        threads[-1].start()
+
+    computer._spawn = spawn
+
+    def until(done: Callable[[], bool]) -> None:
+        tries = threading.Event()
+        assert any(done() or tries.wait(0.01) for _ in range(500))
+
+    yield until
+    computer.stop()
+    clock.now += 1000
+    for thread in threads:
+        thread.join(5)
+        assert not thread.is_alive()  # Nothing watches a window for ever.
+
+
+def lapses(bus: PresenceBus) -> list[dict]:
+    return [event for event in bus.after(0) or [] if event["kind"] == "lapse"]
+
+
+@pytest.mark.parametrize("change", ["moved", "resized", "covered", "closed", "minimized"])
+def test_the_marks_go_as_soon_as_their_window_changes(turn, desktop, stage, watched, change):
+    turn.mode = "full"
+    found = controls(turn.call("screenshot", app="Microsoft Edge"))
+    for name in ("Sign out", "What am I covered for?"):
+        turn.call("show", shape="circle", x=found[name][0], y=found[name][1], text="Here")
+    edge = desktop.window(501)
+    assert lapses(stage) == []
+
+    left, top, width, height = edge.bounds
+    if change == "moved":
+        edge.bounds = (left + 40, top, width, height)
+    elif change == "resized":
+        edge.bounds = (left, top, width - 200, height)
+    elif change == "covered":
+        desktop.front = 701
+        desktop.window(701).bounds = (left, top, width, height)
+    elif change == "closed":
+        desktop.close_window(501)
+    else:
+        edge.minimized = True
+
+    watched(lambda: len(lapses(stage)) == 1)
+    # "Show again" stays for the person: a stage that opens now has the marks, and that they went.
+    assert [event["kind"] for event in stage.scene() if event["kind"] != "state"] == ["annotate", "annotate", "lapse"]
+
+
+def test_show_again_brings_the_window_forward_and_draws_the_marks_where_their_controls_are_now(
+        turn, desktop, computer, stage, watched):
+    turn.mode = "full"
+    x, y = controls(turn.call("screenshot", app="Microsoft Edge"))["Sign out"]
+    turn.call("show", shape="circle", x=x, y=y, text="Here")
+    assert computer.show_again("chat-1") is False  # Only once the run is over.
+    computer.stop()
+    [before] = marks(stage)
+    edge, sent = desktop.window(501), len(desktop.inputs)
+    edge.bounds = (edge.bounds[0] + 100, edge.bounds[1] + 50, *edge.bounds[2:])
+    desktop.front = 701
+    watched(lambda: len(lapses(stage)) == 1)
+
+    assert computer.show_again("another chat") is False
+    assert computer.show_again("chat-1") is True
+    assert desktop.front == 501 and len(desktop.inputs) == sent  # Brought forward, nothing clicked or typed.
+    [again] = marks(stage)
+    assert [round(new - old) for new, old in zip(again["rect"], before["rect"])] == [100, 50, 0, 0]
+    assert stage.scene()[-1]["kind"] == "replay" and desktop.closed
+
+    # They go again when the window moves again.
+    edge.bounds = (edge.bounds[0] - 30, *edge.bounds[1:])
+    watched(lambda: len(lapses(stage)) == 2)
+
+
+@pytest.mark.parametrize("why, words", [
+    ("closed", "The Microsoft Edge window is closed."),
+    ("covered", "A Notepad window is over that place, in front of Microsoft Edge."),
+    ("changed", "Microsoft Edge has changed, so the marks don't fit it any more."),
+])
+def test_show_again_draws_nothing_when_the_place_is_gone_and_says_why(turn, desktop, computer, stage, why, words):
+    turn.mode = "full"
+    x, y = controls(turn.call("screenshot", app="Microsoft Edge"))["Sign out"]
+    turn.call("show", shape="circle", x=x, y=y, text="Here")
+    computer.stop()
+    edge = desktop.window(501)
+    if why == "closed":
+        desktop.close_window(501)
+    elif why == "covered":
+        desktop.overlays = [(701, 3001, edge.bounds)]
+    else:
+        edge.controls.remove(edge.control("Sign out"))
+
+    assert computer.show_again("chat-1") is False
+    assert lapses(stage)[-1]["text"] == words and stage.scene()[-1]["kind"] == "lapse"
+    # A new run leaves nothing to show again.
+    turn.call("screenshot", app="Notepad")
+    computer.stop()
+    assert computer.show_again("chat-1") is False and marks(stage) == []
 
 
 def _person_moves_the_mouse(computer, clock) -> None:

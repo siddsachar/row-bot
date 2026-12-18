@@ -10,8 +10,9 @@ from typing import Callable
 
 import pytest
 
+from row_bot.buddy import presence
 from row_bot.buddy.presence import PresenceBus
-from row_bot.computer_use.stage_bar import CLOSE_AFTER_SECONDS, FALLBACK_SECONDS, StageBar
+from row_bot.computer_use.stage_bar import CLOSE_AFTER_SECONDS, FALLBACK_SECONDS, TAUGHT_SECONDS, StageBar
 
 pytestmark = [pytest.mark.subsystem, pytest.mark.platform]
 
@@ -157,3 +158,25 @@ def test_closing_ends_the_helper_and_closes_the_stage_unless_another_session_beg
     with bus.showing("pill"):
         pass
     assert _helper.bars() == [False]
+
+
+def test_show_again_keeps_the_stage_open_as_long_as_the_first_time():
+    bar, _helper, timers, asked, bus = make()
+    circle = presence.annotate("circle", rect=(10, 10, 40, 40), text="Here")
+    bar.show("Showing you in Notepad")
+    bus.publish(circle)
+    bus.publish(presence.state("done"))
+    bar.close()
+    bus.publish(presence.clear())
+    bus.publish(circle)
+    timers.run(TAUGHT_SECONDS)
+    assert asked == [True]  # Drawn again meanwhile: not taken away under the person's eyes.
+    timers.run(TAUGHT_SECONDS)
+    assert asked == [True, False]
+
+
+def test_whether_a_stop_shows_on_the_desktop_in_view_is_what_the_helper_says():
+    bar, helper, _timers, _asked, _bus = make()
+    assert bar.reach is None
+    helper.reach = True
+    assert bar.reach is True

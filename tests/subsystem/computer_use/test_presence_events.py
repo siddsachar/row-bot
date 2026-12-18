@@ -133,7 +133,9 @@ def test_esc_while_the_spark_flies_means_no_click_at_all(turn, desktop, computer
 
     assert len(desktop.inputs) == clicks
     assert stopped_turns == ["chat-1"]
-    assert not events(stage, "point")[1:] and events(stage, "state")[-1]["state"] == "done"
+    ended = events(stage, "state")[-1]
+    assert not events(stage, "point")[1:]
+    assert (ended["state"], ended["label"]) == ("done", "Stopped")  # The pill doesn't say "Done" to a Stop.
 
 
 def test_typing_shows_its_words_at_the_field_before_typing_but_never_a_secret(turn, desktop, stage):
@@ -187,7 +189,7 @@ def test_the_stage_follows_the_session_state_acting_paused_waiting_and_done(turn
 
     computer.stop()
     done = events(stage, "state")[-1]
-    assert (done["state"], done["conversation_id"]) == ("done", "chat-1")
+    assert (done["state"], done["conversation_id"], done["label"]) == ("done", "chat-1", "")
 
 
 def test_buddys_stage_and_pill_are_never_apps_row_bot_can_use(turn, desktop):

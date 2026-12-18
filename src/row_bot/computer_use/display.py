@@ -14,9 +14,10 @@ import re
 import sys
 import time
 import unicodedata
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from typing import Any
 
 from row_bot.computer_use.screen import Scaling
 
@@ -145,6 +146,84 @@ def main_display_size() -> tuple[float, float] | None:
             return None
         return (float(bounds.width), float(bounds.height)) if bounds.width > 0 and bounds.height > 0 else None
     return None
+
+
+@dataclass(frozen=True)
+class InView:
+    """A window as the person sees it now: its box (left, top, width, height; None when it's closed, minimized or on
+    another desktop) and the app whose window lies over one of the places asked about ("" when it has no name, None
+    when nothing does)."""
+
+    box: tuple[float, float, float, float] | None
+    covered_by: str | None = None
+
+
+# Buddy and its stage lie over every app, let clicks through and move out of the way: they cover nothing.
+_OWN_LAYERS = frozenset({"row-bot stage", "row-bot pill", "row-bot buddy", "row-bot computer use"})
+
+
+def window_in_view(window_id: int, pid: int, places: Iterable[tuple[float, float]]) -> InView | None:
+    """Where an app's window is, and what lies over *places* in it (screen units). None: the system doesn't say."""
+
+    if sys.platform == "win32":
+        return _window_in_view_windows(window_id, pid, list(places))
+    if sys.platform == "darwin":
+        try:
+            import Quartz
+
+            rows = Quartz.CGWindowListCopyWindowInfo(
+                Quartz.kCGWindowListOptionOnScreenOnly | Quartz.kCGWindowListExcludeDesktopElements, 0)
+        except Exception:
+            logger.debug("macOS didn't list its windows", exc_info=True)
+            return None
+        return mac_window_in_view(rows or (), window_id, pid, list(places))
+    return None
+
+
+def mac_window_in_view(rows: Iterable[Any], window_id: int, pid: int, places: list[tuple[float, float]]) -> InView:
+    """``window_in_view`` from macOS's windows on the desktop in view, front to back."""
+
+    covered: str | None = None
+    for row in rows:
+        bounds = row.get("kCGWindowBounds") or {}
+        box = tuple(float(bounds.get(key) or 0) for key in ("X", "Y", "Width", "Height"))
+        if int(row.get("kCGWindowNumber") or 0) == window_id:
+            return InView(box, covered)
+        # Layer 0: the apps' windows. Buddy's stage, the menu bar and the Dock are above it.
+        if (covered is None and not row.get("kCGWindowLayer") and int(row.get("kCGWindowOwnerPID") or 0) != pid
+                and float(row.get("kCGWindowAlpha", 1) or 0) > 0
+                and any(0 <= x - box[0] < box[2] and 0 <= y - box[1] < box[3] for x, y in places)):
+            covered = " ".join(str(row.get("kCGWindowOwnerName") or "").split())[:60]
+    return InView(None)
+
+
+def _window_in_view_windows(window_id: int, pid: int, places: list[tuple[float, float]]) -> InView | None:
+    import ctypes
+    from ctypes import wintypes
+
+    try:
+        user32 = ctypes.WinDLL("user32")
+        for ask in (user32.IsWindow, user32.IsWindowVisible, user32.IsIconic):
+            ask.argtypes = [wintypes.HWND]
+        if not user32.IsWindow(window_id) or not user32.IsWindowVisible(window_id) or user32.IsIconic(window_id):
+            return InView(None)
+        user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    except (AttributeError, OSError):
+        return None
+    here = window_display(window_id)
+    if here is None:
+        return None
+    left, top, right, bottom = here.frame
+    box = (float(left), float(top), float(right - left), float(bottom - top))
+    for place in places:
+        found = window_at(*place)
+        if found is None or found[0] == window_id or found[1] == pid:
+            continue
+        title = ctypes.create_unicode_buffer(200)
+        user32.GetWindowTextW(found[0], title, 200)
+        if title.value.casefold() not in _OWN_LAYERS:
+            return InView(box, app_name(found[1]))
+    return InView(box)
 
 
 def window_at(x: float, y: float) -> tuple[int, int] | None:

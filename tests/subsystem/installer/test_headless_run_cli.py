@@ -16,7 +16,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from row_bot import launcher
+from row_bot import launcher, start_folder
 from row_bot.headless.cli import EXIT_DONE, EXIT_USAGE, dispatch_run_command, options_from_args, prepare_process
 
 pytestmark = [pytest.mark.subsystem, pytest.mark.installer, pytest.mark.platform]
@@ -168,9 +168,10 @@ def test_without_workspace_a_run_works_where_row_bot_was_started_never_in_its_in
     monkeypatch.setenv("ROW_BOT_START_DIR", str(shell))
     monkeypatch.chdir(install / "versions" / "5.4.0" / "app")  # Where the host starts Python.
 
+    start_folder.adopt()
     assert _options("--task", "Hi", "--model", "m").workspace == shell.resolve()
 
-    monkeypatch.delenv("ROW_BOT_START_DIR")
+    start_folder.adopt()  # Started without a host: the folder the process is in.
     with pytest.raises(Exception, match="inside Row-Bot's install"):
         _options("--task", "Hi", "--model", "m")
 

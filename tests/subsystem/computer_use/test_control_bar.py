@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import json
 import sys
+import threading
 import time
 
 import pytest
@@ -250,6 +251,34 @@ def test_the_macs_pill_is_this_row_bots_own_window_not_any_of_its_size():
     assert control_bar.mac_pill_rect([*others, window(700, 100)], (480, 64), lambda pid: pid == 700) == (
         100, 10, 580, 74)
     assert control_bar.mac_pill_rect(others, (480, 64), lambda pid: pid == 700) is None
+
+
+def test_the_bar_shows_on_a_mac_desktop_where_the_pill_doesnt_though_its_page_is_up():
+    """A full-screen app's desktop had no Stop: the pill counted as up because its page was connected (T26)."""
+
+    reach = control_bar.StopReach()
+    # The pill is on its way: the bar doesn't flash up before it.
+    assert [reach.bar(now, wanted=False, pill=False) for now in (0.0, 1.0)] == [False, False]
+    assert reach.bar(1.2, wanted=False, pill=True) is False
+    # The person goes to another desktop, and the pill doesn't follow.
+    assert reach.bar(5.0, wanted=False, pill=False) is False
+    assert reach.bar(5.7, wanted=False, pill=False) is True
+    assert reach.bar(6.0, wanted=False, pill=True) is False  # Back with the pill: one Stop, not two.
+    assert reach.bar(7.0, wanted=True, pill=True) is True  # Its page went away: Row-Bot asked for the bar.
+
+    never = control_bar.StopReach()
+    assert [never.bar(now, wanted=False, pill=False) for now in (0.0, 2.1)] == [False, True]
+
+
+@pytest.mark.parametrize("shows", [True, False])
+def test_the_server_hears_whether_a_stop_shows(shows):
+    heard = threading.Event()
+    process = _Process([json.dumps({"event": "reach", "stop": shows}), json.dumps({"event": "input", "kind": "key"})])
+    bar = ControlBar(on_stop=lambda _by: None, on_input=lambda _kind: heard.set(), launch=lambda: process)
+    assert bar.reach is None  # Not known until it has looked: Row-Bot doesn't act on a Mac before it has.
+    bar.show("Row-Bot is using Notepad")
+    assert heard.wait(5) and bar.reach is shows
+    bar.close()
 
 
 def test_the_window_process_is_the_one_row_bots_launcher_started(monkeypatch):

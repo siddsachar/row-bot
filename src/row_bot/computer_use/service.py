@@ -174,8 +174,70 @@ class _Session:
     # A browser titled as a Row-Bot page whose address couldn't be read: it may be this Row-Bot, so its
     # approval cards are never decided from here (R15).
     maybe_own: bool = False
+    # The person pressed Stop or Esc: the pill says so when the run ends.
+    stopped: bool = False
+    # "Show again", after the run: a look at its window, not a run of its own.
+    apart: bool = False
+    # macOS: the log has that Cua didn't raise a window that was in front all the same (said once a run).
+    front_told: bool = False
     # Apps whose windows couldn't be read because they don't respond: how often in a row, and when last.
     frozen: dict[int, tuple[int, float]] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class _Mark:
+    """One of teach mode's marks, as the model placed it in its picture."""
+
+    shot: Shot
+    shape: str
+    point: tuple[float, float]
+    end: tuple[float, float] | None
+    words: str
+
+    def on(self, now: Shot) -> tuple[dict[str, Any], tuple[float, float], Any] | None:
+        """The mark on the window as it is *now*: its event, the place it is about (on screen) and the control there.
+        None when that place isn't there any more."""
+
+        point, end = self.point, self.end
+        if end is None:
+            aimed = point
+        else:  # An arrow is about where it points, a box about its middle.
+            aimed = end if self.shape == "arrow" else ((point[0] + end[0]) / 2, (point[1] + end[1]) / 2)
+        shift = self.shot.shift_to(now, aimed)
+        if shift is None:
+            return None
+        point, end, place = shift(*point), shift(*end) if end is not None else None, now.to_screen(*shift(*aimed))
+        if self.shape == "arrow":
+            event = presence.annotate("arrow", points=[now.to_screen(*point), now.to_screen(*end)], text=self.words)
+            return event, place, now.control_at(*end)
+        if end is not None:
+            (left, top), (right, bottom) = now.to_screen(*point), now.to_screen(*end)
+            rect = (min(left, right), min(top, bottom), abs(right - left), abs(bottom - top))
+        else:
+            rect = now.control_box(*point)
+            if rect is None:
+                (left, top), (right, bottom) = (now.to_screen(point[0] - _SHOW_REACH, point[1] - _SHOW_REACH),
+                                                now.to_screen(point[0] + _SHOW_REACH, point[1] + _SHOW_REACH))
+                rect = (left, top, right - left, bottom - top)
+        return presence.annotate(self.shape, rect=rect, text=self.words), place, now.control_at(*point)
+
+
+@dataclass
+class _Taught:
+    """The marks on the screen: the window they are on, where it was, and the places they are about."""
+
+    thread_id: str
+    window: Window
+    marks: list[_Mark]
+    places: list[tuple[float, float]]
+    box: tuple[float, float, float, float] | None
+    # Taken away, because the window changed: only "Show again" draws them now.
+    lapsed: bool = False
+    # When the run ended (or they were last drawn after it), and whether "Show again" is drawing them.
+    ended: float | None = None
+    again: bool = False
+    # Other marks took their place, or a new run began.
+    over: threading.Event = field(default_factory=threading.Event)
 
 
 def _this_instance() -> tuple[int, frozenset[str]]:
@@ -237,6 +299,14 @@ class ComputerUseService:
     PERSON_GRACE_SECONDS = 1.0
     # The person's input pauses Row-Bot; this long without it, Row-Bot goes on by itself.
     IDLE_SECONDS = 1.75
+    # macOS: how long the Stop bar or the pill gets to come to the desktop in view, and how long before that the
+    # bar's helper gets to start and look at all (about 2.5 s on one Mac, more on a busy one).
+    STOP_WAIT_SECONDS = 4.0
+    STOP_START_SECONDS = 12.0
+    # How often the window under teach mode's marks is looked at, and how long they are kept after the run (the
+    # stage closes 30 s after it).
+    MARKS_LOOK_SECONDS = 0.4
+    MARKS_KEPT_SECONDS = 40.0
     # An action waits this long at most for the person to stop, then says nothing was done.
     LONGEST_PAUSE_SECONDS = 60.0
 
@@ -276,6 +346,8 @@ class ComputerUseService:
         self._other_instances = other_instances or _other_instance_pids
         self._presence = presence_bus
         self._session: _Session | None = None
+        # Teach mode's marks and their window, kept after the run for "Show again" only.
+        self._taught: _Taught | None = None
         self._revision = 0
         self._names: dict[int, str] = {}
         # The name a process's own file gives its app (Windows), asked once.
@@ -299,6 +371,7 @@ class ComputerUseService:
             if session is None:
                 self._cancel.clear()
                 self._session = _Session(thread_id, generation_id)
+                self._forget_marks()
                 self._bump()
             else:
                 if session.generation_id != generation_id:
@@ -331,8 +404,9 @@ class ComputerUseService:
                     number = self._totals.add(step)
                 logger.info("%s", step.words(number))
 
-    def stop(self) -> None:
-        """End the session: input stops, the bar goes, the driver closes. The chats' approvals stay."""
+    def stop(self, *, by_person: bool = False) -> None:
+        """End the session: input stops, the bar goes, the driver closes. The chats' approvals stay. *by_person*:
+        they stopped Row-Bot, so the pill says that and not that it is done."""
 
         with self._lock:
             session, self._session = self._session, None
@@ -341,9 +415,12 @@ class ComputerUseService:
             self._file_names.clear()
             self._revision += 1
             totals, self._totals = self._totals, timing.Totals()
+            if session is not None and self._taught is not None:
+                self._taught.ended = self._clock()
         if session is None:
             return
-        self._publish(presence.state("done", conversation_id=session.thread_id))
+        self._publish(presence.state("done", conversation_id=session.thread_id,
+                                     label="Stopped" if by_person or session.stopped else ""))
         if totals.steps:
             logger.info("%s", totals.words())
         if session.client is not None:
@@ -351,11 +428,11 @@ class ComputerUseService:
         if session.bar is not None:
             session.bar.close()
 
-    def close_for_thread(self, thread_id: str) -> None:
+    def close_for_thread(self, thread_id: str, *, by_person: bool = False) -> None:
         with self._lock:
             belongs = self._session is not None and self._session.thread_id == thread_id
         if belongs:
-            self.stop()
+            self.stop(by_person=by_person)
 
     def forget(self, thread_id: str) -> None:
         """A deleted chat: its session, approvals and problems go."""
@@ -398,6 +475,7 @@ class ComputerUseService:
         with self._lock:
             if self._session is None or self._session.thread_id != thread_id:
                 return
+            self._session.stopped = True
             self._cancel.set()
         try:
             self._stop_turn(thread_id)
@@ -479,6 +557,22 @@ class ComputerUseService:
             shot = self._capture(session)
         self._arm(session)
         return paused, shot, False
+
+    def also_elsewhere(self, app: str) -> str:
+        """macOS: only the app was named, and it also has a document in full screen or on another desktop: a
+        sentence that says so, or ""."""
+
+        session = self._current()
+        window = session.window
+        if (platform.system() != "Darwin" or window is None
+                or not any(_words_of(app) <= _words_of(name) for name in (window.shown, window.app))):
+            return ""
+        other = next((item for item in self.windows(session) if item.pid == window.pid and not item.on_screen
+                      and not item.minimized and item.window_id != window.window_id), None)
+        if other is None:
+            return ""
+        return (f' {window.shown} also has "{_title_of(other)[:60]}" open in full screen or on another desktop: tell '
+                f'the person you used "{_title_of(window)[:60]}".')
 
     def working_in(self, app: str) -> bool:
         """Whether *app* names the window Row-Bot already works in."""
@@ -609,7 +703,7 @@ class ComputerUseService:
                 raise ComputerError("Cua Driver didn't start.", code="setup",
                                     fix=f"Run Check setup in {SETUP_FIX[5:]}") from exc
             with self._lock:
-                if self._session is not session:
+                if self._session is not (None if session.apart else session):
                     client.close(graceful=False)
                     raise concurrent.futures.CancelledError("Computer use stopped")
                 session.client = client
@@ -745,15 +839,20 @@ class ComputerUseService:
         if not wanted:
             raise ComputerError("Say which app: app=\"Microsoft Edge\", for example.", code="input",
                                 fix="Call list_apps to see what's open.")
-        best: tuple[tuple[int, bool], Window] | None = None
+        best: tuple[tuple[int, bool, int], Window] | None = None
         for window in self.windows(session):
             names, title = (window.shown, window.app), _words_of(window.title)
             score = (4 if wanted in {_key(name) for name in names}
                      else 3 if any(words <= _words_of(name) or wanted in _key(name) for name in names)
                      else 2 if words and words <= title else 1 if wanted in _key(window.title) else 0)
             own = score > 2 and (not window.program or (wanted == _key(window.app) and not window.hosted))
-            if score and (best is None or (score, own) > best[0]):
-                best = ((score, own), window)
+            # An app with windows on several desktops of a Mac: the one the person sees.
+            # Never another document than the one Row-Bot works in, though that one is on another desktop now.
+            kept = (session.window is not None and window.window_id == session.window.window_id
+                    and not window.on_screen and not window.minimized)
+            rank = (score, own, 2 if kept else int(window.on_screen))
+            if score and (best is None or rank > best[0]):
+                best = (rank, window)
         if best is None:
             raise ComputerError(f'No window of "{app}" is open.', code="no_window",
                                 fix="Call list_apps to see what's open, or open_app to open it.")
@@ -983,17 +1082,43 @@ class ComputerUseService:
             if strict:
                 raise _no_foreground(window)
             return
-        if response.is_error and not self._switch_space(session, window):
+        if not response.is_error or self._in_front_on_mac(session, response):
+            return
+        if not self._switch_space(session, window):
             self._window_gone(session, window)
+        if strict:  # On screen isn't enough for input: the app must be the one in front now.
+            response = self._call(session, "bring_to_front", {"pid": window.pid, "window_id": window.window_id})
+            if response.is_error and not self._in_front_on_mac(session, response):
+                self._window_gone(session, window)
+
+    def _in_front_on_mac(self, session: _Session, response: CuaResponse) -> bool:
+        """Cua says it couldn't raise a window that is in front already: in full screen, where a window of the
+        app's toolbar lies over it. Only when Cua says the app is the one in front, and this window is on screen
+        and has the keyboard, so input can't go to another. What it said is logged, once a run when it held."""
+
+        effect = response.structured.get("exact_window_effect")
+        effect = effect if isinstance(effect, dict) else {}
+        facts = (response.structured.get("process_activated"), effect.get("target_visible_ordinary"),
+                 effect.get("focused"))
+        in_front = all(fact is True for fact in facts)
+        if platform.system() == "Darwin" and not (in_front and session.front_told):
+            session.front_told = session.front_told or in_front
+            logger.info("Computer use: Cua didn't raise the window: app in front %s, window on screen %s, window "
+                        "focused %s, frontmost window %s", *facts, effect.get("frontmost_ordinary"))
+        return in_front
 
     def _switch_space(self, session: _Session, window: Window) -> bool:
         """A Mac app in full screen, or on another desktop: Cua can't raise its window from here. Activating the
-        app, as a click on it in the Dock does, makes macOS switch to it. Whether its window is on screen then."""
+        app, as a click on it in the Dock does, makes macOS switch to it, unless the app has a window on this
+        desktop too. Whether its window is on screen then."""
 
         def there() -> bool:
             return any(item.window_id == window.window_id and item.on_screen for item in self.windows(session))
 
-        if window.on_screen or window.minimized or not self._real_input.activate_app(window.pid):
+        # As the windows are now: the person may have left its desktop since the last picture.
+        app = [item for item in self.windows(session) if item.pid == window.pid and not item.minimized]
+        if (window.window_id not in {item.window_id for item in app} or any(item.on_screen for item in app)
+                or not self._real_input.activate_app(window.pid)):
             return False
         deadline = self._clock() + self.SPACE_WAIT_SECONDS
         while self._clock() < deadline:
@@ -1004,12 +1129,22 @@ class ComputerUseService:
         return False
 
     def _window_gone(self, session: _Session, window: Window) -> None:
-        left = next((item for item in self.windows(session) if item.window_id == window.window_id), None)
+        listed = self.windows(session)
+        left = next((item for item in listed if item.window_id == window.window_id), None)
         if left is not None and not left.on_screen and not left.minimized and platform.system() == "Darwin":
-            raise ComputerError(f"{window.shown} is in full screen or on another desktop, and macOS didn't switch to "
-                                "it, so nothing was done.", code="space",
-                                fix=f"Ask the person to click {window.shown} in the Dock, or to take it out of full "
-                                    "screen, then try again.")
+            here = next((item for item in listed if item.pid == window.pid and item.on_screen), None)
+            if here is not None:
+                title, other = _title_of(left)[:60], _title_of(here)[:60]
+                raise ComputerError(
+                    f'"{title}" in {window.shown} is in full screen or on another desktop. macOS doesn\'t switch to it, '
+                    f'because {window.shown} has "{other}" open on this desktop too. Nothing was done.', code="space",
+                    fix=f'If "{other}" is the right one, use app="{other}". If not, end your answer by asking the '
+                        f'person: "Please switch to {title} in {window.shown}, then tell me to carry on."')
+            raise ComputerError(
+                f"{window.shown} is in full screen or on another desktop, and macOS didn't switch to it, so nothing "
+                "was done.", code="space",
+                fix=f'End your answer by asking the person: "Please click {window.shown} in the Dock, or take it out '
+                    'of full screen, then tell me to carry on."')
         if left is not None:
             raise ComputerError(f"Row-Bot couldn't bring {window.shown} to the front.", code="driver",
                                 fix="Try again in a moment.")
@@ -1238,6 +1373,7 @@ class ComputerUseService:
 
         with self._acting:
             self._front(session, window)
+            self._check_stop_shows(session)
             bar = self._bar(session)
             if point is not None:
                 bar.avoid(shot.to_screen(*point))
@@ -1464,6 +1600,29 @@ class ComputerUseService:
                             code="foreground", fix=f"Take a screenshot of {window.shown} and try again; if the same "
                                                    "window is still in the way, ask the person to move it.")
 
+    def _check_stop_shows(self, session: _Session) -> None:
+        """macOS: no input on a desktop where neither the pill nor the Stop bar shows (an app in full screen has its
+        own). The bar comes there by itself; this waits for it."""
+
+        if platform.system() != "Darwin":
+            return
+        bar, deadline, looked = self._bar(session), self._clock() + self.STOP_START_SECONDS, False
+        while bar.reach is not True:
+            if bar.reach is False and not looked:
+                looked, deadline = True, self._clock() + self.STOP_WAIT_SECONDS
+            if self._clock() >= deadline:
+                if not looked:
+                    logger.warning("Computer use: the Stop bar didn't start within %g s", self.STOP_START_SECONDS)
+                    raise ComputerError("Row-Bot's Stop button didn't start, so nothing was done.", code="stop",
+                                        fix="Try once more. If it happens again, tell the person, and that "
+                                            "restarting Row-Bot may help.")
+                app = self._require_window(session).shown
+                raise ComputerError(f"Row-Bot can't show its Stop button on the desktop {app} is on, so nothing was "
+                                    "done there.", code="stop",
+                                    fix=f'End your answer by asking the person: "Please take {app} out of full screen '
+                                        'or move it to your main desktop, then tell me to carry on."')
+            self._pause(0.1, "stop_bar")
+
     def _after(self, session: _Session, window: Window) -> tuple[str, Shot | None]:
         """After an action: what changed among the app's windows, and the picture of the one to use next.
 
@@ -1521,44 +1680,126 @@ class ComputerUseService:
         if shape not in SHOW_SHAPES:
             raise ComputerError(f'"{shape}" isn\'t a mark.', code="input", fix=f"Use one of: {', '.join(SHOW_SHAPES)}.")
         if shape == "clear":
+            self._forget_marks()
             self._publish(presence.clear())
             return "Cleared the marks.", None
         point = self._point(shot, x, y)
         end = self._point(shot, to_x, to_y) if shape == "arrow" or (to_x is not None and to_y is not None) else None
-        if end is None:
-            aimed = point
-        else:  # An arrow is about where it points, a box about its middle.
-            aimed = end if shape == "arrow" else ((point[0] + end[0]) / 2, (point[1] + end[1]) / 2)
+        words = " ".join(str(text or "").split())[:40]
+        mark = _Mark(shot, shape, point, end, words)
         with self._acting:
+            self._front(session, window, strict=False)  # Behind another window, the mark would be on that one.
             now = self._capture(session, keep=False)
-            shift = shot.shift_to(now, aimed)
-            if shift is None:
+            drawn = mark.on(now)
+            if drawn is None:
                 return (f"{window.shown} changed since your last picture and that place isn't where it was, so "
                         "nothing was marked. This is the window now: mark it from this picture."), self._capture(session)
-        shot = now
-        point = shift(*point)
-        end = shift(*end) if end is not None else None
-        words = " ".join(str(text or "").split())[:40]
-        if shape == "arrow":
-            event = presence.annotate("arrow", points=[shot.to_screen(*point), shot.to_screen(*end)], text=words)
-            target = shot.control_at(*end)
-        else:
-            if end is not None:
-                (left, top), (right, bottom) = shot.to_screen(*point), shot.to_screen(*end)
-                rect = (min(left, right), min(top, bottom), abs(right - left), abs(bottom - top))
-            else:
-                rect = shot.control_box(*point)
-                if rect is None:
-                    (left, top), (right, bottom) = (shot.to_screen(point[0] - _SHOW_REACH, point[1] - _SHOW_REACH),
-                                                    shot.to_screen(point[0] + _SHOW_REACH, point[1] + _SHOW_REACH))
-                    rect = (left, top, right - left, bottom - top)
-            event = presence.annotate(shape, rect=rect, text=words)
-            target = shot.control_at(*point)
+            event, place, target = drawn
+            view = self._real_input.window_in_view(window.window_id, window.pid, [place])
+        if view is not None and (view.box is None or view.covered_by is not None):
+            raise ComputerError(f"{_in_the_way(window, view)}, so nothing was marked.", code="foreground",
+                                fix=f"Ask the person to bring {window.shown} to the front, then show it again.")
         self._show(session, f"Showing you in {window.shown}")
         self._publish(event)
+        self._keep_mark(session, mark, place, view)
         named = f' "{target.label[:60]}"' if target is not None and target.label else ""
         return (f"Showed the person{named} with a {shape}{f' ({words})' if words else ''}. Nothing was clicked: "
                 "they do the step; take a screenshot to see what they did."), None
+
+    # ── Teach mode's marks, once drawn ───────────────────────────────────────
+
+    def _keep_mark(self, session: _Session, mark: _Mark, place: tuple[float, float],
+                   view: display.InView | None) -> None:
+        """Remember a mark just drawn: it goes when its window changes, and "Show again" draws it afresh."""
+
+        with self._lock:
+            taught = self._taught
+            if (taught is not None and not taught.lapsed and taught.window.window_id == session.window.window_id
+                    and view is not None and _same_box(taught.box, view.box)):
+                taught.marks = [*taught.marks, mark][-presence.MARKS:]
+                taught.places = [*taught.places, place][-presence.MARKS:]
+                return
+            if taught is not None:
+                taught.over.set()
+            taught = self._taught = _Taught(session.thread_id, session.window, [mark], [place],
+                                            view.box if view is not None else None)
+        self._spawn(lambda: self._watch_marks(taught))
+
+    def _forget_marks(self) -> None:
+        with self._lock:
+            taught, self._taught = self._taught, None
+        if taught is not None:
+            taught.over.set()
+
+    def _watch_marks(self, taught: _Taught) -> None:
+        """Take the marks away as soon as their window moves, changes size, closes or is covered: they would point
+        at the wrong place. Once the run has ended, they and the window are forgotten after a while."""
+
+        while not taught.over.is_set():
+            if taught.ended is not None and self._clock() - taught.ended > self.MARKS_KEPT_SECONDS:
+                with self._lock:
+                    if self._taught is taught:
+                        self._taught = None
+                return
+            if taught.box is not None and not taught.lapsed and not taught.again:
+                view = self._real_input.window_in_view(taught.window.window_id, taught.window.pid, taught.places)
+                if view is not None and (view.covered_by is not None or not _same_box(taught.box, view.box)):
+                    with self._lock:
+                        if self._taught is taught and not taught.again:
+                            taught.lapsed = True
+                            self._publish(presence.lapse())
+            taught.over.wait(self.MARKS_LOOK_SECONDS)
+
+    def show_again(self, thread_id: str) -> bool:
+        """"Show again" on the stage, once the run is over: bring the window forward and draw the marks where their
+        controls are now, or say in one line why not. No input is sent. Whether they were drawn."""
+
+        with self._lock:
+            taught = self._taught
+            if self._session is not None or taught is None or taught.thread_id != thread_id or taught.again:
+                return False
+            taught.again = True
+            self._cancel.clear()
+        window = taught.window
+        session = _Session(thread_id, "", window=window, apart=True)
+        drawn: list[tuple[dict[str, Any], tuple[float, float], Any]] = []
+        why = ""
+        view: display.InView | None = None
+        try:
+            with self._acting:
+                self._front(session, window, strict=False)
+                now = self._capture(session, keep=False)
+                found = [mark.on(now) for mark in taught.marks]
+                if None in found:
+                    why = f"{window.shown} has changed, so the marks don't fit it any more"
+                else:
+                    drawn = [item for item in found if item is not None]
+                    view = self._real_input.window_in_view(window.window_id, window.pid, [item[1] for item in drawn])
+                    if view is not None and (view.box is None or view.covered_by is not None):
+                        why = _in_the_way(window, view)
+        except ComputerError as error:
+            why = {"no_window": f"The {window.shown} window is closed",
+                   "space": f"{window.shown} is on another desktop"}.get(
+                       error.code, f"Row-Bot couldn't bring {window.shown} to the front")
+        except concurrent.futures.CancelledError:
+            return False  # A new run began, or Row-Bot is closing.
+        finally:
+            taught.again = False
+            if session.client is not None:
+                session.client.close(graceful=False)
+        with self._lock:
+            if self._session is not None or self._taught is not taught:
+                return False
+            taught.ended = self._clock()
+            if why:
+                taught.lapsed = True
+                self._publish(presence.lapse(f"{why}."))
+                return False
+            taught.places, taught.box = [item[1] for item in drawn], view.box if view is not None else None
+            taught.lapsed = False
+            for event in (presence.clear(), *(item[0] for item in drawn), presence.replay()):
+                self._publish(event)
+        return True
 
     def _check_pointer(self, window: Window, shot: Shot, point: tuple[float, float], arguments: dict[str, Any],
                        response: CuaResponse) -> None:
@@ -1679,6 +1920,19 @@ def _refused_foreground(response: CuaResponse) -> bool:
     """Windows kept another window in front (a locked screen, or the focus held elsewhere)."""
 
     return response.error_code == "foreground_unavailable" or "foreground_unavailable" in response.text
+
+
+def _same_box(one: tuple[float, ...] | None, other: tuple[float, ...] | None) -> bool:
+    return one is not None and other is not None and all(abs(a - b) <= 1 for a, b in zip(one, other))
+
+
+def _in_the_way(window: Window, view: display.InView) -> str:
+    """Why a mark on *window* would be on something else, as the start of a sentence."""
+
+    if view.box is None:
+        return f"The {window.shown} window isn't on this desktop"
+    cover = f"A {view.covered_by}" if view.covered_by else "Another"
+    return f"{cover} window is over that place, in front of {window.shown}"
 
 
 def _clicked_anyway(response: CuaResponse) -> bool:

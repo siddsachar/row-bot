@@ -1073,6 +1073,9 @@ export class HttpTransport implements ClientTransport {
   repairLocalModelRuntime(signal?: AbortSignal) {
     return wire.repairLocalModelRuntime(this.base, this.session(), signal);
   }
+  settingsDownloads(signal?: AbortSignal) {
+    return wire.getSettingsDownloads(this.base, this.session(), signal);
+  }
   speechModels(signal?: AbortSignal) {
     return wire.getSpeechModels(this.base, this.session(), signal);
   }

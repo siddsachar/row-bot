@@ -34,18 +34,21 @@
       "name": "cua-driver-rs-0.20.0-windows-x86_64.zip",
       "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.20.0/cua-driver-rs-0.20.0-windows-x86_64.zip",
       "sha256": "bd27528e0d81bf78c03cdd77be28a3ea31899a370eaf06938ad21edac73290bd",
+      "size_bytes": 27036874,
       "executable_candidates": ["cua-driver.exe", "bin/cua-driver.exe"]
     },
     "windows-arm64": {
       "name": "cua-driver-rs-0.20.0-windows-arm64.zip",
       "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.20.0/cua-driver-rs-0.20.0-windows-arm64.zip",
       "sha256": "a01686a90725d9c902d558c053a0dd95bd181faff0418d9acb495da63f04a6a1",
+      "size_bytes": 25389149,
       "executable_candidates": ["cua-driver.exe", "bin/cua-driver.exe"]
     },
     "macos-universal": {
       "name": "cua-driver-rs-0.20.0-darwin-universal.tar.gz",
       "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.20.0/cua-driver-rs-0.20.0-darwin-universal.tar.gz",
       "sha256": "d5e61fecebd9a620e50c2b8b608c8e7e8141f74c6faebc2ae9ef5d0d96cce7b8",
+      "size_bytes": 65050031,
       "executable_candidates": ["cua-driver-rs-0.20.0-darwin-universal/CuaDriver.app/Contents/MacOS/cua-driver"]
     }
   }

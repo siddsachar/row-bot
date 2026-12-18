@@ -264,8 +264,17 @@ def _clean_text(value: Any, maximum: int, *, fallback: str = "") -> str:
     return (text or fallback) if maximum > 0 else ""
 
 
+def scripts_mac_app(command: Any) -> bool:
+    """Whether a command scripts another Mac app (``osascript``), read from its first 1 KiB."""
+
+    return re.search(r"\bosascript\b", str(command or "")[:1024]) is not None
+
+
 def safe_tool_call_args(args: Any) -> dict[str, Any]:
-    """Project only the reviewed low-risk argument vocabulary for display."""
+    """Project only the reviewed low-risk argument vocabulary for display.
+
+    A command stays out; that it scripts another Mac app is said (``scripts_app``), because macOS may then stop it to
+    ask the person. The result can go through here again."""
 
     if not isinstance(args, dict):
         return {}
@@ -286,6 +295,8 @@ def safe_tool_call_args(args: Any) -> dict[str, Any]:
                 for item in value[:8]
                 if isinstance(item, (str, int, float, bool))
             ]
+    if args.get("scripts_app") is True or scripts_mac_app(args.get("command")):
+        safe["scripts_app"] = True
     return safe
 
 
