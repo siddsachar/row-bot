@@ -202,9 +202,9 @@ it.
   entry. (#1461)
 - **Pages that reload** - a page closing a sheet as it reloads no longer hangs. (#1482)
 - **Opening a chat on a busy computer** - a chat no longer opens empty with "Connection interrupted" while Row-Bot is
-  slow to finish saving something else.
+  slow to finish saving something else. (#1526)
 - **Reloading while you talk** - after a reload, voice could say it was busy for up to 6 minutes. Now the new page can
-  start it again at once, and a Live voice session that's cut off always ends its call with the provider.
+  start it again at once, and a Live voice session that's cut off always ends its call with the provider. (#1526)
 - **OpenAI Realtime** - Live voice says Listening only once the call is connected, so your first words aren't lost.
   (#1516)
 - **The chat you picked stays open** - renaming or pinning a chat and quickly opening another no longer brings the first
@@ -246,8 +246,9 @@ it.
 - **Downloads in Settings** - Whisper, Kokoro, SenseVoice and Cua Driver show how far they are, also when you leave
   Settings and come back. Cua Driver says its size before you install it, Whisper's sizes are the real ones, and a
   Whisper download that stopped halfway is no longer shown as installed. Python for your projects says its real size
-  too (22 to 35 MB, not 70).
+  too (22 to 35 MB, not 70). (#1522)
 - **Very long approval cards** - a card with many long actions shows and takes your answer about three times faster.
+  (#1527)
 - **Workflows whose model isn't signed in** - the run ends at once and says which sign-in to renew, instead of trying
   for two and a half minutes. A run that will try again says when, in its chat and beside it.
 - **Skipped questions** - when you skip a question and Row-Bot goes on with its own pick, that pick is never saved to
