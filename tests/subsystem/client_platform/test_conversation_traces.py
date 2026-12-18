@@ -708,3 +708,12 @@ def test_trace_adapter_rejects_duplicate_calls_results_and_conflicting_groups():
     ]
     with pytest.raises(ValueError, match="duplicate_trace_result"):
         project_assistant_row_traces(records)
+
+
+def test_a_step_says_it_scripts_a_mac_app_and_never_the_command() -> None:
+    """macOS may stop such a command to ask the person, so the step must be able to say so (T29)."""
+
+    script = {"command": "osascript -e 'tell application \"System Events\" to keystroke \"secret\"'"}
+    assert safe_tool_call_args(script) == {"scripts_app": True}
+    assert safe_tool_input(safe_tool_call_args(script)) == '{"scripts_app":true}'  # The agent cleans it first.
+    assert safe_tool_call_args({"command": "sleep 60", "scripts_app": "secret"}) == {}

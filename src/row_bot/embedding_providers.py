@@ -545,18 +545,20 @@ def retry_local_embedding_load() -> dict[str, Any]:
     return start_local_embedding_load(force=True)
 
 
-def download_local_embedding_model(model_key: str, *, repair: bool = False) -> pathlib.Path:
-    """Explicitly download or repair a selected model into Row-Bot's models folder."""
+def download_local_embedding_model(model_key: str, *, repair: bool = False,
+                                   progress: Callable[[int], None] | None = None) -> pathlib.Path:
+    """Explicitly download or repair a selected model into Row-Bot's models folder; *progress* is told the bytes."""
     if model_key not in LOCAL_MODELS:
         raise ValueError(f"Unknown local embedding model: {model_key}")
     if not repair:
         cached = _cached_snapshot(model_key)
         if cached is not None:
             return cached
-    from huggingface_hub import snapshot_download
+    from row_bot.hugging_face import download
 
     path = pathlib.Path(
-        snapshot_download(
+        download(
+            progress=progress,
             repo_id=str(LOCAL_MODELS[model_key]["model"]),
             cache_dir=str(embeddings_cache_dir()),
             local_files_only=False,

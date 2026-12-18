@@ -25,6 +25,8 @@
 #import <signal.h>
 #import <stdio.h>
 #import <string.h>
+#import <sys/file.h>
+#import <unistd.h>
 
 static NSString * const RowBotBundleIdentifier = @"ai.row-bot.assistant";
 static NSString * const RowBotAppName = @"Row-Bot";
@@ -503,6 +505,22 @@ static NSString *RowBotInstallCopy(NSString *source, NSString *folder, NSString 
     return nil;
 }
 
+// The version prepareLaunch would start, a rollback included. Reads only, and is no launch.
+- (NSString *)versionToStart {
+    NSDictionary *state = RowBotReadState();
+    NSString *active = RowBotVersionOrNil(state[@"active"]);
+    if (!active || RowBotCompareVersions(self.seedVersion, active) == NSOrderedDescending || ![self folderForVersion:active]) {
+        return self.seedVersion;
+    }
+    NSString *previous = RowBotVersionOrNil(state[@"previous"]);
+    if ([state[@"pending_verification"] isEqual:@YES] &&
+        RowBotIntegerValue(state[@"unverified_launches"]) >= RowBotMaxUnverifiedLaunches &&
+        previous && ![previous isEqualToString:active] && [self folderForVersion:previous]) {
+        return previous;
+    }
+    return active;
+}
+
 // Staged versions the bundle replaced are deleted in the background.
 - (void)removeStagedVersionsUpTo:(NSString *)version {
     NSString *versions = [RowBotInstallRoot() stringByAppendingPathComponent:@"versions"];
@@ -924,8 +942,8 @@ static NSString *RowBotInstallCopy(NSString *source, NSString *folder, NSString 
     [env setObject:@"1" forKey:@"ROW_BOT_NATIVE_TRAY_HOST"];
     // The launcher runs the window and the splash with this, as Row-Bot (B385).
     [env setObject:[[NSBundle mainBundle] executablePath] forKey:@"ROW_BOT_HOST_EXECUTABLE"];
-    // Python starts in the app folder; the folder Row-Bot was started from is the default workspace of a
-    // headless `run` (H1: it worked inside the install).
+    // Python starts in the app folder: launcher.py counts the paths the person types from the folder Row-Bot
+    // was started from (H1: a headless `run` worked inside the install).
     NSString *startDir = [[NSFileManager defaultManager] currentDirectoryPath];
     if (startDir.length && !env[@"ROW_BOT_START_DIR"]) [env setObject:startDir forKey:@"ROW_BOT_START_DIR"];
 
@@ -934,9 +952,8 @@ static NSString *RowBotInstallCopy(NSString *source, NSString *folder, NSString 
     if ([[NSFileManager defaultManager] fileExistsAtPath:bundledBrowsers isDirectory:&isDir] && isDir) {
         [env setObject:bundledBrowsers forKey:@"PLAYWRIGHT_BROWSERS_PATH"];
     } else {
-        NSString *userBrowsers = [self.dataDir stringByAppendingPathComponent:@"playwright-browsers"];
-        RowBotEnsureDirectory(userBrowsers);
-        [env setObject:userBrowsers forKey:@"PLAYWRIGHT_BROWSERS_PATH"];
+        [env setObject:[self.dataDir stringByAppendingPathComponent:@"playwright-browsers"]
+                forKey:@"PLAYWRIGHT_BROWSERS_PATH"];
     }
     return env;
 }
@@ -959,6 +976,9 @@ static NSString *RowBotInstallCopy(NSString *source, NSString *folder, NSString 
     task.currentDirectoryURL = [NSURL fileURLWithPath:appDir];
     task.arguments = [@[launcher] arrayByAddingObjectsFromArray:arguments];
     task.environment = [self launcherEnvironment];
+    if ([task.environment[@"PLAYWRIGHT_BROWSERS_PATH"] hasPrefix:self.dataDir]) {
+        RowBotEnsureDirectory(task.environment[@"PLAYWRIGHT_BROWSERS_PATH"]);
+    }
 
     NSError *error = nil;
     if (![task launchAndReturnError:&error]) {
@@ -1137,16 +1157,142 @@ static int RowBotQuitCommand(void) {
     return task.terminationStatus;
 }
 
-// row-bot --version: prints the version that would start (prepareLaunch's seed rule) and opens nothing. It writes
-// nothing and is no launch the loop guard counts.
+// row-bot --version: prints the version that would start, writes nothing and opens nothing.
 static int RowBotVersionCommand(void) {
-    RowBotHost *host = [[RowBotHost alloc] init];
-    NSString *active = RowBotVersionOrNil(RowBotReadState()[@"active"]);
-    if (!active || RowBotCompareVersions(host.seedVersion, active) == NSOrderedDescending || ![host folderForVersion:active]) {
-        active = host.seedVersion;
-    }
-    printf("%s %s\n", [RowBotAppName UTF8String], [active UTF8String]);
+    printf("%s %s\n", [RowBotAppName UTF8String], [[[[RowBotHost alloc] init] versionToStart] UTF8String]);
     return 0;
+}
+
+static BOOL RowBotIsOneOf(const char *word, const char *const *words) {
+    size_t length = strcspn(word, "=");
+    for (; *words; words++) {
+        if (strlen(*words) == length && strncmp(word, *words, length) == 0) {
+            return YES;
+        }
+    }
+    return NO;
+}
+
+// The launcher's own commands for a terminal. Only these first words: macOS may add arguments of its own.
+static const char *const RowBotLauncherCommands[] = {"run", "access", "plugins", "--help", "-h", "--compact-chats",
+                                                     "--restore-data", NULL};
+// What the Mac app doesn't offer: it says so instead of opening the app.
+static const char *const RowBotNotOnMac[] = {"--reset-db", "--reset-tasks-db", NULL};
+
+// row-bot run ..., access, --help and the others: this program becomes the launcher of the version that would start, so
+// the terminal's signals, input, output and exit code are the launcher's own. No app opens, and no launch is counted.
+static int RowBotLauncherCommand(int argc, const char *argv[]) {
+    RowBotHost *host = [[RowBotHost alloc] init];
+    host.versionDir = [host folderForVersion:[host versionToStart]] ?: host.seedDir;
+    NSString *python = [host pythonIn:host.versionDir];
+    NSString *appDir = [host.versionDir stringByAppendingPathComponent:@"app"];
+    NSDictionary<NSString *, NSString *> *environment = [host launcherEnvironment];
+    for (NSString *name in environment) {
+        setenv(name.UTF8String, environment[name].UTF8String, 1);
+    }
+    // The launcher's parent is now the terminal, not this app: it must not watch or end it as its host.
+    unsetenv("ROW_BOT_NATIVE_TRAY_HOST");
+    char **arguments = calloc((size_t)argc + 2, sizeof(char *));
+    if (!arguments || chdir(appDir.fileSystemRepresentation) != 0) {
+        fprintf(stderr, "row-bot: couldn't open %s: %s\n", appDir.fileSystemRepresentation, strerror(errno));
+        return 1;
+    }
+    arguments[0] = strdup(python.fileSystemRepresentation);
+    arguments[1] = strdup([appDir stringByAppendingPathComponent:@"launcher.py"].fileSystemRepresentation);
+    for (int index = 1; index < argc; index++) {
+        arguments[index + 1] = (char *)argv[index];
+    }
+    execv(arguments[0], arguments);
+    fprintf(stderr, "row-bot: couldn't start %s: %s\n", arguments[0], strerror(errno));
+    return 1;
+}
+
+// Whether a Row-Bot runs on this data folder: launcher.py holds this lock as long as it runs.
+static BOOL RowBotIsRunningOn(NSString *dataDir) {
+    int lock = open([dataDir stringByAppendingPathComponent:@"launcher.lock"].fileSystemRepresentation, O_RDONLY | O_CLOEXEC);
+    if (lock < 0) {
+        return NO;
+    }
+    BOOL running = flock(lock, LOCK_EX | LOCK_NB) != 0 && errno == EWOULDBLOCK;
+    close(lock);
+    return running;
+}
+
+static void RowBotNoticeSignal(int number) {
+    (void)number;
+}
+
+// row-bot serve ...: the server without the app. This program stays as its parent, as Row-Bot.exe and the Linux
+// wrapper do: it passes a stop on, starts it again after an update, goes back from one that doesn't start, and
+// ends with its exit code. The launcher quits by itself when this program is gone (ROW_BOT_NATIVE_TRAY_HOST).
+static int RowBotServeCommand(int argc, const char *argv[]) {
+    RowBotHost *host = [[RowBotHost alloc] init];
+    if (RowBotIsRunningOn(host.dataDir)) {
+        return RowBotLauncherCommand(argc, argv);  // The launcher says so and ends: no launch to count.
+    }
+    NSArray<NSString *> *words = [[NSProcessInfo processInfo] arguments];
+    NSArray<NSString *> *arguments = [words subarrayWithRange:NSMakeRange(1, words.count - 1)];
+
+    // The server gets the first stop only: it closes in order, and a second one must not cut that short.
+    dispatch_queue_t queue = dispatch_queue_create("ai.row-bot.serve", DISPATCH_QUEUE_SERIAL);
+    static NSMutableArray<dispatch_source_t> *sources;  // Kept: a source nobody holds stops noticing.
+    sources = [NSMutableArray array];
+    int const stops[] = {SIGTERM, SIGINT, SIGHUP};
+    for (size_t index = 0; index < sizeof stops / sizeof stops[0]; index++) {
+        // A handler, not SIG_IGN, which the server and all it starts would inherit. One ignored already (nohup) stays so.
+        if (signal(stops[index], RowBotNoticeSignal) == SIG_IGN) {
+            signal(stops[index], SIG_IGN);
+            continue;
+        }
+        dispatch_source_t source = dispatch_source_create(DISPATCH_SOURCE_TYPE_SIGNAL, (uintptr_t)stops[index], 0, queue);
+        dispatch_source_set_event_handler(source, ^{
+            @synchronized (host) {
+                if (!host.quitting && host.pythonTask.running) {
+                    [host.pythonTask terminate];
+                }
+                host.quitting = YES;
+            }
+        });
+        dispatch_resume(source);
+        [sources addObject:source];
+    }
+
+    int code = 0;
+    NSInteger quickRelaunches = 0;
+    NSInteger errorRelaunches = 0;
+    for (;;) {
+        NSDate *started = [NSDate date];
+        @synchronized (host) {
+            if (host.quitting) {
+                return code == RowBotRelaunchExitCode ? 0 : code;
+            }
+            [host prepareLaunch];
+            host.pythonTask = [host startPythonLauncherWithArguments:arguments];
+        }
+        NSTask *task = host.pythonTask;
+        if (!task) {
+            fprintf(stderr, "row-bot: couldn't start %s\n", [host pythonIn:host.versionDir].fileSystemRepresentation);
+            return 1;
+        }
+        [task waitUntilExit];
+        code = task.terminationReason == NSTaskTerminationReasonUncaughtSignal ? 128 + task.terminationStatus
+                                                                               : task.terminationStatus;
+        RowBotLog(host.dataDir, @"serve_exited version=%@ pid=%d code=%d", host.activeVersion, task.processIdentifier, code);
+        if (host.quitting || ![host relaunchAfterExit:host.activeVersion code:code]) {
+            return code;
+        }
+        if (code == RowBotRelaunchExitCode) {
+            errorRelaunches = 0;
+            quickRelaunches = -[started timeIntervalSinceNow] < RowBotQuickRelaunch ? quickRelaunches + 1 : 0;
+            if (quickRelaunches >= RowBotMaxQuickRelaunches) {
+                fprintf(stderr, "row-bot: relaunch asked for %ld times within seconds; stopping\n", (long)quickRelaunches);
+                return 1;
+            }
+        } else if (++errorRelaunches >= RowBotMaxErrorRelaunches) {
+            fprintf(stderr, "row-bot: stopped after %ld failed starts in a row\n", (long)errorRelaunches);
+            return code;
+        }
+    }
 }
 
 static int RowBotSelfTest(void) {
@@ -1293,6 +1439,16 @@ int main(int argc, const char * argv[]) {
         }
         if (argc > 1 && strcmp(argv[1], "--version") == 0) {
             return RowBotVersionCommand();
+        }
+        if (argc > 1 && strcmp(argv[1], "serve") == 0) {
+            return RowBotServeCommand(argc, argv);
+        }
+        if (argc > 1 && RowBotIsOneOf(argv[1], RowBotLauncherCommands)) {
+            return RowBotLauncherCommand(argc, argv);
+        }
+        if (argc > 1 && RowBotIsOneOf(argv[1], RowBotNotOnMac)) {
+            fprintf(stderr, "row-bot: %s isn't available in the Mac app\n", argv[1]);
+            return 1;
         }
         for (int index = 1; index < argc; index++) {
             if (strcmp(argv[index], "--") == 0) {

@@ -102,9 +102,9 @@ mode.
 
 | Platform | Package | Notes |
 |----------|---------|-------|
-| Windows 10/11, 64-bit | Installer, about 430 MB | Native window, tray, desktop Buddy, Computer Use. |
-| macOS 14 (Sonoma) or newer, Apple silicon | DMG, about 650 MB | Native window, tray, desktop Buddy, Computer Use. |
-| Linux x86_64 (glibc) | Tarball and one-line installer, about 820 MB | Opens in your browser; a native window and tray need GTK or Qt and AppIndicator. |
+| Windows 10/11, 64-bit | Installer, about 420 MB | Native window, tray, desktop Buddy, Computer Use. |
+| macOS 14 (Sonoma) or newer, Apple silicon | DMG, about 640 MB | Native window, tray, desktop Buddy, Computer Use. |
+| Linux x86_64 (glibc) | Tarball and one-line installer, about 810 MB | Opens in your browser; a native window and tray need GTK or Qt and AppIndicator. |
 | Your browser | Your own Row-Bot on Railway or another host | Nothing to install; keeps running while your devices are off. |
 | Docker, amd64 and arm64 | `ghcr.io/siddsachar/row-bot` | Authenticated single-owner server. |
 

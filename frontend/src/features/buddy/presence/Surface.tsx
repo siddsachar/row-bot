@@ -179,7 +179,13 @@ export default function Surface({
         }
         accent={accent}
         onDismiss={dismiss}
-        onReplay={replay}
+        onReplay={() => {
+          if (source.kind === 'storyboard') return replay();
+          // Row-Bot brings the window forward and draws the marks where they belong now, or says why not.
+          void controller
+            .computerUseCommand(scene.conversationId, 'computer_use.show_again')
+            .catch(() => undefined);
+        }}
         onHits={(boxes) =>
           void platform.buddyPet({
             action: 'stage_hit',

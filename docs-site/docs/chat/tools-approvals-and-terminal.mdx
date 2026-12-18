@@ -243,7 +243,7 @@ Three tools make the pieces a video needs, on this computer, and save each in th
 
 ### ffmpeg
 
-Video editing uses [ffmpeg](https://ffmpeg.org). Row-Bot doesn't include it: it uses the ffmpeg already on this computer (on `PATH`) when there is one. Otherwise, the first time it's needed, Row-Bot asks "Video editing needs ffmpeg (about 30 MB) from PyPI. Download it now?" as a network download: **Ask** asks, **Auto**'s reviewer may approve it when you asked for an edit, **Hands-off** allows it, and **Block** refuses.
+Video editing uses [ffmpeg](https://ffmpeg.org). Row-Bot doesn't include it: it uses the ffmpeg already on this computer (on `PATH`) when there is one. Otherwise, the first time it's needed, Row-Bot asks "Video editing needs ffmpeg (about 30 MB) from PyPI. Download it now?" (about 20 MB on a Mac) as a network download: **Ask** asks, **Auto**'s reviewer may approve it when you asked for an edit, **Hands-off** allows it, and **Block** refuses.
 
 - It downloads the `imageio-ffmpeg` 0.6.0 package for this computer from PyPI (`files.pythonhosted.org`) by its exact address, checks it against fingerprints saved in Row-Bot, and keeps only its ffmpeg program in Row-Bot's data folder. Nothing is installed with pip, and Row-Bot's own files aren't changed.
 - **Licence**: these ffmpeg programs are free software under the GNU GPL (version 3 or later on Windows and Linux, version 2 or later on Macs with Apple silicon). Row-Bot runs ffmpeg as a separate program; the source is at [ffmpeg.org](https://ffmpeg.org/download.html).
@@ -252,7 +252,7 @@ Video editing uses [ffmpeg](https://ffmpeg.org). Row-Bot doesn't include it: it 
 
 ### Python For Your Projects
 
-Row-Bot's own Python never runs your code. When a command needs Python (`python`, `python3`, `pip` or `py`) and this computer has none, Row-Bot asks once: "Install Python for your projects?" (Python 3.13, about 70 MB, kept in its models folder). **Ask** asks, **Auto**'s reviewer may approve it, **Hands-off** allows it, and **Block** refuses.
+Row-Bot's own Python never runs your code. When a command needs Python (`python`, `python3`, `pip` or `py`) and this computer has none, Row-Bot asks once: "Install Python for your projects?" (Python 3.13, 22 to 35 MB, kept in its models folder). **Ask** asks, **Auto**'s reviewer may approve it, **Hands-off** allows it, and **Block** refuses.
 
 - [uv](https://docs.astral.sh/uv/), Row-Bot's own copy that app connections use too, downloads Python 3.13 from GitHub, checks it against the fingerprint uv ships with, and keeps it in the models and runtimes folder. It adds nothing to your user folder's programs or the Windows registry, and your own uv settings aren't used.
 - It's yours to use: `pip install` works in it.

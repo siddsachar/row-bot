@@ -100,6 +100,7 @@ class StageHost:
         self._port = int(port)
         self._native = native
         self._log = log
+        self._windows_os = (platform or sys.platform) == "win32"
         self._on_ui = on_ui_thread or _ui_thread_runner(platform or sys.platform)
         self._lock = threading.RLock()
         # Each window: (surface, display it covers or sits on).
@@ -140,6 +141,7 @@ class StageHost:
             if not displays:
                 return False
             self._displays, self._side = displays, "top"
+        self._native.float_over_apps((STAGE_TITLE, PILL_TITLE))
         opened = [self._open("stage", display) for display in displays]
         pill = self._open("pill", displays[0])
         if pill and any(opened):
@@ -159,6 +161,10 @@ class StageHost:
             "frameless": True, "transparent": True, "on_top": True, "focus": False, "hidden": True,
             "resizable": False, "shadow": False, "easy_drag": False, "min_size": (100, 40),
         }
+        if self._windows_os:
+            # pywebview shows a transparent window as its page starts to load, hidden or not, and until
+            # ``prepare`` it is a white box: it opens below the screens, and goes to its place once drawn.
+            options.update(x=int(display.x), y=int(max(area.bottom for area in self._displays)))
         try:
             window = self._create_window(**options)
         except Exception as exc:
@@ -254,7 +260,7 @@ class StageHost:
             # The stage never takes a click; the pill takes clicks (Stop) but never the focus.
             native.set_click_through(window, surface == "stage")
             native.place(window, self._frame(window, surface, display))
-            self._on_ui(window.show)
+            self._on_ui(native.reveal, window)
             return {"accepted": True}
         if (action == "stage_pill" and surface == "pill" and set(payload) == {"action", "side", "display"}
                 and payload["side"] in SIDES):

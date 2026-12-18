@@ -6345,7 +6345,7 @@ def p4_runtime_installation(x_fixture_token: str = Header(default="")) -> dict:
         return requirements.make_archive_runtime_plan(runtime_id, version='1.2.3',
             url='https://example.invalid/node.zip', sha256=hashlib.sha256(data).hexdigest(),
             size_bytes=len(data), asset_name='node.zip', executable_candidates=('node.exe',))
-    def download(url, destination, progress=None, *, validate=lambda: None):
+    def download(url, destination, progress=None, *, validate=lambda: None, **_options):
         validate()
         import tempfile
         if (not destination.resolve().is_relative_to(Path(tempfile.gettempdir()).resolve())

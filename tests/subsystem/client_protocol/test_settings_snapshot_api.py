@@ -1049,14 +1049,14 @@ def test_set_up_voice_reviews_what_it_downloads_and_runs_once(api, monkeypatch):
 
     client, headers, data, _ = api
     monkeypatch.setattr(voice_setup, "missing", lambda: [
-        voice_setup.Part("whisper", "Whisper small speech model", "about 244 MB", "Hugging Face", "Talk and Dictate")])
+        voice_setup.Part("whisper", "Whisper small speech model", "about 486 MB", "Hugging Face", "Talk and Dictate")])
     snapshot = client.get(BASE, headers=headers).json()
     before = _tree(data)
     request = {"settings_revision": snapshot["revision"], "page": "voice", "field": "setup", "value": True}
 
     review = _review(client, headers, request)
 
-    assert review["value_summary"] == ("Download Whisper small speech model (about 244 MB, from Hugging Face) "
+    assert review["value_summary"] == ("Download Whisper small speech model (about 486 MB, from Hugging Face) "
                                        "for Talk and Dictate, on this computer")
     assert _tree(data) == before
     calls = []
@@ -1075,7 +1075,7 @@ def test_set_up_voice_says_what_it_installed(api, monkeypatch):
 
     client, headers, _data, _ = api
     monkeypatch.setattr(voice_setup, "missing", lambda: [
-        voice_setup.Part("whisper", "Whisper small speech model", "about 244 MB", "Hugging Face", "Talk and Dictate"),
+        voice_setup.Part("whisper", "Whisper small speech model", "about 486 MB", "Hugging Face", "Talk and Dictate"),
         voice_setup.Part("kokoro", "Kokoro voice", "about 337 MB", "GitHub", "spoken replies")])
     monkeypatch.setattr(voice_setup, "run", lambda: ["Whisper small speech model downloaded.",
                                                      "Kokoro voice downloaded."])
