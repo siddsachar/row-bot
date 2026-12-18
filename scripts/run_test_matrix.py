@@ -324,7 +324,7 @@ COMMANDS: dict[str, CommandSpec] = {
         "python", *APP_LANES, *PARALLEL, "--cov=src/row_bot", "--cov-report=xml:.tmp/coverage/python.xml",
         marker=f"not slow and {DETERMINISTIC}", env=COVERAGE_ENV,
     ),
-    # The nightly pass: the same lanes with the slow tests.
+    # The nightly pass: the same lanes with the slow tests, split the same way.
     "python-full": _pytest(
         "python-full", *APP_LANES, *PARALLEL, "--cov=src/row_bot", "--cov-report=xml:.tmp/coverage/python-full.xml",
         env=COVERAGE_ENV,
@@ -400,6 +400,8 @@ TIER_COMMANDS: dict[str, tuple[str, ...]] = {
     # What the Linux PR lane runs, in one local command.
     "pr": (*QUALITY, "client-foundation", "runtime-deps", "python", "app-smoke"),
     "nightly": (*QUALITY, "client-foundation", "runtime-deps", "python-full", "app-smoke"),
+    # The nightly tier's tests alone: nightly.yml's second Linux shard.
+    "python-full": ("python-full",),
     "deterministic": ("deterministic",),
     "fast": ("ruff-safety", "ruff-deserialization", "client-platform-boundaries", "client-platform-contracts", "contracts"),
     "dependency-integrity": ("lock-check", "requirements-check", "sync-test", "dependency-requirements", "runtime-deps"),

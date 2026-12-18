@@ -34,8 +34,9 @@ uv run python scripts/run_test_matrix.py nightly    # everything, slow tests inc
   into shards with `ROW_BOT_TEST_SHARD=k/N`, coverage recorded but not gated),
   the `platform` tests on Windows and macOS, and the browser smoke set.
 - Nightly (`nightly.yml`): the whole suite with the slow tests on Linux, Windows
-  and macOS, the browser nightly set, a Linux package smoke and the docs
-  reference check; weekly installer-verify and Firefox/WebKit.
+  and macOS (Linux and macOS in two shards each), the browser nightly set, a
+  Linux package smoke and the docs reference check; weekly installer-verify and
+  Firefox/WebKit.
 
 ## Writing tests
 
