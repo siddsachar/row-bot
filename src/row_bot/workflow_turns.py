@@ -206,13 +206,14 @@ def run_answer(earlier: Sequence[str], last: str) -> str:
 
 
 def after_turn(conversation_id: str, *, status: str, reply: str, error_text: str = "", answer: str = "",
-               result: str = "") -> None:
+               result: str = "", can_retry: bool = True) -> None:
     """A turn in a conversation ended: move its workflow run on, if one is going there.
 
     *answer* is what the model wrote after its last tool call (its notes for the next run aside): the run's
     notice quotes it and its channels get it, not the progress lines the turn opened with (G19, F4). *result* is
     the part of it written after its last task_update: the run is told to keep its notes first and end with its
-    result, so the notice quotes that when there is any.
+    result, so the notice quotes that when there is any. *can_retry* is False when trying again fails the same
+    way until the person acts (a model that isn't signed in).
 
     Runs in the turn's own producer before the turn is finished, so the next message is
     scheduled in time to follow it; the run's end (delivery, notices) runs in the background.
@@ -244,13 +245,17 @@ def after_turn(conversation_id: str, *, status: str, reply: str, error_text: str
     if status == "stopped":
         _finish_later(run, task, "stopped", reply)
         return
-    if _retry(run, task, conversation_id, error_text):
+    if can_retry and _retry(run, task, conversation_id, error_text):
         return
     _finish_later(run, task, "failed", reply, reason=_failure_words(error_text))
 
 
+def _plain(error_text: str) -> str:
+    return " ".join(str(error_text or "").split()).lstrip("⚠️ ").strip()
+
+
 def _failure_words(error_text: str) -> str:
-    text = " ".join(str(error_text or "").split()).lstrip("⚠️ ").strip()
+    text = _plain(error_text)
     return f"The run didn't finish: {text}" if text else "The run didn't finish."
 
 
@@ -267,7 +272,8 @@ def _retry(run: Mapping[str, Any], task: Mapping[str, Any], conversation_id: str
             return False
         _ATTEMPTS[run_id] = tried + 1
     wait = max(RETRY_WAITS[tried], goals.provider_limit_wait(error_text) or 0.0)
-    tasks.note_run_retry(run_id, f"Trying again in {_about(wait)}: {_failure_words(error_text)}")
+    tasks.note_run_retry(run_id, _about(wait), _plain(error_text))
+    _service().conversation_changed(conversation_id, reread=True)  # Its chat says so under the run's line.
     index = int(run.get("steps_done") or 0)
 
     def again() -> None:
@@ -278,6 +284,7 @@ def _retry(run: Mapping[str, Any], task: Mapping[str, Any], conversation_id: str
             _later(1.0, again)  # The failed turn is still ending, or the person is using the chat.
             return
         latest = tasks.get_task(str(task["id"]))
+        tasks.note_run_retry(run_id)
         if latest is not None:
             _send(latest, conversation_id, run_id, min(index, len(messages(latest)) - 1))
 

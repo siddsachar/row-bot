@@ -183,6 +183,8 @@ class _SandboxInput(BaseModel):
                     "keep", "help"] = Field(default="list", description="What to do; help says how each works")
     sandbox: str = Field(default="", description="Its id (box-…), for all but list, create and help")
     name: str = Field(default="", description="For create, e.g. Trial run")
+    model: str = Field(default="", description=(
+        "For create: a model on this computer the person named; empty is this chat's"))
     pack: Literal["empty", "shop", "charity", "paperwork", "code"] = Field(
         default="empty", description="For create: empty unless asked for made-up files")
     open: bool = Field(default=False, description="For create and start: open it here, only to watch or film it")
@@ -1215,9 +1217,8 @@ def _ask_sign_ins(offered: list[dict[str, Any]], chat_provider: str) -> list[str
     """Ask the person once which of their sign-ins a new sandbox may use (SB4): the provider ids they chose. Only
     the person answers (a question is never an approval); nobody answering lends none. The chat's own provider,
     the least it needs to answer, is recommended."""
-    from langgraph.types import interrupt
-
     from row_bot import questions
+    from row_bot.tools.approval_gate import call_binding, person_answer
 
     ids, names = [item["provider_id"] for item in offered], [item["name"] for item in offered]
     kinds = {item["provider_id"]: item.get("how", "copied") for item in offered}
@@ -1252,7 +1253,9 @@ def _ask_sign_ins(offered: list[dict[str, Any]], chat_provider: str) -> list[str
         "header": "Sign-ins",
         "question": "Which of your sign-ins may the new sandbox use? Its chats answer with them.",
         "options": [option for option, _ids in choices]}]))
-    value = interrupt(item)
+    # Sign-ins are read again when the turn goes on: a choice only ever lends what its own card offered.
+    value = person_answer(item, binding=call_binding("sandbox_sign_ins", [item["questions"],
+                                                                          [chosen for _option, chosen in choices]]))
     if questions.outcome(value) != "answered":
         return []
     try:
@@ -1408,33 +1411,68 @@ def _sandbox_question(item: Any, view: dict[str, Any]) -> dict[str, Any]:
 
 def _sandbox_approval(item: Any, view: dict[str, Any]) -> dict[str, Any]:
     """An approval the sandbox waits on, as the approval card the person knows, named for the sandbox."""
-    label = str(view.get("question") or view.get("action_label") or "An action")
-    detail = str(view.get("summary") or view.get("safe_argument_summary") or "")
+    from row_bot.approval_messages import plain_tool_call
+
+    app = view.get("app") or {}
+    own = str(view.get("question") or (f"{app['name']} · {app['tool']}" if app.get("tool") else ""))
+    action = str(view.get("action_label") or "An action")
+    label = own or plain_tool_call(action, {})  # The app's card names it in the same words as the sandbox's own.
+    detail = str(view.get("reason") or view.get("safe_argument_summary") or "")
     return {"tool": "sandbox", "label": label[:120], "question": _sandbox_asks(item, label, 240),
             "description": detail if detail and detail != label else label, "args": {},
-            "sandbox": {"name": item.name,
+            **({"actions": view["actions"]} if view.get("actions") else {}),
+            "sandbox": {"name": item.name, "action": "" if own else action,
                         "hint": "It goes ahead this once, in the sandbox, with whatever it's connected to."}}
+
+
+# New on every read of an approval, or about its buttons: no part of what it asks.
+_NOT_WHAT_IT_ASKS = frozenset({"nonce", "policy_revision", "repeatable", "rule_eligible"})
+
+
+def _sandbox_binding(item: Any, approval_id: str, view: dict[str, Any]) -> str:
+    """What the person's answer holds for: this sandbox, this approval, and everything it asks (its card and the
+    sandbox's digest of the whole request). Read again when the turn goes on, the same request gives the same
+    binding; a changed one is another question, asked again."""
+    from row_bot.tools.approval_gate import call_binding
+
+    asks = {key: value for key, value in view.items() if key not in _NOT_WHAT_IT_ASKS}
+    return call_binding("sandbox", {"sandbox": item.sandbox_id, "approval": approval_id, "asks": asks})
+
+
+def _sandbox_not_waiting(item: Any, approval_id: str) -> str:
+    return (f'"{item.name}" sandbox waits on no {approval_id or "such approval"} now: it was answered there, ran out '
+            "of time or was withdrawn, so no answer went from here. send with its chat and no message to see where "
+            "it stands.")
 
 
 def _sandbox_answer(item: Any, approval_id: str) -> str:
     """The person answers, in this chat, what one of the sandbox's chats waits on (SB5); never Row-Bot itself."""
-    from langgraph.types import interrupt
-
-    from row_bot import questions, sandbox_chat
+    from row_bot import sandbox_chat
 
     approval_id = approval_id.strip()
+    try:
+        return _sandbox_ask_and_answer(item, approval_id)
+    except (sandbox_chat.NoLongerWaiting, sandbox_chat.NoSuchChat):
+        return _sandbox_not_waiting(item, approval_id)
+
+
+def _sandbox_ask_and_answer(item: Any, approval_id: str) -> str:
+    from row_bot import questions, sandbox_chat
+    from row_bot.tools import approval_gate
+
     if item.status != "running":
         return f"\"{item.name}\" isn't running: what it waited on ended with it."
     waiting = sandbox_chat.signed_in(item.sandbox_id, lambda client: client.waiting())
     found = next((entry for entry in waiting if entry.approval_id == approval_id), None)
     if found is None:
-        return (f'"{item.name}" sandbox waits on no {approval_id or "such approval"} now: send with its chat and no '
-                "message to see.")
+        return _sandbox_not_waiting(item, approval_id)
+    # Read again when the turn goes on after the person answers: its nonce is new each time, and only sends the answer.
     view = sandbox_chat.signed_in(item.sandbox_id, lambda client: client.approval(approval_id))
+    binding = _sandbox_binding(item, approval_id, view)
     answers = None
     if view.get("questions"):
         card = _sandbox_question(item, view)
-        value = interrupt(card)
+        value = approval_gate.person_answer(card, binding=binding)
         if questions.outcome(value) not in {"answered", "skipped"}:
             return (f"Nobody answered, so it still waits: {approval_id}. Don't ask again unless the person brings it "
                     "up.")
@@ -1446,17 +1484,24 @@ def _sandbox_answer(item: Any, approval_id: str) -> str:
         approve = answers is not None
         done = "The person answered it." if approve else "The person skipped it."
     else:
-        from row_bot.tools import approval_gate
-
         # Only the person answers it, bound to exactly this card: no level, reviewer or allowance does.
-        approve, _line = approval_gate.person_approval(
-            _sandbox_approval(item, view), binding=f"{item.sandbox_id}:{approval_id}:{view.get('nonce')}",
-            reason="Only you answer what a sandbox waits on.")
+        card = _sandbox_approval(item, view)
+        approve, line = approval_gate.person_approval(
+            card, binding=binding, reason="Only you answer what a sandbox waits on.")
+        if line == approval_gate.APPROVAL_CHANGED:  # Neither a yes nor a no to what it asks now.
+            return f"What it asks changed after the person answered, so it still waits: {approval_id}."
         # A no is the person's Deny, or a helper's card left a day: never said to be the person's own.
         done = ("Approval: the person approved it." if approve
                 else "Approval: not approved, so the sandbox's Row-Bot was told no.")
-    sandbox_chat.signed_in(item.sandbox_id, lambda client: client.resolve(approval_id, view, approve=approve,
-                                                                           answers=answers))
+    try:
+        sandbox_chat.signed_in(item.sandbox_id, lambda client: client.resolve(approval_id, view, approve=approve,
+                                                                               answers=answers))
+    except sandbox_chat.SandboxUnreachable:  # It may have got the answer.
+        raise
+    except sandbox_chat.SandboxChatError:
+        if not view.get("questions"):
+            approval_gate.approval_not_used(card)
+        raise
     exchange = sandbox_chat.signed_in(item.sandbox_id, lambda client: client.follow(found.chat))
     return f"{done}\n{_exchange_text(item, exchange, went_on=True)}"
 
@@ -1472,9 +1517,24 @@ def _chat_model() -> str:
         return get_current_model()
 
 
+def _named_local_model(name: str) -> str:
+    """The model on this computer the person named, as a ref; a SandboxError says which there are when it isn't one."""
+    from row_bot.models import list_local_models
+    from row_bot.sandboxes import LOCAL_MODEL_PREFIX, SandboxError
+
+    wanted = name.strip().removeprefix(LOCAL_MODEL_PREFIX)
+    here = list_local_models()
+    found = next((item for item in here if item.casefold() in {wanted.casefold(), f"{wanted.casefold()}:latest"}), "")
+    if not found:
+        raise SandboxError(f"No sandbox was made: {wanted} isn't a model on this computer. " + (
+            f"On it now: {', '.join(here)}." if here else "Ollama shows no models here, or isn't running.")
+            + " A cloud model comes with its sign-in: create without model, and the person picks.")
+    return LOCAL_MODEL_PREFIX + found
+
+
 def sandbox(action: str = "list", sandbox: str = "", name: str = "", pack: str = "empty", open: bool = False,
             message: str = "", chat: str = "", approval: str = "", bring: list[str] | None = None,
-            item: str = "") -> str:
+            item: str = "", model: str = "") -> str:
     """A sandbox: a separate Row-Bot, to try things safely or film a demo in this chat's browser."""
     from row_bot import sandbox_chat, sandboxes
     from row_bot.providers.selection import parse_model_ref
@@ -1492,9 +1552,10 @@ def sandbox(action: str = "list", sandbox: str = "", name: str = "", pack: str =
     try:
         if action == "create":
             # Made-up data on this computer: no approval to make or start one (SB4, Q2). The person's own sign-ins
-            # are theirs to lend, so they're asked once which it may use.
-            model = _chat_model()
-            offered = sandboxes.offered_sign_ins()
+            # are theirs to lend, so they're asked once which it may use. A model they named here needs none.
+            named = _named_local_model(model) if model.strip() else ""
+            model = named or _chat_model()
+            offered = [] if named else sandboxes.offered_sign_ins()
             chosen = _ask_sign_ins(offered, (parse_model_ref(model) or ("", ""))[0]) if offered else []
             item = sandboxes.create(name, pack, approval=current_approval_mode(), model=model, sign_ins=chosen)
             sandboxes.start(item.sandbox_id)

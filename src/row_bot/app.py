@@ -521,9 +521,8 @@ def _check_oauth_tokens(at_startup: bool = False) -> list[str]:
                 warnings.append(msg)
                 _safe_console_print(f"[oauth] {msg}")
             elif status == "error":
-                msg = f"⚠️ {display} token error: {detail}"
-                warnings.append(msg)
-                _safe_console_print(f"[oauth] {msg}")
+                # It couldn't be asked (no network, a busy service): nothing for the person to fix in the account.
+                logger.info("%s sign-in couldn't be checked: %s", display, detail)
         except Exception as exc:
             logger.warning("OAuth check failed for %s: %s", display, exc)
 
@@ -544,8 +543,7 @@ def _check_github_account_health(at_startup: bool = False) -> list[str]:
             github_account.GITHUB_STATE_INVALID_TOKEN,
             github_account.GITHUB_STATE_RATE_LIMITED,
             github_account.GITHUB_STATE_SECONDARY_LIMITED,
-            github_account.GITHUB_STATE_OFFLINE,
-        }:
+        }:  # Not when GitHub couldn't be reached: that isn't the account's fault.
             msg = f"GitHub account needs attention: {status.settings_message or status.message}"
             warnings.append(msg)
             _safe_console_print(f"[github] {msg}")
@@ -613,6 +611,31 @@ async def _run_startup_sequence_guarded():
         logger.info(
             "startup.phase name=startup_sequence_total duration_ms=%.1f success=true",
             (time.perf_counter() - startup_total_started) * 1000.0,
+        )
+
+
+async def _open_document_queue() -> None:
+    """Start-up's step for the saved document queue. Trouble with it never stops start-up."""
+    try:
+        from row_bot.document_jobs import open_document_queue
+
+        with _startup_phase("document_ingestion_supervisor"):
+            opened = await asyncio.to_thread(open_document_queue)
+        if not opened:
+            _startup_warning(
+                "Row-Bot can't read your document queue right now, so new documents wait. It keeps trying, and "
+                "carries on by itself when it can. Documents already added stay searchable.",
+                source="documents",
+            )
+    except Exception as exc:
+        logger.warning(
+            "Document ingestion startup recovery skipped (non-fatal): %s",
+            exc,
+        )
+        _startup_warning(
+            "Document ingestion could not start. Existing document search remains available; "
+            "restart Row-Bot or review System Diagnosis before uploading more files.",
+            source="documents",
         )
 
 
@@ -839,21 +862,7 @@ async def _run_startup_sequence():
         await asyncio.to_thread(schedule_idle_extraction)
 
     _set("Recovering document ingestion…")
-    try:
-        from row_bot.document_jobs import ensure_document_supervisor
-
-        with _startup_phase("document_ingestion_supervisor"):
-            await asyncio.to_thread(ensure_document_supervisor)
-    except Exception as exc:
-        logger.warning(
-            "Document ingestion startup recovery skipped (non-fatal): %s",
-            exc,
-        )
-        _startup_warning(
-            "Document ingestion could not start. Existing document search remains available; "
-            "restart Row-Bot or review System Diagnosis before uploading more files.",
-            source="documents",
-        )
+    await _open_document_queue()
 
     _set("🌙 Starting dream cycle daemon…")
     with _startup_phase("dream_cycle_daemon"):

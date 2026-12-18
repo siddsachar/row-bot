@@ -144,7 +144,7 @@ def test_a_delegated_agents_payment_marks_the_chat_that_started_it(payments_on, 
 
     store = LearningStore(payments_on)
     episodes = _episodes(store)
-    assert [item.thread_id for item in episodes] == [parent.thread_id, child_id]  # no later parent turn
+    assert [item.thread_id for item in episodes] == [parent.thread_id]  # not the helper's turn, which paid, nor a later one
     assert store.find("decision", subkind="tool_call") == []
     _nothing_of_the_payment(payments_on)
     assert scope.check(parent.thread_id, store=store).reason == scope.PAYMENT_CHAT

@@ -2898,7 +2898,7 @@ const CATALOG: Record<string, Entry> = {
     (place) =>
       `Documents need the search model ${place.on} first. In Documents › Advanced, under Search model files, choose Download.`,
     'none',
-    open('documents', 'Documents'),
+    open('documents', 'Search model files', 'search-model-files'),
   ],
   document_processing_model_unavailable: [
     'Document processing needs a model. Choose one.',

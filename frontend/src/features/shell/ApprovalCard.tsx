@@ -45,7 +45,8 @@ import FolderSetupCard from './FolderSetupCard';
 import { BrowserThumbnail } from '../browser/BrowserThumbnail';
 import { ComputerThumbnail } from './ComputerStep';
 import { requestBrowserPane } from '../browser/open-pane';
-import QuestionCard from './QuestionCard';
+import QuestionCard, { ChangedNote } from './QuestionCard';
+import { actionWords, LONG_REASON } from './approval-inline';
 import XPostDetails, { XPostEditor } from './XPostDetails';
 import { resolveApproval } from './resolve-approval';
 import { AlwaysAllowSheet } from './AlwaysAllow';
@@ -227,6 +228,42 @@ const AUTO_IN_CHAT =
 const ALWAYS_ALLOW =
   'Approve this now and from now on, in any chat. You’ll see what it would have covered first.';
 
+/** Whether a card shows only the first lines of a text: Details has the rest, and the card says so. */
+function isLong(text: string, characters = LONG_REASON, lines = 8): boolean {
+  return text.length > characters || text.split('\n').length > lines;
+}
+const longAction = (words: string) => isLong(words, 400, 6);
+
+/** Said under a text the card doesn't show to its end: nothing is approved unread without knowing it. */
+function MoreInDetails({ texts }: { texts: string[] }) {
+  if (!texts.length) return null;
+  const cut = texts
+    .map((text) => /\(cut here: ([\d,]+) characters in all\)$/.exec(text)?.[1])
+    .filter(Boolean);
+  return (
+    <small className="approval-card-meta approval-card-long">
+      {!cut.length
+        ? 'There’s more than fits here. Read it all in Details.'
+        : texts.length === 1
+          ? `This is ${cut[0]} characters long, too long to show in full. Details shows how it starts.`
+          : 'Some of these are too long to show in full. Details shows how each starts, and how long it is.'}
+    </small>
+  );
+}
+
+/** Every action one yes covers, each in full or with its own "…": none is left off the card. */
+function ActionList({ actions }: { actions: string[] }) {
+  return (
+    <ol className="approval-card-actions-list">
+      {actions.map((words, index) => (
+        <li key={index} data-long={longAction(words) || undefined}>
+          <span>{plainApprovalReason(words)}</span>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
 function ApprovalDetails({
   view,
   approveLabel = 'Approve',
@@ -239,15 +276,25 @@ function ApprovalDetails({
 }) {
   const risk = RISK[view.risk_class ?? ''];
   const reason = reasonWords(view);
-  const action = approvalAction(view.action_label || '', view.app);
+  const action = view.sandbox?.action
+    ? approvalAction(view.sandbox.action)
+    : approvalAction(view.action_label || '', view.app);
   return (
     <div className="approval-detail stack">
-      <p className="approval-detail-reason">
-        {reason || 'Row-Bot needs your go-ahead.'}
-      </p>
+      {view.actions?.length ? (
+        <ActionList actions={view.actions} />
+      ) : (
+        <p className="approval-detail-reason">
+          {reason || 'Row-Bot needs your go-ahead.'}
+        </p>
+      )}
       <dl>
-        <dt>Action</dt>
-        <dd>{action}</dd>
+        {!view.actions?.length && (
+          <>
+            <dt>Action</dt>
+            <dd>{action}</dd>
+          </>
+        )}
         {view.folder && (
           // By the folder's name, as Settings names it; never its path.
           <>
@@ -281,7 +328,11 @@ function ApprovalDetails({
           </>
         )}
         <dt>This approval covers</dt>
-        <dd>{plainScope(view.scope, action)}</dd>
+        <dd>
+          {view.actions?.length
+            ? `These ${view.actions.length} actions, together.`
+            : plainScope(view.scope, action)}
+        </dd>
         {view.reviewer_reason && (
           <>
             <dt>Reviewer</dt>
@@ -576,6 +627,7 @@ export default function ApprovalCard({
   const app = view?.app ?? null;
   // The tool's own question when it has one ("Allow Row-Bot's browser to open localhost:5173 in this chat?").
   const question =
+    (view?.sandbox?.action && actionWords(view)) ||
     view?.question ||
     hint?.question ||
     approvalQuestion(view?.action_label || action, app);
@@ -650,6 +702,8 @@ export default function ApprovalCard({
       Details
     </Button>
   );
+  // Auto never answers what a sandbox asks for.
+  const offersAuto = Boolean(onAllowInChat) && !view?.sandbox;
   // On a phone the choices beyond Deny and Approve, each saying what it does.
   const moreChoices: MenuAction[] = [
     ...(onLater
@@ -689,7 +743,7 @@ export default function ApprovalCard({
           },
         ]
       : []),
-    ...(onAllowInChat
+    ...(offersAuto
       ? [
           {
             label: 'Use Auto in this chat',
@@ -710,6 +764,7 @@ export default function ApprovalCard({
     return (
       <QuestionCard
         questions={questions}
+        changed={Boolean(view?.changed)}
         ready={Boolean(view) && !busy && !resolution}
         resolution={resolution}
         error={error}
@@ -921,6 +976,7 @@ export default function ApprovalCard({
             )}
             {app && <span className="approval-card-app">{app.name}</span>}
             <strong>{question}</strong>
+            {view.changed && <ChangedNote />}
             {conversationId && browserAction(view.action_label) && (
               <BrowserThumbnail
                 conversationId={conversationId}
@@ -941,17 +997,28 @@ export default function ApprovalCard({
               <XPostDetails post={post} />
             ) : payment ? (
               <PaymentParts payment={payment} />
+            ) : view.actions?.length ? (
+              <>
+                <ActionList actions={view.actions} />
+                <MoreInDetails texts={view.actions.filter(longAction)} />
+              </>
             ) : (
-              <span
-                className="approval-card-reason"
-                data-fields={
-                  fieldsWritten(view) ||
-                  reasonWords(view).includes('\n') ||
-                  undefined
-                }
-              >
-                {reasonWords(view)}
-              </span>
+              <>
+                <span
+                  className="approval-card-reason"
+                  data-fields={
+                    fieldsWritten(view) ||
+                    reasonWords(view).includes('\n') ||
+                    undefined
+                  }
+                  data-long={isLong(reasonWords(view)) || undefined}
+                >
+                  {reasonWords(view)}
+                </span>
+                <MoreInDetails
+                  texts={isLong(reasonWords(view)) ? [reasonWords(view)] : []}
+                />
+              </>
             )}
             {argument && (
               <code className="approval-card-argument">{argument}</code>
@@ -1036,7 +1103,7 @@ export default function ApprovalCard({
                   </Button>
                 </Hint>
               )}
-              {onAllowInChat && (
+              {offersAuto && (
                 <Hint label={AUTO_IN_CHAT}>
                   <Button
                     variant="ghost"

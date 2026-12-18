@@ -83,6 +83,9 @@ static void log_line(const char *format, ...)
     CloseHandle(file);
 }
 
+/* `Row-Bot.exe --version` only prints: it writes nothing, and is no launch the loop guard counts. */
+static int g_only_version = 0;
+
 /* The user's data folder: ROW_BOT_DATA_DIR, or %USERPROFILE%\.row-bot. Created if missing. */
 static int data_dir(wchar_t *dir, size_t size)
 {
@@ -93,7 +96,8 @@ static int data_dir(wchar_t *dir, size_t size)
             return 0;
         wcscat_s(dir, size, L"\\.row-bot");
     }
-    CreateDirectoryW(dir, NULL);
+    if (!g_only_version)
+        CreateDirectoryW(dir, NULL);
     return 1;
 }
 
@@ -596,7 +600,8 @@ static void set_version_environment(const wchar_t *root)
     if ((attributes == INVALID_FILE_ATTRIBUTES || !(attributes & FILE_ATTRIBUTE_DIRECTORY))
             && data_dir(browsers, MAX_PATH)) {
         wcscat_s(browsers, MAX_PATH * 2, L"\\playwright-browsers");
-        CreateDirectoryW(browsers, NULL);
+        if (!g_only_version)
+            CreateDirectoryW(browsers, NULL);
         wcscpy_s(value, MAX_PATH * 2, browsers);
     }
     SetEnvironmentVariableW(L"PLAYWRIGHT_BROWSERS_PATH", value);
@@ -794,7 +799,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous_instance, PWSTR comma
         return 1;
     }
     *slash = 0;
-    open_log();
+    g_only_version = wcscmp(forwarded_arguments(), L"--version") == 0;
+    if (!g_only_version)
+        open_log();
     /* Python starts in the app folder; the folder Row-Bot was started from is the default workspace of a
      * headless `run` (H1: it worked inside the install). */
     if (!GetEnvironmentVariableW(L"ROW_BOT_START_DIR", NULL, 0)) {
@@ -810,9 +817,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous_instance, PWSTR comma
             GetEnvironmentVariableW(L"PATH", g_original_path, path_length);
     }
 
-    supervisor = claim_supervisor();
+    supervisor = g_only_version ? NULL : claim_supervisor();
     if (!supervisor) {
-        /* Row-Bot already runs from here: launcher.py shows it and exits. */
+        /* Row-Bot already runs from here (launcher.py shows it and exits), or only its version is asked. */
         PROCESS_INFORMATION process;
         State state;
         int has = read_state(&state);

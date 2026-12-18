@@ -63,6 +63,19 @@ export function jobStatus(status: string) {
   return JOB_STATUS[status] ?? 'Unknown';
 }
 
+/** A batch with nothing left to do: finished, cancelled, or being cancelled. */
+export function finishedBatch(item: {
+  status: string;
+  cancel_requested: boolean;
+}) {
+  return terminalBatch.has(item.status) || item.cancel_requested;
+}
+export const terminalBatch = new Set([
+  'completed',
+  'completed_with_errors',
+  'cancelled',
+]);
+
 /** A batch reads as its first document, and how many more it holds. */
 export function batchTitle(item: {
   id: string;

@@ -403,7 +403,8 @@ If NO → skip.
   took up or would want kept: a recommendation they chose, the name of a \
   place, product or person found for them, a plan they agreed to. Save it as \
   the user's (e.g. "The user chose Nostalgia, a vintage shop the assistant \
-  recommended"), never as general knowledge.
+  recommended"), never as general knowledge. What the assistant picked itself \
+  because the user skipped or didn't answer its question is nobody's choice: skip it.
 - An assistant line that reads "[answer left out: ...]" came from a turn \
   that read outside content; nothing of it is known.
 - A long assistant line is shortened: "[...]" marks where sentences were \

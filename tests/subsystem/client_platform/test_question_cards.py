@@ -144,6 +144,7 @@ def test_the_persons_own_words_answer_as_other(platform, asked):
              {"decision": "approve", "answers": [{"choices": [], "other": "only plans for now"}]})
 
     assert _tool_results("ask_person")[-1]["summary"] == "Beta timing → Other: “only plans for now”"
+    assert "memory" not in _tool_results("ask_person")[-1]["next"], "what they said may be remembered"
 
 
 def test_skipping_goes_on_with_the_recommendation_and_never_ends_the_turn(platform, asked):
@@ -154,6 +155,7 @@ def test_skipping_goes_on_with_the_recommendation_and_never_ends_the_turn(platfo
     result = _tool_results("ask_person")[-1]
     assert result["outcome"] == "skipped"
     assert "recommended option (Beta timing: Beta.1 now)" in result["next"]
+    assert "never save it to memory as theirs" in result["next"], "its own pick is no fact about the person"
     assert "Skipped" in labels
     from row_bot import threads
 

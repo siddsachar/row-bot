@@ -132,9 +132,7 @@ it('recovers the original uncertain upload by receipt only and reports a verifie
   expect(f.controller.uploadDocuments.mock.calls[0][1][0]).toBe(original);
   f.controller.documentUploadReceipt.mockResolvedValue(receipt(command));
   await act(async () => {
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Refresh original upload' }),
-    );
+    fireEvent.click(screen.getByRole('button', { name: 'Check again' }));
   });
   await waitFor(() =>
     expect(onStaged).toHaveBeenCalledWith(receipt(command).batch_id),

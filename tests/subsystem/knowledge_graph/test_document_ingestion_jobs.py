@@ -87,6 +87,25 @@ def _queue_local_file(service, batch, sequence, name, content):
     )
 
 
+def test_a_locked_queue_is_not_taken_for_a_damaged_one(tmp_path, monkeypatch, reload_for_data_dir):
+    jobs, service = _service(tmp_path, monkeypatch, reload_for_data_dir)
+    batch = service.create_batch()
+    connect = jobs.DocumentJobService._connect
+
+    def impatient(self):
+        conn = connect(self)
+        conn.execute("PRAGMA busy_timeout=0")
+        return conn
+
+    monkeypatch.setattr(jobs.DocumentJobService, "_connect", impatient)
+    with contextlib.closing(sqlite3.connect(service.db_path)) as other:
+        other.execute("BEGIN IMMEDIATE")
+        with pytest.raises(sqlite3.OperationalError, match="locked"):
+            jobs.DocumentJobService(tmp_path / "data")
+    assert not list(service.root.glob("jobs.corrupt-*.db"))
+    assert jobs.DocumentJobService(tmp_path / "data").get_batch(batch).id == batch
+
+
 def test_partial_and_corrupt_schema_recover(tmp_path, monkeypatch, reload_for_data_dir):
     jobs, _service_instance = _service(tmp_path, monkeypatch, reload_for_data_dir)
     partial_dir = tmp_path / "partial"

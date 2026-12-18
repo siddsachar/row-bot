@@ -7,7 +7,8 @@
 Row-Bot 5.5.2 lets you see what it does on your computer. When it uses an app, Buddy shows where it will click before
 it clicks, and its pill has Stop. On Windows, computer use now really types and draws. On a Mac, its two permissions
 are one guided step. Google, Outlook, Slack, Discord and Telegram are quicker to connect, and Documents are easier to
-find. 5.5.2 arrives through background updates. If the Updates page keeps loading after the restart, reload it.
+find. 5.5.2 arrives through background updates. On a Mac, if the Updates page keeps loading after the restart, reload
+it.
 
 ### Buddy Shows Where Row-Bot Works
 
@@ -103,8 +104,10 @@ find. 5.5.2 arrives through background updates. If the Updates page keeps loadin
 
 - **Documents from Knowledge** - Home › Knowledge has a Documents button, and an empty memory map offers Add
   documents. (#1489)
-- **Removed documents** - a removed document says Removed instead of Completed, and it leaves the list of documents
-  being added. (#1466)
+- **Removing a document** - the bin on its row asks once and removes it there. The open page updates at once: it says
+  Removed instead of Completed, the searchable count goes down, and the status filter has Removed. (#1466, #1504)
+- **The documents list** - your newest documents come first, the panel to process a batch goes when you cancel it, and
+  when a batch needs a model you choose it right there. (#1504)
 - **Dates in the morning brief** - a birthday, deadline or renewal date you mention in a chat now reaches the morning
   brief's dates. (#1428)
 
@@ -156,9 +159,32 @@ find. 5.5.2 arrives through background updates. If the Updates page keeps loadin
   still work without an account. (#1497)
 - **Updated to** - after you install a newer version yourself, Settings › Updates no longer says it was updated to the
   older one. (#1497)
+- **An open Updates page** - it follows an update that downloads in the background, and it no longer stays on loading
+  bars after the restart. A page that can't read Row-Bot's newer answer reloads itself. (#1508)
+- **Going back a version** - Settings › Updates says which version you're back on, and that the newer one is still
+  here to switch to. (#1508)
+- **Setup without Ollama** - the row for models on this computer names the model Row-Bot can download, instead of
+  "Ollama isn't installed yet". Home's "Choose how Row-Bot thinks" follows a model download while it runs. (#1508)
+- **Model servers already running** - + in Settings › Models › Local says LM Studio, vLLM or llama.cpp is running and
+  connects it. Settings and setup count the same Ollama models. (#1508)
+- **One name for Talk's listener** - Settings › Voice names the speech model Talk really uses, not always Whisper.
+  (#1508)
+- **Row-Bot on a server** - local models and Learning say where Row-Bot runs, not "this computer", and a container
+  with no camera no longer offers Camera 1. (#1508)
+- **Collapsed sidebar** - no sideways scrollbar under Buddy on Windows. (#1508)
 - **Installs in Settings** - while a voice, Cua Driver or Row-Bot's browser installs, its button says what it's
   doing instead of "Checking…". (#1505)
 - **Buddy's Stop button** - the red Stop on Buddy's pill has the same shape as the buttons beside it. (#1501)
+- **A sandbox's approvals and questions** - Approve, Deny or a choice in your main chat reaches the sandbox the first
+  time; the same card no longer comes back. The card now says what you approve: the file, the command or the address. A
+  request that changed while its card was up is asked again, and the card says so. (#1503)
+- **Approvals for several actions** - when Row-Bot asks for several actions at once, the card lists every one of them,
+  not only the first. A card with a long text shows how it starts and says there's more; Details has the rest. A card
+  with very long or very many actions no longer ends the reply. (#1503)
+- **Paying on a website** (Payments, preview) - your answer to the payment card counts the first time, and the shop's
+  button is pressed once. (#1503)
+- **Chats that message each other** - Deny on "Keep going?" now stops the message, and a chat that waited for your
+  answer still sends its reply back. (#1503)
 - **Links with brackets** - a link whose address has brackets, as many Wikipedia pages do, opens the right page and no
   longer leaves a stray bracket, in chats, cards and guides, spoken answers, and messages sent to Slack and Telegram.
   (#1500, #1507)
@@ -174,13 +200,36 @@ find. 5.5.2 arrives through background updates. If the Updates page keeps loadin
 - **Windows PowerShell** - the version Row-Bot reports comes from PowerShell itself, not an out-of-date registry
   entry. (#1461)
 - **Pages that reload** - a page closing a sheet as it reloads no longer hangs. (#1482)
+- **OpenAI Realtime** - Live voice says Listening only once the call is connected, so your first words aren't lost.
+  (#1516)
 - **Voice after a reload** - if the page closes or reloads while you talk, Talk starts again at once. It could say
   voice was busy for up to six minutes.
 - **Steps you opened stay open** - steps you open while Row-Bot works no longer close when the reply ends.
 - **Apps › Advanced** - the server list loads when an app you installed has saved settings.
 - **Home** - with For you on, Home says when it couldn't read your workflows or health checks.
+- **Document queue** - Retry and other queue actions work again when the disk is busy for a moment, and a locked queue
+  or a full disk no longer makes Row-Bot set your queue aside as damaged. If the queue can't be read when Row-Bot
+  starts, it keeps trying and carries on by itself; you no longer need to restart.
+- **Video exports** - asking for a publish kit twice in a row no longer makes the same video twice, and two exports that
+  finish together are both kept.
+- **Files in the Developer panel** - the file list no longer says "Folder unavailable" because Row-Bot was writing files
+  at that moment.
 - **Self-improvement store** - a read during a save sees the previous store, never an empty one. (#1460)
-- **`row-bot --version`** - prints the version and exits. (#1485)
+- **`row-bot --version`** - prints the version and exits. (#1485) On Windows and Linux it leaves nothing in your data
+  folder, and asking it right after an update no longer counts as a failed start.
+- **Workflows whose model isn't signed in** - the run ends at once and says which sign-in to renew, instead of trying
+  for two and a half minutes. A run that will try again says when, in its chat and beside it.
+- **Skipped questions** - when you skip a question and Row-Bot goes on with its own pick, that pick is never saved to
+  memory as yours.
+- **Account checks** - a check that couldn't reach GitHub, Google, Outlook or X, because you're offline for example, no
+  longer warns about your account.
+- **A slow start says why** - when opening takes more than a few seconds, the page says so. On a Mac it says to answer
+  macOS's question about your saved sign-ins, which can be behind the window.
+- **Posters** - ask for a poster in any chat and Row-Bot starts a design, also when it needs a picture.
+- **Sandboxes** - ask for a sandbox on a model on this computer by name, and it starts on that model with none of your
+  sign-ins.
+- **Links in bold** - a bold link in a reply shows its words, not asterisks.
+- **Telegram and WhatsApp settings** - "Reply to voice notes with a voice note" shows before the channel has loaded.
 - **Line endings on Windows** - saving over a file keeps its line endings. Files with Unix line endings were turned
   into Windows ones.
 - **`row-bot run` with redirected output** - on Windows, a finished task no longer exits with an error when its answer

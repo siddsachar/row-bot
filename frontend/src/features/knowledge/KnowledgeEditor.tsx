@@ -134,8 +134,7 @@ export function createKnowledgeEditorSession(
     } catch (error) {
       if (ticket === epoch)
         emit({
-          error:
-            'The action could not be confirmed. Your draft is retained. Refresh the original command if its outcome is unknown.',
+          error: "Row-Bot couldn't confirm that. Your draft is kept.",
         });
       throw error;
     } finally {
@@ -451,18 +450,18 @@ export default function KnowledgeEditor({
       )}
       {state.receipt?.status === 'rejected' && (
         <p role="status">
-          The saved entry changed. Your draft is retained for review.
+          The saved entry changed. Your draft is kept, so you can compare them.
         </p>
       )}
       {state.pending && (
         <p role="status">
-          Outcome unknown. Do not repeat the change; refresh its original
-          command.
+          Row-Bot couldn&apos;t confirm the change. Check again before changing
+          anything else.
         </p>
       )}
       {(state.pending || state.receipt) && (
         <Button disabled={state.busy} onClick={() => perform(session.refresh)}>
-          Refresh original knowledge command
+          Check again
         </Button>
       )}
       {state.error && (

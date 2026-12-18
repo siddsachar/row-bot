@@ -378,7 +378,9 @@ def _buddy_pack_rows(root: Path, selected_id: str) -> list[dict[str, Any]]:
                 "pack_id": pack_id,
                 "name": name or "Default",
                 "version": _text(manifest.get("version") or "1.0.0", 64),
-                "runtime": runtime,
+                # The Minimal look's orb is drawn live too. This list only names it, and a page 5.5.1
+                # left open across the update refuses a runtime it doesn't know, with the whole answer.
+                "runtime": "living" if runtime == "orb" else runtime,
                 "status": status,
                 "message": message,
                 "motion_clip_count": len(clips),
@@ -654,6 +656,7 @@ def _system(
 
     cua_state = readiness(enabled=bool(_enabled("computer_use", tools, registered)))
     cua_platform = platform.system().casefold()
+    permissions = _mac_permissions(cua_state.code.value)
     log_level = _text(user.get("file_log_level") or "INFO", 16).upper()
     if log_level not in {"DEBUG", "INFO", "WARNING", "ERROR"}:
         log_level = "INFO"
@@ -702,7 +705,8 @@ def _system(
             "status_message": cua_state.message[:256],
             "remediation": cua_state.remediation[:256],
             "disclosure_text": DISCLOSURE_TEXT,
-            "mac_permissions": _mac_permissions(cua_state.code.value),
+            # Left out, not null: a page 5.5.1 left open across the update refuses a field it doesn't know.
+            **({"mac_permissions": permissions} if permissions else {}),
         },
         "file_operations": {
             "available": "filesystem" in registered or "filesystem" in tools,

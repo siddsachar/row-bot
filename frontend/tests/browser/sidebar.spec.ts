@@ -20,6 +20,11 @@ function brandUnderHome(nav: Locator): Promise<boolean> {
     });
 }
 
+const middle = async (control: Locator) => {
+  const box = (await control.boundingBox())!;
+  return box.x + box.width / 2;
+};
+
 test('the sidebar leads with New chat, keeps Home in its header and Agents under the conversations, and fits a large nameless Buddy above Settings (B225, B268)', async ({
   context,
   page,
@@ -140,6 +145,31 @@ test('the sidebar leads with New chat, keeps Home in its header and Agents under
   }
   await expect(home).toHaveAttribute('aria-current', 'page');
   await screenshot(page, info, 'sidebar-home-current');
+
+  // Collapsed, Buddy fits the rail: wider, and Windows' classic scrollbars
+  // put a horizontal one under it.
+  if (!desktop) return;
+  await nav
+    .getByRole('button', { name: 'Toggle navigation', exact: true })
+    .click();
+  const rail = page.getByRole('navigation', {
+    name: 'Collapsed navigation',
+    exact: true,
+  });
+  await expect(rail.getByRole('button', { name: /^Open / })).toBeVisible();
+  expect(
+    await rail.evaluate((element) => element.scrollWidth - element.clientWidth),
+  ).toBe(0);
+  const buddyMiddle = await middle(
+    rail.getByRole('button', { name: /^Open / }),
+  );
+  expect(
+    Math.abs(
+      buddyMiddle -
+        (await middle(rail.getByRole('link', { name: 'Home', exact: true }))),
+    ),
+  ).toBeLessThanOrEqual(1);
+  await screenshot(page, info, 'sidebar-collapsed-rail');
 });
 
 test('at 200% zoom the sidebar header keeps Home beside Search and collapse, and Agents scroll clear of the footer (B225, B268)', async ({

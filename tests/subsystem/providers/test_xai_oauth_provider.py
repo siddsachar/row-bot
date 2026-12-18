@@ -1138,7 +1138,7 @@ def test_xai_oauth_runtime_factory_and_probe(tmp_path, monkeypatch):
         try:
             runtime.create_chat_model("grok-4", provider_id="xai_oauth")
         except ValueError as exc:
-            assert "OAuth token" in str(exc)
+            assert "isn't signed in" in str(exc)
         else:
             raise AssertionError("Expected xAI OAuth runtime to require OAuth tokens")
 

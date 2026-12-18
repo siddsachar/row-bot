@@ -1957,6 +1957,85 @@ it('after a reload the interrupted reply still says why it stopped', async () =>
   );
 });
 
+it('after a reload a signed-out model asks for the sign-in again, never Resume', async () => {
+  interruptedConversation();
+  mock.state.projection = {
+    rows: [],
+    generation: {
+      generation_id: 'interrupted-run',
+      quiesced: true,
+      can_stop: false,
+      status: 'interrupted',
+      failure_reason: 'Sign in to ChatGPT again.',
+    },
+  } as unknown as Snapshot;
+  await act(async () => conversation());
+  const log = screen.getByRole('log', { name: 'Conversation' });
+  expect(log).toHaveTextContent('Sign in to ChatGPT again');
+  expect(log).toHaveTextContent('then send your message again.');
+  expect(within(log).getByRole('button', { name: 'Reconnect' })).toBeVisible();
+  expect(within(log).queryByRole('button', { name: 'Resume' })).toBeNull();
+});
+
+it('a workflow whose model is signed out asks to run it again, not to send a message', async () => {
+  interruptedConversation();
+  mock.state.projection = {
+    rows: [
+      {
+        id: 'user:submission:run-1',
+        message_id: 'run-1',
+        role: 'user',
+        note: 'continuation',
+        blocks: [{ id: 'b', type: 'markdown', text: 'Scheduled run' }],
+        run_failure: "The run didn't finish: ChatGPT isn't signed in.",
+        tool_call_ids: [],
+        tool_call_id: '',
+      },
+    ],
+    generation: {
+      generation_id: 'interrupted-run',
+      quiesced: true,
+      can_stop: false,
+      status: 'interrupted',
+      failure_reason: 'Sign in to ChatGPT again.',
+    },
+  } as unknown as Snapshot;
+  await act(async () => conversation());
+  const log = screen.getByRole('log', { name: 'Conversation' });
+  expect(log).toHaveTextContent('then run the workflow again.');
+  expect(log).not.toHaveTextContent('send your message');
+});
+
+it('a workflow run that tries again by itself says only that', async () => {
+  interruptedConversation();
+  mock.state.projection = {
+    rows: [
+      {
+        id: 'user:submission:run-1',
+        message_id: 'run-1',
+        role: 'user',
+        note: 'continuation',
+        blocks: [{ id: 'b', type: 'markdown', text: 'Scheduled run' }],
+        run_retry: 'Trying again in 30 seconds: The provider is busy.',
+        tool_call_ids: [],
+        tool_call_id: '',
+      },
+    ],
+    generation: {
+      generation_id: 'interrupted-run',
+      quiesced: true,
+      can_stop: false,
+      status: 'interrupted',
+      failure_reason: 'The provider is busy.',
+    },
+  } as unknown as Snapshot;
+  await act(async () => conversation());
+  const log = screen.getByRole('log', { name: 'Conversation' });
+  expect(within(log).getByText('Trying again in 30 seconds')).toBeVisible();
+  expect(log).not.toHaveTextContent('interrupted');
+  expect(within(log).queryByRole('button', { name: 'Resume' })).toBeNull();
+});
+
 it('used-up free messages say when they come back and offer the next steps, not an error', async () => {
   interruptedConversation();
   mock.state.projection = {

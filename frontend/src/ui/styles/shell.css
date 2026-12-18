@@ -1027,9 +1027,12 @@
 .navigation-rail [aria-current='page'] {
   background: color-mix(in srgb, var(--text-primary) 8%, transparent);
 }
+/* No wider than the rail: classic scrollbars would show one under Buddy. */
 .navigation-rail .buddy-companion {
   flex: none;
   justify-content: center;
+  gap: 0;
+  padding-inline: 0;
 }
 /* The rail's one prominent action: New chat on an accent tile (B268). */
 .navigation-rail .button.icon-action.navigation-rail-new-chat {

@@ -214,6 +214,24 @@ function speechLevel(value: number) {
   return { closed, frame: () => frames.shift()?.(0) };
 }
 
+it('OpenAI: says it listens once the call is up, not while it connects', async () => {
+  const { live, sockets, runtime } = session('openai_realtime');
+  const started = live.start();
+  sockets[0].open();
+  sockets[0].emit({ type: 'ready', output_sample_rate: 24000 });
+  await started;
+  expect(live.getSnapshot().orb).toBe('connecting');
+  runtime.options().emit({ type: 'connected' });
+  expect(live.getSnapshot().orb).toBe('listening');
+  // A dropped socket comes back while the call itself stays up.
+  sockets[0].drop();
+  await vi.waitFor(() => expect(sockets).toHaveLength(2));
+  sockets[1].open();
+  sockets[1].emit({ type: 'ready', output_sample_rate: 24000 });
+  expect(live.getSnapshot().orb).toBe('listening');
+  await live.end();
+});
+
 it('OpenAI: Buddy lip-syncs to the call’s own speech, and the call uses the chosen microphone', async () => {
   const level = speechLevel(0.1);
   chooseDevice({ input: 'headset' });

@@ -107,6 +107,7 @@ export function WorkflowLine({
   const run = task.active_run;
   switch (workflowState(task)) {
     case 'running':
+      if (run?.retrying) return <>Trying again soon</>;
       return run && run.steps_total > 1 ? (
         <>
           Running · message {Math.min(run.steps_done + 1, run.steps_total)} of{' '}
