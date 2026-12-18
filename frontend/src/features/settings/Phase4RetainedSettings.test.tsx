@@ -1102,8 +1102,9 @@ it('a Mac step finished by Restart leaves the chat to Row-Bot, which carries it 
   view.rerender(step({ runtime_state: 'ready', mac_permissions: null }));
   expect(done).not.toHaveBeenCalled();
   view.unmount();
-  // No restart needed (Check passed): the card carries the chat on.
-  const again = render(
+  // No restart needed any more (Check passed): the card carries the chat on.
+  const again = render(step(finishing));
+  again.rerender(
     step({
       ...finishing,
       mac_permissions: { ...finishing.mac_permissions, restart_needed: false },
@@ -1559,7 +1560,7 @@ it('ticks each Mac permission as it lands, looking only while it is shown', asyn
   }
 });
 
-it('restarts Row-Bot to finish Screen Recording, naming the chat that waits', async () => {
+it('restarts Row-Bot to finish the permissions, naming the chat that waits', async () => {
   mutation.page = 'system';
   const step = (permissions: ReturnType<typeof macPermissions>) => (
     <ComputerUseSetup
@@ -1603,6 +1604,13 @@ it('restarts Row-Bot to finish Screen Recording, naming the chat that waits', as
       expect.any(String),
     ),
   );
+  // Both on with nothing to restart for, and something still waiting: Check is the way on.
+  view.rerender(step({ ...restart, restart_needed: false }));
+  expect(
+    screen.queryByRole('button', { name: 'Restart Row-Bot to finish' }),
+  ).toBeNull();
+  expect(screen.getByText(/Both permissions are on/)).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Check setup' })).toBeVisible();
   // Run from source, nothing would start Row-Bot again: the person does.
   view.rerender(step({ ...restart, can_restart: false }));
   expect(

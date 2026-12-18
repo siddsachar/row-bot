@@ -826,8 +826,9 @@ def n12b_settings(x_fixture_token: str = Header(default="")) -> dict:
 
 
 @app.post("/__n12b_fixture/mac-permissions")
-def n12b_mac_permissions(x_fixture_token: str = Header(default="")) -> dict:
-    """A Mac waiting for its two permissions; its prompts and System Settings are only pretended."""
+def n12b_mac_permissions(x_fixture_token: str = Header(default=""), on: str = "") -> dict:
+    """A Mac waiting for its two permissions; its prompts and System Settings are only pretended. With ON,
+    both are on: "restart" (this run can't use Accessibility yet) or "check" (nothing left to restart for)."""
     import pytest
 
     from row_bot.computer_use import mac_grants
@@ -836,8 +837,10 @@ def n12b_mac_permissions(x_fixture_token: str = Header(default="")) -> dict:
     mac = _N12B["mac"] or pytest.MonkeyPatch()
     off = {"accessibility": False, "screen_recording": False}
     mac.setattr(mac_grants, "on_mac", lambda: True)
-    mac.setattr(mac_grants, "_here", lambda: dict(off))
-    mac.setattr(mac_grants, "_fresh", lambda: dict(off))
+    both = dict.fromkeys(off, True)
+    mac.setattr(mac_grants, "_here", lambda: {**both, "accessibility": on == "check"} if on else dict(off))
+    mac.setattr(mac_grants, "_fresh", lambda: both if on else dict(off))
+    mac.setattr(mac_grants, "can_restart", lambda: True)
     mac.setattr(mac_grants, "_OTHER_COPY", "")
     for pretended in ("_prompt_accessibility", "_prompt_screen_recording"):
         mac.setattr(mac_grants, pretended, lambda: None)

@@ -5,9 +5,10 @@ Row-Bot, and in that mode Cua never raises the system prompts itself (Cua 0.20.0
 ``host_owns_permission_ux``). Row-Bot asks, on the person's press: the prompts also put Row-Bot
 in each list, so there is only a switch to turn on.
 
-macOS answers Screen Recording from a per-process cache: a process that started without the
-grant keeps reading it as off. A fresh child process reads the grant as it is now, so the
-setup step ticks it as soon as it lands; this run of Row-Bot still needs a restart to use it.
+A process that started without a grant can keep reading it as off: Screen Recording from macOS's
+per-process cache, and Accessibility too on macOS 27. A fresh child process reads each grant as it
+is now, so the setup step ticks it as soon as it lands; while this run of Row-Bot still reads one
+as off, it needs a restart to use it.
 Asking for Screen Recording needs a fresh process too: from the app's own, macOS 27 showed no
 prompt and left Row-Bot out of the list, most likely because it had already read the grant there
 and macOS caches that answer.
@@ -65,7 +66,7 @@ _ASK_SCREEN_RECORDING = (
 class MacPermissions:
     accessibility: bool
     screen_recording: bool
-    # Screen Recording is on, but this run of Row-Bot started without it: a restart finishes it.
+    # A grant is on, but this run of Row-Bot, started without it, can't use it: a restart finishes it.
     restart_needed: bool = False
 
     @property
@@ -140,7 +141,7 @@ def status() -> MacPermissions | None:
     return MacPermissions(
         accessibility=now["accessibility"],
         screen_recording=now["screen_recording"],
-        restart_needed=now["screen_recording"] and not here["screen_recording"],
+        restart_needed=any(now[name] and not here[name] for name in GRANTS),
     )
 
 

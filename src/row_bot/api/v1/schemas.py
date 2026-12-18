@@ -1037,7 +1037,7 @@ class SettingsMacPermissions(WireModel):
 
     accessibility: bool
     screen_recording: bool
-    # Screen Recording is on, but this run of Row-Bot started without it: a restart finishes it.
+    # One is on, but this run of Row-Bot, started without it, can't use it: a restart finishes it.
     restart_needed: bool
     # Row-Bot has asked macOS for at least one of them.
     asked: bool

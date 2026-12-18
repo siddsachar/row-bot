@@ -3611,17 +3611,23 @@ const NEEDS_INSTALL = new Set([
   'version_mismatch',
   'hash_mismatch',
 ]);
+function bothAllowed({ mac_permissions: permissions }: ComputerUse): boolean {
+  return Boolean(permissions?.accessibility && permissions.screen_recording);
+}
 export function computerUseStep(computer: ComputerUse): ComputerUseStep {
   if (!computer.disclosure_acknowledged) return 'accept';
   // Readiness says "off" before it looks for Cua, so turning on comes first.
   if (computer.enabled !== true) return 'turn_on';
   if (NEEDS_INSTALL.has(computer.runtime_state)) return 'install';
-  // A Mac's permissions (Row-Bot checks them before Cua's diagnostics).
+  // A Mac's permissions (Row-Bot checks them before Cua's diagnostics). Both on
+  // with no restart to wait for: whatever still holds it, Check is the next step.
   if (
     computer.runtime_state === 'permission_missing' &&
     computer.platform === 'macos'
   )
-    return 'allow';
+    return bothAllowed(computer) && !computer.mac_permissions?.restart_needed
+      ? 'check'
+      : 'allow';
   return computer.runtime_state === 'ready' ? 'ready' : 'check';
 }
 const STEP_ORDER: ComputerUseStep[] = [
@@ -3664,13 +3670,11 @@ export function ComputerUseSetup({
   const viaRestart = useRef(false);
   const permissions = computer.mac_permissions;
   useEffect(() => {
-    if (step === 'allow')
+    if (permissions)
       viaRestart.current = Boolean(
-        conversationId &&
-        permissions?.restart_needed &&
-        permissions.can_restart,
+        conversationId && permissions.restart_needed && permissions.can_restart,
       );
-  }, [step, conversationId, permissions]);
+  }, [conversationId, permissions]);
   // Only on reaching ready here: a card opened after setup was finished calls nothing.
   const opened = useRef(step);
   useEffect(() => {
@@ -3810,9 +3814,11 @@ export function ComputerUseSetup({
         {step === 'check' && (
           <>
             <p className="settings-help">
-              {[computer.status_message, computer.remediation]
-                .filter(Boolean)
-                .join(' ')}
+              {bothAllowed(computer)
+                ? 'Both permissions are on. Check that computer use works.'
+                : [computer.status_message, computer.remediation]
+                    .filter(Boolean)
+                    .join(' ')}
             </p>
             <ReviewedSettingsAction
               mutation={mutation}
@@ -3954,7 +3960,7 @@ function MacPermissions({
         (permissions.can_restart ? (
           <div className="mac-permissions-restart">
             <p className="settings-help">
-              macOS turns on Screen Recording once Row-Bot restarts.
+              Row-Bot can use these once it restarts.
               {conversationId ? ' Your chat carries on after it.' : ''}
             </p>
             <ReviewedSettingsAction
@@ -3966,14 +3972,13 @@ function MacPermissions({
               icon={<RotateCw size={16} aria-hidden />}
               variant="primary"
               busyText="Restarting…"
-              description="Restarts Row-Bot so macOS's Screen Recording permission takes effect."
+              description="Restarts Row-Bot so it can use the permissions macOS gave it."
               presentation="button"
             />
           </div>
         ) : (
           <p className="settings-help">
-            macOS turns on Screen Recording once Row-Bot restarts: quit it and
-            open it again.
+            Row-Bot can use these once it restarts: quit it and open it again.
           </p>
         ))}
       <p className="settings-help">

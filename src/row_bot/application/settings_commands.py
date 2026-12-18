@@ -586,7 +586,7 @@ def review_settings_update(
     elif (page, field) == ("system", "computer_use.show_app"):
         summary = "Show Row-Bot in Finder, to drag into a macOS permission list"
     elif (page, field) == ("system", "computer_use.restart"):
-        summary = "Restart Row-Bot so macOS's Screen Recording permission takes effect"
+        summary = "Restart Row-Bot so it can use the permissions macOS gave it"
     elif (page, field) == ("system", "computer_use.disclosure_acknowledged"):
         summary = (
             "Accept the reviewed Cua Driver telemetry notice"
@@ -970,7 +970,7 @@ def _design_elevenlabs_voice() -> None:
 
 
 def _restart_for_mac_permissions(value: Any) -> dict[str, str]:
-    """Restart Row-Bot for Screen Recording; the chat whose computer use stopped at setup carries on."""
+    """Restart Row-Bot for a macOS permission; the chat whose computer use stopped at setup carries on."""
 
     from row_bot.computer_use import mac_grants
 

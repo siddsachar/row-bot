@@ -258,6 +258,29 @@ test('a Mac permission asks on its own row, and what it says sits under the row'
   );
 });
 
+test('a Mac with both permissions on always shows the next step', async ({
+  page,
+}, info) => {
+  await page.setViewportSize(DESKTOP);
+  await newConversation(page);
+  await send(page, 'n12b not set up fixture');
+  const card = transcript(page).locator('.computer-step[data-setup]');
+  await expect(card).toBeVisible();
+  for (const [on, label] of [
+    ['restart', 'Restart Row-Bot to finish'],
+    ['check', 'Check setup'],
+  ] as const) {
+    await post(page, `/__n12b_fixture/mac-permissions?on=${on}`);
+    await page.reload();
+    const next = card.getByRole('button', { name: label });
+    await expect(next).toBeVisible();
+    await expect(card.getByRole('button', { name: /^Allow/ })).toHaveCount(0);
+    await everywhere(page, info, `computer-mac-both-on-${on}`, () =>
+      next.scrollIntoViewIfNeeded(),
+    );
+  }
+});
+
 async function asksRowByRow(
   page: Page,
   info: TestInfo,

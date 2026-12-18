@@ -52,8 +52,9 @@ find. 5.5.2 arrives through background updates. If the Updates page keeps loadin
 - **Easier permissions on a Mac** - setup has a new step, Allow on this Mac. Each missing permission has its own
   Allow, which shows macOS's own prompt, and a live checklist ticks itself as you switch each one on. If you said no,
   press Allow again: it also opens the exact System Settings page. macOS asks once more the first time Row-Bot looks
-  at the screen, about skipping the window picker: press Allow. **Restart to finish** restarts Row-Bot and opens the
-  chat that was waiting, which carries on by itself. If Row-Bot isn't in a list, the step shows how to drag it in. (#1491)
+  at the screen, about skipping the window picker: press Allow. If Row-Bot needs a restart to use a permission,
+  **Restart to finish** does it and opens the chat that was waiting, which carries on by itself. If Row-Bot isn't in
+  a list, the step shows how to drag it in. (#1491)
 
 ### Easier Connections
 
