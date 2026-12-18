@@ -7,8 +7,10 @@ afterEach(() => {
 });
 
 function opening() {
-  const status = document.createElement('p');
-  status.textContent = 'Opening your workspace…';
+  const status = document.createElement('div');
+  const title = document.createElement('strong');
+  title.textContent = 'Opening your workspace…';
+  status.append(title);
   return status;
 }
 
@@ -20,7 +22,9 @@ it('says what a Mac may be waiting for once opening takes more than a few second
   vi.advanceTimersByTime(4_000);
   expect(status).toHaveTextContent('Opening your workspace…');
   vi.advanceTimersByTime(2_000);
-  expect(status).toHaveTextContent('If macOS asks');
+  expect(status).toHaveTextContent(
+    /^Still opening your workspace….*If macOS asks/,
+  );
   expect(status).toHaveTextContent('may be behind this window');
 });
 

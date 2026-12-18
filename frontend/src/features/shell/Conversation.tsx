@@ -2966,6 +2966,10 @@ export default function Conversation({
   const signInNeeded = thisFailure?.signIn || signInFrom(keptReason);
   // Claude signs in through Claude Code itself: Claude signed the person out (U11).
   const claudeSignedOut = signInNeeded === 'Claude';
+  // A workflow's run that stopped for it: the card below says why, so the run's own line doesn't say it again.
+  const lastAsked = [...rows].reverse().find((row) => row.role === 'user');
+  const signInRun =
+    signInNeeded && lastAsked?.run_failure ? lastAsked.id : undefined;
   // A reload has no error event; the interrupted turn's state keeps its reason (I4).
   const failureReason = thisFailure?.reason || keptReason;
   // A workflow's run that tries again by itself says so under its line: nothing here for the person to resume.
@@ -4034,6 +4038,7 @@ export default function Conversation({
                           agents={item.agents}
                           turnStart={turns.starts[index]}
                           latest={index === lastAssistant && !turnInFlight}
+                          reasonBelow={item.row.id === signInRun}
                           computer={computerLine}
                           // The live browser step stands in for it while this turn runs.
                           offerBrowser={
@@ -4271,7 +4276,7 @@ export default function Conversation({
                     <span>
                       {claudeSignedOut
                         ? 'Sign in again to keep using your plan.'
-                        : `Your ${signInNeeded} sign-in can't be used any more. Reconnect it, then ${rows.some((row) => row.run_failure) ? 'run the workflow' : 'send your message'} again.`}
+                        : `Your ${signInNeeded} sign-in can't be used any more. Reconnect it, then ${signInRun ? 'run the workflow' : 'send your message'} again.`}
                     </span>
                   </div>
                   <div className="turn-notice-actions">
