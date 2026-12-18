@@ -1,7 +1,7 @@
 """Narration for Show Row-Bot how (C3): what the person says while showing a task, transcribed here.
 
 The microphone is off by default; the client records a clip while it is on and uploads it once,
-with when it started in the demo. The clip is decoded with ffmpeg through pipes and transcribed by
+with when it started in the demo. The clip is decoded like a dictation, through pipes, and transcribed by
 the local speech model chosen for Dictate (Whisper or SenseVoice), or Whisper when Dictate uses a
 cloud service: narration is only ever local, whatever Talk or Realtime use. Nothing downloads here,
 and the audio is never written to disk: it lives in memory for the call and only the cleaned
@@ -51,7 +51,7 @@ def _provider(voice_service: Any) -> Any:
 
 
 def status() -> dict[str, Any]:
-    """Whether narration can be transcribed here: ``code`` says why not (no speech model, no ffmpeg)."""
+    """Whether narration can be transcribed here: ``code`` says why not (no speech model)."""
 
     try:
         service = _voice()
@@ -61,8 +61,6 @@ def status() -> dict[str, Any]:
         return {"ready": False, "code": "narration_unavailable"}
     if not model.ready or not model.local:
         return {"ready": False, "code": "narration_no_model"}
-    if not service.ffmpeg_command():  # the decoder Dictate uses
-        return {"ready": False, "code": "narration_no_ffmpeg"}
     return {"ready": True, "code": ""}
 
 
@@ -103,7 +101,7 @@ def transcribe(conversation_id: str, demo_id: str, audio: bytes, content_type: s
         raise BrowserVoiceError("payload_too_large", status_code=413)
     ready = status()
     if not ready["ready"]:
-        raise BrowserVoiceError(ready["code"], status_code=503 if ready["code"] == "narration_no_ffmpeg" else 409)
+        raise BrowserVoiceError(ready["code"], status_code=409)
     recorded = demos.current(conversation_id)
     if recorded is None:
         raise demos.DemoError("demo_missing")

@@ -448,9 +448,9 @@ class BrowserDemoView(WireModel):
 
 
 class BrowserDemoNarration(WireModel):
-    """Whether narration can be transcribed on this computer (a local speech model and ffmpeg)."""
+    """Whether narration can be transcribed on this computer (a local speech model)."""
     ready: bool
-    code: Literal["", "narration_no_model", "narration_no_ffmpeg", "narration_unavailable"]
+    code: Literal["", "narration_no_model", "narration_unavailable"]
 
 
 class BrowserDemoPage(WireModel):

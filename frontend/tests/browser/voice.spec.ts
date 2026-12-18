@@ -1,4 +1,5 @@
 import { accessibility, expect, screenshot, test } from './evidence';
+import { fixtureHeaders } from './surface-helpers';
 import {
   blockFixtureServiceWorkers,
   composer,
@@ -291,6 +292,69 @@ test('Denied browser microphone permission keeps the draft and permits recovery'
   await expect(
     page.getByRole('button', { name: 'Dictate', exact: true }),
   ).toBeEnabled();
+});
+
+test('Talk without the voice it answers in names it, and makes way for Dictate (5.5.2 T31)', async ({
+  page,
+}, info) => {
+  const needs =
+    'Row-Bot needs the Kokoro voice to answer you. Set it up in Voice settings.';
+  const missing = async (code: string) =>
+    expect(
+      (
+        await page.request.post(`/__voice_needs_fixture/${code}`, {
+          headers: fixtureHeaders(),
+        })
+      ).ok(),
+    ).toBe(true);
+  info.annotations.push({
+    type: 'expected-console-error',
+    description: JSON.stringify({
+      owner: 'ConversationVoice',
+      fixture: 'voice_needs_fixture refuses two starts of Talk',
+      signature:
+        'Failed to load resource: the server responded with a status of 409 (Conflict)',
+      count: 2,
+    }),
+  });
+  await missing('kokoro_model_missing');
+  try {
+    await newConversation(page);
+    const talk = page.getByRole('button', { name: 'Talk', exact: true });
+    const row = page.getByRole('menuitem', { name: /Talk with Row-Bot/ });
+    const note = page.getByRole('alert').filter({ hasText: needs });
+    await talk.click();
+    await expect(row).toContainText(needs);
+    await row.click();
+    await expect(note).toBeVisible();
+
+    // Dictate works without that voice: the note goes, and its own line shows.
+    await page.getByRole('button', { name: 'Dictate', exact: true }).click();
+    await expect(page.getByText(/^Listening\./)).toBeVisible();
+    await expect(note).toHaveCount(0);
+    await page
+      .getByRole('button', { name: 'Finish dictation', exact: true })
+      .click();
+    await expect(composer(page)).toHaveValue('Browser dictated fixture text.');
+    await expect(note).toHaveCount(0);
+
+    await talk.click();
+    await row.click();
+    await note.getByRole('button', { name: 'Open Voice settings' }).click();
+    await expect(page).toHaveURL(/\/settings\/voice#voice-setup$/);
+    await expect(
+      page.getByRole('heading', { name: 'Voice', exact: true }),
+    ).toBeVisible();
+
+    // Installed there: the chat offers Talk again.
+    await missing('nothing');
+    await page.goBack();
+    await talk.click();
+    await expect(row).toBeVisible();
+    await expect(row).not.toContainText(needs);
+  } finally {
+    await missing('nothing');
+  }
 });
 
 test.describe('a Talk that can’t start, on a desktop', () => {
