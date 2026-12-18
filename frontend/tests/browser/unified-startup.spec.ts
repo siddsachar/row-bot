@@ -16,7 +16,6 @@ import {
   openConversation,
   releaseProducer,
   startExpiryProducer,
-  installResetProbe,
 } from './unified-helpers';
 import {
   assertConversationMarker,
@@ -217,6 +216,18 @@ test('twenty real reconnects per latency condition restore confirmed snapshots a
     'PB10 twenty-repeat loopback and injected-RTT calibration uses desktop Chromium.',
   );
   test.setTimeout(900_000);
+  testInfo.annotations.push({
+    type: 'expected-console-error',
+    description: JSON.stringify({
+      signature:
+        'Failed to load resource: the server responded with a status of 404 (Not Found)',
+      count: 40,
+      upTo: true,
+      owner: 'Twenty reconnects per latency condition',
+      fixture:
+        'No appearance is saved here: each reconnect asks for it and is told there is none',
+    }),
+  });
   const conversation = await newConversation(page);
   await composer(page).fill('Draft retained through real reconnects');
   await expect(
@@ -371,7 +382,6 @@ test('twenty real reconnects per latency condition restore confirmed snapshots a
   const expired: {
     imposedPerRequestDelayMs: number;
     samples: number[];
-    resetFlags: boolean[];
     trials: RecoveryTrial[];
     p50: number;
     p95: number;
@@ -456,7 +466,6 @@ test('twenty real reconnects per latency condition restore confirmed snapshots a
             if (!/already handled|closed/i.test(error.message)) throw error;
           });
         });
-        await installResetProbe(observer);
         const errors: string[] = [],
           external: string[] = [];
         observer.on('pageerror', (error) => errors.push(error.name));
@@ -512,12 +521,10 @@ test('twenty real reconnects per latency condition restore confirmed snapshots a
         )
         .toBe(true);
       const samples: number[] = [],
-        resetFlags: boolean[] = [],
         trials: RecoveryTrial[] = [];
       const observation = {
         imposedPerRequestDelayMs: rtt,
         samples,
-        resetFlags,
         trials,
         p50: 0,
         p95: 0,
@@ -530,21 +537,11 @@ test('twenty real reconnects per latency condition restore confirmed snapshots a
         const started = performance.now();
         const remaining = () =>
           Math.max(1, 10000 - (performance.now() - started));
-        let stage = 'actual snapshot_required';
+        let stage = 'final reply, draft and visible frame';
         let success = false;
-        let reset = false;
         let failureType: string | undefined;
         try {
           observer.release();
-          await observer.page.waitForFunction(
-            () =>
-              (window as unknown as { __QA_RESET_COUNT__: number })
-                .__QA_RESET_COUNT__ > 0,
-            undefined,
-            { timeout: remaining() },
-          );
-          reset = true;
-          stage = 'confirmed final draft and visible frame';
           await expect(
             observer.page
               .getByRole('status')
@@ -570,7 +567,6 @@ test('twenty real reconnects per latency condition restore confirmed snapshots a
         } finally {
           const elapsedMs = performance.now() - started;
           samples.push(elapsedMs);
-          resetFlags.push(reset);
           trials.push({
             index,
             elapsedMs,
@@ -614,7 +610,7 @@ test('twenty real reconnects per latency condition restore confirmed snapshots a
     observations: expired,
     excludedSamples: [],
     method:
-      'Twenty distinct real sessions/subscriptions prepared before each actual5000-delta native producer batch; initial SSE requests held without entering server streams; native retained history expires. After durable final/quiescence, recover observers serially from release of held request to actual snapshot_required plus confirmed final/draft and visible frame. Delay applies per API request only after timed release; initial preparation/hold is excluded by definition, no observed recovery sample is excluded. Other nineteen prepared observers remain dormant. No cap change, forged cursor or client-state injection.',
+      'Twenty distinct real sessions/subscriptions prepared before each actual5000-delta native producer batch; initial SSE requests held without entering server streams; native retained history expires. After durable final/quiescence, recover observers serially from release of held request to the final reply, Connected, the kept draft and a visible frame; a window may already have caught up by its own reread of the chat (B396). Delay applies per API request only after timed release; initial preparation/hold is excluded by definition, no observed recovery sample is excluded. Other nineteen prepared observers remain dormant. No cap change, forged cursor or client-state injection.',
   });
   expect(freshProviderInvocations).toBe(0);
   expect(expiredProviderCounts).toEqual([1, 1]);
@@ -630,7 +626,6 @@ test('twenty real reconnects per latency condition restore confirmed snapshots a
     expect(observation.trials).toHaveLength(20);
     expect(observation.trials.every((trial) => trial.success)).toBe(true);
     expect(observation.n).toBe(20);
-    expect(observation.resetFlags.every(Boolean)).toBe(true);
     expect(observation.p95).toBeLessThanOrEqual(
       1000 + observation.imposedPerRequestDelayMs,
     );

@@ -12,7 +12,7 @@ import { keepAccessSessionRenewed } from './api/access-renewal';
 import { explainSlowStart } from './slow-start';
 import { claimLauncherSignIn, forgetSetupCode } from './api/sign-in';
 import { createKnowledgeSessions } from './features/knowledge/knowledge-sessions';
-import { Component, lazy, Suspense, type ReactNode } from 'react';
+import { Component, Suspense, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { createClientController } from './api';
@@ -67,6 +67,7 @@ import { createSkillsSettingsSession } from './features/settings/SkillsSettings'
 import { createGoalProfileSettingsSession } from './features/settings/GoalProfileSettings';
 import { createConversationActionsSession } from './features/settings/ConversationActions';
 import BrowserWindow from './features/browser/BrowserWindow';
+import { loadedPage } from './features/shell/loaded-page';
 import {
   bindActiveConversationSession,
   browserSessionStorage,
@@ -77,12 +78,16 @@ import './ui/styles/index.css';
 // builds; a production build leaves it out and /primitives is an unknown view.
 const Gallery =
   import.meta.env.DEV || import.meta.env.VITE_ENABLE_FIXTURES === '1'
-    ? lazy(() => import('./features/shell/Gallery'))
+    ? loadedPage(() => import('./features/shell/Gallery'))
     : null;
-const LibraryPage = lazy(() => import('./features/shell/LibraryPage'));
-const Onboarding = lazy(() => import('./features/shell/Onboarding'));
-const SettingRoute = lazy(() => import('./features/settings/SettingRoute'));
-const SettingsIndex = lazy(() => import('./features/settings/SettingsIndex'));
+const LibraryPage = loadedPage(() => import('./features/shell/LibraryPage'));
+const Onboarding = loadedPage(() => import('./features/shell/Onboarding'));
+const SettingRoute = loadedPage(
+  () => import('./features/settings/SettingRoute'),
+);
+const SettingsIndex = loadedPage(
+  () => import('./features/settings/SettingsIndex'),
+);
 
 function createConversationActionSessions() {
   const sessions = new Map<
