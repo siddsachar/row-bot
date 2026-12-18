@@ -159,7 +159,7 @@ def _search_model_error(exc: Exception, provider: str) -> SearchModelError | Non
 
     status, unreachable, texts, link = 0, False, [], exc
     while link is not None and len(texts) < 8:
-        texts.append(str(link).lower())
+        texts.append(f"{link} {getattr(link, 'code', '')}".lower())
         for value in (getattr(link, "status_code", None), getattr(link, "code", None)):
             status = status or (value if type(value) is int else 0)
         unreachable = unreachable or isinstance(link, (httpx.TransportError, ConnectionError, TimeoutError))
