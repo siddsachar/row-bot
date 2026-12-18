@@ -72,7 +72,7 @@ test('offline and reconnect keep the compact draft without replaying a command',
     );
     // Row-Bot is on this computer: only its connection is said, never that
     // Row-Bot itself is offline.
-    await expect(page.getByText('Row-Bot is offline')).toHaveCount(0);
+    await expect(page.getByText(/is offline/)).toHaveCount(0);
     await expect(composer).toHaveValue(
       'Draft retained through deterministic network handoff',
     );

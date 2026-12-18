@@ -349,7 +349,7 @@ test('reduced motion and forced colours preserve a usable single conversation', 
     await expect(
       page.getByRole('status').filter({ hasText: /^Connected$/ }),
     ).toBeVisible();
-    await expect(page.getByText('Row-Bot is offline')).toHaveCount(0);
+    await expect(page.getByText(/is offline/)).toHaveCount(0);
   } finally {
     await context.setOffline(false);
   }

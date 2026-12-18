@@ -59,6 +59,7 @@ import {
   type MenuAction,
 } from '../../ui/primitives';
 import { useOverlay } from '../../ui/overlays';
+import { appPwaClient } from '../../pwa/client';
 import { useClientSelector, useRuntime } from '../../runtime';
 import { useBackgroundReady } from '../../shell-settled';
 import {
@@ -391,10 +392,10 @@ function connectionTitle(status: ClientStatus) {
       ? 'Connect to continue'
       : 'Connection interrupted';
 }
-function connectionHint(status: ClientStatus) {
-  return status === 'disconnected' ? (
-    <span> Sending and live updates resume when Row-Bot reconnects.</span>
-  ) : null;
+function connectionMessage(status: ClientStatus, message: string) {
+  return status === 'disconnected'
+    ? 'Disconnected. What you last saw is kept, and your unsent message stays on this device. Sending and live updates resume when Row-Bot reconnects.'
+    : message;
 }
 /**
  * A reconnect fixes itself, maybe after minutes (SB9): a calm notice that says
@@ -792,6 +793,15 @@ export default function Workspace() {
             panelPresentation(layout, panel) === 'tab',
         )
       : undefined;
+  // Home and an open chat have the connection banner. On other pages, and
+  // behind a full panel or terminal, the app's own offline line says it.
+  const bannerShown =
+    state.status === 'disconnected' &&
+    (homeOpen || !(routeOpen || compact || terminalSheet));
+  useLayoutEffect(() => {
+    appPwaClient.showBanner(bannerShown);
+    return () => appPwaClient.showBanner(false);
+  }, [bannerShown]);
   useEffect(() => {
     if (
       routeConversation &&
@@ -2129,8 +2139,7 @@ export default function Workspace() {
             title={connectionTitle(state.status)}
             action={connectionAction}
           >
-            <span>{state.error.message}</span>
-            {connectionHint(state.status)}
+            {connectionMessage(state.status, state.error.message)}
           </ErrorState>
         ) : null}
         <Group
@@ -2268,8 +2277,10 @@ export default function Workspace() {
                             title={connectionTitle(state.status)}
                             action={connectionAction}
                           >
-                            <span>{state.error.message}</span>
-                            {connectionHint(state.status)}
+                            {connectionMessage(
+                              state.status,
+                              state.error.message,
+                            )}
                           </ErrorState>
                         ) : null}
                         <Conversation

@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import { createElement } from 'react';
@@ -106,7 +106,14 @@ it('keeps a noncritical registration failure out of the way while warning when o
   expect(screen.getByTestId('pwa-status')).not.toBeVisible();
   value.setOnline(false);
   value.event('offline');
-  expect(await screen.findByText(/unsent draft stays/i)).toBeVisible();
+  const offline = 'This device is offline. Your unsent message is kept.';
+  expect(await screen.findByText(offline)).toBeVisible();
+  // The workspace's banner says it now: once is enough.
+  act(() => client.showBanner(true));
+  expect(screen.queryByText(offline)).toBeNull();
+  expect(screen.getByTestId('pwa-status')).not.toBeVisible();
+  act(() => client.showBanner(false));
+  expect(screen.getByText(offline)).toBeVisible();
 });
 
 it('ignores a late registration result after its presentation owner is gone', async () => {
@@ -227,7 +234,7 @@ it('presents stable offline and explicit update controls', async () => {
       'offline',
     ),
   );
-  expect(screen.getByText(/unsent draft stays/i)).toBeVisible();
+  expect(screen.getByText(/^This device is offline/)).toBeVisible();
   value.setOnline(true);
   value.event('online');
   expect(await screen.findByTestId('pwa-apply-update')).toBeVisible();
