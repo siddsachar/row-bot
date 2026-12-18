@@ -137,6 +137,44 @@ def test_developer_write_file_records_agent_change(tmp_path, monkeypatch, reload
         tool_context.reset_context(tokens)
 
 
+def test_developer_write_file_stops_before_it_cuts_a_long_file_and_keeps_its_line_endings(
+    tmp_path, monkeypatch, reload_for_data_dir
+):
+    storage, tool_context, _edits, change_ledger, sandbox_runtime, developer_tool = _fresh_modules(tmp_path, reload_for_data_dir)
+    repo = tmp_path / "repo"
+    _init_repo(repo)
+    long_file = repo / "policy.md"
+    original = b"".join(b"POLICY-%04d\n" % n for n in range(2000))
+    long_file.write_bytes(original)
+    workspace = storage.add_or_update_local_workspace(str(repo))
+    storage.set_workspace_approval_mode(workspace.id, "full")
+    thread_id = storage.ensure_workspace_thread(workspace.id)
+    tokens = tool_context.set_context(workspace_id=workspace.id, thread_id=thread_id)
+    try:
+        for path in ("policy.md", "a/policy.md"):
+            stopped = developer_tool._write_file(path, "POLICY-0000\n")
+            assert stopped.startswith("Error: nothing was written") and "developer_apply_patch" in stopped
+        assert long_file.read_bytes() == original
+        assert change_ledger.list_change_sets(workspace_id=workspace.id, thread_id=thread_id) == []
+
+        # The sandbox's own copy of the file is protected the same way, before Docker is reached.
+        shadow = sandbox_runtime.sandbox_shadow_path(workspace.id)
+        shadow.mkdir(parents=True)
+        (shadow / "policy.md").write_bytes(original)
+        storage.set_workspace_execution_settings(workspace.id, execution_mode="docker")
+        assert developer_tool._write_file("policy.md", "POLICY-0000\n").startswith("Error: nothing was written")
+        assert (shadow / "policy.md").read_bytes() == original
+        storage.set_workspace_execution_settings(workspace.id, execution_mode="local")
+
+        assert "change set" in developer_tool._write_file("policy.md", "one\ntwo\n", allow_shorter=True)
+        assert long_file.read_bytes() == b"one\ntwo\n"
+        change = change_ledger.list_change_sets(workspace_id=workspace.id, thread_id=thread_id)[0]
+        developer_tool._revert_change_set(change.id)
+        assert long_file.read_bytes() == original
+    finally:
+        tool_context.reset_context(tokens)
+
+
 def test_developer_ordinary_write_policy_allows_ask_and_auto_but_blocks_block(
     tmp_path,
     monkeypatch,

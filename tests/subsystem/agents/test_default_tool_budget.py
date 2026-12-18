@@ -28,8 +28,10 @@ pytestmark = pytest.mark.subsystem
 # owner chose about 36,000 to keep the helper, page, wait, process and setup tools bound, with room for the
 # next few tools: the plain chat was 35,920 when this was set (16 Nov 2026). Raised to 39,000 (4 Dec 2026, 5.4.1)
 # to bind sandbox (1,848 characters, its detail in its help action): offered on demand, the model reached for one
-# in 3 of 15 runs where the person wanted something tried or shown safely; bound, in 13 to 15 of 15.
-BUDGET = 39_000
+# in 3 of 15 runs where the person wanted something tried or shown safely; bound, in 13 to 15 of 15. Raised to 40,000
+# (18 Dec 2026, 5.5.2) for workspace_edit_file and the write tool's stop (about 830 characters): without a way to edit
+# part of a file, a model rewrote a 2,003-line file with its first 25 lines (GitHub #1495).
+BUDGET = 40_000
 SNAPSHOT = Path(__file__).resolve().parents[2] / "snapshots" / "tools" / "plain_chat_tool_set.txt"
 OPTIONAL_DEFAULT_MODULES = ("row_bot.tools.developer_tool", "row_bot.tools.chart_tool", "row_bot.tools.browser_tool")
 MODEL = "anthropic:claude-test"

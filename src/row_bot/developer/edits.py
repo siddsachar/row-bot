@@ -12,6 +12,7 @@ import sys
 import time
 import uuid
 
+from row_bot import text_files
 from row_bot.developer import change_ledger
 from row_bot.developer.change_ledger import ChangeSet, FileChange
 from row_bot.developer.sandbox import ApprovalDecision, decide_action
@@ -673,7 +674,8 @@ def write_file_to_workspace(
             raise ValueError("file_revision_conflict")
     before_text = target.read_text(encoding="utf-8", errors="replace") if target.exists() else None
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(content, encoding="utf-8")
+    old = target.read_bytes() if target.exists() else None
+    target.write_bytes(text_files.encode_like(content, old, suffix=target.suffix))
     after_text = target.read_text(encoding="utf-8", errors="replace")
     action = "create" if before_text is None else "update"
     change_set = change_ledger.record_change_set(
@@ -719,6 +721,9 @@ def revert_change_set(workspace_id: str, change_set_id: str) -> str:
         target = _validate_relative_path(root, file_change.path, strip_git_prefix=False)
         if file_change.before_text is None:
             target.unlink(missing_ok=True)
+            continue
+        if target.exists():
+            target.write_bytes(text_files.encode_like(file_change.before_text, target.read_bytes()))
             continue
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(file_change.before_text, encoding="utf-8")
