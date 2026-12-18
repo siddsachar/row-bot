@@ -91,6 +91,14 @@ class GitHubAccountStatus:
     settings_message: str = ""
 
 
+def no_account(status: GitHubAccountStatus) -> bool:
+    """Nobody signed in to GitHub: the check found no credential, only whether public GitHub answers."""
+    if status.state in {GITHUB_STATE_NOT_CONFIGURED, GITHUB_STATE_ANONYMOUS}:
+        return True
+    return not getattr(status, "source", "") and status.state in {
+        GITHUB_STATE_RATE_LIMITED, GITHUB_STATE_SECONDARY_LIMITED, GITHUB_STATE_OFFLINE}
+
+
 def resolve_github_token(*, include_cli: bool = True, use_cache: bool = True) -> GitHubToken:
     """Return the best available GitHub token without logging or exposing it."""
     now = time.time()

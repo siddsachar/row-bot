@@ -7,7 +7,7 @@
 Row-Bot 5.5.2 lets you see what it does on your computer. When it uses an app, Buddy shows where it will click before
 it clicks, and its pill has Stop. On Windows, computer use now really types and draws. On a Mac, its two permissions
 are one guided step. Google, Outlook, Slack, Discord and Telegram are quicker to connect, and Documents are easier to
-find. 5.5.2 arrives through background updates.
+find. 5.5.2 arrives through background updates. If the Updates page keeps loading after the restart, reload it.
 
 ### Buddy Shows Where Row-Bot Works
 
@@ -128,6 +128,12 @@ find. 5.5.2 arrives through background updates.
 
 ### Fixes
 
+- **Needs you** - an app package that won't load no longer empties Needs you on Home. It's listed there, beside
+  everything else that needs you, and the update notice shows again. (#1497)
+- **GitHub** - a new Row-Bot lists GitHub as an app to connect, not as Ready, until you sign in. Public repositories
+  still work without an account. (#1497)
+- **Updated to** - after you install a newer version yourself, Settings › Updates no longer says it was updated to the
+  older one. (#1497)
 - **Claude plan** - Home says Claude signed you out only after you used Claude in Row-Bot. (#1468)
 - **Subscriptions** - a sign-in that connects in the dialog says Connected. (#1467)
 - **Updates on a Mac** - a Mac whose menu-bar app is older than 5.5.1 is offered the full installer. (#1458)

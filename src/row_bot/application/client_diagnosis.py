@@ -257,7 +257,8 @@ def fix_for_check(check_id: str, entry: dict[str, Any]) -> dict[str, Any] | None
     name = entry["name"]
     if check_id.startswith("channel:"):
         channel = channel_id(check_id.removeprefix("channel:"))
-        href = f"/settings/apps/{channel}"
+        # A package's channel can have any name; one a link can't carry opens Apps.
+        href = f"/settings/apps/{channel}" if re.fullmatch(r"[A-Za-z0-9._:-]{1,120}", channel) else "/settings/apps"
         if entry["status"] == "warn" and entry["detail"] == "Stopped":
             return _fix("restart_channel", href, name, channel)
         return _fix("open", href, name)

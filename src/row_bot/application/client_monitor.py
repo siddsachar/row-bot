@@ -337,6 +337,10 @@ def _problem(problem_id: str, title: str, detail: str, place: str,
     }
 
 
+# What a problem's link may carry as is (``ProblemFix.href``): a folder's or a package's own name may not fit it.
+_APP_ID = re.compile(r"[A-Za-z0-9._:-]{1,120}")
+
+
 def _open(href: str, name: str) -> dict[str, Any]:
     return {"kind": "open", "href": href, "target": None, "name": _bounded(name, 128)}
 
@@ -361,7 +365,7 @@ def _channel_problems() -> list[dict[str, str]]:
                 continue
             reader = getattr(channel, "link_status", None)
             link = reader() if callable(reader) else None
-            sheet = _open(f"/settings/apps/{name}", label)
+            sheet = _open(f"/settings/apps/{name}" if _APP_ID.fullmatch(name) else "/settings/apps", label)
             if isinstance(link, dict) and link.get("state") in {"starting", "scan"}:
                 problems.append(_problem(f"channel:{name}", f"{label} is waiting for a scan",
                     "Scan its code on its page in Settings › Apps to link your phone.", "channels", sheet))
@@ -415,10 +419,11 @@ def _plugin_problems() -> list[dict[str, str]]:
                 continue
         except Exception:
             pass
-        from urllib.parse import urlencode
-        problems.append(_problem(f"plugin:{result.plugin_id}", f"{result.plugin_id} didn't load",
-            "Open it in Apps to see what it needs.", "plugins",
-            _open("/settings/apps/item?" + urlencode({"id": "plugin:" + result.plugin_id}), "Apps")))
+        # A package whose manifest can't be read goes by its folder's name, which can be anything.
+        item_id = f"plugin:{result.plugin_id}"
+        href = f"/settings/apps/item?id={item_id}" if _APP_ID.fullmatch(item_id) else "/settings/apps"
+        problems.append(_problem(item_id, f"{result.plugin_id} didn't load",
+            "Open it in Apps to see what it needs.", "plugins", _open(href, "Apps")))
     return problems
 
 
@@ -463,7 +468,6 @@ _MCP_FAILED = {"failed", "error", "sdk_missing", "dependency_missing", "cleanup_
 # An app that is on but can't be used until the person acts, in words.
 _APP_NEEDS = {"needs_sign_in": "Sign in to {}", "needs_key": "{} needs its key",
               "attention": "{} needs attention"}
-_APP_ID = re.compile(r"[A-Za-z0-9._:-]{1,120}")
 
 
 def _app_problems() -> list[dict[str, Any]]:

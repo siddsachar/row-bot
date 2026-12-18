@@ -1600,8 +1600,6 @@ _GITHUB_STATES = {
     "invalid_token": "invalid",
     "configured_unchecked": "configured_unchecked",
     "offline": "configured_unchecked",
-    "anonymous": "not_configured",
-    "not_configured": "not_configured",
 }
 
 
@@ -1617,6 +1615,8 @@ def _github_state() -> str:
         status = github_account.shared_github_status()
     except Exception:
         return "unavailable"
+    if github_account.no_account(status):
+        return "not_configured"
     return _GITHUB_STATES.get(status.state, "configured_unchecked")
 
 
