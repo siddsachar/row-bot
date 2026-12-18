@@ -38,10 +38,10 @@ MAX_AUTO_LOADED_SKILLS = 5
 _state_lock = threading.RLock()
 ADDITIONAL_SUGGESTION_MIN_RATIO = 0.85
 _STOPWORDS = {
-    "about", "actually", "after", "all", "and", "are", "around", "but",
+    "about", "actually", "after", "all", "and", "are", "around", "bigger", "but",
     "can", "decent", "every", "find", "for", "from", "give", "going", "has",
-    "have", "into", "less", "look", "looking", "make", "more", "need", "not",
-    "now", "obvious", "one", "page", "please", "real", "right", "should",
+    "have", "into", "larger", "less", "look", "looking", "make", "more", "need", "not",
+    "now", "obvious", "one", "page", "please", "real", "right", "should", "smaller",
     "that", "the", "then", "these", "this", "those", "under", "understand",
     "use", "using", "want", "wants", "what", "when", "whether", "will",
     "with", "you", "your",

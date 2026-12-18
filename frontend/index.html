@@ -33,9 +33,28 @@
   </head>
   <body>
     <div id="root">
-      <p role="status" style="padding: 24px; font: 16px system-ui">
-        Opening your workspace…
-      </p>
+      <!-- Shown before any of the app has loaded, so its look is its own: the theme's colours are set above. -->
+      <div
+        role="status"
+        style="
+          box-sizing: border-box;
+          min-height: 100vh;
+          min-height: 100dvh;
+          display: grid;
+          place-content: center;
+          justify-items: center;
+          gap: 8px;
+          padding: 32px 24px;
+          text-align: center;
+          font: 15px/24px var(--font-sans, system-ui);
+          color: var(--text-secondary);
+        "
+      >
+        <strong
+          style="font-size: 17px; font-weight: 600; color: var(--text-primary)"
+          >Opening your workspace…</strong
+        >
+      </div>
     </div>
     <noscript
       >Row-Bot needs JavaScript. Turn it on for this page and reload.</noscript
