@@ -197,6 +197,11 @@ it('explains disconnected conversation state, preserves the local draft, and res
     'conversation-b',
   );
   expect(screen.getByText('Connection interrupted')).toBeVisible();
+  // Nor does it look like a new, empty chat.
+  expect(
+    screen.getByText('This chat opens when Row-Bot reconnects.'),
+  ).toBeVisible();
+  expect(screen.queryByText('What would you like to work on?')).toBeNull();
   expect(appPwaClient.getSnapshot().bannerShown).toBe(true);
   await act(async () =>
     fireEvent.click(screen.getByRole('button', { name: 'To the chat' })),
