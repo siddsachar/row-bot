@@ -1272,6 +1272,27 @@ def test_a_failed_cua_check_says_so_and_logs_why_without_the_user_name(api, monk
     assert line.exc_info is None
 
 
+@pytest.mark.parametrize("field", ["vectors.rebuild", "memory_index.rebuild"])
+def test_a_rebuild_refused_by_the_search_model_says_why_and_how_to_fix_it(api, monkeypatch, field):
+    """T34: with a refused key, Rebuild said "Row-Bot couldn't confirm that" and left it at that."""
+    from row_bot import documents, knowledge_graph
+    from row_bot.embedding_providers import SearchModelError
+
+    client, headers, _data, _ = api
+
+    def refused(**_kwargs):
+        raise SearchModelError("search_key_refused", "openai")
+
+    monkeypatch.setattr(documents, "rebuild_vector_store_from_vault", refused)
+    monkeypatch.setattr(knowledge_graph, "rebuild_index", refused)
+    request = {"settings_revision": client.get(BASE, headers=headers).json()["revision"], "page": "documents",
+               "field": field, "value": True}
+    body = _execute(client, headers, request, _review(client, headers, request), str(uuid4())).json()
+    assert body["status"] == "rejected"
+    assert body["action_result"] == {"code": "failed", "message": "OpenAI refused the API key saved in Row-Bot.",
+                                     "remediation": "Check it in Settings › Models, or save a new one."}
+
+
 def test_system_cua_override_requires_disclosure_and_redacts_path(api, monkeypatch):
     from row_bot.application.settings_commands import _apply, _intent
     from row_bot.computer_use import readiness

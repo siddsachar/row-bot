@@ -103,7 +103,12 @@ class MemoryRecallDecision:
     trace: dict[str, Any] = field(default_factory=dict)
 
 
-def _fallback_next_action(code: str) -> str:
+def fallback_next_action(code: str) -> str:
+    """How the person fixes a search by meaning that failed."""
+    from row_bot.embedding_providers import search_model_fix
+
+    if fix := search_model_fix(code):
+        return fix
     if code == "memory_index_pending":
         return ("It catches up by itself. If this keeps showing, open Settings › Documents › Advanced, "
                 "then under Memory index choose Rebuild.")
@@ -130,6 +135,13 @@ def _fallback_cause(code: str, detail: str) -> tuple[str, str]:
     return code, detail
 
 
+def recall_fallback_words(diagnostics: dict[str, Any]) -> str:
+    """Why searching memories by meaning failed, and how the person fixes it."""
+    code, detail = _fallback_cause(str(diagnostics.get("semantic_fallback_code") or ""),
+                                   str(diagnostics.get("semantic_fallback_detail") or ""))
+    return f"{detail} {fallback_next_action(code)}".strip()
+
+
 def _publish_fallback_notice(
     *,
     code: str,
@@ -143,7 +155,7 @@ def _publish_fallback_notice(
         "title": "Memory search is limited",
         "message": "Row-Bot matched your memories by their words, not their meaning, and continued.",
         "detail": detail or "Searching memories by meaning isn't available right now.",
-        "action": _fallback_next_action(code),
+        "action": fallback_next_action(code),
         "thread_id": str(thread_id or ""),
         "generation_id": str(generation_id or ""),
     }

@@ -339,11 +339,18 @@ def _save_memory(category: str, subject: str, content: str, tags: str = "") -> s
 
 def _search_memory(query: str, category: str = "") -> str:
     """Search memories using hybrid retrieval (FAISS + graph expansion + SQL LIKE)."""
-    results = kg.retrieve_memory_candidates(query, top_k=10, threshold=0.3)
+    how: dict[str, object] = {}
+    results = kg.retrieve_memory_candidates(query, top_k=10, threshold=0.3, diagnostics=how)
     if category:
         cat = category.lower().strip()
         results = [m for m in results
                    if m.get("category", m.get("entity_type", "")) == cat]
+    if not results and how.get("semantic_status") == "fallback":
+        # The search by meaning failed: "nothing found" would be wrong, and the person can fix it (T34).
+        from row_bot.memory_policy import recall_fallback_words
+
+        return ("No memory contains those words, and searching by meaning isn't working, so one may still exist. "
+                + recall_fallback_words(how))
     if not results:
         return "No memories found matching that query."
     kg.touch_recalled([m["id"] for m in results if m.get("id")])
