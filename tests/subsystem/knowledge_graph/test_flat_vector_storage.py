@@ -22,29 +22,6 @@ def payload(*, magic=b"IxF2", dimension=2, count=1, trained=True,
                            "<" + "f" * len(values), *values)
 
 
-@pytest.mark.parametrize("metric", ["l2", "inner_product"])
-def test_trusted_native_writer_roundtrip_without_native_deserialization(tmp_path, monkeypatch, metric):
-    import faiss
-
-    index = faiss.IndexFlatL2(2) if metric == "l2" else faiss.IndexFlatIP(2)
-    original = np.array([[0.25, -0.5], [1.0, 0.0]], dtype=np.float32)
-    index.add(original)
-    target = tmp_path / "trusted.faiss"
-    faiss.write_index(index, str(target))
-
-    def forbidden(*_args, **_kwargs):
-        raise AssertionError("Native index deserialization invoked")
-
-    monkeypatch.setattr(faiss, "read_index", forbidden)
-    monkeypatch.setattr(faiss, "deserialize_index", forbidden)
-    decoded = decode_flat_vectors(target.read_bytes(), expected_dimension=2,
-                                  expected_count=2, expected_metric=metric)
-    assert (decoded.dimension, decoded.count, decoded.metric) == (2, 2, metric)
-    np.testing.assert_array_equal(decoded.vectors, original)
-    assert decoded.vectors.dtype == np.dtype("<f4")
-    assert not decoded.vectors.flags.writeable
-
-
 def test_read_only_bytes_view_retains_its_source():
     data = payload()
     decoded = decode_flat_vectors(data)

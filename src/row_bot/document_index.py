@@ -1,4 +1,4 @@
-"""Transactional, per-document FAISS shards with legacy-read compatibility."""
+"""Transactional, per-document vector shards with legacy-read compatibility."""
 
 from __future__ import annotations
 
@@ -20,11 +20,19 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
 
+import numpy as np
 from langchain_core.documents import Document
 
 from row_bot.data_paths import get_row_bot_data_dir
 from row_bot.document_jobs import INDEX_SEGMENT_CHUNKS
-from row_bot.flat_vector_storage import MAX_VECTOR_BYTES, decode_flat_vectors
+from row_bot.flat_vector_storage import (
+    MAX_VECTOR_BYTES,
+    FlatVectors,
+    decode_flat_vectors,
+    nearest,
+    read_at_most,
+    write_flat_vectors,
+)
 from row_bot.embedding_config import (
     active_embedding_metadata,
     get_embedding_config,
@@ -51,7 +59,7 @@ def _bounded_file(directory: pathlib.Path, name: str, limit: int) -> bytes:
     if resolved.parent != directory.resolve():
         raise ValueError("Index file escapes its managed directory")
     with resolved.open("rb") as handle:
-        value = handle.read(limit + 1)
+        value = read_at_most(handle, limit)
     if len(value) > limit:
         raise ValueError("Index file exceeds the safe read budget; rebuild required")
     return value
@@ -93,7 +101,7 @@ class _LegacyRecord:
 
 
 def _legacy_metadata(data: bytes) -> tuple[dict[str, Any], dict[int, str]]:
-    """Decode only the historical FAISS docstore data grammar, without unpickling.
+    """Decode only the historical LangChain docstore data grammar, without unpickling.
 
     GLOBAL names are checked literals and NEWOBJ/BUILD become inert records.
     No import, callable, reducer, extension, persistent ID or state hook runs.
@@ -188,7 +196,7 @@ def _legacy_metadata(data: bytes) -> tuple[dict[str, Any], dict[int, str]]:
             raise ValueError(f"Unsupported legacy metadata opcode {name}; rebuild required")
     value = stack[0]
     if type(value) is not tuple or len(value) != 2:
-        raise ValueError("Invalid legacy FAISS metadata")
+        raise ValueError("Invalid legacy index metadata")
     docstore, mapping = value
     if type(docstore) is not _LegacyRecord or docstore.name != "InMemoryDocstore":
         raise ValueError("Invalid legacy docstore")
@@ -212,18 +220,25 @@ def _legacy_metadata(data: bytes) -> tuple[dict[str, Any], dict[int, str]]:
     return _plain_metadata(documents), mapping
 
 
+@dataclass(frozen=True)
+class _Segment:
+    """One segment in memory: its vectors and, for each row, its chunk. A search only reads it."""
+
+    found: FlatVectors
+    chunks: list[Document]
+
+    def search(self, query_vector: list[float], k: int) -> list[tuple[Document, float]]:
+        query = np.asarray(query_vector, dtype=np.float32)
+        return [(self.chunks[row], score) for row, score in nearest(self.found, query, k)]
+
+
 def _load_safe_segment(
     directory: pathlib.Path,
-    embedding: Any,
     *,
     expected_dimension: int | None = None,
     expected_count: int | None = None,
-) -> Any:
+) -> _Segment:
     """Load validated flat numeric vectors and JSON or inert legacy metadata."""
-    from langchain_community.docstore.in_memory import InMemoryDocstore
-    from langchain_community.vectorstores import FAISS
-    from langchain_community.vectorstores.faiss import dependable_faiss_import
-
     if (directory / "index.json").exists():
         payload = json.loads(_bounded_file(directory, "index.json", _METADATA_LIMIT))
         if type(payload) is not dict or payload.get("version") != 1:
@@ -245,7 +260,7 @@ def _load_safe_segment(
         raise ValueError("Vector file and metadata generation disagree; rebuild required")
     decoded = decode_flat_vectors(data, expected_dimension=expected_dimension,
                                   expected_count=expected_count)
-    dimension, total = decoded.dimension, decoded.count
+    total = decoded.count
     if type(documents) is not dict or len(documents) != total or len(mapping) != total:
         raise ValueError("Vector and document counts disagree; rebuild required")
     if any(type(key) is not int or key < 0 or key >= total for key in mapping):
@@ -260,28 +275,20 @@ def _load_safe_segment(
         if type(metadata) is not dict or document.get("id") is not None and type(document["id"]) is not str:
             raise ValueError("Invalid indexed document metadata")
         rows[identifier] = Document(page_content=document["page_content"], metadata=metadata, id=document.get("id"))
-    faiss = dependable_faiss_import()
-    native = faiss.IndexFlatL2(dimension) if decoded.metric == "l2" else faiss.IndexFlatIP(dimension)
-    native.add(decoded.vectors)
-    return FAISS(embedding, native, InMemoryDocstore(rows), mapping)
+    return _Segment(decoded, [rows[mapping[row]] for row in range(total)])
 
 
-def _save_safe_segment(store: Any, directory: pathlib.Path) -> None:
-    """Write only JSON document metadata alongside the existing flat vector file."""
-    from langchain_community.vectorstores.faiss import dependable_faiss_import
-
-    identifiers = [store.index_to_docstore_id[i] for i in range(store.index.ntotal)]
-    rows = {}
-    for identifier in identifiers:
-        document = store.docstore.search(identifier)
-        rows[identifier] = {
-            "id": document.id,
-            "page_content": document.page_content,
-            "metadata": _plain_metadata(document.metadata),
-        }
+def _save_safe_segment(chunks: list[Document], vectors: Any, directory: pathlib.Path) -> None:
+    """Write the chunks as JSON beside the flat vector file, then read both back."""
+    identifiers = [chunk.id or str(uuid4()) for chunk in chunks]
+    if len(set(identifiers)) != len(identifiers):
+        raise ValueError("Two chunks of a document have the same ID")
+    rows = {
+        identifier: {"id": identifier, "page_content": chunk.page_content, "metadata": _plain_metadata(chunk.metadata)}
+        for identifier, chunk in zip(identifiers, chunks, strict=True)
+    }
     directory.mkdir(parents=True, exist_ok=False)
-    faiss = dependable_faiss_import()
-    faiss.write_index(store.index, str(directory / "index.faiss"))
+    write_flat_vectors(directory / "index.faiss", vectors, "l2")
     vector_data = _bounded_file(directory, "index.faiss", _VECTOR_LIMIT)
     payload = {
         "version": 1,
@@ -292,12 +299,7 @@ def _save_safe_segment(store: Any, directory: pathlib.Path) -> None:
     if len(json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True).encode("utf-8")) + 1 > _METADATA_LIMIT:
         raise ValueError("Index metadata exceeds safe publication budget")
     _atomic_write_json(directory / "index.json", payload)
-    _load_safe_segment(
-        directory,
-        store.embedding_function,
-        expected_dimension=store.index.d,
-        expected_count=store.index.ntotal,
-    )
+    _load_safe_segment(directory, expected_dimension=vectors.shape[1], expected_count=len(chunks))
 
 
 def _empty_manifest() -> dict[str, Any]:
@@ -431,8 +433,7 @@ def build_unpublished_document(
     embedding_metadata: dict[str, Any] | None = None,
     segment_chunks: int = INDEX_SEGMENT_CHUNKS,
 ) -> dict[str, Any]:
-    """Build fixed-size FAISS segments under an unpublished work directory."""
-    from langchain_community.vectorstores import FAISS
+    """Build fixed-size segments under an unpublished work directory."""
     from row_bot.documents import iter_chunk_batches
 
     if work_document_dir.exists():
@@ -440,24 +441,24 @@ def build_unpublished_document(
     work_document_dir.mkdir(parents=True, exist_ok=False)
 
     segment_number = 0
-    segment_count = 0
     total_chunks = 0
-    segment_store = None
+    waiting: list[Document] = []
+    vectors: list[np.ndarray] = []
     segments: list[dict[str, Any]] = []
 
     def save_segment() -> None:
-        nonlocal segment_number, segment_count, segment_store
-        if segment_store is None or segment_count == 0:
+        nonlocal segment_number
+        if not waiting:
             return
         if check_cancelled:
             check_cancelled()
         name = f"segment-{segment_number:04d}"
         segment_path = work_document_dir / name
-        _save_safe_segment(segment_store, segment_path)
-        segments.append({"name": name, "chunk_count": segment_count})
+        _save_safe_segment(waiting, np.concatenate(vectors), segment_path)
+        segments.append({"name": name, "chunk_count": len(waiting)})
         segment_number += 1
-        segment_count = 0
-        segment_store = None
+        waiting.clear()
+        vectors.clear()
 
     try:
         batches = iter_chunk_batches(chunks)
@@ -466,11 +467,11 @@ def build_unpublished_document(
                 check_cancelled()
             if not part:
                 continue
-            if segment_store is None:
-                segment_store = FAISS.from_documents(part, embedding=embedding)
-            else:
-                segment_store.add_documents(part)
-            segment_count += len(part)
+            embedded = np.asarray(embedding.embed_documents([chunk.page_content for chunk in part]), dtype=np.float32)
+            if embedded.ndim != 2 or len(embedded) != len(part):
+                raise ValueError("The search model didn't return one vector for each part of the document")
+            waiting.extend(part)
+            vectors.append(embedded)
             total_chunks += len(part)
             if progress:
                 progress(total_chunks)
@@ -657,17 +658,16 @@ class DocumentVectorStoreFacade:
         query_vector: list[float] | None = None
         query_failed = False
 
-        def search_store(store: Any) -> list[tuple[Document, float]]:
+        def search_store(store: _Segment) -> list[tuple[Document, float]]:
             nonlocal query_vector, query_failed
-            if not store.index.ntotal:
+            if not store.found.count:
                 return []
             if query_failed:
                 return []
             if query_vector is None:
                 try:
-                    # Use FAISS's existing Embeddings/callable compatibility,
-                    # once per request after a readable store is admitted.
-                    raw = store._embed_query(query)
+                    # Once per request, after a readable store is admitted.
+                    raw = embedding.embed_query(query)
                     if not 0 < len(raw) <= 65536:
                         raise ValueError("Invalid query vector shape")
                     vector = [float(value) for value in raw]
@@ -679,9 +679,9 @@ class DocumentVectorStoreFacade:
                     # segment. Keep the existing graceful failure behavior.
                     query_failed = True
                     raise
-            if len(query_vector) != store.index.d:
+            if len(query_vector) != store.found.dimension:
                 raise ValueError("Query vector and document index dimension disagree")
-            return store.similarity_search_with_score_by_vector(query_vector, k=k)
+            return store.search(query_vector, k)
 
         def retain_candidate(
             candidate: tuple[float, tuple[float, str, str, int, int], Document],
@@ -730,7 +730,6 @@ class DocumentVectorStoreFacade:
                         raise ValueError("Segment escapes its managed document generation")
                     store = _load_safe_segment(
                         segment_dir,
-                        embedding,
                         expected_dimension=active.get("dimension"),
                         expected_count=segment.get("chunk_count"),
                     )
@@ -773,7 +772,6 @@ class DocumentVectorStoreFacade:
                 }
                 legacy = _load_safe_segment(
                     self.legacy_root,
-                    embedding,
                     expected_dimension=active.get("dimension"),
                 )
                 for document, raw_score in search_store(legacy):
@@ -793,7 +791,7 @@ class DocumentVectorStoreFacade:
         return candidates
 
     def clear_cache(self) -> None:
-        """The facade intentionally retains no loaded FAISS segments."""
+        """The facade intentionally retains no loaded segments."""
 
 
 def remove_document_shard(

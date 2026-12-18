@@ -1,4 +1,4 @@
-"""Document retrieval tool — searches the local FAISS vector store."""
+"""Document retrieval tool — searches the local document index."""
 
 from __future__ import annotations
 
