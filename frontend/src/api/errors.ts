@@ -577,6 +577,26 @@ const CATALOG: Record<string, Entry> = {
     'retry',
     RETRY,
   ],
+  operation_cut_short: [
+    "This was cut short, so Row-Bot can't tell if it finished. Check how it is now, then try again.",
+    'review',
+  ],
+  channel_test_cut_short: [
+    'This may have been sent. Check the channel before you try again.',
+    'review',
+  ],
+  custom_tool_test_cut_short: [
+    'This command may have run. Check what it changed before you try again.',
+    'review',
+  ],
+  push_cut_short: [
+    "This may have been pushed. Check the branch on the repository's site before you try again.",
+    'review',
+  ],
+  pull_request_cut_short: [
+    "This may have been opened. Check the pull requests on the repository's site before you try again.",
+    'review',
+  ],
   operation_uncertain: [
     "Row-Bot couldn't confirm whether that finished. Check again before doing anything new.",
     'review',
@@ -3602,6 +3622,12 @@ export function clientError(value: unknown): ClientError {
     recovery: 'retry',
     action: RETRY,
   };
+}
+
+/** The words for a change that was cut short, or ''. Nothing runs it any more: its page stops waiting for it. */
+export function cutShort(value: unknown): string {
+  const { code, message } = clientError(value);
+  return code.endsWith('cut_short') ? message : '';
 }
 
 export function failureStatus(error: ClientError): ClientStatus {

@@ -69,7 +69,7 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react';
-import { clientError } from '../../api/errors';
+import { clientError, cutShort } from '../../api/errors';
 import { useWakeWordAvailable } from '../voice/WakeWord';
 import { announceWakeWord } from '../voice/wake-word';
 import { usePlace, type PlaceWords } from '../../api/place';
@@ -689,7 +689,13 @@ export function SavedSetting({
         );
       }
     } catch (cause) {
-      if (!abort.current.signal.aborted) setError(clientError(cause).message);
+      if (abort.current.signal.aborted) return;
+      setError(clientError(cause).message);
+      if (cutShort(cause)) {
+        setPendingCommand('');
+        setNotice('');
+        showSavedState(mutation);
+      }
     } finally {
       setBusy('');
     }
@@ -924,8 +930,6 @@ function ReviewedSettingsAction({
     }
   }
   const [pendingCommand, setPendingCommand] = useState(readPending);
-  const [terminalPartial, setTerminalPartial] = useState(false);
-  const [inspectedPartial, setInspectedPartial] = useState(false);
   const [busy, setBusy] = useState(false);
   // The command is on its way and unanswered: the action keeps its own button and busy words.
   const [sending, setSending] = useState(false);
@@ -1014,7 +1018,6 @@ function ReviewedSettingsAction({
     try {
       const receipt = await mutation.receipt(pendingCommand);
       if (receipt.status === 'partial') {
-        setTerminalPartial(true);
         setMessage('The original outcome is still unconfirmed.');
       } else {
         storePending('');
@@ -1035,35 +1038,12 @@ function ReviewedSettingsAction({
       }
     } catch (cause) {
       setError(clientError(cause).message);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function inspectPartial() {
-    if (!mutation.refreshSnapshot || busy) return;
-    setBusy(true);
-    setError('');
-    try {
-      const snapshot = await mutation.refreshSnapshot();
-      mutation.onSnapshot(snapshot);
-      const tunnel = snapshot.system.tunnel;
-      if (computerRecovery) {
-        const computer = snapshot.system.computer_use;
-        setMessage(
-          `Computer use: ${computer.status_message} ${computer.remediation} ` +
-            'You can start a new action after inspecting this state.',
-        );
-      } else {
-        setMessage(
-          `Current saved restart choice: ${tunnel.main_app_enabled ? 'enabled' : 'disabled'}; ` +
-            `app tunnel: ${tunnel.main_app_url ? 'active' : 'not active'}. ` +
-            'You can start a new action after inspecting this state.',
-        );
+      if (cutShort(cause)) {
+        storePending('');
+        setPendingCommand('');
+        setMessage('');
+        showSavedState(mutation);
       }
-      setInspectedPartial(true);
-    } catch (cause) {
-      setError(clientError(cause).message);
     } finally {
       setBusy(false);
     }
@@ -1144,30 +1124,6 @@ function ReviewedSettingsAction({
       {unconfirmed && (
         <Button disabled={busy} onClick={() => void checkReceipt()}>
           {busy ? 'Checking…' : 'Check again'}
-        </Button>
-      )}
-      {pendingCommand &&
-        terminalPartial &&
-        (tunnelRecovery || computerRecovery) &&
-        mutation.refreshSnapshot && (
-          <Button disabled={busy} onClick={() => void inspectPartial()}>
-            Inspect current {computerRecovery ? 'computer use' : 'tunnel'} state
-          </Button>
-        )}
-      {pendingCommand && inspectedPartial && (
-        <Button
-          disabled={busy}
-          onClick={() => {
-            storePending('');
-            setPendingCommand('');
-            setTerminalPartial(false);
-            setInspectedPartial(false);
-            setMessage('The next action will use the refreshed saved state.');
-          }}
-        >
-          {tunnelRecovery
-            ? 'Try another tunnel action'
-            : 'Try another computer use action'}
         </Button>
       )}
       {error && <p role="alert">{error}</p>}
@@ -4743,7 +4699,13 @@ function useTrackerDeletion(
         setError('The original reviewed deletion was rejected.');
       }
     } catch (cause) {
-      if (!abort.current.signal.aborted) setError(clientError(cause).message);
+      if (abort.current.signal.aborted) return;
+      setError(clientError(cause).message);
+      if (cutShort(cause)) {
+        setPendingCommand('');
+        setNotice('');
+        showSavedState(mutation);
+      }
     } finally {
       setBusy('');
     }
@@ -5038,8 +5000,8 @@ function TrackerDeleteAll({ mutation }: { mutation: SettingsMutationIO }) {
   );
 }
 
-/** After an account action the page shows its new saved state (B263). */
-function reloadAccounts(mutation: SettingsMutationIO) {
+/** After an account action, or a change that was cut short, the page shows what is saved now (B263). */
+function showSavedState(mutation: SettingsMutationIO) {
   // A failed reload keeps the page as it was; the action's own result shows.
   mutation.refreshSnapshot?.().then(mutation.onSnapshot, () => undefined);
 }
@@ -6173,7 +6135,7 @@ export function AccountsSnapshotPanel({
   ];
   const count = (state: AccountState) =>
     states.filter((item) => item === state).length;
-  const changed = () => reloadAccounts(mutation);
+  const changed = () => showSavedState(mutation);
   const shown = (account: 'github' | 'google' | 'x' | 'microsoft') =>
     !only || only === account;
   return (

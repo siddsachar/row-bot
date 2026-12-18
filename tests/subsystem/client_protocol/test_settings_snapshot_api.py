@@ -1578,8 +1578,9 @@ def test_main_tunnel_save_failure_closes_only_newly_opened_tunnel(
     assert bool(closed) is not already_active
     assert bool(active) is already_active
     assert _tree(data) == before
+    # Nothing runs it any more, so asking again is a final answer: its page stops waiting.
     receipt = client.get(BASE + "/commands/" + command_id, headers=headers)
-    assert receipt.status_code == 200 and receipt.json() == result.json()
+    assert (receipt.status_code, receipt.json()["code"]) == (409, "operation_cut_short")
 
 
 def _remote_system(tmp_path, monkeypatch):
@@ -1823,10 +1824,10 @@ def test_tracker_delete_all_uncertain_outcome_is_not_replayed(api, monkeypatch):
         "snapshot": None,
     }
     assert calls == 1
-    assert _execute(client, headers, request, review, command_id).json() == result
+    assert _execute(client, headers, request, review, command_id).json()["code"] == "operation_cut_short"
     assert calls == 1
     receipt = client.get(BASE + "/commands/" + command_id, headers=headers)
-    assert receipt.status_code == 200 and receipt.json() == result
+    assert (receipt.status_code, receipt.json()["code"]) == (409, "operation_cut_short")
     connection = sqlite3.connect(path)
     assert connection.execute("SELECT COUNT(*) FROM trackers").fetchone()[0] == 0
     assert connection.execute("SELECT COUNT(*) FROM entries").fetchone()[0] == 0

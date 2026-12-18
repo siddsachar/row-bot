@@ -316,6 +316,32 @@ it('retains one unconfirmed command across remount and checks only that command'
   expect(props.review).toHaveBeenCalledOnce();
 });
 
+it('stops waiting for a push that was cut short, and says where to look', async () => {
+  const props = options();
+  props.execute
+    .mockRejectedValueOnce(Error('response lost'))
+    .mockRejectedValueOnce({ code: 'push_cut_short' });
+  render(<DeveloperRepositoryPanel {...props} />);
+  await ready();
+  fireEvent.click(screen.getByRole('button', { name: 'Push branch' }));
+  await screen.findByText('Synthetic reviewed repository effect.');
+  fireEvent.click(
+    screen.getByRole('button', { name: 'Confirm repository action' }),
+  );
+  fireEvent.click(
+    await screen.findByRole('button', {
+      name: 'Check original repository change',
+    }),
+  );
+  await screen.findByText(/This may have been pushed\. Check the branch/);
+  expect(
+    screen.queryByRole('button', { name: 'Check original repository change' }),
+  ).toBeNull();
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: 'Push branch' })).toBeEnabled(),
+  );
+});
+
 it('tombstones drafts and an in-flight command when authentication ends', async () => {
   const props = options();
   let resolve!: (receipt: DeveloperRepositoryReceipt) => void;

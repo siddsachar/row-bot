@@ -885,6 +885,7 @@ async def execute_channel_command(
             command,
             target,
             exclusive_target=True,
+            cut_short="channel_test_cut_short" if operation == "test" else "operation_cut_short",
             initial_result=initial,
         )
     except admissions.AdmissionError as error:

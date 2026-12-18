@@ -221,6 +221,9 @@ it.
   slow to finish saving something else. (#1526)
 - **A message that couldn't be saved** - when Row-Bot can't save what you send, it now says nothing was sent and you can
   send it again. Before, the chat could stay stuck on "Check if it was sent" and take no more messages. (#1529)
+- **After a change that was cut short** - when Row-Bot closed during an install or a settings change, it could refuse
+  every later change to that setting, even after a restart. Now the next one just works, and Row-Bot says what to
+  check first. Settings already stuck this way work again too. (#1535)
 - **Reloading while you talk** - after a reload, voice could say it was busy for up to 6 minutes. Now the new page can
   start it again at once, and a Live voice session that's cut off always ends its call with the provider. (#1526)
 - **OpenAI Realtime** - Live voice says Listening only once the call is connected, so your first words aren't lost.

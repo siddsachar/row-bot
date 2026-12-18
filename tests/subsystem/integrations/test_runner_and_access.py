@@ -651,6 +651,47 @@ def test_a_package_that_does_not_start_says_what_failed_and_trying_again_sends_a
     assert again["state"] == "failed" and len(turn_on) == 2 and turn_on[0] != turn_on[1]
 
 
+@pytest.mark.parametrize("background", [False, True])
+def test_a_plan_whose_change_never_ended_does_not_block_the_next_one(monkeypatch, background):
+    """The plan's own thread may live on (a pool's), so what it sent ends with the plan."""
+    from concurrent.futures import ThreadPoolExecutor
+    from row_bot.application import client_plugin_lifecycle as lifecycle
+    from row_bot.application import plugin_commands
+    from row_bot.plugins import hermes_catalog
+    from row_bot.runtime import admissions
+    row = facts.finish(facts.entry("plugin", "kit", "Kit", lifecycle="available"))
+    _package_commands(monkeypatch)
+    answer = plugin_commands.execute_plugin_command
+    sent: list[str] = []
+
+    def execute(*, owner_id, key, command, **kwargs):
+        if command["type"] != "plugin.enable":
+            return answer(owner_id=owner_id, key=key, command=command, **kwargs)
+        admissions.claim_command(owner_id, key, command, "settings:plugin:kit", exclusive_target=True)
+        sent.append(key)
+        raise RuntimeError("it stopped before it could say how it ended")
+
+    monkeypatch.setattr(plugin_commands, "execute_plugin_command", execute)
+    monkeypatch.setattr(hermes_catalog, "inspect_package", lambda **_: _found())
+    monkeypatch.setattr(lifecycle, "review_plugin_lifecycle", lambda action, plugin_id, **_: {"changes": [], "revision": "r"})
+    monkeypatch.setattr(lifecycle, "execute_plugin_lifecycle", lambda command, **_: {"status": "completed"})
+    reference = {"kind": "plugin", "reference": "https://github.com/example/kit"}
+
+    with ThreadPoolExecutor(max_workers=1) as pool:  # One thread, and it stays.
+        monkeypatch.setattr(plans, "_spawn", lambda work: pool.submit(work).result())
+
+        def add():
+            plan = plans.compute(row, reference, intent="add")
+            paused = plans.start(ctx(), row, reference, digest=plan["digest"], intent="add")
+            review = next(s for s in paused["steps"] if s.get("review"))["review"]
+            plans.resume(ctx(review_digest=review["digest"]), paused["plan_id"], background=background)
+            plans.cancel(ctx(), paused["plan_id"])
+
+        for _ in range(2):
+            pool.submit(add).result() if not background else add()
+    assert len(sent) == 2 and sent[0] != sent[1]
+
+
 def _updating_kit(monkeypatch, origin, entries):
     """An installed package from ``origin`` with the catalog holding ``entries``; records what is read and sent."""
     from row_bot.application import client_plugin_lifecycle as lifecycle

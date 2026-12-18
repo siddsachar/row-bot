@@ -1284,6 +1284,12 @@ _KNOWN_CODES = frozenset(
         "capability_revoked",
         "dependency_unavailable",
         "operation_uncertain",
+        "operation_pending",
+        "operation_cut_short",
+        "channel_test_cut_short",
+        "custom_tool_test_cut_short",
+        "push_cut_short",
+        "pull_request_cut_short",
         "generation_active",
         "generation_not_steerable",
         "model_selection_required",
@@ -1333,7 +1339,7 @@ def _is_sandbox() -> bool:
 def problem(exc: Exception) -> JSONResponse:
     code = getattr(exc, "code", "dependency_unavailable")
     # Retained readers use exact ValueError codes; never expose arbitrary messages.
-    if isinstance(exc, ValueError) and str(exc) in _STATUS:
+    if isinstance(exc, ValueError) and (str(exc) in _STATUS or str(exc) in _KNOWN_CODES):
         code = str(exc)
     # Only codes are public. Never interpolate exceptions or validator input.
     if code not in _KNOWN_CODES and code not in _STATUS:
@@ -1647,7 +1653,9 @@ def create_router(
             raise ProtocolError("desktop_only", 409)
 
     async def call(method: Callable, *args: Any, **kwargs: Any) -> Any:
-        return await asyncio.to_thread(method, *args, **kwargs)
+        from row_bot.runtime.admissions import work
+
+        return await asyncio.to_thread(work, method, *args, **kwargs)
 
     async def readable_conversation(conversation_id: str) -> None:
         await call(service._metadata, conversation_id)

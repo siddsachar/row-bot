@@ -165,7 +165,8 @@ def execute_custom_tool(
     if action == "refine" and not str(payload.get("instruction") or "").strip():
         raise ClientPlatformError("invalid_custom_tool_command")
     prior = admissions.claim_command(
-        owner_id, command["command_id"], wire, target, exclusive_target=True
+        owner_id, command["command_id"], wire, target, exclusive_target=True,
+        cut_short="custom_tool_test_cut_short" if action == "test" else "operation_cut_short",
     )
     if prior is not None:
         return prior
