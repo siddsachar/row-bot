@@ -75,6 +75,21 @@ export function turnStarts(items: readonly TranscriptItem[]): boolean[] {
 }
 
 /**
+ * Whether Row-Bot carried the chat on by itself after its last computer use
+ * setup card (a restart for a Mac permission): the card then sends nothing.
+ */
+export function carriedOnAfterSetup(items: readonly TranscriptItem[]): boolean {
+  let waiting = false;
+  let carried = false;
+  for (const { row, cards } of items)
+    if (cards.some((card) => card.kind === 'computer_use')) {
+      waiting = true;
+      carried = false;
+    } else if (waiting && row.note === 'continuation') carried = true;
+  return carried;
+}
+
+/**
  * Which rows offer Row-Bot's browser pane (U16): each reply that used the
  * browser offers it once, at its last row that did.
  */

@@ -8,8 +8,9 @@ in each list, so there is only a switch to turn on.
 macOS answers Screen Recording from a per-process cache: a process that started without the
 grant keeps reading it as off. A fresh child process reads the grant as it is now, so the
 setup step ticks it as soon as it lands; this run of Row-Bot still needs a restart to use it.
-Asking for Screen Recording needs a fresh process too: from the app's own long-running one,
-macOS 27 showed no prompt and left Row-Bot out of the list.
+Asking for Screen Recording needs a fresh process too: from the app's own, macOS 27 showed no
+prompt and left Row-Bot out of the list, most likely because it had already read the grant there
+and macOS caches that answer.
 Nothing here runs anywhere but macOS.
 """
 
@@ -51,7 +52,7 @@ _PROBE = (
     "print(json.dumps({'accessibility':bool(ax.AXIsProcessTrusted()),"
     "'screen_recording':bool(cg.CGPreflightScreenCaptureAccess())}))\n"
 )
-# Asked from a child process: macOS shows no prompt for this long-running one.
+# Asked by a child process that hasn't read the grant first (see above).
 _ASK_SCREEN_RECORDING = (
     "import ctypes\n"
     f"cg=ctypes.CDLL('{_FRAMEWORKS}/CoreGraphics.framework/CoreGraphics')\n"
@@ -190,12 +191,15 @@ def _prompt_accessibility() -> None:
 
 
 def _prompt_screen_recording() -> None:
-    """``CGRequestScreenCaptureAccess``, from a new child process."""
+    """``CGRequestScreenCaptureAccess``, from a new child of Row-Bot, so macOS counts it against Row-Bot."""
 
-    subprocess.run(  # noqa: S603 - this Python, a fixed request
-        [sys.executable, "-I", "-S", "-c", _ASK_SCREEN_RECORDING],
-        capture_output=True, timeout=30, check=True,
-    )
+    try:
+        subprocess.run(  # noqa: S603 - this Python, a fixed request
+            [sys.executable, "-I", "-S", "-c", _ASK_SCREEN_RECORDING],
+            capture_output=True, timeout=10, check=True,
+        )
+    except subprocess.TimeoutExpired:
+        logger.debug("macOS's Screen Recording prompt is still waiting for its answer")
 
 
 def asked() -> tuple[str, ...]:
@@ -313,10 +317,16 @@ def take_resume(*, now: float | None = None) -> tuple[str, str]:
     """The chat to carry on after a restart for the grants and its revision then (("", "") for none);
     read once."""
 
+    found = waiting_resume(now=now)
+    if RESUME_KEY in _settings():
+        _save({RESUME_KEY: None})
+    return found
+
+
+def waiting_resume(*, now: float | None = None) -> tuple[str, str]:
+    """What ``take_resume`` would give, left in place: the launcher opens the window on that chat."""
+
     marker = _settings().get(RESUME_KEY)
-    if marker is None:
-        return "", ""
-    _save({RESUME_KEY: None})
     if not isinstance(marker, dict):
         return "", ""
     at = marker.get("at")

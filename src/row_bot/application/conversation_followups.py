@@ -663,21 +663,44 @@ COMPUTER_USE_SETUP_PROMPT = (
 def chat_waiting_for_setup(service: Any, conversation_id: str = "") -> tuple[str, str]:
     """The chat to carry on after the restart for computer use, and its latest saved revision now.
 
-    Only a chat whose computer-use step stopped at setup in its latest turn, which ended normally (not
-    stopped) and isn't running: *conversation_id* when given, else the last such chat. ("", "") for none.
+    Only a chat whose latest turn needed computer use set up (its step stopped there, or Row-Bot showed the
+    setup card), ended normally (not stopped) and isn't running: *conversation_id* when given, else the last
+    chat whose step stopped there. ("", "") for none.
     """
     from row_bot import threads
     from row_bot.computer_use.service import get_computer_use_service
 
     computer = get_computer_use_service()
     conversation_id = conversation_id or computer.waiting_for_setup()
-    found = computer.problem(conversation_id) if conversation_id else None
-    if found is None or not found[0].code.startswith("setup") or service.registry.active(conversation_id):
+    if not conversation_id or service.registry.active(conversation_id):
         return "", ""
     generation = service.projection.snapshot(conversation_id).get("generation") or {}
-    if str(generation.get("generation_id") or "") != found[1] or generation.get("status") != "completed":
-        return "", ""  # The person wrote again or stopped it since: theirs to carry on.
+    if generation.get("status") != "completed":
+        return "", ""
+    found = computer.problem(conversation_id)
+    stopped_at_setup = (found is not None and found[0].code.startswith("setup")
+                        and found[1] == str(generation.get("generation_id") or ""))
+    if not stopped_at_setup and not _latest_turn_shows_setup_card(conversation_id):
+        return "", ""  # It never needed setup, or the person wrote again since: theirs to carry on.
     return conversation_id, threads.get_latest_checkpoint_revision(conversation_id)
+
+
+def _latest_turn_shows_setup_card(conversation_id: str) -> bool:
+    """Whether the chat's latest turn showed computer use's setup card: while it is off, the model offers
+    setup and the computer tool never runs, so no problem is noted for the chat."""
+    from row_bot import threads
+    from row_bot.application.conversation_traces import specialize_tool_result
+    from row_bot.turn_context import is_person_message
+
+    for message in reversed(threads.get_latest_checkpoint_messages(conversation_id)):
+        if is_person_message(message):
+            return False
+        if getattr(message, "type", "") != "tool":
+            continue
+        shown = specialize_tool_result({"name": message.name, "content": message.content})
+        if shown is not None and shown.kind == "computer_use_setup":
+            return True
+    return False
 
 
 def continue_after_computer_use_setup(service: Any) -> str:

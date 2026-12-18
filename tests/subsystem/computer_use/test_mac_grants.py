@@ -103,6 +103,15 @@ def test_screen_recording_is_asked_for_from_a_fresh_process(data, monkeypatch) -
 
     assert [argv[0] for argv in ran] == [mac_grants.sys.executable]
     assert "CGRequestScreenCaptureAccess()" in ran[0][-1]
+    assert "Preflight" not in ran[0][-1]  # Reading the grant first is what keeps the prompt away.
+
+    def _still_open(argv, **kwargs):
+        raise mac_grants.subprocess.TimeoutExpired(argv, kwargs["timeout"])
+
+    # A dialog the person hasn't answered holds nothing up.
+    monkeypatch.setattr(mac_grants, "_save", lambda _values: None)
+    monkeypatch.setattr(mac_grants.subprocess, "run", _still_open)
+    mac_grants._prompt_screen_recording()
 
 
 def test_after_a_denial_allow_asks_again_and_opens_that_permissions_settings(data, monkeypatch) -> None:
@@ -204,6 +213,7 @@ def _waiting_chats(monkeypatch) -> tuple[_Platform, dict[str, str]]:
     computer.note_problem("chat-b", ComputerError("x", code="driver"), "turn-b")
     monkeypatch.setattr("row_bot.computer_use.service.get_computer_use_service", lambda: computer)
     platform = _Platform()
+    monkeypatch.setattr("row_bot.threads.get_latest_checkpoint_messages", lambda _chat: [])
     platform.turns = {"chat-a": {"generation_id": "turn-a", "status": "completed"},
                       "chat-b": {"generation_id": "turn-b", "status": "completed"}}
     revisions = {"chat-a": "rev-1", "chat-b": "rev-1"}
@@ -227,6 +237,81 @@ def test_only_a_chat_whose_last_turn_stopped_at_setup_is_kept_for_the_restart(da
     platform.turns["chat-a"] = {"generation_id": "turn-a", "status": "completed"}
     platform.running.add("chat-a")  # It's working right now.
     assert chat_waiting_for_setup(platform, "chat-a") == ("", "")
+
+
+def _first_run_chat(monkeypatch, platform: _Platform, revisions: dict[str, str]) -> list:
+    """chat-c, computer use still off: the model showed the setup card and the computer tool never ran."""
+    from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+
+    import row_bot.tools.computer_use_tool  # noqa: F401  (registers the Computer use tool)
+    from row_bot import self_settings
+
+    monkeypatch.setattr("row_bot.tools.registry.is_enabled", lambda _name: False)
+    monkeypatch.setattr(readiness_module, "disclosure_acknowledged", lambda: False)
+    call = {"id": "call-1", "name": "row_bot_update_setting",
+            "args": {"setting": "tool_toggle", "value": "computer_use:on"}}
+    messages = [
+        HumanMessage(content="Type hello in TextEdit"),
+        AIMessage(content="", tool_calls=[call]),
+        ToolMessage(name="row_bot_update_setting", tool_call_id="call-1",
+                    content=self_settings.change("tool_toggle", "computer_use:on")),
+        AIMessage(content="Once it's set up, I'll type it."),
+    ]
+    chats = {"chat-c": messages, "chat-b": [HumanMessage(content="Hi"), AIMessage(content="Hello")]}
+    monkeypatch.setattr("row_bot.threads.get_latest_checkpoint_messages", lambda chat: chats.get(chat, []))
+    platform.turns["chat-c"] = {"generation_id": "turn-c", "status": "completed"}
+    revisions["chat-c"] = "rev-1"
+    return messages
+
+
+def test_a_first_run_chat_shown_the_setup_card_carries_on_after_the_restart(data, monkeypatch) -> None:
+    from row_bot.application import client_platform, conversation_followups as followups, settings_commands
+
+    platform, revisions = _waiting_chats(monkeypatch)
+    _first_run_chat(monkeypatch, platform, revisions)
+    monkeypatch.setattr(client_platform, "client_platform_service", platform)
+    monkeypatch.setattr(mac_grants, "can_restart", lambda: True)
+    monkeypatch.setattr("row_bot.access.launcher_control.request_launcher_relaunch",
+                        lambda: type("Answer", (), {"accepted": True})())
+
+    settings_commands._restart_for_mac_permissions("chat-c")
+
+    _Mac(monkeypatch, here={"accessibility": True, "screen_recording": True})
+    monkeypatch.setattr(readiness_module, "disclosure_acknowledged", lambda: True)
+    _installed_cua(data, monkeypatch, doctor_ok=False)
+    monkeypatch.setattr("row_bot.tools.registry.is_enabled", lambda name: name == "computer_use")
+    started: list[tuple[str, str]] = []
+    monkeypatch.setattr(followups, "start", lambda _service, conversation, followup: started.append(
+        (conversation, followup.kind)) or {"status": "accepted"})
+    # The launcher looks first, to open the window on that chat; the server then takes it, once.
+    assert mac_grants.waiting_resume() == ("chat-c", "rev-1")
+    assert followups.continue_after_computer_use_setup(platform) == "chat-c"
+    assert followups.continue_after_computer_use_setup(platform) == ""
+    assert started == [("chat-c", "setup")]
+
+
+@pytest.mark.parametrize("change", ["wrote", "stopped", "running", "no_card"])
+def test_a_first_run_chat_is_kept_only_while_the_card_is_its_latest_finished_turn(
+        data, monkeypatch, change) -> None:
+    from langchain_core.messages import AIMessage, HumanMessage
+
+    from row_bot.application.conversation_followups import chat_waiting_for_setup
+
+    platform, revisions = _waiting_chats(monkeypatch)
+    messages = _first_run_chat(monkeypatch, platform, revisions)
+    assert chat_waiting_for_setup(platform, "chat-c") == ("chat-c", "rev-1")
+    chat = "chat-c"
+    if change == "wrote":
+        messages += [HumanMessage(content="Never mind"), AIMessage(content="OK")]
+        platform.turns[chat] = {"generation_id": "turn-c2", "status": "completed"}
+    elif change == "stopped":
+        platform.turns[chat]["status"] = "stopped"
+    elif change == "running":
+        platform.running.add(chat)
+    else:
+        chat = "chat-b"  # The id alone proves nothing: its latest turn showed no such card.
+
+    assert chat_waiting_for_setup(platform, chat) == ("", "")
 
 
 def test_after_the_restart_the_waiting_chat_carries_on_once_never_twice(data, monkeypatch) -> None:
