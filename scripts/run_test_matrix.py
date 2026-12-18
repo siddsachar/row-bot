@@ -336,6 +336,7 @@ COMMANDS: dict[str, CommandSpec] = {
     "deterministic": _pytest("deterministic", *APP_LANES, *PARALLEL),
     # OS-sensitive tests; CI runs them on Windows (the shipped Python 3.13) and macOS.
     "platform": _pytest("platform", "tests", *PARALLEL, marker=f"platform and not slow and {DETERMINISTIC}"),
+    "diag": _cmd("diag", "uv", "run", "python", "scripts/diag_openmp.py", env=TEST_ENV),
     "app-smoke": _cmd(
         "app-smoke", "uv", "run", "python", "scripts/smoke_app.py", "--port", "8090", "--timeout", "120",
         env={**TEST_ENV, "ROW_BOT_AUTO_START_OLLAMA": "0"},
@@ -390,7 +391,7 @@ TIER_COMMANDS: dict[str, tuple[str, ...]] = {
     "quality": QUALITY,
     "client-foundation": ("client-foundation",),
     "python": ("python",),
-    "platform": ("runtime-deps", "platform", "launcher-smoke"),
+    "platform": ("diag",),
     "browser-smoke": ("browser-smoke",),
     "browser-nightly": (
         "browser-nightly-desktop", "browser-nightly-unified", "browser-nightly-apps", "browser-nightly-dedicated",

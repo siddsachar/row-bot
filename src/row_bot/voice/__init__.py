@@ -51,16 +51,16 @@ def whisper_installed(size: str) -> bool:
 
 def _download_whisper(size: str, progress: Callable[[int], None] | None) -> None:
     """Fetch what faster-whisper would; *progress* is told the bytes so far."""
+    from faster_whisper.utils import disabled_tqdm
     from huggingface_hub import snapshot_download
-    from tqdm import tqdm
 
-    class Received(tqdm):
+    class Received(disabled_tqdm):
         """Hugging Face's progress bar, drawn nowhere: the bytes it counts go to *progress*."""
 
         most = 0  # It keeps one bar for the bytes it received and one for the bytes it wrote.
 
         def __init__(self, *args, **kwargs):
-            super().__init__(*args, **{**kwargs, "disable": True})
+            super().__init__(*args, **kwargs)
             self._bytes = kwargs.get("unit") == "B"
 
         def update(self, n: float | None = 1) -> None:

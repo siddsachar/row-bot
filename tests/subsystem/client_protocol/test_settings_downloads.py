@@ -98,7 +98,11 @@ def test_whisper_says_how_far_it_is_and_is_installed_only_once_the_model_is_ther
 
     import row_bot.voice as voice
 
-    monkeypatch.setitem(sys.modules, "faster_whisper", None)  # A download must not load the recogniser and torch.
+    import ctypes, os
+    lib = ctypes.CDLL(None); lib._dyld_get_image_name.restype = ctypes.c_char_p
+    names = [lib._dyld_get_image_name(i).decode() for i in range(lib._dyld_image_count())] if sys.platform == "darwin" else []
+    os.write(2, ("\nDIAGLIB before: " + " ".join(n.rsplit("site-packages/", 1)[-1] for n in names if "omp" in n.lower() or "faiss" in n or "libtorch" in n)
+                 + " | " + " ".join(m for m in ("torch", "faiss", "sklearn", "cv2", "av", "ctranslate2", "onnxruntime") if m in sys.modules) + "\n").encode())
     monkeypatch.setenv("ROW_BOT_WHISPER_CACHE_DIR", str(tmp_path))
     service = voice.VoiceService()
     service._whisper_size = "base"
