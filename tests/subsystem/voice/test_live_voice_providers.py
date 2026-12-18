@@ -280,3 +280,25 @@ def test_rows_say_who_hears_the_audio_what_it_costs_and_why_unavailable():
     assert all(row["price"].endswith("a minute") and row["price_checked"] for row in rows.values())
     # Only a front that takes images in its live session is offered the camera or screen.
     assert {key: row["shares"] for key, row in rows.items()} == {"openai": False, "gemini": True, "grok": False}
+
+
+def test_a_workers_own_error_as_its_session_ends_is_collected():
+    """It was left to Python's "Task exception was never retrieved" message when the task was thrown away."""
+    import gc
+    from row_bot.voice.closing import close_apart
+    unread, closed = [], []
+
+    async def fails():
+        raise ConnectionError("synthetic")
+
+    async def close():
+        closed.append(True)
+
+    async def session():
+        asyncio.get_running_loop().set_exception_handler(lambda _loop, context: unread.append(context["message"]))
+        await close_apart(close, after=[asyncio.create_task(fails())])
+        gc.collect()
+        await asyncio.sleep(0)
+
+    asyncio.run(session())
+    assert closed == [True] and unread == []

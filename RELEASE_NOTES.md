@@ -203,6 +203,8 @@ it.
 - **Pages that reload** - a page closing a sheet as it reloads no longer hangs. (#1482)
 - **Opening a chat on a busy computer** - a chat no longer opens empty with "Connection interrupted" while Row-Bot is
   slow to finish saving something else. (#1526)
+- **A message that couldn't be saved** - when Row-Bot can't save what you send, it now says nothing was sent and you can
+  send it again. Before, the chat could stay stuck on "Check if it was sent" and take no more messages. (#1529)
 - **Reloading while you talk** - after a reload, voice could say it was busy for up to 6 minutes. Now the new page can
   start it again at once, and a Live voice session that's cut off always ends its call with the provider. (#1526)
 - **OpenAI Realtime** - Live voice says Listening only once the call is connected, so your first words aren't lost.
@@ -218,8 +220,6 @@ it.
 - **A page that can't load says so in its place** - open a page while this device is offline and the sidebar stays,
   with Try again on that page. It used to replace all of Row-Bot and tell you to restart it. A chat not loaded yet says
   it opens when Row-Bot reconnects, and no longer looks empty. (#1524)
-- **Voice after a reload** - if the page closes or reloads while you talk, Talk starts again at once. It could say
-  voice was busy for up to six minutes.
 - **Steps you opened stay open** - steps you open while Row-Bot works no longer close when the reply ends.
 - **Apps › Advanced** - the server list loads when an app you installed has saved settings.
 - **Home** - with For you on, Home says when it couldn't read your workflows or health checks.

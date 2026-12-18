@@ -772,6 +772,10 @@ const CATALOG: Record<string, Entry> = {
     'retry',
     RETRY,
   ],
+  message_not_sent: [
+    "The conversation couldn't be saved just now, so nothing was sent. Try again.",
+    'review',
+  ],
   conversation_action_unconfirmed: [
     "Row-Bot couldn't confirm the change to this conversation. Check it before trying again.",
     'review',

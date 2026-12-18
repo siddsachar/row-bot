@@ -127,6 +127,7 @@ _STATUS = {
     "task_metadata_unavailable": 503,
     "invalid_knowledge_query": 422,
     "checkpoint_unavailable": 503,
+    "message_not_sent": 503,
     "model_selection_required": 422,
     "authentication_required": 401,
     "action_denied": 403,

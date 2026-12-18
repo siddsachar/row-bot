@@ -6,6 +6,7 @@ import contextlib
 import hashlib
 import hmac
 import json
+import logging
 import secrets
 import sqlite3
 import threading
@@ -17,6 +18,9 @@ from pathlib import Path
 from collections.abc import Iterator
 
 _LOCK = threading.RLock()
+_LOG = logging.getLogger(__name__)
+# What a person sends to a chat. Sent twice it does its work twice, so a failed one is looked up, never guessed.
+SENDS = ("conversation.submit", "conversation.steer", "conversation.resume")
 
 
 class AdmissionError(ValueError):
@@ -169,10 +173,10 @@ def reject_command(owner_id: str, key: str, code: str, current_revision: str | N
 
 def receipt(owner_id: str, command_id: str, *, include_type: bool = False) -> dict | None:
     with reading() as conn:
-        row = conn.execute("SELECT status,result_json,type FROM client_commands WHERE owner_id=? AND command_id=?",
+        row = conn.execute("SELECT status,result_json,type,target FROM client_commands WHERE owner_id=? AND command_id=?",
                            (owner_id, command_id)).fetchone()
         return ({"command_id": command_id, "status": row["status"], **json.loads(row["result_json"]),
-                 **({"_command_type": row["type"]} if include_type else {})} if row else None)
+                 **({"_command_type": row["type"], "_target": row["target"]} if include_type else {})} if row else None)
 
 
 @contextlib.contextmanager
@@ -391,6 +395,52 @@ def settle_leftovers(conversation_id: str, epoch: str) -> int:
     return len(passes)
 
 
+def settle_send(owner_id: str, command_id: str) -> None:
+    """Decide a message (or Resume) whose request failed before it recorded whether it went through.
+
+    Called only once that request is over. It is refused only when the saved chat was read and holds neither the
+    message nor a turn for it, and its place in the waiting list is withdrawn in the same write, so what the
+    person sends again is never a second copy. A chat that can't be read raises, and nothing is decided.
+    """
+    from row_bot import threads
+    with transaction() as conn:
+        command = conn.execute("SELECT * FROM client_commands WHERE owner_id=? AND command_id=?", (owner_id, command_id)).fetchone()
+        if command is None or command["status"] != "admitting" or command["type"] not in SENDS:
+            return
+        target = command["target"]
+        turn = conn.execute("SELECT * FROM generation_passes WHERE command_id=? AND conversation_id=?", (command_id, target)).fetchone()
+    submission = str((turn["submission_id"] if turn else json.loads(command["result_json"]).get("_submission_id")) or "")
+    if not submission and command["type"] == "conversation.steer":
+        return  # From before the id was kept: it may have gone to the agents at work.
+    saved = threads.checkpointer.get_tuple({"configurable": {"thread_id": target, "checkpoint_ns": ""}})
+    messages = saved.checkpoint.get("channel_values", {}).get("messages", []) if saved else []
+    sent = bool(submission) and any(str(getattr(message, "id", "")) == submission for message in messages)
+    if turn and turn["queue_state"]:
+        sent = sent or turn["queue_state"] not in {"preparing", "cancelled"}
+    elif turn:
+        # Admitted at least once; settle_leftovers ends one that never was without a revision.
+        sent = sent or turn["state"] in {"admitted", "started", "terminal"} or bool(turn["checkpoint_revision"] and turn["state"] == "interrupted")
+    elif command["type"] == "conversation.steer":
+        from row_bot.agent_orchestrator import parent_steering_recorded
+        sent = sent or parent_steering_recorded(target, submission)
+    if sent:
+        status, result = "completed", {"command_id": command_id, "conversation_id": target, "status": "accepted"}
+        if turn:
+            result.update({key: turn[key] for key in ("submission_id", "generation_id", "pass_id")})
+    else:
+        status, result = "rejected", {"code": "message_not_sent", "current_revision": None}
+    with transaction() as conn:
+        if turn and not turn["queue_state"]:
+            # Nothing runs it: the chat offers to go on from a message it holds.
+            conn.execute("UPDATE generation_passes SET state=?,terminal_status=? WHERE pass_id=? AND state IN ('admitting','admitted')",
+                         (*(["interrupted"] if sent else ["cancelled"]) * 2, turn["pass_id"]))
+        elif turn and not sent:
+            conn.execute("UPDATE generation_passes SET state='cancelled',queue_state='cancelled' WHERE pass_id=? AND queue_state='preparing'",
+                         (turn["pass_id"],))
+        conn.execute("UPDATE client_commands SET status=?,result_json=? WHERE owner_id=? AND command_id=? AND status='admitting'",
+                     (status, json.dumps(result, separators=(",", ":")), owner_id, command_id))
+
+
 def recover(epoch: str) -> None:
     """Record process loss without calling providers or replaying accepted work."""
     from row_bot import threads
@@ -400,22 +450,29 @@ def recover(epoch: str) -> None:
     for row in pending:
         if row["state"] == "started" and _owner_alive(row):
             continue
-        saved = threads.checkpointer.get_tuple({"configurable": {"thread_id": row["conversation_id"], "checkpoint_ns": ""}})
+        try:
+            saved = threads.checkpointer.get_tuple({"configurable": {"thread_id": row["conversation_id"], "checkpoint_ns": ""}})
+        except Exception:
+            # One chat that can't be read keeps neither Row-Bot from starting nor its message from a later look.
+            _LOG.warning("The turn left in %s could not be settled", row["conversation_id"], exc_info=True)
+            continue
         messages = saved.checkpoint.get("channel_values", {}).get("messages", []) if saved else []
         matching_input = any(str(getattr(message, "id", "")) == row["submission_id"] for message in messages)
         state = "interrupted" if matching_input or row["state"] != "admitting" else "cancelled"
         revision = str(saved.config["configurable"]["checkpoint_id"]) if saved else ""
         with transaction() as conn:
-            changed = conn.execute("UPDATE generation_passes SET state=?,terminal_status=?,checkpoint_revision=? WHERE pass_id=? AND state=? AND lease_epoch=?",
-                (state, state, revision, row["pass_id"], row["state"], row["lease_epoch"])).rowcount
-            if changed and row["command_id"]:
-                result = {"command_id": row["command_id"], "conversation_id": row["conversation_id"],
-                          "submission_id": row["submission_id"], "generation_id": row["generation_id"],
-                          "pass_id": row["pass_id"], "status": "accepted" if matching_input else "rejected"}
-                conn.execute("UPDATE client_commands SET status='completed',result_json=? WHERE command_id=? AND target=? AND status='admitting'",
-                             (json.dumps(result, separators=(",", ":")), row["command_id"], row["conversation_id"]))
+            conn.execute("UPDATE generation_passes SET state=?,terminal_status=?,checkpoint_revision=? WHERE pass_id=? AND state=? AND lease_epoch=?",
+                         (state, state, revision, row["pass_id"], row["state"], row["lease_epoch"]))
     from row_bot.application.client_queue import recover_queue
     recover_queue(epoch)
+    with transaction() as conn:
+        sends = [(row["owner_id"], row["command_id"]) for row in conn.execute(
+            f"SELECT owner_id,command_id FROM client_commands WHERE status='admitting' AND type IN ({','.join('?' * len(SENDS))})", SENDS)]
+    for owner_id, command_id in sends:
+        try:
+            settle_send(owner_id, command_id)
+        except Exception:
+            _LOG.warning("Whether message %s was sent is still unknown", command_id, exc_info=True)
     from row_bot.application.mcp_runtime_installation import recover_runtime_installations
     recover_runtime_installations()
 
