@@ -134,6 +134,7 @@ find. 5.5.2 arrives through background updates. If the Updates page keeps loadin
   still work without an account. (#1497)
 - **Updated to** - after you install a newer version yourself, Settings › Updates no longer says it was updated to the
   older one. (#1497)
+- **Buddy's Stop button** - the red Stop on Buddy's pill has the same shape as the buttons beside it. (#1501)
 - **Links with brackets** - a link whose address has brackets, as many Wikipedia pages do, opens the right page and no
   longer leaves a stray bracket, in chats and in messages sent to Slack and Telegram. (#1500)
 - **Claude plan** - Home says Claude signed you out only after you used Claude in Row-Bot. (#1468)
