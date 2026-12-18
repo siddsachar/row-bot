@@ -54,7 +54,8 @@ find. 5.5.2 arrives through background updates. If the Updates page keeps loadin
   the window under the pointer. If another window is in the way, it stops and names it. Typing stops at once if
   another window takes the keyboard, and Row-Bot says how much of the text arrived and where the rest went. (#1511)
 - **Fixed: menus, tooltips and messages (Windows)** - Row-Bot no longer takes a tooltip for the menu or dialog a click
-  opened, carries on in a submenu instead of saying the click failed, and reads what a message box says. (#1514)
+  opened, carries on in a submenu instead of saying the click failed, and reads what a message box says. When
+  an app stops responding, it says so and stops instead of trying on. (#1514)
 - **Ctrl+A and other shortcuts in newer Windows apps** - they now work in apps such as the new Notepad. (#1511)
 - **Apps in full screen on a Mac** - Row-Bot switches to an app that is in full screen or on another desktop, and
   Buddy's pill and marks show there too. If macOS doesn't switch, Row-Bot says why and what to do. (#1511)
