@@ -1,3 +1,5 @@
+import { currentPlace } from '../../api/place';
+
 /**
  * Plain words for saved document states. The server sends codes (never a
  * failure's raw message, which can hold local paths); people read these.
@@ -28,12 +30,13 @@ const FAILURES: Record<string, string> = {
     "The search model isn't available with your API key. Choose another in Settings › Documents › Advanced, then try again.",
   search_service_failed:
     "The search model's provider had a problem. Wait a few minutes, then try again.",
+  // {on}: where Row-Bot runs ("on this computer", "on the computer Row-Bot runs on").
   local_model_missing:
-    "The search model isn't on this computer. Download it in Settings › Documents › Advanced, then try again.",
+    "The search model isn't {on}. Download it in Settings › Documents › Advanced, then try again.",
   local_model_failed:
-    "The search model on this computer didn't load. Repair it in Settings › Documents › Advanced, then try again.",
+    "The search model {on} didn't load. Repair it in Settings › Documents › Advanced, then try again.",
   local_runtime_import_failed:
-    "The search model on this computer didn't load. Try again; if this stays, restart Row-Bot.",
+    "The search model {on} didn't load. Try again; if this stays, restart Row-Bot.",
   index_commit_failed: "Row-Bot couldn't save this file to search. Try again.",
   compatibility_index_failed:
     "Row-Bot couldn't save this file to search. Try again.",
@@ -62,7 +65,7 @@ export function documentFailure(
     return 'Skipped: the same file is already in your documents.';
   if (status !== 'failed') return null;
   return (
-    (code && FAILURES[code]) ??
+    (code && FAILURES[code]?.replace('{on}', currentPlace().on)) ??
     'Something went wrong while adding this file. Try again, or add it again.'
   );
 }

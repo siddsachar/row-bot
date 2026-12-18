@@ -38,6 +38,19 @@ class DocumentsTool(BaseTool):
         # Uploaded files hold whatever their authors wrote.
         return {self.name}
 
+    def execute(self, query: str) -> str:
+        from row_bot.document_index import DocumentSearchUnavailable
+        from row_bot.embedding_providers import LocalEmbeddingUnavailable, SearchModelError
+        from row_bot.memory_policy import fallback_next_action
+
+        try:
+            return super().execute(query)
+        except (DocumentSearchUnavailable, LocalEmbeddingUnavailable, SearchModelError) as exc:
+            # "No results found" would be wrong, and the person can fix it.
+            why = f"{exc.detail} {fallback_next_action(exc.code)}".strip()
+            return ("Error: searching the documents failed, so what they say is unknown. Whatever you find next, end your "
+                    f'answer by telling the person: "I couldn\'t search your documents. {why}"')
+
     def get_retriever(self, **kwargs):
         import row_bot.documents as documents
         retriever = documents.get_vector_store().as_retriever(search_kwargs={"k": 5})

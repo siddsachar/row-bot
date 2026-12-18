@@ -585,6 +585,14 @@ def _candidate_key(
     )
 
 
+class DocumentSearchUnavailable(RuntimeError):
+    """Why none of the saved documents could be searched, in plain words."""
+
+    def __init__(self, code: str, detail: str) -> None:
+        self.code, self.detail = code, detail
+        super().__init__(detail)
+
+
 class DocumentIndexRetriever:
     def __init__(self, facade: "DocumentVectorStoreFacade", k: int) -> None:
         self.facade = facade
@@ -630,7 +638,10 @@ class DocumentVectorStoreFacade:
         query: str,
         k: int,
     ) -> list[tuple[float, tuple[float, str, str, int, int], Document]]:
+        """The nearest chunks. Raises why when the search model fails, or when no saved document could be searched:
+        an empty answer always means that a search found nothing."""
         from row_bot.documents import get_embedding_model_for_recall
+        from row_bot.embedding_providers import LocalEmbeddingUnavailable, SearchModelError, query_failure
 
         k = max(1, int(k))
         corpus = read_corpus_manifest(self.index_root)
@@ -656,13 +667,11 @@ class DocumentVectorStoreFacade:
 
         candidates: list[tuple[float, tuple[float, str, str, int, int], Document]] = []
         query_vector: list[float] | None = None
-        query_failed = False
+        stale = unreadable = False
 
         def search_store(store: _Segment) -> list[tuple[Document, float]]:
-            nonlocal query_vector, query_failed
+            nonlocal query_vector
             if not store.found.count:
-                return []
-            if query_failed:
                 return []
             if query_vector is None:
                 try:
@@ -673,14 +682,12 @@ class DocumentVectorStoreFacade:
                     vector = [float(value) for value in raw]
                     if any(not math.isfinite(value) or abs(value) > 3.4028234663852886e38 for value in vector):
                         raise ValueError("Query vector exceeds finite float32 bounds")
+                    if len(vector) != store.found.dimension:
+                        raise ValueError("Query vector and document index dimension disagree")
                     query_vector = vector
-                except Exception:
-                    # A failed embedding belongs to this request, not each
-                    # segment. Keep the existing graceful failure behavior.
-                    query_failed = True
-                    raise
-            if len(query_vector) != store.found.dimension:
-                raise ValueError("Query vector and document index dimension disagree")
+                except Exception as exc:
+                    # A failed embedding belongs to this request, not each segment.
+                    raise query_failure(exc, config) from None
             return store.search(query_vector, k)
 
         def retain_candidate(
@@ -697,13 +704,14 @@ class DocumentVectorStoreFacade:
                 document_dir = _document_directory(self.index_root, entry)
             except ValueError:
                 logger.warning("Skipping invalid document index identity")
+                unreadable = True
                 continue
             document_manifest = _read_json(document_dir / "manifest.json", {})
-            if (
-                not isinstance(document_manifest, dict)
-                or not document_manifest.get("complete")
-                or not _embedding_matches(document_manifest.get("embedding"), active)
-            ):
+            if not isinstance(document_manifest, dict) or not document_manifest.get("complete"):
+                unreadable = True
+                continue
+            if not _embedding_matches(document_manifest.get("embedding"), active):
+                stale = True
                 continue
             original_name = str(document_manifest.get("original_name") or entry.get("original_name") or "")
             source = original_name
@@ -717,6 +725,7 @@ class DocumentVectorStoreFacade:
                 source = f"{original_name} ({disambiguator})"
             segments = document_manifest.get("segments")
             if not isinstance(segments, list):
+                unreadable = True
                 continue
             for segment_number, segment in enumerate(segments):
                 if not isinstance(segment, dict):
@@ -734,6 +743,8 @@ class DocumentVectorStoreFacade:
                         expected_count=segment.get("chunk_count"),
                     )
                     hits = search_store(store)
+                except (SearchModelError, LocalEmbeddingUnavailable):
+                    raise
                 except Exception:
                     logger.warning(
                         "Skipping unreadable document segment %s/%s",
@@ -741,8 +752,7 @@ class DocumentVectorStoreFacade:
                         segment_name,
                         exc_info=True,
                     )
-                    if query_failed:
-                        return []
+                    unreadable = True
                     continue
                 for chunk_number, (document, raw_score) in enumerate(hits):
                     metadata = dict(document.metadata or {})
@@ -761,7 +771,9 @@ class DocumentVectorStoreFacade:
                     ordinal += 1
                 del store
 
-        if self.legacy_root.exists() and index_metadata_matches(self.legacy_root, active):
+        if self.legacy_root.exists() and not index_metadata_matches(self.legacy_root, active):
+            stale = True
+        elif self.legacy_root.exists():
             try:
                 tombstone_path = self.index_root / "legacy_tombstones.json"
                 tombstones_value = _read_json(tombstone_path, [])
@@ -785,9 +797,16 @@ class DocumentVectorStoreFacade:
                     retain_candidate((float(raw_score), key, document))
                     ordinal += 1
                 del legacy
+            except (SearchModelError, LocalEmbeddingUnavailable):
+                raise
             except Exception:
                 logger.warning("Compatible legacy document index could not be queried", exc_info=True)
+                unreadable = True
 
+        if not candidates and stale:
+            raise DocumentSearchUnavailable("document_index_stale", "Your documents were indexed with another search model.")
+        if not candidates and unreadable:
+            raise DocumentSearchUnavailable("document_index_unreadable", "Row-Bot couldn't read its index of your documents.")
         return candidates
 
     def clear_cache(self) -> None:
