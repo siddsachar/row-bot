@@ -23,11 +23,14 @@ SHA = "0123456789abcdef0123456789abcdef01234567"
 
 
 class FakeGitHub:
-    """Answers the two gh queries the gate makes, and records them. The nightly runs on the commit are
-    *nightly_polls*, one list per time the gate asks (the last one again after that)."""
+    """Answers the gh queries the gate makes, and records them. The nightly runs on the commit are
+    *nightly_polls*, one list per time the gate asks (the last one again after that); each run's full
+    suite ended as *suite* says, one conclusion per job."""
 
     def __init__(self, *, ci_ok: list[str], nightly_green: int = 0, fail: bool = False,
-                 nightly_polls: list[list[tuple[str, str]]] | None = None):
+                 nightly_polls: list[list[tuple[str, str]]] | None = None,
+                 suite: tuple[str, ...] = ("success", "success")):
+        self.suite = suite
         self.ci_ok = ci_ok
         self.nightly_polls = nightly_polls or [[("completed", "success")] * nightly_green]
         self.fail = fail
@@ -38,6 +41,12 @@ class FakeGitHub:
         self.calls.append(argv)
         if self.fail:
             return subprocess.CompletedProcess(argv, 1, stdout="", stderr="HTTP 401")
+        if argv[:2] == ["gh", "api"] and "/actions/runs/" in argv[2]:
+            assert argv[2].startswith("repos/owner/row-bot/actions/runs/10")
+            jobs = [{"name": "Linux package / verify-linux", "conclusion": "success"},
+                    *({"name": f"Full suite (an-os {n}/{len(self.suite)})", "conclusion": conclusion}
+                      for n, conclusion in enumerate(self.suite, 1))]
+            return subprocess.CompletedProcess(argv, 0, stdout=json.dumps({"jobs": jobs}), stderr="")
         if argv[:2] == ["gh", "api"]:
             assert argv[2].startswith(f"repos/owner/row-bot/commits/{SHA}/check-runs?check_name=ci-ok")
             runs = [{"name": "ci-ok", "status": "completed", "conclusion": value} for value in self.ci_ok]
@@ -93,6 +102,20 @@ def test_a_green_commit_passes_and_says_whether_a_nightly_run_passed(
 
     assert code == 0
     assert output.strip() == f"nightly_green={expected}"
+
+
+@pytest.mark.parametrize("suite", [("skipped",), ("success", "skipped"), ()], ids=["weekly run", "one shard", "no suite"])
+def test_a_nightly_that_did_not_run_the_whole_full_suite_does_not_count(repository, monkeypatch, suite) -> None:
+    """A skipped job leaves a run successful, as the weekly run's full suite does."""
+    code, output = _run(repository, monkeypatch, FakeGitHub(ci_ok=["success"], nightly_green=1, suite=suite))
+
+    assert code == 0 and output.strip() == "nightly_green=false"
+
+
+def test_the_gate_knows_the_full_suites_jobs_by_the_name_nightly_gives_them() -> None:
+    nightly = yaml.safe_load(Path(".github/workflows/nightly.yml").read_text(encoding="utf-8"))
+
+    assert nightly["jobs"]["python-full"]["name"].startswith("Full suite (")
 
 
 def test_a_nightly_still_going_on_the_commit_is_waited_for_instead_of_run_again(repository, monkeypatch) -> None:
