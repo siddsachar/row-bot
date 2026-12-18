@@ -34,7 +34,11 @@ html[data-surface] #root {
   transition-duration: 480ms;
   transition-delay: 700ms;
 }
-.buddy-stage:is(:has(.stage-card), :has(.stage-mark))[data-state='done'] {
+.buddy-stage:is(
+    :has(.stage-card),
+    :has(.stage-mark),
+    :has(.stage-replay)
+  )[data-state='done'] {
   opacity: 1;
 }
 .stage-layer {

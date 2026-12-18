@@ -238,6 +238,21 @@ for (const mode of ['light', 'dark'] as const) {
       page.getByRole('button', { name: 'Show again' }),
     ).toBeVisible();
     await screenshot(page, testInfo, `stage-teach-done-${mode}`);
+
+    // Their window changed: no mark is left, and Show again stays up with why it didn't work.
+    await stage(page, 'lapsed', 7, { app: 'settings', mode });
+    await expect(page.locator('.stage-bubble-words')).toHaveText(
+      'The Microsoft Edge window is closed.',
+    );
+    await expect(
+      page.locator('.stage-mark-group, .stage-annotate'),
+    ).toHaveCount(0);
+    await page.waitForTimeout(1500); // Longer than a finished stage takes to fade.
+    await expect(page.locator('.buddy-stage')).toHaveCSS('opacity', '1');
+    await expect(
+      page.getByRole('button', { name: 'Show again' }),
+    ).toBeVisible();
+    await screenshot(page, testInfo, `stage-teach-lapsed-${mode}`);
   });
 
   test(`Buddy's stage holds still under reduced motion in ${mode}`, async ({
