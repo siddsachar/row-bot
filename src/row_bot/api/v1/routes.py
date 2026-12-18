@@ -500,7 +500,6 @@ _STATUS.update(
         "demo_no_steps": 409,
         "demo_step_missing": 404,
         "narration_no_model": 409,
-        "narration_no_ffmpeg": 503,
         "narration_unavailable": 503,
     }
 )
@@ -1091,7 +1090,7 @@ _STATUS.update(
         "cloud_voice_failed": 503,
         "cloud_speech_failed": 503,
         "voice_provider_unavailable": 409,
-        "ffmpeg_unavailable": 503,
+        "audio_decode_unavailable": 503,
         "unsupported_audio_type": 415,
         "empty_audio": 422,
         "malformed_audio": 422,
@@ -2272,6 +2271,7 @@ def create_router(
                 "reason": "host_unavailable",
             }
         )
+        talk = getattr(service, "talk", None)
         live: list[dict] = []
         if getattr(service, "realtime", None) is not None:
             from row_bot.voice.live_voice import live_voice_readiness
@@ -2286,11 +2286,12 @@ def create_router(
             else "realtime_key_missing"
         )
         value.update(
-            talk_available=getattr(service, "talk", None) is not None,
+            talk_available=talk is not None,
             realtime_available=realtime_reason == "available",
-            talk_reason="available"
-            if getattr(service, "talk", None) is not None
-            else "host_unavailable",
+            # What starting Talk would answer now: the model it still needs, or nothing.
+            talk_reason="host_unavailable"
+            if talk is None
+            else await call(talk.engine.readiness) or "available",
             realtime_reason=realtime_reason,
             live_providers=live,
             wake_reason="host_unavailable"

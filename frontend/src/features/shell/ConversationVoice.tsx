@@ -10,7 +10,7 @@ import type {
   OutputView,
   TalkStart,
 } from '../../api/types';
-import ErrorFix from './ErrorFix';
+import VoiceNote from './VoiceNote';
 import type { DictationScope } from './VoiceControls';
 import { Button, Menu } from '../../ui/primitives';
 import { AudioLines } from 'lucide-react';
@@ -47,6 +47,14 @@ const outputsBefore = (outputs?: OutputView[]): OutputsBefore => ({
   since: Date.now() - CLOCK_SLACK_MS,
 });
 import { holdWakeWord, setWakeTarget } from '../voice/wake-word';
+
+/** Why Talk can't start, in words, with the setting that fixes it when there is one (R26). */
+function talkProblem(failure: unknown): { text: string; fix?: ErrorAction } {
+  const { code, message, action } = clientError(failure);
+  return action?.kind === 'open_setting'
+    ? { text: voiceError(code, message), fix: action }
+    : { text: voiceError(code) };
+}
 
 /** The newest picture or video made since voice began, as the phone's focus mode shows it. */
 function newestResult(
@@ -89,6 +97,8 @@ export default function ConversationVoice(props: {
   /** One tap starts voice at once (phones). */
   startOnOpen?: boolean;
   unavailableReason?: string;
+  /** The code of the model Talk still needs, as read when the chat opened; '' when it has them all. */
+  needs?: string;
   disabled: boolean;
   running: boolean;
   context: Omit<TalkStart, 'request_id'> | null;
@@ -118,17 +128,11 @@ export default function ConversationVoice(props: {
   const [error, setError] = useState<{ text: string; fix?: ErrorAction }>({
     text: '',
   });
+  // Talk started here, so it has what it needs.
+  const [talked, setTalked] = useState(false);
   // Why Talk can't start, once a tap on it asked.
   const [asked, setAsked] = useState('');
 
-  function failed(failure: unknown) {
-    const code = (failure as { code?: string })?.code ?? '';
-    const action = clientError(failure).action;
-    setError({
-      text: voiceError(code),
-      fix: action?.kind === 'open_setting' ? action : undefined,
-    });
-  }
   const latest = useRef(props);
   latest.current = props;
   const { clientSessionId, serverEpoch, conversationId, selectionKey } =
@@ -173,6 +177,7 @@ export default function ConversationVoice(props: {
         },
         started.ticket,
       );
+      setTalked(true);
       setVoice({
         session,
         handle,
@@ -182,7 +187,7 @@ export default function ConversationVoice(props: {
       setTyping(false);
       await session.start();
     } catch (failure) {
-      failed(failure);
+      setError(talkProblem(failure));
     } finally {
       setStarting(false);
     }
@@ -231,7 +236,7 @@ export default function ConversationVoice(props: {
       setTyping(false);
       await session.start();
     } catch (failure) {
-      failed(failure);
+      setError(talkProblem(failure));
     } finally {
       setStarting(false);
     }
@@ -290,25 +295,21 @@ export default function ConversationVoice(props: {
     !props.disabled &&
     !props.running &&
     Boolean(props.context);
+  // Said, never a block: it may have been installed since, so starting asks the server.
+  const needs =
+    props.needs && !talked ? talkProblem({ code: props.needs }).text : '';
   const reason = !props.available
     ? props.unavailableReason || voiceReasons.talkOff
     : props.running
       ? 'Talk starts when the current reply finishes.'
       : !props.context
         ? 'Choose a model for this chat, then Talk.'
-        : 'Talk with Row-Bot';
+        : needs || 'Talk with Row-Bot';
   // Talk that can't start says why when tapped: otherwise the reason is only a
   // tooltip, which a touch screen never shows. A busy moment needs no reason.
   const why = !props.available || props.running || !props.context ? reason : '';
   // Shown while it is still the reason, gone once Talk can start.
   const said = asked && asked === why ? asked : '';
-  // The next press anywhere puts it away.
-  useEffect(() => {
-    if (!said) return;
-    const away = () => setAsked('');
-    document.addEventListener('pointerdown', away, true);
-    return () => document.removeEventListener('pointerdown', away, true);
-  }, [said]);
   const portal = (node: ReactNode) =>
     barHost ? createPortal(node, barHost) : node;
   const glyph = <AudioLines size={props.compact ? 18 : 17} aria-hidden />;
@@ -332,7 +333,8 @@ export default function ConversationVoice(props: {
             actions={[
               {
                 label: 'Talk with Row-Bot',
-                description: why || 'Row-Bot Voice, with this chat’s model',
+                description:
+                  why || needs || 'Row-Bot Voice, with this chat’s model',
                 disabled: !canStart,
                 onSelect: () => void startVoice(),
               },
@@ -398,13 +400,15 @@ export default function ConversationVoice(props: {
           />,
         )}
       {(error.text || said) && !voice && (
-        <div
-          role="alert"
-          className={`voice-error conversation-voice-error${error.text ? '' : ' conversation-voice-reason'}`}
-        >
-          <span>{error.text || said}</span>
-          {error.text && error.fix && <ErrorFix action={error.fix} />}
-        </div>
+        <VoiceNote
+          text={error.text || said}
+          fix={error.fix}
+          quiet={!error.text || Boolean(error.fix)}
+          onAway={() => {
+            setAsked('');
+            setError({ text: '' });
+          }}
+        />
       )}
       {disclosing && !voice && (
         <LiveVoiceDisclosure

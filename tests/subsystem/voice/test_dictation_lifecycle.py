@@ -430,7 +430,7 @@ def test_real_browser_service_revalidates_before_decode_and_stt(runtime, revoke_
 
     runtime.voice.transcribe_pcm16 = recognize
     service = BrowserLocalVoiceService(voice_service=runtime.voice, tts_service=object(),
-                                       runner=runner, ffmpeg_path="synthetic-ffmpeg")
+                                       runner=runner)
     original_job = service._job
 
     class Admission:

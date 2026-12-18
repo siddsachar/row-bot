@@ -1245,6 +1245,17 @@ def p4_voice_vision(conversation_id: str, x_fixture_token: str = Header(default=
     return {"seeing": sorted(_voice_vision)}
 
 
+# The model Talk still needs, by its code; None when it has them all.
+_voice_needs: dict = {"code": None}
+
+
+@app.post("/__voice_needs_fixture/{code}")
+def voice_needs_fixture(code: str, x_fixture_token: str = Header(default="")) -> dict:
+    predecessor._authorize(x_fixture_token)
+    _voice_needs["code"] = None if code == "nothing" else code
+    return dict(_voice_needs)
+
+
 def _install_voice_engine_fixture() -> None:
     """Row-Bot Voice's real engine and socket, with synthetic hearing and speech.
 
@@ -1309,7 +1320,7 @@ def _install_voice_engine_fixture() -> None:
             tone = (np.sin(samples * 2 * np.pi * 220 / 24_000) * 1200).astype("<i2")
             return SpeechAudio(tone.tobytes(), 24_000)
 
-    client_duplex.LocalVoiceEngine.readiness = lambda self: None
+    client_duplex.LocalVoiceEngine.readiness = lambda self: _voice_needs["code"]
     client_duplex.LocalVoiceEngine.build = lambda self: EngineParts(Listen(), Speak(), LoudIsSpeech(), TurnEnds())
 
     # A chat the spec named sees images: its spoken turns carry the shared still, described synthetically.
@@ -7884,12 +7895,12 @@ def main() -> None:
             audio.writeframes(b'\0\0' * 1600)
         return SynthesizedSpeech(output.getvalue(), "audio/wav")
     def speech_input_status_fixture(mode):
-        return VoiceProviderStatus("fixture", "Fixture speech", True)
+        missing = _voice_needs["code"] == "whisper_model_missing"
+        return VoiceProviderStatus("fixture", "Fixture speech", not missing,
+                                   unavailable_code="whisper_model_missing")
     synthetic_speech = SimpleNamespace(voice_service=voice, transcribe=transcribe_fixture,
                                        synthesize=synthesize_fixture,
-                                       speech_input_status=speech_input_status_fixture,
-                                       # No ffmpeg: Show Row-Bot how's narration says why it can't run.
-                                       ffmpeg_command=lambda: None)
+                                       speech_input_status=speech_input_status_fixture)
     browser_local.get_browser_local_voice_service = lambda: synthetic_speech
     # The synthetic voice stands in for Kokoro, so Read aloud is ready (the plain "Read aloud" label).
     from row_bot.application import read_aloud

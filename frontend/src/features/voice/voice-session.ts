@@ -166,6 +166,8 @@ const ERRORS: Record<string, string> = {
     'A speech service key is missing. Add it in Settings › Voice.',
   whisper_model_missing:
     'Row-Bot needs a speech model to hear you. Set one up in Voice settings.',
+  kokoro_model_missing:
+    'Row-Bot needs the Kokoro voice to answer you. Set it up in Voice settings.',
 };
 
 /** Why the microphone could not start, as one of the codes above. */
@@ -189,8 +191,12 @@ function fallbacksOf(value: unknown): VoiceFallback[] {
   });
 }
 
-export function voiceError(code: string) {
-  return ERRORS[code] ?? 'Voice stopped working. End it and start again.';
+/** A voice failure in words; `otherwise` is what else is known about a code with none here. */
+export function voiceError(
+  code: string,
+  otherwise = 'Voice stopped working. End it and start again.',
+) {
+  return ERRORS[code] ?? otherwise;
 }
 
 const INITIAL: VoiceSnapshot = {

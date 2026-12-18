@@ -3,11 +3,13 @@ import type {
   DictationHandle,
   DictationResult,
   DictationSnapshot,
+  ErrorAction,
 } from '../../api/types';
 import { clientError } from '../../api/errors';
 import { Button } from '../../ui/primitives';
 import { Mic, RefreshCw, Square, X } from 'lucide-react';
 import { takeVoiceOnOpen } from './new-chat';
+import VoiceNote from './VoiceNote';
 import { deviceChoice } from '../voice/devices';
 
 export type DictationScope = Readonly<{
@@ -76,7 +78,9 @@ function discard(attempt: Attempt) {
 
 export default function VoiceControls(props: VoiceControlsProps) {
   const [stage, setStage] = useState<Stage>('idle');
-  const [error, setError] = useState('');
+  const [error, setError] = useState<{ text: string; fix?: ErrorAction }>({
+    text: '',
+  });
   const [recovery, setRecovery] = useState('');
   const [checking, setChecking] = useState(false);
   const current = useRef<Attempt | null>(null);
@@ -85,7 +89,7 @@ export default function VoiceControls(props: VoiceControlsProps) {
 
   useEffect(() => {
     setStage('idle');
-    setError('');
+    setError({ text: '' });
     setRecovery('');
     setChecking(false);
     return () => {
@@ -128,9 +132,9 @@ export default function VoiceControls(props: VoiceControlsProps) {
     } catch {
       if (current.current === attempt) {
         setStage('stopping');
-        setError(
-          'Microphone stopped. Server cancellation could not be confirmed. Check voice status again.',
-        );
+        setError({
+          text: 'Microphone stopped. Server cancellation could not be confirmed. Check voice status again.',
+        });
       }
     } finally {
       if (current.current === attempt || current.current === null)
@@ -151,9 +155,9 @@ export default function VoiceControls(props: VoiceControlsProps) {
     }
   }
 
-  function fail(attempt: Attempt, message: string) {
+  function fail(attempt: Attempt, text: string, fix?: ErrorAction) {
     if (current.current !== attempt) return;
-    setError(message);
+    setError({ text, fix });
     discard(attempt);
     if (attempt.handle) {
       setStage('stopping');
@@ -162,6 +166,16 @@ export default function VoiceControls(props: VoiceControlsProps) {
       current.current = null;
       setStage('idle');
     }
+  }
+
+  /** What the server said, with the setting that fixes it when there is one. */
+  function failed(attempt: Attempt, cause: unknown) {
+    const { message, action } = clientError(cause);
+    fail(
+      attempt,
+      message,
+      action?.kind === 'open_setting' ? action : undefined,
+    );
   }
 
   async function submit(attempt: Attempt) {
@@ -207,31 +221,31 @@ export default function VoiceControls(props: VoiceControlsProps) {
           : callbacks.current.applyTranscript(attempt.scope, result);
       if (applied === 'draft_full') {
         setRecovery(result.text);
-        setError(
-          'The draft is full. Your dictation is shown below and has not been added.',
-        );
+        setError({
+          text: 'The draft is full. Your dictation is shown below and has not been added.',
+        });
       } else if (result.outcome === 'no_speech')
-        setError('No speech was recognized. Try dictation again.');
+        setError({ text: 'No speech was recognized. Try dictation again.' });
       current.current = null;
       setStage('idle');
     } catch (cause) {
       if (!attempt.cancelled && current.current === attempt)
-        fail(attempt, clientError(cause).message);
+        failed(attempt, cause);
     }
   }
 
   async function begin() {
     if (current.current || !props.available || props.disabled) return;
-    setError('');
+    setError({ text: '' });
     setRecovery('');
     if (
       !window.isSecureContext ||
       !navigator.mediaDevices?.getUserMedia ||
       typeof MediaRecorder === 'undefined'
     ) {
-      setError(
-        'Browser dictation requires a secure connection and microphone support.',
-      );
+      setError({
+        text: 'Browser dictation requires a secure connection and microphone support.',
+      });
       return;
     }
     const attempt: Attempt = {
@@ -347,14 +361,12 @@ export default function VoiceControls(props: VoiceControlsProps) {
       setStage('recording');
     } catch (cause) {
       if (current.current !== attempt || attempt.cancelled) return;
-      const denied =
-        cause instanceof DOMException && cause.name === 'NotAllowedError';
-      fail(
-        attempt,
-        denied
-          ? 'Microphone permission was denied. Allow it in your browser to use dictation.'
-          : clientError(cause).message,
-      );
+      if (cause instanceof DOMException && cause.name === 'NotAllowedError')
+        fail(
+          attempt,
+          'Microphone permission was denied. Allow it in your browser to use dictation.',
+        );
+      else failed(attempt, cause);
     }
   }
 
@@ -431,35 +443,42 @@ export default function VoiceControls(props: VoiceControlsProps) {
           </Button>
         )}
       </div>
-      {stage !== 'idle' && (
-        <p role="status" className="voice-state-reason">
-          {stage === 'requesting'
-            ? 'Preparing dictation and microphone permission…'
-            : stage === 'recording'
-              ? 'Listening. Finish dictation to add text to your draft.'
-              : stage === 'transcribing'
-                ? 'Transcribing your dictation…'
-                : 'Microphone stopped. Waiting for server transcription to finish.'}
-        </p>
+      {stage !== 'idle' && !error.text && (
+        <VoiceNote
+          status
+          text={
+            stage === 'requesting'
+              ? 'Preparing dictation and microphone permission…'
+              : stage === 'recording'
+                ? 'Listening. Finish dictation to add text to your draft.'
+                : stage === 'transcribing'
+                  ? 'Transcribing your dictation…'
+                  : 'Microphone stopped. Waiting for server transcription to finish.'
+          }
+        />
       )}
       {stage === 'idle' && !props.available && !props.compact && (
         <small className="voice-state-reason">
           Dictation is unavailable in this session.
         </small>
       )}
-      {error && (
-        <p role="alert" className="voice-error">
-          {error}
-        </p>
-      )}
-      {recovery && (
-        <div
-          className="voice-recovery"
-          role="status"
-          aria-label="Unadded dictation"
+      {error.text && (
+        <VoiceNote
+          text={error.text}
+          fix={error.fix}
+          // Words that were heard but not added stay until Dictate starts again.
+          onAway={recovery ? undefined : () => setError({ text: '' })}
         >
-          {recovery}
-        </div>
+          {recovery && (
+            <div
+              className="voice-recovery"
+              role="status"
+              aria-label="Unadded dictation"
+            >
+              {recovery}
+            </div>
+          )}
+        </VoiceNote>
       )}
     </div>
   );

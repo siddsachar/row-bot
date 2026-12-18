@@ -219,6 +219,10 @@ it.
   start it again at once, and a Live voice session that's cut off always ends its call with the provider. (#1526)
 - **OpenAI Realtime** - Live voice says Listening only once the call is connected, so your first words aren't lost.
   (#1516)
+- **Dictate without ffmpeg** - Dictate and narrating in Show Row-Bot how work on a computer without ffmpeg; before,
+  Dictate recorded, then said the audio decoder wasn't available. (#1532)
+- **What Talk still needs** - without its voice (Kokoro), Talk says so and opens the set-up, where it said voice
+  stopped working. The message goes at your next press, so it no longer covers Dictate. (#1532)
 - **The chat you picked stays open** - renaming or pinning a chat and quickly opening another no longer brings the first
   one back. (#1520)
 - **Quick chat switching** - going back and forth between chats stays fast for much longer. (#1520)
