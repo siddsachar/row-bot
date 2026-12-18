@@ -216,6 +216,30 @@ def test_a_short_wide_menu_that_lists_nothing_is_followed_and_stays_in_use(turn,
     assert 'this is "menu" now.' in turn.call("wait", seconds=1)
 
 
+def test_an_app_that_stops_answering_is_said_to_and_the_click_that_happened_is_told(turn, desktop, painting):
+    """Paint froze after one click (18 Dec): told to look for a minimized window, the model tried on for two minutes."""
+
+    def freeze(desk, window):
+        window.frozen = True
+
+    desktop.window(5101).control("File").on_click = freeze
+    clicked = click(turn, painting, "File")
+    assert clicked.startswith("Error: Clicked at ") and "(File). But then: " in clicked
+    assert "Paint isn't responding." in clicked and "minimized" not in clicked
+
+    again = turn.call("screenshot", app="Paint")
+    assert again.startswith("Error: Paint isn't responding.") and "tell the person" in again
+
+    desktop.window(5101).frozen = False
+    assert turn.call("screenshot", app="Paint").startswith("Took a screenshot.")
+
+
+def test_a_click_is_told_when_its_window_cant_be_pictured_after_it(turn, desktop, painting):
+    desktop.window(5101).control("File").on_click = lambda _desk, window: setattr(window, "minimized", True)
+    clicked = click(turn, painting, "File")
+    assert "(File). But then: Row-Bot couldn't take a picture of Paint." in clicked and "not minimized" in clicked
+
+
 def test_an_app_asked_for_by_name_is_its_window_or_menu_never_the_tooltip_in_front(turn, desktop, painting):
     desktop.open_window(tooltip("Edit colours", 138))
     assert "File" in controls(turn.call("screenshot", app="Paint"))

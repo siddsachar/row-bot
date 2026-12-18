@@ -61,6 +61,7 @@ class FakeWindow:
     bounds: tuple[int, int, int, int]  # the frame on screen: x, y, width, height
     controls: list[FakeControl] = field(default_factory=list)
     minimized: bool = False
+    frozen: bool = False  # the app has stopped answering
     # On another desktop of a Mac (an app in full screen has its own): only activating the app shows it.
     elsewhere: bool = False
     window_dpi: int = 96
@@ -360,6 +361,9 @@ class FakeDesktop:
         window = self.window(args["window_id"])
         if window.minimized:
             return self._error("minimized", "screenshot unavailable: minimized window")
+        if window.frozen:
+            return self._error("failed", "get_window_state timed out after 4s (UIA provider unresponsive on hwnd "
+                                         f"0x{window.window_id:x}, class 'MSPaintApp'). Fallback options: …")
         from PIL import Image
 
         png = self.picture(window)

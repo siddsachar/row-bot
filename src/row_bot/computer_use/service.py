@@ -1048,6 +1048,11 @@ class ComputerUseService:
             "pid": current.pid, "window_id": current.window_id, "include_screenshot": True,
             "max_elements": 1500 if controls else 1, "max_depth": 25 if controls else 1,
         })
+        if response.is_error and "timed out" in response.text.casefold():
+            # Paint froze as its "Edit colours" opened, and the model went on trying for two minutes (18 Dec).
+            raise ComputerError(f"{current.shown} isn't responding.", code="not_responding",
+                                fix="Wait 10 seconds and take one more screenshot of it. If it still isn't responding, "
+                                    "stop and tell the person: more clicks or another way to look won't help.")
         if response.is_error or response.image_bytes is None:
             raise ComputerError(f"Row-Bot couldn't take a picture of {current.shown}.", code="no_picture",
                                 fix="Make sure its window is on the screen and not minimized, then try again.")
@@ -1261,7 +1266,13 @@ class ComputerUseService:
                     session.last_point = shot.to_screen(*point)
                     session.last_box = shot.control_box(*point)
             self._pause(self.SETTLE_SECONDS, "settle")
-            note, after = self._after(session, window)
+            try:
+                note, after = self._after(session, window)
+            except ComputerError as exc:
+                if exc.code not in {"no_picture", "not_responding"}:
+                    raise
+                # The action itself happened: without that, the model does it again.
+                raise ComputerError(f"{done} But then: {exc}", code=exc.code, fix=exc.fix) from exc
         self._arm(session)
         self._think(session, True)
         if action == "type" and after is not None and after.window.window_id == window.window_id:
