@@ -299,6 +299,9 @@ class ComputerUseService:
                 self._session = _Session(thread_id, generation_id)
                 self._bump()
             else:
+                if session.generation_id != generation_id:
+                    # The turn before ended on a card nobody answered: that question is over.
+                    session.asking, session.mark = "", None
                 session.generation_id = generation_id
 
     def _current(self) -> _Session:

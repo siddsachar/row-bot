@@ -33,7 +33,7 @@ import subprocess
 import sys
 import threading
 import time
-from typing import Any, Callable
+from typing import Any, Callable, Iterable
 
 logger = logging.getLogger(__name__)
 
@@ -297,9 +297,41 @@ class _PillArea:  # pragma: no cover - needs a real Windows desktop
         return rect is not None and rect[0] <= x < rect[2] and rect[1] <= y < rect[3]
 
 
+def mac_pill_rect(windows: Iterable[Any], size: tuple[float, float], ours: Callable[[int], bool],
+                  ) -> tuple[float, float, float, float] | None:
+    """Where Buddy's pill is among macOS's windows: one of this Row-Bot's own (*ours*, by its process), of the
+    pill's size, floating above the apps'. Window titles would need a permission."""
+
+    for window in windows:
+        box = window.get("kCGWindowBounds") or {}
+        if (window.get("kCGWindowLayer") and (box.get("Width"), box.get("Height")) == size
+                and ours(int(window.get("kCGWindowOwnerPID") or 0))):
+            return box["X"], box["Y"], box["X"] + box["Width"], box["Y"] + box["Height"]
+    return None
+
+
+def same_row_bot() -> Callable[[int], bool]:
+    """Whether a process is this Row-Bot's own window process: Row-Bot's launcher starts the server (which
+    started this helper) and the windows, side by side."""
+
+    import psutil
+
+    try:
+        launcher = psutil.Process(os.getppid()).ppid()
+    except psutil.Error:
+        launcher = 0
+
+    def ours(pid: int) -> bool:
+        try:
+            return launcher > 1 and pid > 0 and psutil.Process(pid).ppid() == launcher
+        except psutil.Error:
+            return False
+
+    return ours
+
+
 class _MacPillArea:  # pragma: no cover - needs a Mac
-    """macOS: whether the pointer is on Buddy's pill. Another process's window titles need a permission, so its
-    window is known by its size, floating above the apps' own."""
+    """macOS: whether the pointer is on Buddy's pill."""
 
     EVERY = 0.25
 
@@ -310,17 +342,16 @@ class _MacPillArea:  # pragma: no cover - needs a Mac
 
         self._quartz, self._size, self._clock = Quartz, (PILL_WIDTH, PILL_HEIGHT), clock
         self._looked = -1e9
+        self._ours = same_row_bot()
         self._rect: tuple[float, float, float, float] | None = None
 
     def __call__(self) -> bool:
         now = self._clock()
         if now - self._looked >= self.EVERY:
-            self._looked, self._rect = now, None
-            for window in self._quartz.CGWindowListCopyWindowInfo(self._quartz.kCGWindowListOptionOnScreenOnly, 0) or ():
-                box = window.get("kCGWindowBounds") or {}
-                if window.get("kCGWindowLayer") and (box.get("Width"), box.get("Height")) == self._size:
-                    self._rect = box["X"], box["Y"], box["X"] + box["Width"], box["Y"] + box["Height"]
-                    break
+            self._looked = now
+            self._rect = mac_pill_rect(
+                self._quartz.CGWindowListCopyWindowInfo(self._quartz.kCGWindowListOptionOnScreenOnly, 0) or (),
+                self._size, self._ours)
         if self._rect is None:
             return False
         point = self._quartz.CGEventGetLocation(self._quartz.CGEventCreate(None))

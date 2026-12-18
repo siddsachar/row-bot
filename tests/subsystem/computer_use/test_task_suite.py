@@ -333,6 +333,31 @@ def test_the_question_about_an_app_never_shows_another_apps_picture(turn, comput
     assert computer.ephemeral_picture() is not None and computer.status_snapshot()["app"] == "Notepad"
 
 
+@pytest.mark.parametrize("ending", ["said no", "ran out of time", "turn stopped"])
+def test_the_picture_is_back_after_a_question_that_wasnt_a_yes(turn, computer, ending):
+    turn.answers = [True]
+    turn.call("screenshot", app="Mail")
+    if ending == "said no":
+        turn.answers = [False]
+        assert "Row-Bot won't use Notepad" in turn.call("screenshot", app="Notepad")
+        assert computer.status_snapshot()["app"] == "Mail" and computer.ephemeral_picture() is not None
+    else:
+        turn.answers = []  # The card is up, and nobody answers it.
+        with pytest.raises(AssertionError, match="Nobody answered"):
+            turn.call("screenshot", app="Notepad")
+        assert computer.status_snapshot()["app"] == "Notepad" and computer.ephemeral_picture() is None
+        if ending == "turn stopped":
+            computer.stop()
+        turn.generation_id = "turn-2"
+    # The next app: its own picture and name, with nothing of the question before.
+    turn.answers = [True]
+    turn.call("screenshot", app="Mail")
+    assert computer.status_snapshot()["app"] == "Mail" and computer.status_snapshot()["has_thumbnail"]
+    assert computer.ephemeral_picture() is not None
+    turn.call("screenshot", app="Microsoft Edge")
+    assert computer.status_snapshot()["app"] == "Microsoft Edge" and computer.ephemeral_picture() is not None
+
+
 def test_an_app_in_full_screen_on_a_mac_comes_forward_by_activating_it(turn, desktop, monkeypatch):
     """Full screen has its own desktop, where Cua can't raise a window from here (T12)."""
 
