@@ -1,17 +1,20 @@
 """`row-bot --quit` on the Mac quits the Row-Bot that runs, and starts no second menu-bar app (R20).
 
 Builds installer/macos/RowBotTrayHost.m with clang next to a fake bundled Python that only
-records how it was started, then runs the host with ``--quit``.
+records how it was started, then runs the host with ``--quit``. ``--version`` is asked the same way.
 """
 from __future__ import annotations
 
 import os
+import plistlib
 import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
+
+from row_bot import install_layout as layout
 
 
 pytestmark = [
@@ -78,3 +81,37 @@ def test_quit_opens_no_menu_bar_app_and_touches_no_launch_state(host, tmp_path) 
 
     assert result.returncode == 0  # it returned: no menu-bar app's run loop was entered
     assert not (tmp_path / "install" / "state.json").exists()  # no launch was counted or rolled back
+
+
+@pytest.mark.parametrize("bundle, state, expected", [
+    ("5.5.2", None, "5.5.2"),
+    ("5.5.1", "5.5.2", "5.5.2"),  # an update is the active version
+    ("5.5.3", "5.5.2", "5.5.3"),  # a newer app dragged in wins over it
+    ("5.5.1", "9.9.9", "5.5.1"),  # the active version's folder is gone
+])
+def test_asking_for_the_version_prints_it_and_opens_nothing(host, tmp_path, bundle, state, expected) -> None:
+    """It used to open the app and print nothing: the terminal waited until Row-Bot was quit."""
+    contents = tmp_path / "Row-Bot.app" / "Contents"
+    (contents / "MacOS").mkdir(parents=True)
+    program = Path(shutil.copy2(host, contents / "MacOS" / "row-bot"))
+    (contents / "Info.plist").write_bytes(plistlib.dumps({
+        "CFBundleIdentifier": "ai.row-bot.assistant", "CFBundleExecutable": "row-bot", "CFBundlePackageType": "APPL",
+        "CFBundleShortVersionString": bundle}))
+    install = tmp_path / "install"
+    for folder in (contents / "Resources", install / "versions" / "5.5.2"):
+        shutil.copytree(host.parent / "python", folder / "python")
+        shutil.copytree(host.parent / "app", folder / "app")
+    if state:
+        layout.write_state(install, layout.InstallState(active=state, previous=bundle, pending_verification=True))
+    before = sorted(path.relative_to(install) for path in install.rglob("*"))
+    saved = (install / "state.json").read_bytes() if state else None
+    record = tmp_path / "args.txt"
+    env = {**os.environ, "ROW_BOT_DATA_DIR": str(tmp_path / "data"), "ROW_BOT_INSTALL_ROOT": str(install),
+           "ROW_BOT_INSTALL_COUNT": "0", "ROW_BOT_NO_MOVE_TO_APPLICATIONS": "1", "ROW_BOT_TEST_RECORD": str(record)}
+
+    result = subprocess.run([str(program), "--version"], env=env, capture_output=True, text=True, timeout=30, check=False)
+
+    assert (result.returncode, result.stdout) == (0, f"Row-Bot {expected}\n")
+    assert not record.exists() and not (tmp_path / "data").exists()
+    assert sorted(path.relative_to(install) for path in install.rglob("*")) == before
+    assert saved is None or (install / "state.json").read_bytes() == saved
