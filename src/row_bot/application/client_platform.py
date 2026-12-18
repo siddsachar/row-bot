@@ -1786,6 +1786,10 @@ class ClientPlatformService:
         # session is still held: the lease belongs to that generation.
         generation_id = (str(queue_record["generation_id"]) if queue_record
                          else str((approval_context or {}).get("generation_id") or uuid.uuid4()))
+        if resume:
+            from row_bot import linked_conversations
+            linked_conversations.goes_on(conversation_id, generation_id=generation_id, paused=str(
+                (approval_context or {}).get("paused_generation_id") or ""))
         text = str(payload.get("text") or "")
         if followup is not None:
             text = followup.prompt
@@ -2535,6 +2539,7 @@ class ClientPlatformService:
             result = self._start(conversation_id, {"model_selection": context["model_selection"]}, resume=True,
                                  approval_context={"approved": approved, **answered,
                                                    "pass_id": context.get("pass_id"),
+                                                   "paused_generation_id": context.get("generation_id"),
                                                    "generation_id": lease_generation,
                                                    "computer": any(
                                                        isinstance(item, dict) and item.get("tool") == "computer"
@@ -2587,6 +2592,7 @@ class ClientPlatformService:
                              approval_context={"approved": True, "interrupt_ids": context["interrupt_ids"],
                                                "resume_values": resume_values,
                                                "pass_id": context.get("pass_id"),
+                                               "paused_generation_id": context.get("generation_id"),
                                                "generation_id": lease_generation, "computer": False})
         return {**result, "approval_id": approval_id}
 

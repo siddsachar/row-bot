@@ -40,8 +40,6 @@ _LOCK = threading.Lock()
 # Held from a delivery's busy check until its link records the turn, and by a turn's end before it reads the
 # link: a turn that ends at once would otherwise find no running link, lose its reply and run the message again.
 _DELIVERY = threading.RLock()
-# Turns a linked message started: generation id -> the chain's messages so far.
-_TURN_HOPS: dict[str, int] = {}
 # Conversations a turn started: generation id -> how many.
 _STARTS: dict[str, int] = {}
 
@@ -342,9 +340,10 @@ def send(target: str, message: str, *, reply: bool = True, when: Literal["now", 
         _insert(source_id=source.conversation_id, target_id=target_id, kind="message", status="held",
                 message=message, hops=0, reply_expected=0)
         return f"Held for “{_name(target_id)}”'s next run: it reads it then. No reply comes back."
-    hops = _hops_of(source.generation_id) + 1
+    answering, hops = _answering(source)
+    hops += 1
     if hops > MAX_HOPS:
-        if not _keep_going(source):
+        if not _keep_going(source, answering):
             return "Not sent: the person said to stop this chain of conversations. Tell them where things stand."
         hops = 1
     _insert(source_id=source.conversation_id, target_id=target_id, kind="message", status="queued",
@@ -378,22 +377,28 @@ def take_held(conversation_id: str) -> list[dict[str, str]]:
             for record in records]
 
 
-def _keep_going(source: Origin) -> bool:
-    """Ask the person themselves: no level and no other conversation answers this."""
+def _keep_going(source: Origin, answering: str) -> bool:
+    """Ask the person themselves: no level and no other conversation answers this. *answering* is the message this
+    turn answers, the same when the turn goes on after their answer."""
     from row_bot.tools.approval_gate import person_approval
 
     allowed, _line = person_approval(
         {"tool": "conversation_send", "label": "Keep going?", "question": "Keep going?",
          "description": f"Conversations have messaged each other {MAX_HOPS} times without you. Let them carry on?",
          "args": {"conversation": source.title}},
-        binding=f"linked-keep-going:{source.conversation_id}:{source.generation_id}",
+        binding=f"linked-keep-going:{source.conversation_id}:{answering}",
         reason="A chain of conversations asks you before it carries on.")
     return allowed
 
 
-def _hops_of(generation_id: str) -> int:
-    with _LOCK:
-        return _TURN_HOPS.get(generation_id, 0)
+def _answering(source: Origin) -> tuple[str, int]:
+    """The message from another conversation this turn answers, and how many its chain has ("", 0 for the person's)."""
+    if not source.generation_id:
+        return "", 0
+    with _DELIVERY, closing(_conn()) as conn, conn:  # Once the message that started this turn is recorded as its.
+        row = conn.execute("SELECT id, hops FROM conversation_links WHERE target_id = ? AND generation_id = ?",
+                           (source.conversation_id, source.generation_id)).fetchone()
+    return (str(row[0]), int(row[1])) if row else ("", 0)
 
 
 def _deliver(conversation_id: str, *, shown: dict[str, str] | None = None) -> bool:
@@ -426,8 +431,6 @@ def _deliver_next(service: Any, conversation_id: str, shown: dict[str, str] | No
 
     waits.heard_from(conversation_id, sender)
     generation_id = str(receipt.get("generation_id") or "")
-    with _LOCK:
-        _TURN_HOPS[generation_id] = int(record["hops"])
     _update(record["id"], status="running", generation_id=generation_id)
     return True
 
@@ -443,10 +446,25 @@ def _fenced(sender: str, text: str, kind: str, sender_id: str) -> str:
             f"<message from=\"{sender}\" id=\"{sender_id}\">\n{text}\n</message>")
 
 
+def goes_on(conversation_id: str, *, paused: str, generation_id: str) -> None:
+    """The turn that paused for the person's answer goes on as another run: it is still the same turn, with the
+    message it answers, how long its chain is and how many conversations it started."""
+    if not paused or paused == generation_id:
+        return
+    with _LOCK:
+        if started := _STARTS.pop(paused, 0):
+            _STARTS[generation_id] = started
+    # Not under _DELIVERY: this runs with the platform's command lock, which a delivery takes after it.
+    with closing(_conn()) as conn, conn:
+        conn.execute("UPDATE conversation_links SET generation_id = ? WHERE target_id = ? AND generation_id = ?",
+                     (generation_id, conversation_id, paused))
+
+
 def after_turn(conversation_id: str, *, generation_id: str, status: str, reply: str) -> None:
     """A turn ended: answer the message that started it, and deliver the next waiting message."""
+    if status == "waiting_approval":
+        return  # It goes on once the person answers (goes_on), and only then answers the message.
     with _LOCK:
-        _TURN_HOPS.pop(generation_id, None)
         _STARTS.pop(generation_id, None)
     if generation_id:
         with _DELIVERY, closing(_conn()) as conn, conn:

@@ -30,8 +30,8 @@ def linked(platform, monkeypatch):  # noqa: F811
     with sqlite3.connect(threads.DB_PATH) as connection:
         connection.execute("UPDATE thread_meta SET model_override='fixture/model'")
     current = {"origin": linked_conversations.Origin("conversation-a", "turn-a", "conversation-a")}
+    linked_conversations.real_origin = linked_conversations.origin
     monkeypatch.setattr(linked_conversations, "origin", lambda: current["origin"])
-    linked_conversations._TURN_HOPS.clear()
     linked_conversations._STARTS.clear()
     linked_conversations.current = current
     return linked_conversations
@@ -205,7 +205,8 @@ def test_a_chain_asks_the_person_to_keep_going_after_ten_messages(linked, platfo
     monkeypatch.setattr(approval_gate, "person_approval",
                         lambda payload, **_: asked.append(payload) or (answer["value"], ""))
     platform.stream_factory = Recording(reply("Okay."), reply("Thanks.")).stream
-    linked._TURN_HOPS["turn-a"] = linked.MAX_HOPS
+    linked._insert(source_id="conversation-b", target_id="conversation-a", kind="message", status="done",
+                   message="Your turn.", hops=linked.MAX_HOPS, generation_id="turn-a")
 
     refused = linked.send("conversation-b", "And again.")
     assert refused.startswith("Not sent: the person said to stop") and asked[0]["question"] == "Keep going?"
@@ -213,6 +214,45 @@ def test_a_chain_asks_the_person_to_keep_going_after_ten_messages(linked, platfo
     answer["value"] = True
     assert linked.send("conversation-b", "And again.").startswith("Sent to “conversation-b”")
     settle(platform, "conversation-b", "conversation-a")
+
+
+@pytest.mark.parametrize("approved", [True, False])
+def test_the_persons_answer_to_a_long_chain_holds_when_the_turn_goes_on_and_its_reply_goes_back(
+        linked, platform, monkeypatch, approved):  # noqa: F811
+    """The Agent's real graph in a real turn: it pauses at the card, and goes on from it as another run."""
+    from row_bot import agent, threads
+    from row_bot.tools.linked_conversations_tool import LinkedConversationsTool
+    from tests.helpers.learning_turns import AgentTurns, ScriptedModel, asks, call, says
+
+    monkeypatch.setattr(linked, "origin", linked.real_origin)
+    tools = [tool for tool in LinkedConversationsTool().as_langchain_tools() if tool.name == "conversation_send"]
+    model = ScriptedModel(responses=[asks(call("conversation_send", "c1", conversation="conversation-b",
+                                               message="And again.", reply=False)), says("That's where it stands."),
+                                     says("Okay."), says("Okay.")], seen=[])
+    AgentTurns(monkeypatch, model, tools, thread_id="conversation-a")
+    threads._set_thread_model_override("conversation-a", "fixture/model")
+    platform.stream_factory, platform.resume_factory = agent.stream_agent, agent.resume_stream_agent
+    linked._insert(source_id="conversation-b", target_id="conversation-a", kind="message", status="queued",
+                   message="Your turn.", hops=linked.MAX_HOPS, reply_expected=1)
+
+    def waits() -> list[str]:
+        from row_bot.tasks import _get_conn
+
+        for handle in platform.registry.active("conversation-a"):
+            assert handle.producer_done.wait(10)
+        with _get_conn() as conn:
+            return [str(row[0]) for row in conn.execute(
+                "SELECT id FROM approval_requests WHERE source_thread_id = 'conversation-a' AND status = 'pending'")]
+
+    assert linked._deliver("conversation-a")
+    [asked] = waits()  # The eleventh message asks the person.
+    platform._resolve_approval(asked, {"decision": "approve" if approved else "reject"})
+    assert not waits(), "one answer, one card"
+    settle(platform, "conversation-a", "conversation-b")
+
+    got = [block["text"] for row in rows(platform, "conversation-b") for block in row["blocks"] if block.get("text")]
+    assert any("And again." in text for text in got) is approved
+    assert any("That's where it stands." in text for text in got), "its answer still goes back to who asked"
 
 
 def test_a_turn_starts_at_most_three_conversations_and_proposes_the_rest(linked, platform):  # noqa: F811
