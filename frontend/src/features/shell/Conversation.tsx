@@ -334,6 +334,10 @@ function publishComposerClearance() {
 const FREE_DAY_USED = "Today's free messages are used up.";
 const OPENROUTER_CREDITS = 'https://openrouter.ai/settings/credits';
 
+/** Whose sign-in a kept reason asks for (turn_failure.sign_in_reason): "ChatGPT", or "" for any other reason. */
+const signInFrom = (reason: string) =>
+  /^Sign in to (.+) again\.$/.exec(reason)?.[1] ?? '';
+
 export default function Conversation({
   onPanel,
   completedDesignId,
@@ -2934,18 +2938,24 @@ export default function Conversation({
       : null;
   // A sign-in that can't be used fails every resume the same way: say so,
   // with the one fix, instead of "interrupted · Resume" (B351).
-  const signInNeeded = thisFailure?.signIn ?? '';
+  const keptReason =
+    !isRunning && generation?.status === 'interrupted'
+      ? (generation.failure_reason ?? '')
+      : '';
+  const signInNeeded = thisFailure?.signIn || signInFrom(keptReason);
   // Claude signs in through Claude Code itself: Claude signed the person out (U11).
   const claudeSignedOut = signInNeeded === 'Claude';
   // A reload has no error event; the interrupted turn's state keeps its reason (I4).
-  const failureReason =
-    thisFailure?.reason ||
-    (!isRunning && generation?.status === 'interrupted'
-      ? (generation.failure_reason ?? '')
-      : '');
+  const failureReason = thisFailure?.reason || keptReason;
+  // A workflow's run that tries again by itself says so under its line: nothing here for the person to resume.
+  const runRetries = rows.some((row) => row.run_retry);
   const interrupted =
-    !isRunning && generation?.status === 'interrupted' && !signInNeeded;
-  const failed = !interrupted && !signInNeeded && Boolean(thisFailure);
+    !isRunning &&
+    generation?.status === 'interrupted' &&
+    !signInNeeded &&
+    !runRetries;
+  const failed =
+    !interrupted && !signInNeeded && !runRetries && Boolean(thisFailure);
   // OpenRouter's free models stop for the day: the next steps, not an error (turn_failure).
   const freeDayUsed =
     (interrupted || failed) && failureReason.startsWith(FREE_DAY_USED);

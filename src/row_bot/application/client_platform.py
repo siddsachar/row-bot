@@ -192,8 +192,16 @@ def _video_panel(value: Any) -> dict[str, str] | None:
     return {"action": str(value["action"])}
 
 
+def _sign_in_reason(refusal: Any) -> str:
+    """The reason kept with a turn refused because its model isn't signed in; "" for any other refusal."""
+    from row_bot.application.turn_failure import sign_in_reason
+    if not isinstance(refusal, dict) or refusal.get("code") != "sign_in_required":
+        return ""
+    return sign_in_reason(str(refusal.get("provider") or "your account"))
+
+
 def with_run_failures(conversation_id: str, rows: list[dict]) -> list[dict]:
-    """A workflow run that didn't finish says why under its last line in the chat.
+    """A workflow run that didn't finish says why under its last line in the chat; one waiting to try again says so.
 
     A run's lines are its first message's note and the notes of the messages after it; a run's outcome lives
     with the run (``tasks.runs_by_first_message``), never in the saved messages the model reads.
@@ -218,7 +226,10 @@ def with_run_failures(conversation_id: str, rows: list[dict]) -> list[dict]:
     failed = {last_line[first]: runs[first]["notice"] or "The run didn't finish."
               for first in last_line if runs[first]["status"] == "failed"
               and not _error_follows(rows, last_line[first])}
-    return [{**row, "run_failure": failed[index][:512]} if index in failed else row
+    retrying = {last_line[first]: runs[first]["notice"] for first in last_line
+                if runs[first]["status"] == "running" and tasks.waits_to_retry(runs[first]["notice"])}
+    return [{**row, "run_failure": failed[index][:512]} if index in failed
+            else {**row, "run_retry": retrying[index][:512]} if index in retrying else row
             for index, row in enumerate(rows)]
 
 
@@ -1989,6 +2000,7 @@ class ClientPlatformService:
             after_notes = False  # The words after its notes are a new step, a new paragraph.
             used_tools = False
             error_text = ""  # A provider limit here makes a goal wait (B244).
+            sign_in = ""  # Why, when its model isn't signed in: trying again can't help.
             started_goal = None
             _buddy(conversation_id, "generation.started", "Thinking")
             try:
@@ -2106,6 +2118,8 @@ class ClientPlatformService:
                             final_text = str(event[1] or "") if len(event) > 1 else ""
                         elif event[0] == "interrupt":
                             status = "waiting_approval"
+                        elif event[0] == "provider_refusal":
+                            sign_in = _sign_in_reason(event[1])
                         elif event[0] == "error":
                             status = "interrupted"
                             error_text = str(event[1] if len(event) > 1 else "")
@@ -2116,8 +2130,10 @@ class ClientPlatformService:
                 if isinstance(exc, ProviderSignInRequired):
                     # Not just "interrupted · Resume": resuming fails the same way until the person signs in again.
                     _LOG.warning("Conversation generation needs a new %s sign-in for %s", exc.label, conversation_id)
-                    self.projection.publish(conversation_id, "generation.error",
-                                            {"code": "sign_in_required", "provider": exc.label})
+                    refusal = {"code": "sign_in_required", "provider": exc.label}
+                    sign_in = handle.failure_reason = _sign_in_reason(refusal)
+                    error_text = str(exc)
+                    self.projection.publish(conversation_id, "generation.error", refusal)
                 else:
                     _LOG.exception("Conversation generation failed for %s", conversation_id)
                     self.projection.publish(conversation_id, "generation.error", {"code": "generation_failed"})
@@ -2150,6 +2166,7 @@ class ClientPlatformService:
                     # A workflow's run moves on when its turn ends: its next message, or its outcome (F31).
                     from row_bot.workflow_turns import after_turn as after_workflow_turn, run_answer as answer_of
                     after_workflow_turn(conversation_id, status=status, reply=final_text, error_text=error_text,
+                                        can_retry=not sign_in,
                                         answer=answer_of(run_earlier, "".join(run_answer)),
                                         result="".join(run_result or ()))
                 self.finish_execution(handle, status)
@@ -2395,7 +2412,8 @@ class ClientPlatformService:
             handle.refusal = dict(payload)
         elif kind == "error":
             from row_bot.application.turn_failure import failure_reason
-            handle.failure_reason = (handle.refusal or {}).get("message") or failure_reason(str(payload or ""))
+            handle.failure_reason = ((handle.refusal or {}).get("message") or _sign_in_reason(handle.refusal)
+                                     or failure_reason(str(payload or "")))
             self.projection.publish(conversation_id, "generation.error", handle.refusal or {
                 "code": "generation_failed", "message": handle.failure_reason})
 

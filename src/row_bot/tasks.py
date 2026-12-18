@@ -1434,7 +1434,8 @@ def iter_task_summary_snapshot() -> Iterator[dict[str, Any]]:
             # The newest run that has not finished, with its saved step progress.
             "(SELECT json_object('id', r.id, 'status', substr(r.status, 1, 80), "
             "'started_at', substr(r.started_at, 1, 80), "
-            "'steps_done', r.steps_done, 'steps_total', r.steps_total) "
+            "'steps_done', r.steps_done, 'steps_total', r.steps_total, "
+            f"'retrying', COALESCE(r.notice, '') LIKE '{_RETRY_NOTICE}%') "
             "FROM task_runs r WHERE r.task_id=t.id AND r.status IN "
             "('starting','running','resuming','paused','waiting_approval','stopping') "
             "ORDER BY r.started_at DESC, r.id DESC LIMIT 1) AS active_run_json "
@@ -2526,10 +2527,19 @@ def settle_failed_run(*, task_id: str = "", thread_id: str = "") -> bool:
     return True
 
 
+_RETRY_NOTICE = "Trying again in "
+
+
+def waits_to_retry(notice: str) -> bool:
+    """Whether a going run's notice says it waits to try a failed turn again (``note_run_retry``)."""
+    return notice.startswith(_RETRY_NOTICE)
+
+
 @_publishes_live("runs")
 @_schema_retry
-def note_run_retry(run_id: str, notice: str) -> None:
-    """A run about to try a failed turn again says so, and why."""
+def note_run_retry(run_id: str, when: str = "", reason: str = "") -> None:
+    """A run waiting to try a failed turn again says when, and why; with no *when*, it's trying again now."""
+    notice = (f"{_RETRY_NOTICE}{when}: {reason}" if reason else f"{_RETRY_NOTICE}{when}") if when else ""
     conn = _get_conn()
     try:
         conn.execute("UPDATE task_runs SET status = 'running', notice = ? WHERE id = ?", (notice[:512], run_id))
@@ -2710,6 +2720,7 @@ def stop_workflow_run(run: Mapping[str, Any], *, status: str = "stopped", notice
         # No turn is running, so none ends to finish the run: it is finished here.
         forget_active_run(thread_id)
         _finish_run(str(run["id"]), status, notice=notice or ("You stopped it." if status == "stopped" else ""))
+        client_platform_service.conversation_changed(thread_id, reread=True)  # Its line no longer says it tries again.
 
 
 def stop_task(thread_id: str) -> bool:

@@ -489,6 +489,63 @@ def test_a_passing_failure_tries_again_but_never_after_something_went_out(workfl
     assert len(fake.calls) == 1, "a turn that already posted is never run again"
 
 
+def test_a_run_whose_model_isnt_signed_in_ends_at_once_in_plain_words(workflows, platform, monkeypatch):  # noqa: F811
+    """Trying again can't help until the person signs in (N17: three tries over 2.5 minutes)."""
+    from row_bot.providers import codex
+    from row_bot.providers.runtime import require_signed_in
+
+    monkeypatch.setattr(codex, "codex_runtime_available", lambda: False)
+
+    class SignedOut(Recording):
+        def stream(self, text, *_args, **_kwargs):
+            self.prompts.append(text)
+            require_signed_in("codex")
+            yield
+
+    fake = SignedOut()
+    done = run(workflows, platform, fake, create(workflows))
+
+    assert (done["status"], len(fake.prompts)) == ("failed", 1)
+    assert done["notice"] == ("The run didn't finish: ChatGPT isn't signed in. Sign in again in Settings › Models, "
+                              "then try again.")
+    generation = platform.snapshot(done["thread_id"])["generation"]
+    assert generation["failure_reason"] == "Sign in to ChatGPT again.", "a reload offers the sign-in, not Resume"
+
+
+def test_a_run_waiting_to_try_again_says_so_in_its_chat_and_its_panel_until_it_does(  # noqa: F811
+        workflows, platform, monkeypatch):
+    from row_bot import workflow_turns
+    from row_bot.application.client_platform import settle_background
+    from row_bot.task_views import list_saved_tasks
+    waiting: list = []
+    monkeypatch.setattr(workflow_turns, "_later", lambda _seconds, act: waiting.append(act))
+    task = create(workflows)
+    fake = Recording((("error", "The provider is busy."),), reply("Done on the second try."))
+
+    def settled() -> None:
+        for handle in platform.registry.active(thread_id):
+            assert handle.producer_done.wait(10)
+        assert settle_background(10)
+
+    def line() -> dict:
+        return next(row for row in platform.snapshot(thread_id)["rows"] if row.get("note") == "continuation")
+
+    def panel():
+        return next(item for item in list_saved_tasks().items if item.id == task["id"]).active_run
+
+    monkeypatch.setitem(globals(), "settle", lambda *_args: None)  # The run is still going.
+    thread_id = run(workflows, platform, fake, task)["thread_id"]
+    settled()
+    assert line()["run_retry"] == "Trying again in 30 seconds: The provider is busy."
+    assert "run_failure" not in line() and panel().retrying is True
+
+    [again] = waiting
+    again()
+    settled()
+    assert line().get("run_retry") is None and panel() is None
+    assert latest(workflows, task["id"])["status"] == "completed"
+
+
 def test_a_run_whose_turn_cannot_start_ends_failed_with_a_reason(workflows, platform, monkeypatch):  # noqa: F811
     from row_bot.application import conversation_followups
 

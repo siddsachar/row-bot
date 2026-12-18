@@ -1672,6 +1672,8 @@ class TaskActiveRun(WireModel):
     started_at: str = Field(max_length=80)
     steps_done: int = Field(ge=0)
     steps_total: int = Field(ge=0)
+    # Its turn failed for a passing reason, and it waits to try again.
+    retrying: bool = False
 
 
 class TaskSummary(WireModel):
@@ -11142,6 +11144,8 @@ class TranscriptRow(WireModel):
     kept_out: list[KeptOut] = Field(default_factory=list, max_length=8)
     # A workflow run's last line, when the run didn't finish: why, in plain words.
     run_failure: str | None = Field(default=None, max_length=512)
+    # A workflow run's last line, while the run waits to try a failed turn again: when, and why.
+    run_retry: str | None = Field(default=None, max_length=512)
     # A delegated agent's approval announced in its parent conversation: the
     # row is answered in place with the approval card.
     approval_id: str | None = Field(default=None, max_length=128)

@@ -1656,6 +1656,19 @@
           "default": null,
           "title": "Run Failure"
         },
+        "run_retry": {
+          "anyOf": [
+            {
+              "maxLength": 512,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Run Retry"
+        },
         "tool_call_id": {
           "default": "",
           "maxLength": 256,
