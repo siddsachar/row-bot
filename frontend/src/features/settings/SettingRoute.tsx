@@ -52,21 +52,13 @@ import MemorySettings from './MemorySettings';
 import { memoryImportIO } from '../knowledge/memory-import-io';
 import MemoryImportDialog from '../knowledge/MemoryImportDialog';
 import { memoryReviewIO } from '../knowledge/memory-review-io';
-import DocumentsCatalog from './DocumentsCatalog';
+import DocumentsPage from './DocumentsPage';
 import ProviderConfiguration from './ProviderConfiguration';
 import ProviderSettingsPanel from './ProviderSettingsPanel';
 import ModelsPanel from './ModelsPanel';
 import CapabilitySettings from './CapabilitySettings';
 import SubscriptionAccounts from './SubscriptionAccounts';
 import SubscriptionOptions from './SubscriptionOptions';
-import DocumentRemovalsPanel from '../knowledge/DocumentRemovals';
-import { DocumentQueuePanel } from '../knowledge/DocumentQueuePanel';
-import { DocumentUploadPanel } from '../knowledge/DocumentUploadPanel';
-import {
-  DocumentProcessingPanel,
-  SETTINGS_PROCESSING_SCOPE,
-} from '../knowledge/DocumentProcessingPanel';
-import { batchTitle } from '../knowledge/document-words';
 import ChannelSettings from './ChannelSettings';
 import { SETTINGS_CHANGED } from '../shell/palette-switches';
 import PluginSettings from './PluginSettings';
@@ -77,7 +69,7 @@ import { resolveSettingsConversation } from './SettingsConversationPicker';
 import Phase4RetainedSettings, {
   type Phase4RetainedSetting,
 } from './Phase4RetainedSettings';
-import { SettingsDangerZone, DangerAction, SettingsGroup } from './anatomy';
+import { SettingsDangerZone, DangerAction } from './anatomy';
 import { useWorkspaceActions } from '../shell/workspace-actions';
 import SettingsShell from './SettingsShell';
 import AccessConnect from './AccessConnect';
@@ -90,8 +82,6 @@ import HostedByCard from './HostedByCard';
 import { pickSettingsFolder } from './settings-folder';
 import {
   AccountsSnapshotPanel,
-  DocumentEmbeddingSnapshot,
-  DocumentModelSetting,
   DreamCycleGroup,
   StartPublicLink,
   ToolConfigurationSnapshot,
@@ -152,10 +142,6 @@ export default function SettingRoute() {
     capabilitySettingsOwner,
     subscriptionAccountsOwner,
     subscriptionOptionsOwner,
-    documentRemovalsOwner,
-    documentQueueOwner,
-    documentUploadOwner,
-    documentProcessingOwner,
     wikiOwner,
     channelOwner,
     pluginOwner,
@@ -178,73 +164,6 @@ export default function SettingRoute() {
       session,
       owner: new SettingsDraftOwner(),
     };
-  const [processingSelectionError, setProcessingSelectionError] = useState('');
-  // Settings processes on its own, never through whichever chat was open last.
-  const processBatch = (
-    batch: Parameters<typeof batchTitle>[0] & { revision: string },
-  ) => {
-    try {
-      documentProcessingOwner
-        ?.get()
-        ?.select(
-          SETTINGS_PROCESSING_SCOPE,
-          batch.id,
-          batch.revision,
-          batchTitle(batch),
-        );
-      setProcessingSelectionError('');
-    } catch {
-      setProcessingSelectionError(
-        'Check processing before choosing another batch.',
-      );
-    }
-  };
-  // "Add and process" (F26): once the queue lists the new batch, open its
-  // processing review. The queue is already being read again for the upload,
-  // so wait for that read rather than starting a second one.
-  const processWhenListed = (batchId: string) => {
-    const queue = documentQueueOwner?.get();
-    if (!queue) return;
-    const listed = () =>
-      queue.session
-        .getSnapshot()
-        .batches?.items.find((item) => item.id === batchId);
-    let done = false;
-    let again: number | undefined;
-    let stop = () => {};
-    const finish = () => {
-      done = true;
-      window.clearTimeout(again);
-      stop();
-    };
-    const open = () => {
-      if (done) return true;
-      const batch = listed();
-      if (!batch) return false;
-      // A batch still staging gets a new revision when it settles, so its
-      // review would be refused as "the documents list changed" (B421). The
-      // queue doesn't poll a staging batch, so read it again until it settles.
-      if (batch.status === 'staging') {
-        again ??= window.setTimeout(() => {
-          again = undefined;
-          if (!done) void queue.session.load().catch(() => undefined);
-        }, 1_000);
-        return false;
-      }
-      finish();
-      processBatch(batch);
-      showYourDocuments();
-      return true;
-    };
-    if (open()) return;
-    stop = queue.session.subscribe(() => void open());
-    void queue.session.load().catch(() => undefined);
-    window.setTimeout(finish, 30_000);
-  };
-  const showYourDocuments = () =>
-    document
-      .querySelector('[data-setting-anchor="your-documents"]')
-      ?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
   const [selectedSubscription, setSelectedSubscription] = useState<{
     provider: string;
     action: 'connect' | 'manage' | 'disconnect';
@@ -281,10 +200,6 @@ export default function SettingRoute() {
   }, []);
   const [knowledgeRefresh, setKnowledgeRefresh] = useState(0);
   const [devicesReload, setDevicesReload] = useState(0);
-  // A removal in progress (retained by its owner) keeps its Danger zone open.
-  const [documentDangerOpen, setDocumentDangerOpen] = useState(() =>
-    Boolean(documentRemovalsOwner?.get()?.getSnapshot().selected),
-  );
   const requestedConversationId = search.get('conversation');
   const settingsConversationId = resolveSettingsConversation(
     state.conversations,
@@ -934,107 +849,12 @@ export default function SettingRoute() {
             reviewIO={reviewIO}
           />
         ) : leaf.id === 'documents' ? (
-          <div className="stack settings-snapshot-page settings-documents-flow">
-            <SettingsGroup title="Add documents" surface={false}>
-              {documentUploadOwner?.get() && (
-                <DocumentUploadPanel
-                  owner={documentUploadOwner.get()!}
-                  onStaged={() => {
-                    const queue = documentQueueOwner?.get();
-                    if (queue && !queue.hasRetained())
-                      void queue.session.load().catch(() => undefined);
-                  }}
-                  // One list, one action (F26): the model that reads them sits beside "Add and process".
-                  modelControl={
-                    settingsSnapshot &&
-                    mutation && (
-                      <DocumentModelSetting
-                        snapshot={settingsSnapshot.documents}
-                        mutation={mutation}
-                        models={state.handshake?.models ?? []}
-                      />
-                    )
-                  }
-                  onAddAndProcess={
-                    documentProcessingOwner?.get() && documentQueueOwner?.get()
-                      ? processWhenListed
-                      : undefined
-                  }
-                  onView={showYourDocuments}
-                />
-              )}
-            </SettingsGroup>
-            <SettingsGroup title="Your documents" anchor="your-documents">
-              {documentQueueOwner?.get() && (
-                <DocumentQueuePanel
-                  owner={documentQueueOwner.get()!}
-                  onProcess={
-                    documentProcessingOwner?.get() ? processBatch : undefined
-                  }
-                />
-              )}
-              {processingSelectionError && (
-                <p
-                  role="alert"
-                  className="settings-divided document-queue-note"
-                >
-                  {processingSelectionError}
-                </p>
-              )}
-              {documentProcessingOwner?.get() && (
-                <DocumentProcessingPanel
-                  owner={documentProcessingOwner.get()!}
-                  conversationTitle={(id) =>
-                    state.conversations
-                      .find((conversation) => conversation.id === id)
-                      ?.title.trim() || undefined
-                  }
-                  onAdmitted={() => {
-                    const queue = documentQueueOwner?.get();
-                    if (queue && !queue.hasRetained())
-                      void queue.session.load().catch(() => undefined);
-                  }}
-                />
-              )}
-              <DocumentsCatalog
-                key={session}
-                load={controller.savedDocuments}
-                onRemove={(id, label, options) => {
-                  documentRemovalsOwner?.get()?.select(id, label, options);
-                  // The removal review lives in the Danger zone: show it.
-                  setDocumentDangerOpen(true);
-                  requestAnimationFrame(() =>
-                    document
-                      .querySelector('.settings-document-danger')
-                      ?.scrollIntoView?.({ block: 'nearest' }),
-                  );
-                }}
-              />
-            </SettingsGroup>
-            {settingsSnapshot && mutation ? (
-              <DocumentEmbeddingSnapshot
-                snapshot={settingsSnapshot.documents}
-                mutation={mutation}
-              />
-            ) : (
-              snapshotState
-            )}
-            {documentRemovalsOwner?.get() && (
-              <SettingsDangerZone
-                meta="Remove documents"
-                open={documentDangerOpen}
-                onOpenChange={setDocumentDangerOpen}
-              >
-                <div className="settings-document-danger">
-                  <p className="settings-help">
-                    Choose a document to remove. You confirm each removal before
-                    it happens.
-                  </p>
-                  <DocumentRemovalsPanel owner={documentRemovalsOwner.get()!} />
-                </div>
-              </SettingsDangerZone>
-            )}
-          </div>
+          <DocumentsPage
+            snapshot={settingsSnapshot?.documents}
+            mutation={mutation}
+            snapshotState={snapshotState}
+            onChanged={() => setSettingsSnapshotReload((value) => value + 1)}
+          />
         ) : ['voice', 'tracker', 'system', 'access'].includes(leaf.id) ? (
           settingsSnapshot && mutation ? (
             <>
@@ -1120,9 +940,9 @@ function DataDangerZone({
     <SettingsDangerZone meta="Irreversible clean-up">
       <DangerAction
         title="Remove documents"
-        description="Removing indexed documents is reviewed per document on the Documents page."
+        description="Remove a document from its row on the Documents page."
       >
-        <Link className="button danger" to="/settings/documents#danger-zone">
+        <Link className="button danger" to="/settings/documents#your-documents">
           Open Documents
         </Link>
       </DangerAction>

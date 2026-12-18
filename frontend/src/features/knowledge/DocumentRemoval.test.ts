@@ -1,12 +1,6 @@
-import {
-  act,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from '@testing-library/react';
+import { waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import DocumentRemoval, {
+import {
   createDocumentRemovalSession,
   type DocumentRemovalTransport,
   type DocumentRemovalReceipt,
@@ -18,12 +12,13 @@ const removalId = commandId.replaceAll('-', '');
 function receipt(
   id = commandId,
   status: 'complete' | 'partial' = 'complete',
+  removal_id = removalId,
 ): DocumentRemovalReceipt {
   return {
     command_id: id,
     status: status === 'complete' ? 'completed' : 'partial',
     removal: {
-      removal_id: removalId,
+      removal_id,
       document_id: 'document-one',
       status,
       removed: status === 'complete',
@@ -72,80 +67,9 @@ function setup(api = transport()) {
   return { api, session };
 }
 describe('reviewed document removal', () => {
-  it('says when there was nothing to remove, rather than that removal completed', async () => {
-    const api = transport();
-    const nothing = (id: string) => {
-      const value = receipt(id);
-      return {
-        ...value,
-        removal: { ...value.removal, removed: false },
-      } as DocumentRemovalReceipt;
-    };
-    api.execute = vi.fn(async (command) => nothing(command.command_id));
-    const { session } = setup(api);
-    render(<DocumentRemoval session={session} label="the selected document" />);
-    fireEvent.click(screen.getByRole('button', { name: 'Remove document' }));
-    fireEvent.click(
-      await screen.findByRole('button', { name: 'Confirm document removal' }),
-    );
-    expect(
-      await screen.findByText(/Nothing to remove: it never reached search/),
-    ).toBeVisible();
-    expect(screen.queryByText('Removal complete.')).toBeNull();
-  });
-  it('removes a document that never reached search from the list, still reviewed and confirmed', async () => {
-    const api = transport();
-    api.review = vi.fn(async (document_id) => ({
-      review_id: 'review-one',
-      document_id,
-      source_revision: 'source-one',
-      source_count: 0,
-      retains_copies: true as const,
-    }));
-    api.execute = vi.fn(async (command) => {
-      const value = receipt(command.command_id);
-      return {
-        ...value,
-        removal: {
-          ...value.removal!,
-          derived_entities_removed: 0,
-          retained_copy_count: 0,
-          stages: [
-            { stage: 'worker', status: 'complete' },
-            { stage: 'queue', status: 'complete' },
-          ],
-        },
-      } as DocumentRemovalReceipt;
-    });
-    const { session } = setup(api);
-    render(<DocumentRemoval session={session} label="broken.pdf" listOnly />);
-    expect(screen.getByText(/It never reached search/)).toBeVisible();
-    fireEvent.click(screen.getByRole('button', { name: 'Remove document' }));
-    expect(
-      await screen.findByText('broken.pdf leaves your documents list.'),
-    ).toBeVisible();
-    expect(api.execute).not.toHaveBeenCalled();
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Confirm document removal' }),
-    );
-    expect(
-      await screen.findByText(/^Removed from your documents\./),
-    ).toBeVisible();
-    expect(screen.queryByText(/Nothing to remove/)).toBeNull();
-    expect(screen.getByText(/Documents list: complete/)).toBeVisible();
-  });
-  it('mounts passively and dispatches only after explicit review and confirmation', async () => {
+  it('checks the document, then removes exactly what it checked', async () => {
     const { api, session } = setup();
-    render(<DocumentRemoval session={session} label="the selected document" />);
-    expect(api.review).not.toHaveBeenCalled();
-    expect(api.execute).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: 'Remove document' }));
-    await screen.findByRole('button', { name: 'Confirm document removal' });
-    expect(api.execute).not.toHaveBeenCalled();
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Confirm document removal' }),
-    );
-    await screen.findByText('Removal complete.');
+    await session.remove();
     expect(api.execute).toHaveBeenCalledExactlyOnceWith({
       command_id: commandId,
       type: 'document.remove',
@@ -155,44 +79,53 @@ describe('reviewed document removal', () => {
         review_id: 'review-one',
       },
     });
-    expect(
-      screen.getByText('Retained recovery references: 3'),
-    ).toBeInTheDocument();
+    expect(session.getSnapshot()).toMatchObject({ pending: false, error: '' });
   });
-  it('keeps the original command through lost acknowledgement and panel remount without redispatch', async () => {
+  it('keeps a lost answer as unconfirmed and settles it from its receipt, never by sending again', async () => {
     const { api, session } = setup();
     vi.mocked(api.execute).mockRejectedValueOnce(new Error('response lost'));
-    await session.review();
-    await expect(session.confirm()).rejects.toThrow('response lost');
-    const mounted = render(
-      <DocumentRemoval session={session} label="the selected document" />,
-    );
+    await expect(session.remove()).rejects.toThrow('response lost');
     expect(session.getSnapshot().pending).toBe(true);
-    mounted.unmount();
-    render(<DocumentRemoval session={session} label="the selected document" />);
-    expect(
-      screen.queryByRole('button', { name: 'Remove document' }),
-    ).not.toBeInTheDocument();
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Refresh original removal' }),
+    await expect(session.remove()).rejects.toThrow(
+      'document_outcome_uncertain',
     );
-    await screen.findByText('Removal complete.');
+    await session.refresh();
+    expect(session.getSnapshot().receipt?.status).toBe('completed');
     expect(api.receipt).toHaveBeenCalledExactlyOnceWith(commandId);
     expect(api.execute).toHaveBeenCalledTimes(1);
+  });
+  it('is not left unconfirmed when the server refused it before taking it', async () => {
+    const { api, session } = setup();
+    vi.mocked(api.execute).mockRejectedValueOnce({
+      code: 'document_review_changed',
+      status: 409,
+    });
+    vi.mocked(api.receipt).mockRejectedValueOnce({
+      code: 'document_operation_unavailable',
+      status: 409,
+    });
+    await expect(session.remove()).rejects.toMatchObject({
+      code: 'document_review_changed',
+    });
+    expect(session.getSnapshot()).toMatchObject({ pending: false });
+    expect(session.getSnapshot().error).toMatch(/documents changed/);
+    vi.mocked(api.execute).mockResolvedValueOnce(
+      receipt(retryId, 'complete', retryId.replaceAll('-', '')),
+    );
+    await session.remove();
+    expect(session.getSnapshot().receipt?.status).toBe('completed');
   });
   it('requires a new explicit retry review while preserving the original removal ID', async () => {
     const { api, session } = setup();
     vi.mocked(api.execute).mockResolvedValueOnce(receipt(commandId, 'partial'));
-    await session.review();
-    await session.confirm();
-    await expect(session.review()).rejects.toThrow('document_retry_required');
+    await session.remove();
+    await expect(session.remove()).rejects.toThrow('document_retry_required');
     await session.refresh();
     expect(api.execute).toHaveBeenCalledTimes(1);
     // Keep a saved partial receipt for an explicit retry; refresh itself cannot retry.
     vi.mocked(api.receipt).mockResolvedValue(receipt(commandId, 'partial'));
     await session.refresh();
-    await session.reviewRetry();
-    await session.confirm();
+    await session.finish();
     expect(api.execute).toHaveBeenLastCalledWith({
       command_id: retryId,
       type: 'document.removal.retry',
@@ -212,10 +145,9 @@ describe('reviewed document removal', () => {
           finish = resolve;
         }),
     );
-    await session.review();
-    const pending = session.confirm();
+    const pending = session.remove();
     await waitFor(() => expect(api.execute).toHaveBeenCalledTimes(1));
-    await expect(session.confirm()).rejects.toThrow('document_operation_busy');
+    await expect(session.remove()).rejects.toThrow('document_operation_busy');
     finish(receipt());
     await pending;
     expect(api.execute).toHaveBeenCalledTimes(1);
@@ -229,14 +161,12 @@ describe('reviewed document removal', () => {
           finish = resolve;
         }),
     );
-    await session.review();
-    const pending = session.confirm();
+    const pending = session.remove();
     await waitFor(() => expect(api.execute).toHaveBeenCalledTimes(1));
     session.purge();
     finish(receipt());
     await expect(pending).rejects.toThrow('authentication_required');
     expect(session.getSnapshot()).toMatchObject({
-      review: null,
       receipt: null,
       pending: false,
       revoked: true,
@@ -248,8 +178,7 @@ describe('reviewed document removal', () => {
     const foreign = receipt();
     foreign.removal!.document_id = 'foreign';
     vi.mocked(api.execute).mockResolvedValue(foreign);
-    await session.review();
-    await expect(session.confirm()).rejects.toThrow('document_receipt_changed');
+    await expect(session.remove()).rejects.toThrow('document_receipt_changed');
     expect(session.getSnapshot().pending).toBe(true);
     expect(session.getSnapshot().receipt).toBeNull();
   });
@@ -262,9 +191,8 @@ describe('reviewed document removal', () => {
       source_count: 1,
       retains_copies: true,
     });
-    await expect(session.review()).rejects.toThrow('document_review_changed');
+    await expect(session.remove()).rejects.toThrow('document_review_changed');
     expect(api.execute).not.toHaveBeenCalled();
-    expect(session.getSnapshot().review).toBeNull();
   });
   it('allows a fresh review after a confirmed before-effect rejection', async () => {
     const { api, session } = setup();
@@ -273,15 +201,12 @@ describe('reviewed document removal', () => {
       status: 'rejected',
       code: 'document_action_rejected',
     });
-    await session.review();
-    await session.confirm();
-    render(<DocumentRemoval session={session} label="the selected document" />);
-    expect(
-      screen.getByText(/rejected before removal started/),
-    ).toBeInTheDocument();
-    await act(async () => session.review());
-    expect(
-      screen.getByRole('button', { name: 'Confirm document removal' }),
-    ).toBeInTheDocument();
+    await session.remove();
+    expect(session.getSnapshot()).toMatchObject({ pending: false });
+    vi.mocked(api.execute).mockResolvedValueOnce(
+      receipt(retryId, 'complete', retryId.replaceAll('-', '')),
+    );
+    await session.remove();
+    expect(session.getSnapshot().receipt?.status).toBe('completed');
   });
 });

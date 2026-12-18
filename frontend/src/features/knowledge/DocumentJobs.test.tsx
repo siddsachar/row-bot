@@ -116,9 +116,7 @@ describe('document queue retained controls', () => {
     expect(session.isPending()).toBe(true);
     await expect(session.confirm()).rejects.toThrow('document_control_pending');
     await act(async () => {
-      fireEvent.click(
-        screen.getByRole('button', { name: 'Refresh original queue command' }),
-      );
+      fireEvent.click(screen.getByRole('button', { name: 'Check again' }));
     });
     expect(transport.receipt).toHaveBeenCalledWith('original-command');
     expect(transport.execute).toHaveBeenCalledTimes(1);
@@ -225,25 +223,34 @@ describe('document queue retained controls', () => {
       { targets: [{ id: 'batch', revision: 'batch-revision' }] },
     );
     render(<DocumentJobs session={session} />);
-    expect(
-      screen.getByText(/Clearing finished removes only selected queue records/),
-    ).toBeVisible();
+    expect(screen.getByText(/Your documents stay/)).toBeVisible();
+    // A change of mind leaves everything as it was.
+    fireEvent.click(screen.getByRole('button', { name: 'Not now' }));
+    expect(screen.queryByText(/Your documents stay/)).toBeNull();
+    expect(transport.execute).not.toHaveBeenCalled();
   });
 
-  it('shows explicit provider-work review on retry and uses the current job revision', async () => {
+  it('retries a failed document in one click, with the current job revision', async () => {
     const { session, transport } = fixture();
     vi.mocked(transport.jobs).mockResolvedValue(
       page([{ ...job, status: 'failed' }]),
     );
     await session.load();
     await session.openBatch('batch');
-    await session.review('document.job.retry', 'job');
+    vi.mocked(transport.execute).mockRejectedValue(new Error('lost'));
+    render(<DocumentJobs session={session} />);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /^Retry / }));
+    });
     expect(transport.review).toHaveBeenCalledWith('document.job.retry', {
       target_id: 'job',
       revision: 'batch-revision',
     });
-    render(<DocumentJobs session={session} />);
-    expect(screen.getByText(/explicitly resumes queued parsing/)).toBeVisible();
+    // Nothing to confirm: only what a lost answer leaves to check.
+    expect(
+      screen.queryByRole('group', { name: 'Confirm document queue action' }),
+    ).toBeNull();
+    expect(screen.getByRole('button', { name: 'Check again' })).toBeVisible();
   });
 
   it('keeps cancellation truthfully requested while an active worker remains indexing', async () => {

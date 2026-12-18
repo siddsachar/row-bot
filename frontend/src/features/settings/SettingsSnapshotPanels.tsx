@@ -6562,6 +6562,7 @@ export function DocumentEmbeddingSnapshot({
           {local && (
             <SettingsItem
               label="Search model files"
+              anchor="search-model-files"
               help={`${localRuntime.detail} Normal recall never downloads a model; saving a field does not rebuild either index.`}
               bind={false}
               status={

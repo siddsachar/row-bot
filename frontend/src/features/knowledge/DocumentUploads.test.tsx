@@ -159,9 +159,7 @@ describe('document upload retained staging', () => {
     expect(session.getSnapshot().files[0]).toBe(file);
     expect(screen.getByLabelText('Choose documents')).toBeDisabled();
     await act(async () => {
-      fireEvent.click(
-        screen.getByRole('button', { name: 'Refresh original upload' }),
-      );
+      fireEvent.click(screen.getByRole('button', { name: 'Check again' }));
     });
     expect(transport.receipt).toHaveBeenCalledWith(commandId);
     expect(transport.upload).toHaveBeenCalledTimes(1);
