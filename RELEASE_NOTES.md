@@ -254,6 +254,12 @@ it.
   into Windows ones.
 - **`row-bot run` with redirected output** - on Windows, a finished task no longer exits with an error when its answer
   has a character such as "→". The answer is printed as UTF-8.
+- **Whisper beside a cloud search model** - on a Mac, Row-Bot could close when you used Whisper and searched your
+  memories or documents with a cloud search model. It no longer does. Nothing is indexed again.
+- **Memory and document search** - each search uses about 250 MB less memory for a moment, and Home › Monitor says how
+  your memory index really is.
+- **Smaller installers** - a library search no longer needs is gone: Row-Bot takes 66 MB less on Windows, 65 MB on
+  Linux and 17 MB on a Mac.
 
 ### Downloads You Can Check
 

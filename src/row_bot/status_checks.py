@@ -512,31 +512,13 @@ def check_threads_db() -> CheckResult:
         return CheckResult("Threads DB", "error", str(exc), settings_tab="System")
 
 
-def check_faiss_index() -> CheckResult:
-    """Check if the FAISS memory vector index exists and is readable."""
-    vector_dir = _DATA_DIR / "memory_vectors"
-    try:
-        index_file = vector_dir / "index.faiss"
-        map_file = vector_dir / "id_map.json"
-        if not vector_dir.exists():
-            return CheckResult("FAISS Index", "ok", "Not yet created", settings_tab="Memory")
-        if not index_file.exists():
-            return CheckResult("FAISS Index", "ok", "Empty index", settings_tab="Memory")
-        size_kb = index_file.stat().st_size / 1024
-        entities = 0
-        if map_file.exists():
-            try:
-                data = json.loads(map_file.read_text())
-                entities = len(data) if isinstance(data, list) else 0
-            except (json.JSONDecodeError, OSError):
-                pass
-        return CheckResult(
-            "FAISS Index", "ok",
-            f"{entities} vectors · {size_kb:.0f} KB",
-            settings_tab="Memory",
-        )
-    except Exception as exc:
-        return CheckResult("FAISS Index", "error", str(exc), settings_tab="Memory")
+def check_memory_index() -> CheckResult:
+    """Whether the index memories are searched with is built and up to date, as Settings › Memory says it."""
+    from row_bot.application.settings_snapshot import memory_index_status
+
+    index = memory_index_status(_DATA_DIR / "memory.db")
+    status = {"failed": "error", "unavailable": "error"}.get(index["state"], "ok")
+    return CheckResult("Memory Index", status, index["detail"], settings_tab="Memory")
 
 
 def check_dream_cycle() -> CheckResult:
@@ -916,7 +898,7 @@ ALL_CHECKS = [
     check_client_build,
     check_disk_space,
     check_threads_db,
-    check_faiss_index,
+    check_memory_index,
     check_document_store,
     check_search_tools,
     check_skills,
@@ -947,7 +929,7 @@ _RESULT_ORDER = {
     "Client build": 14.5,
     "Disk": 15,
     "Threads DB": 16,
-    "FAISS Index": 17,
+    "Memory Index": 17,
     "Documents": 18,
     "Search": 19,
     "Skills": 20,

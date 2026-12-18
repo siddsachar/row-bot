@@ -338,7 +338,7 @@ def _save_memory(category: str, subject: str, content: str, tags: str = "") -> s
 
 
 def _search_memory(query: str, category: str = "") -> str:
-    """Search memories using hybrid retrieval (FAISS + graph expansion + SQL LIKE)."""
+    """Search memories using hybrid retrieval (vectors + graph expansion + SQL LIKE)."""
     results = kg.retrieve_memory_candidates(query, top_k=10, threshold=0.3)
     if category:
         cat = category.lower().strip()

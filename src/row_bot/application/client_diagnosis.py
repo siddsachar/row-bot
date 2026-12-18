@@ -68,7 +68,7 @@ _PLACES: dict[str, tuple[str, str]] = {
     "github": ("/settings/apps/github", "GitHub"),
     "workflows": ("/?tab=workflows", "Workflows"),
     "knowledge": ("/settings/knowledge#memory-graph", "Memory"),
-    "faiss-index": ("/settings/knowledge#memory-graph", "Memory"),
+    "memory-index": ("/settings/knowledge#memory-graph", "Memory"),
     "dream-cycle": ("/settings/knowledge#dream-cycle", "Dream Cycle"),
     "tts": ("/settings/voice#read-aloud", "Read aloud"),
     "wiki-vault": ("/settings/knowledge#wiki-vault", "Wiki vault"),
@@ -156,7 +156,8 @@ def _load() -> dict[str, Any]:
     if isinstance(checks, dict):
         for check_id, value in list(checks.items())[:_MAX_CHECKS]:
             entry = _kept_entry(check_id, value)
-            if entry is not None:
+            # "FAISS Index" is Memory Index since 5.5.2: its kept row would stay beside the new one.
+            if entry is not None and check_id != "faiss-index":
                 state["checks"][check_id] = entry
     return state
 

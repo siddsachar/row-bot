@@ -1248,7 +1248,7 @@ def _documents(root: Path) -> dict[str, Any]:
     }
     document_vectors = _document_vector_status(root, normalized_config)
     local_runtime = _local_embedding_status(normalized_config)
-    memory_index = _memory_index_status(root / "memory.db")
+    memory_index = memory_index_status(root / "memory.db")
     return {
         "availability": "available",
         # "" follows the conversation's model (the picker's first choice).
@@ -1442,7 +1442,7 @@ def _local_embedding_status(config: dict[str, Any]) -> dict[str, str]:
     }
 
 
-def _memory_index_status(path: Path) -> dict[str, str]:
+def memory_index_status(path: Path) -> dict[str, str]:
     """Read bounded projection bookkeeping without importing its initializing owner."""
 
     if not path.is_file():

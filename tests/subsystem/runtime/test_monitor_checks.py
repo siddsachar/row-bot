@@ -137,7 +137,7 @@ def test_local_checks_run_after_start_and_every_15_minutes_without_the_network(p
     health = client_diagnosis.read_system_health()
     ids = {check["id"] for check in health["checks"]}
     assert {"model", "tunnel", "workflows", "knowledge", "dream-cycle", "wiki-vault", "disk",
-            "threads-db", "faiss-index", "documents"} <= ids
+            "threads-db", "memory-index", "documents"} <= ids
     assert not ids & {"ollama", "github", "network", "gmail-oauth", "calendar-oauth", "x-oauth"}
     assert all(check["network"] is False and check["stale"] is False for check in health["checks"])
 

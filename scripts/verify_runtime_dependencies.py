@@ -111,7 +111,6 @@ GROUPS = {
         "winpty",
     ) if platform.system() == "Windows" else (),
     "local-embeddings": (
-        "faiss",
         "sentence_transformers",
         "huggingface_hub",
         "langchain_huggingface",

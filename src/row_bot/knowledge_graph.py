@@ -9,7 +9,7 @@ Architecture
 * **SQLite** is the durable store (WAL mode, same ``~/.row-bot/memory.db``).
 * **NetworkX** ``MultiDiGraph`` is a process-local mirror refreshed against
   SQLite's source revision when graph traversal is requested.
-* **FAISS** flat numeric generations serve semantic recall only after safe
+* **Vector** generations, flat numeric files, serve semantic recall only after safe
   decoding, embedding fingerprint and complete source coverage checks. SQLite
   records pending projection work and atomically selects each generation.
 
@@ -843,11 +843,13 @@ def _vector_covers(stored: str | None, entity: dict) -> bool:
 
 
 def _projection_file(directory: pathlib.Path, name: str, limit: int) -> bytes:
+    from row_bot.flat_vector_storage import read_at_most
+
     resolved = (directory / name).resolve(strict=True)
     if resolved.parent != directory.resolve(strict=True):
         raise ValueError("Knowledge projection file escapes generation")
     with resolved.open("rb") as handle:
-        value = handle.read(limit + 1)
+        value = read_at_most(handle, limit)
     if len(value) > limit:
         raise ValueError("Knowledge projection exceeds publication budget")
     return value
@@ -875,6 +877,18 @@ def _read_generation_segment(directory: pathlib.Path, segment: dict, dimension: 
         raise ValueError("Knowledge vector and metadata publication disagree")
     return decode_flat_vectors(data, expected_dimension=dimension,
                                expected_count=segment["count"], expected_metric="inner_product")
+
+
+def _write_generation_segment(directory: pathlib.Path, number: int, start: int, vectors: np.ndarray) -> dict:
+    """Write one new segment, read it back and return its manifest entry."""
+    from row_bot.flat_vector_storage import MAX_VECTOR_BYTES, write_flat_vectors
+
+    name = f"segment-{number:06d}.faiss"
+    write_flat_vectors(directory / name, vectors, "inner_product")
+    data = _projection_file(directory, name, MAX_VECTOR_BYTES)
+    segment = {"name": name, "start": start, "count": len(vectors), "sha256": hashlib.sha256(data).hexdigest()}
+    _read_generation_segment(directory, segment, vectors.shape[1])
+    return segment
 
 
 def _validated_generation_manifest(generation: str, directory: pathlib.Path, data: bytes, *,
@@ -1356,7 +1370,6 @@ def _build_vector_projection(*, cancelled=None, allow_embedding: bool = True,
     ``refresh_legacy`` also spends the embedding budget on rows whose
     vectors are still text version 2. Returns how many rows were embedded.
     """
-    import faiss
     from row_bot.embedding_config import active_embedding_metadata, get_embedding_config
     from row_bot.flat_vector_storage import MAX_VECTOR_BYTES, MAX_VECTOR_DIMENSION
 
@@ -1390,7 +1403,8 @@ def _build_vector_projection(*, cancelled=None, allow_embedding: bool = True,
         directory = _VECTOR_DIR / "generations" / generation
         segment_rows = min(2000, (MAX_VECTOR_BYTES - 64) // (dimension * 4))
         segments = []
-        index = faiss.IndexFlatIP(dimension)
+        rows_waiting: list[np.ndarray] = []
+        waiting = 0
         previous_segment = None
         previous_segment_number = -1
         invalid_segments = set()
@@ -1415,19 +1429,15 @@ def _build_vector_projection(*, cancelled=None, allow_embedding: bool = True,
             return previous_segment.vectors[position - old_starts[number]]
 
         def flush_segment():
-            nonlocal index
-            if not index.ntotal:
+            nonlocal waiting
+            if not waiting:
                 return
             if not segments:
                 directory.mkdir(parents=True, exist_ok=False)
-            name = f"segment-{len(segments):06d}.faiss"
-            faiss.write_index(index, str(directory / name))
-            data = _projection_file(directory, name, MAX_VECTOR_BYTES)
-            segment = {"name": name, "start": sum(item["count"] for item in segments),
-                       "count": index.ntotal, "sha256": hashlib.sha256(data).hexdigest()}
-            _read_generation_segment(directory, segment, dimension)
-            segments.append(segment)
-            index = faiss.IndexFlatIP(dimension)
+            segments.append(_write_generation_segment(
+                directory, len(segments), sum(item["count"] for item in segments), np.concatenate(rows_waiting)))
+            rows_waiting.clear()
+            waiting = 0
 
         conn = _get_conn()
         ids, source_hashes = [], []
@@ -1476,11 +1486,11 @@ def _build_vector_projection(*, cancelled=None, allow_embedding: bool = True,
                         raise ValueError("Knowledge coverage metadata exceeds publication budget")
                     offset = 0
                     while offset < len(added):
-                        remaining = segment_rows - index.ntotal
-                        count = min(remaining, len(added) - offset)
-                        index.add(added[offset:offset + count])
+                        count = min(segment_rows - waiting, len(added) - offset)
+                        rows_waiting.append(added[offset:offset + count])
+                        waiting += count
                         offset += count
-                        if index.ntotal == segment_rows:
+                        if waiting == segment_rows:
                             flush_segment()
         finally:
             conn.close()
@@ -1519,7 +1529,6 @@ def _append_vector_projection(*, cancelled=None, allow_embedding: bool = True,
     build is needed instead: no valid selected generation, another embedding
     model, a delta past its bound, or unreadable delta vectors.
     """
-    import faiss
     from row_bot.embedding_config import active_embedding_metadata, get_embedding_config
     from row_bot.flat_vector_storage import MAX_VECTOR_BYTES, MAX_VECTOR_DIMENSION
 
@@ -1622,15 +1631,8 @@ def _append_vector_projection(*, cancelled=None, allow_embedding: bool = True,
             chunk = entries[offset:offset + segment_rows]
             if not segments:
                 directory.mkdir(parents=True, exist_ok=False)
-            index = faiss.IndexFlatIP(dimension)
-            index.add(np.stack([item[2] for item in chunk]).astype(np.float32))
-            name = f"segment-{base['segments'] + len(segments):06d}.faiss"
-            faiss.write_index(index, str(directory / name))
-            data = _projection_file(directory, name, MAX_VECTOR_BYTES)
-            segment = {"name": name, "start": base_count + offset, "count": index.ntotal,
-                       "sha256": hashlib.sha256(data).hexdigest()}
-            _read_generation_segment(directory, segment, dimension)
-            segments.append(segment)
+            segments.append(_write_generation_segment(
+                directory, base["segments"] + len(segments), base_count + offset, np.stack([item[2] for item in chunk])))
         ids = [item[0] for item in entries]
         metadata = {
             "version": 2, "text_version": _SEMANTIC_TEXT_VERSION,
@@ -1959,7 +1961,7 @@ def semantic_search(query: str, top_k: int = 5, threshold: float = 0.5, *, for_a
 
 def _search_vector_generation(query: str, top_k: int, threshold: float, *, for_auto_recall: bool,
                               stats: dict | None = None) -> list[dict]:
-    import faiss
+    from row_bot.flat_vector_storage import best_rows, inner_products
 
     status, loaded = _vector_readiness()
     if not status["ready"]:
@@ -2000,7 +2002,7 @@ def _search_vector_generation(query: str, top_k: int, threshold: float, *, for_a
     if query_vector.shape != (dimension,) or not np.isfinite(query_vector).all():
         raise MemorySemanticUnavailable("memory_query_invalid", "Row-Bot couldn't search memories by meaning for that message.")
     norm = np.linalg.norm(query_vector.astype(np.float64)) or 1
-    query_vector = (query_vector / norm).astype(np.float32).reshape(1, -1)
+    query_vector = (query_vector / norm).astype(np.float32)
     limit = max(1, int(top_k))
     # Base rows a delta generation replaced or removed stay in the base's
     # segments; each segment is searched deep enough to skip them.
@@ -2012,21 +2014,19 @@ def _search_vector_generation(query: str, top_k: int, threshold: float, *, for_a
     baseline_sum, baseline_count = 0.0, 0
     for segment in metadata["segments"]:
         vectors = _read_generation_segment(directory, segment, dimension)
+        similarities = inner_products(vectors.vectors, query_vector)
         if stats is not None and vectors.count:
-            similarities = vectors.vectors @ query_vector[0]
             similarity_sum += float(np.sum(similarities, dtype=np.float64))
             similarity_count += int(vectors.count)
             if small:
                 live = [metadata["ids"][segment["start"] + position] is not None for position in range(vectors.count)]
                 baseline_sum += float(np.sum(similarities[live], dtype=np.float64))
                 baseline_count += sum(live)
-        index = faiss.IndexFlatIP(dimension)
-        index.add(vectors.vectors)
         skipped = (bisect.bisect_left(replaced, segment["start"] + segment["count"])
                    - bisect.bisect_left(replaced, segment["start"]))
-        scores, positions = index.search(query_vector, min(limit + skipped, vectors.count))
-        for score, position in zip(scores[0], positions[0]):
-            if position < 0 or score < threshold:
+        for position in best_rows(similarities, limit + skipped):
+            score = similarities[position]
+            if score < threshold:
                 continue
             offset = segment["start"] + int(position)
             if metadata["ids"][offset] is None:
@@ -2034,13 +2034,13 @@ def _search_vector_generation(query: str, top_k: int, threshold: float, *, for_a
             candidates.append((float(score), offset))
         candidates.sort(key=lambda item: (-item[0], item[1]))
         del candidates[limit:]
-        del index, vectors
+        del similarities, vectors
     if stats is not None and similarity_count:
         stats["mean"] = similarity_sum / similarity_count
     if small:
         try:
             reference = _reference_memory_vectors(embedding, metadata["embedding"], dimension)
-            baseline_sum += float(np.sum(reference @ query_vector[0], dtype=np.float64))
+            baseline_sum += float(np.sum(reference @ query_vector, dtype=np.float64))
             baseline_count += len(reference)
         except Exception:
             # Measured against the other memories alone; a single memory then has nothing to stand above.
@@ -2317,7 +2317,7 @@ def _ensure_graph() -> nx.MultiDiGraph:
 
 
 # ═════════════════════════════════════════════════════════════════════════════
-# FAISS vector index (shared with documents.py embedding model)
+# Vector index (shared with documents.py embedding model)
 # ═════════════════════════════════════════════════════════════════════════════
 
 class MemorySemanticUnavailable(RuntimeError):
@@ -2525,7 +2525,7 @@ def save_entity(
 
     # Update NetworkX
 
-    # Update FAISS (skipped during batch extraction)
+    # Update the vector index (skipped during batch extraction)
     if not _skip_reindex:
         _upsert_index(entity_id)
 
@@ -2903,7 +2903,7 @@ def delete_entities_by_source(source: str, *, retry_entities: list[dict] | None 
                               validate: Callable[[], None] | None = None) -> int:
     """Delete all entities (and their relations via FK CASCADE) matching *source*.
 
-    Re-syncs the NetworkX graph and rebuilds the FAISS index once at the end.
+    Re-syncs the NetworkX graph and rebuilds the vector index once at the end.
     Returns the number of entities deleted. A durable removal owner may supply
     previously captured entities to retry projection/wiki cleanup after commit.
     """
@@ -4068,10 +4068,10 @@ def graph_enhanced_recall(
 ) -> list[dict]:
     """Semantic search + memory decay + graph expansion + keyword fallback.
 
-    1. FAISS semantic search for top-k seed entities.
+    1. Semantic search for top-k seed entities.
     2. Apply memory decay multiplier (recent/recalled → higher score).
     3. Expand 1-hop neighbors from the graph (scored relative to seed).
-    4. Wiki vault full-text fallback when FAISS returns few results.
+    4. Wiki vault full-text fallback when that returns few results.
     5. Cap total results to *max_results* to control token usage.
     6. Reinforce recalled memories (touch ``recalled_at``).
 
@@ -4261,4 +4261,4 @@ def consolidate_duplicates(threshold: float = 0.90) -> int:
 # ═════════════════════════════════════════════════════════════════════════════
 
 # We defer _load_graph() to first access via _ensure_graph() — this avoids
-# blocking import time when the embedding model or FAISS aren't needed yet.
+# blocking import time when the embedding model or the index aren't needed yet.

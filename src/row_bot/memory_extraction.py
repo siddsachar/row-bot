@@ -795,7 +795,7 @@ def _dedup_and_save(
             if existing and not str(existing.get("source") or "").startswith("document:"):
                 existing = None
 
-            # FAISS semantic fallback — catches synonyms (e.g. "Father" vs "Dad")
+            # Semantic fallback — catches synonyms (e.g. "Father" vs "Dad")
             # Use higher threshold when source classes differ to avoid merging
             # impersonal document content with personal conversation entities.
             if not existing:
@@ -1003,7 +1003,7 @@ def _dedup_and_save(
                 if found:
                     tgt_id = found["id"]
 
-            # FAISS semantic fallback — high threshold to avoid false matches.
+            # Semantic fallback — high threshold to avoid false matches.
             # Catches name variants the LLM uses that don't match subjects or aliases
             # (e.g. "Father" when entity stored as "Dad").
             if not src_id:

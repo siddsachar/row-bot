@@ -242,7 +242,7 @@ const TILES: {
     label: 'Knowledge',
     icon: Brain,
     match: (check) =>
-      ['Knowledge', 'FAISS Index', 'Wiki Vault', 'Documents'].includes(
+      ['Knowledge', 'Memory Index', 'Wiki Vault', 'Documents'].includes(
         check.name,
       ) || ['Memory', 'Documents'].includes(check.settings_tab),
   },

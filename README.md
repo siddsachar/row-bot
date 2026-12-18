@@ -337,5 +337,5 @@ as described in [SECURITY.md](SECURITY.md).
 ## License
 
 Apache 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE). Built with React,
-FastAPI, LangGraph, LangChain, Ollama, FAISS, Cua Driver, Kokoro TTS,
+FastAPI, LangGraph, LangChain, Ollama, Cua Driver, Kokoro TTS,
 faster-whisper and FunASR/SenseVoice.
