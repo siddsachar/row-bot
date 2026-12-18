@@ -1,6 +1,7 @@
 """Settings' Install buttons say how big a download is and how far it is (N19)."""
 from __future__ import annotations
 
+import sys
 import threading
 from types import SimpleNamespace
 
@@ -97,6 +98,7 @@ def test_whisper_says_how_far_it_is_and_is_installed_only_once_the_model_is_ther
 
     import row_bot.voice as voice
 
+    monkeypatch.setitem(sys.modules, "faster_whisper", None)  # A download must not load the recogniser and torch.
     monkeypatch.setenv("ROW_BOT_WHISPER_CACHE_DIR", str(tmp_path))
     service = voice.VoiceService()
     service._whisper_size = "base"
