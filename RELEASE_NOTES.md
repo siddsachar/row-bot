@@ -134,6 +134,8 @@ find. 5.5.2 arrives through background updates. If the Updates page keeps loadin
   still work without an account. (#1497)
 - **Updated to** - after you install a newer version yourself, Settings › Updates no longer says it was updated to the
   older one. (#1497)
+- **Links with brackets** - a link whose address has brackets, as many Wikipedia pages do, opens the right page and no
+  longer leaves a stray bracket, in chats and in messages sent to Slack and Telegram.
 - **Claude plan** - Home says Claude signed you out only after you used Claude in Row-Bot. (#1468)
 - **Subscriptions** - a sign-in that connects in the dialog says Connected. (#1467)
 - **Updates on a Mac** - a Mac whose menu-bar app is older than 5.5.1 is offered the full installer. (#1458)

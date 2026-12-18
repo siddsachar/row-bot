@@ -107,8 +107,8 @@ def _md_to_mrkdwn(text: str) -> str:
         return f"\x00INLINE{len(inlines) - 1}\x00"
     text = _re.sub(r"`[^`]+`", _stash_inline, text)
 
-    # Markdown links [text](url) → <url|text>
-    text = _re.sub(r"\[([^\]]+)\]\(([^)]+)\)", r"<\2|\1>", text)
+    # Markdown links [text](url) → <url|text>; the url may hold balanced brackets (…/ISBN_(identifier))
+    text = _re.sub(r"\[([^\]]+)\]\((?!\))([^()]*(?:\([^()]*\)[^()]*)*)\)", r"<\2|\1>", text)
     # Bold **text** → *text*  (must come before italic)
     text = _re.sub(r"\*\*(.+?)\*\*", r"*\1*", text)
     # Italic *text* → _text_  (only standalone, not inside bold markers)
