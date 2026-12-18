@@ -2579,6 +2579,121 @@ describe('earlier history above the live window', () => {
     expect(value.getSnapshot().earlierAvailable).toBe(true);
   });
 
+  /** A chat whose next snapshot holds these rows, as the server's newest-rows window moves on. */
+  class MovingWindow extends FixtureTransport {
+    shown = rows.slice(0, 4);
+    turn = 'turn-1';
+    override async getTranscript(
+      ...args: Parameters<FixtureTransport['getTranscript']>
+    ) {
+      const page = await super.getTranscript(...args);
+      return { ...page, rows: this.shown, previous_cursor: null };
+    }
+    override async subscribe(
+      ...args: Parameters<FixtureTransport['subscribe']>
+    ) {
+      const view = await super.subscribe(...args);
+      return {
+        ...view,
+        snapshot: {
+          ...view.snapshot,
+          rows: this.shown,
+          generation: {
+            execution_id: this.turn,
+            conversation_id: view.snapshot.conversation_id,
+            generation_id: this.turn,
+            pass_id: this.turn,
+            segment_id: null,
+            status: 'completed' as const,
+            revision: '1',
+            cancel_requested: false,
+            quiesced: true,
+            cleanup_complete: true,
+            external_outcome: 'not_applicable' as const,
+            approval_id: null,
+            can_stop: false,
+          },
+        },
+      };
+    }
+    async moveTo(from: number, to: number) {
+      this.shown = rows.slice(from, to);
+      this.emit({ snapshot_required: true, recovery: 'resubscribe' });
+      await flush();
+      await vi.advanceTimersByTimeAsync(1000);
+    }
+  }
+
+  it('keeps the rows a moving live window leaves behind above it', async () => {
+    vi.useFakeTimers();
+    const transport = new MovingWindow(),
+      value = client(transport);
+    await value.start();
+    await value.selectConversation('conversation-a');
+    await flush();
+    const ids = () => [
+      value.getSnapshot().earlier.map((row) => row.id),
+      value.getSnapshot().projection?.rows.map((row) => row.id),
+    ];
+    await transport.moveTo(2, 6);
+    expect(ids()).toEqual([
+      ['row-0', 'row-1'],
+      ['row-2', 'row-3', 'row-4', 'row-5'],
+    ]);
+    await transport.moveTo(3, 7);
+    expect(ids()[0]).toEqual(['row-0', 'row-1', 'row-2']);
+    expect(value.getSnapshot().earlierAvailable).toBe(false);
+    // So far on that nothing joins up: scrolling up reads what lies between.
+    await transport.moveTo(8, 9);
+    expect(ids()).toEqual([[], ['row-8']]);
+    expect(value.getSnapshot().earlierAvailable).toBe(true);
+  });
+
+  it("forgets a turn's live steps once another turn begins", async () => {
+    vi.useFakeTimers();
+    const transport = new MovingWindow(),
+      value = client(transport);
+    await value.start();
+    await value.selectConversation('conversation-a');
+    await flush();
+    await transport.moveTo(0, 4);
+    const at = value.getSnapshot().projection!;
+    const revision = String(BigInt(at.projection_revision) + 1n);
+    transport.emit({
+      cursor: 'step-1',
+      event: {
+        ...recorded<Event>('F-P03', 'Event')[0],
+        event_id: 'step-1',
+        conversation_id: 'conversation-a',
+        projection_revision: revision,
+        source_sequence_start: revision,
+        source_sequence_end: revision,
+        server_epoch: at.server_epoch,
+        type: 'tool.activity',
+        payload: {
+          state: 'tool_done',
+          tool_name: 'web_search',
+          tool_call_id: 'call-1',
+          message_id: 'message-1',
+          pass_id: 'turn-1',
+          segment_id: null,
+          status: 'succeeded',
+        },
+      },
+    } as EventRecord);
+    await flush();
+    const steps = () =>
+      value
+        .getSnapshot()
+        .activity.filter((record) => record.event.type === 'tool.activity');
+    expect(steps()).toHaveLength(1);
+    await transport.moveTo(1, 5);
+    expect(steps()).toHaveLength(1);
+    transport.turn = 'turn-2';
+    await transport.moveTo(2, 6);
+    expect(steps()).toHaveLength(0);
+  });
+
   it('ignores a late earlier page after the selection moves and never loads in history mode', async () => {
     const transport = new Pages(),
       value = client(transport);

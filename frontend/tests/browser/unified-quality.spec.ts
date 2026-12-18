@@ -740,7 +740,7 @@ test('actual state messages and recovery controls remain readable in light and d
         await composer(page).fill('stop fixture');
         await page.getByRole('button', { name: 'Send', exact: true }).click();
         const receipt = page.getByRole('button', {
-          name: 'Check message',
+          name: 'Check if it was sent',
           exact: true,
         });
         // A compact composer keeps recovery in its Message actions menu.
@@ -759,7 +759,7 @@ test('actual state messages and recovery controls remain readable in light and d
           await messageActions.click();
           await page
             .getByRole('menuitem', {
-              name: 'Check message',
+              name: 'Check if it was sent',
               exact: true,
             })
             .click();

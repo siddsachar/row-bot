@@ -76,7 +76,7 @@ async function settled(page: Page) {
   ).toHaveCount(0);
   // The last message is confirmed: the composer (and so a reply button) can send.
   await expect(
-    page.getByRole('button', { name: 'Check message', exact: true }),
+    page.getByRole('button', { name: 'Check if it was sent', exact: true }),
   ).toHaveCount(0);
 }
 
