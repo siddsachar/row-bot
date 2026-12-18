@@ -661,6 +661,29 @@ def test_a_sandbox_made_from_a_chat_on_a_local_model_answers_with_it_at_once(fak
     assert "no model yet" in made, "a sign-in that wasn't lent is never carried over"
 
 
+def test_a_sandbox_starts_on_the_model_on_this_computer_the_person_named(fake_process, home, monkeypatch):
+    """N16: whatever this chat runs on; a model here needs no sign-in, so nothing is asked and none is lent."""
+    from row_bot import models
+    from row_bot.tools import browser_tool
+
+    asked: list[dict] = []
+    monkeypatch.setattr("langgraph.types.interrupt", lambda payload: asked.append(payload))
+    monkeypatch.setattr(sandboxes, "offered_sign_ins", lambda: [{"provider_id": "codex", "name": "ChatGPT", "how": "lent"}])
+    monkeypatch.setattr(browser_tool, "_chat_model", lambda: "model:codex:gpt-6.1-sol")
+    monkeypatch.setattr(models, "list_local_models", lambda: ["llama4:latest", "qwen3.8:27b"])
+    for named, model in (("Qwen3.8:27b", "qwen3.8:27b"), ("model:ollama:qwen3.8:27b", "qwen3.8:27b"),
+                         ("llama4", "llama4:latest")):
+        made = browser_tool.sandbox("create", name=named, model=named)
+        assert f"its model: {model}" in made, made
+    assert asked == [] and all(not item.sign_ins for item in sandboxes.list_sandboxes())
+
+    before = len(sandboxes.list_sandboxes())
+    said = browser_tool.sandbox("create", name="Other", model="mistral:7b")
+    assert "llama4:latest, qwen3.8:27b" in said and len(sandboxes.list_sandboxes()) == before, "none is made on a guess"
+    monkeypatch.setattr(models, "list_local_models", lambda: [])
+    assert "Ollama" in browser_tool.sandbox("create", name="Other", model="mistral:7b")
+
+
 # ── SB4: the person's sign-ins, with one OK ──────────────────────────────────
 
 

@@ -183,6 +183,8 @@ class _SandboxInput(BaseModel):
                     "keep", "help"] = Field(default="list", description="What to do; help says how each works")
     sandbox: str = Field(default="", description="Its id (box-…), for all but list, create and help")
     name: str = Field(default="", description="For create, e.g. Trial run")
+    model: str = Field(default="", description=(
+        "For create: a model on this computer the person named; empty is this chat's"))
     pack: Literal["empty", "shop", "charity", "paperwork", "code"] = Field(
         default="empty", description="For create: empty unless asked for made-up files")
     open: bool = Field(default=False, description="For create and start: open it here, only to watch or film it")
@@ -1472,9 +1474,24 @@ def _chat_model() -> str:
         return get_current_model()
 
 
+def _named_local_model(name: str) -> str:
+    """The model on this computer the person named, as a ref; a SandboxError says which there are when it isn't one."""
+    from row_bot.models import list_local_models
+    from row_bot.sandboxes import LOCAL_MODEL_PREFIX, SandboxError
+
+    wanted = name.strip().removeprefix(LOCAL_MODEL_PREFIX)
+    here = list_local_models()
+    found = next((item for item in here if item.casefold() in {wanted.casefold(), f"{wanted.casefold()}:latest"}), "")
+    if not found:
+        raise SandboxError(f"No sandbox was made: {wanted} isn't a model on this computer. " + (
+            f"On it now: {', '.join(here)}." if here else "Ollama shows no models here, or isn't running.")
+            + " A cloud model comes with its sign-in: create without model, and the person picks.")
+    return LOCAL_MODEL_PREFIX + found
+
+
 def sandbox(action: str = "list", sandbox: str = "", name: str = "", pack: str = "empty", open: bool = False,
             message: str = "", chat: str = "", approval: str = "", bring: list[str] | None = None,
-            item: str = "") -> str:
+            item: str = "", model: str = "") -> str:
     """A sandbox: a separate Row-Bot, to try things safely or film a demo in this chat's browser."""
     from row_bot import sandbox_chat, sandboxes
     from row_bot.providers.selection import parse_model_ref
@@ -1492,9 +1509,10 @@ def sandbox(action: str = "list", sandbox: str = "", name: str = "", pack: str =
     try:
         if action == "create":
             # Made-up data on this computer: no approval to make or start one (SB4, Q2). The person's own sign-ins
-            # are theirs to lend, so they're asked once which it may use.
-            model = _chat_model()
-            offered = sandboxes.offered_sign_ins()
+            # are theirs to lend, so they're asked once which it may use. A model they named here needs none.
+            named = _named_local_model(model) if model.strip() else ""
+            model = named or _chat_model()
+            offered = [] if named else sandboxes.offered_sign_ins()
             chosen = _ask_sign_ins(offered, (parse_model_ref(model) or ("", ""))[0]) if offered else []
             item = sandboxes.create(name, pack, approval=current_approval_mode(), model=model, sign_ins=chosen)
             sandboxes.start(item.sandbox_id)
