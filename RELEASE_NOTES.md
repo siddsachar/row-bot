@@ -240,7 +240,6 @@ it.
   Whisper download that stopped halfway is no longer shown as installed. Python for your projects says its real size
   too (22 to 35 MB, not 70).
 - **Very long approval cards** - a card with many long actions shows and takes your answer about three times faster.
-  (#1522)
 - **Workflows whose model isn't signed in** - the run ends at once and says which sign-in to renew, instead of trying
   for two and a half minutes. A run that will try again says when, in its chat and beside it.
 - **Skipped questions** - when you skip a question and Row-Bot goes on with its own pick, that pick is never saved to

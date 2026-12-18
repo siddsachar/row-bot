@@ -9,6 +9,7 @@ import pytest
 from row_bot.application import settings_commands, settings_downloads
 from tests.subsystem.client_protocol.test_settings_snapshot_api import BASE, _execute, _review, api  # noqa: F401
 
+pytestmark = pytest.mark.platform
 DOWNLOADS = "/api/v1/settings/downloads"
 
 
