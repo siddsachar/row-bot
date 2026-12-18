@@ -329,6 +329,9 @@ def result(item: Mapping[str, Any], value: Any) -> str:
         display = "You skipped the question"
         next_step = (f"Go on with your recommended option ({recommendation}) and say in a few words that you did."
                      if recommendation else "Go on as you think best and say in a few words what you chose.")
+    if state != "answered":
+        next_step += (" That pick is yours, not something the person told you: never save it to memory as theirs, "
+                      "even if they asked you to remember the answer.")
     return json.dumps({
         "ok": True,
         "kind": "question_answered",
