@@ -98,7 +98,7 @@ it('shows one status line in the header slot, parts joined by a dot (B258)', () 
       </SettingsStatus>
     </SettingsStatusSlot.Provider>,
   );
-  expect(slot).toHaveTextContent('Dream Cycle on·last ran today');
+  expect(slot).toHaveTextContent('Dream Cycle on · last ran today');
   expect(slot.querySelectorAll('.settings-status-sep')).toHaveLength(1);
   expect(slot.querySelector('[data-tone="success"]')).not.toBeNull();
   slot.remove();

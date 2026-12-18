@@ -163,9 +163,7 @@ describe('retained knowledge relations', () => {
     mounted.unmount();
     render(<KnowledgeRelations session={context.session} />);
     expect(screen.getByRole('button', { name: 'Add relation' })).toBeDisabled();
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Refresh original relation command' }),
-    );
+    fireEvent.click(screen.getByRole('button', { name: 'Check again' }));
     await screen.findByText(/Knowledge change saved/);
     expect(context.transport.receipt).toHaveBeenCalledExactlyOnceWith(id);
     expect(context.transport.execute).toHaveBeenCalledTimes(1);

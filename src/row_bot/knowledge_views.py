@@ -1215,9 +1215,12 @@ def list_saved_documents(
     cursor: str | None = None,
     limit: int = 50,
 ) -> DocumentSummaryPage:
-    """Read saved jobs, records, and legacy markers without probing live indexes."""
+    """Read saved jobs, records, and legacy markers without probing live indexes.
+
+    Newest first. ``removed`` filters like a status: a removed document keeps its job's old one.
+    """
     term, key, offset, expected = _parameters("documents", query, status, cursor, limit)
-    if status is not None and status not in _STATUSES | {"unknown"}:
+    if status is not None and status not in _STATUSES | {"unknown", "removed"}:
         raise KnowledgeViewError("invalid_knowledge_query")
     root = get_row_bot_data_dir(create=False)
     marker_availability, markers = _legacy_document_markers(root)
@@ -1265,11 +1268,12 @@ def list_saved_documents(
             substr(updated_at,1,64) updated_at,substr(error_code,1,129) error_code,
             has_job,has_record,consistent,removed,
             length(name)>256 truncated,
-            ((? IS NULL OR (CASE WHEN status IN
+            ((? IS NULL OR (CASE WHEN has_job AND NOT has_record AND removed THEN 'removed'
+              WHEN status IN
               ('staging','queued','indexing','searchable','extracting','completed','failed','cancelled','skipped_duplicate')
               THEN status ELSE 'unknown' END)=?)
               AND (?='' OR instr(lower(name),lower(?))>0)) matched
-        FROM catalog ORDER BY legacy_order, catalog_order
+        FROM catalog ORDER BY legacy_order, updated_at DESC, catalog_order
     """
     required = {
         "document_jobs": "id original_name status stage index_progress_current index_progress_total extraction_progress_current extraction_progress_total updated_at completed_at staged_path content_sha256 size_bytes error_code",

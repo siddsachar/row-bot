@@ -1,9 +1,13 @@
-import { useEffect, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useSyncExternalStore, type ReactNode } from 'react';
 import { humanizeToken } from '../../ui/format';
 import type { ClientController } from '../../api/controller';
 import { clientError } from '../../api/errors';
 import { usePlace, type PlaceWords } from '../../api/place';
+import type { ErrorAction } from '../../api/types';
 import { Button, ErrorState } from '../../ui/primitives';
+import ErrorFix from '../shell/ErrorFix';
+import type { DocumentQueuePage } from './DocumentJobs';
+import { finishedBatch } from './document-words';
 
 /**
  * The processing scope Settings › Documents uses instead of a conversation:
@@ -76,6 +80,8 @@ type State = {
   pending: boolean;
   revoked: boolean;
   error: string;
+  /** The fix the error names, when there is one. */
+  fix: ErrorAction | null;
 };
 const empty = (): State => ({
   selection: null,
@@ -86,19 +92,29 @@ const empty = (): State => ({
   pending: false,
   revoked: false,
   error: '',
+  fix: null,
 });
 
-/** Why the check before processing failed, in words. */
-function reviewFailure(error: unknown) {
+/** Why the check before processing failed, in words, and its fix. */
+function reviewFailure(error: unknown): Pick<State, 'error' | 'fix'> {
   // The server's refusals carry a code with their own words; a changed or
   // foreign review is this client's own check.
   const code =
     error && typeof error === 'object'
       ? (error as { code?: unknown }).code
       : undefined;
-  return typeof code === 'string' && code
-    ? clientError(error).message
-    : "Row-Bot couldn't check how these documents would be processed. Try again.";
+  if (typeof code !== 'string' || !code)
+    return {
+      error:
+        "Row-Bot couldn't check how these documents would be processed. Try again.",
+      fix: null,
+    };
+  const { message, action } = clientError(error);
+  // Trying again is the panel's own button.
+  return {
+    error: message,
+    fix: action?.kind === 'retry' ? null : (action ?? null),
+  };
 }
 
 /** One exact current attempt, retained by the authenticated editor owner. */
@@ -144,21 +160,23 @@ export function createDocumentProcessingSession(
   async function run(
     operation: () => Promise<void>,
     recovery = false,
-    describe?: (error: unknown) => string,
+    describe?: (error: unknown) => Pick<State, 'error' | 'fix'>,
   ) {
     guard();
     if (state.busy || (state.pending && !recovery))
       throw new Error('document_processing_pending');
-    emit({ busy: true, error: '' });
+    emit({ busy: true, error: '', fix: null });
     try {
       await operation();
     } catch (error) {
       if (!disposed)
-        emit({
-          error:
-            describe?.(error) ??
-            "Row-Bot couldn't confirm processing started. Check again before starting another batch.",
-        });
+        emit(
+          describe?.(error) ?? {
+            error:
+              "Row-Bot couldn't confirm processing started. Check again before starting another batch.",
+            fix: null,
+          },
+        );
       throw error;
     } finally {
       if (!disposed) emit({ busy: false });
@@ -213,6 +231,15 @@ export function createDocumentProcessingSession(
         selection: { conversationId, batchId, batchRevision, label },
       };
       listeners.forEach((listener) => listener());
+    },
+    /** The queue moved on: a batch that was cancelled, finished or cleared has nothing left to start. */
+    settle(queue: Pick<DocumentQueuePage, 'items' | 'next_cursor'>) {
+      const selected = state.selection;
+      if (!selected || state.busy || state.pending) return;
+      const batch = queue.items.find((item) => item.id === selected.batchId);
+      if (batch ? !finishedBatch(batch) : queue.next_cursor) return;
+      notifiedCommand = null;
+      emit(empty());
     },
     review: () =>
       run(
@@ -318,11 +345,17 @@ export function DocumentProcessingPanel({
   owner,
   onAdmitted,
   conversationTitle,
+  model,
+  modelControl,
 }: {
   owner: DocumentProcessingOwner;
   onAdmitted?: () => void;
   /** The conversation's title, when the caller knows it. */
   conversationTitle?: (id: string) => string | undefined;
+  /** The saved choice of what reads documents ('' is the default model). */
+  model?: string;
+  /** Where that choice is made, when there are models to choose from. */
+  modelControl?: ReactNode;
 }) {
   const state = useSyncExternalStore(owner.subscribe, owner.getSnapshot);
   const place = usePlace();
@@ -346,6 +379,14 @@ export function DocumentProcessingPanel({
   useEffect(() => {
     if (unchecked) void owner.review().catch(() => undefined);
   }, [owner, unchecked]);
+  // Another model was chosen: check again with it, so what shows is what runs.
+  const checkedModel = useRef(model);
+  useEffect(() => {
+    if (checkedModel.current === model || state.busy) return;
+    checkedModel.current = model;
+    if (state.selection && !state.original && !state.revoked)
+      void owner.review().catch(() => undefined);
+  }, [owner, model, state]);
   if (state.revoked)
     return (
       <p role="status" className="settings-divided document-queue-note">
@@ -373,11 +414,20 @@ export function DocumentProcessingPanel({
       </p>
       <p>
         {settings
-          ? 'Row-Bot reads these documents with the model chosen above. Starting is your approval.'
-          : "Processing follows this conversation's approvals and profile, and reads documents with the model chosen above."}
+          ? 'Row-Bot reads these documents with the model below. Starting is your approval.'
+          : "Processing follows this conversation's approvals and profile, and reads documents with the model below."}
       </p>
+      {!state.original && modelControl}
       {state.error && (
-        <ErrorState title="Processing needs attention">
+        <ErrorState
+          title="Processing needs attention"
+          action={
+            state.fix &&
+            !(state.fix.kind === 'choose_model' && modelControl) && (
+              <ErrorFix action={state.fix} />
+            )
+          }
+        >
           {state.error}
         </ErrorState>
       )}
@@ -402,6 +452,7 @@ export function DocumentProcessingPanel({
       )}
       {!state.original && (state.review || state.error) && (
         <Button
+          variant={state.review ? 'primary' : 'secondary'}
           disabled={state.busy}
           onClick={() =>
             invoke(() => (state.review ? owner.confirm() : owner.review()))

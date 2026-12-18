@@ -18,6 +18,7 @@ const statuses: Record<string, string> = {
   failed: 'Failed',
   cancelled: 'Cancelled',
   skipped_duplicate: 'Skipped duplicate',
+  removed: 'Removed',
   unknown: 'Unknown',
 };
 /** A document's dot: working (pulses), ready, failed or stopped. */
@@ -72,9 +73,12 @@ export function listOnlyDocument(item: DocumentSummary) {
  */
 export default function DocumentsCatalog({
   load,
+  changes,
   onRemove,
 }: {
   load: SavedLoader<DocumentSummaryPage>;
+  /** Counts up when the documents changed elsewhere on the page. */
+  changes?: number;
   onRemove?: (
     id: string,
     label: string,
@@ -126,6 +130,7 @@ export default function DocumentsCatalog({
       title="Your documents"
       noun="documents"
       load={observed}
+      changes={changes}
       headless
       description="Saved document and ingestion records."
       filter={(selected, change) => (
@@ -173,9 +178,8 @@ export default function DocumentsCatalog({
                         aria-hidden
                       />
                       <span>
-                        {removed
-                          ? 'Removed'
-                          : (statuses[item.status] ?? 'Unknown')}
+                        {statuses[removed ? 'removed' : item.status] ??
+                          'Unknown'}
                       </span>
                     </span>
                     {item.updated_at ? (
