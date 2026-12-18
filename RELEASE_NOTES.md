@@ -226,6 +226,7 @@ it.
 - **Self-improvement store** - a read during a save sees the previous store, never an empty one. (#1460)
 - **`row-bot --version`** - prints the version and exits. (#1485) It leaves nothing in your data folder, and asking it
   right after an update no longer counts as a failed start. On a Mac it no longer opens Row-Bot.
+- **Very long approval cards** - a card with many long actions shows and takes your answer about three times faster.
 - **Workflows whose model isn't signed in** - the run ends at once and says which sign-in to renew, instead of trying
   for two and a half minutes. A run that will try again says when, in its chat and beside it.
 - **Skipped questions** - when you skip a question and Row-Bot goes on with its own pick, that pick is never saved to
