@@ -295,6 +295,7 @@ export default function SettingRoute() {
           execute: controller.executeSettingsMutation,
           receipt: controller.settingsMutationReceipt,
           refreshSnapshot: () => controller.settingsSnapshot(),
+          downloads: controller.settingsDownloads,
           drafts: settingsDrafts.current.owner,
           onSnapshot: (snapshot) =>
             setLoadedSettingsSnapshot({ session, snapshot }),

@@ -4788,6 +4788,20 @@ a.settings-row-open:hover {
   line-height: var(--leading-12);
   text-align: end;
 }
+.settings-download-progress {
+  display: grid;
+  gap: 4px;
+  width: 200px;
+  max-width: 100%;
+}
+/* Beside a model's name there is less room. */
+.voice-speech-model-actions .settings-download-progress {
+  width: 108px;
+}
+.settings-download-progress progress {
+  width: 100%;
+  height: 6px;
+}
 .settings-inline-action > [role='alert'] {
   color: var(--status-danger-text);
 }

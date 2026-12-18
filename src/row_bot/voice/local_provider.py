@@ -41,7 +41,8 @@ class SenseVoiceRuntimeStatus:
 
 
 # About what the SenseVoice snapshot takes on disk (its model and tokenizer files, 0.9 GB measured).
-SENSEVOICE_DOWNLOAD_BYTES = 1_000_000_000
+# Every file of the model on ModelScope (18 Dec 2026).
+SENSEVOICE_DOWNLOAD_BYTES = 940_020_899
 
 
 def sensevoice_cache_dir() -> Path:

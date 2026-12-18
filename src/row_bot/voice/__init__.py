@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 import os
 import threading
+from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
@@ -23,8 +24,8 @@ SAMPLE_RATE = 16_000        # 16 kHz — required by Whisper
 # Whisper
 _DEFAULT_WHISPER_SIZE = "small"
 _WHISPER_SIZES = frozenset({"tiny", "base", "small", "medium"})
-# What each faster-whisper model (int8 CTranslate2) takes on disk, rounded up: checked before a download.
-_WHISPER_BYTES = {"tiny": 80_000_000, "base": 150_000_000, "small": 500_000_000, "medium": 1_550_000_000}
+# What faster-whisper fetches for each size: the sum of those files on Hugging Face (Systran, 18 Dec 2026).
+WHISPER_DOWNLOAD_BYTES = {"tiny": 78_203_619, "base": 147_882_941, "small": 486_212_372, "medium": 1_530_571_735}
 
 # Data directory
 _DATA_DIR = get_row_bot_data_dir()
@@ -36,6 +37,41 @@ def whisper_cache_dir() -> Path:
     from row_bot.data_paths import downloads_dir
 
     return Path(os.environ.get("ROW_BOT_WHISPER_CACHE_DIR") or (downloads_dir() / "cache" / "whisper"))
+
+
+def whisper_model_dir(size: str) -> Path:
+    """Where Hugging Face's cache keeps the Whisper model of *size*, also while it downloads."""
+    return whisper_cache_dir() / f"models--Systran--faster-whisper-{size}"
+
+
+def whisper_installed(size: str) -> bool:
+    """Whether the model of *size* is here: its folder is there from a download's first byte, ``model.bin`` at its end."""
+    return any(path.is_file() for path in whisper_model_dir(size).rglob("model.bin"))
+
+
+def _download_whisper(size: str, progress: Callable[[int], None] | None) -> None:
+    """Fetch what faster-whisper would; *progress* is told the bytes so far."""
+    from faster_whisper.utils import disabled_tqdm
+    from huggingface_hub import snapshot_download
+
+    class Received(disabled_tqdm):
+        """Hugging Face's progress bar, drawn nowhere: the bytes it counts go to *progress*."""
+
+        most = 0  # It keeps one bar for the bytes it received and one for the bytes it wrote.
+
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self._bytes = kwargs.get("unit") == "B"
+
+        def update(self, n: float | None = 1) -> None:
+            self.n += n or 0
+            if self._bytes and progress is not None and self.n > Received.most:
+                Received.most = int(self.n)
+                progress(Received.most)
+
+    snapshot_download(
+        f"Systran/faster-whisper-{size}", cache_dir=str(whisper_cache_dir()), tqdm_class=Received,
+        allow_patterns=["config.json", "preprocessor_config.json", "model.bin", "tokenizer.json", "vocabulary.*"])
 
 
 # ── Helpers ──────────────────────────────────────────────────────────────────
@@ -117,16 +153,16 @@ class VoiceService:
         """Return whether the configured model is already cached locally."""
         if self._whisper_model is not None:
             return True
-        model_name = f"models--Systran--faster-whisper-{self._whisper_size}"
-        model_dir = whisper_cache_dir() / model_name
-        return model_dir.is_dir() and any(model_dir.iterdir())
+        return whisper_installed(self._whisper_size)
 
-    def install_whisper_model(self) -> None:
-        """Explicitly download and load the selected Whisper model (refused first when the disk is short)."""
+    def install_whisper_model(self, progress: Callable[[int], None] | None = None) -> None:
+        """Explicitly download and load the selected Whisper model (refused first when the disk is short).
+        *progress* is told the bytes so far."""
         if not self.whisper_model_available():
             from row_bot import disk_space
 
-            disk_space.require(whisper_cache_dir(), _WHISPER_BYTES.get(self._whisper_size, _WHISPER_BYTES["medium"]))
+            disk_space.require(whisper_cache_dir(), WHISPER_DOWNLOAD_BYTES.get(self._whisper_size, WHISPER_DOWNLOAD_BYTES["medium"]))
+            _download_whisper(self._whisper_size, progress)
         self._ensure_whisper(allow_download=True)
 
     def sensevoice_status(self):

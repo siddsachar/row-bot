@@ -371,7 +371,7 @@ def voice_missing(monkeypatch):
     """Voice still needs Whisper and Kokoro; running setup only records it."""
     from row_bot.voice import setup as voice_setup
 
-    parts = [voice_setup.Part("whisper", "Whisper small speech model", "about 244 MB", "Hugging Face",
+    parts = [voice_setup.Part("whisper", "Whisper small speech model", "about 486 MB", "Hugging Face",
                               "Talk and Dictate"),
              voice_setup.Part("kokoro", "Kokoro voice", "about 337 MB", "GitHub", "spoken replies and Read aloud")]
     state = {"parts": parts, "runs": 0}
@@ -391,9 +391,9 @@ def test_ask_shows_what_setting_up_voice_downloads_then_downloads_it_without_an_
 
     [card] = person["cards"]
     assert card["label"] == "Set up voice"
-    assert card["question"] == ("Set up voice? Row-Bot downloads the Whisper small speech model (about 244 MB) "
+    assert card["question"] == ("Set up voice? Row-Bot downloads the Whisper small speech model (about 486 MB) "
                                 "and the Kokoro voice (about 337 MB).")
-    assert "Whisper small speech model (about 244 MB, from Hugging Face) for Talk and Dictate" in card["description"]
+    assert "Whisper small speech model (about 486 MB, from Hugging Face) for Talk and Dictate" in card["description"]
     assert "Kokoro voice (about 337 MB, from GitHub)" in card["description"]
     assert "change" not in card and card["args"] == {"setting": "voice_setup", "value": "now"}
     assert voice_missing["runs"] == 1

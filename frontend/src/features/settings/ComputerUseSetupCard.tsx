@@ -48,6 +48,7 @@ export function ComputerUseSetupCard({
     execute: controller.executeSettingsMutation,
     receipt: controller.settingsMutationReceipt,
     refreshSnapshot: () => controller.settingsSnapshot(),
+    downloads: controller.settingsDownloads,
     drafts,
     onSnapshot: setSnapshot,
   };
