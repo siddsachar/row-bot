@@ -375,13 +375,20 @@ def test_real_durable_approval_resume_and_response_loss_replay(service):
         assert handle.producer_done.wait(5)
         view = client.get(f"/api/v1/approvals/{handle.approval_id}", headers=headers)
         assert view.status_code == 200, view.text
-        assert "private-argument" not in view.text and "action_digest" not in view.text
+        assert "private-argument" not in view.text
+        # The digest is keyed with this install's own secret, so it tells nothing about what it covers; it is the same
+        # on every read, and answers nothing by itself (that takes the read's own nonce).
+        again = client.get(f"/api/v1/approvals/{handle.approval_id}", headers=headers).json()
+        assert again["action_digest"] == view.json()["action_digest"] and again["nonce"] != view.json()["nonce"]
         # Any tool may be allowed for the rest of the chat (5.3.1 B2).
         assert view.json()["repeatable"] is True
         body = {"command_id": str(uuid4()), "client_session_id": headers["X-Client-Session"], "type": "approval.resolve",
                 "expected_revision": view.json()["revision"], "payload": {"decision": "approve", "nonce": view.json()["nonce"]}}
         commit_headers = {**headers, "Idempotency-Key": str(uuid4())}
         endpoint = f"/api/v1/approvals/{handle.approval_id}/commands"
+        by_digest = {**body, "command_id": str(uuid4()), "payload": {"decision": "approve", "nonce": again["action_digest"]}}
+        assert client.post(endpoint, headers={**headers, "Idempotency-Key": str(uuid4())}, json=by_digest).status_code == 409
+        assert len(fake.calls) == 1
         resolved = client.post(endpoint, headers=commit_headers, json=body)
         assert resolved.status_code == 202, resolved.text
         assert service.registry.get(resolved.json()["execution_id"]).producer_done.wait(5)
