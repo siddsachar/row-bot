@@ -70,7 +70,7 @@ from row_bot.data_paths import (
     get_threads_db_path,
     get_row_bot_data_dir,
 )
-from row_bot import install_layout
+from row_bot import install_layout, start_folder
 from row_bot.console_logging import route_console_by_level
 from row_bot.runtime_paths import app_icon_path, app_root, static_dir
 
@@ -4049,9 +4049,10 @@ def _restore_data(selector: str | None = None) -> int:
         print(f"No restorable backup found under {recovery_root}")
         return 1
     if selector and selector != "latest":
-        source_dir = Path(selector).expanduser()
-        if not source_dir.is_absolute():
-            source_dir = recovery_root / selector
+        # A backup's name in the recovery folder, or the path of one as it was typed.
+        source_dir = recovery_root / selector
+        if not source_dir.exists():
+            source_dir = Path(start_folder.typed_path(selector))
     else:
         candidates = [p for p in recovery_root.iterdir() if p.is_dir()]
         source_dir = (
@@ -4136,9 +4137,9 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     validate_parser = plugin_sub.add_parser(
         "validate", help="Validate a plugin directory"
     )
-    validate_parser.add_argument("path")
+    validate_parser.add_argument("path", type=start_folder.typed_path)
     link_parser = plugin_sub.add_parser("link", help="Link a local plugin directory")
-    link_parser.add_argument("path")
+    link_parser.add_argument("path", type=start_folder.typed_path)
     reload_parser = plugin_sub.add_parser(
         "reload", help="Reload one linked or installed plugin"
     )
@@ -4314,6 +4315,7 @@ def _request_update_apply(port: int, server: "_RowBotProcess") -> str:
 
 def main(argv: list[str] | None = None) -> None:
     global _ACTIVE_TRAY, _EARLY_SPLASH_PROC
+    start_folder.adopt()
     args = _build_arg_parser().parse_args(argv)
     if getattr(args, "command", "") == "run":
         # Headless (``row-bot run``): before anything below touches a data folder, writes launcher.log or

@@ -18,6 +18,7 @@ import threading
 import time
 import traceback
 import uuid
+from pathlib import Path
 from contextlib import AsyncExitStack
 from dataclasses import asdict, dataclass, field
 from typing import Any, Callable, Iterable
@@ -859,7 +860,8 @@ class McpServerRuntime:
                 command=command,
                 args=args,
                 env=env,
-                cwd=self.cfg.get("cwd") or None,
+                # Never Row-Bot's own folder: a server that writes next to itself would write inside the install.
+                cwd=self.cfg.get("cwd") or str(Path.home()),
             )
             spawning = _spawning.set(self)  # The program the SDK starts now is this connection's.
             self._stderr = _StderrTail()

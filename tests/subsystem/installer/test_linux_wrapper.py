@@ -200,20 +200,42 @@ def test_a_second_start_while_row_bot_runs_neither_counts_nor_supervises(tmp_pat
 
 
 @pytest.mark.slow
-def test_asking_for_the_version_writes_nothing_and_is_no_launch(tmp_path):
+@pytest.mark.parametrize("arguments", [
+    ["--version"], ["--help"], ["-h"], ["run", "--task", "Hi"], ["access", "list"],
+    ["plugins", "validate", "here"], ["--compact-chats"], ["--restore-data", "latest"], ["--restore-data=latest"],
+], ids=" ".join)
+def test_a_command_for_the_terminal_writes_nothing_and_is_no_launch(tmp_path, arguments):
+    """A run that failed right after an update counted as a failed start: it was run again, then rolled back."""
     root = tmp_path / "row-bot"
     _release(root, "1.0.0", "0")
-    _release(root, "2.0.0", "0", "0", "0")
+    _release(root, "2.0.0", "3", "3", "3")
     layout.set_linux_current(root, "2.0.0")
     layout.write_state(root, layout.InstallState(active="2.0.0", previous="1.0.0", pending_verification=True))
 
     for _ask in range(3):
-        assert _run([str(root / "current" / "bin" / "row-bot"), "--version"], _env(tmp_path)).returncode == 0
+        assert _run([str(root / "current" / "bin" / "row-bot"), *arguments], _env(tmp_path)).returncode == 3
 
     state = layout.read_state(root)
     assert (state.active, state.unverified_launches) == ("2.0.0", 0)
-    assert [run[6] for run in _runs(tmp_path)] == ["--version"] * 3
+    assert [run[6] for run in _runs(tmp_path)] == [" ".join(arguments)] * 3
     assert not (tmp_path / "data").exists()
+
+
+@pytest.mark.slow
+def test_launcher_py_is_told_the_folder_row_bot_was_started_from(tmp_path):
+    root = tmp_path / "row-bot"
+    _release(root, "1.0.0", "0")
+    layout.set_linux_current(root, "1.0.0")
+    (root / "releases" / "1.0.0" / "app" / "on_exit.sh").write_text(
+        'printf "%s\\n%s\\n" "$ROW_BOT_START_DIR" "$ROW_BOT_DATA_DIR" > "$FAKE_RUNS.folders"\n', encoding="utf-8")
+    shell = tmp_path / "garden"
+    shell.mkdir()
+
+    subprocess.run([str(root / "current" / "bin" / "row-bot"), "run", "--output-dir", "out"], cwd=shell,
+                   env=_env(tmp_path, ROW_BOT_DATA_DIR="profile"), timeout=60, check=True)
+
+    assert (tmp_path / "runs.tsv.folders").read_text(encoding="utf-8").splitlines() == [
+        str(shell), str(shell / "profile")]
 
 
 @pytest.mark.slow
