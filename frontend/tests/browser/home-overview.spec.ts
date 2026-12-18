@@ -26,6 +26,8 @@ type Staged = {
   needsModel?: boolean;
   setupReminder?: boolean;
   unreadable?: boolean;
+  /** Proactive on: For you takes the place of Today's rows. */
+  forYou?: boolean;
 };
 
 const unavailable = (route: Route) =>
@@ -71,10 +73,15 @@ async function stage(context: BrowserContext, page: Page, staged: Staged) {
       }),
     ),
   );
-  // Today's own rows show while Proactive is off (on, For you takes them).
+  // Off unless staged, whatever another spec left it at.
   await page.route(
     '**/api/v1/proactive/settings',
-    get((route) => patched(route, (body) => ({ ...body, level: 'off' }))),
+    get((route) =>
+      patched(route, (body) => ({
+        ...body,
+        level: staged.forYou ? 'quiet' : 'off',
+      })),
+    ),
   );
   // A phone's approval card reads the request it answers.
   await page.route(
@@ -510,37 +517,39 @@ test('all quiet: recent chats and what was learned, nothing waiting', async ({
   await shoot(page, info, 'all-quiet');
 });
 
-test('error: an unreadable source is one quiet line', async ({
-  context,
-  page,
-}, info) => {
-  for (const path of ['tasks', 'monitor/diagnosis'])
-    test.info().annotations.push({
-      type: 'expected-console-error',
-      description: JSON.stringify({
-        owner: 'home-overview',
-        fixture: `${path} unavailable`,
-        signature:
-          'Failed to load resource: the server responded with a status of 503 (Service Unavailable)',
-        count: 4,
-        upTo: true,
-      }),
+for (const forYou of [false, true])
+  test(`error: an unreadable source is one quiet line${forYou ? ', with For you on too' : ''}`, async ({
+    context,
+    page,
+  }, info) => {
+    for (const path of ['tasks', 'monitor/diagnosis'])
+      test.info().annotations.push({
+        type: 'expected-console-error',
+        description: JSON.stringify({
+          owner: 'home-overview',
+          fixture: `${path} unavailable`,
+          signature:
+            'Failed to load resource: the server responded with a status of 503 (Service Unavailable)',
+          count: 4,
+          upTo: true,
+        }),
+      });
+    await stage(context, page, {
+      conversations: busy.conversations!.slice(1),
+      unreadable: true,
+      forYou,
     });
-  await stage(context, page, {
-    conversations: busy.conversations!.slice(1),
-    unreadable: true,
+    const { home } = await openHome(page);
+    // A phone's Home has no Today to say it in: the chats it could read still show.
+    if (phone(info))
+      await expect(
+        home.getByRole('list', { name: 'Recent' }).getByRole('button'),
+      ).toHaveCount(3);
+    else
+      await expect(
+        home.getByRole('region', { name: 'Today' }).getByRole('status'),
+      ).toHaveText(
+        'Couldn’t read workflows and health checks just now. Their tabs may say more.',
+      );
+    await shoot(page, info, forYou ? 'error-for-you' : 'error');
   });
-  const { home } = await openHome(page);
-  // A phone's Home has no Today to say it in: the chats it could read still show.
-  if (phone(info))
-    await expect(
-      home.getByRole('list', { name: 'Recent' }).getByRole('button'),
-    ).toHaveCount(3);
-  else
-    await expect(
-      home.getByRole('region', { name: 'Today' }).getByRole('status'),
-    ).toHaveText(
-      'Couldn’t read workflows and health checks just now. Their tabs may say more.',
-    );
-  await shoot(page, info, 'error');
-});
