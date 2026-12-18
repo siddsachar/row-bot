@@ -171,8 +171,10 @@ def read_document_queue(*, kind: str = "batches", batch_id: str | None = None,
 
 def _find(kind, identifier):
     table = "document_jobs" if kind == "job" else "document_batches"
-    page = knowledge_views._read(_path(),{table:"id status"},f"SELECT *,1 matched FROM {table} WHERE id=?",
-        (common._id(identifier),),lambda row:common._Row(json.dumps(_raw(row))),common._Page,"document-control",0,None,1)
+    key = (common._id(identifier),)
+    page = knowledge_views.read_for_command(lambda: knowledge_views._read(
+        _path(),{table:"id status"},f"SELECT *,1 matched FROM {table} WHERE id=?",
+        key,lambda row:common._Row(json.dumps(_raw(row))),common._Page,"document-control",0,None,1))
     if page.availability != "available" or not page.items:
         raise common._error("document_queue_unavailable")
     return json.loads(page.items[0].value)
@@ -186,9 +188,10 @@ def _snapshot(batch_ids):
         captured = document_control_snapshot(conn,batch_ids)
         return "SELECT 1 matched"
     try:
-        page = knowledge_views._read(_path(),{"document_batches":"id status","document_jobs":"id batch_id status",
+        page = knowledge_views.read_for_command(lambda: knowledge_views._read(
+            _path(),{"document_batches":"id status","document_jobs":"id batch_id status",
             "document_records":"document_id", "document_removals":"id target"},select,(),
-            lambda row:common._Row("captured"),common._Page,"document-control",0,None,1)
+            lambda row:common._Row("captured"),common._Page,"document-control",0,None,1))
     except DocumentJobError:
         raise common._error("document_queue_unavailable") from None
     if page.availability != "available" or captured is None:

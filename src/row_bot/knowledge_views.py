@@ -11,6 +11,7 @@ import base64
 from dataclasses import asdict, dataclass
 import hashlib
 import json
+import logging
 import stat
 import re
 import sqlite3
@@ -18,6 +19,8 @@ import time
 from typing import Any, Literal
 
 from row_bot.data_paths import get_memory_db_path, get_row_bot_data_dir
+
+logger = logging.getLogger(__name__)
 
 
 class KnowledgeViewError(ValueError):
@@ -476,6 +479,20 @@ def _document_page_unavailable(expected):
     )
 
 
+def read_for_command(read):
+    """A read that a command depends on is tried again when the store was busy.
+
+    Nothing has been changed yet, so it is safe, and a moment's trouble (a slow disk, a scanner) doesn't refuse
+    what the person asked for. A store that stays unreadable still comes back as unavailable.
+    """
+    for pause in (0.1, 0.4):
+        page = read()
+        if page.availability != "unavailable":
+            return page
+        time.sleep(pause)
+    return read()
+
+
 def _read(path, required, sql, params, build, page, key, offset, expected, limit):
     availability = "available"
     digest = hashlib.sha256()
@@ -564,8 +581,11 @@ def _read(path, required, sql, params, build, page, key, offset, expected, limit
                     raise ValueError("Saved query budget exceeded")
             finally:
                 conn.close()
-    except (OSError, sqlite3.Error, ValueError, TypeError, AttributeError):
+    except (OSError, sqlite3.Error, ValueError, TypeError, AttributeError) as error:
         availability = "unavailable"
+        # Only what kind of trouble: the message could name a person's file.
+        logger.warning("Saved store %s couldn't be read: %s", path.name,
+                       getattr(error, "sqlite_errorname", None) or type(error).__name__)
     if availability != "available":
         if expected is not None:
             raise KnowledgeViewError("cursor_expired")

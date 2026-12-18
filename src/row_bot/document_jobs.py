@@ -133,6 +133,13 @@ def _rename_source_no_replace(source: pathlib.Path, destination: pathlib.Path) -
         raise OSError(error, os.strerror(error), str(source))
 
 
+_PASSING_ERRORS = frozenset({
+    sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED, sqlite3.SQLITE_IOERR, sqlite3.SQLITE_CANTOPEN,
+    sqlite3.SQLITE_FULL, sqlite3.SQLITE_READONLY, sqlite3.SQLITE_PERM, sqlite3.SQLITE_NOMEM,
+    sqlite3.SQLITE_INTERRUPT,
+})
+
+
 class DocumentJobError(RuntimeError):
     """Base class for durable ingestion errors."""
 
@@ -443,6 +450,10 @@ class DocumentJobService:
         try:
             self._initialize_schema()
         except sqlite3.DatabaseError as exc:
+            # A store that is busy, or a disk that is full or unreadable for a moment, is not a damaged one:
+            # moving it aside would lose the person's queue.
+            if (getattr(exc, "sqlite_errorcode", 0) & 0xFF) in _PASSING_ERRORS:
+                raise
             corrupt = self.db_path.with_name(
                 f"jobs.corrupt-{datetime.now(UTC).strftime('%Y%m%dT%H%M%S')}.db"
             )

@@ -5,12 +5,13 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
+import sqlite3
 from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
 
-from row_bot import document_jobs as jobs
+from row_bot import document_jobs as jobs, knowledge_views
 from row_bot.runtime import admissions
 from tests.subsystem.client_protocol.test_protocol_application import _client, service  # noqa: F401
 from tests.subsystem.client_protocol.test_protocol_security import bootstrap
@@ -143,6 +144,39 @@ def test_retry_preserves_previous_work_and_never_retries_twice(service, queue):
         retained = list(queue.service.work_root.glob(".retry-*/intermediate.txt"))
         assert len(retained) == 1 and retained[0].read_text() == "retained intermediate"
         assert Path(job.staged_path).read_bytes() == b"synthetic document"
+
+
+@pytest.mark.parametrize("failures", [1, 1000])
+def test_a_busy_store_is_read_again_before_a_retry_is_refused(service, queue, monkeypatch, failures):
+    batch, job = queued(queue)
+    queue.service.claim_next("synthetic-worker")
+    queue.service.mark_failed(job.id, "parse_failed", "synthetic private diagnostic", stage="parse")
+    left = [0]
+
+    class Busy:
+        def __getattr__(self, name):
+            return getattr(sqlite3, name)
+
+        def connect(self, *args, **kwargs):
+            if left[0]:
+                left[0] -= 1
+                raise sqlite3.OperationalError("disk I/O error")
+            return sqlite3.connect(*args, **kwargs)
+
+    monkeypatch.setattr(knowledge_views, "sqlite3", Busy())
+    with _client(service) as client:
+        _, headers = bootstrap(client)
+        _, command = reviewed(client, headers, "document.job.retry", job.id)
+        left[0] = failures
+        response = send(client, headers, command)
+        left[0] = 0
+        if failures == 1:
+            assert response.status_code == 200, response.text
+            assert response.json()["saved_status"] == "queued"
+        else:
+            # Unreadable for good: refused, and nothing was changed.
+            assert response.json()["code"] == "document_queue_unavailable"
+            assert queue.service.get_job(job.id).status == "failed"
 
 
 def test_clear_only_reviewed_finished_batch_retains_files_and_other_rows(service, queue):
