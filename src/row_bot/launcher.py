@@ -1309,17 +1309,6 @@ def _startup_failure_hints(
             ]
         )
     if (
-        "faiss" in text
-        and ("importerror" in text or "oserror" in text)
-        and "successfully loaded faiss" not in text
-    ):
-        hints.extend(
-            [
-                "Detected a FAISS native import failure during startup.",
-                f"Recovery: reinstall {APP_DISPLAY_NAME}'s packaged runtime or install the Linux libraries named in the traceback.",
-            ]
-        )
-    if (
         "numpy.dtype size changed" in text
         or "numpy.core.multiarray failed to import" in text
         or "numpy was built with baseline optimizations" in text

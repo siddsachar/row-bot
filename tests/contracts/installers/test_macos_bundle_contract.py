@@ -1,6 +1,6 @@
 """The macOS bundle declares the macOS version its bundled wheels need (D18).
 
-Several wheels in the lock (av, faiss-cpu, onnxruntime) require macOS 14, so
+Several wheels in the lock (av, onnxruntime) require macOS 14, so
 the app says so instead of failing at import on older systems.
 """
 from __future__ import annotations

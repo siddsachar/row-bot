@@ -258,7 +258,7 @@ contract is `src/row_bot/install_layout.py`):
 %USERPROFILE%\.row-bot\               # User data directory (auto-created at runtime)
 ├── threads.db                      # Conversation history & checkpoints
 ├── memory.db                       # Long-term memories (knowledge graph entities & relations)
-├── memory_vectors/                 # FAISS index for semantic memory search
+├── memory_vectors/                 # Vector index for semantic memory search
 ├── memory_extraction_state.json    # Tracks last extraction run
 ├── dream_journal.json              # Dream Cycle operation log
 ├── api_keys.json                   # API key metadata only; raw keys use the OS credential store when available
@@ -284,7 +284,7 @@ contract is `src/row_bot/install_layout.py`):
 ├── user_config.json                # Avatar emoji & ring color preferences
 ├── row_bot_app.log                   # Application log
 ├── developer/                       # Developer workspace links, Custom Tools, drafts, sandboxes
-├── vector_store/                   # FAISS index for uploaded documents
+├── vector_store/                   # Vector index for uploaded documents
 │   └── embedding_metadata.json      # Vector-index embedding provider metadata
 ├── gmail/                          # Earlier Google sign-in and client files, moved into the OS keychain at start
 ├── calendar/                       # Earlier Calendar sign-in file, removed once the keychain holds the same grant
@@ -413,4 +413,4 @@ The app payload includes `pyproject.toml`, `uv.lock`, and generated `requirement
 - **Launcher**: Uses `launcher.py` (system tray icon + native window + splash screen) instead of running the server directly. The tray icon shows app status (running/stopped) and provides graceful shutdown.
 - **Uninstall**: Registered with Windows Apps & features for the current user. The uninstaller removes the install root (every version, `state.json` and `Row-Bot.exe`) but does **not** delete user data in `~/.row-bot/` — users can remove it manually if desired.
 - **macOS layout**: the app bundle's `Contents/Resources/{app,python}` is the seed version. Updates stage versions in `~/Library/Application Support/Row-Bot/versions/<version>` and name the active one in `state.json` there. The tray host uses the bundle when it is newer than the active version (a newer DMG dragged in) or when there is no valid `state.json`, applies the same relaunch and rollback rules as `Row-Bot.exe`, and offers to move itself to Applications when it runs from a download or a disk image (never when it is already in `/Applications` or `~/Applications`, even if macOS translocated it). The move copies the app to a hidden name in Applications, checks its bundle id, version and signature, swaps it in with one rename and only then trashes the app it replaced; on any failure Applications is left as it was.
-- **macOS 14 or newer**: the bundle declares `LSMinimumSystemVersion` 14.0 and the tray host is built for macOS 14 (`-mmacosx-version-min=14.0`), because several bundled wheels (av, faiss-cpu, onnxruntime) need macOS 14.
+- **macOS 14 or newer**: the bundle declares `LSMinimumSystemVersion` 14.0 and the tray host is built for macOS 14 (`-mmacosx-version-min=14.0`), because several bundled wheels (av, onnxruntime) need macOS 14.

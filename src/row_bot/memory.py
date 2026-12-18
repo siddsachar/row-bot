@@ -10,7 +10,7 @@ Nothing downstream needs to change — ``memory_extraction.py``,
 from this module and get the same signatures and return values.
 
 Database lives at ``~/.row-bot/memory.db`` (shared with knowledge_graph.py).
-FAISS index lives at ``~/.row-bot/memory_vectors/``.
+The search index lives at ``~/.row-bot/memory_vectors/``.
 """
 
 from __future__ import annotations
@@ -54,7 +54,7 @@ def _get_conn():
     return _kg._get_conn()
 
 
-# ── Embedding & FAISS (delegated) ───────────────────────────────────────────
+# ── Embedding & index (delegated) ───────────────────────────────────────────
 
 def _get_embedding_model():
     return _kg._get_embedding_model()

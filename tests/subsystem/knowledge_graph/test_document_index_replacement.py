@@ -178,7 +178,8 @@ def test_invalid_generation_cannot_escape_managed_document_directory(index, gene
     corpus = module.read_corpus_manifest(root)
     corpus["documents"][0]["generation"] = generation
     module._atomic_write_json(root / "manifest.json", corpus)
-    assert search() == []
+    with pytest.raises(module.DocumentSearchUnavailable):
+        search()
     health = module.index_health(index_root=root, legacy_root=root / "absent")
     assert health["partial_documents"] == 1
     assert health["readable_documents"] == 0
