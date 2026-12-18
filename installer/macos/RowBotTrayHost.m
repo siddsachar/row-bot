@@ -941,8 +941,8 @@ static NSString *RowBotInstallCopy(NSString *source, NSString *folder, NSString 
     [env setObject:@"1" forKey:@"ROW_BOT_NATIVE_TRAY_HOST"];
     // The launcher runs the window and the splash with this, as Row-Bot (B385).
     [env setObject:[[NSBundle mainBundle] executablePath] forKey:@"ROW_BOT_HOST_EXECUTABLE"];
-    // Python starts in the app folder; the folder Row-Bot was started from is the default workspace of a
-    // headless `run` (H1: it worked inside the install).
+    // Python starts in the app folder: launcher.py counts the paths the person types from the folder Row-Bot
+    // was started from (H1: a headless `run` worked inside the install).
     NSString *startDir = [[NSFileManager defaultManager] currentDirectoryPath];
     if (startDir.length && !env[@"ROW_BOT_START_DIR"]) [env setObject:startDir forKey:@"ROW_BOT_START_DIR"];
 
@@ -951,9 +951,8 @@ static NSString *RowBotInstallCopy(NSString *source, NSString *folder, NSString 
     if ([[NSFileManager defaultManager] fileExistsAtPath:bundledBrowsers isDirectory:&isDir] && isDir) {
         [env setObject:bundledBrowsers forKey:@"PLAYWRIGHT_BROWSERS_PATH"];
     } else {
-        NSString *userBrowsers = [self.dataDir stringByAppendingPathComponent:@"playwright-browsers"];
-        RowBotEnsureDirectory(userBrowsers);
-        [env setObject:userBrowsers forKey:@"PLAYWRIGHT_BROWSERS_PATH"];
+        [env setObject:[self.dataDir stringByAppendingPathComponent:@"playwright-browsers"]
+                forKey:@"PLAYWRIGHT_BROWSERS_PATH"];
     }
     return env;
 }
@@ -976,6 +975,9 @@ static NSString *RowBotInstallCopy(NSString *source, NSString *folder, NSString 
     task.currentDirectoryURL = [NSURL fileURLWithPath:appDir];
     task.arguments = [@[launcher] arrayByAddingObjectsFromArray:arguments];
     task.environment = [self launcherEnvironment];
+    if ([task.environment[@"PLAYWRIGHT_BROWSERS_PATH"] hasPrefix:self.dataDir]) {
+        RowBotEnsureDirectory(task.environment[@"PLAYWRIGHT_BROWSERS_PATH"]);
+    }
 
     NSError *error = nil;
     if (![task launchAndReturnError:&error]) {
@@ -1160,13 +1162,23 @@ static int RowBotVersionCommand(void) {
     return 0;
 }
 
-// The launcher's own commands for a terminal. Only these first words: macOS may add arguments of its own.
-static BOOL RowBotIsLauncherCommand(const char *word) {
-    return strcmp(word, "run") == 0 || strcmp(word, "access") == 0 || strcmp(word, "--help") == 0 ||
-           strcmp(word, "-h") == 0;
+static BOOL RowBotIsOneOf(const char *word, const char *const *words) {
+    size_t length = strcspn(word, "=");
+    for (; *words; words++) {
+        if (strlen(*words) == length && strncmp(word, *words, length) == 0) {
+            return YES;
+        }
+    }
+    return NO;
 }
 
-// row-bot run ..., access and --help: this program becomes the launcher of the version that would start, so
+// The launcher's own commands for a terminal. Only these first words: macOS may add arguments of its own.
+static const char *const RowBotLauncherCommands[] = {"run", "access", "plugins", "--help", "-h", "--compact-chats",
+                                                     "--restore-data", NULL};
+// What the Mac app doesn't offer: it says so instead of opening the app.
+static const char *const RowBotNotOnMac[] = {"--reset-db", "--reset-tasks-db", NULL};
+
+// row-bot run ..., access, --help and the others: this program becomes the launcher of the version that would start, so
 // the terminal's signals, input, output and exit code are the launcher's own. No app opens, and no launch is counted.
 static int RowBotLauncherCommand(int argc, const char *argv[]) {
     RowBotHost *host = [[RowBotHost alloc] init];
@@ -1339,8 +1351,12 @@ int main(int argc, const char * argv[]) {
         if (argc > 1 && strcmp(argv[1], "--version") == 0) {
             return RowBotVersionCommand();
         }
-        if (argc > 1 && RowBotIsLauncherCommand(argv[1])) {
+        if (argc > 1 && RowBotIsOneOf(argv[1], RowBotLauncherCommands)) {
             return RowBotLauncherCommand(argc, argv);
+        }
+        if (argc > 1 && RowBotIsOneOf(argv[1], RowBotNotOnMac)) {
+            fprintf(stderr, "row-bot: %s isn't available in the Mac app\n", argv[1]);
+            return 1;
         }
         for (int index = 1; index < argc; index++) {
             if (strcmp(argv[index], "--") == 0) {

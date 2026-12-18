@@ -177,8 +177,11 @@ def test_a_run_in_the_terminal_is_the_launchers_own(host, tmp_path, bundle, stat
     assert _everything(install) == before
 
 
-@pytest.mark.parametrize("words", [["--help"], ["-h"], ["access", "list", "--json"]])
-def test_the_launchers_other_commands_run_in_the_terminal(host, tmp_path, words) -> None:
+@pytest.mark.parametrize("words", [
+    ["--help"], ["-h"], ["access", "list", "--json"], ["plugins", "validate", "my plugin"], ["--compact-chats"],
+    ["--restore-data", "latest"], ["--restore-data=backup"],
+], ids=" ".join)
+def test_the_launchers_other_commands_run_in_the_terminal_and_the_app_writes_nothing(host, tmp_path, words) -> None:
     program, install, env = _app(host, tmp_path, "5.5.2")
     _with_launcher(program, install)
 
@@ -187,6 +190,19 @@ def test_the_launchers_other_commands_run_in_the_terminal(host, tmp_path, words)
 
     assert result.stdout.splitlines()[2:] == [f"<{word}>" for word in words]
     assert result.returncode == 0
+    assert not (tmp_path / "data").exists() and not (install / "state.json").exists()
+
+
+@pytest.mark.parametrize("word", ["--reset-db", "--reset-tasks-db"])
+def test_what_the_mac_app_does_not_offer_says_so_and_opens_nothing(host, tmp_path, word) -> None:
+    program, install, env = _app(host, tmp_path, "5.5.2")
+    _with_launcher(program, install)
+
+    result = subprocess.run([str(program), word], env=env, input="", capture_output=True, text=True, timeout=30, check=False)
+
+    assert (result.returncode, result.stdout, result.stderr) == (
+        1, "", f"row-bot: {word} isn't available in the Mac app\n")
+    assert not (tmp_path / "data").exists() and not (tmp_path / "args.txt.env").exists()
 
 
 def test_stopping_a_run_stops_the_launcher_itself(host, tmp_path) -> None:
