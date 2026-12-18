@@ -12,8 +12,9 @@ import { blockFixtureServiceWorkers, dismissNotices } from './unified-helpers';
 // Home's reads here (what needs you, approvals, workflows, checks, memory,
 // setup and the conversation list); nothing else is changed or sent.
 
-const at = (minutes: number) =>
-  new Date(Date.now() + minutes * 60_000).toISOString();
+// Pictured at six in the morning, so "in 17 hours" is still today.
+const NOW = new Date().setHours(6, 0, 0, 0);
+const at = (minutes: number) => new Date(NOW + minutes * 60_000).toISOString();
 
 type Staged = {
   conversations?: object[];
@@ -55,6 +56,7 @@ async function patched(route: Route, change: (body: Answer) => object) {
 async function stage(context: BrowserContext, page: Page, staged: Staged) {
   // Home's reads come from the page, never a cached worker answer.
   await blockFixtureServiceWorkers(context);
+  await page.clock.setFixedTime(NOW);
   const get = (handler: (route: Route) => Promise<void>) => (route: Route) =>
     route.request().method() === 'GET' ? handler(route) : route.fallback();
   await page.route(
@@ -65,6 +67,28 @@ async function stage(context: BrowserContext, page: Page, staged: Staged) {
           schema_version: 1,
           problems: staged.problems ?? [],
           update: null,
+        },
+      }),
+    ),
+  );
+  // Today's own rows show while Proactive is off (on, For you takes them).
+  await page.route(
+    '**/api/v1/proactive/settings',
+    get((route) => patched(route, (body) => ({ ...body, level: 'off' }))),
+  );
+  // A phone's approval card reads the request it answers.
+  await page.route(
+    /\/api\/v1\/approvals\/approval-mail(\?.*)?$/,
+    get((route) =>
+      route.fulfill({
+        json: {
+          id: 'approval-mail',
+          status: 'pending',
+          revision: '0',
+          nonce: 'nonce-mail',
+          policy_revision: '1',
+          action_label: 'send_gmail_message',
+          reason: 'To orders@riverside.example',
         },
       }),
     ),
@@ -259,7 +283,7 @@ const busy: Staged = {
       name: 'Documents',
       status: 'warn',
       detail: 'Rebuild recommended',
-      checked_at: Date.now() / 1000 - 600,
+      checked_at: NOW / 1000 - 600,
       settings_tab: 'Documents',
       network: false,
       stale: false,
@@ -276,7 +300,7 @@ const busy: Staged = {
       name: 'WhatsApp',
       status: 'warn',
       detail: 'Stopped',
-      checked_at: Date.now() / 1000 - 3 * 86_400,
+      checked_at: NOW / 1000 - 3 * 86_400,
       settings_tab: 'Channels',
       network: false,
       stale: true,
@@ -371,11 +395,13 @@ test('empty profile: the greeting, "All quiet", the Ask box and quick starts', a
   await expect(
     home.getByRole('textbox', { name: 'Ask Row-Bot' }),
   ).toBeVisible();
-  await expect(
-    home
-      .getByRole('group', { name: 'Quick starts' })
-      .getByRole('button', { name: 'New workflow' }),
-  ).toBeVisible();
+  // A phone's Home keeps to what needs you, what runs and recent chats (D2).
+  const quickStarts = home.getByRole('group', { name: 'Quick starts' });
+  if (phone(info)) await expect(quickStarts).toHaveCount(0);
+  else
+    await expect(
+      quickStarts.getByRole('button', { name: 'New workflow' }),
+    ).toBeVisible();
   await expect(home.getByRole('list')).toHaveCount(0);
   await shoot(page, info, 'empty');
 });
@@ -392,20 +418,30 @@ test('busy profile: Needs you under the Ask box, then Recent and Today', async (
     needs.getByText('Send an email to Riverside Flour'),
   ).toBeVisible();
   await expect(needs.getByText('Stock count failed')).toBeVisible();
-  await expect(
-    home.getByRole('region', { name: 'More you can set up' }),
-  ).toBeVisible();
-  // The sidebar (shown beside Home on a desktop) counts the same three.
-  if (!phone(info))
+  const setup = home.getByRole('region', { name: 'More you can set up' });
+  const today = home.getByRole('list', { name: 'Today' });
+  if (phone(info)) {
+    await expect(
+      home
+        .getByRole('list', { name: 'Now' })
+        .getByText('Research sprint: oat suppliers'),
+    ).toBeVisible();
+    await expect(setup).toHaveCount(0);
+    await expect(today).toHaveCount(0);
+  } else {
+    await expect(setup).toBeVisible();
+    // The sidebar (shown beside Home on a desktop) counts the same three.
     await expect(
       page.getByRole('button', { name: '3 things need you. Review' }),
     ).toBeVisible();
-  const today = home.getByRole('list', { name: 'Today' });
-  await expect(
-    today.getByText('Morning shop report runs in 17 hours'),
-  ).toBeVisible();
-  await expect(today.getByText('Documents: Rebuild recommended')).toBeVisible();
-  await expect(today.getByText(/WhatsApp/)).toHaveCount(0);
+    await expect(
+      today.getByText('Morning shop report runs in 17 hours'),
+    ).toBeVisible();
+    await expect(
+      today.getByText('Documents: Rebuild recommended'),
+    ).toBeVisible();
+    await expect(today.getByText(/WhatsApp/)).toHaveCount(0);
+  }
   await expect(
     home.getByRole('list', { name: 'Recent' }).getByRole('button'),
   ).toHaveCount(3);
@@ -468,11 +504,9 @@ test('all quiet: recent chats and what was learned, nothing waiting', async ({
   const { home, summary } = await openHome(page);
   await expect(summary).toHaveText('All quiet.');
   await expect(home.getByRole('list', { name: 'Needs you' })).toHaveCount(0);
-  await expect(
-    home
-      .getByRole('list', { name: 'Today' })
-      .getByText('12 memories saved this week'),
-  ).toBeVisible();
+  const saved = home.getByText('12 memories saved this week');
+  if (phone(info)) await expect(saved).toHaveCount(0);
+  else await expect(saved).toBeVisible();
   await shoot(page, info, 'all-quiet');
 });
 
@@ -497,10 +531,16 @@ test('error: an unreadable source is one quiet line', async ({
     unreadable: true,
   });
   const { home } = await openHome(page);
-  await expect(
-    home.getByRole('region', { name: 'Today' }).getByRole('status'),
-  ).toHaveText(
-    'Couldn’t read workflows and health checks just now. Their tabs may say more.',
-  );
+  // A phone's Home has no Today to say it in: the chats it could read still show.
+  if (phone(info))
+    await expect(
+      home.getByRole('list', { name: 'Recent' }).getByRole('button'),
+    ).toHaveCount(3);
+  else
+    await expect(
+      home.getByRole('region', { name: 'Today' }).getByRole('status'),
+    ).toHaveText(
+      'Couldn’t read workflows and health checks just now. Their tabs may say more.',
+    );
   await shoot(page, info, 'error');
 });
