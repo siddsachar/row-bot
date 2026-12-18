@@ -25,6 +25,7 @@
 #import <signal.h>
 #import <stdio.h>
 #import <string.h>
+#import <unistd.h>
 
 static NSString * const RowBotBundleIdentifier = @"ai.row-bot.assistant";
 static NSString * const RowBotAppName = @"Row-Bot";
@@ -501,6 +502,22 @@ static NSString *RowBotInstallCopy(NSString *source, NSString *folder, NSString 
         return folder;
     }
     return nil;
+}
+
+// The version prepareLaunch would start, a rollback included. Reads only, and is no launch.
+- (NSString *)versionToStart {
+    NSDictionary *state = RowBotReadState();
+    NSString *active = RowBotVersionOrNil(state[@"active"]);
+    if (!active || RowBotCompareVersions(self.seedVersion, active) == NSOrderedDescending || ![self folderForVersion:active]) {
+        return self.seedVersion;
+    }
+    NSString *previous = RowBotVersionOrNil(state[@"previous"]);
+    if ([state[@"pending_verification"] isEqual:@YES] &&
+        RowBotIntegerValue(state[@"unverified_launches"]) >= RowBotMaxUnverifiedLaunches &&
+        previous && ![previous isEqualToString:active] && [self folderForVersion:previous]) {
+        return previous;
+    }
+    return active;
 }
 
 // Staged versions the bundle replaced are deleted in the background.
@@ -1137,16 +1154,44 @@ static int RowBotQuitCommand(void) {
     return task.terminationStatus;
 }
 
-// row-bot --version: prints the version that would start (prepareLaunch's seed rule) and opens nothing. It writes
-// nothing and is no launch the loop guard counts.
+// row-bot --version: prints the version that would start, writes nothing and opens nothing.
 static int RowBotVersionCommand(void) {
-    RowBotHost *host = [[RowBotHost alloc] init];
-    NSString *active = RowBotVersionOrNil(RowBotReadState()[@"active"]);
-    if (!active || RowBotCompareVersions(host.seedVersion, active) == NSOrderedDescending || ![host folderForVersion:active]) {
-        active = host.seedVersion;
-    }
-    printf("%s %s\n", [RowBotAppName UTF8String], [active UTF8String]);
+    printf("%s %s\n", [RowBotAppName UTF8String], [[[[RowBotHost alloc] init] versionToStart] UTF8String]);
     return 0;
+}
+
+// The launcher's own commands for a terminal. Only these first words: macOS may add arguments of its own.
+static BOOL RowBotIsLauncherCommand(const char *word) {
+    return strcmp(word, "run") == 0 || strcmp(word, "access") == 0 || strcmp(word, "--help") == 0 ||
+           strcmp(word, "-h") == 0;
+}
+
+// row-bot run ..., access and --help: this program becomes the launcher of the version that would start, so
+// the terminal's signals, input, output and exit code are the launcher's own. No app opens, and no launch is counted.
+static int RowBotLauncherCommand(int argc, const char *argv[]) {
+    RowBotHost *host = [[RowBotHost alloc] init];
+    host.versionDir = [host folderForVersion:[host versionToStart]] ?: host.seedDir;
+    NSString *python = [host pythonIn:host.versionDir];
+    NSString *appDir = [host.versionDir stringByAppendingPathComponent:@"app"];
+    NSDictionary<NSString *, NSString *> *environment = [host launcherEnvironment];
+    for (NSString *name in environment) {
+        setenv(name.UTF8String, environment[name].UTF8String, 1);
+    }
+    // The launcher's parent is now the terminal, not this app: it must not watch or end it as its host.
+    unsetenv("ROW_BOT_NATIVE_TRAY_HOST");
+    char **arguments = calloc((size_t)argc + 2, sizeof(char *));
+    if (!arguments || chdir(appDir.fileSystemRepresentation) != 0) {
+        fprintf(stderr, "row-bot: couldn't open %s: %s\n", appDir.fileSystemRepresentation, strerror(errno));
+        return 1;
+    }
+    arguments[0] = strdup(python.fileSystemRepresentation);
+    arguments[1] = strdup([appDir stringByAppendingPathComponent:@"launcher.py"].fileSystemRepresentation);
+    for (int index = 1; index < argc; index++) {
+        arguments[index + 1] = (char *)argv[index];
+    }
+    execv(arguments[0], arguments);
+    fprintf(stderr, "row-bot: couldn't start %s: %s\n", arguments[0], strerror(errno));
+    return 1;
 }
 
 static int RowBotSelfTest(void) {
@@ -1293,6 +1338,9 @@ int main(int argc, const char * argv[]) {
         }
         if (argc > 1 && strcmp(argv[1], "--version") == 0) {
             return RowBotVersionCommand();
+        }
+        if (argc > 1 && RowBotIsLauncherCommand(argv[1])) {
+            return RowBotLauncherCommand(argc, argv);
         }
         for (int index = 1; index < argc; index++) {
             if (strcmp(argv[index], "--") == 0) {
