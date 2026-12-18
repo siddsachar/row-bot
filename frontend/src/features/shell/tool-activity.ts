@@ -358,6 +358,7 @@ const EXACT: Record<string, Verb> = {
   ),
 };
 
+// "Checked" is said only of a tool whose name reads: one that sends or deletes ("send_email") keeps its own words.
 const PATTERNS: Array<[RegExp, Verb]> = [
   [
     /(^|_)web_search$|^(duckduckgo|tavily|brave|serp|google)(_|$)/,
@@ -365,10 +366,13 @@ const PATTERNS: Array<[RegExp, Verb]> = [
   ],
   [/^browser_/, verb('Used the browser', 'Using the browser', Globe)],
   [
-    /^calendar|_calendar/,
+    /^calendars?$|^(check|find|get|list|read|search|view)_.*calendar/,
     verb('Checked the calendar', 'Checking the calendar', Calendar),
   ],
-  [/gmail|email/, verb('Checked email', 'Checking email', Mail)],
+  [
+    /^(gmail|emails?)$|^(check|find|get|list|read|search|view)_.*(gmail|email)/,
+    verb('Checked email', 'Checking email', Mail),
+  ],
   [/^task_/, verb('Updated workflows', 'Updating workflows', Zap)],
   [/^agent_/, verb('Coordinated an agent', 'Coordinating an agent', Bot)],
   [
