@@ -98,6 +98,8 @@ class CuaResponse:
     image_width: int = 0
     image_height: int = 0
     elements: tuple[CuaElement, ...] = ()
+    # What a dialog, or a small window such as a message box, says: its plain text, which Cua names only in its tree.
+    says: str = field(default="", repr=False)
     is_error: bool = False
     error_code: str = ""
 
@@ -180,15 +182,35 @@ def _flag(item: dict[str, Any], name: str) -> bool | None:
 
 _TREE_LINE = re.compile(r"^(?P<indent> *)- (?:\[(?P<index>\d+)\] )?(?P<role>\w+)")
 _DIALOG_ROLES = frozenset({"window", "dialog", "sheet", "alert"})
+_PLAIN_TEXT = frozenset({"text", "statictext"})
 
 
-def _in_dialogs(tree: Any) -> set[int]:
-    """The elements from a dialog open inside the window on: only Cua's text tree names what holds them. The first
-    line is the window itself; a Store app's window holds one more of the same name."""
+_TEXT_LINE = re.compile(r'^(?:\[\d+\] )?(?:AXStaticText|Text)(?: =)? "(?P<words>.*?)"(?:$| [=\[(])', re.DOTALL)
+# A window with more controls than this isn't a message box: its text is the app's own pages.
+_MESSAGE_CONTROLS = 12
+_SAYS_CHARS = 300
+
+
+def _tree_rows(tree: Any) -> list[str]:
+    """Cua's text tree, a control a row: a name of several lines (a message's) stays with its control."""
+
+    rows: list[str] = []
+    for line in str(tree or "").splitlines():
+        if rows and _TREE_LINE.match(line) is None:
+            rows[-1] += "\n" + line
+        else:
+            rows.append(line)
+    return rows
+
+
+def _read_dialogs(rows: list[str]) -> tuple[set[int], list[str]]:
+    """The elements from a dialog open inside the window on, and what it says: only Cua's text tree names what
+    holds them. The first row is the window itself; a Store app's window holds one more of the same name."""
 
     found: set[int] = set()
+    says: list[str] = []
     dialog = -1  # the open dialog's indent
-    window, *lines = str(tree or "").splitlines() or [""]
+    window, *lines = rows or [""]
     for line in lines:
         match = _TREE_LINE.match(line)
         if match is None:
@@ -198,9 +220,24 @@ def _in_dialogs(tree: Any) -> set[int]:
             dialog = -1
         if dialog < 0 and match["role"].casefold().removeprefix("ax") in _DIALOG_ROLES and line.strip() != window:
             dialog = indent
-        elif dialog >= 0 and match["index"]:
-            found.add(int(match["index"]))
-    return found
+        elif dialog >= 0:
+            if match["index"]:
+                found.add(int(match["index"]))
+            says.append(line)
+    return found, says
+
+
+def _says(rows: list[str], labels: set[str]) -> str:
+    """The plain text among *rows*, less what a control's own name says already (a button's holds its label)."""
+
+    words: list[str] = []
+    for row in rows:
+        match = _TEXT_LINE.match(row.lstrip(" ").removeprefix("- "))
+        text = " ".join(match["words"].split()) if match else ""
+        if text and text not in words and text.casefold() not in labels:
+            words.append(text)
+    said = " ".join(words)
+    return said if len(said) <= _SAYS_CHARS else said[:_SAYS_CHARS - 1].rstrip() + "…"
 
 
 def parse_cua_result(result: Any) -> CuaResponse:
@@ -220,7 +257,8 @@ def parse_cua_result(result: Any) -> CuaResponse:
     elements: list[CuaElement] = []
     seen: set[int] = set()
     rows = structured.get("elements") if isinstance(structured.get("elements"), list) else []
-    in_dialogs = _in_dialogs(structured.get("tree_markdown")) if rows else set()
+    tree = _tree_rows(structured.get("tree_markdown"))
+    in_dialogs, dialog_rows = _read_dialogs(tree)
     for item in rows[:MAX_ELEMENTS]:
         if not isinstance(item, dict):
             continue
@@ -242,6 +280,9 @@ def parse_cua_result(result: Any) -> CuaResponse:
             in_web_content=bool(item.get("in_web_content")),
             in_dialog=index in in_dialogs,
         ))
+    controls = [element for element in elements if element.role.casefold().removeprefix("ax") not in _PLAIN_TEXT]
+    if not dialog_rows and len(controls) <= _MESSAGE_CONTROLS and not any(item.in_web_content for item in elements):
+        dialog_rows = tree  # A message box is a window of its own on Windows.
     error = structured.get("error") if isinstance(structured.get("error"), dict) else {}
     error_code = str(error.get("code") or structured.get("error_code")
                      or (structured.get("code") if raw.is_error else "") or "")
@@ -253,6 +294,7 @@ def parse_cua_result(result: Any) -> CuaResponse:
         image_width=width,
         image_height=height,
         elements=tuple(elements),
+        says=_says(dialog_rows, {" ".join(element.label.split()).casefold() for element in controls}),
         is_error=bool(raw.is_error),
         error_code=error_code.strip().casefold().replace("-", "_"),
     )

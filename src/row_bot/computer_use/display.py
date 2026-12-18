@@ -25,6 +25,8 @@ logger = logging.getLogger(__name__)
 _PER_MONITOR_AWARE_V2 = -4
 _DWMWA_EXTENDED_FRAME_BOUNDS = 9
 _MONITOR_DEFAULTTONEAREST = 2
+_SMTO_ABORTIFHUNG = 2
+_ERROR_TIMEOUT = 1460
 
 
 @dataclass(frozen=True)
@@ -92,6 +94,27 @@ def window_display(window_id: int) -> WindowDisplay | None:
         return None
     return WindowDisplay((rect.left, rect.top, rect.right, rect.bottom),
                          (frame.left, frame.top, frame.right, frame.bottom), window_dpi, int(dpi_x.value))
+
+
+def answers(window_id: int, wait_ms: int = 250) -> bool:
+    """Whether the window's app takes messages now: an app that is busy or frozen doesn't. True off Windows, and
+    when Windows can't say. Windows itself says "not responding" only after five seconds."""
+
+    if sys.platform != "win32" or not window_id:
+        return True
+    import ctypes
+    from ctypes import wintypes
+
+    try:
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        hwnd, reply = wintypes.HWND(window_id), ctypes.c_size_t()
+        ctypes.set_last_error(0)
+        if user32.SendMessageTimeoutW(hwnd, 0, 0, 0, _SMTO_ABORTIFHUNG, wait_ms, ctypes.byref(reply)):
+            return True
+        return ctypes.get_last_error() != _ERROR_TIMEOUT and not user32.IsHungAppWindow(hwnd)
+    except (AttributeError, OSError):
+        logger.debug("Windows didn't say whether window %s answers", window_id, exc_info=True)
+        return True
 
 
 def main_display_size() -> tuple[float, float] | None:
