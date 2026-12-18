@@ -2336,10 +2336,6 @@ const CATALOG: Record<string, Entry> = {
     'none',
     VOICE,
   ],
-  narration_no_ffmpeg: [
-    "Narration needs Row-Bot's audio support (ffmpeg). Your steps are still kept.",
-    'none',
-  ],
   narration_unavailable: [
     "Narration isn't available right now. Your steps are still kept.",
     'none',
@@ -3288,7 +3284,15 @@ const CATALOG: Record<string, Entry> = {
     'retry',
     RETRY,
   ],
-  audio_duration_invalid: ['Keep each dictation under 30 seconds.', 'review'],
+  audio_duration_invalid: [
+    'That recording was too short to hear. Try dictation again.',
+    'review',
+  ],
+  audio_decode_unavailable: [
+    "Row-Bot couldn't open the recording. Restart Row-Bot, then try again.",
+    'retry',
+    RETRY,
+  ],
   audio_receive_timeout: [
     'The audio upload took too long. Start Dictate again when the connection is ready.',
     'retry',
@@ -3297,11 +3301,6 @@ const CATALOG: Record<string, Entry> = {
   empty_audio: [
     'No audio was recorded. Check the microphone permission, then try again.',
     'review',
-  ],
-  ffmpeg_unavailable: [
-    "The audio decoder isn't available. Check Voice setup before using Dictate.",
-    'review',
-    VOICE,
   ],
   invalid_voice_event: ["Voice couldn't start. Try again.", 'retry', RETRY],
   invalid_voice_sdp: ["Voice couldn't start. Try again.", 'retry', RETRY],

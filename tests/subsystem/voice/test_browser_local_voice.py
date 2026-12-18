@@ -109,7 +109,6 @@ def test_browser_audio_is_decoded_and_transcribed_without_download() -> None:
         voice_service=voice,
         tts_service=_TTS(),
         runner=_runner,
-        ffmpeg_path="ffmpeg",
     )
 
     assert service.transcribe("session-a", b"encoded", "audio/webm;codecs=opus") == (
@@ -136,7 +135,6 @@ def test_browser_audio_rejects_invalid_inputs(
         voice_service=_Voice(),
         tts_service=_TTS(),
         runner=_runner,
-        ffmpeg_path="ffmpeg",
     )
     with pytest.raises(BrowserVoiceError, match=code):
         service.transcribe("session-a", payload, content_type)
@@ -144,13 +142,12 @@ def test_browser_audio_rejects_invalid_inputs(
 
 def test_decode_timeout_is_privacy_safe() -> None:
     def timeout_runner(*_args, **_kwargs):
-        raise subprocess.TimeoutExpired(["ffmpeg"], 15, output=b"private-audio")
+        raise subprocess.TimeoutExpired(["decoder"], 15, output=b"private-audio")
 
     service = BrowserLocalVoiceService(
         voice_service=_Voice(),
         tts_service=_TTS(),
         runner=timeout_runner,
-        ffmpeg_path="ffmpeg",
     )
     with pytest.raises(BrowserVoiceError, match="audio_decode_timeout") as raised:
         service.transcribe("session-a", b"encoded", "audio/webm")
@@ -162,7 +159,6 @@ def test_missing_models_are_explicit_and_synthesis_is_session_scoped() -> None:
         voice_service=_Voice(ready=False),
         tts_service=_TTS(ready=False),
         runner=_runner,
-        ffmpeg_path="ffmpeg",
     )
     with pytest.raises(BrowserVoiceError, match="whisper_model_missing"):
         service.transcribe("session-a", b"encoded", "audio/webm")
@@ -198,7 +194,6 @@ def _service(voice=None, tts=None, runner=_runner) -> BrowserLocalVoiceService:
         voice_service=voice or _Voice(),
         tts_service=tts or _TTS(),
         runner=runner,
-        ffmpeg_path="ffmpeg",
     )
 
 

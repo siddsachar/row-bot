@@ -5,7 +5,11 @@ import {
   render,
   screen,
 } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import type { ClientController } from '../../api/controller';
+import type { ClientPlatform } from '../../platform';
+import { RuntimeContext } from '../../runtime';
 import type { DictationHandle, DictationSnapshot } from '../../api/types';
 import VoiceControls, { type VoiceControlsProps } from './VoiceControls';
 import { startVoiceOnOpen } from './new-chat';
@@ -434,4 +438,31 @@ it('a Talk request from Home never starts dictation, nor one for another chat', 
   startVoiceOnOpen('conversation-B', 'dictate');
   render(<VoiceControls {...p} />);
   expect(p.start).not.toHaveBeenCalled();
+});
+
+it('Dictate without a speech model offers the set-up, and what stopped it goes at the next press (5.5.2 T31)', async () => {
+  const options = props();
+  options.start = vi.fn().mockRejectedValue({ code: 'whisper_model_missing' });
+  const runtime = {
+    controller: {} as ClientController,
+    platform: {} as ClientPlatform,
+  };
+  render(<VoiceControls {...options} />, {
+    wrapper: ({ children }) => (
+      <RuntimeContext.Provider value={runtime}>
+        <MemoryRouter>{children}</MemoryRouter>
+      </RuntimeContext.Provider>
+    ),
+  });
+  await act(async () =>
+    fireEvent.click(screen.getByRole('button', { name: 'Dictate' })),
+  );
+  expect(screen.getByRole('alert')).toHaveTextContent(
+    'Set up a speech recognition model in Voice settings before using Dictate.',
+  );
+  const setUp = screen.getByRole('button', { name: 'Open Voice settings' });
+  fireEvent.pointerDown(setUp);
+  expect(setUp).toBeVisible();
+  fireEvent.pointerDown(document.body);
+  expect(screen.queryByRole('alert')).toBeNull();
 });

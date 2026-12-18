@@ -8,7 +8,6 @@
           "enum": [
             "",
             "narration_no_model",
-            "narration_no_ffmpeg",
             "narration_unavailable"
           ],
           "title": "Code",

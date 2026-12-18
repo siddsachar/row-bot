@@ -380,12 +380,13 @@ function Place() {
   return <output aria-label="Place">{place.pathname + place.hash}</output>;
 }
 
-it('Talk before a speech model is set up says what to set up and opens Voice settings (R26)', async () => {
+/** Talk in an app with pages, so a fix can open its setting. */
+function setupInApp(extra: Record<string, unknown> = {}) {
   const runtime = {
     controller: {} as ClientController,
     platform: {} as ClientPlatform,
   };
-  const { controller } = setup({}, ({ children }) => (
+  return setup(extra, ({ children }) => (
     <RuntimeContext.Provider value={runtime}>
       <MemoryRouter>
         <Routes>
@@ -402,6 +403,18 @@ it('Talk before a speech model is set up says what to set up and opens Voice set
       </MemoryRouter>
     </RuntimeContext.Provider>
   ));
+}
+
+const refuseTalk = (
+  controller: ReturnType<typeof setup>['controller'],
+  code: string,
+) =>
+  controller.startTalk.mockRejectedValueOnce(
+    Object.assign(new Error('conflict'), { status: 409, code }),
+  );
+
+it('Talk before a speech model is set up says what to set up and opens Voice settings (R26)', async () => {
+  const { controller } = setupInApp();
   controller.startTalk.mockRejectedValueOnce(
     Object.assign(new Error('conflict'), {
       status: 409,
@@ -430,4 +443,82 @@ it('a voice failure with no setting to fix it offers no button', async () => {
     'Voice stopped working. End it and start again.',
   );
   expect(screen.queryByRole('button', { name: /^Open / })).toBeNull();
+});
+
+it('Talk without the voice it answers in says so, and opens the set-up (5.5.2 T31)', async () => {
+  const { controller } = setupInApp();
+  refuseTalk(controller, 'kokoro_model_missing');
+  await tapTalk();
+  const alert = screen.getByRole('alert');
+  expect(alert).toHaveTextContent(
+    'Row-Bot needs the Kokoro voice to answer you. Set it up in Voice settings.',
+  );
+  expect(alert).not.toHaveTextContent('Voice stopped working');
+  fireEvent.pointerDown(
+    screen.getByRole('button', { name: 'Open Voice settings' }),
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Open Voice settings' }));
+  expect(screen.getByRole('status', { name: 'Place' })).toHaveTextContent(
+    '/settings/voice#voice-setup',
+  );
+});
+
+it('every other model Talk can miss is named too, with its setting', async () => {
+  const { controller } = setupInApp();
+  refuseTalk(controller, 'speech_model_missing');
+  await tapTalk();
+  expect(screen.getByRole('alert')).toHaveTextContent(
+    /The speech model Talk listens with isn't downloaded/,
+  );
+  expect(
+    screen.getByRole('button', { name: 'Open Voice settings' }),
+  ).toBeVisible();
+});
+
+it('what stopped Talk goes at the next press or key, so Dictate’s own line shows (5.5.2 T31)', async () => {
+  const { controller } = setupInApp();
+  refuseTalk(controller, 'kokoro_model_missing');
+  await tapTalk();
+  fireEvent.keyDown(document.body, { key: 'Tab' });
+  expect(screen.getByRole('alert')).toBeVisible();
+  fireEvent.pointerDown(document.body);
+  expect(screen.queryByRole('alert')).toBeNull();
+
+  refuseTalk(controller, 'kokoro_model_missing');
+  await tapTalk();
+  expect(screen.getByRole('alert')).toBeVisible();
+  fireEvent.keyDown(document.body, { key: 'Enter' });
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
+it('Talk that still needs a model isn’t offered as ready, and starts once it is there (5.5.2 T31)', async () => {
+  const needs =
+    'Row-Bot needs the Kokoro voice to answer you. Set it up in Voice settings.';
+  const { controller } = setupInApp({ needs: 'kokoro_model_missing' });
+  expect(screen.getByRole('button', { name: 'Talk' })).toHaveAttribute(
+    'title',
+    needs,
+  );
+  refuseTalk(controller, 'kokoro_model_missing');
+  await tapTalk();
+  expect(screen.getByRole('alert')).toHaveTextContent(needs);
+  // Installed since: the server answers, not what was read when the chat opened.
+  await tapTalk();
+  expect(
+    screen.getByRole('region', { name: 'Voice conversation' }),
+  ).toBeVisible();
+});
+
+it('the Talk menu says what Talk needs, and Live voice still starts', async () => {
+  setup({
+    needs: 'kokoro_model_missing',
+    liveProviders,
+  });
+  await openMenu();
+  expect(
+    screen.getByRole('menuitem', { name: /Talk with Row-Bot/ }),
+  ).toHaveTextContent(/needs the Kokoro voice/);
+  expect(
+    screen.getByRole('menuitem', { name: /Gemini Live/ }),
+  ).not.toHaveAttribute('aria-disabled');
 });

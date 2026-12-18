@@ -331,7 +331,7 @@
   cursor: not-allowed;
 }
 /* With the setting that fixes it (R26): the words, then the button under them. */
-.conversation-voice-error:has(.error-fix) {
+.conversation-voice-error:has(.error-fix, .voice-recovery) {
   display: grid;
   justify-items: start;
   gap: 8px;

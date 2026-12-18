@@ -59,13 +59,14 @@ def api(service, monkeypatch):
     from langchain_core.messages import AIMessage, HumanMessage
     from row_bot import sound, threads
     from row_bot.tts import TTSService
+    from row_bot.voice import VoiceService
     from row_bot.voice.browser_local import BrowserLocalVoiceService
 
     sound.remember_pronunciations({"Qwen": "Kwen"})
     kokoro = _Kokoro()
     # The capability's readiness check reads the same stand-in.
     monkeypatch.setattr(TTSService, "is_installed", lambda self: kokoro.ready)
-    browser = BrowserLocalVoiceService(voice_service=SimpleNamespace(), tts_service=kokoro, ffmpeg_path="unused")
+    browser = BrowserLocalVoiceService(voice_service=VoiceService(), tts_service=kokoro)
     service.bind_voice(VoiceSessionCoordinator(), browser_service=lambda: browser)
     conversation = threads.create_thread("Read aloud", seed_default_skills=False)
     assert threads.append_checkpoint_messages(conversation, [

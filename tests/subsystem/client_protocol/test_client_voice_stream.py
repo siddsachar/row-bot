@@ -101,6 +101,24 @@ def _refused(client, ticket, *, origin="http://localhost"):
     return closed.value.code
 
 
+@pytest.mark.parametrize("missing", ["kokoro_model_missing", "whisper_model_missing"])
+def test_talk_says_what_it_needs_before_anyone_starts_it(voice, missing):
+    """5.5.2 T31: without the voice it answers in, Talk was offered as ready and could never start."""
+    def reason() -> str:
+        found = voice.client.get("/api/v1/voice/dictation/capability", headers=voice.headers).json()
+        assert found["talk_available"] is True
+        return found["talk_reason"]
+
+    voice.service.talk.engine.readiness = lambda: missing
+    assert reason() == missing
+    refused = voice.client.post(f"/api/v1/conversations/{voice.conversation}/voice/talk", headers=voice.headers,
+                                json=voice.body)
+    assert refused.status_code == 409 and refused.json()["code"] == missing
+
+    voice.service.talk.engine.readiness = lambda: None  # Installed: the same page can start it.
+    assert reason() == "available"
+
+
 def test_the_socket_needs_a_live_single_use_ticket(voice):
     started = _start(voice.client, voice.headers, voice.conversation, voice.body)
     assert _refused(voice.client, "not-a-ticket-but-long-enough") == 1008
