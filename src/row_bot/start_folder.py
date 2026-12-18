@@ -9,8 +9,9 @@ import os
 from pathlib import Path
 
 ENV = "ROW_BOT_START_DIR"
-# Folders a person may name in the environment instead of an option.
-_FOLDER_VARIABLES = ("ROW_BOT_DATA_DIR", "ROW_BOT_WORKSPACE", "ROW_BOT_DOWNLOADS_DIR")
+# Folders a person may name in the environment instead of an option, and Playwright's, which the programs that
+# start Row-Bot name from the data folder ("0" is Playwright's own word).
+_FOLDER_VARIABLES = ("ROW_BOT_DATA_DIR", "ROW_BOT_WORKSPACE", "ROW_BOT_DOWNLOADS_DIR", "PLAYWRIGHT_BROWSERS_PATH")
 
 _folder = ""
 
@@ -25,7 +26,7 @@ def adopt() -> None:
     _folder = os.environ.pop(ENV, "")
     for name in _FOLDER_VARIABLES:
         value = os.environ.get(name, "").strip()
-        if value and not os.path.isabs(os.path.expanduser(value)):
+        if value not in {"", "0"} and not os.path.isabs(os.path.expanduser(value)):
             os.environ[name] = typed_path(value)
 
 

@@ -67,12 +67,14 @@ def test_the_paths_of_a_run_count_from_the_persons_folder(shell, started):
 
 def test_folders_named_in_the_environment_count_from_there_too(shell, started, monkeypatch):
     monkeypatch.setenv("ROW_BOT_DATA_DIR", "profile")
+    monkeypatch.setenv("PLAYWRIGHT_BROWSERS_PATH", "profile/playwright-browsers")
     monkeypatch.setenv("ROW_BOT_RUN_OUTPUT_DIR", "out")
 
     _main("run", "--model", "m", "--task", "Hi")
 
     assert started["options"].output_dir == shell / "out"
     assert started["environment"]["ROW_BOT_DATA_DIR"] == str(shell / "profile")
+    assert started["environment"]["PLAYWRIGHT_BROWSERS_PATH"] == str(shell / "profile" / "playwright-browsers")
 
 
 def test_what_a_run_starts_never_sees_the_folder_it_was_started_from(shell, started, tmp_path, monkeypatch):
