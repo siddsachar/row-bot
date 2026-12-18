@@ -10166,10 +10166,8 @@ class ApprovalRequired(WireModel):
     status: Literal["waiting_approval"]
     approval_id: OpaqueId | None = None
     action_label: str = Field(default="Requested action", max_length=180)
-    reason: str = Field(default="", max_length=16384)
-    # Every action one yes covers, when several are asked together: the card names each.
-    actions: list[Annotated[str, StringConstraints(min_length=1, max_length=16384)]] = Field(default_factory=list,
-                                                                                             max_length=200)
+    # The start of it: the card reads it in full, and every action it covers, with the approval.
+    reason: str = Field(default="", max_length=1024)
     # Asked again because what it asks changed after the person answered.
     changed: bool = False
     risk_class: Literal["low", "medium", "high", "critical", "unknown"] = "unknown"
@@ -10198,7 +10196,6 @@ class ApprovalRequired(WireModel):
     payment: ApprovalPayment | None = None
     # What one of the person's sandboxes waits on (SB5): its name and the card's hint line.
     sandbox: SandboxAsking | None = None
-    sandbox_keep: SandboxKeep | None = None
 
 
 class GenerationError(WireModel):

@@ -62,6 +62,22 @@ def test_a_text_too_long_for_a_card_says_it_was_cut_and_how_long_it_is():
     assert len(cut) <= 16_000 and cut.endswith("… (cut here: 40,021 characters in all)")
 
 
+def test_many_long_actions_share_one_card_and_each_is_still_named():
+    asked = [{"tool": "run_command", "description": f"Run shell command: step {number} " + "a" * 16_384}
+             for number in range(199)] + [{"tool": "run_command", "description": "Run shell command: rm -rf notes"}]
+    actions = project_approval_context(asked)["actions"]
+    assert len(actions) == 200 and sum(map(len, actions)) <= 64_000
+    assert all(f"step {number} " in words and "(cut here: 16," in words for number, words in enumerate(actions[:199]))
+    assert actions[-1] == "Run shell command: rm -rf notes", "a long one never hides a short one"
+
+    sandboxs_own = project_approval_context({"tool": "sandbox", "description": "x", "actions": actions})["actions"]
+    assert sandboxs_own == actions, "cut once, not again on the person's own card"
+
+    several = project_approval_context([*asked, *asked[:51]])["actions"]
+    assert len(several) == 200
+    assert several[-1] == "And 52 more actions that don't fit on this card. Approve covers them too."
+
+
 def test_what_a_sandbox_waits_on_is_named_for_it_on_its_card():
     asked = {"tool": "sandbox", "question": "Demo sandbox asks: Send an email", "description": "To a customer",
              "args": {}, "sandbox": {"name": "Demo", "hint": "It goes ahead this once, in the sandbox."}}

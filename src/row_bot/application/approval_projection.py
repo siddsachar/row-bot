@@ -26,14 +26,33 @@ def _text(value: Any, maximum: int) -> str:
 
 # What one approval says it does. A longer text says it was cut, and how long it is, so nothing hides past its end.
 REASON_CHARS = 16_000
+# What one card shows of all its actions together, and how many it can list.
+ACTIONS_CHARS = 64_000
+ACTIONS_MAX = 200
+STREAMED_CHARS = 1024
 
 
-def _words(value: Any) -> str:
+def _words(value: Any, maximum: int = REASON_CHARS) -> str:
     text = _text(value, len(str(value or "")))
-    if len(text) <= REASON_CHARS:
+    if len(text) <= maximum:
         return text
     note = f"… (cut here: {len(text):,} characters in all)"
-    return text[:REASON_CHARS - len(note)].rstrip() + note
+    return text[:maximum - len(note)].rstrip() + note
+
+
+def _listed(actions: list[str]) -> list[str]:
+    """Every action on one card: the long ones share what the short ones leave, so a long one never hides another."""
+    more = len(actions) - ACTIONS_MAX
+    if more > 0:
+        actions = [*actions[:ACTIONS_MAX - 1],
+                   f"And {more + 1} more actions that don't fit on this card. Approve covers them too."]
+    left, share = ACTIONS_CHARS, REASON_CHARS
+    for count, words in zip(range(len(actions), 0, -1), sorted(actions, key=len)):
+        if len(words) > left // count:
+            share = min(share, left // count)
+            break
+        left -= len(words)
+    return [_words(words, share) for words in actions]
 
 
 def _action_words(item: Mapping[str, Any]) -> str:
@@ -46,7 +65,16 @@ def _action_words(item: Mapping[str, Any]) -> str:
     app = app_of_tool(tool, words=True)
     lead = _text(item.get("question"), 240) or (f"{app['name']} · {app['tool']}" if app and app.get("tool") else "")
     said = item.get("description") or item.get("reason") or ("" if lead else plain_tool_call(tool, {}))
-    return _words("\n".join(part for part in (lead, str(said).strip()) if part))
+    return _text("\n".join(part for part in (lead, str(said).strip()) if part), len(lead) + len(str(said)) + 1)
+
+
+def streamed_context(projected: Mapping[str, Any]) -> dict[str, Any]:
+    """The part of a card that is streamed with its turn, small enough for one event whatever the card says. The card
+    itself, in full, is read with the approval (its nonce too): nothing is answered from this part."""
+    short = {key: value for key, value in projected.items() if key not in {"actions", "sandbox_keep", "x_post"}}
+    if len(short["reason"]) > STREAMED_CHARS:
+        short["reason"] = short["reason"][:STREAMED_CHARS - 1].rstrip() + "…"
+    return short
 
 
 def project_approval_context(value: Any, *, fallback_reason: str = "") -> dict[str, Any]:
@@ -65,8 +93,8 @@ def project_approval_context(value: Any, *, fallback_reason: str = "") -> dict[s
     tool_name = _text(item.get("tool") or item.get("name"), 180)
     action_label = canonical_tool_name(tool_name) if tool_name else "Requested action"
     # One yes covers every action asked together, so the card names each of them.
-    actions = [_action_words(entry) for entry in items if isinstance(entry, Mapping)] if len(items) > 1 else (
-        [_words(entry) for entry in item.get("actions") or [] if _words(entry)])
+    actions = _listed([_action_words(entry) for entry in items if isinstance(entry, Mapping)] if len(items) > 1 else
+                      [str(entry) for entry in item.get("actions") or [] if _words(entry)])
     reason = _words(
         "\n".join(f"{number}. {words}" for number, words in enumerate(actions, 1))
         or item.get("description")

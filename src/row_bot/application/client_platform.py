@@ -2375,7 +2375,7 @@ class ClientPlatformService:
                 project_live_usage(conversation_id, payload, kind),
             )
         elif kind == "interrupt":
-            from row_bot.application.approval_projection import project_approval_context
+            from row_bot.application.approval_projection import project_approval_context, streamed_context
             from row_bot.tasks import create_approval_request
             from row_bot.providers.selection import parse_model_ref
             from row_bot import threads
@@ -2395,11 +2395,9 @@ class ClientPlatformService:
             handle.status = "waiting_approval"
             # What the person allowed for this chat is decided in the approval gate, before any card: every
             # card here is the person's to answer.
-            # An X post's card (its full text and pictures) is read with the approval, not streamed.
-            public_approval.pop("x_post", None)
             self.projection.publish(conversation_id, "approval.required", {
                 "status": "waiting_approval", "approval_id": handle.approval_id,
-                **public_approval})
+                **streamed_context(public_approval)})
         elif kind == "provider_refusal":
             handle.refusal = dict(payload)
         elif kind == "error":

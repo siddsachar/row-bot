@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import sqlite3
 import threading
 from uuid import uuid4
@@ -399,6 +400,36 @@ def test_real_durable_approval_resume_and_response_loss_replay(service):
         contradictory = {**body, "command_id": str(uuid4()), "payload": {**body["payload"], "decision": "reject"}}
         assert client.post(endpoint, headers={**headers, "Idempotency-Key": str(uuid4())}, json=contradictory).status_code == 409
         assert len(fake.calls) == 2
+
+
+def test_the_largest_card_is_streamed_read_in_full_and_answered(service):
+    """200 actions of 16,384 emoji: far over what one event may hold, so it streams its start and reads the rest."""
+    asked = [{"__interrupt_id": f"run-{number}", "tool": "fixture", "description": f"{number} " + "\U0001f680" * 16_384}
+             for number in range(200)]
+    fake = ScriptedAgentStream((("interrupt", asked),), (("done", None),))
+    service.stream_factory, service.resume_factory = fake.stream, fake.resume
+    with _client(service) as client:
+        _, headers = bootstrap(client)
+        conversation = _command(client, headers, "conversation.create", {"title": "Many"}).json()["conversation_id"]
+        submitted = _command(client, headers, "conversation.submit", {"submission_id": str(uuid4()), "text": "Go",
+                    "model_selection": {"provider_id": "fixture", "model_ref": "fixture::model"}}, target=conversation)
+        handle = service.registry.get(submitted.json()["execution_id"])
+        assert handle.producer_done.wait(5)
+        assert handle.status == "waiting_approval"
+        events = service.projection.events_since(conversation, "0")["events"]
+        [card] = [event for event in events if event["type"] == "approval.required"]
+        assert len(json.dumps(card, ensure_ascii=False).encode()) < 16 * 1024
+        view = client.get(f"/api/v1/approvals/{handle.approval_id}", headers=headers)
+        assert view.status_code == 200, view.text[:400]
+        assert [words.split(" ")[0] for words in view.json()["actions"]] == [str(number) for number in range(200)]
+        body = {"command_id": str(uuid4()), "client_session_id": headers["X-Client-Session"], "type": "approval.resolve",
+                "expected_revision": view.json()["revision"],
+                "payload": {"decision": "approve", "nonce": view.json()["nonce"]}}
+        resolved = client.post(f"/api/v1/approvals/{handle.approval_id}/commands",
+                               headers={**headers, "Idempotency-Key": str(uuid4())}, json=body)
+        assert resolved.status_code == 202, resolved.text
+        assert service.registry.get(resolved.json()["execution_id"]).producer_done.wait(5)
+        assert fake.calls[1]["approved"] is True
 
 
 def test_api_resources_bind_roles_describe_and_stale_revision(service, tmp_path, monkeypatch):
