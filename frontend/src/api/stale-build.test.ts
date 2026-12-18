@@ -1,7 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 import { reloadAfterUpdate } from './stale-build';
 
-function page(served: string | Error, running = 'index-Old111.js') {
+function page(
+  served: string | Error,
+  running = 'index-Old111.js',
+  kept = new Map<string, string>(),
+) {
   const script = document.createElement('script');
   script.type = 'module';
   script.src = `/app-v2/assets/${running}`;
@@ -14,6 +18,10 @@ function page(served: string | Error, running = 'index-Old111.js') {
     }),
     document: { querySelector: () => script },
     location: { reload: vi.fn() },
+    sessionStorage: {
+      getItem: (key: string) => kept.get(key) ?? null,
+      setItem: (key: string, value: string) => void kept.set(key, value),
+    },
   });
   return Object.assign(target, { check: reloadAfterUpdate(target) });
 }
@@ -47,5 +55,23 @@ describe('an answer this build does not understand', () => {
     const same = page('index-Old111.js');
     await same.check();
     expect(same.location.reload).not.toHaveBeenCalled();
+  });
+  it('never reloads over and over', async () => {
+    // The current build, refused again and again for another reason.
+    const same = page('index-Old111.js');
+    for (let i = 0; i < 5; i++) await same.check();
+    expect(same.location.reload).not.toHaveBeenCalled();
+    // A reload that still brought the old build, in the same tab.
+    const kept = new Map<string, string>();
+    const first = page('index-New222.js', 'index-Old111.js', kept);
+    await first.check();
+    const again = page('index-New222.js', 'index-Old111.js', kept);
+    await again.check();
+    expect(first.location.reload).toHaveBeenCalledOnce();
+    expect(again.location.reload).not.toHaveBeenCalled();
+    // The next update still reloads it.
+    const next = page('index-Next333.js', 'index-Old111.js', kept);
+    await next.check();
+    expect(next.location.reload).toHaveBeenCalledOnce();
   });
 });
