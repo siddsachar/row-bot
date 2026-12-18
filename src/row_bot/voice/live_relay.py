@@ -10,8 +10,10 @@ the socket carries the events and what Row-Bot asks the front to say.
 
 Host to browser: ``ready``, ``state`` (the orb), ``caption``, ``flush``,
 ``say`` (OpenAI: an answer, a status or a call's result for the browser's
-call), ``event_result`` (OpenAI: an event's outcome), ``error``, and binary
-speech frames (``<BI`` 1, segment, then PCM16). Browser to host: binary
+call), ``event_result`` (OpenAI: an event's outcome), ``notice`` (the person is
+told something and voice goes on), ``ending`` (a minute is left, or no longer:
+why, or null), ``ended`` (its time is up, and why), ``error`` (it broke off),
+and binary speech frames (``<BI`` 1, segment, then PCM16). Browser to host: binary
 microphone frames, ``event`` (OpenAI), ``mute``, ``stop_speaking``, ``end``.
 
 A front that sees images (Gemini Live) can be shown the person's camera or
@@ -40,6 +42,8 @@ _SPEAKING_ENDS = {"response_done", "response_cancelled", "output_audio_done", "b
 _WORKING = {"running", "stopping", "waiting_approval"}
 #: A front is shown at most one still a second (Gemini Live's video rate).
 STILL_INTERVAL_SECONDS = 1.0
+#: How long before its time is up the person is told.
+ENDING_SOON_SECONDS = 60.0
 
 
 @dataclass(frozen=True)
@@ -49,6 +53,17 @@ class LiveOutput:
     text: str
     call_id: str = ""
     silent: bool = False
+
+
+def remember(kept: dict, key: str, value: Any = None, *, most: int = 200) -> None:
+    """Keep *key*, letting go of the oldest: a session lasts as long as it is used, what it remembers doesn't."""
+    while key not in kept and len(kept) >= most:
+        del kept[next(iter(kept))]
+    kept[key] = value
+
+
+class CallNotResumed(RuntimeError):
+    """The provider ended its connection, and the call could not go on in a new one."""
 
 
 async def connect_socket(url: str, *, headers: dict[str, str]) -> Any:
@@ -74,6 +89,8 @@ async def run_live_socket(transport: Any, redeemed: Any, *, link: Any, receive: 
     relay: Any = None
     stop_requested = False
     flags = {"muted": False, "speaking": False, "working": False, "orb": ""}
+    warned = ""  # Why voice is about to stop, as the person was told.
+    changed = asyncio.Event()  # Something happened since: the time left is read again at once.
     # Sharing the camera or screen with a front that sees images (independent of mute).
     share: dict[str, Any] = {"source": None, "expected": 0, "sent_at": None}
     answered: dict[str, str] = {}
@@ -98,6 +115,7 @@ async def run_live_socket(transport: Any, redeemed: Any, *, link: Any, receive: 
             event = RealtimeEvent(**{"event_id": str(uuid4()), **fields})
             result = await asyncio.to_thread(
                 lambda: asyncio.run(transport.event(owner, handle, event, validate=validate)))
+        changed.set()
         if event.type == "output_started":
             flags["speaking"] = True
         elif event.type in _SPEAKING_ENDS:
@@ -127,6 +145,7 @@ async def run_live_socket(transport: Any, redeemed: Any, *, link: Any, receive: 
 
     async def poll() -> None:
         # Row-Bot's run, read on the host: its progress cues, then the consult's answer.
+        state = ""
         while not ended.is_set():
             await asyncio.sleep(transport.poll_seconds)
             run_id = await asyncio.to_thread(transport.generation, owner, handle)
@@ -138,7 +157,10 @@ async def run_live_socket(transport: Any, redeemed: Any, *, link: Any, receive: 
                 if getattr(exc, "code", "") == "voice_run_changed":
                     continue
                 raise
-            flags["working"] = view.get("state") in _WORKING and not view.get("function_output")
+            if view.get("state") != state:
+                state = view.get("state")
+                changed.set()
+            flags["working"] = state in _WORKING and not view.get("function_output")
             for output in live_outputs(view, answered):
                 if output["id"] in said:
                     continue
@@ -149,6 +171,10 @@ async def run_live_socket(transport: Any, redeemed: Any, *, link: Any, receive: 
             if view.get("state") not in _WORKING and (view.get("function_output") or view.get("text")):
                 finished.add(run_id)
             await set_orb()
+
+    async def pressed() -> None:
+        await asyncio.to_thread(transport.used, owner, handle)
+        changed.set()
 
     async def pump() -> None:
         nonlocal stop_requested
@@ -178,14 +204,18 @@ async def run_live_socket(transport: Any, redeemed: Any, *, link: Any, receive: 
                     ended.set()
             elif kind_of == "mute":
                 flags["muted"] = bool(message.get("muted"))
+                await pressed()
+                if flags["muted"] and hasattr(relay, "audio_paused"):
+                    await relay.audio_paused()
                 await set_orb()
             elif kind_of == "share":
                 source = message.get("source")
                 wanted = source if source in SHARE_SOURCES and sees else None
                 if source and wanted is None:
-                    await link.send_event({"type": "error", "code": "voice_share_unavailable"})
+                    await link.send_event({"type": "notice", "code": "voice_share_unavailable"})
                 if wanted != share["source"]:
                     share["source"] = wanted
+                    await pressed()
                     await link.send_event({"type": "sharing", "source": wanted})
             elif kind_of == "still":
                 size = message.get("bytes")
@@ -193,6 +223,7 @@ async def run_live_socket(transport: Any, redeemed: Any, *, link: Any, receive: 
                     raise ValueError("voice_still_invalid")
                 share["expected"] = size
             elif kind_of == "stop_speaking":
+                await pressed()
                 if relay is not None and await relay.stop_speaking():
                     await link.send_event({"type": "flush"})
             elif kind_of == "end":
@@ -209,7 +240,7 @@ async def run_live_socket(transport: Any, redeemed: Any, *, link: Any, receive: 
                 raise ValueError("voice_still_invalid")
             still = checked_still(data, share["source"])
         except ValueError:
-            await link.send_event({"type": "error", "code": "voice_still_refused"})
+            await link.send_event({"type": "notice", "code": "voice_still_refused"})
             return
         now = loop.time()
         if share["sent_at"] is not None and now - share["sent_at"] < STILL_INTERVAL_SECONDS:
@@ -231,14 +262,27 @@ async def run_live_socket(transport: Any, redeemed: Any, *, link: Any, receive: 
         ended.set()
 
     async def tick() -> None:
+        nonlocal warned
+        wait = transport.tick_seconds
         while not ended.is_set():
-            try:
-                await asyncio.wait_for(ended.wait(), timeout=transport.tick_seconds)
-                return
+            try:  # Once the person was told, whatever keeps voice on takes it back at once.
+                await asyncio.wait_for((changed if warned else ended).wait(), timeout=wait)
             except TimeoutError:
                 pass
+            changed.clear()
             await revalidate()
-            await asyncio.to_thread(transport.keepalive, owner, handle)
+            time_left = await asyncio.to_thread(transport.keepalive, owner, handle)
+            if time_left.seconds <= 0:
+                await link.send_event({"type": "ended", "code": time_left.reason, "minutes": time_left.minutes})
+                ended.set()
+                return
+            reason = time_left.reason if time_left.seconds <= ENDING_SOON_SECONDS else ""
+            if reason != warned:
+                warned = reason
+                await link.send_event({"type": "ending", "code": reason or None, "minutes": time_left.minutes})
+            if hasattr(relay, "keep_alive"):
+                await relay.keep_alive()
+            wait = min(transport.tick_seconds, time_left.seconds)
 
     workers: list[asyncio.Task] = []
     waiter: asyncio.Task | None = None
@@ -265,8 +309,12 @@ async def run_live_socket(transport: Any, redeemed: Any, *, link: Any, receive: 
         waiter = asyncio.create_task(ended.wait())
         done, _ = await asyncio.wait([waiter, *workers], return_when=asyncio.FIRST_COMPLETED)
         for task in done:
-            if task is not waiter and not task.cancelled() and task.exception() is not None:
-                raise task.exception()
+            if task is not waiter and not task.cancelled() and (error := task.exception()) is not None:
+                if not isinstance(error, CallNotResumed):
+                    raise error
+                logger.warning("Live voice could not go on in a new connection to %s", kind)
+                await link.send_event({"type": "error", "code": "realtime_not_resumed"})
+                return
     finally:
         for task in workers:
             task.cancel()

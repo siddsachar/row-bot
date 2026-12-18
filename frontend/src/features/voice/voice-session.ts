@@ -78,6 +78,8 @@ export type VoiceSnapshot = {
   latency: VoiceLatency | null;
   approval: VoiceApproval | null;
   error: string;
+  /** Something the person is told while voice goes on (a picture that was refused), or ''. */
+  notice: string;
   /** The language the person was last heard speaking (a code), or null. */
   heard: string | null;
   /** A language Row-Bot's voice can't speak: its answers in it stay on screen. */
@@ -155,9 +157,6 @@ const ERRORS: Record<string, string> = {
   no_microphone: 'No microphone was found.',
   microphone_failed: 'The microphone couldn’t start. Try again.',
   disconnected: 'Voice disconnected.',
-  voice_share_unavailable:
-    'This chat’s model can’t see images, so nothing can be shared.',
-  voice_still_refused: 'A still of what you share couldn’t be sent.',
   cloud_speech_failed:
     'The speech service didn’t answer, so that wasn’t heard. Check your key in Settings › Voice.',
   cloud_voice_failed:
@@ -169,6 +168,48 @@ const ERRORS: Record<string, string> = {
   kokoro_model_missing:
     'Row-Bot needs the Kokoro voice to answer you. Set it up in Voice settings.',
 };
+
+/** What the person is told while voice goes on. */
+const NOTICES: Record<string, string> = {
+  voice_share_unavailable:
+    'This chat’s model can’t see images, so nothing can be shared.',
+  voice_share_paused: 'Voice is paused. Resume it to share.',
+  voice_still_refused:
+    'A picture of what you share couldn’t be sent. You can keep talking.',
+};
+
+/** How long a passing notice stays, after it was last said. */
+const NOTICE_MS = 8000;
+
+/** The voice bar's notice: one that passes after a few seconds, over one that stays. */
+export class VoiceNotices {
+  private timer: ReturnType<typeof setTimeout> | undefined;
+  private staying = '';
+
+  constructor(
+    private show: (notice: string) => void,
+    private words: Record<string, string> = NOTICES,
+  ) {}
+
+  say(code: string) {
+    const notice = this.words[code];
+    if (!notice) return;
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => this.show(this.staying), NOTICE_MS);
+    this.show(notice);
+  }
+
+  stay(notice: string) {
+    this.staying = notice;
+    this.show(notice);
+  }
+
+  clear() {
+    this.staying = '';
+    clearTimeout(this.timer);
+    this.show('');
+  }
+}
 
 /** Why the microphone could not start, as one of the codes above. */
 export function microphoneError(error: unknown) {
@@ -211,6 +252,7 @@ const INITIAL: VoiceSnapshot = {
   latency: null,
   approval: null,
   error: '',
+  notice: '',
   heard: null,
   unspoken: null,
   share: null,
@@ -232,6 +274,7 @@ export class VoiceSession {
   private levelAt = 0;
   private share: VoiceShare;
   private presence: VoicePresence | null = null;
+  private notices = new VoiceNotices((notice) => this.set({ notice }));
   /** The microphone's frames from its opening until the host first listens; then null. */
   private backlog: ArrayBuffer[] | null = [];
   /** How much of that backlog may still sit unsent, so live audio behind it is not dropped. */
@@ -426,6 +469,18 @@ export class VoiceSession {
       case 'error':
         this.set({ error: voiceError(String(event.code ?? '')) });
         break;
+      case 'error_over':
+        // What went wrong works again; another fault's words stay.
+        if (this.snapshot.error === voiceError(String(event.code ?? '')))
+          this.set({ error: '' });
+        break;
+      case 'notice': {
+        const code = String(event.code ?? '');
+        // The host took no share: the camera or screen is let go of here too.
+        if (code.startsWith('voice_share_')) this.share.stop('', false);
+        this.notices.say(code);
+        break;
+      }
     }
   }
 
@@ -577,8 +632,10 @@ export class VoiceSession {
     void this.wakeLock?.release().catch(() => undefined);
     this.wakeLock = null;
     document.removeEventListener('visibilitychange', this.relock);
+    this.notices.clear();
     this.set({
       orb: 'ended',
+      notice: '',
       approval: null,
       error: code ? voiceError(code) : '',
     });

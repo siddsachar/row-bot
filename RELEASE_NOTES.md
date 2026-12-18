@@ -229,8 +229,13 @@ it.
 - **Checking a message** - "Check if it was sent" is in the notice above the message box, on a phone too. It was hidden in a
   menu there. If a check can't tell, Stop checking is beside it, so the chat can always send again. (#1531)
 - **Reloading while you talk** - after a reload, voice could say it was busy for up to 6 minutes. Now the new page can
-  start it again at once, and a Live voice session that's cut off always ends its call with the provider. (#1526)
-- **OpenAI Realtime** - Live voice says Listening only once the call is connected, so your first words aren't lost.
+  start it again at once, and a Live voice session that's cut off always ends its connection to the provider. (#1526)
+- **Gemini Live that stopped early** - it stopped after 2 minutes of sharing or on mute, or when one picture of what you
+  share was refused. Now it goes on. (#1541)
+- **Live voice for as long as you talk** - no more ten-minute limit: it stops after five minutes when nobody talks,
+  because it's paid by the minute, and the voice bar says so a minute before. (#1541)
+- **Row-Bot Voice** - "The speech service didn't answer" goes away once the service answers again. (#1541)
+- **OpenAI Realtime** - Live voice says Listening only once it is connected, so your first words aren't lost.
   (#1516)
 - **Dictate without ffmpeg** - Dictate and narrating in Show Row-Bot how work on a computer without ffmpeg; before,
   Dictate recorded, then said the audio decoder wasn't available. (#1532)

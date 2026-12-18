@@ -257,6 +257,7 @@ class DuplexSession:
         self._segment = 0
         self._speech: asyncio.Queue[tuple[int, int, str, SpeechKind]] = asyncio.Queue()
         self._fixed_audio: dict[str, SpeechAudio] = {}
+        self._faults: dict[str, str] = {}  # What the bar says went wrong, by the part that did.
         # When something was last said (queued, or its playback ended): progress lines keep their distance.
         self._said_at = float("-inf")
         self._said_ms = float("-inf")  # The same, in audio time: what the person's words are timed against.
@@ -296,6 +297,15 @@ class DuplexSession:
                                     "sees_images": self.sees_images,
                                     "fallbacks": list(self.parts.fallbacks)})
         await self._publish_state()
+
+    async def _fault(self, part: str, code: str) -> None:
+        self._faults[part] = code
+        await self.link.send_event({"type": "error", "code": code})
+
+    async def _works(self, part: str) -> None:
+        code = self._faults.pop(part, "")
+        if code:
+            await self.link.send_event({"type": "error_over", "code": code})
 
     async def close(self) -> None:
         if self.closed:
@@ -616,7 +626,7 @@ class DuplexSession:
             try:
                 heard = await asyncio.to_thread(stream.finish)
             except VoiceProviderError as exc:  # A cloud service that did not answer: the bar says so.
-                await self.link.send_event({"type": "error", "code": exc.code})
+                await self._fault("listen", exc.code)
                 heard = TranscriptUpdate("", final=True)
             finally:
                 stream.close()
@@ -627,6 +637,8 @@ class DuplexSession:
         # The newest still goes with this turn only; the next turn asks for its own.
         still, self._still = (self._still if self.sharing is not None else None), None
         text = " ".join(heard.text.split())
+        if text:
+            await self._works("listen")
         pending = self._approval
         # A yes or no while an approval waits is its answer (its summary's own words are no echo here).
         answer = spoken_answer(text) if pending is not None and not self.closed else None
@@ -647,10 +659,11 @@ class DuplexSession:
         marks.mark("agent_admitted", self.clock())
         if outcome.kind != "rejected":
             self._heard_since_silence = True
+            await self._works("turn")
         if outcome.kind == "rejected":
             self._thinking = False
             self._marks = None
-            await self.link.send_event({"type": "error", "code": outcome.code or "voice_admission_failed"})
+            await self._fault("turn", outcome.code or "voice_admission_failed")
         elif outcome.kind == "control":
             self._thinking = False
             # "How's it going?" is answered from the run's own progress; the run goes on.
@@ -863,6 +876,8 @@ class DuplexSession:
                 if audio is None:
                     audio = await asyncio.to_thread(self.parts.tts.synthesize, text,
                                                     language=self._heard_language)
+                    if audio.pcm16:
+                        await self._works("speak")
                     if kind in _FIXED_KINDS and audio.pcm16 and len(self._fixed_audio) < 32:
                         self._fixed_audio[text] = audio
                 if audio.unspoken and epoch == self._speech_epoch and not self.closed:
@@ -888,7 +903,7 @@ class DuplexSession:
                     await self.link.send_audio(segment, audio.pcm16[offset:offset + step])
                 await self._publish_state()
             except VoiceProviderError as exc:  # A cloud voice that failed: on screen, and the bar says so.
-                await self.link.send_event({"type": "error", "code": exc.code})
+                await self._fault("speak", exc.code)
             except Exception as exc:  # A sentence that cannot be spoken stays on screen.
                 _LOG.warning("Row-Bot Voice could not speak a sentence: %s", type(exc).__name__)
             finally:
@@ -924,6 +939,7 @@ class DuplexSession:
                 if not piece.pcm16:
                     continue
                 if not sent:
+                    await self._works("speak")
                     self.out_sample_rate = piece.sample_rate
                     self.host.spoke(text)
                     self._audible = True
@@ -1005,7 +1021,8 @@ class DuplexSession:
         """Start (``camera`` or ``screen``) or stop sharing; never while the model can't see images."""
         wanted = source if source in SHARE_SOURCES and self.sees_images and not self.paused else None
         if source and wanted is None:
-            await self.link.send_event({"type": "error", "code": "voice_share_unavailable"})
+            await self.link.send_event({"type": "notice", "code": "voice_share_paused" if self.sees_images
+                                        else "voice_share_unavailable"})
         if wanted != self.sharing:
             self.sharing = wanted
             self._still = None
@@ -1020,7 +1037,7 @@ class DuplexSession:
                 raise ValueError("voice_still_invalid")
             self._still = checked_still(data, self.sharing)
         except ValueError:
-            await self.link.send_event({"type": "error", "code": "voice_still_refused"})
+            await self.link.send_event({"type": "notice", "code": "voice_still_refused"})
             return
         if self._still_arrived is not None:
             self._still_arrived.set()

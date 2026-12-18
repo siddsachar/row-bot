@@ -73,7 +73,7 @@ class Rig:
         return [event["source"] for event in self.link.of("sharing")]
 
     def refused(self) -> int:
-        return sum(1 for event in self.link.of("error") if event["code"] == "voice_still_refused")
+        return sum(1 for event in self.link.of("notice") if event["code"] == "voice_still_refused")
 
 
 def run(coroutine):
@@ -124,7 +124,7 @@ def test_a_model_that_cannot_see_images_is_sent_no_still():
         await rig.session.start()
         assert rig.link.of("ready")[0]["sees_images"] is False
         await rig.session.control({"type": "share", "source": "camera"})
-        assert [event["code"] for event in rig.link.of("error")] == ["voice_share_unavailable"]
+        assert [event["code"] for event in rig.link.of("notice")] == ["voice_share_unavailable"]
         assert rig.sharing() == [] and rig.session.sharing is None
         await rig.link.send_still(picture())
         await rig.say()
@@ -158,9 +158,10 @@ def test_sharing_is_independent_of_mute_but_a_pause_or_the_end_of_voice_stops_it
         await rig.say(voiced_ms=0, quiet_ms=1200)  # A quiet second pauses the session.
         assert rig.link.states()[-1] == "paused"
         assert rig.sharing() == ["screen", None]
-        # Paused, nothing can start sharing.
+        # Paused, nothing can start sharing, and the pause is the reason given, not the model.
         await rig.session.control({"type": "share", "source": "camera"})
         assert rig.session.sharing is None
+        assert [event["code"] for event in rig.link.of("notice")] == ["voice_share_paused"]
         await rig.session.control({"type": "resume"})
         await rig.session.control({"type": "share", "source": "camera"})
         await rig.link.send_still(picture())

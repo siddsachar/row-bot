@@ -346,6 +346,48 @@ it('says everything that leaves the device before first use, then Live voice run
   expect(controller.startRealtime).toHaveBeenCalledTimes(2);
 });
 
+it('a Live call that reached its limit says so plainly and starts again on one press', async () => {
+  const { controller, sockets } = setup({ liveProviders });
+  // Voice is let go of before it starts again.
+  let stopped!: () => void;
+  controller.stopRealtime.mockReturnValue(
+    new Promise<void>((resolve) => (stopped = resolve)),
+  );
+  fireEvent.click((await openMenu())[2]);
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Start Gemini Live' }));
+  });
+  await act(async () => {
+    sockets[0].open();
+    sockets[0].emit({ type: 'ready', output_sample_rate: 24000 });
+  });
+  expect(screen.queryByRole('button', { name: 'Start again' })).toBeNull();
+  await act(async () =>
+    sockets[0].emit({ type: 'ended', code: 'voice_quiet', minutes: 5 }),
+  );
+  expect(screen.getByText('Gemini Live · Voice ended')).toBeVisible();
+  expect(
+    screen.getByText(
+      'Live voice stopped after 5 quiet minutes. Start it again to go on talking.',
+    ),
+  ).toBeVisible();
+  expect(screen.queryByRole('alert')).toBeNull();
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Start again' }));
+  });
+  expect(controller.startRealtime).toHaveBeenCalledTimes(1);
+  await act(async () => stopped());
+  expect(controller.startRealtime).toHaveBeenCalledTimes(2);
+  expect(controller.startRealtime.mock.calls[1][1].live_provider).toBe(
+    'gemini',
+  );
+  await act(async () => {
+    sockets[1].open();
+    sockets[1].emit({ type: 'ready', output_sample_rate: 24000 });
+  });
+  expect(screen.getByText('Gemini Live · Listening')).toBeVisible();
+});
+
 it('an incognito chat’s disclosure leaves out memories, which it does not send', async () => {
   setup({ liveProviders, incognito: true });
   fireEvent.click((await openMenu())[1]);

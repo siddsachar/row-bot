@@ -273,3 +273,114 @@ it('the still sent to Row-Bot is the frame as the camera sees it, never mirrored
     vi.unstubAllGlobals();
   }
 });
+
+it.each(['gemini_live', 'row_bot'] as const)(
+  'a picture that was refused is a passing notice and the call goes on (%s)',
+  async (kind) => {
+    const { session, sockets, share } =
+      kind === 'row_bot' ? rowBotVoice() : live(kind);
+    const socket = await ready(session, sockets, { sees_images: true });
+    socket.emit({ type: 'state', state: 'listening', muted: false });
+    vi.useFakeTimers();
+    await session.startShare('camera');
+    socket.emit({ type: 'notice', code: 'voice_still_refused' });
+    const now = () => session.getSnapshot();
+    expect(now()).toMatchObject({
+      orb: 'listening',
+      error: '',
+      notice:
+        'A picture of what you share couldn’t be sent. You can keep talking.',
+    });
+    // The next pictures still go: one refusal stops neither the sharing nor the call.
+    expect(now().share?.source).toBe('camera');
+    expect(share.stop).not.toHaveBeenCalled();
+    expect(socket.readyState).toBe(1);
+    await vi.advanceTimersByTimeAsync(5000);
+    socket.emit({ type: 'notice', code: 'voice_still_refused' });
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(now().notice).not.toBe('');
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(now().notice).toBe('');
+    void session.end();
+  },
+);
+
+it.each([
+  ['row_bot', 'voice_share_unavailable', /model can’t see images/],
+  ['row_bot', 'voice_share_paused', /Voice is paused/],
+  ['gemini_live', 'voice_share_unavailable', /can’t see what you share/],
+] as const)(
+  'a share the host won’t take lets go of the camera and says why (%s, %s)',
+  async (kind, code, why) => {
+    const { session, sockets, share } =
+      kind === 'row_bot' ? rowBotVoice() : live(kind);
+    const socket = await ready(session, sockets, { sees_images: true });
+    await session.startShare('camera');
+    socket.emit({ type: 'notice', code });
+    expect(session.getSnapshot()).toMatchObject({ share: null, error: '' });
+    expect(session.getSnapshot().notice).toMatch(why);
+    expect(session.getSnapshot().orb).not.toBe('ended');
+    expect(share.stop).toHaveBeenCalled();
+    void session.end();
+  },
+);
+
+it('Live voice says it is about to stop, takes that back once it is used, and says why it stopped', async () => {
+  const { session, sockets } = live('gemini_live');
+  const socket = await ready(session, sockets, { sees_images: true });
+  const notice = () => session.getSnapshot().notice;
+  vi.useFakeTimers();
+  const soon =
+    'Live voice stops in a minute because it’s quiet. Say something to keep it on.';
+  socket.emit({ type: 'ending', code: 'voice_quiet', minutes: 5 });
+  expect(notice()).toBe(soon);
+  // A passing notice gives way to it again.
+  socket.emit({ type: 'notice', code: 'voice_still_refused' });
+  await vi.advanceTimersByTimeAsync(20_000);
+  expect(notice()).toBe(soon);
+  socket.emit({ type: 'ending', code: null, minutes: 5 });
+  expect(notice()).toBe('');
+  session.setMuted(true);
+  socket.emit({ type: 'ending', code: 'voice_quiet', minutes: 5 });
+  expect(notice()).toMatch(/Unmute to keep it on\.$/);
+  socket.emit({ type: 'ended', code: 'voice_quiet', minutes: 5 });
+  // Nobody talked: nothing about it reads as a failure, and the words stay.
+  await vi.advanceTimersByTimeAsync(20_000);
+  expect(session.getSnapshot()).toMatchObject({
+    orb: 'ended',
+    notice:
+      'Live voice stopped after 5 quiet minutes. Start it again to go on talking.',
+    error: '',
+  });
+});
+
+it('Live voice left alone with a long task says how long that was', async () => {
+  const { session, sockets } = live('gemini_live');
+  const socket = await ready(session, sockets, {});
+  socket.emit({ type: 'ending', code: 'voice_alone', minutes: 30 });
+  expect(session.getSnapshot().notice).toBe(
+    'Live voice stops in a minute because you haven’t talked for a while. Say something to keep it on.',
+  );
+  socket.emit({ type: 'ended', code: 'voice_alone', minutes: 30 });
+  expect(session.getSnapshot()).toMatchObject({
+    notice:
+      'Live voice stopped after 30 minutes without talking. Start it again to go on talking.',
+    error: '',
+  });
+});
+
+it('a provider’s own longest session is said with its name', async () => {
+  const { session, sockets } = live('openai_realtime');
+  const socket = await ready(session, sockets, {});
+  const limit = { code: 'voice_provider_limit', minutes: 60 };
+  socket.emit({ type: 'ending', ...limit });
+  expect(session.getSnapshot().notice).toBe(
+    'Live voice stops in a minute. OpenAI ends it after 60 minutes.',
+  );
+  socket.emit({ type: 'ended', ...limit });
+  expect(session.getSnapshot()).toMatchObject({
+    notice:
+      'OpenAI ends Live voice after 60 minutes. Start it again to go on talking.',
+    error: '',
+  });
+});

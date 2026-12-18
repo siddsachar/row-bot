@@ -10,6 +10,7 @@ import {
   CaptionsOff,
   Gauge,
   ImageOff,
+  Info,
   KeyRound,
   Keyboard,
   Languages,
@@ -223,6 +224,8 @@ export default function VoiceBar(props: {
   typing: boolean;
   onTypeInstead(): void;
   onEnded(): void;
+  /** Start the same voice again, once it has ended. */
+  onAgain?: () => void;
   phone?: boolean;
   /** Resources spoken requests may change, fixed when voice started. */
   targets?: string[];
@@ -426,6 +429,12 @@ export default function VoiceBar(props: {
             Spoken requests can change {props.targets!.join(' and ')}
           </p>
         )}
+        {state.notice && (
+          <p className="voice-bar-notice" role="status">
+            <Info size={16} aria-hidden />
+            <span>{state.notice}</span>
+          </p>
+        )}
         {state.error && (
           <p role="alert" className="voice-bar-error">
             {state.error}
@@ -527,6 +536,11 @@ export default function VoiceBar(props: {
               <Maximize2 size={16} aria-hidden />
             )}
           </IconButton>
+        )}
+        {orb === 'ended' && props.onAgain && (
+          <Button className="voice-again" onClick={props.onAgain}>
+            Start again
+          </Button>
         )}
         <IconButton size="sm" variant="danger" label="End voice" onClick={end}>
           <PhoneOff size={16} aria-hidden />

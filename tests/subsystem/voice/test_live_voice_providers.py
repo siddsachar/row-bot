@@ -247,6 +247,22 @@ def test_grok_events_become_row_bot_events_barge_in_cancels_and_answers_go_back_
     assert socket.sent[-1] == {"type": "response.create", "response": {"instructions": RUN_ANSWER + "All set."}}
 
 
+def test_a_long_talk_keeps_its_tool_calls_and_who_spoke():
+    from row_bot.voice.gemini_live import GeminiRelay
+    from row_bot.voice.grok_voice import GrokRelay
+    grok, gemini = GrokRelay(FakeSocket()), GeminiRelay(FakeSocket())
+    for turn in range(250):
+        asyncio.run(grok.send_output(LiveOutput(f"o{turn}", "final", "All set.")))
+        grok.map_message({"type": "response.created", "response": {"id": f"r{turn}"}})
+        called = grok.map_message({"type": "response.function_call_arguments.done", "response_id": f"r{turn}",
+                                   "call_id": f"c{turn}", "name": "row_bot_agent_consult", "arguments": "{}"})
+        assert called[0][1]["call_id"] == f"c{turn}" and called[0][1]["origin"] == "row_bot"
+        grok.map_message({"type": "response.done", "response": {"id": f"r{turn}"}})
+        call = {"id": f"c{turn}", "name": "row_bot_agent_consult", "args": {}}
+        assert gemini.map_message({"toolCall": {"functionCalls": [call]}})[-1][1]["call_id"] == f"c{turn}"
+        assert asyncio.run(gemini.send_output(LiveOutput(f"o{turn}", "function_output", "{}", f"c{turn}")))
+
+
 def test_what_the_front_is_asked_to_say_from_the_runs_view():
     answered: dict[str, str] = {}
     working = {"run_id": "run", "state": "running", "call_id": "call", "function_output": None,
