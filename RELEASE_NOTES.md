@@ -135,7 +135,7 @@ find. 5.5.2 arrives through background updates. If the Updates page keeps loadin
 - **Updated to** - after you install a newer version yourself, Settings › Updates no longer says it was updated to the
   older one. (#1497)
 - **Installs in Settings** - while a voice, Cua Driver or Row-Bot's browser installs, its button says what it's
-  downloading instead of "Checking…". (#1505)
+  doing instead of "Checking…". (#1505)
 - **Buddy's Stop button** - the red Stop on Buddy's pill has the same shape as the buttons beside it. (#1501)
 - **Links with brackets** - a link whose address has brackets, as many Wikipedia pages do, opens the right page and no
   longer leaves a stray bracket, in chats and in messages sent to Slack and Telegram. (#1500)
