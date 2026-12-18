@@ -21,7 +21,11 @@ def close_apart(*closes: Callable[[], Awaitable[None]], after: Iterable[asyncio.
 
     async def run() -> None:
         if ending:
-            await asyncio.wait(ending, timeout=CLOSE_SECONDS)
+            ended, _ = await asyncio.wait(ending, timeout=CLOSE_SECONDS)
+            for task in ended:
+                # Nothing else reads a worker's own error once its session is cut off.
+                if not task.cancelled() and (error := task.exception()):
+                    logger.debug("A voice worker failed as its session ended", exc_info=error)
         for close in closes:
             try:
                 await asyncio.wait_for(close(), CLOSE_SECONDS)

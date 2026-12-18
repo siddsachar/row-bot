@@ -119,6 +119,7 @@ it('drops a request only when the server refused it before anything ran', () => 
     'model_configuration_required',
     'approval_required',
     'resource_revision_conflict',
+    'message_not_sent',
   ])
     expect(rejectedBeforeRunning(clientError({ code })), code).toBe(true);
   for (const code of [
