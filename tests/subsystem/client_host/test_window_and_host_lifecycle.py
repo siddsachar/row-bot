@@ -51,7 +51,7 @@ def _run_direct_with_a_second_start(tmp_path, monkeypatch, *, windows, native=Tr
                                     ask="open_window"):
     """Run the launcher in direct mode; while it runs, a second start (or the macOS menu-bar app's
     Open in Browser, ASK="open_browser") asks it to show Row-Bot."""
-    opened, browsed, asked, terminated = [], [], [], []
+    opened, browsed, asked, terminated, pages = [], [], [], [], []
     controls = []
 
     class FakeServer:
@@ -93,8 +93,9 @@ def _run_direct_with_a_second_start(tmp_path, monkeypatch, *, windows, native=Tr
             if thread.name in {"row-bot-open-again", "row-bot-open-browser"}:
                 thread.join(5)
 
-    def open_window(port, control_port=None):
+    def open_window(port, control_port=None, page=""):
         opened.append(control_port)
+        pages.append(page)
         return windows.pop(0)
 
     monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path))
@@ -125,7 +126,8 @@ def _run_direct_with_a_second_start(tmp_path, monkeypatch, *, windows, native=Tr
     launcher._run_direct(args)
 
     state = json.loads((tmp_path / "launcher_state.json").read_text(encoding="utf-8"))
-    return SimpleNamespace(opened=opened, browsed=browsed, asked=asked, terminated=terminated, state=state)
+    return SimpleNamespace(opened=opened, browsed=browsed, asked=asked, terminated=terminated, pages=pages,
+                           state=state)
 
 
 def test_a_second_start_opens_a_new_window_when_the_old_one_has_gone(tmp_path, monkeypatch, events) -> None:
@@ -138,6 +140,15 @@ def test_a_second_start_opens_a_new_window_when_the_old_one_has_gone(tmp_path, m
     assert run.state["control_port"] == 4567  # a later start still finds this launcher
     assert run.browsed == []
     assert run.terminated == [3333]  # quitting closes the window it opened
+
+
+def test_only_the_first_window_opens_on_the_chat_that_waits_for_the_restart(tmp_path, monkeypatch, events) -> None:
+    monkeypatch.setattr(launcher, "_page_after_restart", lambda _host: "conversations/chat-a")
+
+    run = _run_direct_with_a_second_start(tmp_path, monkeypatch,
+                                          windows=[_Window(2222, exit_code=0), _Window(3333)])
+
+    assert run.pages == ["conversations/chat-a", ""]  # Opened again later: Home.
 
 
 def test_a_second_start_shows_the_window_that_is_still_open(tmp_path, monkeypatch, events) -> None:
