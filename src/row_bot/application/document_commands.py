@@ -124,7 +124,7 @@ class _Page:
 
 def _saved_rows(path, required, sql, params=()) -> tuple[_Source, ...]:
     used = 0
-    def read():
+    def read() -> _Page:
         nonlocal used
         used = 0
         return knowledge_views._read(path, required, sql, params, build, _Page, "document-removal", 0, None, 1_000_000)
