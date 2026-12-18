@@ -102,3 +102,12 @@ def test_keeping_a_sandboxs_item_shows_every_change_in_full_and_only_on_a_card_o
     assert "sandbox_keep" not in project_approval_context({**asked, "sandbox_keep": {**asked["sandbox_keep"],
                                                                                       "kind": "plugin"}})
     assert "sandbox_keep" not in project_approval_context([asked, {"tool": "second"}])
+
+
+def test_a_commands_card_never_lists_the_steps_note_that_it_scripts_a_mac_app() -> None:
+    """The note is for the step's line (T29); on the card it read as an argument."""
+    projected = project_approval_context({"tool": "run_command", "description": "Run a command",
+                                          "args": {"command": "osascript -e 'beep'", "limit": 3}})
+    assert projected["safe_argument_summary"] == '{"limit":3}'
+    alone = project_approval_context({"tool": "run_command", "args": {"command": "osascript -e 'beep'"}})
+    assert alone["safe_argument_summary"] == ""

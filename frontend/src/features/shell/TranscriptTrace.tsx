@@ -124,7 +124,14 @@ function useKeptOpen(key: string) {
 
 function prettyInput(value: string) {
   try {
-    return JSON.stringify(JSON.parse(value), null, 2);
+    const input: unknown = JSON.parse(value);
+    if (!input || typeof input !== 'object' || Array.isArray(input))
+      return JSON.stringify(input, null, 2);
+    // The server's own note for the step's line, never an argument (T29).
+    const { scripts_app: note, ...shown } = input as Record<string, unknown>;
+    return note && !Object.keys(shown).length
+      ? ''
+      : JSON.stringify(shown, null, 2);
   } catch {
     return value;
   }
@@ -340,6 +347,7 @@ function TraceItem({
   }
 
   const argument = keyArgument(item.safe_input);
+  const input = item.safe_input ? prettyInput(item.safe_input) : '';
   const wait = approvalTiming(item);
   // A step that waited for you shows its run, not the wait.
   const duration = wait.text ? wait.ran : stepDuration(item);
@@ -430,10 +438,10 @@ function TraceItem({
             </p>
           )}
           {specialization(item)}
-          {item.safe_input && (
+          {input && (
             <div className="trace-input">
               <span className="activity-step-label">Arguments</span>
-              <pre>{prettyInput(item.safe_input)}</pre>
+              <pre>{input}</pre>
             </div>
           )}
           <div className="trace-result-heading">

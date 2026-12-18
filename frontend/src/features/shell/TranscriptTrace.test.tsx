@@ -876,6 +876,12 @@ it('a command that scripts a Mac app says macOS may be asking, once it has not r
   expect(screen.getAllByText('Running a command')[0]).toBeVisible();
   act(() => vi.advanceTimersByTime(2_000));
   expect(screen.getAllByText(asks)).toHaveLength(2); // The line, and what a screen reader hears.
+  expect(screen.queryByText('Arguments')).toBeNull(); // The server's note is no argument.
+
+  rerender(view('call-script', '{"limit":3,"scripts_app":true}'));
+  expect(screen.getByText('Arguments').nextSibling?.textContent).toBe(
+    '{\n  "limit": 3\n}',
+  );
 
   rerender(view('call-other', ''));
   act(() => vi.advanceTimersByTime(30_000));
