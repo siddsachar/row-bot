@@ -8,9 +8,11 @@ from __future__ import annotations
 import os
 import plistlib
 import shutil
+import signal
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -248,3 +250,126 @@ def test_a_run_gets_the_environment_of_a_normal_start(host, tmp_path) -> None:
     assert normal.pop("ROW_BOT_TEST_WAIT") == "1"
     # What macOS sets for any program that becomes an app.
     assert {**normal, "__CF_USER_TEXT_ENCODING": ""} == {**ours, "__CF_USER_TEXT_ENCODING": ""}
+
+
+# A server for `serve`: says which version it is and what it was given, then does the next thing on its list: wait to
+# be stopped, install the update and ask to be started again, or end with that code.
+SERVER = '''#!/bin/sh
+trap 'echo stopping; sleep 1; echo stopped; exit 43' TERM
+here="$(basename "$(dirname "$(dirname "$(dirname "$0")")")")"
+shift
+echo "$here host=${ROW_BOT_NATIVE_TRAY_HOST:-}" "$@"
+list="$ROW_BOT_TEST_RECORD.list"
+next="$(head -n 1 "$list")"
+sed -i.bak 1d "$list"
+case "$next" in
+    wait) echo ready; while :; do sleep 0.1; done ;;
+    update) cp "$ROW_BOT_TEST_RECORD.updated" "$ROW_BOT_INSTALL_ROOT/state.json"; exit 75 ;;
+    *) exit "$next" ;;
+esac
+'''
+
+
+@pytest.fixture
+def server(host, tmp_path):
+    """Row-Bot 5.5.1 with the update 5.5.2 beside it, and the things its servers do one after another."""
+    program, install, env = _app(host, tmp_path, "5.5.1")
+    for folder in (program.parents[1] / "Resources", install / "versions" / "5.5.2"):
+        (folder / "python" / "bin" / "python3").write_text(SERVER, encoding="utf-8")
+
+    def does(*things: str) -> None:
+        (tmp_path / "args.txt.list").write_text("".join(f"{thing}\n" for thing in things), encoding="utf-8")
+
+    return SimpleNamespace(program=program, install=install, env=env, does=does)
+
+
+def _serve(server, *words: str) -> subprocess.CompletedProcess:
+    return subprocess.run([str(server.program), "serve", *words], env=server.env, input="", capture_output=True,
+                          text=True, timeout=60, check=False)
+
+
+def test_serve_runs_the_server_in_the_terminal(server) -> None:
+    """It opened the app. The app's program stays as the server's parent, and ends with its exit code."""
+    server.does("3")
+
+    result = _serve(server, "--port", "8123", "two words")
+
+    assert (result.stdout, result.returncode) == ("Resources host=1 serve --port 8123 two words\n", 3)
+    assert layout.read_state(server.install).active == "5.5.1"
+
+
+@pytest.mark.parametrize("name", ["SIGTERM", "SIGINT", "SIGHUP"])
+def test_stopping_serve_twice_still_lets_the_server_close_in_order(server, name) -> None:
+    server.does("wait", "3")
+    with subprocess.Popen([str(server.program), "serve"], env=server.env, stdout=subprocess.PIPE, text=True) as running:
+        try:
+            assert any(line == "ready\n" for line in running.stdout)
+            running.send_signal(getattr(signal, name))
+            assert running.stdout.readline() == "stopping\n"
+            running.send_signal(getattr(signal, name))
+            assert running.wait(timeout=30) == 43
+            assert running.stdout.read() == "stopped\n"  # Once, and no server was started again.
+        finally:
+            running.kill()
+
+
+def test_serve_under_nohup_outlives_the_terminal(server) -> None:
+    server.does("wait")
+    with subprocess.Popen(["nohup", str(server.program), "serve"], env=server.env, stdout=subprocess.PIPE,
+                          stderr=subprocess.DEVNULL, text=True) as running:
+        try:
+            assert any(line == "ready\n" for line in running.stdout)
+            running.send_signal(signal.SIGHUP)
+            with pytest.raises(subprocess.TimeoutExpired):
+                running.wait(timeout=2)
+            running.terminate()
+            assert running.wait(timeout=30) == 43
+        finally:
+            running.kill()
+
+
+def test_serve_starts_again_into_the_update_it_installed(server, tmp_path) -> None:
+    layout.write_state(server.install, layout.InstallState(active="5.5.2", previous="5.5.1", pending_verification=True))
+    (server.install / "state.json").rename(tmp_path / "args.txt.updated")
+    server.does("update", "0")
+
+    result = _serve(server)
+
+    assert result.stdout.splitlines() == ["Resources host=1 serve", "5.5.2 host=1 serve"]
+    assert result.returncode == 0
+
+
+def test_serve_goes_back_from_an_update_that_does_not_start(server) -> None:
+    _saved_state(server.install, "5.5.1", "5.5.2", 0)
+    server.does("3", "3", "0")
+
+    result = _serve(server)
+
+    assert result.stdout.splitlines() == ["5.5.2 host=1 serve"] * 2 + ["Resources host=1 serve"]
+    assert (result.returncode, layout.read_state(server.install).active) == (0, "5.5.1")
+
+
+def test_serve_stops_when_asked_to_start_again_over_and_over(server) -> None:
+    server.does(*["75"] * 9)
+
+    result = _serve(server)
+
+    assert len(result.stdout.splitlines()) == 3 and result.returncode == 1
+    assert "stopping" in result.stderr
+
+
+def test_serve_beside_a_row_bot_on_the_same_data_folder_is_the_launchers_to_refuse(server, tmp_path) -> None:
+    """As on Windows and Linux: launcher.py says so and ends, and it is no failed start of the version."""
+    import fcntl
+
+    _saved_state(server.install, "5.5.1", "5.5.2", 1)
+    before = _everything(server.install)
+    (tmp_path / "data").mkdir()
+    server.does("1", "0")
+
+    with (tmp_path / "data" / "launcher.lock").open("wb") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        result = _serve(server)
+
+    assert (result.stdout, result.returncode) == ("5.5.2 host= serve\n", 1)
+    assert _everything(server.install) == before

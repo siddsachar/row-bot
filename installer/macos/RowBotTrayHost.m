@@ -25,6 +25,7 @@
 #import <signal.h>
 #import <stdio.h>
 #import <string.h>
+#import <sys/file.h>
 #import <unistd.h>
 
 static NSString * const RowBotBundleIdentifier = @"ai.row-bot.assistant";
@@ -1206,6 +1207,94 @@ static int RowBotLauncherCommand(int argc, const char *argv[]) {
     return 1;
 }
 
+// Whether a Row-Bot runs on this data folder: launcher.py holds this lock as long as it runs.
+static BOOL RowBotIsRunningOn(NSString *dataDir) {
+    int lock = open([dataDir stringByAppendingPathComponent:@"launcher.lock"].fileSystemRepresentation, O_RDONLY | O_CLOEXEC);
+    if (lock < 0) {
+        return NO;
+    }
+    BOOL running = flock(lock, LOCK_EX | LOCK_NB) != 0 && errno == EWOULDBLOCK;
+    close(lock);
+    return running;
+}
+
+static void RowBotNoticeSignal(int number) {
+    (void)number;
+}
+
+// row-bot serve ...: the server without the app. This program stays as its parent, as Row-Bot.exe and the Linux
+// wrapper do: it passes a stop on, starts it again after an update, goes back from one that doesn't start, and
+// ends with its exit code. The launcher quits by itself when this program is gone (ROW_BOT_NATIVE_TRAY_HOST).
+static int RowBotServeCommand(int argc, const char *argv[]) {
+    RowBotHost *host = [[RowBotHost alloc] init];
+    if (RowBotIsRunningOn(host.dataDir)) {
+        return RowBotLauncherCommand(argc, argv);  // The launcher says so and ends: no launch to count.
+    }
+    NSArray<NSString *> *words = [[NSProcessInfo processInfo] arguments];
+    NSArray<NSString *> *arguments = [words subarrayWithRange:NSMakeRange(1, words.count - 1)];
+
+    // The server gets the first stop only: it closes in order, and a second one must not cut that short.
+    dispatch_queue_t queue = dispatch_queue_create("ai.row-bot.serve", DISPATCH_QUEUE_SERIAL);
+    static NSMutableArray<dispatch_source_t> *sources;  // Kept: a source nobody holds stops noticing.
+    sources = [NSMutableArray array];
+    int const stops[] = {SIGTERM, SIGINT, SIGHUP};
+    for (size_t index = 0; index < sizeof stops / sizeof stops[0]; index++) {
+        // A handler, not SIG_IGN, which the server and all it starts would inherit. One ignored already (nohup) stays so.
+        if (signal(stops[index], RowBotNoticeSignal) == SIG_IGN) {
+            signal(stops[index], SIG_IGN);
+            continue;
+        }
+        dispatch_source_t source = dispatch_source_create(DISPATCH_SOURCE_TYPE_SIGNAL, (uintptr_t)stops[index], 0, queue);
+        dispatch_source_set_event_handler(source, ^{
+            @synchronized (host) {
+                if (!host.quitting && host.pythonTask.running) {
+                    [host.pythonTask terminate];
+                }
+                host.quitting = YES;
+            }
+        });
+        dispatch_resume(source);
+        [sources addObject:source];
+    }
+
+    int code = 0;
+    NSInteger quickRelaunches = 0;
+    NSInteger errorRelaunches = 0;
+    for (;;) {
+        NSDate *started = [NSDate date];
+        @synchronized (host) {
+            if (host.quitting) {
+                return code == RowBotRelaunchExitCode ? 0 : code;
+            }
+            [host prepareLaunch];
+            host.pythonTask = [host startPythonLauncherWithArguments:arguments];
+        }
+        NSTask *task = host.pythonTask;
+        if (!task) {
+            fprintf(stderr, "row-bot: couldn't start %s\n", [host pythonIn:host.versionDir].fileSystemRepresentation);
+            return 1;
+        }
+        [task waitUntilExit];
+        code = task.terminationReason == NSTaskTerminationReasonUncaughtSignal ? 128 + task.terminationStatus
+                                                                               : task.terminationStatus;
+        RowBotLog(host.dataDir, @"serve_exited version=%@ pid=%d code=%d", host.activeVersion, task.processIdentifier, code);
+        if (host.quitting || ![host relaunchAfterExit:host.activeVersion code:code]) {
+            return code;
+        }
+        if (code == RowBotRelaunchExitCode) {
+            errorRelaunches = 0;
+            quickRelaunches = -[started timeIntervalSinceNow] < RowBotQuickRelaunch ? quickRelaunches + 1 : 0;
+            if (quickRelaunches >= RowBotMaxQuickRelaunches) {
+                fprintf(stderr, "row-bot: relaunch asked for %ld times within seconds; stopping\n", (long)quickRelaunches);
+                return 1;
+            }
+        } else if (++errorRelaunches >= RowBotMaxErrorRelaunches) {
+            fprintf(stderr, "row-bot: stopped after %ld failed starts in a row\n", (long)errorRelaunches);
+            return code;
+        }
+    }
+}
+
 static int RowBotSelfTest(void) {
     RowBotHost *host = [[RowBotHost alloc] init];
     NSFileManager *fm = [NSFileManager defaultManager];
@@ -1350,6 +1439,9 @@ int main(int argc, const char * argv[]) {
         }
         if (argc > 1 && strcmp(argv[1], "--version") == 0) {
             return RowBotVersionCommand();
+        }
+        if (argc > 1 && strcmp(argv[1], "serve") == 0) {
+            return RowBotServeCommand(argc, argv);
         }
         if (argc > 1 && RowBotIsOneOf(argv[1], RowBotLauncherCommands)) {
             return RowBotLauncherCommand(argc, argv);
