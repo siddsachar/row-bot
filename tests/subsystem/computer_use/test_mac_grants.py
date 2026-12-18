@@ -62,7 +62,7 @@ def test_off_a_mac_there_are_no_permissions_and_setup_is_unchanged(data, monkeyp
     assert mac_grants.missing_here() == ()
     assert mac_grants.can_restart({"ROW_BOT_NATIVE_TRAY_HOST": "1"}) is False
     with pytest.raises(RuntimeError):
-        mac_grants.ask()
+        mac_grants.ask("accessibility")
 
 
 def test_a_mac_without_its_permissions_asks_for_them_before_any_diagnostics(data, monkeypatch) -> None:
@@ -78,14 +78,48 @@ def test_a_mac_without_its_permissions_asks_for_them_before_any_diagnostics(data
     assert readiness(enabled=True).code is ReadinessCode.READY
 
 
-def test_allow_raises_macos_own_prompts_once_only_for_what_is_missing(data, monkeypatch) -> None:
-    mac = _Mac(monkeypatch, here={"accessibility": False, "screen_recording": True})
+def test_allow_asks_macos_for_that_one_permission(data, monkeypatch) -> None:
+    mac = _Mac(monkeypatch, here={"accessibility": False, "screen_recording": False})
+    monkeypatch.setattr(mac_grants, "open_pane", lambda grant: pytest.fail("macOS's own prompt comes first"))
 
-    assert mac_grants.asked() is False
-    mac_grants.ask()
+    assert mac_grants.asked() == ()
+    assert mac_grants.ask("screen_recording") is False
+    assert mac.prompts == ["screen_recording"]
+    assert mac_grants.ask("accessibility") is False
+    assert mac.prompts == ["screen_recording", "accessibility"]
+    assert mac_grants.asked() == ("accessibility", "screen_recording")
+    with pytest.raises(ValueError):
+        mac_grants.ask("camera")
 
-    assert mac.prompts == ["accessibility"]
-    assert mac_grants.asked() is True
+
+def test_screen_recording_is_asked_for_from_a_fresh_process(data, monkeypatch) -> None:
+    # macOS 27 ignores the request from the long-running app process: no prompt, and Row-Bot not in the list.
+    monkeypatch.setattr(mac_grants.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(mac_grants, "_framework", lambda name: pytest.fail(f"{name} asked from the app itself"))
+    ran: list[list[str]] = []
+    monkeypatch.setattr(mac_grants.subprocess, "run", lambda argv, **_kw: ran.append(argv))
+
+    assert mac_grants.ask("screen_recording") is False
+
+    assert [argv[0] for argv in ran] == [mac_grants.sys.executable]
+    assert "CGRequestScreenCaptureAccess()" in ran[0][-1]
+
+
+def test_after_a_denial_allow_asks_again_and_opens_that_permissions_settings(data, monkeypatch) -> None:
+    from row_bot.application.settings_commands import _run_system_action
+
+    mac = _Mac(monkeypatch, here={"accessibility": False, "screen_recording": False})
+    opened: list[str] = []
+    monkeypatch.setattr(mac_grants, "open_pane", opened.append)
+
+    first = _run_system_action("computer_use.ask_screen_recording")
+    assert (first["code"], opened) == ("asked", [])
+    # Denied, or macOS showed nothing: it may never show its prompt again, so the pane opens too.
+    again = _run_system_action("computer_use.ask_screen_recording")
+
+    assert mac.prompts == ["screen_recording", "screen_recording"]
+    assert (again["code"], opened) == ("opened", ["screen_recording"])
+    assert "Screen Recording" in again["message"] and "Turn on Row-Bot" in again["remediation"]
 
 
 def test_screen_recording_ticks_when_it_lands_and_a_restart_finishes_it(data, monkeypatch) -> None:

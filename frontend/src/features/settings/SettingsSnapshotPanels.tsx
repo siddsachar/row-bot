@@ -3835,20 +3835,21 @@ const MAC_PERMISSIONS = [
     key: 'accessibility',
     name: 'Accessibility',
     why: 'To click and type for you.',
-    field: 'computer_use.open_accessibility',
+    ask: 'computer_use.ask_accessibility',
   },
   {
     key: 'screen_recording',
     name: 'Screen Recording',
     why: 'To see the window it works in.',
-    field: 'computer_use.open_screen_recording',
+    ask: 'computer_use.ask_screen_recording',
   },
 ] as const;
 
 /**
- * A Mac's two permissions as one guided step (CU-MAC-GRANTS): Allow raises
- * macOS's own prompts, which also put Row-Bot in each list; each missing one
- * opens its own pane; the list ticks itself as each switch lands. Screen
+ * A Mac's two permissions as one guided step (CU-MAC-GRANTS): each missing
+ * one has its own Allow, which raises macOS's own prompt and puts Row-Bot in
+ * that list. It stays until the permission is on; asking again also opens that
+ * permission's pane. The list ticks itself as each switch lands. Screen
  * Recording takes effect after a restart, which Row-Bot does itself.
  */
 function MacPermissions({
@@ -3906,18 +3907,6 @@ function MacPermissions({
       <p className="settings-help">
         macOS asks you to allow two things before Row-Bot can see and use apps.
       </p>
-      {permissions && !permissions.asked && (
-        <ReviewedSettingsAction
-          mutation={mutation}
-          field="computer_use.ask_permissions"
-          label="Ask macOS for Row-Bot's permissions"
-          text="Allow"
-          icon={<ShieldCheck size={16} aria-hidden />}
-          variant="primary"
-          description="Shows macOS's own requests, and adds Row-Bot to each list."
-          presentation="button"
-        />
-      )}
       <div className="mac-permissions">
         <p className="mac-permissions-count" role="status" aria-live="polite">
           {allowed} of 2 allowed
@@ -3947,11 +3936,12 @@ function MacPermissions({
                 {!on && (
                   <ReviewedSettingsAction
                     mutation={mutation}
-                    field={item.field}
-                    label={`Open ${item.name} settings`}
-                    icon={<ExternalLink size={16} aria-hidden />}
-                    description={`Opens ${item.name} in Privacy & Security. Turn on Row-Bot there.`}
-                    presentation="icon"
+                    field={item.ask}
+                    label={`Allow ${item.name}`}
+                    text="Allow"
+                    icon={<ShieldCheck size={16} aria-hidden />}
+                    description={`Shows macOS's own request for ${item.name}, and adds Row-Bot to its list.`}
+                    presentation="button"
                   />
                 )}
               </li>

@@ -276,7 +276,7 @@ def _mac_permissions(runtime_state: str) -> dict[str, bool | str] | None:
     now = mac_grants.status()
     if now is None:
         return None
-    asked = mac_grants.asked()
+    asked = bool(mac_grants.asked())
     return {
         "accessibility": now.accessibility,
         "screen_recording": now.screen_recording,

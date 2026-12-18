@@ -177,9 +177,8 @@ _ACTION_FIELDS = {
     ("system", "computer_use.test"),
     ("system", "computer_use.use_managed_runtime"),
     ("system", "computer_use.remove"),
-    ("system", "computer_use.open_accessibility"),
-    ("system", "computer_use.open_screen_recording"),
-    ("system", "computer_use.ask_permissions"),
+    ("system", "computer_use.ask_accessibility"),
+    ("system", "computer_use.ask_screen_recording"),
     ("system", "computer_use.show_app"),
     ("system", "computer_use.restart"),
     ("system", "tunnel.check"),
@@ -580,12 +579,10 @@ def review_settings_update(
         summary = "Use Row-Bot's reviewed managed Cua Driver runtime"
     elif (page, field) == ("system", "computer_use.remove"):
         summary = "Remove Row-Bot's Cua Driver and turn computer use off"
-    elif (page, field) == ("system", "computer_use.open_accessibility"):
-        summary = "Open macOS Accessibility permission settings"
-    elif (page, field) == ("system", "computer_use.open_screen_recording"):
-        summary = "Open macOS Screen Recording permission settings"
-    elif (page, field) == ("system", "computer_use.ask_permissions"):
-        summary = "Ask macOS for Accessibility and Screen Recording for Row-Bot"
+    elif (page, field) == ("system", "computer_use.ask_accessibility"):
+        summary = "Ask macOS for Accessibility for Row-Bot"
+    elif (page, field) == ("system", "computer_use.ask_screen_recording"):
+        summary = "Ask macOS for Screen Recording for Row-Bot"
     elif (page, field) == ("system", "computer_use.show_app"):
         summary = "Show Row-Bot in Finder, to drag into a macOS permission list"
     elif (page, field) == ("system", "computer_use.restart"):
@@ -1033,9 +1030,8 @@ def _run_system_action(field: str) -> dict[str, str] | None:
         configure_system_cua("", enabled=False)
         return None
     if field in {
-        "computer_use.open_accessibility",
-        "computer_use.open_screen_recording",
-        "computer_use.ask_permissions",
+        "computer_use.ask_accessibility",
+        "computer_use.ask_screen_recording",
         "computer_use.show_app",
     }:
         from row_bot.computer_use import mac_grants
@@ -1043,16 +1039,14 @@ def _run_system_action(field: str) -> dict[str, str] | None:
         if not mac_grants.on_mac():
             raise SettingsCommandError("settings_action_unavailable")
         try:
-            if field == "computer_use.ask_permissions":
-                mac_grants.ask()
-                return {"code": "asked", "message": "macOS asked for Row-Bot's permissions.",
-                        "remediation": "Turn on Row-Bot in each list macOS opens."}
             if field == "computer_use.show_app":
                 mac_grants.show_app()
                 return {"code": "opened", "message": "Row-Bot is selected in Finder.",
                         "remediation": "Drag it into the list in System Settings."}
             permission = "accessibility" if field.endswith("accessibility") else "screen_recording"
-            mac_grants.open_pane(permission)
+            if not mac_grants.ask(permission):
+                return {"code": "asked", "message": "Choose Open System Settings in macOS's message.",
+                        "remediation": "Then turn on Row-Bot. No message? Press Allow again."}
         except (OSError, RuntimeError, subprocess.SubprocessError):
             _LOG.warning("A macOS permission action failed: %s", field, exc_info=True)
             raise SettingsCommandError("settings_action_unavailable") from None

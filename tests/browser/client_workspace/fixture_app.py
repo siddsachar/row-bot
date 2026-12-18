@@ -649,7 +649,7 @@ from tests.fixtures.fake_desktop import (  # noqa: E402
     FakeWindow as _FakeWindow,
 )
 
-_N12B: dict = {"ready": None, "desktop": None, "before": None}
+_N12B: dict = {"ready": None, "desktop": None, "before": None, "mac": None}
 _N12B_PENDING: dict[str, dict] = {}
 _N12B_RELEASE: dict[str, threading.Event] = {}
 _original_cu_readiness = _cu_readiness.readiness
@@ -679,6 +679,8 @@ def _n12b_settings_system(*args, **kwargs):
     section = _original_settings_system(*args, **kwargs)
     if _N12B["desktop"] is not None or _CU_SETUP["before"] is not None:
         section["computer_use"]["platform"] = "windows"
+    if _N12B["mac"] is not None:
+        section["computer_use"]["platform"] = "macos"
     return section
 
 
@@ -806,7 +808,9 @@ def n12b_restore(x_fixture_token: str = Header(default="")) -> dict:
         if not acknowledged:
             _cu_readiness.cancel_disclosure()
         _tool_registry.set_enabled("computer_use", enabled)
-    _N12B.update(desktop=None, ready=None, before=None)
+    if _N12B["mac"] is not None:
+        _N12B["mac"].undo()
+    _N12B.update(desktop=None, ready=None, before=None, mac=None)
     _N12B_PENDING.clear()
     return {"restored": True}
 
@@ -818,6 +822,28 @@ def n12b_settings(x_fixture_token: str = Header(default="")) -> dict:
     _cu_readiness.acknowledge_disclosure()
     _tool_registry.set_enabled("computer_use", True)
     _N12B["ready"] = "ready"
+    return {"ready": True}
+
+
+@app.post("/__n12b_fixture/mac-permissions")
+def n12b_mac_permissions(x_fixture_token: str = Header(default="")) -> dict:
+    """A Mac waiting for its two permissions; its prompts and System Settings are only pretended."""
+    import pytest
+
+    from row_bot.computer_use import mac_grants
+
+    n12b_settings(x_fixture_token)
+    mac = _N12B["mac"] or pytest.MonkeyPatch()
+    off = {"accessibility": False, "screen_recording": False}
+    mac.setattr(mac_grants, "on_mac", lambda: True)
+    mac.setattr(mac_grants, "_here", lambda: dict(off))
+    mac.setattr(mac_grants, "_fresh", lambda: dict(off))
+    mac.setattr(mac_grants, "_OTHER_COPY", "")
+    for pretended in ("_prompt_accessibility", "_prompt_screen_recording"):
+        mac.setattr(mac_grants, pretended, lambda: None)
+    mac.setattr(mac_grants, "open_pane", lambda _grant: None)
+    mac_grants._save({mac_grants.ASKED_KEY: None})
+    _N12B.update(mac=mac, ready="permission_missing")
     return {"ready": True}
 
 

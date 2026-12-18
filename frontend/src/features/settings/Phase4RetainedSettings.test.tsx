@@ -1401,7 +1401,7 @@ const macPermissions = (
   ...patch,
 });
 
-it('asks macOS for both permissions as one step, then opens each missing one', async () => {
+it('asks macOS for each missing permission on its own, until it is on', async () => {
   mutation.page = 'system';
   const mac = (
     permissions: ReturnType<typeof macPermissions>,
@@ -1425,39 +1425,29 @@ it('asks macOS for both permissions as one step, then opens each missing one', a
   expect(screen.getByRole('status')).toHaveTextContent('0 of 2 allowed');
   expect(mutation.review).not.toHaveBeenCalled();
   fireEvent.click(
-    screen.getByRole('button', { name: "Ask macOS for Row-Bot's permissions" }),
+    screen.getByRole('button', { name: 'Allow Screen Recording' }),
   );
-  await waitFor(() =>
-    expect(mutation.execute).toHaveBeenCalledWith(
-      expect.objectContaining({
-        field: 'computer_use.ask_permissions',
-        value: true,
-      }),
-      expect.anything(),
-      expect.any(String),
-    ),
+  await waitFor(() => expect(mutation.execute).toHaveBeenCalledTimes(1));
+  expect(mutation.execute).toHaveBeenCalledWith(
+    expect.objectContaining({
+      field: 'computer_use.ask_screen_recording',
+      value: true,
+    }),
+    expect.anything(),
+    expect.any(String),
   );
-  // Asked once: macOS's prompts don't come again, so each missing one opens its own pane.
+  // One is on: its row has nothing left to press. The other was denied, and can still be asked for.
   view.rerender(mac(macPermissions({ asked: true, accessibility: true })));
   expect(
-    screen.queryByRole('button', {
-      name: "Ask macOS for Row-Bot's permissions",
-    }),
-  ).toBeNull();
-  expect(screen.getByRole('status')).toHaveTextContent('1 of 2 allowed');
+    screen.getByText('1 of 2 allowed', { selector: '[role="status"]' }),
+  ).toBeVisible();
   expect(
-    screen.queryByRole('button', { name: 'Open Accessibility settings' }),
+    screen.queryByRole('button', { name: 'Allow Accessibility' }),
   ).toBeNull();
   fireEvent.click(
-    screen.getByRole('button', { name: 'Open Screen Recording settings' }),
+    await screen.findByRole('button', { name: 'Allow Screen Recording' }),
   );
-  await waitFor(() =>
-    expect(mutation.execute).toHaveBeenCalledWith(
-      expect.objectContaining({ field: 'computer_use.open_screen_recording' }),
-      expect.anything(),
-      expect.any(String),
-    ),
-  );
+  await waitFor(() => expect(mutation.execute).toHaveBeenCalledTimes(2));
   // On in the list but not here: macOS gave it to another copy with the same id.
   view.rerender(
     mac(
