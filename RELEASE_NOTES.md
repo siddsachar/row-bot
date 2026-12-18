@@ -136,18 +136,18 @@ it.
 - **Updated to** - after you install a newer version yourself, Settings › Updates no longer says it was updated to the
   older one. (#1497)
 - **An open Updates page** - it follows an update that downloads in the background, and it no longer stays on loading
-  bars after the restart. A page that can't read Row-Bot's newer answer reloads itself. (#UPD)
+  bars after the restart. A page that can't read Row-Bot's newer answer reloads itself. (#1508)
 - **Going back a version** - Settings › Updates says which version you're back on, and that the newer one is still
-  here to switch to. (#UPD)
+  here to switch to. (#1508)
 - **Setup without Ollama** - the row for models on this computer names the model Row-Bot can download, instead of
-  "Ollama isn't installed yet". Home's "Choose how Row-Bot thinks" follows a model download while it runs. (#UPD)
+  "Ollama isn't installed yet". Home's "Choose how Row-Bot thinks" follows a model download while it runs. (#1508)
 - **Model servers already running** - + in Settings › Models › Local says LM Studio, vLLM or llama.cpp is running and
-  connects it. Settings and setup count the same Ollama models. (#UPD)
+  connects it. Settings and setup count the same Ollama models. (#1508)
 - **One name for Talk's listener** - Settings › Voice names the speech model Talk really uses, not always Whisper.
-  (#UPD)
+  (#1508)
 - **Row-Bot on a server** - local models and Learning say where Row-Bot runs, not "this computer", and a container
-  with no camera no longer offers Camera 1. (#UPD)
-- **Collapsed sidebar** - no sideways scrollbar under Buddy on Windows. (#UPD)
+  with no camera no longer offers Camera 1. (#1508)
+- **Collapsed sidebar** - no sideways scrollbar under Buddy on Windows. (#1508)
 - **Buddy's Stop button** - the red Stop on Buddy's pill has the same shape as the buttons beside it. (#1501)
 - **Links with brackets** - a link whose address has brackets, as many Wikipedia pages do, opens the right page and no
   longer leaves a stray bracket, in chats and in messages sent to Slack and Telegram. (#1500)
