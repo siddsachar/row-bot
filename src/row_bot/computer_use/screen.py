@@ -25,6 +25,7 @@ from __future__ import annotations
 import io
 import re
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from row_bot.computer_use.client import CuaElement
@@ -67,6 +68,8 @@ class Window:
     hosted: bool = False
     # The name people know the app by ("Paint"), for words; ``app`` ("mspaint") is what the rules go by.
     name: str = ""
+    # False: on another desktop of a Mac (an app in full screen has its own), or minimized.
+    on_screen: bool = True
 
     @property
     def shown(self) -> str:
@@ -83,6 +86,10 @@ class Scaling:
     # The window's frame on screen less its whole rectangle's origin: the invisible border (physical pixels).
     border: tuple[float, float] = (0.0, 0.0)
 
+
+# Two pictures show the same place when this much around it (model pixels) differs less than this on average (of
+# 255): a blinking caret or a hover passes, a scrolled page doesn't.
+_ALIKE_REACH, _ALIKE_DIFFERENCE = 40, 6.0
 
 # Cua crops its bitmap one pixel inside the window's frame (its DWM_CROP_INSET_PX).
 _CUA_INSET = 1
@@ -194,6 +201,35 @@ class Shot:
             return None
         label = chosen.label or next((element.label for element in found if element.label), "")
         return Control(role=chosen.role, label=label)
+
+    def shift_to(self, now: "Shot", point: tuple[float, float]) -> Callable[[float, float], tuple[float, float]] | None:
+        """How points around *point* move from this picture to *now*, a later one of the same window: with the
+        control there when it moved, or not at all when the place looks as it did. None: it isn't there any more."""
+
+        element = self._hits(*point)[1]
+        if element is not None and element.label and role_of(element.role) in _ROLE_WORDS:
+            left, top, right, bottom = self._box(element)
+            boxes = [now._box(item) for item in now.elements if (item.role, item.label) == (element.role, element.label)]
+            boxes = [box for box in boxes if box[2] > box[0] and box[3] > box[1]
+                     and now.contains((box[0] + box[2]) / 2, (box[1] + box[3]) / 2)]
+            if not boxes:
+                return None
+            new = min(boxes, key=lambda box: abs(box[0] - left) + abs(box[1] - top))
+            wide, high = (new[2] - new[0]) / (right - left), (new[3] - new[1]) / (bottom - top)
+            return lambda x, y: (new[0] + (x - left) * wide, new[1] + (y - top) * high)
+        return (lambda x, y: (x, y)) if self._looks_alike(now, point) else None
+
+    def _looks_alike(self, now: "Shot", point: tuple[float, float]) -> bool:
+        if now.size != self.size:
+            return False
+        from PIL import Image, ImageChops, ImageStat
+
+        x, y = point
+        around = (max(0, int(x - _ALIKE_REACH)), max(0, int(y - _ALIKE_REACH)),
+                  min(self.size[0], int(x + _ALIKE_REACH)), min(self.size[1], int(y + _ALIKE_REACH)))
+        with Image.open(io.BytesIO(self.image)) as before, Image.open(io.BytesIO(now.image)) as after:
+            difference = ImageChops.difference(before.convert("L").crop(around), after.convert("L").crop(around))
+        return ImageStat.Stat(difference).mean[0] < _ALIKE_DIFFERENCE
 
     def controls(self, budget: int) -> str:
         """``button "Leak" 640,412; field "Postcode" 400,220`` within *budget* characters: an open dialog's

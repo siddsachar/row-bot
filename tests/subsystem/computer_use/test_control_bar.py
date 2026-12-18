@@ -224,3 +224,18 @@ def test_going_to_buddys_pill_and_pressing_its_stop_isnt_taking_over_but_input_e
     now[0] = 2.0
     made.mouse(WM_LBUTTONDOWN, 700, 300, injected=False)
     assert events[-1] == {"event": "input", "kind": "mouse"} and len(events) == 2
+
+
+def test_on_a_mac_going_to_the_pills_stop_isnt_taking_over_but_typing_there_is(watch):
+    made, events, now = watch
+    poll = HidPoll(made)
+    for step in range(20):  # The pointer moves on the pill for a second; the last key was long ago.
+        now[0] = step * 0.05
+        poll.step(now[0], 0.008, False, keys_since=60.0 + now[0], on_pill=True)
+    assert events == []
+    now[0] = 1.05
+    poll.step(now[0], 0.004, False, keys_since=0.004, on_pill=True)
+    assert [event["event"] for event in events] == ["input"]
+    now[0] = 1.6
+    poll.step(now[0], 0.004, True, keys_since=0.004, on_pill=True)
+    assert events[-1] == {"event": "stop", "by": "esc"}

@@ -61,6 +61,8 @@ class FakeWindow:
     bounds: tuple[int, int, int, int]  # the frame on screen: x, y, width, height
     controls: list[FakeControl] = field(default_factory=list)
     minimized: bool = False
+    # On another desktop of a Mac (an app in full screen has its own): only activating the app shows it.
+    elsewhere: bool = False
     window_dpi: int = 96
     monitor_dpi: int = 96
     border: tuple[int, int] = (0, 0)  # the invisible border: the frame's origin less the window rectangle's
@@ -117,6 +119,12 @@ class FakeDesktop:
     garble: Callable[[str], str] | None = None
     # Real typing: after this many batches another window (its window_id) comes to the front.
     switch_front: tuple[int, int] | None = None
+    # ... and this many characters of the batch before it went to that window already.
+    stray: int = 0
+    # Cua finds no such shortcut in a newer (XAML) app, and sends nothing.
+    no_shortcut: bool = False
+    # macOS switches to an app's desktop when the app is activated.
+    switches_space: bool = True
     # Real drag: a window (window_id, pid, screen rect) comes over the start as the pointer gets there.
     cover_on_press: tuple[int, int, tuple[int, int, int, int]] | None = None
 
@@ -124,6 +132,7 @@ class FakeDesktop:
         self.calls: list[tuple[str, dict[str, Any]]] = []
         self.inputs: list[dict[str, Any]] = []
         self.typed: list[tuple[int, str]] = []
+        self.activated: list[int] = []
         self.ratios: dict[int, float] = {}
         self.focused: FakeControl | None = None
         self.pointer: tuple[int, int] | None = None
@@ -222,13 +231,31 @@ class FakeDesktop:
             if not before_batch():
                 break
             batch = text[done:done + CHARACTERS_PER_BATCH]
+            keep = len(batch)
+            if self.stray and self.switch_front is not None and done + keep >= min(
+                    len(text), self.switch_front[0] * CHARACTERS_PER_BATCH):
+                keep -= self.stray
             if self.focused is not None:
-                self.focused.value += self.garble(batch) if self.garble else batch
+                self.focused.value += self.garble(batch[:keep]) if self.garble else batch[:keep]
             done += len(batch)
+            if keep < len(batch) and self.switch_front is not None:
+                self.front, self.focused = self.switch_front[1], None  # It took the keyboard inside this batch.
         if done:
             self.typed.append((target, text[:done]))
             self.inputs.append({"kind": "type", "window_id": target, "delivery": "real"})
         return done
+
+    def press_keys(self, modifiers: tuple[str, ...], key: str) -> bool:
+        self.inputs.append({"kind": "key", "keys": [*modifiers, key], "window_id": self.front, "delivery": "real"})
+        return True
+
+    def activate_app(self, pid: int) -> bool:
+        self.activated.append(pid)
+        if self.switches_space:
+            for window in self.windows:
+                if window.pid == pid:
+                    window.elsewhere, self.front = False, window.window_id
+        return True
 
     def call_raw(self, name: str, arguments: dict[str, Any] | None = None) -> RawCallResult:
         args = dict(arguments or {})
@@ -284,7 +311,8 @@ class FakeDesktop:
             rows.append({
                 "window_id": window.window_id, "pid": window.pid, "app_name": window.process, "title": window.title,
                 "bounds": {"x": x, "y": y, "width": width, "height": height}, "layer": 0,
-                "z_index": len(order) - index, "is_on_screen": not window.minimized, "minimized": window.minimized,
+                "z_index": len(order) - index, "is_on_screen": not (window.minimized or window.elsewhere),
+                "minimized": window.minimized,
             })
         return self._result({"windows": rows})
 
@@ -300,6 +328,8 @@ class FakeDesktop:
         if not any(window.window_id == args.get("window_id") for window in self.windows):
             return self._error("not_found", "no such window")
         window = self.window(args["window_id"])
+        if window.elsewhere:
+            return self._error("failed", "AXRaise didn't bring the window forward")
         window.minimized = False
         self.front = window.window_id
         return self._result({"now_fg_hwnd": window.window_id})
@@ -418,6 +448,8 @@ class FakeDesktop:
         return self._result({"effect": "unverifiable"})
 
     def _hotkey(self, args: dict[str, Any]) -> RawCallResult:
+        if self.no_shortcut:
+            return self._error("failed", "could not find a UIA AcceleratorKey matching " + "+".join(args.get("keys") or []))
         self.inputs.append({"kind": "key", "keys": list(args.get("keys") or []), "window_id": self.front,
                             "delivery": args.get("delivery_mode")})
         return self._result({"effect": "unverifiable"})

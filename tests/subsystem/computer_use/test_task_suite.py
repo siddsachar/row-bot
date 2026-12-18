@@ -272,11 +272,81 @@ def test_typing_stops_at_once_when_another_window_takes_the_keyboard(turn, deskt
 
     stopped = turn.call("type", text=words)
 
-    assert stopped.startswith("Error: Stopped typing: Notepad came to the front after 16 characters.")
+    assert stopped.startswith("Error: Stopped typing: Notepad took the keyboard. Mail has the first 16 of 52 characters.")
     assert desktop.window(601).control("Message").value == words[:16]
     # Not one key after the switch: Notepad got nothing.
     assert [(window, text) for window, text in desktop.typed] == [(601, words[:16])]
     assert desktop.window(701).control("Text editor").value == ""
+
+
+@pytest.mark.parametrize("words", ["Thanks for the photos from the weekend, see you soon", "See you at ten!!"])
+def test_typing_says_how_much_arrived_when_a_window_takes_the_keyboard_inside_a_batch(turn, desktop, words):
+    """About 10 of 464 characters reported as typed in Paint were in the other window (N22): the last batch too."""
+
+    turn.mode = "full"
+    click(turn, turn.call("screenshot", app="Mail"), "Message")
+    desktop.switch_front, desktop.stray = (1, 701), 10
+
+    stopped = turn.call("type", text=words)
+
+    assert desktop.window(601).control("Message").value == words[:6]
+    assert stopped.startswith(
+        f"Error: Stopped typing: Notepad took the keyboard. Mail has the first 6 of {len(words)} characters; the next "
+        "10 went to Notepad, so tell the person.")
+
+
+def test_typing_into_a_field_it_cant_read_says_what_it_doesnt_know(turn, desktop):
+    turn.mode = "full"
+    click(turn, turn.call("screenshot", app="Mail"), "Message")
+    desktop.window(601).control("Message").role = "Canvas"
+    desktop.switch_front, desktop.stray = (1, 701), 4
+
+    stopped = turn.call("type", text="Thanks for the photos from the weekend, see you soon")
+
+    assert "16 of 52 characters were typed, and up to the last 16 of them may have gone to Notepad." in stopped
+
+
+def test_a_shortcut_cua_cant_find_in_a_newer_windows_app_is_pressed_as_real_keys(turn, desktop):
+    turn.mode = "full"
+    turn.call("screenshot", app="Notepad")
+    desktop.no_shortcut = True
+    assert turn.call("key", keys="ctrl+a").startswith("Pressed Ctrl+A.")
+    assert desktop.inputs[-1] == {"kind": "key", "keys": ["ctrl", "a"], "window_id": 701, "delivery": "real"}
+    # What Row-Bot never presses it still never presses.
+    sent = len(desktop.inputs)
+    assert turn.call("key", keys="win+r").startswith("Blocked: ") and len(desktop.inputs) == sent
+
+
+def test_the_question_about_an_app_never_shows_another_apps_picture(turn, computer):
+    """"Let Row-Bot use Test note" came with the picture of Paint, the app in use before (N21)."""
+
+    seen: list[tuple] = []
+    turn.while_asked = lambda card: seen.append((card["args"]["app"], computer.ephemeral_picture(),
+                                                 computer.status_snapshot()["has_thumbnail"],
+                                                 computer.status_snapshot()["app"]))
+    turn.answers = [True, True]
+    turn.call("screenshot", app="Mail")
+    assert computer.ephemeral_picture() is not None
+    turn.call("screenshot", app="Notepad")
+    asked = [item for item in seen if item[0] == "Notepad"]
+    assert asked and set(asked) == {("Notepad", None, False, "Notepad")}
+    assert computer.ephemeral_picture() is not None and computer.status_snapshot()["app"] == "Notepad"
+
+
+def test_an_app_in_full_screen_on_a_mac_comes_forward_by_activating_it(turn, desktop, monkeypatch):
+    """Full screen has its own desktop, where Cua can't raise a window from here (T12)."""
+
+    turn.mode = "full"
+    monkeypatch.setattr("platform.system", lambda: "Darwin")
+    desktop.window(701).elsewhere = True
+    assert "\nNotepad · " in turn.call("screenshot", app="Notepad")
+    assert desktop.activated == [desktop.window(701).pid] and desktop.front == 701
+
+    desktop.window(701).elsewhere, desktop.switches_space, desktop.front = True, False, 601
+    sent = len(desktop.inputs)
+    refused = turn.call("screenshot", app="Notepad")
+    assert refused.startswith("Error: Notepad is in full screen or on another desktop, and macOS didn't switch to it")
+    assert "click Notepad in the Dock" in refused and len(desktop.inputs) == sent
 
 
 def test_a_window_that_comes_over_the_point_as_a_drag_begins_gets_no_press(turn, desktop):

@@ -157,7 +157,7 @@ def _result(done: str, shot: Any, thread_id: str) -> str:
 
 
 # Actions aimed at the latest picture: after the person used the computer, they wait for a fresh one.
-_AIMED = frozenset({"click", "double_click", "right_click", "type", "key", "scroll", "drag", "show"})
+_AIMED = frozenset({"click", "double_click", "right_click", "type", "key", "scroll", "drag"})
 
 
 def _paused_words(seconds: float) -> str:
@@ -192,8 +192,10 @@ def computer(
             _setup()
             service.begin(thread_id, generation_id)
             # The person's own mouse and keyboard pause Row-Bot; once they stop, it goes on by itself.
+            # A mark in the window it already works in sends no input: it waits for nobody, and finds its place itself.
+            marks = action == "show" and (not app or service.working_in(str(app)))
             with timing.phase("person"):
-                paused, fresh, still = service.settle(refresh=action in _AIMED)
+                paused, fresh, still = (0.0, None, False) if marks else service.settle(refresh=action in _AIMED)
             lead = _paused_words(paused)
             if still:
                 step.outcome = "person_busy"
@@ -215,10 +217,10 @@ def computer(
                 shot = service.screenshot(str(app or ""))
                 result = _result(lead + "Took a screenshot.", shot, thread_id)
             elif action == "show":
-                if app:
+                if app and not marks:
                     service.use(str(app))
-                result = lead + service.show(str(shape or "circle"), x=x, y=y, to_x=to_x, to_y=to_y,
-                                             text=str(text or ""))
+                said, now = service.show(str(shape or "circle"), x=x, y=y, to_x=to_x, to_y=to_y, text=str(text or ""))
+                result = lead + (_result(said, now, thread_id) if now is not None else said)
             else:
                 if app:
                     service.use(str(app))

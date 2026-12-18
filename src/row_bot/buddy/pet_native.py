@@ -24,6 +24,9 @@ logger = logging.getLogger(__name__)
 class PetNative(Protocol):
     def prepare(self, window: Any) -> bool: ...
     def set_click_through(self, window: Any, through: bool) -> bool: ...
+    def on_every_space(self, window: Any) -> None:
+        """Show the window on every desktop of a Mac, an app in full screen's own included."""
+        ...
     def place(self, window: Any, frame: Rect) -> bool: ...
     def cursor(self) -> tuple[float, float] | None: ...
     def frame(self, window: Any) -> Rect | None: ...
@@ -97,6 +100,9 @@ class _Windows:
         except Exception:
             logger.warning("Buddy pet: transparent window setup failed", exc_info=True)
             return False
+
+    def on_every_space(self, window: Any) -> None:
+        """Windows keeps an always-on-top window over an app in full screen by itself."""
 
     def set_click_through(self, window: Any, through: bool) -> bool:
         try:
@@ -260,6 +266,14 @@ class _Mac:
         except Exception:
             logger.warning("Buddy pet: first-click setup failed", exc_info=True)
             return False
+
+    def on_every_space(self, window: Any) -> None:
+        try:
+            # NSWindowCollectionBehavior: can join all Spaces, beside an app in full screen too, and stays out of
+            # the window cycle.
+            self.on_main(window.native.setCollectionBehavior_, (1 << 0) | (1 << 6) | (1 << 8))
+        except Exception:
+            logger.warning("Buddy's stage stays on one desktop", exc_info=True)
 
     def set_click_through(self, window: Any, through: bool) -> bool:
         try:

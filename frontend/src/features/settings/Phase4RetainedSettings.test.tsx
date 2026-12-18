@@ -1114,6 +1114,51 @@ it('a Mac step finished by Restart leaves the chat to Row-Bot, which carries it 
   expect(done).toHaveBeenCalledTimes(1);
 });
 
+it('ticks the check Row-Bot runs after a restart, and leaves the chat to Row-Bot', async () => {
+  vi.useFakeTimers();
+  try {
+    mutation.page = 'system';
+    const done = vi.fn();
+    const waiting = {
+      ...snapshot.system.computer_use,
+      platform: 'macos' as const,
+      enabled: true,
+      runtime_state: 'degraded',
+    };
+    const checked = {
+      ...snapshot,
+      system: {
+        ...snapshot.system,
+        computer_use: { ...waiting, runtime_state: 'ready' },
+      },
+    };
+    mutation.refreshSnapshot = vi.fn(async () => checked);
+    function Live() {
+      const [current, setCurrent] = useState(waiting);
+      return (
+        <ComputerUseSetup
+          computer={current}
+          mutation={{
+            ...mutation,
+            onSnapshot: (next) =>
+              setCurrent(next.system.computer_use as typeof waiting),
+          }}
+          onDone={done}
+          conversationId="chat-waiting"
+        />
+      );
+    }
+    render(<Live />);
+    expect(screen.getByRole('button', { name: 'Check setup' })).toBeVisible();
+    await act(() => vi.advanceTimersByTimeAsync(2000));
+    expect(screen.getByRole('switch', { name: 'Computer use' })).toBeChecked();
+    // Row-Bot carries the chat on after the restart: the card doesn't as well.
+    expect(done).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it('calls nothing when computer use was already set up as the steps open', () => {
   mutation.page = 'system';
   const done = vi.fn();

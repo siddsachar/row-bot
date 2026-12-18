@@ -236,6 +236,11 @@
   box-shadow: 0 2px 8px rgb(0 0 0 / 0.35);
   translate: -25% -25%;
 }
+/* A quick step still shows where it went: the ring stays a moment, then fades. */
+.browser-aim[data-leaving] {
+  opacity: 0;
+  transition: opacity 400ms var(--ease-out) 700ms;
+}
 @keyframes browser-aim-in {
   from {
     opacity: 0;
@@ -244,6 +249,10 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .browser-aim {
+    transition: none;
+  }
+  .browser-aim[data-leaving] {
+    opacity: 1;
     transition: none;
   }
   .browser-aim::before {

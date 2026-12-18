@@ -115,9 +115,12 @@ class HidPoll:
         self._quiet_until = 0.0
         self._escape_down = False
 
-    def step(self, now: float, since: float, escape: bool) -> None:
-        """One poll: *since* is the HID idle time in seconds, *escape* whether Esc is held."""
+    def step(self, now: float, since: float, escape: bool, *, keys_since: float = 0.0, on_pill: bool = False) -> None:
+        """One poll: *since* is the HID idle time in seconds, *escape* whether Esc is held. With the pointer *on_pill*
+        only the keyboard counts (*keys_since*, its own idle time): going to its Stop isn't taking over."""
 
+        if on_pill:
+            since = keys_since
         if self._watch.busy:
             self._quiet_until = now + self.QUIET_SECONDS
         fresh = since < self.ACTIVE_SECONDS or (self._previous is not None and since + 0.02 < self._previous)
@@ -294,6 +297,36 @@ class _PillArea:  # pragma: no cover - needs a real Windows desktop
         return rect is not None and rect[0] <= x < rect[2] and rect[1] <= y < rect[3]
 
 
+class _MacPillArea:  # pragma: no cover - needs a Mac
+    """macOS: whether the pointer is on Buddy's pill. Another process's window titles need a permission, so its
+    window is known by its size, floating above the apps' own."""
+
+    EVERY = 0.25
+
+    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
+        import Quartz
+
+        from row_bot.buddy.stage_host import PILL_HEIGHT, PILL_WIDTH
+
+        self._quartz, self._size, self._clock = Quartz, (PILL_WIDTH, PILL_HEIGHT), clock
+        self._looked = -1e9
+        self._rect: tuple[float, float, float, float] | None = None
+
+    def __call__(self) -> bool:
+        now = self._clock()
+        if now - self._looked >= self.EVERY:
+            self._looked, self._rect = now, None
+            for window in self._quartz.CGWindowListCopyWindowInfo(self._quartz.kCGWindowListOptionOnScreenOnly, 0) or ():
+                box = window.get("kCGWindowBounds") or {}
+                if window.get("kCGWindowLayer") and (box.get("Width"), box.get("Height")) == self._size:
+                    self._rect = box["X"], box["Y"], box["X"] + box["Width"], box["Y"] + box["Height"]
+                    break
+        if self._rect is None:
+            return False
+        point = self._quartz.CGEventGetLocation(self._quartz.CGEventCreate(None))
+        return self._rect[0] <= point.x < self._rect[2] and self._rect[1] <= point.y < self._rect[3]
+
+
 def _watch_windows(watch: InputWatch) -> None:  # pragma: no cover - needs a real Windows desktop
     import ctypes
     from ctypes import wintypes
@@ -350,11 +383,18 @@ def _watch_macos(watch: InputWatch, stop: threading.Event) -> None:  # pragma: n
     graphics.CGEventSourceSecondsSinceLastEventType.restype = ctypes.c_double
     graphics.CGEventSourceKeyState.argtypes = [ctypes.c_int32, ctypes.c_uint16]
     graphics.CGEventSourceKeyState.restype = ctypes.c_bool
-    hid, any_input, escape = 1, 0xFFFFFFFF, 53
+    hid, any_input, key_down, escape = 1, 0xFFFFFFFF, 10, 53
     poll = HidPoll(watch)
+    try:
+        on_pill = _MacPillArea()
+    except Exception:
+        logger.debug("The pill's place can't be read", exc_info=True)
+        on_pill = None
     while not stop.wait(0.05):
         poll.step(time.monotonic(), graphics.CGEventSourceSecondsSinceLastEventType(hid, any_input),
-                  bool(graphics.CGEventSourceKeyState(hid, escape)))
+                  bool(graphics.CGEventSourceKeyState(hid, escape)),
+                  keys_since=graphics.CGEventSourceSecondsSinceLastEventType(hid, key_down),
+                  on_pill=on_pill is not None and on_pill())
 
 
 def _monitor_area(near: list[float] | None) -> tuple[int, int, int, int, float] | None:
