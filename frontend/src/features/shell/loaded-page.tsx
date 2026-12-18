@@ -5,6 +5,7 @@ import {
   type ComponentType,
   type ReactNode,
 } from 'react';
+import { rowBotAnswers } from '../../api/stale-build';
 import { Button, ErrorState } from '../../ui/primitives';
 
 class PageLoadError extends Error {}
@@ -41,14 +42,6 @@ class PageBoundary extends Component<
   }
 }
 
-async function answers() {
-  try {
-    return (await fetch('/app-v2/', { cache: 'no-store' })).ok;
-  } catch {
-    return false;
-  }
-}
-
 /**
  * A page whose code loads when it's opened. When that fails (this device is
  * offline), the error stands in the page's place and the sidebar stays.
@@ -68,7 +61,7 @@ export function loadedPage<Props extends object = object>(
       try {
         return await load();
       } catch (cause) {
-        if (again && (await answers())) reload();
+        if (again && (await rowBotAnswers())) reload();
         failed = true;
         throw new PageLoadError('page_load_failed', { cause });
       }
