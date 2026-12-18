@@ -30,6 +30,7 @@ def _isolated_service():
 
 @pytest.fixture
 def service(tmp_path, monkeypatch):
+    import row_bot.agent  # noqa: F401 - the first turn loads it: no test's own wait pays for that.
     from row_bot import threads, tasks, agent_profiles
     from row_bot.application.client_platform import settle_background
     from row_bot.tools import registry as tools

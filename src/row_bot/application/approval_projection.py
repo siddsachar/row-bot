@@ -13,15 +13,11 @@ from row_bot.application.conversation_traces import (
 
 
 _RISK_CLASSES = {"low", "medium", "high", "critical"}
+_CONTROLS = re.compile(r"[\x00-\x08\x0b-\x1f]")  # Every control character but a new line and a tab.
 
 
 def _text(value: Any, maximum: int) -> str:
-    text = str(value or "").strip()[:maximum]
-    return "".join(
-        character
-        for character in text
-        if character in "\n\t" or ord(character) >= 32
-    )
+    return _CONTROLS.sub("", str(value or "").strip()[:maximum])
 
 
 # What one approval says it does. A longer text says it was cut, and how long it is, so nothing hides past its end.
