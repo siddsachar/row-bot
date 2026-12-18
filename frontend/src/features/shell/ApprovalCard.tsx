@@ -679,6 +679,8 @@ export default function ApprovalCard({
       Details
     </Button>
   );
+  // Auto never answers what a sandbox asks for.
+  const offersAuto = Boolean(onAllowInChat) && !view?.sandbox;
   // On a phone the choices beyond Deny and Approve, each saying what it does.
   const moreChoices: MenuAction[] = [
     ...(onLater
@@ -718,7 +720,7 @@ export default function ApprovalCard({
           },
         ]
       : []),
-    ...(onAllowInChat
+    ...(offersAuto
       ? [
           {
             label: 'Use Auto in this chat',
@@ -1069,7 +1071,7 @@ export default function ApprovalCard({
                   </Button>
                 </Hint>
               )}
-              {onAllowInChat && (
+              {offersAuto && (
                 <Hint label={AUTO_IN_CHAT}>
                   <Button
                     variant="ghost"

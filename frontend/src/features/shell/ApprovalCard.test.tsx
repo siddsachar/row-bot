@@ -1174,11 +1174,21 @@ it('names what a sandbox asks for as its own card does, shows all of it, and say
     },
     changed: true,
   });
-  render(<ApprovalCard id="approval-a" conversationId="conversation-a" />);
+  render(
+    <ApprovalCard
+      id="approval-a"
+      conversationId="conversation-a"
+      onAllowInChat={vi.fn()}
+    />,
+  );
 
   expect(
     await screen.findByText('Demo sandbox asks: Delete a file'),
   ).toBeVisible();
+  // Auto never answers for a sandbox, so its card doesn't offer it.
+  expect(
+    screen.queryByRole('button', { name: 'Use Auto in this chat' }),
+  ).toBeNull();
   expect(screen.getByText(/notes-552\.txt/)).toBeVisible();
   expect(
     screen.getByText(/This changed while you were deciding/),
