@@ -447,6 +447,33 @@ it('retains an uncertain original and checks it without another review', async (
   expect(props.review).toHaveBeenCalledTimes(1);
 });
 
+it('stops waiting for an action that was cut short, and says where to look', async () => {
+  const props = options();
+  props.execute
+    .mockRejectedValueOnce(Error('synthetic response loss'))
+    .mockRejectedValueOnce({ code: 'channel_test_cut_short' });
+  render(<ChannelSettings {...props} />);
+  await openSyntheticChannel();
+  fireEvent.click(
+    await screen.findByRole('button', { name: 'Connect Synthetic Slack' }),
+  );
+  fireEvent.click(
+    await screen.findByRole('button', {
+      name: 'Check original channel action',
+    }),
+  );
+  await screen.findByText(
+    'This may have been sent. Check the channel before you try again.',
+  );
+  fireEvent.click(
+    screen.getByRole('button', { name: 'Connect Synthetic Slack' }),
+  );
+  await waitFor(() => expect(props.execute).toHaveBeenCalledTimes(3));
+  expect(props.execute.mock.calls[2][0].command_id).not.toBe(
+    props.execute.mock.calls[0][0].command_id,
+  );
+});
+
 it('shows a pairing code after one explicit click', async () => {
   const props = options();
   props.execute.mockImplementationOnce(async (command) => ({

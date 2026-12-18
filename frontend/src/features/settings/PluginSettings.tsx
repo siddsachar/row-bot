@@ -1,4 +1,5 @@
 import { useEffect, useSyncExternalStore } from 'react';
+import { cutShort } from '../../api/errors';
 import { Button, Field, Input, Select, Toggle } from '../../ui/primitives';
 import { humanizeToken } from '../../ui/format';
 import { ConnectSheet, type ConnectStep } from './ConnectSheet';
@@ -435,10 +436,13 @@ export default function PluginSettings({
             'The original plugin change is unconfirmed. Check it before making another change.',
         });
       }
-    } catch {
+    } catch (cause) {
+      const ended = cutShort(cause);
       session.update({
         busy: '',
+        ...(ended ? { pending: null, selected: null } : {}),
         message:
+          ended ||
           'The original plugin change is unconfirmed. Check it before making another change.',
       });
     }

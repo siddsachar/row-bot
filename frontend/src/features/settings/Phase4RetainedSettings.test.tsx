@@ -2079,13 +2079,7 @@ it('recovers an interrupted tunnel command from its original receipt after remou
   mutation.execute = vi.fn(async () => {
     throw new Error('synthetic response lost');
   });
-  mutation.receipt = vi.fn(async (commandId) => ({
-    command_id: commandId,
-    status: 'partial' as const,
-    code: 'settings_save_unconfirmed',
-    settings_revision: null,
-    snapshot: null,
-  }));
+  mutation.receipt = vi.fn().mockRejectedValue({ code: 'operation_cut_short' });
   mutation.refreshSnapshot = vi.fn(async () => snapshot);
   const first = render(
     <SystemSnapshotPanel
@@ -2119,22 +2113,9 @@ it('recovers an interrupted tunnel command from its original receipt after remou
   ).toBeInTheDocument();
   expect(vi.mocked(mutation.review).mock.calls.length).toBe(priorReviews);
   fireEvent.click(screen.getByRole('button', { name: 'Check again' }));
-  expect(
-    await screen.findByRole('button', { name: 'Inspect current tunnel state' }),
-  ).toBeInTheDocument();
-  fireEvent.click(
-    screen.getByRole('button', { name: 'Inspect current tunnel state' }),
-  );
-  expect(
-    await screen.findByRole('button', { name: 'Try another tunnel action' }),
-  ).toBeInTheDocument();
-  expect(
-    screen.getByText(/Current saved restart choice: disabled/),
-  ).toBeInTheDocument();
+  expect(await screen.findByText(/This was cut short/)).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Check again' })).toBeNull();
   expect(mutation.refreshSnapshot).toHaveBeenCalledTimes(1);
-  fireEvent.click(
-    screen.getByRole('button', { name: 'Try another tunnel action' }),
-  );
   expect(
     screen.getByRole('button', { name: 'Start public link' }),
   ).toBeInTheDocument();
@@ -2273,6 +2254,23 @@ it('checks the original receipt instead of replaying an uncertain save', async (
   expect(execute).toHaveBeenCalledTimes(1);
   expect(mutation.onSnapshot).toHaveBeenCalledWith(
     expect.objectContaining({ revision: 'settings-b' }),
+  );
+});
+
+it('stops waiting for a save that was cut short and shows what is saved now', async () => {
+  mutation.execute = vi.fn().mockRejectedValue({ code: 'operation_uncertain' });
+  mutation.receipt = vi.fn().mockRejectedValue({ code: 'operation_cut_short' });
+  mutation.refreshSnapshot = vi.fn(async () => snapshot);
+  renderSetting('system');
+  const field = screen.getByLabelText('Blocked commands');
+  fireEvent.change(field, { target: { value: 'medium' } });
+  fireEvent.keyDown(field, { key: 'Enter' });
+  fireEvent.click(await screen.findByRole('button', { name: 'Check again' }));
+  expect(await screen.findByText(/This was cut short/)).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Check again' })).toBeNull();
+  expect(screen.getByLabelText('Blocked commands')).toBeEnabled();
+  await waitFor(() =>
+    expect(mutation.onSnapshot).toHaveBeenCalledWith(snapshot),
   );
 });
 

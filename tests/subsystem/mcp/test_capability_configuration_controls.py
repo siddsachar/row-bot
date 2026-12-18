@@ -393,7 +393,7 @@ def test_equal_bytes_replacement_never_proves_uncertain_publication(owner, monke
         config.save_config(config.load_config())
 
 
-def test_failed_publication_retains_durable_proof_and_blocks_missing_recreation(
+def test_a_failed_publication_keeps_its_proof_and_the_next_save_puts_the_file_back(
     owner, monkeypatch
 ):
     from row_bot.developer import edits
@@ -425,10 +425,14 @@ def test_failed_publication_retains_durable_proof_and_blocks_missing_recreation(
     proof = receipt["_mcp_configuration"]["publication"]
     retained = owner / ".row-bot-edit-recovery" / proof["command_id"] / "previous"
     assert retained.read_bytes() == before and not config.CONFIG_PATH.exists()
-    assert controls.read_mcp_configuration().availability == "recovery_required"
-    with pytest.raises(config.McpConfigurationError, match="recovery_required"):
-        config.save_config(config.load_config())
-    assert not config.CONFIG_PATH.exists() and retained.read_bytes() == before
+    monkeypatch.setattr(edits, "_rename_edit_no_replace", original_rename)
+    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(owner))
+    with pytest.raises(config.McpConfigurationError, match="revision_conflict"):
+        config.save_config({})  # Never the defaults over settings that were only set aside.
+    assert config.CONFIG_PATH.read_bytes() == before
+    cfg["servers"]["Original"]["enabled"] = True
+    config.save_config(cfg)
+    assert config.read_saved_configuration().document["servers"]["Original"]["enabled"] is True
 
 
 def test_final_authority_recheck_retains_original_when_nonce_expires(owner):
@@ -447,16 +451,12 @@ def test_final_authority_recheck_retains_original_when_nonce_expires(owner):
     assert len(calls) >= 3 and all(review == calls[0] for review in calls)
 
 
-def test_unknown_pending_overflow_and_query_failure_never_means_safe_empty(
+def test_a_running_change_and_a_failed_query_never_mean_safe_empty(
     owner, monkeypatch
 ):
     from row_bot.runtime import admissions
 
-    monkeypatch.setattr(
-        admissions,
-        "read_unfinished_target_commands",
-        lambda *_a, **_k: {"items": [], "overflow": True},
-    )
+    monkeypatch.setattr(admissions, "target_held", lambda *_a, **_k: True)
     assert controls.read_mcp_configuration().availability == "recovery_required"
     with pytest.raises(config.McpConfigurationError, match="recovery_required"):
         config.save_config({})
@@ -464,7 +464,7 @@ def test_unknown_pending_overflow_and_query_failure_never_means_safe_empty(
     def unavailable(*_a, **_k):
         raise admissions.AdmissionError("command_metadata_unavailable")
 
-    monkeypatch.setattr(admissions, "read_unfinished_target_commands", unavailable)
+    monkeypatch.setattr(admissions, "target_held", unavailable)
     assert controls.read_mcp_configuration().availability == "unavailable"
     with pytest.raises(config.McpConfigurationError, match="recovery_unavailable"):
         config.save_config({})

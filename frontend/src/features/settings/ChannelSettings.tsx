@@ -20,6 +20,7 @@ import {
   Toggle,
   type MenuAction,
 } from '../../ui/primitives';
+import { cutShort } from '../../api/errors';
 import { ModalTask } from '../../ui/overlays';
 import { QrCode } from '../../ui/QrCode';
 import { AppLink } from '../../ui/app-link';
@@ -687,11 +688,14 @@ export default function ChannelSettings({
         });
       }
       return false;
-    } catch {
+    } catch (cause) {
+      const ended = cutShort(cause);
       if (session.getSnapshot().active)
         session.update({
           busy: '',
+          ...(ended ? { pending: null } : {}),
           message:
+            ended ||
             'The outcome is uncertain. Check the original action before making another change.',
         });
       return false;

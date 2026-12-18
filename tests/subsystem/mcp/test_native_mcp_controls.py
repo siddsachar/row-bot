@@ -369,7 +369,7 @@ def test_atomic_publication_failure_does_not_advance_legacy_cache(owner, monkeyp
         owner[0].set_enabled("mcp", True)
     assert owner[0]._enabled["mcp"] is False
     assert configuration.configuration_path().read_bytes() == before
-    assert controls.read_native_mcp_state().availability == "recovery_required"
+    assert controls.read_native_mcp_state().availability == "available"  # The failed save holds up no other.
 
 
 def test_concurrent_original_requests_publish_once(owner, monkeypatch):

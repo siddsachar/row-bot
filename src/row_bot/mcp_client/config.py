@@ -24,6 +24,7 @@ from row_bot.application.live_updates import publishes as _publishes_live
 from row_bot.data_paths import get_row_bot_data_dir
 from row_bot.mcp_client.logging import log_event
 from row_bot.mcp_client import targets
+from row_bot.runtime import admissions
 
 DATA_DIR = get_row_bot_data_dir(create=False)
 CONFIG_PATH = DATA_DIR / "mcp_servers.json"
@@ -69,16 +70,15 @@ def configuration_transaction() -> Iterator[None]:
 
 def configuration_recovery_required(*, excluding: tuple[str, str] | None = None, target: dict | None = None) -> bool:
     """Consult only bounded canonical receipts; uncertainty never means empty."""
-    from row_bot.runtime import admissions
     try:
-        pending = admissions.read_unfinished_target_commands(targets.admission_target(target), limit=32)
+        return admissions.target_held(targets.admission_target(target), excluding=excluding)
     except admissions.AdmissionError:
         raise McpConfigurationError("mcp_configuration_recovery_unavailable") from None
-    return pending["overflow"] or any(
-        (row["owner_id"], row["key"]) != excluding for row in pending["items"])
 
 
 def require_configuration_write_available(*, excluding: tuple[str, str] | None = None, target: dict | None = None) -> None:
+    if admissions.close_leftovers(targets.admission_target(target)):
+        raise McpConfigurationError("revision_conflict")  # The file was missing until now: read it again first.
     if configuration_recovery_required(excluding=excluding, target=target):
         raise McpConfigurationError("mcp_configuration_recovery_required")
 
@@ -325,9 +325,9 @@ def _read_settled(attempts: int = 5) -> Any:
             time.sleep(0.05 * (attempt + 1))
 
 
+@admissions.working
 def save_config(config: dict[str, Any]) -> None:
     """Keep the legacy setter contract on the canonical contained publication."""
-    from row_bot.runtime import admissions
     with _CONFIG_LOCK:
         require_configuration_write_available()
         current = read_saved_configuration()

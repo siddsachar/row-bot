@@ -6,7 +6,7 @@ import type {
   KnowledgeSettingsSnapshot,
   WikiSettingsSnapshot,
 } from '../../api/types';
-import { clientError } from '../../api/errors';
+import { clientError, cutShort } from '../../api/errors';
 import {
   Brain,
   BrushCleaning,
@@ -199,9 +199,17 @@ export default function MemorySettings({
         setError(
           'The memory setting outcome is still uncertain. No action was repeated.',
         );
-    } catch {
+    } catch (cause) {
+      const ended = cutShort(cause);
+      if (ended) {
+        setMemoryCommand(null);
+        void settingsMutation
+          .refreshSnapshot?.()
+          .then(settingsMutation.onSnapshot, () => undefined);
+      }
       setError(
-        'The memory setting outcome is still uncertain. No action was repeated.',
+        ended ||
+          'The memory setting outcome is still uncertain. No action was repeated.',
       );
     } finally {
       setMemoryPending(false);
@@ -247,9 +255,16 @@ export default function MemorySettings({
     if (!maintenance || !deletePending) return;
     try {
       finish(await maintenance.receipt(deletePending));
-    } catch {
+    } catch (cause) {
+      const ended = cutShort(cause);
+      if (ended) {
+        setDeletePending(null);
+        setReview(null);
+        onMutation?.();
+      }
       setError(
-        'The deletion outcome is still unconfirmed. No action was repeated.',
+        ended ||
+          'The deletion outcome is still unconfirmed. No action was repeated.',
       );
     }
   }

@@ -270,6 +270,22 @@ it('retains one uncertain original across remount and never creates a second com
   expect(props.review).toHaveBeenCalledTimes(1);
 });
 
+it('stops waiting for a plugin change that was cut short', async () => {
+  const props = options();
+  props.execute
+    .mockRejectedValueOnce(Error('response lost'))
+    .mockRejectedValueOnce({ code: 'operation_cut_short' });
+  await manage(props);
+  fireEvent.click(screen.getByRole('switch', { name: 'Plugin enabled' }));
+  fireEvent.click(
+    await screen.findByRole('button', { name: 'Check original plugin change' }),
+  );
+  await screen.findByText(/This was cut short/);
+  expect(
+    screen.queryByRole('button', { name: 'Check original plugin change' }),
+  ).toBeNull();
+});
+
 it('tombstones pending secrets and commands when authentication is lost', async () => {
   const props = options();
   let resolve!: (value: PluginReceipt) => void;
