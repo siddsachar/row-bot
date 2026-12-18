@@ -15,6 +15,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
 
 from row_bot.voice.agent_bridge import realtime_bridge_tool_declarations
+from row_bot.voice.closing import close_apart
 from row_bot.voice.live_front import RUN_ANSWER, RUN_STATUS, front_instructions
 from row_bot.voice.live_relay import LiveOutput, connect_socket
 from row_bot.voice.provider_base import VoiceProviderStatus, live_voice_status, provider_api_key
@@ -60,7 +61,11 @@ class GrokVoiceProvider:
             raise RuntimeError("xAI API key is not configured.")
         socket = await connect(GROK_VOICE_URL, headers={"Authorization": f"Bearer {api_key}"})
         relay = GrokRelay(socket)
-        await relay.send(self.session_update(instructions=instructions))
+        try:
+            await relay.send(self.session_update(instructions=instructions))
+        except BaseException:  # Cut off too: nobody else has the connection to close it.
+            close_apart(relay.close)
+            raise
         return relay
 
 
