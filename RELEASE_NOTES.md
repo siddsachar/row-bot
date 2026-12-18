@@ -171,6 +171,8 @@ find. 5.5.2 arrives through background updates. If the Updates page keeps loadin
 - **Windows PowerShell** - the version Row-Bot reports comes from PowerShell itself, not an out-of-date registry
   entry. (#1461)
 - **Pages that reload** - a page closing a sheet as it reloads no longer hangs. (#1482)
+- **OpenAI Realtime** - Live voice says Listening only once the call is connected, so your first words aren't lost.
+  (#1516)
 - **Voice after a reload** - if the page closes or reloads while you talk, Talk starts again at once. It could say
   voice was busy for up to six minutes.
 - **Steps you opened stay open** - steps you open while Row-Bot works no longer close when the reply ends.
