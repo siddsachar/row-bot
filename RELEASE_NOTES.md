@@ -51,11 +51,11 @@ find. 5.5.2 arrives through background updates. If the Updates page keeps loadin
   is reported as closed, not as an error. (#1473)
 - **A dialog's buttons come first** - when an app asks something in its own window, such as Paint's "Do you want to
   save your work?", Row-Bot sees that question's buttons first, however many controls the rest of the window has.
-  (#PRNUM)
+  (#1509)
 - **App names you know** - Buddy's pill, approvals and Row-Bot's replies say "Paint" and "Microsoft Edge", not
-  "mspaint" and "msedge". (#PRNUM)
+  "mspaint" and "msedge". (#1509)
 - **Long web pages** - in its own browser, Row-Bot now reads the part of a long page that's in view first, so scrolling
-  down brings the links and buttons there. (#PRNUM)
+  down brings the links and buttons there. (#1509)
 - **Easier permissions on a Mac** - setup has a new step, Allow on this Mac. Each missing permission has its own
   Allow, which shows macOS's own prompt, and a live checklist ticks itself as you switch each one on. If you said no,
   press Allow again: it also opens the exact System Settings page. macOS asks once more the first time Row-Bot looks
