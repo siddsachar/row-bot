@@ -9,7 +9,6 @@ from __future__ import annotations
 import codecs
 import os
 import threading
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
