@@ -149,8 +149,8 @@ Download the latest Row-Bot for your system from [GitHub Releases](https://githu
 | System | Download | Size |
 | --- | --- | --- |
 | Windows 10 or 11, 64-bit | `Row-Bot-X.Y.Z-Windows-x64.exe` | about 420 MB |
-| macOS 14 (Sonoma) or newer, Apple silicon | `Row-Bot-X.Y.Z-macOS-arm64.dmg` | about 930 MB |
-| Linux x86_64 (glibc) | the one-line installer, or `Row-Bot-X.Y.Z-Linux-x86_64.tar.gz` | about 790 MB |
+| macOS 14 (Sonoma) or newer, Apple silicon | `Row-Bot-X.Y.Z-macOS-arm64.dmg` | about 640 MB |
+| Linux x86_64 (glibc) | the one-line installer, or `Row-Bot-X.Y.Z-Linux-x86_64.tar.gz` | about 810 MB |
 
 Ollama is optional; you only need it for models that run on your own computer.
 
@@ -516,7 +516,7 @@ The model is billed by whoever provides it: a ChatGPT or Claude plan is the subs
 
 - **Memory:** with an 8 GB limit, everything fits, local speech-to-text included. **Settings › System** shows **Memory … of 8 GB**. If Row-Bot ever restarts for lack of memory, Home and Monitor say so, with **Raise the memory limit**. [Row-Bot Restarted: Out Of Memory](/docs/troubleshooting/hosted#row-bot-restarted-out-of-memory) explains.
 - **On Railway's trial (1 GB):** chats, memory and schedules work; browser tasks and local speech-to-text need the Hobby plan. Row-Bot says so, with **Upgrade in Railway**.
-- **Space:** a Hobby volume holds up to 5 GB. Row-Bot's search model (641 MB) and local speech-to-text (464 MB) come to about 1.7 GB in the first hour with the rest of Row-Bot's data, which leaves about 3 GB for your conversations, documents and workspaces. Railway's volume view shows how full it is.
+- **Space:** a Hobby volume holds up to 5 GB. Row-Bot's search model (671 MB) and local speech-to-text (486 MB) come to about 1.7 GB in the first hour with the rest of Row-Bot's data, which leaves about 3 GB for your conversations, documents and workspaces. Railway's volume view shows how full it is.
 
 ## Backups And Moving
 
@@ -610,9 +610,9 @@ The links at the bottom import from Hermes or OpenClaw, or set up private knowle
 
 ## Install Private Knowledge Search
 
-Row-Bot can search your memories and documents by meaning with **Mixedbread Embed Large v1**, a separate local model for semantic memory and document search. It is a 675 MB download from Hugging Face and is not the model that writes chat responses.
+Row-Bot can search your memories and documents by meaning with **Mixedbread Embed Large v1**, a separate local model for semantic memory and document search. It is a 671 MB download from Hugging Face and is not the model that writes chat responses.
 
-Install it from **Settings › Documents** (Setup Center's **Set up private knowledge embeddings** link goes there). Under **Index health and maintenance**, **Search model files** offers **Download** for the first install, **Retry** to load an already cached model again, and **Repair** to replace a damaged download. Files go into Row-Bot's private cache; documents and memories are not uploaded, and normal recall stays offline after the download. Docker keeps this cache in its named `/data` volume.
+Install it from **Settings › Documents** (Setup Center's **Set up private knowledge embeddings** link goes there). Under **Index health and maintenance**, **Search model files** offers **Download** for the first install. After that it offers **Repair**, which replaces a damaged download, and **Retry** when the model didn't load. Files go into Row-Bot's private cache; documents and memories are not uploaded, and normal recall stays offline after the download. Docker keeps this cache in its named `/data` volume.
 
 Until it is installed, Row-Bot continues with bounded lexical and graph fallback, so chat and memory do not stop working. Rebuild the document and memory vectors after changing the search model.
 
@@ -1935,6 +1935,12 @@ A rule applies under **Ask** and **Auto** (it skips the reviewer), never under *
 
 A setting Row-Bot would change, such as the Dream Cycle hours or turning on a tool, asks on a card that shows what it is now and what it becomes, with **Show in Settings**. Under **Auto**, turning on Shell, file tools, Browser, Computer use or MCP apps always asks you. After the change, its card offers **Undo**. See [Ask Row-Bot About Row-Bot](/docs/chat/about-row-bot).
 
+### Changing Files In The Workspace
+
+Row-Bot changes part of a text file in place: it replaces exact text and leaves the rest of the file, its encoding and its line endings as they were. If the text isn't there, or is there more than once, nothing changes and Row-Bot is told which edit failed. Several edits of one file are all made, or none.
+
+Writing a whole file says how many lines it had and has now. A write that would drop more than a third of a long file (and at least 50 lines, or about 8,000 characters) stops and leaves the file alone, unless Row-Bot says the file is meant to be that short. Neither asks inside the workspace. Both come with **Write files**, one of the file tools' allowed operations in **Settings › System**.
+
 ### Files Outside The Workspace
 
 Row-Bot's file tools work in the workspace folder. Give a full path elsewhere on this computer, such as `D:\Videos\trip.mp4`, and they ask first by the approval level, the card saying **Outside the workspace** and naming the paths. Row-Bot's own data folder is never read or changed this way. The video and picture tools take such a path too and read the file where it is, asking the same way; saving an edit and sending a file use the workspace, so Row-Bot copies a file in or out first (which asks).
@@ -2056,11 +2062,11 @@ Three tools make the pieces a video needs, on this computer, and save each in th
 
 - **Voice files** (`speak`): Row-Bot's local voice reads a script whole, never cut short like a spoken reply. Choose a voice and a speed, and say how to pronounce words (for example "Qwen" as "Kwen"). It needs the Kokoro voice from **Settings › Voice**.
 - **Music** (`make_music`): original, royalty-free background music for a video's length, made on this computer from no samples. Pick a mood (calm, upbeat, focused or warm) and the moments it should build.
-- **Transcripts** (`transcribe`): local Whisper writes down what's said in a recording or a clip, with each line's time, and saves subtitles (`.srt`). It needs the Whisper model from **Settings › Voice** and ffmpeg.
+- **Transcripts** (`transcribe`): local Whisper writes down what's said in a recording or a clip, with each line's time, and saves subtitles (`.srt`). It needs the Whisper model: Row-Bot asks to download it the first time, or install it in **Settings › Voice**. It doesn't need ffmpeg.
 
 ### ffmpeg
 
-Video editing uses [ffmpeg](https://ffmpeg.org). Row-Bot doesn't include it: it uses the ffmpeg already on this computer (on `PATH`) when there is one. Otherwise, the first time it's needed, Row-Bot asks "Video editing needs ffmpeg (about 30 MB) from PyPI. Download it now?" as a network download: **Ask** asks, **Auto**'s reviewer may approve it when you asked for an edit, **Hands-off** allows it, and **Block** refuses.
+Video editing uses [ffmpeg](https://ffmpeg.org). Row-Bot doesn't include it: it uses the ffmpeg already on this computer (on `PATH`) when there is one. Otherwise, the first time it's needed, Row-Bot asks "Video editing needs ffmpeg (about 30 MB) from PyPI. Download it now?" (about 20 MB on a Mac) as a network download: **Ask** asks, **Auto**'s reviewer may approve it when you asked for an edit, **Hands-off** allows it, and **Block** refuses.
 
 - It downloads the `imageio-ffmpeg` 0.6.0 package for this computer from PyPI (`files.pythonhosted.org`) by its exact address, checks it against fingerprints saved in Row-Bot, and keeps only its ffmpeg program in Row-Bot's data folder. Nothing is installed with pip, and Row-Bot's own files aren't changed.
 - **Licence**: these ffmpeg programs are free software under the GNU GPL (version 3 or later on Windows and Linux, version 2 or later on Macs with Apple silicon). Row-Bot runs ffmpeg as a separate program; the source is at [ffmpeg.org](https://ffmpeg.org/download.html).
@@ -2069,7 +2075,7 @@ Video editing uses [ffmpeg](https://ffmpeg.org). Row-Bot doesn't include it: it 
 
 ### Python For Your Projects
 
-Row-Bot's own Python never runs your code. When a command needs Python (`python`, `python3`, `pip` or `py`) and this computer has none, Row-Bot asks once: "Install Python for your projects?" (Python 3.13, about 70 MB, kept in its models folder). **Ask** asks, **Auto**'s reviewer may approve it, **Hands-off** allows it, and **Block** refuses.
+Row-Bot's own Python never runs your code. When a command needs Python (`python`, `python3`, `pip` or `py`) and this computer has none, Row-Bot asks once: "Install Python for your projects?" (Python 3.13, 22 to 35 MB, kept in its models folder). **Ask** asks, **Auto**'s reviewer may approve it, **Hands-off** allows it, and **Block** refuses.
 
 - [uv](https://docs.astral.sh/uv/), Row-Bot's own copy that app connections use too, downloads Python 3.13 from GitHub, checks it against the fingerprint uv ships with, and keeps it in the models and runtimes folder. It adds nothing to your user folder's programs or the Windows registry, and your own uv settings aren't used.
 - It's yours to use: `pip install` works in it.
@@ -3581,8 +3587,8 @@ Computer use is off by default. It works in Row-Bot on this computer: in a chat,
 
 1. Open **Settings › System** and choose **Browser and computer use › Set up…**.
 2. Under **Desktop apps**, read the notice about Cua Driver (the open-source program Row-Bot uses for the mouse, keyboard and window pictures) and accept it if you agree.
-3. Choose **Install Cua Driver**. Row-Bot downloads the reviewed Cua Driver 0.20.0 for your computer, checks its SHA-256 and keeps it in Row-Bot's data folder.
-4. On a Mac, **Allow on this Mac** asks for **Accessibility** and **Screen Recording**: choose **Allow**, then turn on Row-Bot in each list macOS shows (the button beside each one opens it). The list ticks each one as it's allowed. macOS turns on Screen Recording once Row-Bot restarts: choose **Restart to finish**, and a chat that was waiting carries on by itself. If Row-Bot isn't in a list, **Row-Bot isn't in the list?** shows it in Finder to drag in. Then choose **Check setup**. The first time Row-Bot looks at your screen, macOS asks once more, about skipping the window picker: choose **Allow**.
+3. Choose **Install Cua Driver**. The size is beside it: 25 to 27 MB on Windows, 65 MB on a Mac. Row-Bot downloads the reviewed Cua Driver 0.20.0 for your computer, shows how far it is, checks its SHA-256 and keeps it in Row-Bot's data folder.
+4. On a Mac, **Allow on this Mac** lists **Accessibility** and **Screen Recording**: choose **Allow** beside each one, choose **Open System Settings** in macOS's message, then turn on Row-Bot. If you said no or no message came, choose **Allow** again, which also opens that list. Each one ticks as it's allowed. If Row-Bot needs a restart to use them, the step shows **Restart to finish**: choose it. Row-Bot opens again on the chat that was waiting, which carries on by itself. If Row-Bot isn't in a list, **Row-Bot isn't in the list?** shows it in Finder to drag in. Otherwise, choose **Check** under **Check setup**. The first time Row-Bot looks at your screen, macOS asks once more, about skipping the window picker: choose **Allow**.
 5. Turn on **Computer use**. **Test with Calculator** opens Calculator and takes a picture of it to show it works.
 
 If you ask Row-Bot to use an app before computer use is set up, the chat shows these same steps on a card. Only you press them, at any approval level, Hands-off included. Once it's ready, the chat carries on with your request.
@@ -3636,7 +3642,7 @@ For the exact allowlist and reviewed dependency record, see [Computer Use: archi
 - **"Windows didn't let Row-Bot bring … to the front"**: unlock the screen, or click the app's window once, then ask again.
 - **"Row-Bot is using the computer in another chat"**: wait for that reply to finish, or stop it there (or press Esc).
 - **No window found**: Row-Bot lists open windows with their titles; name the app, or words from its window's title. It can open an app by its name after asking.
-- On a Mac, if Row-Bot reports missing permission, the chat's step shows **Allow on this Mac**: turn on Row-Bot in each list, then **Restart to finish** if it asks.
+- On a Mac, if Row-Bot reports missing permission, the chat's step shows **Allow on this Mac**: choose **Allow** beside each missing one and turn on Row-Bot, then **Restart to finish** if it asks.
 - On a Mac, if Row-Bot is on in a list but the step doesn't tick, macOS gave the permission to another copy of Row-Bot (the step names it): in the list, select Row-Bot, remove it with −, then add this copy with +.
 
 ## Monitor
@@ -3885,7 +3891,7 @@ When extraction is enabled, Row-Bot reads what you said in eligible conversation
 
 Search combines the available lexical, vector, and graph signals to choose candidates relevant to a later request. Only memories about what the request is about are brought in, a few at most, and often none.
 
-Vector search uses an embedding model, which is separate from the chat model. The recommended local one is Mixedbread Embed Large v1, a 675 MB download you install from Settings › Documents. Until it is installed, or while it is unavailable or still loading, Row-Bot continues with bounded lexical and graph fallback instead of silently downloading during a chat. Install, retry, or repair the local model later in [Documents Settings](/docs/settings/documents), then rebuild document and memory vectors after changing models. Cloud embeddings are an explicit alternative that sends indexed text to the selected provider.
+Vector search uses an embedding model, which is separate from the chat model. The recommended local one is Mixedbread Embed Large v1, a 671 MB download you install from Settings › Documents. Until it is installed, or while it is unavailable or still loading, Row-Bot continues with bounded lexical and graph fallback instead of silently downloading during a chat. Install, retry, or repair the local model later in [Documents Settings](/docs/settings/documents), then rebuild document and memory vectors after changing models. Cloud embeddings are an explicit alternative that sends indexed text to the selected provider.
 
 The source record matters. A graph relation or memory should remain traceable to the conversation, document, or process that produced it. Correct the underlying Knowledge record before rebuilding derived indexes or Wiki Vault pages.
 
@@ -4185,7 +4191,11 @@ The desktop pet requires the native Windows or macOS application. Browser/server
 
 ## Message The Selected Thread
 
-Click Buddy to open its bubble. Buddy also opens it by itself for an approval, a question, a response that failed or was interrupted, and a finished reply (which tucks away again after a few seconds unless you are typing in it). Press Esc or click Buddy to close it.
+Click Buddy on the desktop to open its bubble. Buddy also opens it by itself for an approval, a question, and a response that failed or was interrupted; it then stays open until you close it. Press Esc or click Buddy to close it.
+
+When a reply finishes while the bubble is closed, Buddy shows one short line beside it instead, such as "Done: Your trip is planned". The line fades after a few seconds; click it to open the bubble and read the reply.
+
+Inside Row-Bot's window Buddy opens no bubble for a reply, finished or failed. It reacts, and the reply or the error is in the chat.
 
 The title at the top of the bubble identifies the thread that will receive your next message. Buddy follows the conversation selected in the main Row-Bot window: switch conversations there and Buddy switches with you. The smaller line shows whether that thread is a Chat, Code, or Design conversation and what it is doing. If no thread is selected, Buddy follows your most recent conversation.
 
@@ -4529,7 +4539,7 @@ After refreshing the MiniMax catalog, select **MiniMax H3 Image** or **MiniMax H
 
 ## Local
 
-**Local** lists every way models run on this computer, with equal weight: Ollama, LM Studio, vLLM and llama.cpp servers you connected, and Row-Bot's own download. Each row says whether it is connected and how many models are installed; **Manage** opens it in Settings › Providers. The **+** icon (**Add a way to run models locally**) shows every way as a row with **Set up** (the server form with that runtime picked, or Row-Bot's download) and **Get it** (the runtime's own site).
+**Local** lists every way models run on the computer Row-Bot runs on, with equal weight: Ollama, LM Studio, vLLM and llama.cpp servers you connected, and Row-Bot's own download. Each row says whether it is connected and how many models are installed; **Manage** opens it in Settings › Providers. The **+** icon (**Add a way to run models locally**) shows every way as a row with **Set up** (the server form with that runtime picked, or Row-Bot's download) and **Get it** (the runtime's own site). A model server that is already running but not connected says **Running on port …** with how many models it lists, and **Connect** adds it.
 
 **Download with Row-Bot (llama.cpp)** is one entry among them, shown once something is downloaded. Its line says what it runs on (for example "NVIDIA GeForce RTX 4070 (12 GB) · NVIDIA (CUDA 13)") and whether it is ready, running or downloading, and how much disk it takes.
 
@@ -4641,7 +4651,7 @@ Open **Settings**, then choose **Voice** in the **Models** group, or search for 
 - **When you pause** sets how soon Row-Bot answers after you stop speaking: **Give me time**, **Balanced** (the default) or **Answer quickly**.
 - **Push to talk** makes Row-Bot listen only while you hold **Hold to talk** in the voice bar, or hold **Space** while you aren't typing in Row-Bot's window. With it on, the Windows and Mac apps add **Hold a key to talk** (**Off**, the default, **Ctrl + Alt + Space**, **Ctrl + Shift + Space** or **F13**; on a Mac, **Control + Option + Space**, **Control + Shift + Space** or **F13**): that key works while voice is open, even when another app is in front. It is kept on this computer, and needs no permission on a Mac.
 - **On a phone** says when a phone stops listening (see [Phones](/docs/voice-and-buddy/#home-and-phones)).
-- **Faster speech models** (under **Talk**) lists the speech models Row-Bot can download for Talk, with the one recommended for this computer first and why: **Moonshine Base** (111 MB, English) on a processor or a Mac, **Nemotron Speech Streaming** (464 MB, English) on an NVIDIA graphics card the speech runtime can use. A faster speech model writes your words down as you speak, so your side of the captions appears live and Row-Bot answers sooner after you stop. Nothing downloads until you press **Download**; the button names the size, the row shows progress, **Stop** keeps what arrived and the next **Download** resumes it. A finished download becomes what Talk listens with. **Remove** deletes a model (Talk goes back to Whisper if it was using it). **Talk listens with** chooses between Whisper and the models you downloaded. Whisper stays available, and Dictate keeps using Whisper.
+- **Faster speech models** (under **Talk**) lists the speech models Row-Bot can download for Talk, with the one recommended for this computer first and why: **Moonshine Base** (111 MB, English) on a processor or a Mac, **Nemotron Speech Streaming** (464 MB, English) on an NVIDIA graphics card the speech runtime can use. A faster speech model writes your words down as you speak, so your side of the captions appears live and Row-Bot answers sooner after you stop. Nothing downloads until you press **Download**; the button names the size, the row shows progress, **Stop** keeps what arrived and the next **Download** resumes it. A finished download becomes what Talk listens with. **Remove** deletes a model (Talk goes back to Whisper if it was using it). **Talk listens with** chooses between Whisper and the models you downloaded, and **Listen with** names the one in use. Whisper stays available, and Dictate keeps using Whisper.
 - **Microphone and speaker** chooses the **Microphone** Talk and Dictate listen with and, where the browser can play to a chosen device (Chrome, Edge and the Windows app), the **Speaker** Row-Bot's voice plays through. The choice is kept in this browser only. Until Row-Bot may use the microphone, the browser doesn't name your devices: **Show my devices** asks for it.
 - **Dictation** (**Dictate with**) turns your speech into composer text on the computer running Row-Bot, with the Whisper **Speech model** size you choose. Voice notes you send Row-Bot on a chat app are transcribed with the same choice, in the language set under **Language**.
 - **Language** says what you speak in Talk, Dictate and chat-app voice notes. **Detect automatically** (the default) hears which language you speak. When it can't tell (a short phrase such as "yes", or when it isn't sure), it keeps the last language it heard clearly, English until then. Choose a language if it still guesses wrong. Whisper understands every language in the list; SenseVoice understands Chinese, English, Japanese and Korean; Moonshine Base and Nemotron Speech Streaming understand English only. When the engine Talk or Dictate listens with can't understand your language (the one you chose, or one Row-Bot keeps hearing you speak), the group says so and offers **Use Whisper**; Row-Bot never switches engines on its own.
@@ -4794,9 +4804,10 @@ Open **Settings**, then choose **Documents** in the **Knowledge** group, or sear
 - **Index health and maintenance** shows the state of your document vectors and memory index:
   - **Index size** is for advanced search models that need a fixed number of dimensions.
   - **Document index** and **Memory index** each offer **Rebuild**, which recreates them with the current search settings.
-  - **Search model files** offers **Download** to install the selected local model, **Retry** to load an already cached copy again, and **Repair** to replace a damaged download. Download and Repair need network access.
+  - **Search model files** offers **Download** until the search model is on the computer, and then **Repair**, which downloads it again if it's damaged. When the model didn't load, **Retry** is there too. While it downloads, the row shows how far it is. Download and Repair need network access.
 - **Upload documents** adds files to Row-Bot-managed storage for indexing.
-- **Your documents** lists what Row-Bot has processed, with each document's status and progress, and can remove a document after review.
+- **Your documents** lists what Row-Bot has processed, newest first, with each document's status and progress. Filter it by status, including **Removed**.
+- **Remove** (the bin on a document's row) asks once, then takes the document out of search and deletes the memories Row-Bot took from it. Row-Bot keeps a recovery copy. If a removal stops part way, **Finish removing** above the list carries it on. **Danger zone** removes all documents, after saying how many there are.
 
 ## Common Workflow
 
@@ -4820,7 +4831,7 @@ The [generated Settings Controls reference](/docs/reference/generated/settings-c
 ## Troubleshooting
 
 - If search misses obvious content, rebuild vectors and check the embedding provider.
-- If the local model is missing, use **Download** under **Search model files**. Use **Retry** for a cached model or **Repair** for a damaged download.
+- If the local model is missing, use **Download** under **Search model files**. If it's there but didn't load, use **Retry**, then **Repair**.
 - If local indexing uses too much memory, turn on **Free memory when idle**.
 - If a document contains private material, remove it from the document library before sharing screenshots or logs.
 
@@ -5926,7 +5937,9 @@ The bar also says which resources spoken requests can change, what to do when an
 
 Open the **Talk** menu in a chat and choose a Live voice provider. Each one shows its approximate price a minute (from the provider's published prices, with the date checked); the provider bills your key, not Row-Bot. A provider without a saved key says so and links to Providers. Before you use a provider the first time in a browser, a panel says plainly that your voice, the chat's recent messages, the agent profile's name and a few related memories go to that provider while you talk (in an incognito chat, no memories), and you choose **Start** with the provider's name to go on. Live voice then runs in the same voice bar as Row-Bot Voice, with its captions and controls. It is always hands-free: push to talk is for Row-Bot Voice.
 
-Your provider key never leaves the computer running Row-Bot. For Gemini Live and Grok Voice, the page connects only to Row-Bot, which relays your voice and the provider's speech. For OpenAI Realtime, Row-Bot sets up the call with a short-lived credential it keeps, and the call's audio then goes directly between your browser and OpenAI. Row-Bot Voice, on your own computer, stays the default.
+Live voice goes on for as long as you use it, and stops after five minutes when nobody talks, because it is paid by the minute. Minutes on mute, or sharing without a word, count as quiet; minutes Row-Bot spends working on something don't, up to 30 minutes after you last talked. The bar says so a minute before: say something or press a button there to keep it on, or **Start again** afterwards. OpenAI also ends it after an hour, with the same warning.
+
+Your provider key never leaves the computer running Row-Bot. For Gemini Live and Grok Voice, the page connects only to Row-Bot, which relays your voice and the provider's speech. For OpenAI Realtime, Row-Bot sets up the connection with a short-lived credential it keeps, and the audio then goes directly between your browser and OpenAI. Row-Bot Voice, on your own computer, stays the default.
 
 ## Show Row-Bot Your Camera Or Screen
 
@@ -6500,7 +6513,7 @@ Everything on this page is in **Settings › Updates**.
 ## What Happens In The Background
 
 1. **Check.** About once a day, Row-Bot asks GitHub whether a newer release is out on your **Channel**: **Stable**, or **Beta** to get new features first. **Check now** checks straight away.
-2. **Download.** Only what changed is downloaded: Row-Bot's own code (about 8 MB), its images and sounds only when they changed, and only the libraries whose versions changed. Every file is checked before it is used.
+2. **Download.** Only what changed is downloaded: Row-Bot's own code (about 18 MB), its images and sounds only when they changed, and only the libraries whose versions changed. Every file is checked before it is used.
 3. **Prepare.** Row-Bot builds the new version in its own folder next to the one you are using and tests that it starts. The version you are using is never changed. This takes a minute or two on Windows and less on macOS and Linux, and Row-Bot keeps working meanwhile.
 4. **Ready.** The sidebar shows **Restart to update**, the tray menu (the menu bar on macOS) shows **Restart to Update**, and Settings › Updates shows the new version with **What's new** and **Restart now**.
 
@@ -6541,7 +6554,7 @@ If the new version fails to start twice, Row-Bot goes back to the version you ha
 
 If a new version misbehaves, **Repair** in Settings › Updates offers **Go back to X.Y.Z**, the version you had before. Choose **Go back and restart**; your data stays as it is.
 
-The version you left stays installed, and Row-Bot doesn't switch back to it by itself. When Settings › Updates offers it again, it says you went back from it; choose **Download** and it is ready at once, without downloading anything. Repair is for a version that misbehaves; it is not a backup (see [Back Up](/docs/operations/#back-up)).
+The version you left stays installed, and Row-Bot doesn't switch back to it by itself. Settings › Updates says **Back on X.Y.Z** and that the newer version is still here: choose **Switch to** it whenever you like, without downloading anything. If the release itself is offered, its row says you went back from it, and **Download** is ready at once. Repair is for a version that misbehaves; it is not a backup (see [Back Up](/docs/operations/#back-up)).
 
 ## When You Need The Full Installer
 
@@ -6750,6 +6763,8 @@ Environment variables and CLI flags remain useful when deployment tooling must o
 
 `row-bot serve` starts one authenticated headless instance. It defaults to loopback, one worker, no tray, no splash, no opened browser, and no automatic Ollama startup.
 
+On a Mac, `row-bot` is the app's own program: `/Applications/Row-Bot.app/Contents/MacOS/row-bot serve` runs the server in Terminal or over SSH, without the app's window or menu-bar item. `run`, `access`, `plugins` and `--help` work the same way.
+
 For a host-installed HTTPS reverse proxy:
 
 ```bash
@@ -6934,7 +6949,7 @@ Do not paste invitation URLs, cookies, provider credentials, or unredacted logs 
 
 ## Finish Setup And Install Private Knowledge Search
 
-First launch is the same in desktop, source, and Docker installations: answer **How should Row-Bot think?** to choose your first model. Private knowledge search uses **Mixedbread Embed Large v1**, a separate local model for semantic memory and document search, as a 675 MB download you start from Settings → Documents (Setup Center links there). The download requires internet access to Hugging Face and does not upload documents or memories.
+First launch is the same in desktop, source, and Docker installations: answer **How should Row-Bot think?** to choose your first model. Private knowledge search uses **Mixedbread Embed Large v1**, a separate local model for semantic memory and document search, as a 671 MB download you start from Settings → Documents (Setup Center links there). The download requires internet access to Hugging Face and does not upload documents or memories.
 
 In Docker, the downloaded files live in the `/data` cache, so the named volume preserves them across restarts and container replacement. Install it for the recommended semantic search experience. Until then, Row-Bot still works and uses bounded lexical and graph fallback; install the model from [Settings → Documents](/docs/settings/documents) under **Search model files**.
 
@@ -7374,7 +7389,7 @@ Measured with full Row-Bot in a container:
 | **2 GB memory (minimum)** | Everything except local speech-to-text, which adds about 600–800 MB |
 
 - **At rest:** about 360–420 MB just started. Idle, it uses about 0.2% of a core with no page open, and up to about 2% with one open.
-- **Disk:** the image is about 1.6 GB to download and 6.6 GB unpacked. `/data` reached 1.7 GB in the first hour, with the local search model (641 MB) and speech-to-text (464 MB) downloaded; workspaces and documents grow from there.
+- **Disk:** the image is about 1.6 GB to download and 6.6 GB unpacked. `/data` reached 1.7 GB in the first hour, with the local search model (671 MB) and speech-to-text (486 MB) downloaded; workspaces and documents grow from there.
 - **Out of memory:** the kernel stops the container. Restarted, Row-Bot is ready again within seconds, with its data and sign-ins intact.
 
 ## Memory
@@ -7529,7 +7544,7 @@ With `--data-dir`, the run saves its endpoint, context window and workspace in t
 
 ## Output
 
-The final answer is printed on standard output. Standard error shows warnings and, if the run didn't finish cleanly, a line saying why.
+The final answer is printed on standard output, as UTF-8. Standard error shows warnings and, if the run didn't finish cleanly, a line saying why.
 
 With `--output-dir`, the folder gets:
 
@@ -7609,7 +7624,7 @@ Row-Bot also contacts these on its own, as Settings › System › Privacy lists
 | Try it free (OpenRouter's free models) | OpenRouter's sign-in page, then OpenRouter and the free model's host | When you choose **Sign in with OpenRouter**, then when a chat uses a free model | The sign-in returns a key of your own, saved like a pasted one. Then your prompts, files you attach and tool results for that request; some free hosts may keep or train on what you send |
 | Web search, reading pages, Row-Bot's browser | The search service and the sites involved | When Row-Bot looks something up or browses for you | The search words or the page request |
 | Apps and accounts (GitHub, Google, Outlook through Microsoft Graph, X, MCP servers, plugins) | That service | When a tool of the app runs | What that action needs |
-| Messaging channels | Telegram, Discord, Slack, WhatsApp or your SMS provider | When you or a workflow send through them | The message |
+| Messaging channels | Telegram, Discord, Slack, WhatsApp or your SMS provider | When you or a workflow send through them; and, for Slack and Telegram, once when you save a bot token, to check it | The message; for the check, the token |
 | Speech models | Hugging Face (Whisper), GitHub (Kokoro and the faster speech models), ModelScope (SenseVoice) | When you press **Install** or **Download** in Settings › Voice | Nothing personal; then they run on the computer running Row-Bot. Row-Bot Voice sends your voice only to Row-Bot |
 | Cloud speech services | Deepgram, AssemblyAI, OpenAI or Google (**Listen with**); ElevenLabs, Cartesia or Google (**Speak with**) | Only once you choose one and its key is saved, while you talk or Row-Bot speaks | Listening: the stretches where you speak. Speaking: the text of each sentence. **Describe a voice**: your description only |
 | Live voice | OpenAI, Google or xAI | While you talk with the provider you chose from a chat's Talk menu | Your voice, the chat's recent messages, the agent profile's name and a few related memories (none in an incognito chat), and Row-Bot's answers and progress lines for it to say; for Gemini Live, what you share on camera or screen |
@@ -7827,7 +7842,7 @@ The approval gate is the boundary. These are not, and the safer habit for each i
 
 - **Hands-off runs everything.** It still refuses blocked commands, tools you switched off and the data folder (unless you allowed it), but nothing else asks, and workflows don't pause. Use it for work you understand, in conversations you watch.
 - **The reviewer is a model.** It can approve an action that matches your words but not what you meant. Use **Ask** for unfamiliar or high-stakes work.
-- **The workspace folder is open to the file tools.** Inside it they read, write and copy without asking; moving and deleting ask. Choose a narrow workspace folder.
+- **The workspace folder is open to the file tools.** Inside it they read, write, edit and copy without asking; moving and deleting ask. Choose a narrow workspace folder.
 - **Commands, Row-Bot's browser and apps on your screen run as you.** They have your account's rights on this computer; only a code folder's Docker sandbox isolates commands. Approvals decide what starts, not what a program does once it runs.
 - **Packages and MCP servers that run on this computer aren't sandboxed.** Their code can read files and start programs like any program. Their tools follow your approvals, but add them only from publishers you trust, and keep them off until you need them.
 - **There is no list of allowed websites.** A tool that may reach the internet can reach any public site. Addresses on this computer or your network ask first in Row-Bot's browser.
@@ -7974,12 +7989,12 @@ Start with what Row-Bot already tells you. The sidebar's attention indicator app
 
 - **Windows Firewall asks about `Row-Bot Server`** once after an update, because each version runs from its own folder under `versions`. Allow it for private networks; after that it doesn't ask again.
 - **Computer use moves your real mouse.** If you use the mouse or keyboard while it works, it pauses ("Paused while you use the computer") and carries on by itself about two seconds after you stop. Esc stops it at once.
-- **Video editing downloads ffmpeg once**, about 30 MB from the Python Package Index, after you approve its card.
+- **Video editing downloads ffmpeg once**, 20 to 30 MB from the Python Package Index, after you approve its card.
 
 ## macOS
 
 - **The first time Row-Bot works in your Documents folder**, macOS asks for permission and the command waits until you answer. This is a known issue.
-- **After allowing Screen Recording** for computer use, choose **Restart to finish** in the setup step: macOS applies Screen Recording only after Row-Bot restarts. Run from source, quit Row-Bot and start it again.
+- **After allowing Accessibility or Screen Recording** for computer use on a Mac, choose **Restart to finish** if the setup step shows it: Row-Bot can't always use a new permission until it restarts. Run from source, quit Row-Bot and start it again.
 - **If Row-Bot doesn't start after you replaced the app by hand**, macOS may be waiting for you to allow keychain access for the new copy. Look for the keychain dialog and choose **Always Allow**.
 
 ## Linux And Docker
@@ -8058,7 +8073,7 @@ An app that isn't ready shows one status and one fix: the main action on its pag
 - If a code cannot be used, create it for the exact scheme, host, and port currently used by that browser. Expired, used and stale-route codes must be recreated.
 - If Tailscale reports a conflict, Funnel, or an unowned route, inspect that configuration manually. Row-Bot deliberately refuses to reset or overwrite it.
 - If a remote microphone is unavailable, use `localhost` or HTTPS, grant browser permission, and install the local voice model explicitly.
-- "Disconnected. What you last saw is kept." means the browser lost its connection to Row-Bot: check that Row-Bot is running and the network is up, then **Reconnect**. "Something went wrong. Try again. Details: client_error" is a fault in the app, not the connection; reload the page, and report the details if it happens again.
+- "Disconnected. What you last saw is kept" means the browser lost its connection to Row-Bot: check that Row-Bot is running and the network is up, then **Reconnect**. "Something went wrong. Try again. Details: client_error" is a fault in the app, not the connection; reload the page, and report the details if it happens again.
 - Run `row-bot access doctor` for a secret-free server and route safety report.
 
 The full route, authentication, Docker, proxy, and recovery guidance is in [Remote Access And Server Mode](/docs/operations/remote-access).
@@ -8366,7 +8381,7 @@ Generated reference for Row-Bot tools and tool guides.
 | conversation_setup | Conversation Setup | Designs and code folders the assistant creates when the work needs one | Operation-dependent approval |  | `src/row_bot/tools/conversation_setup_tool.py` |
 | custom_tool_builder | custom_tool_builder_guide | Guidance for creating reusable Custom Tools from repos or folders. | Operation-dependent approval | `tool_guides/custom_tool_builder_guide/SKILL.md` | `src/row_bot/tools/custom_tool_builder_tool.py` |
 | developer | developer_guide | Guidance for using the Developer tools to inspect, edit, test, and review code folders safely. | Operation-dependent approval | `tool_guides/developer_guide/SKILL.md` | `src/row_bot/tools/developer_tool.py` |
-| documents | Documents | Document retrieval tool - searches the local FAISS vector store. | No tool-wide destructive classification |  | `src/row_bot/tools/documents_tool.py` |
+| documents | Documents | Document retrieval tool - searches the local document index. | No tool-wide destructive classification |  | `src/row_bot/tools/documents_tool.py` |
 | duckduckgo | Duckduckgo | DuckDuckGo web search tool - no API key required. | No tool-wide destructive classification |  | `src/row_bot/tools/duckduckgo_tool.py` |
 | file_delivery | file_delivery_guide | Show a finished file in this chat with present, once; send_file sends files to the person's devices or a chat app. | Operation-dependent approval | `tool_guides/file_delivery_guide/SKILL.md` | `src/row_bot/tools/file_delivery_tool.py` |
 | filesystem | filesystem_guide | Guidance for workspace file tools vs shell commands. | Approval-gated: workspace_delete_file, workspace_move_file | `tool_guides/filesystem_guide/SKILL.md` | `src/row_bot/tools/filesystem_tool.py` |
@@ -8960,8 +8975,8 @@ Generated reference for important environment variables.
 
 | Variable | Purpose | Source |
 | --- | --- | --- |
-| ROW_BOT_DATA_DIR | Override the local Row-Bot data directory for this process. | `src/row_bot/access/cli.py, src/row_bot/access/diagnostics.py, src/row_bot/application/memory_review.py, src/row_bot/brand.py, src/row_bot/docs_capture.py, src/row_bot/headless/cli.py, src/row_bot/launcher.py, src/row_bot/learning/eval_worker.py, src/row_bot/payload_trim.py, src/row_bot/sandboxes.py, src/row_bot/tools/registry.py, src/row_bot/updates/stager.py, src/row_bot/wiki_vault.py` |
-| ROW_BOT_WORKSPACE | Override the default workspace used by file-oriented tools. | `src/row_bot/brand.py, src/row_bot/data_paths.py, src/row_bot/headless/cli.py, src/row_bot/sandboxes.py` |
+| ROW_BOT_DATA_DIR | Override the local Row-Bot data directory for this process. | `src/row_bot/access/cli.py, src/row_bot/access/diagnostics.py, src/row_bot/application/memory_review.py, src/row_bot/brand.py, src/row_bot/docs_capture.py, src/row_bot/headless/cli.py, src/row_bot/launcher.py, src/row_bot/learning/eval_worker.py, src/row_bot/payload_trim.py, src/row_bot/sandboxes.py, src/row_bot/start_folder.py, src/row_bot/tools/registry.py, src/row_bot/updates/stager.py, src/row_bot/wiki_vault.py` |
+| ROW_BOT_WORKSPACE | Override the default workspace used by file-oriented tools. | `src/row_bot/brand.py, src/row_bot/data_paths.py, src/row_bot/headless/cli.py, src/row_bot/sandboxes.py, src/row_bot/start_folder.py` |
 | ROW_BOT_HOST | Choose the interface bound by the local application server. | `src/row_bot/access/access_routes.py, src/row_bot/access/cli.py, src/row_bot/access/config.py, src/row_bot/access/diagnostics.py, src/row_bot/access/routes.py, src/row_bot/app_port.py, src/row_bot/brand.py, src/row_bot/launcher.py, src/row_bot/sandboxes.py` |
 | ROW_BOT_PORT | Choose the preferred local application port. | `src/row_bot/access/cli.py, src/row_bot/access/diagnostics.py, src/row_bot/app.py, src/row_bot/app_port.py, src/row_bot/brand.py, src/row_bot/launcher.py, src/row_bot/sandboxes.py` |
 | ROW_BOT_DEPLOYMENT_MODE | Choose desktop or authenticated server request policy. | `src/row_bot/access/cli.py, src/row_bot/access/config.py, src/row_bot/access/diagnostics.py, src/row_bot/app.py, src/row_bot/container_user.py, src/row_bot/hosting.py, src/row_bot/launcher.py, src/row_bot/secret_store.py` |

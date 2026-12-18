@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.10.1">
 <title data-rh="true">Troubleshooting | Row-Bot</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:image" content="https://row-bot.ai/img/brand/row_bot_preview.png"><meta data-rh="true" name="twitter:image" content="https://row-bot.ai/img/brand/row_bot_preview.png"><meta data-rh="true" property="og:url" content="https://row-bot.ai/docs/troubleshooting/"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Troubleshooting | Row-Bot"><meta data-rh="true" name="description" content="Resolve setup, model, chat, approval, workflow, design, code folder, Knowledge, Monitor, app, skill, channel, account, catalog, voice, and Buddy issues."><meta data-rh="true" property="og:description" content="Resolve setup, model, chat, approval, workflow, design, code folder, Knowledge, Monitor, app, skill, channel, account, catalog, voice, and Buddy issues."><link data-rh="true" rel="icon" href="/favicon.ico"><link data-rh="true" rel="canonical" href="https://row-bot.ai/docs/troubleshooting/"><link data-rh="true" rel="alternate" href="https://row-bot.ai/docs/troubleshooting/" hreflang="en"><link data-rh="true" rel="alternate" href="https://row-bot.ai/docs/troubleshooting/" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Troubleshooting","item":"https://row-bot.ai/docs/troubleshooting/"}]}</script><link rel="stylesheet" href="/assets/css/styles.e50d20ac.css">
-<script src="/assets/js/runtime~main.41acfdb1.js" defer="defer"></script>
+<script src="/assets/js/runtime~main.137e0f37.js" defer="defer"></script>
 <script src="/assets/js/main.dc63eb34.js" defer="defer"></script>
 </head>
 <body>
@@ -45,12 +45,12 @@
 <ul>
 <li class=""><strong>Windows Firewall asks about <code>Row-Bot Server</code></strong> once after an update, because each version runs from its own folder under <code>versions</code>. Allow it for private networks; after that it doesn&#x27;t ask again.</li>
 <li class=""><strong>Computer use moves your real mouse.</strong> If you use the mouse or keyboard while it works, it pauses (&quot;Paused while you use the computer&quot;) and carries on by itself about two seconds after you stop. Esc stops it at once.</li>
-<li class=""><strong>Video editing downloads ffmpeg once</strong>, about 30 MB from the Python Package Index, after you approve its card.</li>
+<li class=""><strong>Video editing downloads ffmpeg once</strong>, 20 to 30 MB from the Python Package Index, after you approve its card.</li>
 </ul>
 <h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="macos">macOS<a href="#macos" class="hash-link" aria-label="Direct link to macOS" title="Direct link to macOS" translate="no">​</a></h2>
 <ul>
 <li class=""><strong>The first time Row-Bot works in your Documents folder</strong>, macOS asks for permission and the command waits until you answer. This is a known issue.</li>
-<li class=""><strong>After allowing Screen Recording</strong> for computer use, choose <strong>Restart to finish</strong> in the setup step: macOS applies Screen Recording only after Row-Bot restarts. Run from source, quit Row-Bot and start it again.</li>
+<li class=""><strong>After allowing Accessibility or Screen Recording</strong> for computer use on a Mac, choose <strong>Restart to finish</strong> if the setup step shows it: Row-Bot can&#x27;t always use a new permission until it restarts. Run from source, quit Row-Bot and start it again.</li>
 <li class=""><strong>If Row-Bot doesn&#x27;t start after you replaced the app by hand</strong>, macOS may be waiting for you to allow keychain access for the new copy. Look for the keychain dialog and choose <strong>Always Allow</strong>.</li>
 </ul>
 <h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="linux-and-docker">Linux And Docker<a href="#linux-and-docker" class="hash-link" aria-label="Direct link to Linux And Docker" title="Direct link to Linux And Docker" translate="no">​</a></h2>
@@ -119,7 +119,7 @@
 <li class="">If a code cannot be used, create it for the exact scheme, host, and port currently used by that browser. Expired, used and stale-route codes must be recreated.</li>
 <li class="">If Tailscale reports a conflict, Funnel, or an unowned route, inspect that configuration manually. Row-Bot deliberately refuses to reset or overwrite it.</li>
 <li class="">If a remote microphone is unavailable, use <code>localhost</code> or HTTPS, grant browser permission, and install the local voice model explicitly.</li>
-<li class="">&quot;Disconnected. What you last saw is kept.&quot; means the browser lost its connection to Row-Bot: check that Row-Bot is running and the network is up, then <strong>Reconnect</strong>. &quot;Something went wrong. Try again. Details: client_error&quot; is a fault in the app, not the connection; reload the page, and report the details if it happens again.</li>
+<li class="">&quot;Disconnected. What you last saw is kept&quot; means the browser lost its connection to Row-Bot: check that Row-Bot is running and the network is up, then <strong>Reconnect</strong>. &quot;Something went wrong. Try again. Details: client_error&quot; is a fault in the app, not the connection; reload the page, and report the details if it happens again.</li>
 <li class="">Run <code>row-bot access doctor</code> for a secret-free server and route safety report.</li>
 </ul>
 <p>The full route, authentication, Docker, proxy, and recovery guidance is in <a class="" href="/docs/operations/remote-access/">Remote Access And Server Mode</a>.</p>
