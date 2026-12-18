@@ -371,6 +371,46 @@ function liveGroup(
   };
 }
 
+/**
+ * The live events without the finished steps that are saved above the rows
+ * shown. Steps are saved in the order they began, so one that began before a
+ * step these rows hold is saved too, further up the chat.
+ */
+export function withoutSavedAbove(
+  rows: readonly TranscriptRow[],
+  activity: readonly EventRecord[],
+): readonly EventRecord[] {
+  const held = new Set(
+    rows.flatMap((row) =>
+      (row.traces ?? []).flatMap((group) =>
+        group.items.map((item) => item.call_id),
+      ),
+    ),
+  );
+  const pending = new Map<string, boolean>();
+  for (const { event } of activity)
+    if (event.type === 'tool.activity' && event.payload.tool_call_id)
+      pending.set(
+        event.payload.tool_call_id,
+        (event.payload.status ?? 'pending') === 'pending',
+      );
+  const began = [...pending.keys()];
+  const above = new Set(
+    began
+      .slice(0, began.map((call) => held.has(call)).lastIndexOf(true) + 1)
+      .filter((call) => !held.has(call) && !pending.get(call)),
+  );
+  if (!above.size) return activity;
+  return activity.filter(
+    ({ event }) =>
+      !(
+        (event.type === 'tool.activity' || event.type === 'media.available') &&
+        event.payload.tool_call_id &&
+        above.has(event.payload.tool_call_id)
+      ),
+  );
+}
+
 export type LiveTurn = {
   /** The rows, with each finished live step under the model step that took it. */
   rows: readonly TranscriptRow[];

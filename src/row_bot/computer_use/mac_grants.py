@@ -306,9 +306,8 @@ def restart(conversation_id: str = "", revision: str = "", *, now: float | None 
 
     if not can_restart():
         raise RuntimeError("Nothing here restarts Row-Bot")
-    if conversation_id:
-        _save({RESUME_KEY: {"conversation_id": conversation_id, "revision": revision,
-                            "at": time.time() if now is None else now}})
+    _save({RESUME_KEY: {"conversation_id": conversation_id, "revision": revision,
+                        "at": time.time() if now is None else now}})
     if not request_launcher_relaunch().accepted:
         _save({RESUME_KEY: None})
         raise RuntimeError("Row-Bot's launcher didn't take the restart")
@@ -322,6 +321,14 @@ def take_resume(*, now: float | None = None) -> tuple[str, str]:
     if RESUME_KEY in _settings():
         _save({RESUME_KEY: None})
     return found
+
+
+def restarted_to_finish(*, now: float | None = None) -> bool:
+    """Whether the person pressed Restart to finish moments ago (asked before ``take_resume``)."""
+
+    marker = _settings().get(RESUME_KEY)
+    at = marker.get("at") if isinstance(marker, dict) else None
+    return isinstance(at, (int, float)) and 0 <= (time.time() if now is None else now) - at <= RESUME_WITHIN_SECONDS
 
 
 def waiting_resume(*, now: float | None = None) -> tuple[str, str]:

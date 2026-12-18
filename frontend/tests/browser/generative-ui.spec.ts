@@ -46,7 +46,7 @@ async function settled(page: Page) {
     page.getByRole('button', { name: 'Stop', exact: true }),
   ).toHaveCount(0);
   await expect(
-    page.getByRole('button', { name: 'Check message', exact: true }),
+    page.getByRole('button', { name: 'Check if it was sent', exact: true }),
   ).toHaveCount(0);
 }
 

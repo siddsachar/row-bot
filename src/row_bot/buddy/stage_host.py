@@ -250,6 +250,7 @@ class StageHost:
         action = payload.get("action")
         if action == "stage_ready" and set(payload) == {"action"}:
             native.prepare(window)
+            native.on_every_space(window)  # It shows where Row-Bot works, whichever desktop that is on.
             # The stage never takes a click; the pill takes clicks (Stop) but never the focus.
             native.set_click_through(window, surface == "stage")
             native.place(window, self._frame(window, surface, display))
