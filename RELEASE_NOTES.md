@@ -225,6 +225,7 @@ it.
 - **Posters** - ask for a poster in any chat and Row-Bot starts a design, also when it needs a picture.
 - **Sandboxes** - ask for a sandbox on a model on this computer by name, and it starts on that model with none of your
   sign-ins.
+- **Skill suggestions** - asking for a smaller circle in a drawing no longer offers the skill for making a page.
 - **Links in bold** - a bold link in a reply shows its words, not asterisks.
 - **Telegram and WhatsApp settings** - "Reply to voice notes with a voice note" shows before the channel has loaded.
 - **Line endings on Windows** - saving over a file keeps its line endings. Files with Unix line endings were turned
