@@ -148,10 +148,10 @@ it.
   sending, and a failed send puts your text back. (#1434)
 - **Changing a few lines of a file** - Row-Bot now edits part of a text file in place. The rest of the file, its
   encoding and its line endings stay exactly as they were. If the text it means to change isn't there, or is there
-  twice, nothing changes.
-- **A long file is never cut by mistake** - a write that would drop most of a long file stops and leaves it alone,
-  and replacing a file says how many lines it had and has now. Before, Row-Bot could replace a 2,000-line file with
-  its first 25 lines and say it was saved. Code folders get the same stop.
+  twice, nothing changes. (#1496)
+- **A long file is never cut by mistake** - a write that would drop most of a long file stops and leaves it alone, and
+  replacing a file says how many lines it had and has now. Before, Row-Bot could replace a 2,000-line file with its
+  first 25 lines and say it was saved. Code folders get the same stop. (#1496)
 - **Connect a provider by asking** - asking Row-Bot to connect a provider you haven't set up shows the Connect card.
   (#1447)
 - **Questions you can answer** - a question card's choices no longer ask you to type something in them. (#1448)
@@ -170,6 +170,8 @@ it.
 
 ### Fixes
 
+- **Whisper beside a cloud search model** - on a Mac, Row-Bot could close when you used Whisper and searched your
+  memories or documents with a cloud search model. It no longer does. Nothing is indexed again. (#1533)
 - **Needs you** - an app package that won't load no longer empties Needs you on Home. It's listed there, beside
   everything else that needs you, and the update notice shows again. (#1497)
 - **GitHub** - a new Row-Bot lists GitHub as an app to connect, not as Ready, until you sign in. Public repositories
@@ -247,16 +249,16 @@ it.
 - **A page that can't load says so in its place** - open a page while this device is offline and the sidebar stays,
   with Try again on that page. It used to replace all of Row-Bot and tell you to restart it. A chat not loaded yet says
   it opens when Row-Bot reconnects, and no longer looks empty. (#1524)
-- **Steps you opened stay open** - steps you open while Row-Bot works no longer close when the reply ends.
-- **Apps › Advanced** - the server list loads when an app you installed has saved settings.
-- **Home** - with For you on, Home says when it couldn't read your workflows or health checks.
+- **Steps you opened stay open** - steps you open while Row-Bot works no longer close when the reply ends. (#1510)
+- **Apps › Advanced** - the server list loads when an app you installed has saved settings. (#1510)
+- **Home** - with For you on, Home says when it couldn't read your workflows or health checks. (#1510)
 - **Document queue** - Retry and other queue actions work again when the disk is busy for a moment, and a locked queue
   or a full disk no longer makes Row-Bot set your queue aside as damaged. If the queue can't be read when Row-Bot
-  starts, it keeps trying and carries on by itself; you no longer need to restart.
+  starts, it keeps trying and carries on by itself; you no longer need to restart. (#1518)
 - **Video exports** - asking for a publish kit twice in a row no longer makes the same video twice, and two exports that
-  finish together are both kept.
+  finish together are both kept. (#1518)
 - **Files in the Developer panel** - the file list no longer says "Folder unavailable" because Row-Bot was writing files
-  at that moment.
+  at that moment. (#1518)
 - **Self-improvement store** - a read during a save sees the previous store, never an empty one. (#1460)
 - **`row-bot --version`** - prints the version and exits. (#1485) It leaves nothing in your data folder, and asking it
   right after an update no longer counts as a failed start. On a Mac it no longer opens Row-Bot.
@@ -275,34 +277,35 @@ it.
   Whisper download that stopped halfway is no longer shown as installed. Python for your projects says its real size
   too (22 to 35 MB, not 70). (#1522)
 - **Download logs stay in Row-Bot's folder** - what Hugging Face's library writes while it downloads a model is kept in
-  Row-Bot's data folder, no longer in your home folder's `.cache`. Models you already have stay where they are.
+  Row-Bot's data folder, no longer in your home folder's `.cache`. Models you already have stay where they are. (#1528)
 - **Very long approval cards** - a card with many long actions shows and takes your answer about three times faster.
   (#1527)
 - **Workflows whose model isn't signed in** - the run ends at once and says which sign-in to renew, instead of trying
-  for two and a half minutes. A run that will try again says when, in its chat and beside it.
+  for two and a half minutes. A run that will try again says when, in its chat and beside it. (#1518)
 - **Skipped questions** - when you skip a question and Row-Bot goes on with its own pick, that pick is never saved to
-  memory as yours.
+  memory as yours. (#1518)
 - **Account checks** - a check that couldn't reach GitHub, Google, Outlook or X, because you're offline for example, no
-  longer warns about your account.
+  longer warns about your account. (#1518)
 - **A slow start says why** - when opening takes more than a few seconds, the page says so. On a Mac it says to answer
-  macOS's question about your saved sign-ins, which can be behind the window.
-- **Posters** - ask for a poster in any chat and Row-Bot starts a design, also when it needs a picture.
+  macOS's question about your saved sign-ins, which can be behind the window. (#1518)
+- **Posters** - ask for a poster in any chat and Row-Bot starts a design, also when it needs a picture. (#1518)
 - **Sandboxes** - ask for a sandbox on a model on this computer by name, and it starts on that model with none of your
-  sign-ins.
-- **Skill suggestions** - asking for a smaller circle in a drawing no longer offers the skill for making a page.
-- **Links in bold** - a bold link in a reply shows its words, not asterisks.
+  sign-ins. (#1518)
+- **Skill suggestions** - asking for a smaller circle in a drawing no longer offers the skill for making a page. (#1523)
+  Workflows about IT and automation, such as a Microsoft 365 device inventory, are no longer mistaken for Row-Bot's own
+  maintenance and dropped. (#1498)
+- **Links in bold** - a bold link in a reply shows its words, not asterisks. (#1518)
 - **Telegram and WhatsApp settings** - "Reply to voice notes with a voice note" shows before the channel has loaded.
-- **Line endings on Windows** - saving over a file keeps its line endings. Files with Unix line endings were turned
-  into Windows ones.
-- **Whisper beside a cloud search model** - on a Mac, Row-Bot could close when you used Whisper and searched your
-  memories or documents with a cloud search model. It no longer does. Nothing is indexed again.
+  (#1518)
+- **Line endings on Windows** - saving over a file keeps its line endings. Files with Unix line endings were turned into
+  Windows ones. (#1496)
 - **Memory and document search** - faster on Windows, where each search also took about 250 MB of memory for a moment.
   Home › Monitor says how your memory index really is, and a memory saved while the index is rebuilt no longer marks it
-  as failed.
-- **Smaller installers** - a library search no longer needs is gone: Row-Bot takes 66 MB less on Windows, 65 MB on
-  Linux and 17 MB on a Mac.
+  as failed. (#1533)
+- **A smaller Row-Bot** - a library search no longer needs is gone. Once installed, Row-Bot takes 66 MB less on Windows,
+  65 MB less on Linux and 17 MB less on a Mac. (#1533)
 - **`row-bot run` with redirected output** - on Windows, a finished task no longer exits with an error when its answer
-  has a character such as "→". The answer is printed as UTF-8.
+  has a character such as "→". The answer is printed as UTF-8. (#1496)
 - **Charts** - charts are written with Python's own JSON: orjson has open advisories without a fixed release. (#1537)
 - **WhatsApp** - the libraries behind the WhatsApp bridge are up to date. (#1536)
 
