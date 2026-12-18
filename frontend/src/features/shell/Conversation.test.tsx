@@ -1795,19 +1795,19 @@ describe.each(['a wide', 'a compact'] as const)(
         'submit',
         'Check if it was sent',
         "Row-Bot couldn't confirm whether your message was sent.",
-        "Row-Bot still can't tell whether your message was sent. Check again in a moment.",
+        "Row-Bot still can't tell whether your message was sent.",
       ],
       [
         'steering',
         'Check if it’s waiting',
         "Row-Bot couldn't confirm whether your message is waiting.",
-        "Row-Bot still can't tell whether your message is waiting. Check again in a moment.",
+        "Row-Bot still can't tell whether your message is waiting.",
       ],
       [
         'resume',
         'Check if it resumed',
         "Row-Bot couldn't confirm whether Resume went through.",
-        "Row-Bot still can't tell whether Resume went through. Check again in a moment.",
+        "Row-Bot still can't tell whether Resume went through.",
       ],
     ] as const)(
       'is said and checked in one place, the alert: %s',
@@ -1843,6 +1843,11 @@ describe.each(['a wide', 'a compact'] as const)(
         });
         expect(screen.getByRole('alert')).toHaveTextContent(still);
         expect(commandReceipts.read(key)).toEqual(saved);
+        expect(
+          within(screen.getByRole('alert'))
+            .getAllByRole('button')
+            .map((button) => button.textContent),
+        ).toEqual(['Check again', 'Stop checking']);
 
         mock.receipt.mockResolvedValueOnce({
           command_id: saved.commandId,
@@ -1850,7 +1855,7 @@ describe.each(['a wide', 'a compact'] as const)(
           status: 'accepted',
         });
         await act(async () => {
-          fireEvent.click(screen.getByRole('button', { name: label }));
+          fireEvent.click(screen.getByRole('button', { name: 'Check again' }));
         });
         expect(screen.queryByRole('alert')).toBeNull();
         expect(commandReceipts.read(key)).toBeNull();
@@ -1859,6 +1864,52 @@ describe.each(['a wide', 'a compact'] as const)(
     );
   },
 );
+
+it.each([
+  ['an older record that never ends', { status: 'admitting' }],
+  ['a check that fails', new TypeError('Failed to fetch')],
+])('lets a chat stuck on a check send again: %s', async (_, answer) => {
+  const key = idleConversation(),
+    saved = {
+      commandId: crypto.randomUUID(),
+      steeringId: crypto.randomUUID(),
+    };
+  commandReceipts.reserve(key, saved);
+  if (answer instanceof Error) mock.receipt.mockRejectedValue(answer);
+  else
+    mock.receipt.mockResolvedValue({
+      command_id: saved.commandId,
+      conversation_id: 'conversation-a',
+      ...answer,
+    });
+  await act(async () => conversation());
+  expect(screen.queryByRole('button', { name: 'Stop checking' })).toBeNull();
+  await act(async () => {
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Check if it was sent' }),
+    );
+  });
+  fireEvent.click(
+    within(screen.getByRole('alert')).getByRole('button', {
+      name: 'Stop checking',
+    }),
+  );
+  // Asked first: until then the chat still waits.
+  expect(commandReceipts.read(key)).toEqual(saved);
+  await act(async () => {
+    mock.open.mock.calls.at(-1)?.[0].onConfirm();
+  });
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(commandReceipts.read(key)).toBeNull();
+  expect(mock.intent).not.toHaveBeenCalled();
+
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+  });
+  expect(mock.intent).toHaveBeenCalledTimes(1);
+  expect(mock.intent.mock.calls[0][1]).toBe('conversation.submit');
+  expect(mock.intent.mock.calls[0][4]).not.toBe(saved.commandId);
+});
 
 it('asks to check a send whose answer was lost, not to reconnect', async () => {
   idleConversation();

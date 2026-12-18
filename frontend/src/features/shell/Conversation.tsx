@@ -338,6 +338,10 @@ const OPENROUTER_CREDITS = 'https://openrouter.ai/settings/credits';
 const signInFrom = (reason: string) =>
   /^Sign in to (.+) again\.$/.exec(reason)?.[1] ?? '';
 
+/** Refused before anything ran. A check that finds no record can't say that: the message may still arrive. */
+const neverRan = (error: ClientError, checking: boolean) =>
+  rejectedBeforeRunning(error) && !(checking && error.code === 'not_found');
+
 export default function Conversation({
   onPanel,
   completedDesignId,
@@ -544,10 +548,6 @@ export default function Conversation({
     key: string;
     claim: PendingCommand;
   } | null>(null);
-  const [missingReceipt, setMissingReceipt] = useState<{
-    key: string;
-    commandId: string;
-  } | null>(null);
   const receiptOperation = useRef(false);
   const receiptAlive = useRef(true);
   const steeringDraft = useRef<{
@@ -640,7 +640,6 @@ export default function Conversation({
   const pendingSkill = skillClaim?.key === skillKey ? skillClaim.claim : null;
   useEffect(() => {
     setSteeringClaim(null);
-    setMissingReceipt(null);
     if (!steeringKey) return;
     try {
       const claim = commandReceipts.read(steeringKey);
@@ -905,6 +904,7 @@ export default function Conversation({
   const toCheck = checkSteering
     ? {
         claim: checkSteering,
+        scope: steeringKey,
         read: queueMessage,
         label: 'Check if it’s waiting',
         what: 'your message is waiting',
@@ -912,6 +912,7 @@ export default function Conversation({
     : checkSubmit
       ? {
           claim: checkSubmit,
+          scope: submitKey,
           read: recover,
           label: 'Check if it was sent',
           what: 'your message was sent',
@@ -919,11 +920,13 @@ export default function Conversation({
       : checkResume
         ? {
             claim: checkResume,
+            scope: resumeKey,
             read: () => resume(true),
             label: 'Check if it resumed',
             what: 'Resume went through',
           }
         : null;
+  const stillUnknown = toCheck?.claim.commandId === checked;
   const composerStateReason = checkSteering
     ? 'Checking whether your waiting message went through before another message can be sent.'
     : checkSubmit
@@ -1841,7 +1844,6 @@ export default function Conversation({
         leaveComposer(receipt);
         if (current()) {
           setUnknown(null);
-          setMissingReceipt(null);
           setError('');
           controller.showLatest();
         }
@@ -1850,20 +1852,13 @@ export default function Conversation({
         if (receipt.status === 'rejected' && rejectedBeforeRunning(refused)) {
           dropClaim(scope, claim.commandId);
           setError(refused);
-        } else {
-          if (receipt.status === 'rejected')
-            setMissingReceipt({ key: scope, commandId: claim.commandId });
-          setError('');
-        }
+        } else setError('');
       }
     } catch (cause) {
       if (current()) {
         const safe = clientError(cause);
         if (cause instanceof ReceiptStorageError) setError(cause.message);
-        else if (claim && checking && safe.code === 'not_found') {
-          setMissingReceipt({ key: scope, commandId: claim.commandId });
-          setError('');
-        } else if (claim && rejectedBeforeRunning(safe)) {
+        else if (claim && neverRan(safe, checking)) {
           // The server refused before anything ran (a message waiting, a
           // run in progress, no model...): nothing can be duplicated, so
           // the request is dropped instead of blocking the composer (B107).
@@ -2255,7 +2250,6 @@ export default function Conversation({
         commandReceipts.clear(scope, claim.commandId);
         if (current()) {
           setResumeClaim(null);
-          setMissingReceipt(null);
           setError('');
           if (checking) overlay.notify('Resume went through.');
         }
@@ -2264,20 +2258,13 @@ export default function Conversation({
         if (result.status === 'rejected' && rejectedBeforeRunning(refused)) {
           dropClaim(scope, claim.commandId);
           setError(refused);
-        } else {
-          if (result.status === 'rejected')
-            setMissingReceipt({ key: scope, commandId: claim.commandId });
-          setError('');
-        }
+        } else setError('');
       }
     } catch (cause) {
       if (current()) {
         const safe = clientError(cause);
         if (cause instanceof ReceiptStorageError) setError(cause.message);
-        else if (claim && checking && safe.code === 'not_found') {
-          setMissingReceipt({ key: scope, commandId: claim.commandId });
-          setError('');
-        } else if (claim && rejectedBeforeRunning(safe)) {
+        else if (claim && neverRan(safe, checking)) {
           dropClaim(scope, claim.commandId);
           setError(safe);
         } else setError(claim ? '' : safe);
@@ -2368,7 +2355,6 @@ export default function Conversation({
           controller.setDraft(target, { ...captured.value, text: '' });
         if (current()) {
           setSteeringClaim(null);
-          setMissingReceipt(null);
           setError('');
           // The waiting list above the composer shows it; only a checked one says so.
           if (checking)
@@ -2382,20 +2368,13 @@ export default function Conversation({
         if (result.status === 'rejected' && rejectedBeforeRunning(refused)) {
           dropClaim(scope, claim.commandId);
           setError(refused);
-        } else {
-          if (result.status === 'rejected')
-            setMissingReceipt({ key: scope, commandId: claim.commandId });
-          setError('');
-        }
+        } else setError('');
       }
     } catch (cause) {
       if (current()) {
         const safe = clientError(cause);
         if (cause instanceof ReceiptStorageError) setError(cause.message);
-        else if (claim && checking && safe.code === 'not_found') {
-          setMissingReceipt({ key: scope, commandId: claim.commandId });
-          setError('');
-        } else if (claim && rejectedBeforeRunning(safe)) {
+        else if (claim && neverRan(safe, checking)) {
           dropClaim(scope, claim.commandId);
           setError(safe);
         } else setError(claim ? '' : safe);
@@ -2423,12 +2402,10 @@ export default function Conversation({
     }
     if (scope === steeringKey) setSteeringClaim(null);
     if (scope === resumeKey) setResumeClaim(null);
-    setMissingReceipt(null);
   }
-  function reviewMissingReceipt() {
-    if (!missingReceipt) return;
-    const saved = missingReceipt,
-      selection = controller.getSelectionVersion(),
+  /** The way on when no check can tell what became of it: forget it, so the chat can send again. */
+  function stopChecking({ scope, claim }: NonNullable<typeof toCheck>) {
+    const selection = controller.getSelectionVersion(),
       instance = state.handshake?.instance_id;
     overlay.open({
       kind: 'alert',
@@ -2443,24 +2420,9 @@ export default function Conversation({
           controller.getSnapshot().handshake?.instance_id !== instance
         )
           return;
-        try {
-          commandReceipts.clear(saved.key, saved.commandId);
-          if (saved.key === steeringKey) setSteeringClaim(null);
-          if (saved.key === submitKey) {
-            setUnknown(null);
-            setPending(null);
-          }
-          if (saved.key === resumeKey) setResumeClaim(null);
-          setMissingReceipt(null);
-          setError('');
-          overlay.close();
-        } catch (cause) {
-          setError(
-            cause instanceof ReceiptStorageError
-              ? cause.message
-              : clientError(cause).message,
-          );
-        }
+        setError('');
+        dropClaim(scope, claim.commandId);
+        overlay.close();
       },
     });
   }
@@ -3889,14 +3851,6 @@ export default function Conversation({
           >
             {/* A phone has no sidebar: a sandbox or a view-only tab says so here, one icon (R7). */}
             {phone && <PhoneNotices combined />}
-            {missingReceipt &&
-              (missingReceipt.key === steeringKey ||
-                missingReceipt.key === submitKey ||
-                missingReceipt.key === resumeKey) && (
-                <Button disabled={busy} onClick={reviewMissingReceipt}>
-                  Stop checking
-                </Button>
-              )}
           </ConversationHeader>
           <div
             role="log"
@@ -4442,16 +4396,23 @@ export default function Conversation({
             {runAnnouncement}
           </p>
           {toCheck && (
-            <div role="alert" className="chat-error">
+            <div role="alert" className="chat-error chat-check">
               <TriangleAlert aria-hidden />
               <span>
-                {checked === toCheck.claim.commandId
-                  ? `Row-Bot still can't tell whether ${toCheck.what}. Check again in a moment.`
+                {stillUnknown
+                  ? `Row-Bot still can't tell whether ${toCheck.what}.`
                   : `Row-Bot couldn't confirm whether ${toCheck.what}.`}
               </span>
-              <Button disabled={busy} onClick={() => void check(toCheck)}>
-                {toCheck.label}
-              </Button>
+              <div className="chat-check-actions">
+                <Button disabled={busy} onClick={() => void check(toCheck)}>
+                  {stillUnknown ? 'Check again' : toCheck.label}
+                </Button>
+                {stillUnknown && (
+                  <Button disabled={busy} onClick={() => stopChecking(toCheck)}>
+                    Stop checking
+                  </Button>
+                )}
+              </div>
             </div>
           )}
           {error && (
