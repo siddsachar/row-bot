@@ -68,12 +68,26 @@ class Window:
     hosted: bool = False
     # The name people know the app by ("Paint"), for words; ``app`` ("mspaint") is what the rules go by.
     name: str = ""
+    # Its program ("acme.exe"), when only the app itself says its name: any program can say any name.
+    program: str = ""
     # False: on another desktop of a Mac (an app in full screen has its own), or minimized.
     on_screen: bool = True
 
     @property
     def shown(self) -> str:
         return self.name or self.app
+
+    @property
+    def asked_as(self) -> str:
+        """The app's name where the person decides: with its program when only the app itself says the name."""
+
+        return f"{self.shown[:40].rstrip()} ({self.program})" if self.program else self.shown
+
+    @property
+    def allowed_as(self) -> str:
+        """What the person's OK for the app is kept under: a title any Python program can set isn't an app."""
+
+        return self.asked_as if self.hosted else self.app
 
 
 @dataclass(frozen=True)
