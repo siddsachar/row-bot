@@ -31,12 +31,18 @@ _MERMAID_START_RE = re.compile(
     r"stateDiagram(?:-v2)?|mindmap|timeline|pie)\b",
     re.IGNORECASE,
 )
-_REMOTE_IMAGE_RE = re.compile(r"!\[([^\]]*)\]\((https?://[^)\s]+)\)")
+# An address may hold balanced brackets, one level deep: "…/ISBN_(identifier)" is one address, and the last
+# bracket of "(https://example.com)" isn't its.
+_REMOTE_IMAGE_RE = re.compile(
+    r"!\[([^\]]*)\]\((https?://(?:[^()\s]*(?:\([^()\s]*\)[^()\s]*)*(?=\))"
+    # A picture whose address has an unclosed bracket is still never left as a picture.
+    r"|[^)\s]+))\)"
+)
 _B64_SEGMENT_RE = re.compile(r"[A-Za-z0-9+/=]{100,}")
 _AUTOLINK_RE = re.compile(
     r"```[\s\S]*?```|`[^`\n]+`|\[[^\]]*\]\([^)]+\)|<https?://[^>]+>|"
     # A link stops before "*": "**https://example.com**" is a bold link, not a link ending in "**" (I14).
-    r"(https?://[^\s<>\)\]\"'*]+)"
+    r"(https?://[^\s<>()\]\"'*]+(?:\([^\s<>()\]\"'*]*\)[^\s<>()\]\"'*]*)*)"
 )
 
 

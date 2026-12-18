@@ -20,8 +20,9 @@ import {
 // \[ … \] and $…$. A single $ is maths only where it can't be a price: no
 // digit right after the opening $, no space just inside either $, and its
 // closing $ on the same line ("$5 and $10" stays text).
+// An address may hold balanced brackets, one level deep (…/ISBN_(identifier)).
 const INLINE =
-  /(`[^`\n]+`|\$\$[^\n]+?\$\$|\\\([^\n]+?\\\)|\\\[[^\n]+?\\\]|(?<![\\$\p{L}\p{N}])\$(?![\s\d$])[^$\n]*?[^\s\\$]\$(?![\p{L}\p{N}$])|\[[^\]\n]+\]\([^\s)]+\)|\*\*[^*\n]+\*\*|(?<![\p{L}\p{N}_])__[^_\n]+__(?![\p{L}\p{N}_])|~~[^~\n]+~~|\*[^*\n]+\*|(?<![\p{L}\p{N}_])_[^_\n]+_(?![\p{L}\p{N}_])|https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"\]])/gu;
+  /(`[^`\n]+`|\$\$[^\n]+?\$\$|\\\([^\n]+?\\\)|\\\[[^\n]+?\\\]|(?<![\\$\p{L}\p{N}])\$(?![\s\d$])[^$\n]*?[^\s\\$]\$(?![\p{L}\p{N}$])|\[[^\]\n]+\]\((?!\))[^\s()]*(?:\([^\s()]*\)[^\s()]*)*\)|\*\*[^*\n]+\*\*|(?<![\p{L}\p{N}_])__[^_\n]+__(?![\p{L}\p{N}_])|~~[^~\n]+~~|\*[^*\n]+\*|(?<![\p{L}\p{N}_])_[^_\n]+_(?![\p{L}\p{N}_])|https?:\/\/[^\s<>()]+(?:\([^\s<>()]*\)[^\s<>()]*)*(?<![.,;:!?'"\]]))/gu;
 const CITATION = /^\[?\^?(\d{1,3})\]?$/;
 /** Where a kept-out key's short note points, so it shows as a chip (V17). */
 export const KEPT_OUT_TARGET = '#kept-out';
@@ -152,7 +153,8 @@ function inline(text: string, links = true): ReactNode[] {
       return <code key={index}>{part.slice(1, -1)}</code>;
     const math = mathToken(part);
     if (math?.tex) return <MathTex key={index} {...math} />;
-    const link = /^\[([^\]]+)\]\(([^\s)]+)\)$/.exec(part);
+    const link =
+      /^\[([^\]]+)\]\(((?!\))[^\s()]*(?:\([^\s()]*\)[^\s()]*)*)\)$/.exec(part);
     if (link && !links) return <Fragment key={index}>{link[1]}</Fragment>;
     if (link) {
       const place = inAppLink(link[1], link[2], index);
