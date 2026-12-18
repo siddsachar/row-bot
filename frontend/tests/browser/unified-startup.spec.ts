@@ -210,7 +210,6 @@ test('twenty actual conversation preference openings and theme changes commit wi
 
 test('twenty real reconnects per latency condition restore confirmed snapshots and the draft', async ({
   page,
-  context,
   browser,
 }, testInfo) => {
   test.skip(
@@ -252,6 +251,17 @@ test('twenty real reconnects per latency condition restore confirmed snapshots a
     n: number;
   };
   const observations: RecoveryObservation[] = [];
+  // A page on this computer stays connected through a network drop (#568), so
+  // each reconnect is the page going into the back/forward cache and coming
+  // back: it lets its stream go, then signs in and subscribes again.
+  const cached = (type: 'pagehide' | 'pageshow') =>
+    page.evaluate(
+      (name) =>
+        window.dispatchEvent(
+          new PageTransitionEvent(name, { persisted: true }),
+        ),
+      type,
+    );
   const frame = async (target: Page, remaining: () => number) => {
     await target.evaluate(() => {
       Object.assign(window, { __QA_RECOVERY_FRAME__: false });
@@ -275,7 +285,7 @@ test('twenty real reconnects per latency condition restore confirmed snapshots a
       admissionWaitMs: 5000,
       excludedSamples: [],
       method:
-        'Actual offline/online, reauthentication and confirmed subscription snapshot plus visible frame. Each of20trials perRTT has a recorded5second admission refill wait outside timing, preserving existing30burst/2-per-second query cap and same session. Each trial has10second recovery deadline. Every attempt elapsed time and success/failure stage is retained; failed durations are not successful recovery latencies. Raw partials are persisted after every trial; final budgets are asserted only after fresh and expired families finish.',
+        'Back/forward-cache suspend and return, reauthentication and confirmed subscription snapshot plus visible frame. Each of20trials perRTT has a recorded5second admission refill wait outside timing, preserving existing30burst/2-per-second query cap and same session. Each trial has10second recovery deadline. Every attempt elapsed time and success/failure stage is retained; failed durations are not successful recovery latencies. Raw partials are persisted after every trial; final budgets are asserted only after fresh and expired families finish.',
     });
   for (const rtt of [0, 200]) {
     delay = rtt;
@@ -292,11 +302,11 @@ test('twenty real reconnects per latency condition restore confirmed snapshots a
     for (let index = 0; index < 20; index++) {
       await page.waitForTimeout(5000);
       let started = performance.now();
-      let stage = 'offline preparation';
+      let stage = 'disconnect';
       let success = false;
       let failureType: string | undefined;
       try {
-        await context.setOffline(true);
+        await cached('pagehide');
         await expect(
           page.getByRole('status').filter({ hasText: /^Connected$/ }),
         ).toHaveCount(0, { timeout: 10000 });
@@ -318,7 +328,7 @@ test('twenty real reconnects per latency condition restore confirmed snapshots a
         const remaining = () =>
           Math.max(1, 10000 - (performance.now() - started));
         stage = 'confirmed subscription';
-        await context.setOffline(false);
+        await cached('pageshow');
         if (!(await subscription))
           throw new Error('Subscription recovery deadline');
         stage = 'connected draft and visible frame';
@@ -346,7 +356,7 @@ test('twenty real reconnects per latency condition restore confirmed snapshots a
           failureType,
         });
         Object.assign(observation, distribution(observation.samples));
-        await context.setOffline(false);
+        if (stage === 'disconnect') await cached('pageshow');
         await writeFresh();
       }
     }

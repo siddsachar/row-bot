@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
@@ -54,12 +55,17 @@ export function useChatSkillOffers(
   const navigate = useNavigate();
   const [page, setPage] = useState<SkillOfferPage | null>(null);
   const [open, setOpen] = useState<string | null>(null);
+  // A chat that was left isn't read: its read would hold up the next chat's.
+  const reading = useRef<AbortController | null>(null);
   const read = useCallback(() => {
+    reading.current?.abort();
     if (!conversationId || incognito) {
       setPage(null);
       return;
     }
-    controller.skillOffers(conversationId).then(
+    const abort = new AbortController();
+    reading.current = abort;
+    controller.skillOffers(conversationId, abort.signal).then(
       (value) => {
         if (value?.conversation_id !== conversationId) return;
         // The same offers keep the same page: a new one, read as every turn
@@ -77,7 +83,10 @@ export function useChatSkillOffers(
   useEffect(() => {
     setOpen(null);
   }, [conversationId]);
-  useEffect(() => read(), [read, refreshKey]);
+  useEffect(() => {
+    read();
+    return () => reading.current?.abort();
+  }, [read, refreshKey]);
   useLiveUpdate(['skill_offers'], read);
   const current = page?.conversation_id === conversationId ? page : null;
   const value = useMemo<SkillOffers | null>(() => {

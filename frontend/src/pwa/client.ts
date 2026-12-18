@@ -1,3 +1,5 @@
+import { onThisComputer } from '../page-lifecycle';
+
 export type PwaPhase =
   | 'idle'
   | 'unsupported'
@@ -10,6 +12,8 @@ export type PwaPhase =
 export type PwaSnapshot = {
   phase: PwaPhase;
   online: boolean;
+  /** The workspace's own banner says the connection is lost. */
+  bannerShown: boolean;
   installAvailable: boolean;
   updateAvailable: boolean;
   error: string | null;
@@ -58,6 +62,7 @@ export type PwaEnvironment = {
 const INITIAL: PwaSnapshot = {
   phase: 'idle',
   online: true,
+  bannerShown: false,
   installAvailable: false,
   updateAvailable: false,
   error: null,
@@ -72,7 +77,8 @@ export function browserPwaEnvironment(): PwaEnvironment {
   }
   return {
     origin: window.location.origin,
-    online: () => navigator.onLine,
+    // A page from this computer reaches Row-Bot with no network: it isn't offline.
+    online: () => navigator.onLine || onThisComputer(window.location.hostname),
     userActivation: () => navigator.userActivation?.isActive ?? true,
     reload: () => window.location.reload(),
     serviceWorker,
@@ -149,6 +155,11 @@ export class PwaClient {
     const online = this.environment.online();
     this.publish({ online, phase: this.phaseForConnection() });
   };
+
+  /** The workspace shows (or hides) its connection banner: said there, not twice. */
+  showBanner(bannerShown: boolean): void {
+    this.publish({ bannerShown });
+  }
 
   private readonly beforeInstall = (event: Event) => {
     const prompt = event as InstallPromptEvent;

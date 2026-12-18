@@ -37,7 +37,10 @@ export type LearningIO = {
   hardware: (refresh?: boolean) => Promise<LearningHardware>;
   models: (search: string) => Promise<LearningModelSearch>;
   lessons: () => Promise<LearningLessonPage>;
-  conversation: (id: string) => Promise<LearningConversation>;
+  conversation: (
+    id: string,
+    signal?: AbortSignal,
+  ) => Promise<LearningConversation>;
   /** Experiment details of one personal-model version (absent in some tests). */
   version?: (version: number) => Promise<LearningVersionDetails>;
   /**
@@ -470,7 +473,8 @@ export function useLearning(): LearningIO | null {
               controller.learningHardware(refresh),
             models: (search: string) => controller.learningModels(search),
             lessons: () => controller.learningLessons(),
-            conversation: (id: string) => controller.learningConversation(id),
+            conversation: (id: string, signal?: AbortSignal) =>
+              controller.learningConversation(id, signal),
             version: (version: number) => controller.learningVersion(version),
             watchTraining: store.watchTraining,
             watchDownload: store.watchDownload,

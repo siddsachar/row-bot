@@ -1119,8 +1119,15 @@ export default function Conversation({
     .filter((record) => record.event.type === 'agent.activity')
     .at(-1)?.event.event_id;
   const runningNow = Boolean(running);
+  // What the row was last read for: opening a chat has just read it.
+  const rowRead = useRef({ id, lastAgentEvent, runningNow });
   useEffect(() => {
-    if (!id || (!lastAgentEvent && runningNow)) return;
+    const last = rowRead.current;
+    rowRead.current = { id, lastAgentEvent, runningNow };
+    if (!id || last.id !== id) return;
+    const agentReported =
+      lastAgentEvent && lastAgentEvent !== last.lastAgentEvent;
+    if (!agentReported && !(last.runningNow && !runningNow)) return;
     const abort = new AbortController();
     controller
       .refreshListedConversation(id, abort.signal)
@@ -2640,10 +2647,10 @@ export default function Conversation({
           execute={controller.executeConversationAction}
           save={platform.save}
           onChanged={() => {
-            void Promise.all([
-              controller.selectConversation(id),
-              controller.loadMoreConversations(true),
-            ]);
+            void controller.loadMoreConversations(true);
+            // A change can finish saving after the person opened another chat.
+            if (controller.getSnapshot().selectedConversationId === id)
+              void controller.selectConversation(id);
           }}
           onDelete={(closeActions) =>
             deleteConversation(

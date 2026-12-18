@@ -49,14 +49,13 @@ export function useChatTeach(conversationId: string | null): {
       setState(null);
       return;
     }
-    let live = true;
-    io.conversation(conversationId).then(
-      (value) => live && setState(value),
-      () => live && setState(null),
+    // A chat that was left isn't read: its read would hold up the next chat's.
+    const abort = new AbortController();
+    io.conversation(conversationId, abort.signal).then(
+      (value) => !abort.signal.aborted && setState(value),
+      () => !abort.signal.aborted && setState(null),
     );
-    return () => {
-      live = false;
-    };
+    return () => abort.abort();
     // Read again when the conversation or Learning's saved state changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [conversationId, on, revision]);

@@ -1165,6 +1165,17 @@ it('opens reviewed conversation management from the existing action menu', async
     execute: mock.executeConversationAction,
     onDelete: expect.any(Function),
   });
+
+  // A name or pin saved here shows in the chat…
+  mock.selectConversation.mockClear();
+  options.content.props.onChanged();
+  expect(mock.selectConversation).toHaveBeenCalledWith('conversation-a');
+  // …but one that finishes saving once another chat is open never brings
+  // the person back.
+  mock.selectConversation.mockClear();
+  mock.state.selectedConversationId = 'conversation-b';
+  options.content.props.onChanged();
+  expect(mock.selectConversation).not.toHaveBeenCalled();
 });
 
 it('publishes how far the composer reaches up from the bottom, so notices float above it', async () => {
@@ -4870,6 +4881,26 @@ it('re-reads its sidebar row when its agents report in (B302)', async () => {
     'conversation-a',
     expect.any(AbortSignal),
   );
+});
+
+it('reads its sidebar row again when a turn ends, not each time a chat opens', async () => {
+  idleConversation();
+  const view = await act(async () => conversation());
+  expect(mock.refreshListedConversation).not.toHaveBeenCalled();
+  const turn = async (status: string, quiesced: boolean) => {
+    mock.state.projection = {
+      ...mock.state.projection!,
+      generation: { generation_id: 'turn-1', status, quiesced },
+    } as unknown as typeof mock.state.projection;
+    mock.version++;
+    await act(async () => {
+      view.rerender(<Conversation onPanel={vi.fn()} />);
+    });
+  };
+  await turn('running', false);
+  expect(mock.refreshListedConversation).not.toHaveBeenCalled();
+  await turn('completed', true);
+  expect(mock.refreshListedConversation).toHaveBeenCalledTimes(1);
 });
 
 it('says an incognito chat is incognito in its header and its composer, and nowhere else (N11)', async () => {

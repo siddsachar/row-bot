@@ -202,6 +202,14 @@ it.
 - **Pages that reload** - a page closing a sheet as it reloads no longer hangs. (#1482)
 - **OpenAI Realtime** - Live voice says Listening only once the call is connected, so your first words aren't lost.
   (#1516)
+- **The chat you picked stays open** - renaming or pinning a chat and quickly opening another no longer brings the first
+  one back. (#1520)
+- **Quick chat switching** - going back and forth between chats stays fast for much longer. (#1520)
+- **Outputs right away** - a picture or file Row-Bot just made shows in the chat's Outputs at once. It could take over
+  ten seconds. (#1520)
+- **No false "Row-Bot is offline"** - on the computer Row-Bot runs on, losing the network no longer says that Row-Bot
+  is offline. It isn't, and the chat carries on. A phone or another computer that loses its network says so once, not
+  twice. (#1520)
 - **Voice after a reload** - if the page closes or reloads while you talk, Talk starts again at once. It could say
   voice was busy for up to six minutes.
 - **Steps you opened stay open** - steps you open while Row-Bot works no longer close when the reply ends.

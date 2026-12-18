@@ -1,5 +1,12 @@
 import { memo } from 'react';
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { expect, it, vi } from 'vitest';
@@ -318,6 +325,46 @@ it('a Teach, its Undo and the chat’s offers read again as a turn settles draw 
   expect(replyRenders).toBe(drawn + 1);
 });
 
+it('stops reading a chat’s Teach state and offers once the person leaves it', async () => {
+  const { controller } = controllerFor(learningSnapshot({ state: 'on' }));
+  const asked: [string, AbortSignal][] = [];
+  const pending = (id: string, signal: AbortSignal) => {
+    asked.push([id, signal]);
+    return new Promise<never>(() => undefined);
+  };
+  const runtime = {
+    controller: {
+      ...controller,
+      learningConversation: pending,
+      skillOffers: pending,
+    },
+  } as unknown as React.ContextType<typeof RuntimeContext>;
+  function Chat({ id }: { id: string }) {
+    useChatTeach(id);
+    useChatSkillOffers(id, { refreshKey: '', incognito: false, title: id });
+    return null;
+  }
+  const view = (id: string) => (
+    <MemoryRouter>
+      <RuntimeContext.Provider value={runtime}>
+        <OverlayProvider>
+          <Chat id={id} />
+        </OverlayProvider>
+      </RuntimeContext.Provider>
+    </MemoryRouter>
+  );
+  const { rerender } = render(view('chat-a'));
+  await waitFor(() => expect(asked).toHaveLength(2));
+  rerender(view('chat-b'));
+  await waitFor(() => expect(asked).toHaveLength(4));
+  expect(asked.map(([id, signal]) => [id, signal.aborted]).sort()).toEqual([
+    ['chat-a', true],
+    ['chat-a', true],
+    ['chat-b', false],
+    ['chat-b', false],
+  ]);
+});
+
 it('with Learning off a chat shows nothing of it', async () => {
   show(controllerFor(learningSnapshot({ state: 'off' })).controller);
   await act(async () => undefined);
@@ -380,7 +427,10 @@ it('an incognito chat offers neither Teach nor Don’t learn from this chat: Lea
   show(controller, true);
   await act(async () => undefined);
 
-  expect(controller.learningConversation).toHaveBeenCalledWith('chat-a');
+  expect(controller.learningConversation).toHaveBeenCalledWith(
+    'chat-a',
+    expect.any(AbortSignal),
+  );
   expect(screen.queryByRole('button', { name: 'Chat menu' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Teach Row-Bot' })).toBeNull();
 });
