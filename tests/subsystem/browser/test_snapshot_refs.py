@@ -148,3 +148,34 @@ def test_what_is_off_to_the_side_or_in_a_frame_below_isnt_in_view():
     assert 'button "Sticky help"' in text.splitlines()[-2]  # in view, though last on the page
     below, _ = compact(raw, RefMap(), max_chars=140, view=(1200, 800))
     assert "Sticky help" in below and "Pay in the frame" not in below and "Skip to content" not in below
+
+
+@pytest.mark.parametrize(("role", "box"), [("dialog", "300,200,600,400"), ("region", "0,640,1200,160"),
+                                           ("generic", "0,640,1200,160")])
+@pytest.mark.parametrize("scrolled", [0, 15_000, 29_200])
+def test_a_banner_or_dialog_over_a_full_page_keeps_its_buttons(role, box, scrolled):
+    """Fixed over the page and last in it, under a header that stays at the top: more is in view than fits."""
+
+    x, y, _width, _height = (int(part) for part in box.split(","))
+    header = ["- banner [ref=h1] [box=0,0,1200,60]:",
+              *(f'  - link "Menu {n}" [ref=h{n + 2}] [box={n * 100},20,80,20]' for n in range(8))]
+    page = ["- main [ref=m1] [box=0,%d,1200,30000]:" % -scrolled,
+            *(f'  - link "Story {n} with a headline of some length" [ref=m{n + 2}] '
+              f'[box={(n % 10) * 120},{n // 10 * 20 - scrolled},110,18]' for n in range(15_000))]
+    over = [f"- {role} [ref=b1] [box={box}]:", f"  - paragraph [ref=b2] [box={x + 20},{y + 20},500,40]: We use cookies",
+            f'  - button "Accept all" [ref=b3] [box={x + 20},{y + 80},100,30]',
+            f'  - button "Reject all" [ref=b4] [box={x + 140},{y + 80},100,30]']
+    text, _ = compact("\n".join([*header, *page, *over]), RefMap(), max_chars=3000, view=(1200, 800))
+    lines = text.splitlines()
+    assert 'button "Accept all"' in lines[-3] and 'button "Reject all"' in lines[-2] and "cookies" in lines[-4]
+    assert "Menu 0" in text  # the header, and then the page where it is scrolled to
+    stories = [int(line.split("Story ")[1].split()[0]) for line in lines if "Story" in line]
+    assert stories and min(stories) >= min(scrolled, 29_200) // 20 * 10
+
+
+def test_what_follows_the_page_fills_the_room_left_under_a_header_that_stays():
+    header = '- link "Menu" [ref=e1] [box=0,20,80,20]'
+    page = [f'- link "Story {n}" [ref=e{n + 2}] [box=0,{n * 100 - 5000},110,18]' for n in range(100)]
+    text, _ = compact("\n".join([header, *page]), RefMap(), max_chars=900, view=(1200, 800))
+    assert '"Menu"' in text and '"Story 50"' in text and '"Story 65"' in text
+    assert '"Story 0"' not in text and '"Story 49"' not in text

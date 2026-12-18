@@ -70,7 +70,8 @@ _SHELL_PROCESSES = frozenset({
     "dwm", "systemsettingsbroker", "widgets", "gamebar",
 })
 # Processes that host other apps' windows (Store apps, Python apps): their windows go by their titles.
-_FRAME_HOSTS = frozenset({"applicationframehost", "python", "pythonw"})
+_PYTHON_HOSTS = frozenset({"python", "pythonw"})
+_FRAME_HOSTS = frozenset({"applicationframehost"}) | _PYTHON_HOSTS
 _DONE = {"click": "Clicked", "double_click": "Double-clicked", "right_click": "Right-clicked"}
 # The stage says what comes next before the input ("Clicking "D14""), then what was done.
 _AHEAD = {"click": "Clicking", "double_click": "Double-clicking", "right_click": "Right-clicking",
@@ -678,23 +679,30 @@ class ComputerUseService:
                 app = title  # A Store or Python app's window (Calculator, Settings) goes by its title.
             if (policy.own_window(app, title) or policy.own_window(process, title)) and pid not in others:
                 continue  # This Row-Bot's own window; another Row-Bot's (a demo copy) is an ordinary app.
-            found.append(Window(pid, window_id, app[:80], title, box, minimized, front, hosted,
-                                "" if hosted else self._known_name(pid, app, process)[:80]))
+            if _key(process) in _PYTHON_HOSTS:  # Any Python program sets its own window's title.
+                name, program = ("Python" if display.is_known_name(app) else ""), process[:60]
+            else:
+                name, program = ("", "") if hosted else self._known_name(pid, app, process)
+            found.append(Window(pid, window_id, app[:80], title, box, minimized, front, hosted, name[:80], program))
         found.sort(key=lambda window: (window.minimized, -window.front))
         return found
 
-    def _known_name(self, pid: int, app: str, process: str) -> str:
-        """The name people know an app by: "Paint", where Cua knows only its program's name ("mspaint.exe")."""
+    def _known_name(self, pid: int, app: str, process: str) -> tuple[str, str]:
+        """The name people know an app by: "Paint", where Cua knows only its program's name ("mspaint.exe").
+        With its program when only its own file says the name; a file that claims a Windows app's name is not
+        believed at all."""
 
         plain = re.sub(r"\.(?:exe|app)$", "", app, flags=re.IGNORECASE) or app
         if _key(app) != _key(process):
-            return plain
+            return plain, ""
         known = display.known_name(plain)
         if known != plain:
-            return known
+            return known, ""
         if pid not in self._file_names:
-            self._file_names[pid] = self._real_input.app_name(pid)
-        return self._file_names[pid] or plain
+            said = "".join(character for character in self._real_input.app_name(pid) if character.isprintable())
+            self._file_names[pid] = "" if display.is_known_name(said) else " ".join(said.split())
+        said = self._file_names[pid]
+        return (said, process[:60]) if said and _key(said) != _key(process) else (said or plain, "")
 
     def list_apps(self) -> str:
         session = self._current()
@@ -713,21 +721,23 @@ class ComputerUseService:
         return "\n".join(lines)[:2000]
 
     def find(self, app: str, session: _Session | None = None) -> Window:
-        """The window *app* names: an app's name, or words from a window's title (the front one wins)."""
+        """The window *app* names: an app's name, or words from a window's title (the front one wins, but never
+        over an app whose own program has the name)."""
 
         session = session or self._current()
         wanted, words = _key(app), _words_of(app)
         if not wanted:
             raise ComputerError("Say which app: app=\"Microsoft Edge\", for example.", code="input",
                                 fix="Call list_apps to see what's open.")
-        best: tuple[int, Window] | None = None
+        best: tuple[tuple[int, bool], Window] | None = None
         for window in self.windows(session):
             names, title = (window.shown, window.app), _words_of(window.title)
             score = (4 if wanted in {_key(name) for name in names}
                      else 3 if any(words <= _words_of(name) or wanted in _key(name) for name in names)
                      else 2 if words and words <= title else 1 if wanted in _key(window.title) else 0)
-            if score and (best is None or score > best[0]):
-                best = (score, window)
+            own = score > 2 and (not window.program or (wanted == _key(window.app) and not window.hosted))
+            if score and (best is None or (score, own) > best[0]):
+                best = ((score, own), window)
         if best is None:
             raise ComputerError(f'No window of "{app}" is open.', code="no_window",
                                 fix="Call list_apps to see what's open, or open_app to open it.")
@@ -858,7 +868,7 @@ class ComputerUseService:
             self._approve(
                 session,
                 {"tool": "run_command", "label": "Run shell command",
-                 "description": f"Type into {window.shown} and run: {command[:2000]}",
+                 "description": f"Type into {window.asked_as} and run: {command[:2000]}",
                  "args": {"command": command[:2000]}},
                 risks=("runs a command in a terminal on this computer",),
                 blocked_message=(f"BLOCKED: This command requires approval and cannot run in Block approval "
@@ -882,7 +892,7 @@ class ComputerUseService:
         reason = policy.unusable_app(window.app, window.title, ours=window.pid not in self._other_instances())
         if reason:
             raise ComputerError(reason, code="not_allowed")
-        self._allow(session, window.app, name=window.shown)
+        self._allow(session, window.allowed_as, name=window.asked_as)
         return self._select(session, window)
 
     def open_app(self, app: str) -> Shot:
@@ -920,9 +930,11 @@ class ComputerUseService:
                     if policy.unusable_app(window.app, window.title, ours=ours):
                         raise ComputerError(policy.unusable_app(window.app, window.title, ours=ours),
                                             code="not_allowed")
+                    if window.program and window.pid != launched:
+                        self._allow(session, window.allowed_as, name=window.asked_as)  # It only says it's the app.
                     with self._lock:
                         self._allowed.setdefault(session.thread_id, {}).setdefault(
-                            _key(window.app), self._allowed[session.thread_id].get(_key(name), "person"))
+                            _key(window.allowed_as), self._allowed[session.thread_id].get(_key(name), "person"))
                     return self._select(session, window)
             if self._clock() >= deadline:
                 raise ComputerError(f"{name} started, but no window of it showed up.", code="no_window",
@@ -1099,7 +1111,7 @@ class ComputerUseService:
             control=control if action != "type" else session.last_control, keys=parsed_keys, text=text,
         )
         if consequence is not None:
-            consequence = replace(consequence, app=window.shown)
+            consequence = replace(consequence, app=window.asked_as)
             self._ask_first(session, consequence, point)
 
         arguments: dict[str, Any] = {"pid": window.pid, "window_id": window.window_id, "delivery_mode": "foreground"}

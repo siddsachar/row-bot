@@ -10,7 +10,8 @@ node at the moment of the action.
 
 The outline drops unnamed layout containers and refs on things that can't be
 acted on, and is cut at a size the model can afford: a longer page keeps the
-part in view first, then what follows it, so scrolling brings the rest.
+part in view first (a dialog or a banner drawn over it before the rest), then
+what follows it, so scrolling brings the rest.
 """
 
 from __future__ import annotations
@@ -26,6 +27,8 @@ ACTIONABLE_ROLES = frozenset({
     "treeitem", "gridcell", "row", "cell", "columnheader", "img", "summary",
 })
 MAX_CHARS = 12_000
+_DIALOG_ROLES = frozenset({"dialog", "alertdialog"})
+_Box = tuple[float, float, float, float]  # left, top, width, height in the page's view
 _LINE = re.compile(r"^(?P<indent>\s*)- (?P<body>.*)$")
 _HEAD = re.compile(r'^(?P<role>[A-Za-z][\w-]*)(?: "(?P<name>(?:[^"\\]|\\.)*)")?(?P<rest>.*)$')
 _REF = re.compile(r" \[ref=(?P<ref>(?:f\d+)?e\d+)\]")
@@ -141,6 +144,7 @@ def compact(raw: str, refs: RefMap, *, max_chars: int = MAX_CHARS,
     parsed: list[tuple[int, str, str, str, str, str | None, bool]] = []  # indent, role, name, head, tail, page ref, in view
     nodes: list[Node] = []
     inside = _InView(view)
+    places: list[tuple[int, str, _Box | None]] = []  # for each parsed line: indent, role, its box when in view
     for line in lines:
         match = _LINE.match(line)
         if not match:
@@ -149,14 +153,16 @@ def compact(raw: str, refs: RefMap, *, max_chars: int = MAX_CHARS,
         body = match["body"]
         head_match = _HEAD.match(body)
         if not head_match or body.startswith(("text:", "/")):
-            parsed.append((indent, "", "", body, "", None, inside.line(indent, "", None)))
+            parsed.append((indent, "", "", body, "", None, inside.line(indent, "", None)[0]))
+            places.append((indent, "", None))
             continue
         role = head_match["role"]
         name = _unquote(head_match["name"])
         rest = head_match["rest"]
         box = _BOX.search(rest)
         rest = _BOX.sub("", rest)
-        seen = inside.line(indent, role, box["box"] if box else None)
+        seen, place = inside.line(indent, role, box["box"] if box else None)
+        places.append((indent, role, place if seen else None))
         ref_match = _REF.search(rest)
         page_ref = ref_match["ref"] if ref_match else None
         pointer = _POINTER in rest
@@ -169,9 +175,10 @@ def compact(raw: str, refs: RefMap, *, max_chars: int = MAX_CHARS,
         parsed.append((indent, role, name, body, rest, page_ref if keep_ref else None, seen))
     ours = refs.assign(nodes)
 
-    out: list[tuple[str, bool]] = []  # a line, and whether it is in view
+    over = _drawn_over(places, view[1]) if view and len(raw) > max_chars else [0] * len(parsed)
+    out: list[tuple[str, bool, int]] = []  # a line, whether it is in view, and what drawn over the page it is in
     dropped: list[int] = []  # indents of dropped containers, to pull their children up
-    for indent, role, name, body, rest, page_ref, seen in parsed:
+    for (indent, role, name, body, rest, page_ref, seen), layer in zip(parsed, over, strict=True):
         while dropped and indent <= dropped[-1]:
             dropped.pop()
         depth = max(0, indent - 2 * len(dropped))
@@ -182,15 +189,15 @@ def compact(raw: str, refs: RefMap, *, max_chars: int = MAX_CHARS,
             if not rest.strip():
                 continue
         if not role:
-            out.append((f"{' ' * depth}- {body}", seen))
+            out.append((f"{' ' * depth}- {body}", seen, layer))
             continue
         quoted = f' "{_quote(name)}"' if name else ""
         ref = f" [ref={ours[page_ref]}]" if page_ref else ""
         attributes, suffix = _split_suffix(rest)
         if role in {"textbox", "spinbutton", "combobox"} and _CARD_FIELD.search(name) and suffix.strip(": "):
             suffix = f": {HIDDEN}"
-        out.append((f"{' ' * depth}- {role}{quoted}{attributes}{ref}{suffix}", seen))
-    kept = [(hide_card_numbers(line), seen) for line, seen in _strip_empty_containers(out)]
+        out.append((f"{' ' * depth}- {role}{quoted}{attributes}{ref}{suffix}", seen, layer))
+    kept = [(hide_card_numbers(line), seen, layer) for line, seen, layer in _strip_empty_containers(out)]
     return _fit(kept, max_chars), len(nodes)
 
 
@@ -203,40 +210,72 @@ class _InView:
         # words straight in it are in view with it.
         self._around: list[tuple[int, float, float, bool]] = []
 
-    def line(self, indent: int, role: str, box: str | None) -> bool:
+    def line(self, indent: int, role: str, box: str | None) -> tuple[bool, _Box | None]:
         if self._view is None:
-            return False
+            return False, None
         while self._around and indent <= self._around[-1][0]:
             self._around.pop()
         _indent, left, top, words = self._around[-1] if self._around else (-1, 0.0, 0.0, False)
         try:
             x, y, width, height = (float(part) for part in (box or "").split(","))
         except ValueError:
-            return words  # Plain words have no box: they are where what holds them is.
+            return words, None  # Plain words have no box: they are where what holds them is.
         x, y = x + left, y + top
         seen = width > 0 and height > 0 and x < self._view[0] and y < self._view[1] and x + width > 0 and y + height > 0
         # What holds the whole page is in view with any part of it; its own words may not be.
         self._around.append((indent, *((x, y) if role == "iframe" else (left, top)),
                              seen and height <= 1.5 * self._view[1]))
-        return seen
+        return seen, (x, y, width, height)
 
 
-def _fit(lines: list[tuple[str, bool]], max_chars: int) -> str:
-    """The outline within *max_chars*: what is in view first (in what holds it), then what comes after it, then
-    what comes before, always in page order."""
+def _drawn_over(places: list[tuple[int, str, _Box | None]], height: float) -> list[int]:
+    """For each line, 0, or a number for the dialog, banner or bar it is in that is drawn over the page: higher the
+    later it is drawn. A dialog says what it is; the rest cover controls that come before them in the page."""
 
-    if sum(len(line) + 1 for line, _seen in lines) - 1 <= max_chars:
-        return "\n".join(line for line, _seen in lines)
+    layers: list[int] = []
+    covered: list[tuple[float, float]] = []  # the middles of what earlier lines show
+    around: list[list] = []  # what holds the line: indent, box, whether it holds another box, its layer
+    for number, (indent, role, box) in enumerate(places, 1):
+        while around and indent <= around[-1][0]:
+            _indent, done, holds, _layer = around.pop()
+            if not holds:
+                covered.append((done[0] + done[2] / 2, done[1] + done[3] / 2))
+        layer = around[-1][3] if around else 0
+        if box is not None:
+            left, top, wide, high = box
+            if around:
+                around[-1][2] = True
+            if role in _DIALOG_ROLES:
+                layer = len(places) + number
+            elif high <= 1.5 * height and any(left < x < left + wide and top < y < top + high for x, y in covered):
+                layer = number + (len(places) if layer > len(places) else 0)
+            around.append([indent, box, False, layer])
+        layers.append(layer)
+    return layers
+
+
+def _fit(lines: list[tuple[str, bool, int]], max_chars: int) -> str:
+    """The outline within *max_chars*: what is in view first (in what holds it, and what is drawn over the page
+    before the rest), then what comes after it, then what comes before, always in page order."""
+
+    if sum(len(line) + 1 for line, *_ in lines) - 1 <= max_chars:
+        return "\n".join(line for line, *_ in lines)
     holder: list[int] = []  # the line each line is in (-1: none)
     around: list[int] = []
-    depths = [len(line) - len(line.lstrip()) for line, _seen in lines]
+    depths = [len(line) - len(line.lstrip()) for line, *_ in lines]
     for index, depth in enumerate(depths):
         while around and depths[around[-1]] >= depth:
             around.pop()
         holder.append(around[-1] if around else -1)
         around.append(index)
-    in_view = [index for index, (_line, seen) in enumerate(lines) if seen]
-    first = in_view[0] if in_view else 0
+    in_view = sorted((index for index, (_line, seen, _layer) in enumerate(lines) if seen),
+                     key=lambda index: (-lines[index][2], index))
+    # Where the page itself is: its longest piece in view, not a header that stays at the top.
+    first = longest = run = 0
+    for index, (_line, seen, layer) in enumerate(lines):
+        run = run + 1 if seen and not layer else 0
+        if run > longest:
+            first, longest = index + 1 - run, run
     order = [*in_view, *range(first, len(lines)), *range(first - 1, -1, -1)]
     kept: set[int] = set()
     used = 0
@@ -259,15 +298,15 @@ def _fit(lines: list[tuple[str, bool]], max_chars: int) -> str:
                              "for the page's text.")
 
 
-def _strip_empty_containers(lines: list[tuple[str, bool]]) -> list[tuple[str, bool]]:
+def _strip_empty_containers(lines: list[tuple[str, bool, int]]) -> list[tuple[str, bool, int]]:
     """Drop ``- list:``-style lines left with no children after compaction."""
 
-    kept: list[tuple[str, bool]] = []
-    for index, (line, seen) in enumerate(lines):
+    kept: list[tuple[str, bool, int]] = []
+    for index, (line, seen, layer) in enumerate(lines):
         if line.rstrip().endswith(":") and "[ref=" not in line:
             depth = len(line) - len(line.lstrip())
             following = lines[index + 1][0] if index + 1 < len(lines) else ""
             if not following or len(following) - len(following.lstrip()) <= depth:
                 continue
-        kept.append((line, seen))
+        kept.append((line, seen, layer))
     return kept

@@ -13,6 +13,7 @@ import logging
 import re
 import sys
 import time
+import unicodedata
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -166,6 +167,13 @@ def known_name(app: str) -> str:
     """The name people know one of Windows' own apps by, for its program's name ("mspaint"), else *app*."""
 
     return _KNOWN_NAMES.get(re.sub(r"\.exe$", "", app.strip().casefold()), app)
+
+
+def is_known_name(name: str) -> bool:
+    """Whether *name* is one that only Windows' own programs go by here."""
+
+    plain = " ".join(unicodedata.normalize("NFKC", name).casefold().split())
+    return plain in {known.casefold() for known in _KNOWN_NAMES.values()}
 
 
 def app_name(pid: int) -> str:
