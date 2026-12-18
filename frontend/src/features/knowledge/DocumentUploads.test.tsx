@@ -104,7 +104,7 @@ describe('document upload retained staging', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Add documents' }));
     });
     expect(screen.getByRole('status')).toHaveTextContent(
-      '1 document added. They wait, paused, until you process them.',
+      '1 document added. It waits, paused, until you process it.',
     );
   });
 
