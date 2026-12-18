@@ -354,6 +354,21 @@ it('Live voice says it is about to stop, takes that back once it is used, and sa
   });
 });
 
+it('Live voice left alone with a long task says how long that was', async () => {
+  const { session, sockets } = live('gemini_live');
+  const socket = await ready(session, sockets, {});
+  socket.emit({ type: 'ending', code: 'voice_alone', minutes: 30 });
+  expect(session.getSnapshot().notice).toBe(
+    'Live voice stops in a minute because you haven’t talked for a while. Say something to keep it on.',
+  );
+  socket.emit({ type: 'ended', code: 'voice_alone', minutes: 30 });
+  expect(session.getSnapshot()).toMatchObject({
+    notice:
+      'Live voice stopped after 30 minutes without talking. Start it again to go on talking.',
+    error: '',
+  });
+});
+
 it('a provider’s own longest session is said with its name', async () => {
   const { session, sockets } = live('openai_realtime');
   const socket = await ready(session, sockets, {});

@@ -670,6 +670,23 @@ def test_an_eight_minute_task_is_waited_for_and_answered(live, talk):
         assert voice.told("ended") == QUIET
 
 
+def test_a_task_of_hours_is_not_waited_for(live, talk, monkeypatch):
+    with talk() as voice:
+        voice.at(1)
+        voice.hears("Sort all my photos")
+        task = SimpleNamespace(generation_id="", status="running")
+        monkeypatch.setattr(live.service.realtime, "_active", lambda owner: task)
+        for minute in range(5, 30, 4):
+            voice.at(minute)
+            voice.says("Still sorting.", origin="row_bot")  # What Row-Bot says of it is not the person either.
+        voice.at(29.9)
+        assert not voice.lease.revoked
+        voice.at(30.1)
+        assert voice.told("ending") == {"code": "voice_alone", "minutes": 30}
+        voice.at(31.1)
+        assert voice.told("ended") == {"code": "voice_alone", "minutes": 30}
+
+
 def test_a_task_waiting_for_an_approval_does_not_keep_live_voice_on(live, talk, monkeypatch):
     with talk() as voice:
         waiting = SimpleNamespace(generation_id="", status="waiting_approval")

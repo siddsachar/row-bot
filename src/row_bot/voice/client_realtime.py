@@ -24,7 +24,7 @@ from uuid import uuid4
 from row_bot.voice.agent_bridge import VoiceAgentBridge
 from row_bot.voice.client_transport import (
     ClientDictationTransport, DictationError, DictationHandle, DictationOperation,
-    DictationOwner, REALTIME_LEASE_SECONDS, REALTIME_QUIET_SECONDS, _CONVERSATION, _uuid,
+    DictationOwner, REALTIME_ALONE_SECONDS, REALTIME_LEASE_SECONDS, REALTIME_QUIET_SECONDS, _CONVERSATION, _uuid,
 )
 from row_bot.voice.live_relay import remember
 from row_bot.voice.tickets import RedeemedTicket, VoiceTicket, VoiceTickets
@@ -95,7 +95,7 @@ class RealtimeEventResult:
 
 @dataclass(frozen=True)
 class TimeLeft:
-    """How long voice still stays on, and which limit that is: quiet, or the provider's longest session."""
+    """How long voice still stays on, and which limit that is: quiet, the person away, or the provider's longest."""
 
     seconds: float
     reason: str
@@ -132,6 +132,8 @@ class _RealtimeState:
     front_turns: list[tuple[str, str]] = field(default_factory=list, repr=False)
     # The provider's longest session, where it has one.
     longest_seconds: int | None = None
+    # When the person last said or pressed something (the lease's last_activity counts Row-Bot's part too).
+    person_at: float = 0.0
     # The provider hears something (a voice or only a noise); words it heard that the front hasn't answered.
     hearing: bool = False
     words: bool = False
@@ -264,7 +266,8 @@ class ClientRealtimeTransport:
                 lease.realtime = _RealtimeState(secret, self._transport._clock() + remaining, provider=provider,
                                                 transport=transport,
                                                 instructions=instructions if transport in RELAYED else "",
-                                                longest_seconds=getattr(provider, "session_seconds", None))
+                                                longest_seconds=getattr(provider, "session_seconds", None),
+                                                person_at=lease.started_at)
                 lease.run_id = _generation_id(generation)
                 self.coordinator.mark_realtime_latency("talk_activation")
                 if lease.run_id:
@@ -340,17 +343,20 @@ class ClientRealtimeTransport:
     def used(self, owner: DictationOwner, handle: DictationHandle) -> None:
         """The person pressed something for voice: the quiet time starts again."""
         with self.coordinator._dictation_lock:
-            self._lease(owner, handle).last_activity = self._transport._clock()
+            lease = self._lease(owner, handle)
+            lease.last_activity = lease.realtime.person_at = self._transport._clock()
 
     def _time_left(self, lease) -> TimeLeft:
         now, state = self._transport._clock(), lease.realtime
-        quiet = lease.last_activity + REALTIME_QUIET_SECONDS - now
-        if state is not None and state.hearing:
-            quiet += SENTENCE_SECONDS
-        longest = state.longest_seconds if state is not None else None
-        if longest and lease.started_at + longest - now < quiet:
-            return TimeLeft(lease.started_at + longest - now, "voice_provider_limit", longest // 60)
-        return TimeLeft(quiet, "voice_quiet", REALTIME_QUIET_SECONDS // 60)
+        limits = [(lease.last_activity, REALTIME_QUIET_SECONDS, "voice_quiet")]
+        if state is not None:
+            finish = SENTENCE_SECONDS if state.hearing else 0
+            limits = [(lease.last_activity + finish, REALTIME_QUIET_SECONDS, "voice_quiet"),
+                      (state.person_at + finish, REALTIME_ALONE_SECONDS, "voice_alone")]
+            if state.longest_seconds:
+                limits.append((lease.started_at, state.longest_seconds, "voice_provider_limit"))
+        since, seconds, reason = min(limits, key=lambda limit: limit[0] + limit[1])
+        return TimeLeft(since + seconds - now, reason, seconds // 60)
 
     def snapshot(self, owner: DictationOwner, handle: DictationHandle, *,
                  validate: Callable[[], None]) -> RealtimeSnapshot:
@@ -555,7 +561,8 @@ class ClientRealtimeTransport:
                 state.transcript, state.transcript_item = caption, event.item_id
                 state.hearing = False
                 if _words(caption):
-                    state.words, lease.last_activity = True, self._transport._clock()
+                    state.words = True
+                    lease.last_activity = state.person_at = self._transport._clock()
                 if caption:
                     state.front_user = f"{state.front_user} {caption}".strip()[:4000]
             elif kind == "assistant_transcript_final":

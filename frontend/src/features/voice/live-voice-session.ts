@@ -495,11 +495,15 @@ export class LiveVoiceSession {
     }
   }
 
-  /** Why voice stops in a minute: nobody talks, or the provider allows no longer. */
+  /** Why voice stops in a minute: it is quiet, Row-Bot is left alone with it, or the provider allows no longer. */
   private ending(event: Record<string, unknown>) {
     if (event.code === 'voice_provider_limit')
       return `Live voice stops in a minute. ${COMPANIES[this.deps.transport]} ends it after ${Number(event.minutes)} minutes.`;
-    return `Live voice stops in a minute because it’s quiet. ${
+    const why =
+      event.code === 'voice_alone'
+        ? 'you haven’t talked for a while'
+        : 'it’s quiet';
+    return `Live voice stops in a minute because ${why}. ${
       this.snapshot.muted ? 'Unmute' : 'Say something'
     } to keep it on.`;
   }
@@ -509,7 +513,9 @@ export class LiveVoiceSession {
     return `${
       event.code === 'voice_provider_limit'
         ? `${COMPANIES[this.deps.transport]} ends Live voice after ${minutes} minutes.`
-        : `Live voice stopped after ${minutes} quiet minutes.`
+        : event.code === 'voice_alone'
+          ? `Live voice stopped after ${minutes} minutes without talking.`
+          : `Live voice stopped after ${minutes} quiet minutes.`
     } Start it again to go on talking.`;
   }
 
