@@ -280,6 +280,7 @@ it.
   into Windows ones.
 - **`row-bot run` with redirected output** - on Windows, a finished task no longer exits with an error when its answer
   has a character such as "→". The answer is printed as UTF-8.
+- **Charts** - charts are written with Python's own JSON: orjson has open advisories without a fixed release. (#1537)
 - **WhatsApp** - the libraries behind the WhatsApp bridge are up to date. (#1536)
 
 ### Downloads You Can Check

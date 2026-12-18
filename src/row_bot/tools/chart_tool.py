@@ -21,12 +21,16 @@ _attachment_cache: dict[str, bytes] = {}
 
 import plotly.express as px
 import plotly.graph_objects as go
+import plotly.io as pio
 import pandas as pd
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, Field
 
 from row_bot.tools.base import BaseTool
 from row_bot.tools import registry
+
+# Charts are written with Python's own JSON: orjson has open advisories without a fixed release.
+pio.json.config.default_engine = "json"
 
 # ── Chart marker prefix — the UI layer detects this in tool output ───────
 _CHART_MARKER = "__CHART__:"
