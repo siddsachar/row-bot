@@ -3981,3 +3981,20 @@ it('says a research tool needs a key, and opens its key field on Add key', () =>
   );
   expect(screen.queryByRole('button', { name: 'Add key' })).toBeNull();
 });
+
+it('Listen with names the speech model Talk uses, not always Whisper', () => {
+  showLanguage({
+    runtime: {
+      ...snapshot.voice.runtime,
+      talk_model: 'local-funasr-sensevoice',
+    },
+    local: { ...snapshot.voice.local, sensevoice_path_configured: true },
+  });
+  const chosen = screen.getByLabelText<HTMLSelectElement>('Listen with');
+  expect(chosen.selectedOptions[0]).toHaveTextContent(
+    'SenseVoice · on this computer',
+  );
+  expect(screen.getByLabelText('Talk listens with')).toHaveDisplayValue(
+    'SenseVoice',
+  );
+});

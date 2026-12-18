@@ -7,7 +7,8 @@
 Row-Bot 5.5.2 lets you see what it does on your computer. When it uses an app, Buddy shows where it will click before
 it clicks, and its pill has Stop. On Windows, computer use now really types and draws. On a Mac, its two permissions
 are one guided step. Google, Outlook, Slack, Discord and Telegram are quicker to connect, and Documents are easier to
-find. 5.5.2 arrives through background updates. If the Updates page keeps loading after the restart, reload it.
+find. 5.5.2 arrives through background updates. On a Mac, if the Updates page keeps loading after the restart, reload
+it.
 
 ### Buddy Shows Where Row-Bot Works
 
@@ -134,6 +135,19 @@ find. 5.5.2 arrives through background updates. If the Updates page keeps loadin
   still work without an account. (#1497)
 - **Updated to** - after you install a newer version yourself, Settings › Updates no longer says it was updated to the
   older one. (#1497)
+- **An open Updates page** - it follows an update that downloads in the background, and it no longer stays on loading
+  bars after the restart. A page that can't read Row-Bot's newer answer reloads itself. (#UPD)
+- **Going back a version** - Settings › Updates says which version you're back on, and that the newer one is still
+  here to switch to. (#UPD)
+- **Setup without Ollama** - the row for models on this computer names the model Row-Bot can download, instead of
+  "Ollama isn't installed yet". Home's "Choose how Row-Bot thinks" follows a model download while it runs. (#UPD)
+- **Model servers already running** - + in Settings › Models › Local says LM Studio, vLLM or llama.cpp is running and
+  connects it. Settings and setup count the same Ollama models. (#UPD)
+- **One name for Talk's listener** - Settings › Voice names the speech model Talk really uses, not always Whisper.
+  (#UPD)
+- **Row-Bot on a server** - local models and Learning say where Row-Bot runs, not "this computer", and a container
+  with no camera no longer offers Camera 1. (#UPD)
+- **Collapsed sidebar** - no sideways scrollbar under Buddy on Windows. (#UPD)
 - **Buddy's Stop button** - the red Stop on Buddy's pill has the same shape as the buttons beside it. (#1501)
 - **Links with brackets** - a link whose address has brackets, as many Wikipedia pages do, opens the right page and no
   longer leaves a stray bracket, in chats and in messages sent to Slack and Telegram. (#1500)
