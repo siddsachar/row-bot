@@ -681,6 +681,19 @@ def _schema_to_model(tool_info: McpToolInfo) -> type[BaseModel]:
         return _GenericArgs
 
 
+def _own_folder(server_name: str) -> str:
+    """Where a server that names no folder starts: one of its own in the data folder, made when first needed. Never
+    the install, where what it writes would land, nor the home folder, which a server given "." would then serve."""
+    from row_bot.data_paths import get_row_bot_data_dir
+    from row_bot.mcp_client.safety import sanitize_name_component
+
+    # Two names can read the same once simplified; the digest keeps their folders apart.
+    digest = hashlib.sha256(server_name.encode()).hexdigest()[:8]
+    folder = get_row_bot_data_dir() / "mcp_servers" / f"{sanitize_name_component(server_name)[:40]}-{digest}"
+    folder.mkdir(parents=True, exist_ok=True)
+    return str(folder)
+
+
 class McpServerRuntime:
     def __init__(self, name: str, cfg: dict[str, Any]) -> None:
         self.name = name
@@ -860,8 +873,7 @@ class McpServerRuntime:
                 command=command,
                 args=args,
                 env=env,
-                # Never Row-Bot's own folder: a server that writes next to itself would write inside the install.
-                cwd=self.cfg.get("cwd") or str(Path.home()),
+                cwd=self.cfg.get("cwd") or _own_folder(self.name),
             )
             spawning = _spawning.set(self)  # The program the SDK starts now is this connection's.
             self._stderr = _StderrTail()

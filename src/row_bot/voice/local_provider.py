@@ -40,7 +40,6 @@ class SenseVoiceRuntimeStatus:
     missing_packages: tuple[str, ...] = ()
 
 
-# About what the SenseVoice snapshot takes on disk (its model and tokenizer files, 0.9 GB measured).
 # Every file of the model on ModelScope (18 Dec 2026).
 SENSEVOICE_DOWNLOAD_BYTES = 940_020_899
 

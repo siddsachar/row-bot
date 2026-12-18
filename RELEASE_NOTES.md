@@ -234,7 +234,8 @@ it.
   (#1522)
 - **Stopping Row-Bot while it starts or closes** - Ctrl+C then, or pressed twice, no longer leaves its server running
   on a Mac or Linux. (#1522)
-- **MCP servers you add** - start in your home folder unless you name one, not inside Row-Bot's own. (#1522)
+- **MCP servers you add** - start in a folder of their own in your data folder unless you name one, not inside the
+  installed Row-Bot. (#1522)
 - **Downloads in Settings** - Whisper, Kokoro, SenseVoice and Cua Driver show how far they are, also when you leave
   Settings and come back. Cua Driver says its size before you install it, Whisper's sizes are the real ones, and a
   Whisper download that stopped halfway is no longer shown as installed. Python for your projects says its real size

@@ -17,7 +17,6 @@ from dataclasses import dataclass
 
 logger = logging.getLogger(__name__)
 
-# What each Whisper size downloads, in the words the cards use.
 @dataclass(frozen=True)
 class Part:
     """One download voice still needs."""
