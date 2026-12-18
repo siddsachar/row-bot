@@ -1252,11 +1252,14 @@ button.conversation-waiting-chip:hover {
   color: var(--text-secondary);
 }
 /* An app tool's labelled fields (B332), and any reason written in lines (a proposed skill's instructions), keep
-   their own line breaks: the card shows the first lines, Details all. */
+   their own line breaks. Of a long one the card shows the first lines and says so; Details has the rest. */
 .approval-card-reason[data-fields] {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.approval-card-reason[data-long] {
   display: -webkit-box;
   overflow: hidden;
-  white-space: pre-wrap;
   overflow-wrap: anywhere;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 8;
@@ -1270,17 +1273,19 @@ button.conversation-waiting-chip:hover {
   color: var(--text-secondary);
 }
 .approval-card-actions-list span {
-  display: -webkit-box;
-  overflow: hidden;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+.approval-card-actions-list [data-long] span {
+  display: -webkit-box;
+  overflow: hidden;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 6;
 }
 .approval-card-actions-list li::marker {
   color: var(--text-muted);
 }
-.approval-detail .approval-card-actions-list span {
+.approval-detail .approval-card-actions-list [data-long] span {
   -webkit-line-clamp: none;
 }
 .approval-card-changed {
@@ -1308,6 +1313,9 @@ button.conversation-waiting-chip:hover {
 .approval-card-meta {
   color: var(--text-muted);
   font-size: var(--text-12);
+}
+.approval-card-long {
+  color: var(--status-warning-text);
 }
 /* A post on X (N7): the account, its target, the full text and each file. */
 .x-post-card {

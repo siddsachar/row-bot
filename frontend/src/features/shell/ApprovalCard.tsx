@@ -46,7 +46,7 @@ import { BrowserThumbnail } from '../browser/BrowserThumbnail';
 import { ComputerThumbnail } from './ComputerStep';
 import { requestBrowserPane } from '../browser/open-pane';
 import QuestionCard, { ChangedNote } from './QuestionCard';
-import { actionWords } from './approval-inline';
+import { actionWords, LONG_REASON } from './approval-inline';
 import XPostDetails, { XPostEditor } from './XPostDetails';
 import { resolveApproval } from './resolve-approval';
 import { AlwaysAllowSheet } from './AlwaysAllow';
@@ -228,12 +228,35 @@ const AUTO_IN_CHAT =
 const ALWAYS_ALLOW =
   'Approve this now and from now on, in any chat. You’ll see what it would have covered first.';
 
+/** Whether a card shows only the first lines of a text: Details has the rest, and the card says so. */
+function isLong(text: string, characters = LONG_REASON, lines = 8): boolean {
+  return text.length > characters || text.split('\n').length > lines;
+}
+const longAction = (words: string) => isLong(words, 400, 6);
+
+/** Said under a text the card doesn't show to its end: nothing is approved unread without knowing it. */
+function MoreInDetails({ texts }: { texts: string[] }) {
+  if (!texts.length) return null;
+  const cut = texts
+    .map((text) => /\(cut here: ([\d,]+) characters in all\)$/.exec(text)?.[1])
+    .filter(Boolean);
+  return (
+    <small className="approval-card-meta approval-card-long">
+      {!cut.length
+        ? 'There’s more than fits here. Read it all in Details.'
+        : texts.length === 1
+          ? `This is ${cut[0]} characters long, too long to show in full. Details shows how it starts.`
+          : 'Some of these are too long to show in full. Details shows how each starts, and how long it is.'}
+    </small>
+  );
+}
+
 /** Every action one yes covers, each in full or with its own "…": none is left off the card. */
 function ActionList({ actions }: { actions: string[] }) {
   return (
     <ol className="approval-card-actions-list">
       {actions.map((words, index) => (
-        <li key={index}>
+        <li key={index} data-long={longAction(words) || undefined}>
           <span>{plainApprovalReason(words)}</span>
         </li>
       ))}
@@ -975,18 +998,27 @@ export default function ApprovalCard({
             ) : payment ? (
               <PaymentParts payment={payment} />
             ) : view.actions?.length ? (
-              <ActionList actions={view.actions} />
+              <>
+                <ActionList actions={view.actions} />
+                <MoreInDetails texts={view.actions.filter(longAction)} />
+              </>
             ) : (
-              <span
-                className="approval-card-reason"
-                data-fields={
-                  fieldsWritten(view) ||
-                  reasonWords(view).includes('\n') ||
-                  undefined
-                }
-              >
-                {reasonWords(view)}
-              </span>
+              <>
+                <span
+                  className="approval-card-reason"
+                  data-fields={
+                    fieldsWritten(view) ||
+                    reasonWords(view).includes('\n') ||
+                    undefined
+                  }
+                  data-long={isLong(reasonWords(view)) || undefined}
+                >
+                  {reasonWords(view)}
+                </span>
+                <MoreInDetails
+                  texts={isLong(reasonWords(view)) ? [reasonWords(view)] : []}
+                />
+              </>
             )}
             {argument && (
               <code className="approval-card-argument">{argument}</code>

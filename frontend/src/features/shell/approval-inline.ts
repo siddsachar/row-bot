@@ -1,6 +1,9 @@
 import type { ApprovalView } from '../../api/types';
 import { approvalAction, approvalQuestion } from './tool-activity';
 
+/** Past this a card shows the first lines of what it asks, and Details the rest. */
+export const LONG_REASON = 700;
+
 /** The action in the card's own words: "Commit changes?", "Turn on Web Search?". */
 export function actionWords(view: ApprovalView): string {
   if (view.setup?.kind === 'tool') return `Turn on ${view.setup.label}?`;
@@ -18,7 +21,7 @@ export function actionWords(view: ApprovalView): string {
 /**
  * Whether Deny and Approve may sit outside the card (phone Home, Buddy's
  * pill). Anything that needs more than yes or no (a question, a folder to
- * pick, a post to read in full, several actions, a sandbox's request) or
+ * pick, a post or a long text to read, several actions, a sandbox's request) or
  * costs money opens its own card instead.
  */
 export function answersInline(view: ApprovalView): boolean {
@@ -26,6 +29,7 @@ export function answersInline(view: ApprovalView): boolean {
     !view.questions?.length &&
     !view.actions?.length &&
     !view.sandbox &&
+    (view.reason ?? '').length <= LONG_REASON &&
     view.setup?.kind !== 'folder' &&
     view.setup?.kind !== 'clone' &&
     !view.x_post &&

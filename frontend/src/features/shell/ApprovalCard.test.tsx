@@ -1213,3 +1213,38 @@ it('lists every action that one yes covers', async () => {
     "Delete file: 'notes.txt'",
   ]);
 });
+
+it.each([
+  [
+    'echo ' + 'a'.repeat(900),
+    'There’s more than fits here. Read it all in Details.',
+  ],
+  [
+    'echo ' + 'a'.repeat(900) + '… (cut here: 20,039 characters in all)',
+    'This is 20,039 characters long, too long to show in full. Details shows how it starts.',
+  ],
+])('says when a text goes on past what it shows', async (reason, line) => {
+  approval.mockResolvedValue({ ...view, reason });
+  render(<ApprovalCard id="approval-a" conversationId="conversation-a" />);
+  expect(await screen.findByText(line)).toBeVisible();
+});
+
+it.each([
+  ['', 'There’s more than fits here. Read it all in Details.'],
+  [
+    '… (cut here: 9,000 characters in all)',
+    'Some of these are too long to show in full. Details shows how each starts, and how long it is.',
+  ],
+])('says when some of several actions go on past it', async (end, line) => {
+  approval.mockResolvedValue({
+    ...view,
+    question: 'Allow these 3 actions?',
+    actions: [
+      'Run shell command: npm test',
+      'b'.repeat(500),
+      'c'.repeat(500) + end,
+    ],
+  });
+  render(<ApprovalCard id="approval-a" conversationId="conversation-a" />);
+  expect(await screen.findByText(line)).toBeVisible();
+});

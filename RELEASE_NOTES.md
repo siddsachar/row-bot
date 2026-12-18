@@ -141,7 +141,8 @@ find. 5.5.2 arrives through background updates. If the Updates page keeps loadin
   time; the same card no longer comes back. The card now says what you approve: the file, the command or the address. A
   request that changed while its card was up is asked again, and the card says so. (#1503)
 - **Approvals for several actions** - when Row-Bot asks for several actions at once, the card lists every one of them,
-  not only the first. A text too long for the card says it was cut, and how long it is. (#1503)
+  not only the first. A card with a long text shows how it starts and says there's more; Details has the rest. A card
+  with very long or very many actions no longer ends the reply. (#1503)
 - **Paying on a website** (Payments, preview) - your answer to the payment card counts the first time, and the shop's
   button is pressed once. (#1503)
 - **Chats that message each other** - Deny on "Keep going?" now stops the message, and a chat that waited for your
