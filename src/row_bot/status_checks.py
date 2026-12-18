@@ -6,7 +6,6 @@ All checks are read-only and non-destructive.
 
 from __future__ import annotations
 
-import json
 import logging
 import re
 import sqlite3

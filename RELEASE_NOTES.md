@@ -257,7 +257,7 @@ it.
 - **Whisper beside a cloud search model** - on a Mac, Row-Bot could close when you used Whisper and searched your
   memories or documents with a cloud search model. It no longer does. Nothing is indexed again.
 - **Memory and document search** - each search uses about 250 MB less memory for a moment, and Home › Monitor says how
-  your memory index really is.
+  your memory index really is. A memory saved while the index is rebuilt no longer marks it as failed.
 - **Smaller installers** - a library search no longer needs is gone: Row-Bot takes 66 MB less on Windows, 65 MB on
   Linux and 17 MB on a Mac.
 

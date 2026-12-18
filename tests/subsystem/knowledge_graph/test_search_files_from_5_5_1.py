@@ -183,6 +183,27 @@ def test_of_equal_scores_the_earlier_row_wins_also_when_not_all_fit():
         assert [row for row, _score in found] == [1, 3, 5, 7]
 
 
+def test_a_save_that_overtakes_a_searchs_rebuild_is_no_failure(memories, monkeypatch):
+    """The index was marked as failed, and Settings and Monitor said so until something was saved again."""
+    from row_bot.application.settings_snapshot import memory_index_status
+
+    kg, embedding, _expected = memories
+    with monkeypatch.context() as patched:
+        patched.setattr(kg, "_upsert_index", lambda _entity: None)
+        waiting = kg.save_entity("fact", "Waiting", "Not in the index yet.", source="test")
+        embed = embedding.embed_documents
+
+        def overtaken(texts):
+            kg.update_entity(waiting["id"], "Changed while the index was built.")
+            return embed(texts)
+
+        patched.setattr(embedding, "embed_documents", overtaken)
+        with pytest.raises(kg.MemorySemanticUnavailable, match="still adding"):
+            kg.semantic_search("tea")
+    assert memory_index_status(kg._VECTOR_DIR.parent / "memory.db")["state"] == "pending"
+    assert "Waiting" in _ids(kg)
+
+
 def test_a_search_during_saves_sees_a_whole_index_or_says_it_is_still_being_built(memories):
     kg, _embedding, _expected = memories
     old = set(_ids(kg))

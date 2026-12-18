@@ -38,7 +38,7 @@ import time
 import uuid
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 from copy import deepcopy
 from dataclasses import dataclass
@@ -1670,6 +1670,8 @@ def build_missing_index(*, cancelled: Callable[[], bool] | None = None) -> None:
 def rebuild_index(*, cancelled: Callable[[], bool] | None = None) -> None:
     try:
         _publish_vector_projection(cancelled=cancelled)
+    except KnowledgeProjectionRaced:
+        raise  # Nothing is broken: the change that came first is indexed by its own save, or stays queued.
     except Exception:
         _persist_projection_failure("rebuild_incomplete")
         raise
@@ -1982,7 +1984,8 @@ def _search_vector_generation(query: str, top_k: int, threshold: float, *, for_a
         elif for_auto_recall:
             raise MemorySemanticUnavailable(f"memory_index_{status['state']}", str(status["detail"]))
         else:
-            rebuild_index()
+            with suppress(KnowledgeProjectionRaced):
+                rebuild_index()
             status, loaded = _vector_readiness()
     if loaded is None:
         raise MemorySemanticUnavailable(f"memory_index_{status['state']}", str(status["detail"]))
