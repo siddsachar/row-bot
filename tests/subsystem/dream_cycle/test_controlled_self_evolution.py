@@ -264,7 +264,7 @@ def test_system_maintenance_insight_does_not_become_skill_proposal(evolution_env
 
 def test_a_user_workflow_is_not_taken_for_system_maintenance_by_a_word_inside_another(evolution_env):
     """#632: the blocked terms matched inside words, so "log" stopped a blog workflow and "model" a data model one.
-    Whole words and phrases still block: the term list is unchanged."""
+    Whole words and phrases about Row-Bot's own parts still block."""
     ev = evolution_env.evolution
 
     def insight(title: str, body: str) -> dict:
@@ -282,9 +282,74 @@ def test_a_user_workflow_is_not_taken_for_system_maintenance_by_a_word_inside_an
     for kept in (blog, data):
         assert ev.is_skill_evolution_candidate(kept), kept["title"]
         assert "create_skill" in ev.proposal_types_for_insight(kept)
-    for word in ("log", "model", "tools", "scheduled tasks"):
-        blocked = insight("Weekly blog digest", f"Check the {word} before drafting.")
-        assert not ev.is_skill_evolution_candidate(blocked), word
+    for phrase in ("keyring", "status-bar", "model picker", "knowledge graph"):
+        blocked = insight("Weekly blog digest", f"Check the {phrase} before drafting.")
+        assert not ev.is_skill_evolution_candidate(blocked), phrase
+
+
+def _workflow_insight(category: str, title: str, body: str, instructions: str, evidence: tuple[str, ...] = ()) -> dict:
+    return {
+        "category": category, "severity": "info", "title": title, "body": body, "evidence": list(evidence),
+        "suggestion": "Save the steps as a skill.",
+        "skill_draft": {"name": "proposed_skill", "display_name": title, "description": body,
+                        "instructions": instructions},
+    }
+
+
+@pytest.mark.parametrize("category", ["skill_proposal", "usage_pattern"])
+@pytest.mark.parametrize(("title", "body", "instructions"), [
+    ("Microsoft 365 device inventory",
+     "The user repeatedly asks for a Microsoft 365 device inventory through the admin tool and its integration.",
+     "Query Microsoft Graph for managed devices and flag any that failed compliance. Retry once after an error."),
+    ("Endpoint tooling rollout",
+     "The user often prepares endpoint tooling rollouts: packages, configuration profiles and a pilot group.",
+     "List the tools in scope, check each configuration, and draft the rollout plan and the rollback steps."),
+    ("Scheduled task audit on servers",
+     "The user repeatedly asks which scheduled tasks on their servers have not run or failed.",
+     "List scheduled tasks that have never run in the last 30 days and draft a summary for the workflow's owner."),
+    ("Weekly automation report",
+     "The user repeatedly asks for a report of their company's automations, failures by system and provider.",
+     "Read the run logs, count errors and timeouts, and draft the weekly summary with the slow jobs first."),
+    ("Unused licence check",
+     "The user often asks for unused licences, read through their Microsoft 365 MCP server.",
+     "List users and licences. If the MCP server times out, use the portal's export. Draft the reclaim list."),
+])
+def test_it_and_automation_workflows_become_skill_proposals(evolution_env, category, title, body, instructions):
+    """#632: the everyday words of IT and automation work don't make a workflow Row-Bot's own maintenance."""
+    ev = evolution_env.evolution
+    insight = _workflow_insight(category, title, body, instructions)
+
+    assert "create_skill" in ev.proposal_types_for_insight(insight)
+    assert ev.normalize_insight_for_evolution(insight)["skill_draft"] is not None
+
+
+@pytest.mark.parametrize("category", ["skill_proposal", "usage_pattern"])
+@pytest.mark.parametrize(("title", "body", "evidence"), [
+    ("xAI provider cannot list models", "Provider model discovery fails with HTTP 403.", ()),
+    ("OpenRouter provider returns errors", "Calls to the OpenRouter provider fail while drafting.", ()),
+    ("MCP server keeps disconnecting", "The filesystem MCP server disconnects during research.", ()),
+    ("Shell tool times out", "Commands in the user's review workflow stop after 120 s.", ()),
+    ("Home status-bar refresh is slow", "The refresh takes 900 ms on every update.", ()),
+    ("Keyring access fails", "Saved keys can't be read at launch.", ()),
+    ("Knowledge graph has stale entities", "Many entities have no relations.", ()),
+    ("Startup takes 14 seconds", "The app is slow to open during the user's morning planning.",
+     ("[2026-12-10T08:00] WARNING: startup took 14.2s",)),
+    ("Database is locked", "Saving a chat stops now and then in this workflow.",
+     ("[2026-12-10T08:00] [memory] ERROR: database is locked",)),
+    ("Duplicated automations", "Two of the user's automations look the same, seen while planning.",
+     ("Weekly digest: enabled=True, last_run=never, status=never_run",)),
+])
+def test_row_bots_own_maintenance_never_becomes_a_skill_proposal(evolution_env, category, title, body, evidence):
+    """#632: however it is filed, and even with a whole skill drafted, Row-Bot's own upkeep is held back."""
+    ev = evolution_env.evolution
+    insight = _workflow_insight(
+        category, title, body,
+        "Follow this workflow each time: check the state, fix what is wrong, verify it and report the result.",
+        evidence)
+
+    assert ev.proposal_types_for_insight(insight) == ["send_feedback", "investigate"]
+    normalized = ev.normalize_insight_for_evolution(insight)
+    assert (normalized["category"], normalized["skill_draft"]) == ("system_health", None)
 
 
 def test_create_skill_proposal_requires_apply_before_mutation(evolution_env):
