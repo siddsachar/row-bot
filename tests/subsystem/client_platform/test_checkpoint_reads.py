@@ -105,6 +105,20 @@ def test_large_block_and_tool_identity_sets_are_lazy_without_metadata_loss(platf
     assert read_all(row["tool_calls_ref"]) == [call["id"] for call in calls]
 
 
+def test_a_saved_step_says_it_scripts_a_mac_app_and_never_the_command(platform):
+    """A step the chat re-reads while it runs says why it may be waiting, as it did live (T29)."""
+    from row_bot import threads
+
+    script = "osascript -e 'tell application \"System Events\" to keystroke \"secret\"'" + " " * 2000
+    assert threads.append_checkpoint_messages("conversation-a", [AIMessage(content="", id="tool-owner", tool_calls=[
+        {"id": "call-script", "name": "run_command", "args": {"command": script}},
+        {"id": "call-other", "name": "run_command", "args": {"command": "sleep 60"}},
+    ])])
+    items = platform.transcript("conversation-a")["rows"][0]["traces"][0]["items"]
+    assert [(item["status"], item["safe_input"]) for item in items] == [
+        ("pending", '{"scripts_app":true}'), ("pending", "")]
+
+
 def test_reloaded_trace_reads_only_reviewed_tool_arguments(platform):
     from row_bot import threads
 

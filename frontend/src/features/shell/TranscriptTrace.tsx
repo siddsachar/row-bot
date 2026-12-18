@@ -525,7 +525,8 @@ function mayWaitForMacPermission(step: TranscriptTraceItem) {
   const span = timing.get(step.call_id);
   return (
     /^(?:run_command|shell|developer_run_command)$/.test(step.canonical_name) &&
-    /\bosascript\b/.test(step.safe_input ?? '') &&
+    // The server never sends a command, only that it scripts an app.
+    (step.safe_input ?? '').includes('"scripts_app":true') &&
     span !== undefined &&
     Date.now() - span.start - (span.waited ?? 0) >= MAC_PERMISSION_AFTER_MS
   );
@@ -794,6 +795,7 @@ export default function TranscriptTrace({
             <span
               className="activity-summary-text"
               data-live={running ? 'true' : undefined}
+              data-whole={text === MAC_PERMISSION || undefined}
             >
               {text}
             </span>

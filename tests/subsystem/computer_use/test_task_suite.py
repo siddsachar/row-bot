@@ -470,6 +470,63 @@ def test_no_input_goes_to_a_mac_desktop_where_no_stop_shows(turn, desktop, full_
     assert len(desktop.inputs) == sent + 1
 
 
+@pytest.mark.parametrize("starts_after, works", [(8.0, True), (None, False)])
+def test_the_stop_bar_gets_longer_for_its_first_start_on_a_mac(turn, desktop, full_screen, clock, caplog, starts_after,
+                                                              works):
+    """On a busy Mac its helper needs seconds before it has looked at all: that isn't "no Stop shows here"."""
+
+    turn.call("screenshot", app="Notepad")
+    x, y = _notepad_text(turn, desktop)
+    bar, sent, start = FakeBar.instances[-1], len(desktop.inputs), clock.now
+    bar.reach = None
+
+    def looks(now: float) -> None:
+        if starts_after is not None and now >= start + starts_after:
+            bar.reach = now >= start + starts_after + 2.5  # It has looked; the bar comes 2.5 s later.
+
+    clock.meanwhile = looks
+    said = turn.call("click", x=x, y=y)
+    assert len(desktop.inputs) == sent + works
+    if not works:
+        assert said.startswith("Error: Row-Bot's Stop button didn't start, so nothing was done.")
+        assert 11.5 <= clock.now - start <= 13
+        assert "the Stop bar didn't start" in caplog.text
+
+
+def test_on_a_mac_the_computer_tool_says_how_to_choose_a_menu_command(monkeypatch) -> None:
+    """The menu bar isn't in the window's picture: a shortcut, never a script of the other app (T29)."""
+    from row_bot.tools import computer_use_tool
+
+    def words() -> list[str]:
+        tool = computer_use_tool.ComputerUseTool()
+        return [tool.description, next(t.description for t in tool.as_langchain_tools() if t.name == "computer")]
+
+    monkeypatch.setattr(computer_use_tool.platform, "system", lambda: "Darwin")
+    assert all("osascript" in text for text in words())
+    monkeypatch.setattr(computer_use_tool.platform, "system", lambda: "Windows")
+    assert not any("osascript" in text for text in words())
+
+
+def test_what_cua_said_of_a_window_it_did_not_raise_is_in_the_normal_log(turn, desktop, full_screen, caplog):
+    """The facts only, never a title: once a run when they hold, each time they don't."""
+
+    caplog.set_level("INFO", logger="row_bot.computer_use.service")
+
+    def told() -> list[str]:
+        return [r.getMessage().split("window: ")[1] for r in caplog.records if "didn't raise" in r.getMessage()]
+
+    turn.call("screenshot", app="Notepad")
+    x, y = _notepad_text(turn, desktop)
+    for _ in range(3):
+        turn.call("click", x=x, y=y)
+    held = "app in front True, window on screen True, window focused True, frontmost window False"
+    assert told().count(held) == 1
+    before = len(told())
+    desktop.front = 601  # Another app is in front now.
+    turn.call("click", x=x, y=y)
+    assert len(told()) > before and all("app in front False" in line for line in told()[before:])
+
+
 def test_a_window_that_comes_over_the_point_as_a_drag_begins_gets_no_press(turn, desktop):
     turn.mode = "full"
     turn.call("screenshot", app="Notepad")

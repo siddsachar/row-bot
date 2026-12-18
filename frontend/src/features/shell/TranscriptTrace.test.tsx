@@ -849,18 +849,22 @@ it('a command that scripts a Mac app says macOS may be asking, once it has not r
   vi.useFakeTimers();
   vi.setSystemTime(0);
   const asks = "macOS may be asking for permission on the Mac's screen";
-  const view = (id: string, line: string, live: Partial<LiveActivity> = {}) => (
+  const view = (
+    id: string,
+    input: string,
+    live: Partial<LiveActivity> = {},
+  ) => (
     <TranscriptTrace
       conversation="conversation-a"
       groups={command({
         call_id: id,
         status: 'pending',
-        safe_input: JSON.stringify({ command: line }),
+        safe_input: input,
       })}
       live={{ running: true, startedAt: 0, ...live }}
     />
   );
-  const script = `osascript -e 'tell application "System Events" to keystroke "f"'`;
+  const script = '{"scripts_app":true}'; // All the server says of it.
   const { rerender } = render(view('call-script', script, { waiting: true }));
   // Waiting for Row-Bot's own approval is said as that, however long it takes.
   act(() => vi.advanceTimersByTime(30_000));
@@ -869,11 +873,11 @@ it('a command that scripts a Mac app says macOS may be asking, once it has not r
   );
   rerender(view('call-script', script));
   act(() => vi.advanceTimersByTime(9_000));
-  expect(screen.getByText(/^Running a command · osascript/)).toBeVisible();
+  expect(screen.getAllByText('Running a command')[0]).toBeVisible();
   act(() => vi.advanceTimersByTime(2_000));
   expect(screen.getAllByText(asks)).toHaveLength(2); // The line, and what a screen reader hears.
 
-  rerender(view('call-other', 'sleep 60'));
+  rerender(view('call-other', ''));
   act(() => vi.advanceTimersByTime(30_000));
   expect(screen.queryByText(asks)).toBeNull();
 });

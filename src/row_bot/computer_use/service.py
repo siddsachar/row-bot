@@ -178,6 +178,8 @@ class _Session:
     stopped: bool = False
     # "Show again", after the run: a look at its window, not a run of its own.
     apart: bool = False
+    # macOS: the log has that Cua didn't raise a window that was in front all the same (said once a run).
+    front_told: bool = False
     # Apps whose windows couldn't be read because they don't respond: how often in a row, and when last.
     frozen: dict[int, tuple[int, float]] = field(default_factory=dict)
 
@@ -297,8 +299,10 @@ class ComputerUseService:
     PERSON_GRACE_SECONDS = 1.0
     # The person's input pauses Row-Bot; this long without it, Row-Bot goes on by itself.
     IDLE_SECONDS = 1.75
-    # macOS: how long the Stop bar or the pill gets to come to the desktop in view.
+    # macOS: how long the Stop bar or the pill gets to come to the desktop in view, and how long before that the
+    # bar's helper gets to start and look at all (about 2.5 s on one Mac, more on a busy one).
     STOP_WAIT_SECONDS = 4.0
+    STOP_START_SECONDS = 12.0
     # How often the window under teach mode's marks is looked at, and how long they are kept after the run (the
     # stage closes 30 s after it).
     MARKS_LOOK_SECONDS = 0.4
@@ -1078,14 +1082,30 @@ class ComputerUseService:
             if strict:
                 raise _no_foreground(window)
             return
-        if not response.is_error or _in_front_on_mac(response):
+        if not response.is_error or self._in_front_on_mac(session, response):
             return
         if not self._switch_space(session, window):
             self._window_gone(session, window)
         if strict:  # On screen isn't enough for input: the app must be the one in front now.
             response = self._call(session, "bring_to_front", {"pid": window.pid, "window_id": window.window_id})
-            if response.is_error and not _in_front_on_mac(response):
+            if response.is_error and not self._in_front_on_mac(session, response):
                 self._window_gone(session, window)
+
+    def _in_front_on_mac(self, session: _Session, response: CuaResponse) -> bool:
+        """Cua says it couldn't raise a window that is in front already: in full screen, where a window of the
+        app's toolbar lies over it. Only when Cua says the app is the one in front, and this window is on screen
+        and has the keyboard, so input can't go to another. What it said is logged, once a run when it held."""
+
+        effect = response.structured.get("exact_window_effect")
+        effect = effect if isinstance(effect, dict) else {}
+        facts = (response.structured.get("process_activated"), effect.get("target_visible_ordinary"),
+                 effect.get("focused"))
+        in_front = all(fact is True for fact in facts)
+        if platform.system() == "Darwin" and not (in_front and session.front_told):
+            session.front_told = session.front_told or in_front
+            logger.info("Computer use: Cua didn't raise the window: app in front %s, window on screen %s, window "
+                        "focused %s, frontmost window %s", *facts, effect.get("frontmost_ordinary"))
+        return in_front
 
     def _switch_space(self, session: _Session, window: Window) -> bool:
         """A Mac app in full screen, or on another desktop: Cua can't raise its window from here. Activating the
@@ -1586,9 +1606,16 @@ class ComputerUseService:
 
         if platform.system() != "Darwin":
             return
-        bar, deadline = self._bar(session), self._clock() + self.STOP_WAIT_SECONDS
+        bar, deadline, looked = self._bar(session), self._clock() + self.STOP_START_SECONDS, False
         while bar.reach is not True:
+            if bar.reach is False and not looked:
+                looked, deadline = True, self._clock() + self.STOP_WAIT_SECONDS
             if self._clock() >= deadline:
+                if not looked:
+                    logger.warning("Computer use: the Stop bar didn't start within %g s", self.STOP_START_SECONDS)
+                    raise ComputerError("Row-Bot's Stop button didn't start, so nothing was done.", code="stop",
+                                        fix="Try once more. If it happens again, tell the person, and that "
+                                            "restarting Row-Bot may help.")
                 app = self._require_window(session).shown
                 raise ComputerError(f"Row-Bot can't show its Stop button on the desktop {app} is on, so nothing was "
                                     "done there.", code="stop",
@@ -1906,19 +1933,6 @@ def _in_the_way(window: Window, view: display.InView) -> str:
         return f"The {window.shown} window isn't on this desktop"
     cover = f"A {view.covered_by}" if view.covered_by else "Another"
     return f"{cover} window is over that place, in front of {window.shown}"
-
-
-def _in_front_on_mac(response: CuaResponse) -> bool:
-    """Cua says it couldn't raise a window that is in front already: in full screen, where a window of the app's
-    toolbar lies over it. Only when Cua says the app is the one in front, and this window is on screen and has
-    the keyboard, so input can't go to another."""
-
-    effect = response.structured.get("exact_window_effect")
-    effect = effect if isinstance(effect, dict) else {}
-    facts = (response.structured.get("process_activated"), effect.get("target_visible_ordinary"), effect.get("focused"))
-    logger.debug("Computer use: Cua didn't raise the window: app in front %s, window on screen %s, window focused %s, "
-                 "frontmost window %s", *facts, effect.get("frontmost_ordinary"))
-    return all(fact is True for fact in facts)
 
 
 def _clicked_anyway(response: CuaResponse) -> bool:
