@@ -857,7 +857,7 @@ export default function BuddyOverlay({
             <button
               type="button"
               className="buddy-peek"
-              title="Open the chat"
+              title="Read the reply"
               onClick={() => setBubbleOpen(true)}
             >
               <Check size={14} aria-hidden />

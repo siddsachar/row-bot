@@ -20,16 +20,17 @@ find. 5.5.2 arrives through background updates. If the Updates page keeps loadin
   When Row-Bot waits for a plain yes or no, the pill asks with Deny and Approve. Row-Bot itself can't press them.
   Wherever the pill can't show (Row-Bot in a browser, Linux), the slim Stop bar still does.
 - **A peek when a reply is done** - a finished reply shows one short line beside the desktop pet ("Done: …"), which
-  fades after a few seconds. Click it to open the chat. Approvals, questions and problems still open the full bubble
-  at once.
+  fades after a few seconds. Click it to open Buddy's bubble and read the reply. Approvals, questions and problems
+  still open the full bubble at once.
 - **"Show me where"** - ask how or where to do something yourself and Row-Bot marks it on screen with numbered steps:
   circles, boxes, arrows and labels. It clicks and types nothing. Show again walks the steps from the first.
+  You can keep using the mouse meanwhile: marks don't wait for you, and each goes where its control is now. (#1511)
 - **Talk from the pet** - the microphone in Buddy's bubble starts Row-Bot Voice in Buddy's chat. On a Mac, with push
   to talk on, hold Control + Option + Space, Control + Shift + Space or F13 to talk. It needs no permission.
 - **Buddy steps aside** - Row-Bot's clicks pass through the desktop pet, and the pet hops clear of where Row-Bot is
   about to click. On Windows it hides while another app has the whole screen.
 - **The same ring in Row-Bot's browser** - the Browser pane rings the control Row-Bot is about to use, on the desktop,
-  in a browser, on a phone and in server mode.
+  in a browser, on a phone and in server mode. It stays a moment after a quick step, then fades. (#1511)
 - **Mouths that follow the words** - Buddy's mouth follows the sounds it says ("oo", "ee", "ah"), worked out on your
   computer. A new look paints two more mouth shapes, so New look makes nine image requests and says so before it
   starts. Older looks keep their one open mouth.
@@ -38,6 +39,11 @@ find. 5.5.2 arrives through background updates. If the Updates page keeps loadin
   show it, Row-Bot's own included.
 - **Fixed: the pet jumping on click** - on Windows displays scaled above 100%, the desktop pet jumped toward the
   top-left of the screen when clicked or moved. This came in with 5.5.0. (#1450)
+- **Fixed: Buddy flickering as its bubble opens** - the desktop pet jumped or blinked for a moment each time its
+  bubble, peek or right-click menu opened or closed. Now Buddy stays exactly where it is, and the bubble eases in and
+  out beside it, or just appears with reduced motion. Popping Buddy out no longer flashes a white box. (#1506)
+- **Fixed: Buddy on two screens (Windows)** - dragged between screens with different scaling, Buddy stays under the
+  cursor. Buddy is also put on top again each time it shows. (#1512)
 
 ### Computer Use
 
@@ -46,15 +52,28 @@ find. 5.5.2 arrives through background updates. If the Updates page keeps loadin
   says so when the words aren't there, instead of saying it's done. (#1490)
 - **Nothing lands in the wrong window** - on Windows, before a mouse click or a drag, Row-Bot checks that the app is
   the window under the pointer. If another window is in the way, it stops and names it. Typing stops at once if
-  another window takes the keyboard.
+  another window takes the keyboard, and Row-Bot says how much of the text arrived and where the rest went. (#1511)
+- **Ctrl+A and other shortcuts in newer Windows apps** - they now work in apps such as the new Notepad. (#1511)
+- **Apps in full screen on a Mac** - Row-Bot switches to an app that is in full screen or on another desktop, and
+  Buddy's pill and marks show there too. If macOS doesn't switch, Row-Bot says why and what to do. (#1511)
+- **The right picture when Row-Bot asks** - "Let Row-Bot use Notepad" no longer shows a picture of the app used
+  before. (#1511)
 - **Menus and dialogs** - computer use follows a menu or dialog that opens, such as Save As, and a window that closes
   is reported as closed, not as an error. (#1473)
+- **A dialog's buttons come first** - when an app asks something in its own window, such as Paint's "Do you want to
+  save your work?", Row-Bot sees that question's buttons first, however many controls the rest of the window has.
+  (#1509)
+- **App names you know** - Buddy's pill, approvals and Row-Bot's replies say "Paint" and "Microsoft Edge", not
+  "mspaint" and "msedge". When only the app itself says its name, the approval shows its program too: "Acme Notes
+  (acme.exe)". (#1509)
+- **Long web pages** - in its own browser, Row-Bot now reads the part of a long page that's in view first, so scrolling
+  down brings the links and buttons there. The buttons of a dialog or cookie banner over the page come first. (#1509)
 - **Easier permissions on a Mac** - setup has a new step, Allow on this Mac. Each missing permission has its own
   Allow, which shows macOS's own prompt, and a live checklist ticks itself as you switch each one on. If you said no,
   press Allow again: it also opens the exact System Settings page. macOS asks once more the first time Row-Bot looks
   at the screen, about skipping the window picker: press Allow. If Row-Bot needs a restart to use a permission,
-  **Restart to finish** does it and opens the chat that was waiting, which carries on by itself. If Row-Bot isn't in
-  a list, the step shows how to drag it in. (#1491)
+  **Restart to finish** does it, checks the setup, and opens the chat that was waiting, which carries on by itself.
+  If Row-Bot isn't in a list, the step shows how to drag it in. (#1491, #1511)
 
 ### Easier Connections
 
@@ -138,7 +157,14 @@ find. 5.5.2 arrives through background updates. If the Updates page keeps loadin
   doing instead of "Checking…". (#1505)
 - **Buddy's Stop button** - the red Stop on Buddy's pill has the same shape as the buttons beside it. (#1501)
 - **Links with brackets** - a link whose address has brackets, as many Wikipedia pages do, opens the right page and no
-  longer leaves a stray bracket, in chats and in messages sent to Slack and Telegram. (#1500)
+  longer leaves a stray bracket, in chats, cards and guides, spoken answers, and messages sent to Slack and Telegram.
+  (#1500, #1507)
+- **Long chats** - steps from earlier replies no longer show again under every new one, and the start of a long open
+  chat is still there when you scroll back. (#1507)
+- **"Check message"** - no longer flashes by on every send. Only when a send couldn't be confirmed, the chat offers
+  Check if it was sent. (#1507)
+- **Buddy after a reply** - Buddy's line in the sidebar catches up as soon as a reply ends. It could say it was still
+  working for a while longer. (#1507)
 - **Claude plan** - Home says Claude signed you out only after you used Claude in Row-Bot. (#1468)
 - **Subscriptions** - a sign-in that connects in the dialog says Connected. (#1467)
 - **Updates on a Mac** - a Mac whose menu-bar app is older than 5.5.1 is offered the full installer. (#1458)

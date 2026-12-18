@@ -48,14 +48,14 @@ def reply(text: str, *before):
     return (*before, CheckpointCommit((AIMessage(content=text, id=native_id),), native_id), ("done", text))
 
 
-def posted(label: str = "posted", approval: str = ""):
+def posted(label: str = "posted", approval: str = "", link: str = POST_LINK):
     """A turn whose x_post call went through: its call, X's answer and the reply, as the chat saves them;
     ``approval`` is the line an approved call's result opens with."""
     call_id = fixture_id(label + ":call")
     call = AIMessage(content="", id=fixture_id(label + ":call-message"),
                      tool_calls=[{"name": "x_post", "args": {"account": "@row_bot_ai", "text": POST_TEXT},
                                   "id": call_id}])
-    result = ToolMessage(content=f"{approval}Posted on X as @row_bot_ai: {POST_LINK}", name="x_post",
+    result = ToolMessage(content=f"{approval}Posted on X as @row_bot_ai: {link}", name="x_post",
                          tool_call_id=call_id, id=fixture_id(label + ":result"))
     final = AIMessage(content="Posted.", id=fixture_id(label + ":assistant"))
     return (CheckpointCommit((call, result, final), final.id), ("done", "Posted."))
@@ -359,6 +359,16 @@ def test_a_runs_notice_is_plain_text_without_a_list_marker_or_emphasis(workflows
     done = run(workflows, platform, fake, task)
 
     assert (done["status"], done["notice"]) == ("completed", notice)
+
+
+@pytest.mark.parametrize("result", ["{link}", "{link}.", "done (see {link})"])
+def test_an_outside_actions_link_keeps_the_brackets_in_its_address(workflows, platform, result):  # noqa: F811
+    link = "https://en.wikipedia.org/wiki/ISBN_(identifier)"
+    task = create(workflows)
+
+    done = run(workflows, platform, Recording(posted(link=result.format(link=link))), task)
+
+    assert json.loads(done["actions_json"])[0]["link"] == link
 
 
 def test_a_post_asks_on_its_full_card_and_the_run_ends_with_the_posts_link(workflows, platform):  # noqa: F811

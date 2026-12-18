@@ -12,6 +12,7 @@ import {
   liveMedia,
   liveTurn,
   tracedMedia,
+  withoutSavedAbove,
   type TranscriptItem,
 } from './transcript-model';
 import { defaultDownloadName } from './MediaPreview';
@@ -450,6 +451,34 @@ describe('a turn of several steps', () => {
       'step: computer_activity',
       'text: Now the last page.',
     ]);
+  });
+
+  it('draws no step again that is saved above the rows shown', () => {
+    const run = new LiveRun();
+    for (const step of ['1', '2', '3', '4']) {
+      run.call(`s${step}`, `c${step}`, 'computer_activity');
+      run.done(`s${step}`, `c${step}`, 'computer_activity', {
+        media: [`image-${step}`],
+      });
+    }
+    run.call('s5', 'c5', 'computer_activity');
+    // The newest rows begin at the third step; the fourth is not saved yet, and the fifth still runs.
+    const rows: TranscriptRow[] = [
+      {
+        id: 'assistant:checkpoint:m3',
+        role: 'assistant',
+        blocks: [],
+        traces: [savedTrace('c3', 'computer_activity', undefined)],
+      },
+    ];
+    const live = withoutSavedAbove(rows, run.activity);
+    const steps = liveTurn(rows, live).all.map((group) => group.items[0]);
+    expect(steps.map((item) => item.call_id)).toEqual(['c4', 'c5']);
+    expect(
+      liveMedia(live, new Set(['image-3'])).map((media) => media.reference),
+    ).toEqual(['image-4']);
+    // Nothing saved yet: every step is live.
+    expect(withoutSavedAbove([user], run.activity)).toBe(run.activity);
   });
 
   it('leaves a turn with no finished live step as it is', () => {

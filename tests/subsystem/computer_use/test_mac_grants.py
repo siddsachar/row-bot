@@ -445,3 +445,29 @@ def test_another_copy_with_the_same_bundle_id_is_named(data, monkeypatch, tmp_pa
     assert mac_grants.other_copy() == str(other)  # The installed copy before an old download.
     assert mac_grants.other_copy() == str(other)  # Looked for once.
     assert asked == [["mdfind", "kMDItemCFBundleIdentifier == 'ai.row-bot.assistant'"]]
+
+
+@pytest.mark.parametrize("pressed", ["chat", "settings", "long_ago", "never"])
+def test_restart_to_finish_runs_the_check_by_itself(data, monkeypatch, pressed) -> None:
+    """After the restart the setup card still wanted one more press, on Check (N20)."""
+    import time
+
+    from row_bot.application import conversation_followups as followups
+
+    platform, _revisions = _waiting_chats(monkeypatch)
+    _Mac(monkeypatch, here={"accessibility": True, "screen_recording": True})
+    _installed_cua(data, monkeypatch, doctor_ok=False)
+    monkeypatch.setattr("row_bot.tools.registry.is_enabled", lambda name: name == "computer_use")
+    order: list[str] = []
+    monkeypatch.setattr(readiness_module, "run_cua_diagnostics", lambda: order.append("check"))
+    monkeypatch.setattr(followups, "start", lambda *_args: order.append("chat") or {"status": "accepted"})
+    chat = ("chat-a", "rev-1") if pressed == "chat" else ("", "")
+    if pressed != "never":
+        ago = mac_grants.RESUME_WITHIN_SECONDS + 5 if pressed == "long_ago" else 0
+        mac_grants._save({mac_grants.RESUME_KEY: {"conversation_id": chat[0], "revision": chat[1],
+                                                  "at": time.time() - ago}})
+
+    followups.continue_after_computer_use_setup(platform)
+    followups.continue_after_computer_use_setup(platform)  # The next start: nothing is left to finish.
+
+    assert order == {"chat": ["check", "chat"], "settings": ["check"]}.get(pressed, [])

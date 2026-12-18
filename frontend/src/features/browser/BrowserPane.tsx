@@ -58,6 +58,26 @@ import {
   type LiveFrame,
 } from './live';
 
+/** How long the ring stays after its action, fading out (browser.css). */
+const RING_STAYS_MS = 1100;
+
+/** The last place shown, kept a moment after it is gone. */
+function useLingering<T extends object>(value: T | null): T | null {
+  const last = useRef<T | null>(null);
+  const [, refresh] = useState(0);
+  if (value) last.current = value;
+  const gone = !value;
+  useEffect(() => {
+    if (!gone || !last.current) return;
+    const timer = setTimeout(() => {
+      last.current = null;
+      refresh((count) => count + 1);
+    }, RING_STAYS_MS);
+    return () => clearTimeout(timer);
+  }, [gone]);
+  return value ?? last.current;
+}
+
 /** What the pane says Row-Bot is doing: "Clicking button "Next"" reads as "Clicking "Next"". */
 export function actingWords(acting: string) {
   return acting.replace(
@@ -262,6 +282,7 @@ export default function BrowserPane({
     acting && state?.target && frame && placed
       ? shownBox(state.target, placed, frame)
       : null;
+  const ring = useLingering(aim);
   const waiting = state?.waiting ?? '';
   const signIn = state?.sign_in || '';
   const tabs = state?.tabs ?? [];
@@ -699,9 +720,14 @@ export default function BrowserPane({
               draggable={false}
             />
           )}
-          {page && frame && aim && (
+          {page && frame && ring && (
             // Buddy's vocabulary (WP11): a ring on the control Row-Bot is about to use, its spark inside.
-            <span className="browser-aim" aria-hidden="true" style={aim}>
+            <span
+              className="browser-aim"
+              aria-hidden="true"
+              data-leaving={aim ? undefined : true}
+              style={ring}
+            >
               <span className="browser-aim-spark" />
             </span>
           )}

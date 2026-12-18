@@ -1218,7 +1218,7 @@ const browserTurn: TranscriptTraceGroup[] = [
         group_kind: 'browser',
         safe_input: '',
         safe_summary:
-          'Opened https://www.wikipedia.org/wiki/Tea.\nPage: Tea - Wikipedia (https://www.wikipedia.org/wiki/Tea)',
+          'Opened https://www.wikipedia.org/wiki/Tea.\nPage: Tea (drink) - Wikipedia (https://www.wikipedia.org/wiki/Tea_(drink))',
         specialization: null,
       },
     ],

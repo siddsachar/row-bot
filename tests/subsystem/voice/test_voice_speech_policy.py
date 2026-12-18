@@ -20,6 +20,10 @@ def test_code_and_tables_stay_on_screen_and_the_prose_around_them_is_spoken():
     assert spoken_text(answer) == "Here's the function. It's on screen.\nSee the docs for more."
 
 
+def test_a_link_is_spoken_by_its_words_though_its_address_has_brackets():
+    assert spoken_text("Its [ISBN](https://en.wikipedia.org/wiki/ISBN_(identifier)) is on the back.") == "Its ISBN is on the back."
+
+
 def test_an_answer_with_nothing_to_say_aloud_points_to_the_screen():
     answer = "```python\ndef add(a, b):\n    return a + b\n```\n| a | b |\n|---|---|\nhttps://example.invalid/"
 

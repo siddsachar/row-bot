@@ -1049,6 +1049,65 @@ it('opens the Browser pane by itself once when a turn starts using the browser',
   expect(opened()).toHaveLength(0);
 });
 
+it("draws a long turn's first steps once, though they are saved above the rows here", async () => {
+  activeConversation();
+  const step = (call: string) => ({
+    cursor: call,
+    event: {
+      event_id: `event-${call}`,
+      type: 'tool.activity',
+      conversation_id: 'conversation-a',
+      payload: {
+        state: 'tool_done',
+        tool_call_id: call,
+        tool_name: 'web_search',
+        status: 'succeeded',
+      },
+    },
+  });
+  mock.state.activity = [step('call-1'), step('call-2')] as never[];
+  mock.state.projection = {
+    rows: [
+      {
+        id: 'assistant:checkpoint:m2',
+        message_id: 'm2',
+        role: 'assistant',
+        blocks: [{ type: 'text', text: 'Found it.' }],
+        traces: [
+          {
+            group_id: 'call-2',
+            name: 'web_search',
+            kind: 'generic',
+            group_order: 0,
+            status: 'succeeded',
+            counts: { succeeded: 1 },
+            items: [
+              {
+                item_id: 'call-2',
+                group_id: 'call-2',
+                call_id: 'call-2',
+                call_order: 0,
+                group_order: 0,
+                canonical_name: 'web_search',
+                group_name: 'web_search',
+                group_kind: 'generic',
+                status: 'succeeded',
+                safe_summary: '',
+                summary_truncated: false,
+              },
+            ],
+          },
+        ],
+      },
+    ],
+    generation: null,
+  } as unknown as Snapshot;
+  await act(async () => {
+    render(<Conversation onPanel={vi.fn()} />);
+  });
+  expect(screen.getAllByText(/^Used 1 tool/)).toHaveLength(1);
+});
+
 it('opens a video made in the turn in flight from its card', async () => {
   // A card from the turn still in flight opens beside this chat like a settled one.
   activeConversation();
@@ -1602,7 +1661,9 @@ it('drops a send the server refused because a message waits, and offers Send now
       name: 'You message, sending',
     }),
   ).toBeNull();
-  expect(screen.queryByRole('button', { name: 'Check message' })).toBeNull();
+  expect(
+    screen.queryByRole('button', { name: 'Check if it was sent' }),
+  ).toBeNull();
   expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled();
   await act(async () => {
     fireEvent.click(within(alert).getByRole('button', { name: 'Send now' }));
@@ -1638,11 +1699,17 @@ it('leaves no Check message once a send is accepted, though the chat was selecte
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
   });
   expect(commandReceipts.read(key)).not.toBeNull();
+  // On its way, as every send is for a moment: there is nothing to check.
+  expect(
+    screen.queryByRole('button', { name: 'Check if it was sent' }),
+  ).toBeNull();
   // The same chat is selected again while the send is on its way.
   mock.version += 1;
   await act(async () => accept());
   expect(commandReceipts.read(key)).toBeNull();
-  expect(screen.queryByRole('button', { name: 'Check message' })).toBeNull();
+  expect(
+    screen.queryByRole('button', { name: 'Check if it was sent' }),
+  ).toBeNull();
 });
 
 it('clears Check message from a composer remounted mid-send once the send is accepted (B107)', async () => {
@@ -1674,10 +1741,14 @@ it('clears Check message from a composer remounted mid-send once the send is acc
   // unconfirmed send and offers to check it.
   first.unmount();
   await act(async () => conversation());
-  expect(screen.getByRole('button', { name: 'Check message' })).toBeEnabled();
+  expect(
+    screen.getByRole('button', { name: 'Check if it was sent' }),
+  ).toBeEnabled();
   await act(async () => accept());
   expect(commandReceipts.read(key)).toBeNull();
-  expect(screen.queryByRole('button', { name: 'Check message' })).toBeNull();
+  expect(
+    screen.queryByRole('button', { name: 'Check if it was sent' }),
+  ).toBeNull();
 });
 
 it('drops a claim whose check reads a refusal instead of looping on Check (B107)', async () => {
@@ -1694,7 +1765,9 @@ it('drops a claim whose check reads a refusal instead of looping on Check (B107)
     conversation();
   });
   await act(async () => {
-    fireEvent.click(screen.getByRole('button', { name: 'Check message' }));
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Check if it was sent' }),
+    );
   });
   expect(mock.receipt).toHaveBeenCalledWith(saved.commandId);
   expect(mock.intent).not.toHaveBeenCalled();
@@ -1702,7 +1775,9 @@ it('drops a claim whose check reads a refusal instead of looping on Check (B107)
   expect(screen.getByRole('alert')).toHaveTextContent(
     'Row-Bot is still answering. Wait for it to finish, or stop it first.',
   );
-  expect(screen.queryByRole('button', { name: 'Check message' })).toBeNull();
+  expect(
+    screen.queryByRole('button', { name: 'Check if it was sent' }),
+  ).toBeNull();
   expect(screen.queryByRole('button', { name: 'Stop checking' })).toBeNull();
 });
 
@@ -2860,7 +2935,9 @@ it('reserves Resume before dispatch and recovers a lost accepted response after 
     conversation();
   });
   await act(async () => {
-    fireEvent.click(screen.getByRole('button', { name: 'Check Resume' }));
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Check if it resumed' }),
+    );
   });
   expect(mock.receipt).toHaveBeenCalledWith(saved.commandId);
   expect(mock.intent).toHaveBeenCalledTimes(1);
@@ -2901,7 +2978,9 @@ it('retains a missing Resume receipt until explicit review without replaying it'
     conversation();
   });
   await act(async () => {
-    fireEvent.click(screen.getByRole('button', { name: 'Check Resume' }));
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Check if it resumed' }),
+    );
   });
   expect(commandReceipts.read(key)).toEqual(saved);
   expect(mock.intent).not.toHaveBeenCalled();
@@ -2952,7 +3031,7 @@ it('coalesces Resume clicks and fences its late success after A to B to C naviga
   expect(mock.showLatest).not.toHaveBeenCalled();
   expect(mock.navigate).not.toHaveBeenCalled();
   expect(
-    screen.queryByRole('button', { name: 'Check Resume' }),
+    screen.queryByRole('button', { name: 'Check if it resumed' }),
   ).not.toBeInTheDocument();
   expect(mock.drafts.get('conversation-c')?.text).toBe('C draft');
 });
@@ -2972,7 +3051,9 @@ it('keeps pending Resume on a foreign receipt and blocks Queue while unresolved'
   });
   expect(screen.getByRole('button', { name: 'Queue message' })).toBeDisabled();
   await act(async () => {
-    fireEvent.click(screen.getByRole('button', { name: 'Check Resume' }));
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Check if it resumed' }),
+    );
   });
   expect(commandReceipts.read(key)).toEqual(saved);
   expect(mock.intent).not.toHaveBeenCalled();
@@ -3031,7 +3112,9 @@ it('persists ordinary submit identity before dispatch and recovers a lost respon
     conversation();
   });
   await act(async () => {
-    fireEvent.click(screen.getByRole('button', { name: 'Check message' }));
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Check if it was sent' }),
+    );
   });
   expect(mock.receipt).toHaveBeenCalledWith(saved.commandId);
   expect(mock.intent).toHaveBeenCalledTimes(1);
@@ -3146,7 +3229,7 @@ it('fences a late submit result and protects B draft after switching away from A
   expect(mock.showLatest).not.toHaveBeenCalled();
   expect(mock.drafts.get('conversation-b')?.text).toBe('B draft');
   expect(
-    screen.queryByRole('button', { name: 'Check message' }),
+    screen.queryByRole('button', { name: 'Check if it was sent' }),
   ).not.toBeInTheDocument();
 });
 
@@ -3159,7 +3242,9 @@ it('keeps an absent ordinary submit receipt until explicit review without resend
     conversation();
   });
   await act(async () => {
-    fireEvent.click(screen.getByRole('button', { name: 'Check message' }));
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Check if it was sent' }),
+    );
   });
   expect(commandReceipts.read(key)).toEqual(saved);
   expect(mock.intent).not.toHaveBeenCalled();
@@ -3374,7 +3459,7 @@ it('retains the exact pending identity when a queue receipt belongs to another c
   });
   await act(async () => {
     fireEvent.click(
-      screen.getByRole('button', { name: 'Check waiting message' }),
+      screen.getByRole('button', { name: 'Check if it’s waiting' }),
     );
   });
   expect(commandReceipts.read(key)).toEqual(saved);
@@ -3418,7 +3503,7 @@ it('checks the exact lost queue receipt after remount and run completion, preser
   });
   await act(async () => {
     fireEvent.click(
-      screen.getByRole('button', { name: 'Check waiting message' }),
+      screen.getByRole('button', { name: 'Check if it’s waiting' }),
     );
   });
   expect(mock.intent).toHaveBeenCalledTimes(1);
@@ -3470,7 +3555,7 @@ it('fences A queue completion after switching through B to C and preserves edits
   );
   expect(mock.drafts.get('conversation-c')?.text).toBe('C draft');
   expect(
-    screen.queryByRole('button', { name: 'Check waiting message' }),
+    screen.queryByRole('button', { name: 'Check if it’s waiting' }),
   ).not.toBeInTheDocument();
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 });
@@ -3485,7 +3570,7 @@ it('retains an absent queue receipt until an explicit review, without creating a
   });
   await act(async () => {
     fireEvent.click(
-      screen.getByRole('button', { name: 'Check waiting message' }),
+      screen.getByRole('button', { name: 'Check if it’s waiting' }),
     );
   });
   expect(mock.intent).not.toHaveBeenCalled();
