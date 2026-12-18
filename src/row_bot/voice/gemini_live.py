@@ -17,6 +17,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
 
 from row_bot.voice.agent_bridge import realtime_bridge_tool_declarations
+from row_bot.voice.closing import close_apart
 from row_bot.voice.engine.stills import Still
 from row_bot.voice.live_front import RUN_ANSWER, RUN_STATUS, front_instructions
 from row_bot.voice.live_relay import LiveOutput, connect_socket
@@ -88,7 +89,11 @@ class GeminiLiveProvider:
             raise RuntimeError("Google API key is not configured.")
         socket = await connect(GEMINI_LIVE_URL, headers={"x-goog-api-key": api_key})
         relay = GeminiRelay(socket)
-        await relay.open(self.setup_message(instructions=instructions))
+        try:
+            await relay.open(self.setup_message(instructions=instructions))
+        except BaseException:  # Cut off too: nobody else has the connection to close it.
+            close_apart(relay.close)
+            raise
         return relay
 
 

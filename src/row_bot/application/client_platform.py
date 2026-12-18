@@ -37,6 +37,7 @@ class ClientPlatformError(ValueError):
 
 
 _COMMAND_LOCK = threading.RLock()
+_SENDING: set[str] = set()  # Messages whose request is still running: only that request may decide them.
 # A chat's approval nobody answered for this long is withdrawn (G2): its turn is long over, and an answer
 # days later would act on what the chat has since moved past.
 STALE_APPROVAL = timedelta(days=1)
@@ -60,6 +61,28 @@ def _turn_end_step(conversation_id: str, step: str) -> Iterator[None]:
         yield
     except Exception:
         _LOG.warning("Ending a turn in %s: %s failed", conversation_id, step, exc_info=True)
+
+
+def _settled_send(owner_id: str, command_id: str) -> dict | None:
+    """What became of a message whose request failed, or None while its saved chat can't tell."""
+    try:
+        admissions.settle_send(owner_id, command_id)
+        result = admissions.receipt(owner_id, command_id, include_type=True)
+    except Exception:
+        _LOG.warning("Whether message %s was sent is still unknown", command_id, exc_info=True)
+        return None
+    return result if result and result["status"] != "admitting" else None
+
+
+def _sent_or_refused(owner_id: str, command_id: str, failure: Exception) -> dict:
+    """The answer to a message whose own request failed: sent after all, surely not sent, or the failure itself."""
+    settled = _settled_send(owner_id, command_id)
+    if settled is None:
+        raise failure
+    _LOG.warning("Message %s was %s although its request failed", command_id, settled["status"], exc_info=failure)
+    if settled["status"] == "rejected":
+        raise ClientPlatformError(settled["code"]) from failure
+    return {key: value for key, value in settled.items() if not key.startswith("_")}
 
 
 def run_in_background(target: Callable[[], None], *, name: str) -> None:
@@ -1102,7 +1125,7 @@ class ClientPlatformService:
         (D6); the turn's own record restores both. Resume reads the saved conversation, not that state.
         """
         try:
-            with admissions.transaction() as conn:
+            with admissions.reading() as conn:
                 row = conn.execute(
                     "SELECT pass_id, generation_id, state, failure_reason FROM generation_passes WHERE conversation_id=? AND "
                     "state IN ('terminal','interrupted') ORDER BY admission_sequence DESC LIMIT 1",
@@ -1226,7 +1249,15 @@ class ClientPlatformService:
         result = admissions.receipt(owner_id, command_id, include_type=True)
         if result is None:
             raise ClientPlatformError("not_found")
+        if (result["status"] == "admitting" and result["_command_type"] in admissions.SENDS
+                and command_id not in _SENDING):
+            result = _settled_send(owner_id, command_id) or result
         command_type = result.pop("_command_type", None)
+        target = result.pop("_target", None)
+        if result["status"] == "rejected" and command_type in admissions.SENDS:
+            # A page takes an answer only for the chat it asked about: without this every refusal read back
+            # from a check stayed "couldn't confirm", and the chat took no more messages.
+            result.setdefault("conversation_id", target)
         if command_type == "conversation.create" and result.get("status") == "admitting" and result.get("conversation_id"):
             from row_bot import threads
             conversation = result["conversation_id"]
@@ -1279,10 +1310,16 @@ class ClientPlatformService:
                 return execute_task_command(owner_id=owner_id, key=idempotency_key,
                                             command=command, validate=validate or (lambda: None))
             claimed = False
+            sending = str(command["command_id"]) if command["type"] in admissions.SENDS else ""
             try:
                 if validate:
                     validate()
-                replay = admissions.claim_command(owner_id, idempotency_key, command, target)
+                if sending:
+                    _SENDING.add(sending)
+                # What a later look for it in the saved chat needs, if this request never gets to say.
+                submission = command["payload"].get("submission_id") or command["payload"].get("steering_id")
+                replay = admissions.claim_command(owner_id, idempotency_key, command, target,
+                    initial_result={"_submission_id": str(submission)} if sending and submission else None)
                 if replay is not None:
                     return {key: value for key, value in replay.items() if key not in {"_empty_workspace", "_clone_workspace", "draft_workspace"}}
                 claimed = True
@@ -1324,7 +1361,15 @@ class ClientPlatformService:
             except ClientPlatformError as exc:
                 if claimed and exc.code != "checkpoint_unavailable":
                     admissions.reject_command(owner_id, idempotency_key, exc.code, exc.current_revision)
+                elif claimed and sending:
+                    return _sent_or_refused(owner_id, sending, exc)
                 raise
+            except Exception as exc:
+                if claimed and sending:
+                    return _sent_or_refused(owner_id, sending, exc)
+                raise
+            finally:
+                _SENDING.discard(sending)
 
     def _execute(
         self,

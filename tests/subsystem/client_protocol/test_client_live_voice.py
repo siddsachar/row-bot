@@ -259,6 +259,47 @@ def test_a_relayed_front_hears_through_the_host_and_its_consult_gets_progress_th
     assert relay.closed
 
 
+def test_a_live_voice_socket_cut_off_lets_go_of_voice_and_closes_the_providers_connection(live):
+    """Live voice is paid for by the minute: a cut-off session leaves no provider connection open."""
+    import anyio
+
+    from row_bot.voice.live_relay import run_live_socket
+
+    redeemed = live.service.realtime.redeem(start(live, "gemini")["ticket"])
+
+    async def cut_off() -> None:
+        ready = anyio.Event()
+
+        class Link:
+            async def send_event(self, event: dict) -> None:
+                if event["type"] == "ready":
+                    ready.set()
+
+            async def send_audio(self, segment: int, pcm16: bytes) -> None:
+                pass
+
+        async def revalidate() -> None:
+            pass
+
+        async def run() -> None:
+            await run_live_socket(live.service.realtime, redeemed, link=Link(), receive=anyio.sleep_forever,
+                                  validate=lambda: None, revalidate=revalidate)
+
+        async with anyio.create_task_group() as group:
+            group.start_soon(run)
+            await ready.wait()
+            group.cancel_scope.cancel()  # Every wait in its clean-up is refused too.
+        with anyio.move_on_after(5):
+            while not live.relays[0].closed:
+                await anyio.sleep(0.01)
+        live.relays[0].events.put(None)  # Its reader's thread ends, closed or not.
+
+    anyio.run(cut_off)
+    assert live.relays[0].closed
+    _, live.headers = bootstrap(live.client)  # The same person's new page.
+    start(live, "gemini")
+
+
 @pytest.mark.slow
 def test_a_consult_whose_run_ends_before_its_call_is_answered_still_gets_the_answer(live):
     barrier = StreamBarrier()

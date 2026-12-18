@@ -2282,6 +2282,20 @@ def route_parent_steering(
     return get_orchestration(str(orchestration["id"])) or orchestration
 
 
+def parent_steering_recorded(parent_thread_id: str, incoming_generation_id: str) -> bool:
+    """Whether ``route_parent_steering`` kept this message for the turn that waits for its agents."""
+    _ensure_schema()
+    conn = _conn()
+    try:
+        return conn.execute(
+            "SELECT 1 FROM agent_orchestration_messages m JOIN agent_orchestrations o ON o.id = m.orchestration_id "
+            "WHERE o.parent_thread_id = ? AND m.source_event_id = ? LIMIT 1",
+            (parent_thread_id, f"steering:{incoming_generation_id}"),
+        ).fetchone() is not None
+    finally:
+        conn.close()
+
+
 def _claim_parent_lease(orchestration_id: str) -> tuple[dict[str, Any], str] | None:
     lease_owner = uuid.uuid4().hex
     now = _now()

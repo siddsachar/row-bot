@@ -37,6 +37,33 @@ def test_open_composes_real_owner_views_and_keeps_complete_bounded_history(servi
     assert threads.get_latest_checkpoint_revision(conversation) == opened["history"]["checkpoint_revision"]
 
 
+def test_a_chat_opens_while_another_write_is_slow_to_finish(service):
+    """Opening a chat only reads, but it took the task store's write lock first: while another write was slow to
+    finish, the chat showed "Connection interrupted" and nothing it held."""
+    import sqlite3
+    from row_bot import tasks
+    from row_bot.runtime import admissions
+    from tests.subsystem.client_protocol.test_protocol_application import _client, _command
+    from tests.subsystem.client_protocol.test_protocol_security import bootstrap
+    with _client(service) as client:
+        _, headers = bootstrap(client)
+        chat = _command(client, headers, "conversation.create", {"title": "Open me"}).json()["conversation_id"]
+        admissions.reserve(chat, "asked", "generation")
+        with admissions.transaction() as conn:
+            conn.execute("UPDATE generation_passes SET state='interrupted',failure_reason='stopped early'")
+        # A running app has made its tables: opened once before.
+        assert client.get(f"/api/v1/conversations/{chat}/open", headers=headers).status_code == 200
+        with closing(sqlite3.connect(tasks._DB_PATH, isolation_level=None)) as writer:
+            writer.execute("BEGIN IMMEDIATE")
+            opened = client.get(f"/api/v1/conversations/{chat}/open", headers=headers)
+            queue = client.get(f"/api/v1/conversations/{chat}/queue", headers=headers)
+            interrupted = service._interrupted_generation(chat)
+    assert opened.status_code == 200, opened.text
+    assert opened.json()["conversation"]["title"] == "Open me"
+    assert queue.status_code == 200, queue.text
+    assert interrupted and interrupted["status"] == "interrupted"
+
+
 def test_open_rejects_deletion_during_composition_without_returning_draft(service, monkeypatch):
     from row_bot import threads
     from row_bot.runtime import admissions
