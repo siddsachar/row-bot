@@ -1102,7 +1102,7 @@ class ClientPlatformService:
         (D6); the turn's own record restores both. Resume reads the saved conversation, not that state.
         """
         try:
-            with admissions.transaction() as conn:
+            with admissions.reading() as conn:
                 row = conn.execute(
                     "SELECT pass_id, generation_id, state, failure_reason FROM generation_passes WHERE conversation_id=? AND "
                     "state IN ('terminal','interrupted') ORDER BY admission_sequence DESC LIMIT 1",

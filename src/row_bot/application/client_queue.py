@@ -247,7 +247,7 @@ def read_queue(service: Any, conversation_id: str, *, generation_id: str = "", c
     # What the running turn has read stays listed until that turn ends; the transcript shows it from then.
     running = [handle.generation_id for handle in service.registry.active(conversation_id)
                if handle.domain == "conversation"][:1] or [""]
-    with admissions.transaction() as conn:
+    with admissions.reading() as conn:
         states = ("(queue_state IN ('preparing','queued','paused','dispatching') OR "
                   "(queue_state='steered' AND queue_source_generation_id=?))") if waiting else "queue_state!=''"
         rows = [dict(row) for row in conn.execute(

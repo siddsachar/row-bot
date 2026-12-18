@@ -93,8 +93,23 @@ def transaction() -> Iterator[sqlite3.Connection]:
             conn.close()
 
 
+@contextlib.contextmanager
+def reading() -> Iterator[sqlite3.Connection]:
+    """One consistent read that never waits for a writer. ``transaction`` takes the store's write lock: a chat
+    opened while another write was slow to finish failed, and showed "Connection interrupted"."""
+    from row_bot.tasks import _get_conn
+
+    with contextlib.closing(_get_conn()) as conn:
+        # The last column ``transaction`` adds: without it the tables are still to be made or brought up to date.
+        if "failure_reason" not in {row[1] for row in conn.execute("PRAGMA table_info(generation_passes)")}:
+            with transaction():
+                pass
+        conn.execute("BEGIN")
+        yield conn
+
+
 def instance_identity() -> str:
-    with transaction() as conn:
+    with reading() as conn:
         return str(conn.execute("SELECT instance_id FROM client_instance WHERE id=1").fetchone()[0])
 
 
@@ -153,7 +168,7 @@ def reject_command(owner_id: str, key: str, code: str, current_revision: str | N
 
 
 def receipt(owner_id: str, command_id: str, *, include_type: bool = False) -> dict | None:
-    with transaction() as conn:
+    with reading() as conn:
         row = conn.execute("SELECT status,result_json,type FROM client_commands WHERE owner_id=? AND command_id=?",
                            (owner_id, command_id)).fetchone()
         return ({"command_id": command_id, "status": row["status"], **json.loads(row["result_json"]),
@@ -458,7 +473,7 @@ def bind_output(pass_id: str, segment_id: str, message_id: str, revision: str, l
 
 
 def deletion_state(conversation_id: str) -> str:
-    with transaction() as conn:
+    with reading() as conn:
         if conn.execute("SELECT 1 FROM conversation_deletion_receipts WHERE conversation_id=?", (conversation_id,)).fetchone():
             return "physical_delete_ready"
         row = conn.execute("SELECT state FROM conversation_lifecycle WHERE conversation_id=?", (conversation_id,)).fetchone()
