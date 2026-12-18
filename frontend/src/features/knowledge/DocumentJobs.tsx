@@ -235,7 +235,9 @@ export function createDocumentJobsSession(
   }
   function page(value: DocumentQueuePage) {
     if (value.availability === 'unavailable')
-      throw new Error('document_queue_unavailable');
+      throw Object.assign(new Error('document_queue_unavailable'), {
+        code: 'document_queue_unavailable',
+      });
     return value;
   }
   function accept(value: DocumentControlReceipt) {

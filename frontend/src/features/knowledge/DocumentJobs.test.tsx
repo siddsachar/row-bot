@@ -301,6 +301,9 @@ describe('document queue retained controls', () => {
     });
     await expect(session.load()).rejects.toThrow('document_queue_unavailable');
     expect(session.getSnapshot().batches).toBeNull();
+    expect(session.getSnapshot().error).toBe(
+      "The documents list couldn't be read. Try again.",
+    );
   });
 });
 
