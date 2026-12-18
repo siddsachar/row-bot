@@ -537,6 +537,60 @@ def test_a_cloud_sentence_in_a_language_the_voice_cant_speak_stays_on_screen():
     assert link.of("unspoken") == [{"type": "unspoken", "language": "he"}]
 
 
+def test_what_the_bar_says_of_a_silent_service_goes_once_it_answers_again():
+    from tests.helpers.voice_fakes import (
+        FRAME_MS, SILENT, VOICED, FakeClock, FakeHost, FakeLink, FakeSentenceSpeech, FakeSpeechToText, fake_engine_parts,
+    )
+    from row_bot.voice.engine.session import DuplexSession
+
+    clock, link = FakeClock(), FakeLink()
+    stt, tts = FakeSpeechToText(clock, "Hello there", "And again"), FakeSentenceSpeech(clock)
+    answers, speaks = stt.open, tts.synthesize
+
+    def silent(code):
+        def fail(*args, **kwargs):
+            raise VoiceProviderError(code)
+        return fail
+
+    def opened(*, language=None):
+        stream = answers(language=language)
+        if len(stt.streams) == 1:
+            stream.finish = silent("cloud_speech_failed")
+        return stream
+
+    stt.open, tts.synthesize = opened, silent("cloud_voice_failed")
+    session = DuplexSession(fake_engine_parts(clock, stt, tts), link, FakeHost(), clock=clock)
+    link.session = session
+
+    def told():
+        return [(event["type"], event["code"]) for event in link.events if event["type"] in {"error", "error_over"}]
+
+    async def say():
+        for frame, ms in ((VOICED, 600), (SILENT, 400)):
+            for _ in range(ms // FRAME_MS):
+                clock.advance(FRAME_MS)
+                await session.binary(frame)
+                await asyncio.sleep(0)
+        await session.idle()
+
+    async def scenario():
+        await session.start()
+        await say()
+        assert told() == [("error", "cloud_speech_failed")]
+        await say()
+        assert told()[1:] == [("error_over", "cloud_speech_failed")]
+        session.agent_event("token", "First sentence here. Second one ", "pass-1")
+        await session.idle()
+        assert told()[2:] == [("error", "cloud_voice_failed")]
+        tts.synthesize = speaks
+        session.agent_event("token", "follows. Third", "pass-1")
+        await session.idle()
+        assert told()[3:] == [("error_over", "cloud_voice_failed")]
+        await session.close()
+
+    asyncio.run(scenario())
+
+
 def test_the_engine_sends_a_cloud_sentence_first_piece_early_and_closes_it_at_a_barge_in():
     from tests.helpers.voice_fakes import FakeClock, FakeHost, FakeLink, FakeSpeechToText, fake_engine_parts
     from row_bot.voice.engine.session import DuplexSession, EngineParts

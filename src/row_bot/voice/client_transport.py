@@ -24,6 +24,8 @@ if TYPE_CHECKING:
 
 LEASE_SECONDS = 360.0  # Longer than the longest utterance.
 REALTIME_LEASE_SECONDS = 120.0  # Realtime speaks in short turns; its lease stays two minutes.
+REALTIME_QUIET_SECONDS = 300  # Live voice is paid by the minute: unused this long, it stops. What says so reads it here.
+REALTIME_ALONE_SECONDS = 1800  # Nor does a task, or what Row-Bot says, keep it on longer without the person.
 MAX_RECEIVE_SECONDS = 30.0
 _CONVERSATION = re.compile(r"^[A-Za-z0-9:_-]{1,128}$")
 
@@ -173,9 +175,7 @@ class ClientDictationTransport:
                 self.coordinator._reset_realtime_runtime_state()
 
     def _expire(self, lease: _Lease) -> None:
-        # Live voice (a paid provider) keeps its ten-minute session; Row-Bot Voice lasts as long as it is used.
-        if (self._clock() >= lease.expires or
-                (lease.transport == "realtime" and self._clock() >= lease.started_at + 600.0)):
+        if self._clock() >= lease.expires:
             self._invalidate(lease)
 
     def _release_abandoned(self, owner: DictationOwner, lease: _Lease) -> None:

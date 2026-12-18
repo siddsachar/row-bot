@@ -1,7 +1,8 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import type {
-  RealtimeOptions,
-  RealtimeRuntime,
+import {
+  startRealtimeRuntime,
+  type RealtimeOptions,
+  type RealtimeRuntime,
 } from '../../../../src/row_bot/voice/realtime_runtime.js';
 import type { VoiceSocket } from '../../api/types';
 import { LiveVoiceSession, projectEvent } from './live-voice-session';
@@ -256,5 +257,64 @@ it('OpenAI: Buddy lip-syncs to the call’s own speech, and the call uses the ch
   expect(buddyVoiceLevel()).toBe(0);
   expect(level.closed).toHaveBeenCalled();
   chooseDevice({ input: '' });
+  vi.unstubAllGlobals();
+});
+
+it('OpenAI: a long talk goes on past 200 replies and tool calls, each said to be whose it is', async () => {
+  const channel = Object.assign(new EventTarget(), {
+    readyState: 'open',
+    send: vi.fn(),
+    close: vi.fn(),
+  });
+  vi.stubGlobal(
+    'RTCPeerConnection',
+    class {
+      addTrack = vi.fn();
+      close = vi.fn();
+      createDataChannel = () => channel;
+      createOffer = async () => ({ type: 'offer', sdp: 'v=0' });
+      setLocalDescription = async () => undefined;
+      setRemoteDescription = async () => undefined;
+    },
+  );
+  vi.stubGlobal('navigator', {
+    mediaDevices: { getUserMedia: async () => ({ getTracks: () => [] }) },
+  });
+  const events: Record<string, unknown>[] = [];
+  const runtime = await startRealtimeRuntime({
+    sessionId: 3,
+    threadId: 'A',
+    exchangeManaged: true,
+    bootstrap: async () => ({ value: null }),
+    exchange: async () => 'v=0',
+    emit: (event) => void events.push(event),
+  } as RealtimeOptions);
+  const tell = (payload: object) =>
+    channel.dispatchEvent(
+      new MessageEvent('message', { data: JSON.stringify(payload) }),
+    );
+  for (let turn = 0; turn < 250; turn += 1) {
+    const response = {
+      id: `r${turn}`,
+      metadata: turn === 249 ? { row_bot_origin: 'final' } : {},
+    };
+    tell({ type: 'response.created', response });
+    tell({
+      type: 'response.function_call_arguments.done',
+      response_id: `r${turn}`,
+      call_id: `c${turn}`,
+      name: 'wait_for_user',
+      arguments: '{}',
+    });
+    tell({ type: 'response.done', response });
+  }
+  const of = (type: string) => events.filter((event) => event.type === type);
+  expect(of('fatal_error')).toEqual([]);
+  expect(of('function_call_ready')).toHaveLength(250);
+  expect(of('response_done').at(-1)).toMatchObject({
+    response_id: 'r249',
+    origin: 'row_bot',
+  });
+  await runtime?.stop();
   vi.unstubAllGlobals();
 });

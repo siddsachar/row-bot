@@ -535,5 +535,5 @@ def test_a_model_known_not_to_see_images_is_never_sent_a_still(voice, monkeypatc
         socket.send_text(json.dumps({"type": "hello", "ticket": started["ticket"]}))
         assert _until(socket, "ready")["sees_images"] is False
         socket.send_text(json.dumps({"type": "share", "source": "screen"}))
-        assert _until(socket, "error")["code"] == "voice_share_unavailable"
+        assert _until(socket, "notice")["code"] == "voice_share_unavailable"
         _end(socket)

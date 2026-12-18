@@ -17,7 +17,7 @@ from typing import Any
 from row_bot.voice.agent_bridge import realtime_bridge_tool_declarations
 from row_bot.voice.closing import close_apart
 from row_bot.voice.live_front import RUN_ANSWER, RUN_STATUS, front_instructions
-from row_bot.voice.live_relay import LiveOutput, connect_socket
+from row_bot.voice.live_relay import LiveOutput, connect_socket, remember
 from row_bot.voice.provider_base import VoiceProviderStatus, live_voice_status, provider_api_key
 
 logger = logging.getLogger(__name__)
@@ -78,7 +78,7 @@ class GrokRelay:
         self._awaiting_row_bot = False
         self._segment = 0
         self._origins: dict[str, str] = {}
-        self._calls: set[str] = set()
+        self._calls: dict[str, None] = {}
 
     async def send(self, message: dict) -> None:
         await self._socket.send(json.dumps(message, ensure_ascii=False))
@@ -117,9 +117,9 @@ class GrokRelay:
         return self._origins.get(response_id, "front")
 
     def _call(self, call_id: str, name: str, arguments: str, response_id: str) -> list[tuple]:
-        if not call_id or call_id in self._calls or len(call_id) > 128 or len(self._calls) >= 200:
+        if not call_id or call_id in self._calls or len(call_id) > 128:
             return []
-        self._calls.add(call_id)
+        remember(self._calls, call_id)
         return [("event", {"type": "function_call_ready", "call_id": call_id, "name": name,
                            "arguments": str(arguments or "")[:8192], "response_id": response_id,
                            "origin": self._origin(response_id)})]
@@ -143,8 +143,7 @@ class GrokRelay:
             origin = "row_bot" if self._awaiting_row_bot else "front"
             self._awaiting_row_bot = False
             self._segment += 1
-            if len(self._origins) < 200:
-                self._origins[response_id] = origin
+            remember(self._origins, response_id, origin)
             self._active = {"id": response_id, "segment": self._segment}
             return [("event", {"type": "output_started", "response_id": response_id, "origin": origin})]
         if kind in {"response.output_audio.delta", "response.audio.delta"}:

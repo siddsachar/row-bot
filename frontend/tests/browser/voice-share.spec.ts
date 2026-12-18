@@ -227,6 +227,14 @@ for (const viewport of [
       await expect(preview).toHaveAttribute('data-mirrored', 'true');
       await screenshot(page, info, name('camera'));
       await accessibility(page, info, name('camera'));
+      // A picture that was refused is said, and voice and the sharing go on.
+      send({ type: 'notice', code: 'voice_still_refused' });
+      await expect(bar).toContainText(
+        'A picture of what you share couldn’t be sent.',
+      );
+      await expect(bar).toHaveAttribute('data-state', 'listening');
+      await expect(bar.getByText('Camera on')).toBeVisible();
+      await screenshot(page, info, name('picture-refused'));
       if (viewport.label === 'phone') {
         // The back camera is never mirrored.
         await bar.getByRole('button', { name: 'Switch camera' }).click();

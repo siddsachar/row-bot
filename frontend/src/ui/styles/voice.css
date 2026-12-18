@@ -440,6 +440,12 @@
   margin-top: 2px;
   color: var(--text-muted);
 }
+.voice-again.button {
+  flex: none;
+  margin-inline-end: 4px;
+  white-space: nowrap;
+  border-radius: 999px;
+}
 .voice-hold.button {
   margin-inline-end: 4px;
   border-radius: 999px;

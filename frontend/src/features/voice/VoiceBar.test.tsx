@@ -40,6 +40,7 @@ function fakeSession(initial: Partial<VoiceSnapshot> = {}) {
     latency: null,
     approval: null,
     error: '',
+    notice: '',
     heard: null,
     unspoken: null,
     share: null,

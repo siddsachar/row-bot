@@ -8,11 +8,13 @@ agent is the scripted normal-chat stream. No provider, audio device or network.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import queue
 import struct
 import threading
 import time
+from functools import partial
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -124,7 +126,8 @@ def live(service):
                 "write_targets": []}
         yield SimpleNamespace(client=client, headers=headers, conversation=conversation, body=body,
                               base=f"/api/v1/conversations/{conversation}/voice/realtime", service=service,
-                              effects=effects, relays=relays, instructions=instructions)
+                              effects=effects, relays=relays, instructions=instructions,
+                              openai=openai)
     service.close_voice()
 
 
@@ -452,6 +455,11 @@ def _jpeg() -> bytes:
     return out.getvalue()
 
 
+def show_still(socket, data: bytes) -> None:
+    socket.send_text(json.dumps({"type": "still", "bytes": len(data)}))
+    socket.send_bytes(data)
+
+
 def test_a_front_that_sees_images_is_shown_stills_at_a_low_rate_while_sharing(live, monkeypatch):
     from row_bot.voice import live_relay
 
@@ -461,16 +469,12 @@ def test_a_front_that_sees_images_is_shown_stills_at_a_low_rate_while_sharing(li
     with live.client.websocket_connect(LIVE, headers=ORIGIN) as socket:
         assert hello(socket, started)["sees_images"] is True
         relay = live.relays[0]
-
-        def show(data):
-            socket.send_text(json.dumps({"type": "still", "bytes": len(data)}))
-            socket.send_bytes(data)
-
+        show = partial(show_still, socket)
         show(still)  # Not sharing yet: dropped.
         socket.send_text(json.dumps({"type": "share", "source": "camera"}))
         assert until(socket, "sharing")["source"] == "camera"
         show(b"GIF89a" + b"\0" * 32)
-        assert until(socket, "error")["code"] == "voice_still_refused"
+        assert until(socket, "notice")["code"] == "voice_still_refused"
         show(still)
         show(still)
         socket.send_text(json.dumps({"type": "share", "source": None}))
@@ -487,5 +491,233 @@ def test_a_front_that_cannot_take_images_is_never_shown_one(live):
     with live.client.websocket_connect(LIVE, headers=ORIGIN) as socket:
         assert hello(socket, started)["sees_images"] is False
         socket.send_text(json.dumps({"type": "share", "source": "screen"}))
-        assert until(socket, "error")["code"] == "voice_share_unavailable"
+        assert until(socket, "notice")["code"] == "voice_share_unavailable"
         socket.send_text(json.dumps({"type": "end"}))
+
+
+class Talk:
+    """A Live voice session on the fake clock, its page (or its provider) telling what happens."""
+
+    def __init__(self, live, provider: str, started: dict, socket) -> None:
+        self.provider, self.socket = provider, socket
+        self.relay = live.relays[-1] if provider != "openai" else None
+        transport = live.service.realtime._transport
+        self.clock, self.lease = transport._clock, transport.coordinator._dictation_lease
+        self.began, self.count = self.clock.now, 0
+
+    def tell(self, kind: str, **fields) -> None:
+        if self.relay is None:
+            browser_event(self.socket, kind, **fields)
+            return
+        self.relay.events.put(("event", {"type": kind, **fields}))
+        if kind == "transcript_final" and fields["text"]:
+            until(self.socket, "caption")
+
+    def press(self, told: str, **message) -> dict:
+        """A button of the voice bar, and what the host says once it took it."""
+        self.socket.send_text(json.dumps(message))
+        return until(self.socket, told)
+
+    def hears(self, text: str) -> None:
+        self.count += 1
+        self.tell("speech_started")
+        self.tell("speech_stopped")
+        self.tell("transcript_final", item_id=f"u{self.count}", text=text)
+
+    def says(self, text: str, origin: str = "front") -> None:
+        self.count += 1
+        reply = {"response_id": f"r{self.count}", "origin": origin}
+        self.tell("output_started", **reply)
+        self.tell("assistant_transcript_final", text=text, **reply)
+        if self.relay is not None:
+            until(self.socket, "caption")
+        self.tell("response_done", **reply)
+
+    def at(self, minutes: float) -> None:
+        """Go on to *minutes* from the start, the lease kept on the way as a live page's is."""
+        target = self.began + minutes * 60
+        while self.clock.now < target:
+            self.clock.now = min(self.clock.now + 60, target)
+            for _ in range(500):
+                if self.lease.expires >= self.clock.now + 120 or self.lease.revoked:
+                    break
+                time.sleep(0.01)
+
+    def told(self, kind: str) -> dict:
+        event = until(self.socket, kind)
+        return {key: value for key, value in event.items() if key != "type"}
+
+
+@pytest.fixture
+def talk(live):
+    transport = live.service.realtime._transport
+    transport._clock = transport.coordinator._dictation_clock = FakeClock()
+
+    @contextlib.contextmanager
+    def open_(provider="gemini"):
+        started = start(live, provider)
+        with live.client.websocket_connect(LIVE, headers=ORIGIN) as socket:
+            hello(socket, started)
+            yield Talk(live, provider, started, socket)
+
+    return open_
+
+
+QUIET = {"code": "voice_quiet", "minutes": 5}
+STAYS = {"code": None, "minutes": 5}
+
+
+@pytest.mark.parametrize("provider", ["openai", "gemini", "grok"])
+def test_live_voice_stops_after_five_quiet_minutes_and_says_so_a_minute_before(live, talk, provider):
+    with talk(provider) as voice:
+        voice.at(3.9)
+        voice.hears("Is it going to rain")  # The time starts again here.
+        voice.at(7.8)
+        voice.at(7.95)
+        assert voice.told("ending") == QUIET
+        voice.at(8.95)
+        # Its own kind of message: nothing failed.
+        assert voice.told("ended") == QUIET
+    assert all(relay.closed and not relay.outputs for relay in live.relays)  # Nothing of it is said aloud.
+
+
+@pytest.mark.parametrize(("provider", "turns"), [
+    ("openai", 10), ("gemini", 10), ("grok", 10),
+    # More events, replies and tool calls than a session keeps.
+    pytest.param("openai", 220, marks=pytest.mark.slow)])
+def test_live_voice_goes_on_for_as_long_as_the_two_talk(live, talk, provider, turns):
+    with talk(provider) as voice:
+        for turn in range(turns):
+            voice.at(turn * 33 / turns)
+            voice.hears(f"Synthetic question number {turn}")
+            voice.says(f"Reply {turn}")
+            voice.tell("function_call_ready", call_id=f"wait-{turn}", name="wait_for_user", arguments="{}")
+        assert not voice.lease.revoked and voice.clock.now - voice.began >= 29 * 60
+
+
+@pytest.mark.parametrize("use", ["speaks", "unmutes", "shares", "stops the reply"])
+def test_any_use_in_the_last_minute_keeps_live_voice_on(live, talk, use):
+    with talk() as voice:
+        if use == "unmutes":
+            while not voice.press("state", type="mute", muted=True)["muted"]:
+                pass
+        voice.at(4.5)
+        assert voice.told("ending") == QUIET
+        if use == "speaks":
+            voice.tell("speech_started")
+            assert voice.told("ending") == STAYS  # From the first word on.
+            voice.tell("speech_stopped")
+            voice.tell("transcript_final", item_id="u1", text="Wait, one more thing")
+        else:
+            voice.socket.send_text(json.dumps({
+                "unmutes": {"type": "mute", "muted": False}, "shares": {"type": "share", "source": "camera"},
+                "stops the reply": {"type": "stop_speaking"}}[use]))
+            assert voice.told("ending") == STAYS
+        voice.at(8.4)
+        assert not voice.lease.revoked
+        voice.at(8.6)
+        assert voice.told("ending") == QUIET
+
+
+def test_a_noise_a_mute_and_a_shared_picture_are_no_use(live, talk):
+    with talk() as voice:
+        voice.press("sharing", type="share", source="camera")
+        while not voice.press("state", type="mute", muted=True)["muted"]:
+            pass
+        for minute in (1, 2, 3, 3.9):
+            voice.at(minute)
+            voice.hears("<noise>")
+            voice.says("Sorry, I did not catch that.")  # The front's answer to a noise is none either.
+            show_still(voice.socket, _jpeg())
+            voice.socket.send_bytes(b"\x7f\x10" * 160)
+        voice.at(4.1)
+        assert voice.told("ending") == QUIET
+        voice.at(5.1)
+        assert voice.told("ended") == QUIET
+
+
+def test_a_long_answer_is_heard_out_before_the_quiet_starts(live, talk):
+    with talk() as voice:
+        voice.hears("Tell me the whole story")
+        voice.says("word " * 540)  # Three minutes of speech, come in one go.
+        voice.at(6.5)
+        assert not voice.lease.revoked
+        voice.at(7.1)
+        assert voice.told("ending") == QUIET
+
+
+@pytest.mark.slow
+def test_an_eight_minute_task_is_waited_for_and_answered(live, talk):
+    barrier = StreamBarrier()
+    live.service.stream_factory = ScriptedAgentStream((
+        barrier, ("token", "The report is written."),
+        CheckpointCommit((AIMessage(id="report", content="The report is written."),), "report"),
+        ("done", None))).stream
+    with talk() as voice:
+        voice.hears("Write the report")
+        voice.tell("function_call_ready", call_id="consult-1", name="row_bot_agent_consult",
+                   arguments='{"request":"Write the report"}')
+        assert barrier.entered.wait(5)
+        voice.at(8)
+        assert not voice.lease.revoked
+        barrier.release.set()
+        answer = voice.relay.wait_for(lambda output: output.kind == "function_output")
+        assert json.loads(answer.text)["answer"] == "The report is written."
+        # The quiet starts now.
+        voice.at(11.9)
+        assert not voice.lease.revoked
+        voice.at(13.2)
+        assert voice.told("ended") == QUIET
+
+
+def test_a_task_of_hours_is_not_waited_for(live, talk, monkeypatch):
+    with talk() as voice:
+        voice.at(1)
+        voice.hears("Sort all my photos")
+        task = SimpleNamespace(generation_id="", status="running")
+        monkeypatch.setattr(live.service.realtime, "_active", lambda owner: task)
+        for minute in range(5, 30, 4):
+            voice.at(minute)
+            voice.says("Still sorting.", origin="row_bot")  # What Row-Bot says of it is not the person either.
+        voice.at(29.9)
+        assert not voice.lease.revoked
+        voice.at(30.1)
+        assert voice.told("ending") == {"code": "voice_alone", "minutes": 30}
+        voice.at(31.1)
+        assert voice.told("ended") == {"code": "voice_alone", "minutes": 30}
+
+
+def test_a_task_waiting_for_an_approval_does_not_keep_live_voice_on(live, talk, monkeypatch):
+    with talk() as voice:
+        waiting = SimpleNamespace(generation_id="", status="waiting_approval")
+        monkeypatch.setattr(live.service.realtime, "_active", lambda owner: waiting)
+        voice.at(4.5)
+        assert voice.told("ending") == QUIET
+        waiting.status = "running"  # Approved: it works on.
+        assert voice.told("ending") == STAYS
+
+
+def test_a_providers_longest_session_is_named_a_minute_before_it_ends_it(live, talk):
+    live.openai.session_seconds = 3600
+    with talk("openai") as voice:
+        for minute in range(0, 58, 2):
+            voice.at(minute)
+            voice.hears(f"Synthetic words at {minute}")
+        voice.at(58.9)
+        voice.hears("Still talking")
+        voice.at(59.1)
+        assert voice.told("ending") == {"code": "voice_provider_limit", "minutes": 60}
+        voice.at(60)
+        assert voice.told("ended") == {"code": "voice_provider_limit", "minutes": 60}
+
+
+def test_a_page_that_is_gone_leaves_live_voice_no_longer_than_its_lease(live, talk):
+    with talk() as voice:
+        voice.hears("Back in a minute")
+    assert live.relays[0].closed
+    clock, coordinator = voice.clock, live.service.dictation.coordinator
+    clock.now += 121
+    assert voice.lease.revoked or clock() >= voice.lease.expires
+    _, live.headers = bootstrap(live.client)
+    start(live, "gemini")
+    assert coordinator._dictation_lease is not voice.lease

@@ -3365,7 +3365,7 @@ const CATALOG: Record<string, Entry> = {
     RETRY,
   ],
   realtime_quota_or_rate_limit: [
-    'The Live voice provider refused the call: its quota or rate limit was reached.',
+    'The Live voice provider refused: its quota or rate limit was reached.',
     'review',
     PROVIDERS,
   ],
