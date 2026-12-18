@@ -16,6 +16,7 @@ import { stepVerb } from './tool-activity';
 import {
   VideoEditIoContext,
   editStatus,
+  useVideoEdits,
   type VideoEditIo,
 } from './video-edits';
 
@@ -346,4 +347,51 @@ it('reads an edit_video step as its card, in words', () => {
     } as Parameters<typeof cardOf>[0]),
   ).toEqual({ kind: 'video_edit', editId: 'edit-1a2b3c4d' });
   expect(stepVerb('edit_video', 'succeeded')).toBe('Edited a video');
+});
+
+/** What the details panel does: list what runs in the chat, with no card asking for an edit. */
+function RunningIn({ chat, edits }: { chat: string; edits: VideoEditIo }) {
+  return useVideoEdits(edits, chat).items.map((item) => (
+    <p key={item.edit_id}>{item.summary}</p>
+  ));
+}
+
+it('reads what runs in a chat once it stays open, not for each chat passed through', async () => {
+  vi.useFakeTimers();
+  try {
+    const edits = io([view()]);
+    const shown = render(<RunningIn chat="passed-0" edits={edits} />);
+    for (let index = 1; index < 20; index++) {
+      await act(() => vi.advanceTimersByTimeAsync(400));
+      shown.rerender(<RunningIn chat={`passed-${index}`} edits={edits} />);
+    }
+    expect(edits.load).not.toHaveBeenCalled();
+
+    shown.rerender(<RunningIn chat="stayed" edits={edits} />);
+    await act(() => vi.advanceTimersByTimeAsync(1000));
+    expect(edits.load).toHaveBeenCalledExactlyOnceWith(
+      'stayed',
+      expect.any(AbortSignal),
+    );
+    expect(
+      screen.getByText('Trimmed, sped up 2× and captioned'),
+    ).toBeInTheDocument();
+  } finally {
+    cleanup();
+    vi.useRealTimers();
+  }
+});
+
+it('reads at once for an edit’s card', async () => {
+  vi.useFakeTimers();
+  try {
+    const edits = io([view()]);
+    renderCard(edits);
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(edits.load).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('group')).toBeInTheDocument();
+  } finally {
+    cleanup();
+    vi.useRealTimers();
+  }
 });

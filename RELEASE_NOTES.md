@@ -243,7 +243,7 @@ it.
   stopped working. The message goes at your next press, so it no longer covers Dictate. (#1532)
 - **The chat you picked stays open** - renaming or pinning a chat and quickly opening another no longer brings the first
   one back. (#1520)
-- **Quick chat switching** - going back and forth between chats stays fast for much longer. (#1520)
+- **Quick chat switching** - going back and forth between chats stays fast for much longer. (#1520, #PRNUM)
 - **Outputs right away** - a picture or file Row-Bot just made shows in the chat's Outputs at once. It could take over
   ten seconds. (#1520)
 - **No false "Row-Bot is offline"** - on the computer Row-Bot runs on, losing the network no longer says that Row-Bot
