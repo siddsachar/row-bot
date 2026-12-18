@@ -196,9 +196,10 @@ def test_buddys_stage_and_pill_are_never_apps_row_bot_can_use(turn, desktop):
     desktop.windows += [
         FakeWindow(pid=4003, window_id=906, process="python.exe", title="Row-Bot stage", bounds=(0, 0, 2560, 1440)),
         FakeWindow(pid=4003, window_id=907, process="python.exe", title="Row-Bot pill", bounds=(1040, 12, 480, 64)),
+        FakeWindow(pid=4003, window_id=908, process="python.exe", title="Row-Bot Buddy", bounds=(900, 900, 1040, 320)),
     ]
     listed = turn.call("list_apps")
-    assert "Row-Bot stage" not in listed and "Row-Bot pill" not in listed
+    assert not any(title in listed for title in ("Row-Bot stage", "Row-Bot pill", "Row-Bot Buddy"))
     assert "Notepad" in listed
 
 
@@ -247,11 +248,11 @@ def test_the_stage_learns_where_the_window_shows_words_but_never_the_words(turn,
 
 
 def test_the_pill_names_the_app_as_people_know_it_not_its_exe(turn, desktop, stage):
-    # Cua's list of apps on Windows names Notepad by its file; the model still sees that name.
+    # Cua's list of apps on Windows names Notepad by its file; the file's name still finds it.
     desktop.apps[3001] = "Notepad.exe"
     turn.mode = "full"
     result = turn.call("screenshot", app="Notepad.exe")
-    assert "Notepad.exe" in result
+    assert "Notepad ·" in result and "Notepad.exe" not in result
     turn.call("click", x=300, y=300)
     shown = [event for event in events(stage, "state") if event["state"] in {"acting", "thinking"}]
     assert shown and {event["label"] for event in shown} == {"Row-Bot is using Notepad"}

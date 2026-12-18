@@ -33,7 +33,7 @@ logger = logging.getLogger(__name__)
 KIND = "workflow"
 # A failed turn is tried again after these waits, in seconds.
 RETRY_WAITS = (30.0, 120.0)
-_LINK = re.compile(r"https?://[^\s<>\"')\]]+")
+_LINK = re.compile(r"https?://[^\s<>\"'()\]]+(?:\([^\s<>\"'()\]]*\)[^\s<>\"'()\]]*)*")
 # Actions outside Row-Bot that ask on no card under every level: drafts and engagement.
 _ALSO_OUTBOUND = frozenset({"x_engage", "outlook_draft_mail", "create_gmail_draft"})
 _LOCK = threading.Lock()

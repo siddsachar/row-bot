@@ -222,7 +222,7 @@ function petPlatform(): ClientPlatform & { calls: string[] } {
   });
   platform.buddyPet = async () => ({
     status: 'ok',
-    value: { side: 'right', petX: 0, petY: 0, accepted: true },
+    value: { side: 'right', accepted: true },
   });
   return platform;
 }
@@ -680,7 +680,9 @@ describe('BuddyOverlay', () => {
     expect(
       await screen.findByRole('region', { name: 'Buddy’s bubble' }),
     ).toBeTruthy();
-    expect(screen.queryByRole('button', { name: /^Done:/ })).toBeNull();
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: /^Done:/ })).toBeNull(),
+    );
   });
 
   it('an approval still opens the desktop pet’s full bubble at once', async () => {

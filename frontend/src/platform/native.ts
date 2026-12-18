@@ -53,11 +53,6 @@ const placementValue = (value: unknown): value is BuddyPlacement =>
 const PET_KEYS = new Set([
   'accepted',
   'side',
-  'expanded',
-  'width',
-  'height',
-  'petX',
-  'petY',
   'cursor',
   'landed',
   'perched',

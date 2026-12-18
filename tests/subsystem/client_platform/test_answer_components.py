@@ -189,7 +189,7 @@ def test_markdown_html_and_links_inside_a_component_are_reduced_to_plain_text():
     blocks = _project(_fence("table", {
         "columns": [{"key": "a", "label": "**Name** <i>here</i>"}],
         "rows": [
-            {"a": "[click](https://evil.test/x) <script>alert(1)</script> ![pixel](https://evil.test/p.png)"},
+            {"a": "[click](https://evil.test/x_(y)) <script>alert(1)</script> ![pixel](https://evil.test/p.png)"},
             {"a": "`code` and __bold__\nnext‮line"},
         ],
         "actions": [{"label": "[Go](https://evil.test)", "reply": "Go on"}],
