@@ -282,6 +282,7 @@ class ClientRealtimeTransport:
             if redeemed.handle.lease_id in self._live:
                 raise DictationError("voice_session_busy")
             self._live[redeemed.handle.lease_id] = end
+            lease.connected = True
             state = lease.realtime
             return state.transport, state.provider, state.instructions
 
@@ -289,8 +290,10 @@ class ClientRealtimeTransport:
         with self.coordinator._dictation_lock:
             self._live.pop(redeemed.handle.lease_id, None)
             lease = self.coordinator._dictation_lease
-            if stop and lease is not None and lease.handle == redeemed.handle:
-                self._transport._invalidate(lease)
+            if lease is not None and lease.handle == redeemed.handle:
+                lease.connected = False
+                if stop:
+                    self._transport._invalidate(lease)
 
     def generation(self, owner: DictationOwner, handle: DictationHandle) -> str:
         """The run the session's events belong to: the active one, else its last."""

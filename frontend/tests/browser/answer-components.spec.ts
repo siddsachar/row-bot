@@ -269,19 +269,23 @@ test('a visual draws in its sandbox with no network, expands, and opens as a pag
   await slider
     .getByRole('slider', { name: 'Years' })
     .evaluate((element) => (element as HTMLElement).blur());
-  // Each frame hugs its content: no empty band under the diagram.
-  for (const index of [0, 1]) {
-    const fit = await frames.nth(index).evaluate((element) => {
-      const frame = element as HTMLIFrameElement;
-      return { frame: frame.getBoundingClientRect().height };
-    });
-    const content = await page
-      .frameLocator('iframe.answer-visual-frame')
-      .nth(index)
-      .locator('html')
-      .evaluate((root) => root.getBoundingClientRect().height);
-    expect(Math.abs(fit.frame - Math.max(120, content))).toBeLessThanOrEqual(2);
-  }
+  // Each frame hugs its content: no empty band under the diagram. The content
+  // says its height by message, so the frame follows a moment later.
+  for (const index of [0, 1])
+    await expect(async () => {
+      const fit = await frames.nth(index).evaluate((element) => {
+        const frame = element as HTMLIFrameElement;
+        return { frame: frame.getBoundingClientRect().height };
+      });
+      const content = await page
+        .frameLocator('iframe.answer-visual-frame')
+        .nth(index)
+        .locator('html')
+        .evaluate((root) => root.getBoundingClientRect().height);
+      expect(Math.abs(fit.frame - Math.max(120, content))).toBeLessThanOrEqual(
+        2,
+      );
+    }).toPass();
 
   await dismissNotices(page);
   await screens(page, info, 'visual-diagram', () => diagram);

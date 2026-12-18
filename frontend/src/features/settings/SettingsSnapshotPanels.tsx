@@ -860,7 +860,7 @@ function ReviewedSettingsAction({
   confirm,
   presentation = 'block',
   text,
-  busyText = 'Working…',
+  busyText,
   icon,
   value = true,
 }: {
@@ -881,7 +881,7 @@ function ReviewedSettingsAction({
   presentation?: 'block' | 'button' | 'icon' | 'link';
   /** A shorter visible text than `label` ("Install"). */
   text?: string;
-  /** What it says while it runs ("Downloading…"), when that's more than Working (U33). */
+  /** What it says while it runs ("Downloading…"), when that's more than Working (U33); an icon button says it too. */
   busyText?: string;
   icon?: ReactNode;
 }) {
@@ -914,12 +914,16 @@ function ReviewedSettingsAction({
   const [terminalPartial, setTerminalPartial] = useState(false);
   const [inspectedPartial, setInspectedPartial] = useState(false);
   const [busy, setBusy] = useState(false);
+  // The command is on its way and unanswered: the action keeps its own button and busy words.
+  const [sending, setSending] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [confirmOpen, setConfirmOpen] = useState(false);
   const abort = useRef<AbortController | null>(null);
   const running = useRef(false);
   useEffect(() => () => abort.current?.abort(), []);
+  // "Check again" is for an outcome Row-Bot doesn't know, never for one it is waiting for.
+  const unconfirmed = Boolean(pendingCommand) && !sending;
 
   async function runAction() {
     if (running.current || pendingCommand) return;
@@ -948,6 +952,7 @@ function ReviewedSettingsAction({
       const commandId = crypto.randomUUID();
       storePending(commandId);
       setPendingCommand(commandId);
+      setSending(true);
       submitted = true;
       const receipt = await mutation.execute(next, result, commandId);
       if (receipt.status === 'completed' && receipt.snapshot) {
@@ -978,6 +983,7 @@ function ReviewedSettingsAction({
       }
     } finally {
       running.current = false;
+      setSending(false);
       setBusy(false);
     }
   }
@@ -1070,8 +1076,8 @@ function ReviewedSettingsAction({
       {presentation === 'block' && (
         <p className="settings-help">{description}</p>
       )}
-      {!pendingCommand &&
-        (presentation === 'icon' ? (
+      {!unconfirmed &&
+        (presentation === 'icon' && !(busy && busyText) ? (
           <IconButton
             label={label}
             variant={variant === 'danger' ? 'danger' : 'ghost'}
@@ -1089,7 +1095,7 @@ function ReviewedSettingsAction({
             disabled={busy}
             onClick={start}
           >
-            {busy ? busyText : shown}
+            {busy ? (busyText ?? 'Working…') : shown}
           </Button>
         ) : (
           <Button
@@ -1099,10 +1105,10 @@ function ReviewedSettingsAction({
             onClick={start}
           >
             {glyph}
-            {busy ? busyText : shown}
+            {busy ? (busyText ?? 'Working…') : shown}
           </Button>
         ))}
-      {pendingCommand && (
+      {unconfirmed && (
         <Button disabled={busy} onClick={() => void checkReceipt()}>
           {busy ? 'Checking…' : 'Check again'}
         </Button>
@@ -2477,7 +2483,7 @@ export function VoiceSnapshotPanel({
                   label="Install Kokoro TTS"
                   text="Install"
                   variant={setupSpeech ? undefined : 'primary'}
-                  busyText="Downloading Kokoro…"
+                  busyText="Downloading Kokoro… 206 MB"
                   description="Downloads the Kokoro model and voices, then keeps speech generation local. This action uses network access."
                   presentation="button"
                 />
@@ -2683,7 +2689,7 @@ export function VoiceSnapshotPanel({
                   mutation={mutation}
                   field="whisper.install"
                   label={`Install Whisper ${size}`}
-                  busyText={`Downloading Whisper ${size}…`}
+                  busyText="Downloading…"
                   description={`Downloads the speech recognition model from Hugging Face (Systran) once and keeps it ${place.onAgain}; Dictate then ${here ? 'works offline' : 'needs no speech service'}. This action uses network access.`}
                   presentation="icon"
                 />
@@ -2736,6 +2742,7 @@ export function VoiceSnapshotPanel({
                     mutation={mutation}
                     field="sensevoice.install"
                     label="Install SenseVoice Small"
+                    busyText="Downloading…"
                     description="Downloads the Apache-2.0 SenseVoice Small model from ModelScope. No audio, prompts, or usage data are sent."
                     presentation="icon"
                   />
@@ -3534,6 +3541,7 @@ function BrowserComputerSetup({
                         field="browser.install"
                         label="Install browser runtime"
                         text="Install"
+                        busyText="Downloading the browser…"
                         description="Downloads Row-Bot's managed Playwright Chromium. Installed Chrome or Edge remains preferred."
                         presentation="button"
                       />

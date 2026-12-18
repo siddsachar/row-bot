@@ -511,6 +511,17 @@ def test_a_session_ended_from_its_socket_frees_the_lease_for_the_next(runtime):
         assert r.adapter.snapshot(r.owner, started.snapshot.handle, validate=lambda: None).quiesced
 
 
+def test_live_voice_starts_again_after_its_page_went_away_but_never_over_an_open_one(runtime):
+    r = runtime
+    redeemed = r.adapter.redeem(start(r).ticket)
+    r.adapter.attach(redeemed, lambda: None)
+    r.owner = replace(r.owner, client_session_id=str(uuid4()))  # The same person's reloaded page.
+    with pytest.raises(DictationError, match="voice_session_busy"):
+        start(r)
+    r.adapter.detach(redeemed, stop=False)  # The old page closed without ending voice.
+    assert start(r).snapshot.state == "connecting"
+
+
 def test_no_key_refuses_before_any_provider_call(runtime):
     r = runtime
     r.provider.status = lambda: SimpleNamespace(ready=False)
