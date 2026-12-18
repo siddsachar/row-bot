@@ -8665,7 +8665,14 @@ def l1a_learning(action: str, x_fixture_token: str = Header(default="")) -> dict
                 store.set_chat_opt_out(thread, False)
             store.delete_all()
         for leftover in (learning.store_path(), learning.settings_path()):
-            leftover.unlink(missing_ok=True)
+            for attempt in range(20):
+                try:
+                    leftover.unlink(missing_ok=True)
+                    break
+                except PermissionError:  # Windows: the page's last read still has it open
+                    if attempt == 19:
+                        raise
+                    _time.sleep(0.1)
         from row_bot.learning.training import downloads as _downloads
         _downloads._downloads = None
         from row_bot.application import client_learning
@@ -9137,6 +9144,9 @@ def l4b_learning(action: str, x_fixture_token: str = Header(default="")) -> dict
     predecessor._authorize(x_fixture_token)
     if action == "on":
         write_learning_settings({"experimental": True})
+        from row_bot import learning
+
+        learning.ensure_store()  # this spec may be the first to run
     elif action == "practised":
         _l4b_night()
     elif action == "question":
