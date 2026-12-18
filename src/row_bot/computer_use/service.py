@@ -47,7 +47,7 @@ from row_bot.cancellation import current_cancellation_scope
 from row_bot.computer_use import display, policy, timing
 from row_bot.computer_use.client import MAX_FIELD_CHARS, CuaClient, CuaResponse
 from row_bot.computer_use.control_bar import ControlBar
-from row_bot.computer_use.screen import TOOLTIP_SIZE, Shot, Window, take
+from row_bot.computer_use.screen import Shot, Window, take
 from row_bot.computer_use.stage_bar import StageBar
 
 logger = logging.getLogger(__name__)
@@ -226,9 +226,6 @@ class ComputerUseService:
     """The one computer use session, the chats' app approvals, and what went wrong last."""
 
     SETTLE_SECONDS = 0.5
-    # A tooltip over an action means something may still be opening in the app's own window. Paint froze for good
-    # when its controls were read 1.3 s after "Edit colours"; 5.5 s after it, and later, they read well.
-    OPENING_SECONDS = 4.0
     # How long a busy app gets to answer before its window is read, and how long one that didn't, twice, is let be.
     ANSWER_SECONDS = 5.0
     FROZEN_SECONDS = 60.0
@@ -963,24 +960,7 @@ class ComputerUseService:
                                     fix="Wait a moment and call list_apps.")
             self._pause(0.25, "launch_wait")
 
-    def _past_tooltip(self, session: _Session, window: Window) -> Window:
-        """The app's own window or menu when *window* is only a tooltip: an app's front window while the pointer
-        rests on one of its buttons."""
-
-        if window.bounds[3] >= TOOLTIP_SIZE or window.hosted:
-            return window
-        others = [item for item in self.windows(session) if item.pid == window.pid and not item.minimized
-                  and item.window_id != window.window_id]
-        followed = session.window.window_id if session.window else 0  # An open menu stays the one in use.
-        other = next((item for item in others if item.window_id == followed),
-                     next((item for item in others if item.bounds[3] >= TOOLTIP_SIZE), None))
-        if other is None:
-            return window
-        with self._acting:
-            return other if self._capture(session, window=window, keep=False).is_tooltip() else window
-
     def _select(self, session: _Session, window: Window) -> Shot:
-        window = self._past_tooltip(session, window)
         with self._lock:
             session.window = window
             session.words = ""
@@ -1484,7 +1464,7 @@ class ComputerUseService:
                             code="foreground", fix=f"Take a screenshot of {window.shown} and try again; if the same "
                                                    "window is still in the way, ask the person to move it.")
 
-    def _after(self, session: _Session, window: Window, *, opened: bool = False) -> tuple[str, Shot | None]:
+    def _after(self, session: _Session, window: Window) -> tuple[str, Shot | None]:
         """After an action: what changed among the app's windows, and the picture of the one to use next.
 
         On Windows a menu, a submenu or a Save As dialog is a window of its own (K3, R24): when one opens, the
@@ -1498,8 +1478,8 @@ class ComputerUseService:
         same = [item for item in listed if item.pid == window.pid and not item.minimized
                 and (not window.hosted or item.window_id == window.window_id)]
         new = [item for item in same if item.window_id not in session.seen]
-        before, tooltip = session.shot, False
-        for target in new:
+        if new:
+            target = new[0]
             reason = policy.unusable_app(target.app, target.title, ours=target.pid not in self._other_instances())
             if reason:
                 with self._lock:
@@ -1507,29 +1487,16 @@ class ComputerUseService:
                     self._revision += 1
                 raise ComputerError(reason, code="not_allowed")
             shot = self._capture(session, window=target, listed=listed)
-            if shot.is_tooltip() and len(same) > 1:
-                # Paint's "Edit colours" opens a dialog inside Paint, and shows a tooltip: following that sent the
-                # next actions to it, and its Esc closed the dialog (the WP1 Paint checks, 17 Dec).
-                tooltip = True
-                continue
+            # Also when it is a tooltip (Paint's "Edit colours" shows one): its window isn't read in its place. Paint froze
+            # for good both times that was done, 1.3 s and 5.5 s after the click (18 Dec).
             return (f' A new {target.shown} window opened: "{_title_of(target)[:60]}". The picture is of it, and your '
                     "next actions go to it."), shot
-        if tooltip:
-            with self._lock:
-                session.window, session.shot = window, before
-            if not opened:
-                self._pause(self.OPENING_SECONDS, "opening")
-                return self._after(session, window, opened=True)
         if any(item.window_id == window.window_id for item in listed):
             return "", self._capture(session, window=window, listed=listed)
         closed = f' The "{_title_of(window)[:60]}" window closed'
-        # The app's front window, but a tooltip only when nothing else is left.
         if same:
-            for left in same:
-                shot = self._capture(session, window=left, listed=listed)
-                if not shot.is_tooltip():
-                    break
-            return f'{closed}; this is "{_title_of(left)[:60]}" now.', shot
+            shot = self._capture(session, window=same[0], listed=listed)
+            return f'{closed}; this is "{_title_of(same[0])[:60]}" now.', shot
         with self._lock:
             session.window = session.shot = None
             self._revision += 1

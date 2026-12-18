@@ -152,95 +152,24 @@ def tooltip(words: str, width: int) -> FakeWindow:
                       controls=[FakeControl("Text" if words else "Pane", words, (8, 8, width - 16, 40))])
 
 
-def drawn_menu(window_id: int, panes: int = 1) -> FakeWindow:
-    """A menu an app draws itself (Java, older tools): short and wide, and nothing in it is listed."""
-
-    return FakeWindow(pid=5001, window_id=window_id, process="mspaint.exe", title="menu", bounds=(300, 200, 260, 90),
-                      controls=[FakeControl("Pane", "", (0, 0, 258, 88))] * panes)
+def reads(desktop: FakeDesktop, window_id: int = 0) -> int:
+    return sum(name == "get_window_state" and window_id in {0, args["window_id"]} for name, args in desktop.calls)
 
 
-@pytest.mark.parametrize(("words", "width"), [("", 84), ("Black", 84), ("Edit colours", 138),
-                                              ("Choose a colour from the whole range of colours", 420)])
-def test_a_tooltip_is_not_followed_and_the_dialog_the_click_opened_is_what_comes_back(
-        turn, desktop, painting, words, width):
-    """The WP1 Paint checks (17 Dec): "Edit colours" opened its dialog inside Paint, and Row-Bot followed the
-    tooltip over it; the next actions went there, and Esc closed the dialog nobody had seen."""
+@pytest.mark.parametrize(("words", "width"), [("", 84), ("Edit colours", 138)])
+def test_the_apps_window_is_not_read_right_after_a_tooltip(turn, desktop, painting, words, width):
+    """Paint froze for good both times Row-Bot read its window right after the tooltip of "Edit colours" (18 Dec)."""
 
-    def edit_colours(desk: FakeDesktop, window: FakeWindow) -> None:
-        window.controls += [FakeControl("Button", label, (300 + index * 110, 400, 100, 30), dialog=True)
-                            for index, label in enumerate(("Red", "OK"))]
-        desk.open_window(tooltip(words, width))
+    desktop.window(5101).controls.append(FakeControl(
+        "Button", "Edit colours", (560, 30, 40, 24),
+        on_click=lambda desk, _window: desk.open_window(tooltip(words, width))))
+    shot = turn.call("screenshot")
+    before = reads(desktop, 5101)
 
-    desktop.window(5101).controls.append(FakeControl("Button", "Edit colours", (560, 30, 40, 24),
-                                                     on_click=edit_colours))
+    result = click(turn, shot, "Edit colours")
 
-    result = click(turn, turn.call("screenshot"), "Edit colours")
-
-    assert "A new" not in result and "Error" not in result
-    assert [label for label in controls(result)][:2] == ["Red", "OK"]
-    assert "Clicked at" in click(turn, result, "Red") and desktop.inputs[-1]["control"] == "Red"
-
-
-def test_a_menu_that_opens_under_a_tooltip_is_still_followed(turn, desktop, painting):
-    file = desktop.window(5101).control("File")
-    opens = file.on_click
-
-    def menu_and_tooltip(desk: FakeDesktop, window: FakeWindow) -> None:
-        opens(desk, window)
-        desk.open_window(tooltip("File", 60))  # In front of the menu.
-
-    file.on_click = menu_and_tooltip
-
-    menu = click(turn, painting, "File")
-
-    assert 'A new Paint window opened: "Pop-upHost"' in menu and "Save as" in controls(menu)
-
-
-@pytest.mark.parametrize("panes", [0, 1])
-def test_a_short_wide_menu_that_lists_nothing_is_followed_and_stays_in_use(turn, desktop, painting, panes):
-    """It could only be told from a tooltip by its words: skipping it would look as if the click did nothing."""
-
-    desktop.window(5101).control("File").on_click = lambda desk, _window: desk.open_window(drawn_menu(5107, panes))
-
-    menu = click(turn, painting, "File")
-    assert 'A new Paint window opened: "menu"' in menu and "none listed; aim by the picture" in menu
-    assert '"menu"' in turn.call("screenshot", app="Paint")
-
-    desktop.open_window(tooltip("New", 60))  # A tooltip over it: the menu is still the one in use.
-    assert '"menu"' in turn.call("screenshot", app="Paint")
-    desktop.close_window(5104)
-
-    desktop.open_window(drawn_menu(5108, panes))  # Its submenu opens and closes: back to the menu, not to Paint.
-    assert '"menu"' in turn.call("wait", seconds=1)
-    desktop.close_window(5108)
-    assert 'this is "menu" now.' in turn.call("wait", seconds=1)
-
-
-def reads(desktop: FakeDesktop) -> int:
-    return sum(name == "get_window_state" for name, _args in desktop.calls)
-
-
-def test_a_window_whose_dialog_is_still_opening_is_not_read(turn, desktop, painting, monkeypatch):
-    """Paint froze for good when its controls were read 1.3 s after "Edit colours" (18 Dec), as the tooltip showed;
-    every read from 5.5 s on was fine (17 Dec)."""
-
-    clock, read, opened = turn.service._clock, desktop._get_window_state, []
-
-    def edit_colours(desk: FakeDesktop, window: FakeWindow) -> None:
-        opened.append(clock())
-        window.controls.append(FakeControl("Button", "Red", (300, 400, 100, 30), dialog=True))
-        desk.open_window(tooltip("", 84))
-
-    def freezes_while_opening(args):
-        if opened and args["window_id"] == 5101 and clock() - opened[0] < 4:
-            desktop.window(5101).frozen = True
-        return read(args)
-
-    monkeypatch.setattr(desktop, "_get_window_state", freezes_while_opening)
-    desktop.window(5101).controls.append(FakeControl("Button", "Edit colours", (560, 30, 40, 24),
-                                                     on_click=edit_colours))
-    result = click(turn, turn.call("screenshot"), "Edit colours")
-    assert "Error" not in result and "Red" in controls(result)
+    assert "A new Paint window opened" in result and reads(desktop, 5104) == 1
+    assert reads(desktop, 5101) <= before + 1  # The click's own look before it, none after.
 
 
 def test_a_busy_app_gets_time_to_answer_before_it_is_read(turn, desktop, painting):
@@ -288,17 +217,6 @@ def test_a_click_is_told_when_its_window_cant_be_pictured_after_it(turn, desktop
     desktop.window(5101).control("File").on_click = lambda _desk, window: setattr(window, "minimized", True)
     clicked = click(turn, painting, "File")
     assert "(File). But then: Row-Bot couldn't take a picture of Paint." in clicked and "not minimized" in clicked
-
-
-def test_an_app_asked_for_by_name_is_its_window_or_menu_never_the_tooltip_in_front(turn, desktop, painting):
-    desktop.open_window(tooltip("Edit colours", 138))
-    assert "File" in controls(turn.call("screenshot", app="Paint"))
-
-    click(turn, turn.call("screenshot", app="Paint"), "File")
-    desktop.close_window(5104)
-    desktop.open_window(tooltip("New", 60))
-    assert "Save as" in controls(turn.call("screenshot", app="Paint"))
-    assert not any(name == "bring_to_front" and args["window_id"] == 5104 for name, args in desktop.calls)
 
 
 def test_a_menu_item_that_opened_its_submenu_is_done_and_the_submenu_is_followed(turn, desktop, painting):
