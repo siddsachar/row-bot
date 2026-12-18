@@ -1,4 +1,4 @@
-"""The threads a test's turns start, which must end while the test's databases are still bound."""
+"""The threads a test's turns and sign-ins start, which must end while the test's databases are still bound."""
 
 from __future__ import annotations
 
@@ -6,14 +6,17 @@ import sys
 import threading
 import time
 
-# In the order they start each other: a turn's worker (the execution registry's thread for a
-# conversation's turn), then the linked-conversations delivery its end starts.
-TURN_WORKERS = ("row-bot-conversation", "linked-delivery")
-_real_monotonic = time.monotonic  # tests patch time.monotonic itself
+# How their names start. A turn's worker (the execution registry's thread for a conversation's turn), and what its
+# end starts: a goal's check, and for linked conversations the end of a message's turn and the next delivery. A check
+# or a delivery can start another turn. A sub-agent's run, and its going on after an approval. And an app's sign-in,
+# which records its end after the test stops it.
+TURN_WORKERS = ("row-bot-conversation", "row-bot-goal-check", "linked-ended", "linked-delivery", "agent-run-",
+                "agent-resume-", "mcp-sign-in")
+_real_monotonic, _real_sleep = time.monotonic, time.sleep  # tests patch time's own
 
 
 def running_turn_workers() -> set[threading.Thread]:
-    return {thread for thread in threading.enumerate() if thread.name in TURN_WORKERS}
+    return {thread for thread in threading.enumerate() if thread.name.startswith(TURN_WORKERS)}
 
 
 def join_turn_workers(before: set[threading.Thread], timeout: float) -> list[threading.Thread]:
@@ -23,11 +26,14 @@ def join_turn_workers(before: set[threading.Thread], timeout: float) -> list[thr
     read the goals), so waiting on the handle alone isn't enough.
     """
     deadline = _real_monotonic() + timeout
-    for name in TURN_WORKERS:
-        for thread in threading.enumerate():
-            if thread.name == name and thread not in before:
-                thread.join(max(0.0, deadline - _real_monotonic()))
-    return [thread for thread in running_turn_workers() if thread not in before]
+    while left := [thread for thread in running_turn_workers() if thread not in before]:
+        if (remaining := deadline - _real_monotonic()) <= 0:
+            break
+        try:
+            left[0].join(remaining)  # It may have started another before it ended: look again.
+        except RuntimeError:  # Listed, but still being started.
+            _real_sleep(0.001)
+    return left
 
 
 def settle_activity_log(timeout: float = 5) -> bool:

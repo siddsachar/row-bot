@@ -201,6 +201,10 @@ it.
 - **Windows PowerShell** - the version Row-Bot reports comes from PowerShell itself, not an out-of-date registry
   entry. (#1461)
 - **Pages that reload** - a page closing a sheet as it reloads no longer hangs. (#1482)
+- **Opening a chat on a busy computer** - a chat no longer opens empty with "Connection interrupted" while Row-Bot is
+  slow to finish saving something else.
+- **Reloading while you talk** - after a reload, voice could say it was busy for up to 6 minutes. Now the new page can
+  start it again at once, and a Live voice session that's cut off always ends its call with the provider.
 - **OpenAI Realtime** - Live voice says Listening only once the call is connected, so your first words aren't lost.
   (#1516)
 - **The chat you picked stays open** - renaming or pinning a chat and quickly opening another no longer brings the first
