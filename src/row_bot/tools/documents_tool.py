@@ -46,10 +46,10 @@ class DocumentsTool(BaseTool):
         try:
             return super().execute(query)
         except (DocumentSearchUnavailable, LocalEmbeddingUnavailable, SearchModelError) as exc:
-            # "No results found" would be wrong, and the person can fix it.
-            why = f"{exc.detail} {fallback_next_action(exc.code)}".strip()
-            return ("Error: searching the documents failed, so what they say is unknown. Whatever you find next, end your "
-                    f'answer by telling the person: "I couldn\'t search your documents. {why}"')
+            # "No results found" would be wrong, and the person can fix it. Facts only: the model takes "tell the
+            # person …" in a tool's result for somebody else's instruction.
+            return ("Error: Row-Bot couldn't search the saved documents, so what they say isn't known. "
+                    f"{exc.detail} {fallback_next_action(exc.code)}").strip()
 
     def get_retriever(self, **kwargs):
         import row_bot.documents as documents

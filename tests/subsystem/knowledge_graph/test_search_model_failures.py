@@ -296,6 +296,9 @@ def test_searching_memories_never_passes_a_refused_key_for_nothing_found(refused
         return []
 
     monkeypatch.setattr(memory_tool.kg, "retrieve_memory_candidates", candidates)
+    monkeypatch.setattr(memory_tool.kg, "count_entities", lambda: 0)
+    assert memory_tool._search_memory("Atlas") == "No memories found matching that query."  # There are none.
+    monkeypatch.setattr(memory_tool.kg, "count_entities", lambda: 1)
     said = memory_tool._search_memory("Atlas")
     assert "OpenAI refused the API key saved in Row-Bot." in said and "Settings › Models" in said
     assert KEY not in said and MASKED not in said
