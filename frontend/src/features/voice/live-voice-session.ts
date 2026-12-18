@@ -168,6 +168,8 @@ export class LiveVoiceSession {
   private generation = '';
   private ended = false;
   private reconnected = false;
+  /** OpenAI: the call itself is up. Until then nobody hears the microphone. */
+  private called = false;
   private ready: (() => void) | null = null;
   private levelAt = 0;
   private stopped: Promise<unknown> = Promise.resolve();
@@ -284,6 +286,10 @@ export class LiveVoiceSession {
           this.finish('realtime_disconnected');
           return;
         }
+        if (raw.type === 'connected') {
+          this.called = true;
+          this.set({ orb: this.snapshot.muted ? 'muted' : 'listening' });
+        }
         if (raw.type === 'remote_audio_track') this.followSpeech();
         try {
           const event = projectEvent(raw);
@@ -378,7 +384,7 @@ export class LiveVoiceSession {
       if (this.socket !== socket || this.ended) return;
       this.socket = null;
       // One quiet retry with a fresh ticket covers a dropped phone connection.
-      if (!this.reconnected && this.snapshot.orb !== 'connecting') {
+      if (!this.reconnected && !this.ready) {
         this.reconnected = true;
         this.audio?.flush();
         this.set({ orb: 'connecting' });
@@ -411,7 +417,7 @@ export class LiveVoiceSession {
       case 'ready':
         this.audio?.setOutputRate(Number(event.output_sample_rate) || 24000);
         this.set({
-          orb: 'listening',
+          orb: this.relayed || this.called ? 'listening' : 'connecting',
           canShare: event.sees_images === true ? 'yes' : 'no',
         });
         if (event.sees_images !== true) this.share.stop('', false);
