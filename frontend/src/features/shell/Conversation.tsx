@@ -188,6 +188,7 @@ import {
   liveMedia,
   liveTurn,
   settleFinishedSteps,
+  withoutSavedAbove,
   turnStarts,
   type TranscriptItem,
 } from './transcript-model';
@@ -484,6 +485,8 @@ export default function Conversation({
     return () => abort.abort();
   }, [controller, settledIdentity, backgroundReady]);
   const [busy, setBusy] = useState(false);
+  /** Reading what became of a send that was never confirmed, at the person's press. */
+  const [checking, setChecking] = useState(false);
   // A message answering Row-Bot's waiting question is on its way.
   const answeringQuestion = useRef(false);
   const [error, setErrorState] = useState<{
@@ -890,11 +893,16 @@ export default function Conversation({
   const sendActionReady = Boolean(
     state.workspace?.actions.find((action) => action.action === 'send')?.ready,
   );
-  const composerStateReason = pendingSteering
+  // A send on its way has nothing to check yet: only one whose answer never came.
+  const unconfirmed = !busy || checking;
+  const checkSubmit = unconfirmed && pendingSubmit;
+  const checkResume = unconfirmed && pendingResume;
+  const checkSteering = unconfirmed && pendingSteering;
+  const composerStateReason = checkSteering
     ? 'Checking whether your waiting message went through before another message can be sent.'
-    : pendingSubmit
+    : checkSubmit
       ? 'Checking whether your last message went through before another message can be sent.'
-      : pendingResume
+      : checkResume
         ? 'Checking whether Resume went through before another action can start.'
         : pendingSkill
           ? 'Checking whether the skill change went through before another change can start.'
@@ -964,7 +972,12 @@ export default function Conversation({
   // onto it and render once (B4, B22).
   // A step the live turn finished (a question just answered) reads as finished in its saved row, with its
   // card in place, before the reply that follows it (N4).
-  const finishedSteps = finishedLiveSteps(state.activity);
+  // A long turn's first steps can be saved further up than the rows here: they are no longer live.
+  const liveActivity = useMemo(
+    () => withoutSavedAbove(transcriptRows, state.activity),
+    [transcriptRows, state.activity],
+  );
+  const finishedSteps = finishedLiveSteps(liveActivity);
   const finishedKey = [...finishedSteps.keys()].join();
   // The turn in flight reads in the order it happened: each step's words,
   // its tool steps and what they made, then the next step (5.3.3).
@@ -972,12 +985,12 @@ export default function Conversation({
     () =>
       liveTurn(
         settleFinishedSteps(transcriptRows, finishedSteps),
-        state.activity,
+        liveActivity,
         Boolean(running),
       ),
     // finishedKey stands for finishedSteps: they change together.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [transcriptRows, finishedKey, state.activity, Boolean(running)],
+    [transcriptRows, finishedKey, liveActivity, Boolean(running)],
   );
   const shownItems = useRef<TranscriptItem[]>([]);
   const items = useMemo(() => {
@@ -2724,6 +2737,14 @@ export default function Conversation({
   async function recover() {
     if (pendingSubmit) await dispatch();
   }
+  async function check(read: () => Promise<void>) {
+    setChecking(true);
+    try {
+      await read();
+    } finally {
+      if (receiptAlive.current) setChecking(false);
+    }
+  }
   async function openDelegatedConversation(target: string) {
     if (controller.getSnapshot().selectedConversationId !== id) return;
     await controller.selectConversation(target);
@@ -2960,7 +2981,7 @@ export default function Conversation({
       ),
     [items],
   );
-  const liveMediaList = liveMedia(state.activity, settledMedia);
+  const liveMediaList = liveMedia(liveActivity, settledMedia);
   const settledCards = useMemo(
     () =>
       new Set(
@@ -2970,7 +2991,7 @@ export default function Conversation({
       ),
     [items],
   );
-  const liveCardList = liveCards(state.activity, settledCards);
+  const liveCardList = liveCards(liveActivity, settledCards);
   const liveKey = JSON.stringify([liveCardList.map(cardKey), liveMediaList]);
   // Finals first for the turn in flight: its working files fold, a draft it
   // brings moves here.
@@ -3333,7 +3354,7 @@ export default function Conversation({
     pending?.conversation === id &&
     !rows.some((row) => row.message_id === pending.id);
   // Quiet at first; still on its way after a while; or an attempt that ended
-  // without Row-Bot confirming it (it may have arrived: Check message says).
+  // without Row-Bot confirming it (it may have arrived: the check says).
   const pendingState = !pendingShown
     ? ''
     : busy
@@ -4764,36 +4785,37 @@ export default function Conversation({
                 {!singleLine && composerControls}
                 <div className="composer-actions">
                   {compactToolbar &&
-                    (pendingSubmit || pendingResume || pendingSteering) && (
+                    (checkSubmit || checkResume || checkSteering) && (
                       <Menu
                         label="Message actions"
                         iconOnly
                         variant="ghost"
                         actions={[
-                          ...(pendingSubmit
+                          ...(checkSubmit
                             ? [
                                 {
-                                  label: 'Check message',
+                                  label: 'Check if it was sent',
                                   disabled: busy,
-                                  onSelect: () => void recover(),
+                                  onSelect: () => void check(recover),
                                 },
                               ]
                             : []),
-                          ...(pendingResume
+                          ...(checkResume
                             ? [
                                 {
-                                  label: 'Check Resume',
+                                  label: 'Check if it resumed',
                                   disabled: busy,
-                                  onSelect: () => void resume(true),
+                                  onSelect: () =>
+                                    void check(() => resume(true)),
                                 },
                               ]
                             : []),
-                          ...(pendingSteering
+                          ...(checkSteering
                             ? [
                                 {
-                                  label: 'Check waiting message',
+                                  label: 'Check if it’s waiting',
                                   disabled: busy,
-                                  onSelect: () => void queueMessage(),
+                                  onSelect: () => void check(queueMessage),
                                 },
                               ]
                             : []),
@@ -4802,19 +4824,25 @@ export default function Conversation({
                         <MoreHorizontal size={18} aria-hidden />
                       </Menu>
                     )}
-                  {!compactToolbar && pendingSubmit && (
-                    <Button disabled={busy} onClick={() => void recover()}>
-                      Check message
+                  {!compactToolbar && checkSubmit && (
+                    <Button disabled={busy} onClick={() => void check(recover)}>
+                      Check if it was sent
                     </Button>
                   )}
-                  {!compactToolbar && pendingResume && (
-                    <Button disabled={busy} onClick={() => void resume(true)}>
-                      Check Resume
+                  {!compactToolbar && checkResume && (
+                    <Button
+                      disabled={busy}
+                      onClick={() => void check(() => resume(true))}
+                    >
+                      Check if it resumed
                     </Button>
                   )}
-                  {!compactToolbar && pendingSteering && (
-                    <Button disabled={busy} onClick={() => void queueMessage()}>
-                      Check waiting message
+                  {!compactToolbar && checkSteering && (
+                    <Button
+                      disabled={busy}
+                      onClick={() => void check(queueMessage)}
+                    >
+                      Check if it’s waiting
                     </Button>
                   )}
                   {!singleLine && (

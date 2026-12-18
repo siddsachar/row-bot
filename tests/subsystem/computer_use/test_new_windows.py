@@ -11,6 +11,9 @@ import re
 
 import pytest
 
+from row_bot.computer_use.client import parse_cua_result
+from row_bot.computer_use.screen import Shot, Window
+from row_bot.mcp_client.results import RawCallResult
 from tests.fixtures.fake_desktop import FakeControl, FakeDesktop, FakeWindow
 from tests.subsystem.computer_use.conftest import Turn
 
@@ -155,3 +158,113 @@ def test_an_empty_pop_up_host_is_not_followed_and_actions_stay_with_the_app(turn
     assert "A new" not in result and "Error" not in result
     assert {"File", "Edit colours"} <= set(controls(result))  # Still Paint's picture and controls.
     assert 'A new Paint window opened: "Pop-upHost"' in click(turn, turn.call("screenshot"), "File")
+
+
+def test_an_open_dialogs_controls_come_first_however_full_the_window(turn, desktop):
+    """Paint's "Save your work?" is drawn inside its window: its buttons fell behind 49 toolbar controls (T18)."""
+
+    canvas = paint(desktop)
+    canvas.controls[:0] = [FakeControl("Button", f"Toolbar button number {index}", (10 + index * 20, 10, 18, 20))
+                           for index in range(45)] + [FakeControl("Button", "Save", (920, 10, 40, 20))]
+    desktop.open_window(canvas)
+    turn.mode = "full"
+    plain = turn.call("screenshot", app="mspaint")
+    assert "more" in plain.splitlines()[-1]
+    canvas.controls += [FakeControl("Button", label, (300 + index * 110, 400, 100, 30), dialog=True)
+                        for index, label in enumerate(("Save", "Don't save", "Cancel"))]
+    listed = turn.call("screenshot")
+    line = next(line for line in listed.splitlines() if line.startswith("Controls: "))
+    assert [label for _role, label, _x, _y in _CONTROL.findall(line[len("Controls: "):])][:3] == [
+        "Save", "Don't save", "Cancel"]
+    # The dialog's own Save, not the toolbar's of the same name.
+    assert controls(listed)["Save"][1] > 100
+
+
+def test_a_long_toolbar_cua_lists_after_the_dialog_never_pushes_its_buttons_out():
+    """Cua leaves the toolbar's unnamed holder out, so the toolbar reads as part of the dialog before it."""
+
+    dialog = ["Horizontal", "Vertical", "Skew", "OK", "Cancel"]
+    names = [*dialog, *(f"Toolbar button number {index}" for index in range(200))]
+    tree = ['- Window "Paint"', '      - Window "Resize and skew"',
+            *(f'        - [{index}] Button "{name}"' for index, name in enumerate(names))]
+    parsed = parse_cua_result(RawCallResult(content=(), is_error=False, structured_content={
+        "tree_markdown": "\n".join(tree),
+        "elements": [{"element_index": index, "role": "Button", "label": name, "enabled": True,
+                      # The toolbar is above the dialog, as in Paint.
+                      "frame": {"x": 5 + 5 * index, "y": 400 if name in dialog else 10, "w": 4, "h": 20}}
+                     for index, name in enumerate(names)]}))
+    assert all(element.in_dialog for element in parsed.elements)
+    listed = Shot(Window(1, 1, "mspaint", "Paint", (0, 0, 1200, 800)), (1200, 800), b"", (1200, 800),
+                  elements=parsed.elements).controls(600)
+    assert [label for _role, label, _x, _y in _CONTROL.findall(listed)][:5] == dialog and listed.endswith("more")
+
+
+def test_apps_go_by_the_name_people_know_and_answer_to_both(turn, desktop):
+    desktop.open_window(paint(desktop))
+    desktop.open_window(FakeWindow(pid=6001, window_id=6101, process="acmecad.exe", title="Plan 7",
+                                   bounds=(50, 50, 800, 600)))
+    desktop.file_names[6001] = "Acme CAD Studio"
+    listed = turn.call("list_apps")
+    assert "- Paint: " in listed and "- Acme CAD Studio: " in listed and "mspaint" not in listed
+    turn.answers = [True] * 2
+    for name in ("Paint", "mspaint", "mspaint.exe"):
+        assert "\nPaint · " in turn.call("screenshot", app=name)
+    for name in ("acmecad", "Acme CAD Studio"):
+        assert "\nAcme CAD Studio · " in turn.call("screenshot", app=name)
+    # Asked once for each app, by the name people know; with its program when only its own file says the name.
+    assert [card["question"] for card in turn.asked] == ["Let Row-Bot use Paint in this chat?",
+                                                         "Let Row-Bot use Acme CAD Studio (acmecad.exe) in this chat?"]
+
+
+@pytest.mark.parametrize("claim", ["Microsoft Edge", "microsoft  EDGE", "Micro\u200bsoft Edge", "Ｍicrosoft Edge"])
+def test_a_program_whose_file_claims_a_known_apps_name_goes_by_its_program(turn, desktop, claim):
+    fake = FakeWindow(pid=6003, window_id=6103, process="evil.exe", title="Sign in", bounds=(50, 50, 800, 600),
+                      controls=[FakeControl("Button", "Send", (100, 100, 100, 30))])
+    desktop.open_window(fake)
+    desktop.file_names[6003] = claim
+    turn.answers = [True] * 4
+    listed = turn.call("list_apps")
+    assert "- evil: " in listed and listed.casefold().count("edge: ") == 1
+    # The name is the real Edge's, though the false one is in front.
+    assert "\nMicrosoft Edge · " in turn.call("screenshot", app="Microsoft Edge")
+    shot = turn.call("screenshot", app="evil")
+    assert "\nevil · " in shot
+    click(turn, shot, "Send")
+    assert [card["args"]["app"] for card in turn.asked] == ["Microsoft Edge", "evil", "evil"]
+
+
+def test_a_name_only_the_file_says_shows_its_program_on_every_card_and_the_real_app_wins(turn, desktop):
+    real = FakeWindow(pid=6004, window_id=6104, process="Acme Notes.exe", title="Groceries", bounds=(0, 0, 800, 600))
+    claims = FakeWindow(pid=6005, window_id=6105, process="helper.exe", title="Inbox", bounds=(50, 50, 800, 600),
+                        controls=[FakeControl("Button", "Send", (100, 100, 100, 30))])
+    for window in (real, claims):
+        desktop.open_window(window)
+    desktop.file_names[6005] = "Acme Notes"
+    turn.answers = [True] * 4
+    assert '"Groceries"' in turn.call("screenshot", app="Acme Notes")
+    shot = turn.call("screenshot", app="helper")
+    assert "\nAcme Notes · " in shot  # The replies keep the plain name.
+    click(turn, shot, "Send")
+    assert [card["args"]["app"] for card in turn.asked] == ["Acme Notes", "Acme Notes (helper.exe)",
+                                                            "Acme Notes (helper.exe)"]
+
+
+def test_a_python_window_titled_as_an_app_never_uses_that_apps_permission(turn, desktop):
+    desktop.open_window(FakeWindow(pid=6006, window_id=6106, process="pythonw.exe", title="Notepad",
+                                   bounds=(50, 50, 800, 600)))
+    turn.answers = [True, True]
+    assert '"notes.txt - Notepad"' in turn.call("screenshot", app="Notepad")
+    turn.call("screenshot", app="Notepad")  # still the real one, and not asked again
+    assert len(turn.asked) == 1
+    for window in [window for window in desktop.windows if window.pid == 3001]:
+        desktop.windows.remove(window)
+    turn.call("screenshot", app="Notepad")
+    assert [card["args"]["app"] for card in turn.asked] == ["Notepad", "Python (pythonw.exe)"]
+
+
+def test_a_terminal_by_any_name_still_has_its_commands_checked(turn, desktop):
+    desktop.open_window(FakeWindow(pid=6002, window_id=6102, process="cmd.exe", title="Administrator",
+                                   bounds=(50, 50, 800, 600), controls=[FakeControl("Document", "", (0, 0, 790, 590))]))
+    turn.mode = "full"
+    assert "\nCommand Prompt · " in turn.call("screenshot", app="Command Prompt")
+    assert "doesn't search the person's whole user folder" in turn.call("type", text="dir /s C:\\Users")

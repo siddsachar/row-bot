@@ -34,8 +34,9 @@ FENCE_RE = re.compile(
 )
 _CURRENCY = frozenset("£$€¥₹₩₽₺₪")
 
-_IMAGE_RE = re.compile(r"!\[([^\]\n]*)\]\([^)\n]*\)")
-_LINK_RE = re.compile(r"\[([^\]\n]*)\]\([^)\n]*\)")
+# A link's address may hold brackets of its own.
+_IMAGE_RE = re.compile(r"!\[([^\]\n]*)\]\([^()\n]*(?:\([^()\n]*\)[^()\n]*)*\)")
+_LINK_RE = re.compile(r"\[([^\]\n]*)\]\([^()\n]*(?:\([^()\n]*\)[^()\n]*)*\)")
 _TAG_RE = re.compile(r"<[^>\n]*>")
 _MARK_RE = re.compile(r"\*\*|__|~~|`")
 _CONTROL_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f​-‏‪-‮⁦-⁩]")

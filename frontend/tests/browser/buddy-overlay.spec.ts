@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import {
   accessibility,
   expect,
@@ -199,5 +199,114 @@ for (const appearance of ['light', 'dark'] as const) {
       liveMotion,
       reducedMotion,
     });
+  });
+}
+
+/**
+ * Buddy out on the desktop as the pet: a stand-in for the desktop bridge that
+ * says which side has room and never answers `layout`, as a slow host.
+ */
+async function petBridge(page: Page, side: 'left' | 'right') {
+  await page.addInitScript((room) => {
+    Object.assign(window, {
+      __ROW_BOT_NATIVE_CLIENT__: {
+        async dispatch(operation: string, payload: Record<string, unknown>) {
+          if (operation === 'discover') {
+            const identity = await fetch('/api/v1/native/bootstrap');
+            return {
+              status: 'ok',
+              value: {
+                kind: 'pywebview',
+                platform: 'windows',
+                capabilities: ['buddy_pet'],
+                instanceId: ((await identity.json()) as { instance_id: string })
+                  .instance_id,
+                windowId: 'buddy-window',
+                epoch: 1,
+              },
+            };
+          }
+          if (operation !== 'buddy_pet') return { status: 'unavailable' };
+          if (payload.action === 'layout') return new Promise(() => {});
+          return {
+            status: 'ok',
+            value:
+              payload.action === 'state'
+                ? { side: room, cursor: null, landed: 0 }
+                : { accepted: true },
+          };
+        },
+      },
+    });
+  }, side);
+}
+
+for (const [side, appearance] of [
+  ['right', 'light'],
+  ['left', 'dark'],
+] as const) {
+  test(`the desktop pet never moves as its bubble and menu open and close on the ${side}`, async ({
+    page,
+  }, testInfo) => {
+    await petBridge(page, side);
+    await page.addInitScript((mode) => {
+      localStorage.setItem(
+        'row-bot.appearance.v1',
+        JSON.stringify({ version: 1, appearance: mode, accent: 'blue' }),
+      );
+    }, appearance);
+    // The desktop window's one size (the host's WINDOW_WIDTH × WINDOW_HEIGHT).
+    await page.setViewportSize({ width: 1040, height: 320 });
+    await page.goto('/app-v2/buddy-overlay');
+    const window = page.locator('.buddy-pet-window');
+    await expect(window).toHaveAttribute('data-side', side);
+    const pet = page.locator('.buddy-pet');
+
+    // Buddy's box in every frame from here on.
+    await page.evaluate(() => {
+      const seen = new Set<string>();
+      Object.assign(globalThis, { petPlaces: seen });
+      const look = () => {
+        const box = document
+          .querySelector('.buddy-pet')!
+          .getBoundingClientRect();
+        seen.add([box.x, box.y, box.width, box.height].join());
+        requestAnimationFrame(look);
+      };
+      look();
+    });
+
+    const bubble = page.getByRole('region', { name: 'Buddy’s bubble' });
+    const menu = page.getByRole('navigation', { name: 'Buddy menu' });
+    const settled = (element: Locator) =>
+      expect
+        .poll(() => element.evaluate((node) => getComputedStyle(node).opacity))
+        .toBe('1');
+    for (let round = 0; round < 2; round += 1) {
+      await pet.click();
+      await settled(bubble);
+      if (!round) await screenshot(page, testInfo, `pet-bubble-${side}`);
+      const open = (await bubble.boundingBox())!;
+      const buddy = (await pet.boundingBox())!;
+      // Beside Buddy with a gap, and inside the window, shadow and all.
+      expect(
+        side === 'right'
+          ? open.x - (buddy.x + buddy.width)
+          : buddy.x - (open.x + open.width),
+      ).toBe(8);
+      expect(open.y).toBeGreaterThan(20);
+      await pet.click();
+      await expect(bubble).toHaveCount(0);
+      await pet.click({ button: 'right' });
+      await settled(menu);
+      if (!round) await screenshot(page, testInfo, `pet-menu-${side}`);
+      await page.keyboard.press('Escape');
+      await expect(menu).toHaveCount(0);
+    }
+    expect(
+      await page.evaluate(() => [
+        ...(globalThis as unknown as { petPlaces: Set<string> }).petPlaces,
+      ]),
+    ).toEqual(['436,144,168,176']);
   });
 }

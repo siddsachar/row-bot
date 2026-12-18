@@ -15,8 +15,8 @@ type Block = TranscriptRow['blocks'][number];
  */
 export function plainText(value: string): string {
   let text = value
-    .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/!\[([^\]]*)\]\([^()]*(?:\([^()]*\)[^()]*)*\)/g, '$1')
+    .replace(/\[([^\]]+)\]\([^()]*(?:\([^()]*\)[^()]*)*\)/g, '$1')
     .replace(/^[ \t]*```[^\n]*$/gm, '')
     .replace(/^[ \t]{0,3}#{1,6}[ \t]+/gm, '')
     .replace(/^[ \t]*(?:[-+*]|\d+[.)])[ \t]+/gm, '')
@@ -85,7 +85,7 @@ export function peekLine(text: string, most = 90): string {
       .split('\n')
       .map((part) =>
         part
-          .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+          .replace(/\[([^\]]*)\]\([^()]*(?:\([^()]*\)[^()]*)*\)/g, '$1')
           .replace(/[*_`#>]/g, '')
           .replace(/^\s*(?:[-+]|\d+\.)\s+/, '')
           .trim(),

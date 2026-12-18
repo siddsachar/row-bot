@@ -224,3 +224,53 @@ def test_going_to_buddys_pill_and_pressing_its_stop_isnt_taking_over_but_input_e
     now[0] = 2.0
     made.mouse(WM_LBUTTONDOWN, 700, 300, injected=False)
     assert events[-1] == {"event": "input", "kind": "mouse"} and len(events) == 2
+
+
+def test_on_a_mac_going_to_the_pills_stop_isnt_taking_over_but_typing_there_is(watch):
+    made, events, now = watch
+    poll = HidPoll(made)
+    for step in range(20):  # The pointer moves on the pill for a second; the last key was long ago.
+        now[0] = step * 0.05
+        poll.step(now[0], 0.008, False, keys_since=60.0 + now[0], on_pill=True)
+    assert events == []
+    now[0] = 1.05
+    poll.step(now[0], 0.004, False, keys_since=0.004, on_pill=True)
+    assert [event["event"] for event in events] == ["input"]
+    now[0] = 1.6
+    poll.step(now[0], 0.004, True, keys_since=0.004, on_pill=True)
+    assert events[-1] == {"event": "stop", "by": "esc"}
+
+
+def test_the_macs_pill_is_this_row_bots_own_window_not_any_of_its_size():
+    def window(pid: int, left: int, *, layer: int = 3, width: int = 480) -> dict:
+        return {"kCGWindowOwnerPID": pid, "kCGWindowLayer": layer,
+                "kCGWindowBounds": {"X": left, "Y": 10, "Width": width, "Height": 64}}
+
+    others = [window(900, 5), window(0, 6), window(700, 7, layer=0), window(700, 8, width=300)]
+    assert control_bar.mac_pill_rect([*others, window(700, 100)], (480, 64), lambda pid: pid == 700) == (
+        100, 10, 580, 74)
+    assert control_bar.mac_pill_rect(others, (480, 64), lambda pid: pid == 700) is None
+
+
+def test_the_window_process_is_the_one_row_bots_launcher_started(monkeypatch):
+    """launcher 10 → server 20 (→ this helper) and window 30; another Row-Bot's window 31 has its own launcher."""
+
+    psutil = pytest.importorskip("psutil")
+    parents = {20: 10, 30: 10, 31: 11, 10: 1}
+
+    class Process:
+        def __init__(self, pid: int) -> None:
+            if pid not in parents:
+                raise psutil.NoSuchProcess(pid)
+            self.pid = pid
+
+        def ppid(self) -> int:
+            return parents[self.pid]
+
+    monkeypatch.setattr(psutil, "Process", Process)
+    monkeypatch.setattr(control_bar.os, "getppid", lambda: 20)
+    ours = control_bar.same_row_bot()
+    assert [ours(pid) for pid in (30, 31, 999, 0)] == [True, False, False, False]
+    parents[20] = 1  # The launcher is gone: nothing is known to be Row-Bot's.
+    parents[40] = 1
+    assert not control_bar.same_row_bot()(40)

@@ -57,6 +57,7 @@ def search(query, *names):
     ("Analysis:\n1. **File Q&A**: upload [files](https://x.test) for _quick_ answers\n2. **Dataset Q",
      "Analysis: File Q&A: upload files for quick answers Dataset Q"),
     ("---\nname: x\n---\n# Title\nKeep `snake_case_names` intact <b>here</b>", "Title Keep snake_case_names intact here"),
+    ("Looks up an [ISBN](https://en.wikipedia.org/wiki/ISBN_(identifier)) first", "Looks up an ISBN first"),
     ("PDF处理工具", "PDF处理工具"),
 ])
 def test_summaries_are_plain_text_with_the_encoding_glitch_fixed(raw, clean):

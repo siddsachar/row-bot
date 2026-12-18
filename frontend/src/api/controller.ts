@@ -212,6 +212,33 @@ export type DraftChannel = Pick<
   'postMessage' | 'addEventListener' | 'removeEventListener' | 'close'
 >;
 
+/** Rows kept above the live window as it moves on; older ones load by scrolling up. */
+const MAX_EARLIER_ROWS = 400;
+
+/**
+ * Live steps and what they made belong to their own turn: once another begins
+ * they are saved, and the newest rows may no longer hold them to say so.
+ */
+function turnActivity(
+  activity: ClientState['activity'],
+  before: Snapshot | null,
+  after: Snapshot,
+): ClientState['activity'] {
+  const ended = before?.generation;
+  if (
+    !ended ||
+    !after.generation ||
+    ended.generation_id === after.generation.generation_id ||
+    // An approval's answer carries the same turn on under a new generation.
+    ended.status === 'waiting_approval'
+  )
+    return activity;
+  return activity.filter(
+    ({ event }) =>
+      event.type !== 'tool.activity' && event.type !== 'media.available',
+  );
+}
+
 /** One authenticated connection owner. Presentation stores never receive session proofs. */
 export class ClientController {
   private state: ClientState = { ...INITIAL };
@@ -1680,8 +1707,49 @@ export class ClientController {
     this.sequences.clear();
     this.metrics.resets += 1;
     // The snapshot and its cursor are one immutable cut, installed in one notification.
-    this.update({ projection: snapshot, status: 'ready', error: null });
+    this.update({
+      projection: snapshot,
+      activity: turnActivity(
+        this.state.activity,
+        this.state.projection,
+        snapshot,
+      ),
+      ...this.slidRows(snapshot),
+      status: 'ready',
+      error: null,
+    });
     if (refresh) void this.refreshWorkspace();
+  }
+  /**
+   * The live window holds only the newest rows: the ones a new snapshot leaves
+   * out stay above it, as rows scrolled up to do, so a long chat keeps its
+   * start while it is open.
+   */
+  private slidRows(
+    snapshot: Snapshot,
+  ): Partial<Pick<ClientState, 'earlier' | 'earlierAvailable'>> {
+    const shown = this.state.projection?.rows ?? [];
+    const kept = new Set(snapshot.rows.map((row) => row.id));
+    const from = shown.findIndex((row) => kept.has(row.id));
+    // Moved back, as when messages are taken out of the chat: what the window
+    // holds again isn't above it too.
+    const above = this.state.earlier.filter((row) => !kept.has(row.id));
+    if (from === 0 || !shown.some((row) => row.message_id))
+      return above.length < this.state.earlier.length ? { earlier: above } : {};
+    // Nothing in common: what lies between isn't known, so scrolling up reads it.
+    if (from < 0)
+      return snapshot.rows.length
+        ? { earlier: [], earlierAvailable: true }
+        : {};
+    const rows = [
+      ...above,
+      ...shown.slice(0, from).filter((row) => row.message_id),
+    ];
+    return {
+      earlier: rows.slice(-MAX_EARLIER_ROWS),
+      earlierAvailable:
+        this.state.earlierAvailable || rows.length > MAX_EARLIER_ROWS,
+    };
   }
   private apply(record: EventRecord): 'applied' | 'duplicate' | 'reset' {
     const event = record.event;
@@ -1771,7 +1839,7 @@ export class ClientController {
       'steering.consumed',
     ].includes(event.type)
       ? [...this.state.activity, record].slice(-200)
-      : this.state.activity;
+      : turnActivity(this.state.activity, current, next);
     const workspace =
       event.type === 'context.updated' &&
       this.state.workspace?.conversation_id === event.conversation_id

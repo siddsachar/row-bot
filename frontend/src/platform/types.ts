@@ -107,7 +107,8 @@ export type BuddyPetRequest =
       bubble?: [number, number, number, number] | null;
       menu?: [number, number, number, number] | null;
     }
-  | { action: 'drag'; phase: 'start' | 'end' }
+  /** Accepted: the host keeps the window under the cursor at each `move`; else the page moves it. */
+  | { action: 'drag'; phase: 'start' | 'move' | 'end' }
   | { action: 'state' }
   // Buddy's stage and pill (their own windows while Row-Bot uses the computer).
   | { action: 'stage_ready' }
@@ -121,13 +122,8 @@ export type BuddyPetRequest =
   | { action: 'stage_target'; x: number; y: number }
   | { action: 'stage_hit'; rects: number[][] };
 export type BuddyPetState = {
+  /** The side of Buddy with room for its bubble. */
   side: 'left' | 'right';
-  expanded: boolean;
-  width: number;
-  height: number;
-  /** Buddy's box inside the window, in CSS pixels. */
-  petX: number;
-  petY: number;
   /** The cursor relative to Buddy's box, and seconds since it last moved. */
   cursor: { x: number; y: number; age: number } | null;
   landed: number;
