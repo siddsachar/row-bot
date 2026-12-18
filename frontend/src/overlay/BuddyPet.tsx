@@ -224,6 +224,8 @@ export function BuddyPet({
     startX: number;
     startY: number;
     dragging: boolean;
+    /** The host keeps the window under the cursor (null: it hasn't said yet). */
+    carried: boolean | null;
     frame: number;
     x: number;
     y: number;
@@ -237,11 +239,18 @@ export function BuddyPet({
       startX: event.screenX,
       startY: event.screenY,
       dragging: false,
+      carried: null,
       frame: 0,
       x: 0,
       y: 0,
     };
     event.currentTarget.setPointerCapture?.(event.pointerId);
+  }
+  function moveTo(current: NonNullable<typeof press.current>) {
+    if (current.carried)
+      void platform.buddyPet({ action: 'drag', phase: 'move' });
+    else if (current.carried === false)
+      platform.moveWindow(current.x, current.y);
   }
   function move(event: PointerEvent<HTMLDivElement>) {
     const current = press.current;
@@ -257,14 +266,19 @@ export function BuddyPet({
     if (!current.dragging) {
       current.dragging = true;
       setMenuOpen(false);
-      void platform.buddyPet({ action: 'drag', phase: 'start' });
+      void platform
+        .buddyPet({ action: 'drag', phase: 'start' })
+        .then((result) => {
+          current.carried = result.status === 'ok' && !!result.value.accepted;
+          if (press.current === current) moveTo(current);
+        });
     }
     current.x = event.screenX - current.offsetX;
     current.y = event.screenY - current.offsetY;
     if (current.frame) return;
     current.frame = requestAnimationFrame(() => {
       current.frame = 0;
-      platform.moveWindow(current.x, current.y);
+      moveTo(current);
     });
   }
   function up(event: PointerEvent<HTMLDivElement>) {
@@ -273,7 +287,7 @@ export function BuddyPet({
     press.current = null;
     if (current.frame) {
       cancelAnimationFrame(current.frame);
-      platform.moveWindow(current.x, current.y);
+      moveTo(current);
     }
     if (current.dragging) {
       void platform.buddyPet({ action: 'drag', phase: 'end' });

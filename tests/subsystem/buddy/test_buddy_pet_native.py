@@ -5,6 +5,7 @@ put. No window is shown."""
 
 from __future__ import annotations
 
+import ctypes
 import math
 import sys
 from types import SimpleNamespace
@@ -95,3 +96,17 @@ def test_on_macos_the_pets_window_goes_where_it_is_put_even_past_the_menu_bar():
 
 def test_elsewhere_there_is_no_adapter_and_the_pet_stays_an_ordinary_window():
     assert pet_native("linux") is None
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Win32's own window order")
+def test_on_windows_buddy_is_put_above_other_windows_without_moving_it_or_taking_the_keyboard():
+    native = pet_native()
+    asked: list[tuple] = []
+    native.user32 = SimpleNamespace(SetWindowPos=lambda *values: asked.append(values))
+    native.keep_on_top(SimpleNamespace(native=SimpleNamespace(Handle=SimpleNamespace(ToInt64=lambda: 77))))
+
+    (hwnd, after, *_box, flags), = asked
+    topmost = 2 ** (8 * ctypes.sizeof(ctypes.c_void_p)) - 1  # HWND_TOPMOST, -1
+    assert hwnd.value == 77 and after.value == topmost
+    stays, keeps_size, no_focus = 0x0002, 0x0001, 0x0010
+    assert flags & stays and flags & keeps_size and flags & no_focus and not flags & 0x0004

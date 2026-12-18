@@ -36,7 +36,11 @@ const press = (pet: HTMLElement) => {
 };
 
 /** The host's answers; `layout` stays unanswered when the host is slow. */
-function platform({ slow = false, side = 'left' as 'left' | 'right' } = {}) {
+function platform({
+  slow = false,
+  side = 'left' as 'left' | 'right',
+  carries = false,
+} = {}) {
   const requests: BuddyPetRequest[] = [];
   const moves: [number, number][] = [];
   const fake = {
@@ -51,7 +55,10 @@ function platform({ slow = false, side = 'left' as 'left' | 'right' } = {}) {
           status: 'ok' as const,
           value: { side, cursor: { x: 10, y: 20, age: 0.1 }, landed: 0 },
         };
-      return { status: 'ok' as const, value: { accepted: true } };
+      return {
+        status: 'ok' as const,
+        value: { accepted: request.action !== 'drag' || carries },
+      };
     }),
     moveWindow: vi.fn((x: number, y: number) => {
       moves.push([x, y]);
@@ -151,34 +158,47 @@ describe('BuddyPet', () => {
     expect(screen.queryByText('Card content')).not.toBeInTheDocument();
   });
 
-  it('turns a press that moves into a drag that ends in a landing, not a click', async () => {
-    const { fake, requests, moves } = platform();
-    const frame = vi
-      .spyOn(window, 'requestAnimationFrame')
-      .mockImplementation((callback) => {
-        callback(0);
-        return 1;
+  it.each([
+    ['the page moves the window', false],
+    ['the host carries it under the cursor', true],
+  ])(
+    'turns a press that moves into a drag that ends in a landing, not a click: %s',
+    async (_how, carries) => {
+      const { fake, requests, moves } = platform({ carries });
+      const frame = vi
+        .spyOn(window, 'requestAnimationFrame')
+        .mockImplementation((callback) => {
+          callback(0);
+          return 1;
+        });
+      render(<Pet host={fake} />);
+      await act(async () => {});
+      const pet = screen.getByRole('button', { name: 'Show Buddy’s bubble' });
+      fireEvent.pointerDown(pet, {
+        button: 0,
+        pointerId: 2,
+        clientX: 80,
+        clientY: 90,
+        screenX: 500,
+        screenY: 400,
       });
-    render(<Pet host={fake} />);
-    await act(async () => {});
-    const pet = screen.getByRole('button', { name: 'Show Buddy’s bubble' });
-    fireEvent.pointerDown(pet, {
-      button: 0,
-      pointerId: 2,
-      clientX: 80,
-      clientY: 90,
-      screenX: 500,
-      screenY: 400,
-    });
-    fireEvent.pointerMove(pet, { pointerId: 2, screenX: 560, screenY: 380 });
-    fireEvent.pointerUp(pet, { pointerId: 2, screenX: 560, screenY: 380 });
-    await act(async () => {});
-    expect(requests).toContainEqual({ action: 'drag', phase: 'start' });
-    expect(requests).toContainEqual({ action: 'drag', phase: 'end' });
-    expect(moves.at(-1)).toEqual([480, 290]);
-    expect(screen.queryByText('Card content')).not.toBeInTheDocument();
-    frame.mockRestore();
-  });
+      fireEvent.pointerMove(pet, { pointerId: 2, screenX: 560, screenY: 380 });
+      await act(async () => {});
+      fireEvent.pointerUp(pet, { pointerId: 2, screenX: 560, screenY: 380 });
+      await act(async () => {});
+      expect(requests).toContainEqual({ action: 'drag', phase: 'start' });
+      expect(requests).toContainEqual({ action: 'drag', phase: 'end' });
+      // One of them moves it, never both.
+      expect(moves.at(-1)).toEqual(carries ? undefined : [480, 290]);
+      expect(
+        requests.filter(
+          (request) => request.action === 'drag' && request.phase === 'move',
+        ).length > 0,
+      ).toBe(carries);
+      expect(screen.queryByText('Card content')).not.toBeInTheDocument();
+      frame.mockRestore();
+    },
+  );
 
   it('says again where Buddy takes clicks when the host missed it', async () => {
     vi.useFakeTimers();

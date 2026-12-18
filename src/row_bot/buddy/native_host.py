@@ -550,9 +550,8 @@ def pet_callback(host: BuddyWindowHost) -> Callable[[dict[str, Any]], dict[str, 
             if action == "hit":
                 host.pet.hit(parse_hit_mask(payload))
                 return {"accepted": True}
-            if action == "drag" and set(payload) == {"action", "phase"} and payload["phase"] in {"start", "end"}:
-                host.pet.drag(payload["phase"])
-                return {"accepted": True}
+            if action == "drag" and set(payload) == {"action", "phase"} and payload["phase"] in {"start", "move", "end"}:
+                return {"accepted": host.pet.drag(payload["phase"])}
             if action == "state" and set(payload) == {"action"}:
                 return host.pet.state()
         except ValueError:

@@ -107,7 +107,8 @@ export type BuddyPetRequest =
       bubble?: [number, number, number, number] | null;
       menu?: [number, number, number, number] | null;
     }
-  | { action: 'drag'; phase: 'start' | 'end' }
+  /** Accepted: the host keeps the window under the cursor at each `move`; else the page moves it. */
+  | { action: 'drag'; phase: 'start' | 'move' | 'end' }
   | { action: 'state' }
   // Buddy's stage and pill (their own windows while Row-Bot uses the computer).
   | { action: 'stage_ready' }

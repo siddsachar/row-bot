@@ -82,6 +82,8 @@ class PetController:
         self._follower = Follower()
         self._move: Move | None = None
         self._dragging = False
+        # Where in the window the cursor holds Buddy, in the page's own pixels, while Row-Bot carries the window.
+        self._grip: tuple[float, float] | None = None
         self._landed = 0
         self._cursor: tuple[float, float] | None = None
         self._cursor_moved = -1e9
@@ -107,6 +109,8 @@ class PetController:
             self._dragging = False
             self._hidden = False
             self._place()
+            if self._native is not None:
+                self._native.keep_on_top(window)  # now that it shows: it could come up under other windows
             if drop:
                 self._drop(by_hand=False)
             if self._threaded and not self._running:
@@ -248,15 +252,40 @@ class PetController:
         with self._lock:
             self._mask = mask
 
-    def drag(self, phase: str) -> None:
+    def drag(self, phase: str) -> bool:
+        """A drag starts, moves or ends: whether the window follows the cursor here, or the page moves it."""
         with self._lock:
             if phase == "start":
                 self._dragging = True
                 self._move = None
-            elif phase == "end" and self._dragging:
+                self._grip = self._held()
+            elif phase == "move":
+                self._carry()
+            elif self._dragging:
+                self._carry()
                 self._dragging = False
                 if not self._expanded:
                     self._drop()
+            return self._grip is not None
+
+    def _held(self) -> tuple[float, float] | None:
+        native = self._native
+        if native is None or not native.carries or self._window is None:
+            return None
+        point, frame, scale = native.cursor(), native.frame(self._window), native.scale(self._window)
+        return ((point[0] - frame.x) / scale, (point[1] - frame.y) / scale) if point and frame else None
+
+    def _carry(self) -> None:
+        """Put the window where the cursor keeps hold of the same spot on Buddy, at this screen's scale. A page
+        can't: its coordinates jump where screens of different scales meet."""
+        point = self._native.cursor() if self._dragging and self._grip is not None else None
+        if point is None:
+            return
+        scale, factor = self._native.scale(self._window), self._factor()
+        self._ratio = scale / factor
+        left, top = point[0] - self._grip[0] * scale, point[1] - self._grip[1] * scale
+        self._native.place(self._window, Rect(left, top, WINDOW_WIDTH * scale, WINDOW_HEIGHT * scale))
+        self.moved(left / factor, top / factor)
 
     def moved(self, x: float, y: float) -> None:
         """The window moved (a drag, in DIPs): Buddy's box moved with it."""

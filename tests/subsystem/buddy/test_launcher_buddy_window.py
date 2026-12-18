@@ -217,7 +217,8 @@ def test_tear_off_opens_the_react_overlay_with_its_own_restricted_bridge(tmp_pat
         "window.dispatchEvent(new CustomEvent('row-bot-open-conversation', { detail: \"conversation-2\" }));"]
     assert report["closing_torn_off"] == [False]
     # pywebview (6 and later) reports moves in DIPs, as the host keeps them (B100).
-    assert report["pet_drag"] == {"status": "ok", "value": {"accepted": True}}
+    # No real window here for the host to carry: the page moves it itself.
+    assert report["pet_drag"] == {"status": "ok", "value": {"accepted": False}}
     assert report["pet_after_move"] == [pytest.approx(1234), pytest.approx(567)]
     state = report["pet_state"]["value"]
     assert report["pet_state"]["status"] == "ok" and state["side"] in {"left", "right"}

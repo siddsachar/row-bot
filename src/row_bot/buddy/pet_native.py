@@ -24,6 +24,13 @@ logger = logging.getLogger(__name__)
 class PetNative(Protocol):
     def prepare(self, window: Any) -> bool: ...
     def set_click_through(self, window: Any, through: bool) -> bool: ...
+    #: The window is carried by the cursor in a drag: a page's own coordinates are off between screens of
+    #: different scales.
+    carries: bool
+
+    def keep_on_top(self, window: Any) -> None:
+        """Above the other apps' windows, whatever creating and showing it did."""
+
     def place(self, window: Any, frame: Rect) -> bool: ...
     def cursor(self) -> tuple[float, float] | None: ...
     def frame(self, window: Any) -> Rect | None: ...
@@ -98,6 +105,15 @@ class _Windows:
         except Exception:
             logger.warning("Buddy pet: transparent window setup failed", exc_info=True)
             return False
+
+    carries = True
+
+    def keep_on_top(self, window: Any) -> None:
+        # HWND_TOPMOST with SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS
+        try:
+            self.user32.SetWindowPos(self._hwnd(window), self.wt.HWND(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010 | 0x4000)
+        except Exception:
+            logger.debug("Buddy pet: it couldn't be kept on top", exc_info=True)
 
     def set_click_through(self, window: Any, through: bool) -> bool:
         try:
@@ -201,6 +217,7 @@ class _Windows:
         def apply() -> None:
             self.user32.ShowWindow(hwnd, self.SW_SHOWNOACTIVATE if shown else self.SW_HIDE)
             if shown:
+                self.keep_on_top(window)
                 self.user32.RedrawWindow(hwnd, None, None, self.RDW_REPAINT)
 
         window.native.Invoke(System.Action(apply))
@@ -301,6 +318,11 @@ class _Mac:
                         frame.size.height)
         except Exception:
             return None
+
+    carries = False  # points are the same on every screen: the page's own coordinates hold
+
+    def keep_on_top(self, window: Any) -> None:
+        return None  # pywebview's floating level holds
 
     def scale(self, window: Any) -> float:
         return 1.0  # AppKit frames are already points, as pywebview's moves are

@@ -20,6 +20,13 @@ class FakeNative:
         self.others: list[pet.OtherWindow] = []
         self.whole_screen = False
         self.shown: list[bool] = []
+        self.on_top = 0
+        self.screen_scale = lambda: 1.0
+
+    carries = False
+
+    def keep_on_top(self, window):
+        self.on_top += 1
 
     def prepare(self, window):
         return True
@@ -39,7 +46,7 @@ class FakeNative:
         return self.placed[-1] if self.placed else pet.Rect(0, 0, pet.PET_WIDTH, pet.PET_HEIGHT)
 
     def scale(self, window):
-        return 1.0
+        return self.screen_scale()
 
     def windows(self):
         return list(self.others)
@@ -172,6 +179,56 @@ def test_only_the_silhouette_takes_clicks_and_a_drag_keeps_them():
     assert native.through[-1] is False
     state = control.state()
     assert state["cursor"]["x"] == pytest.approx(2) and state["cursor"]["age"] >= 0
+
+
+@pytest.mark.parametrize("main, other", [(1.0, 1.0), (1.5, 1.0), (1.0, 2.0)])
+def test_dragged_between_screens_of_different_scales_buddy_stays_under_the_cursor(main, other):
+    """The page's coordinates jump where the screens meet; the cursor's own don't (physical pixels)."""
+
+    edge = 1920 * main
+    native, clock = FakeNative(), Clock()
+    host = FakeHost([SCREEN, ScreenArea(1920, 0, round(2560 * other / main), round(1440 * other / main))])
+    host._factor = lambda: main
+    native.carries = True
+    native.screen_scale = lambda: (
+        other if native.placed and native.placed[-1].x + native.placed[-1].width / 2 >= edge else main)
+    control = PetController(host, native, clock=clock, threaded=False)
+    control.attach(object(), 1700.0, 300.0, drop=False)
+
+    def held() -> tuple[float, float]:
+        """Where the cursor is in the page: the spot on Buddy it holds."""
+        frame, scale = native.placed[-1], native.screen_scale()
+        return (native.cursor_at[0] - frame.x) / scale, (native.cursor_at[1] - frame.y) / scale
+
+    frame = native.placed[-1]
+    native.cursor_at = (frame.x + (BOX[0] + 60) * main, frame.y + (BOX[1] + 40) * main)
+    assert control.drag("start") is True
+    for step in range(60):
+        native.cursor_at = (native.cursor_at[0] + 25, native.cursor_at[1] + 3)
+        before = native.screen_scale()
+        control.drag("move")
+        if native.screen_scale() != before:
+            control.drag("move")  # the window is on the other screen now: drawn at its scale from here
+        assert held() == pytest.approx((BOX[0] + 60, BOX[1] + 40), abs=0.01)
+    assert native.screen_scale() == other and native.placed[-1].width == WINDOW_WIDTH * other
+    # Let go, Buddy lands straight below where it was held.
+    middle = control.position()[0] + pet.PET_WIDTH / 2
+    control.drag("end")
+    run(control, clock, 2)
+    assert control.position()[0] + pet.PET_WIDTH / 2 == pytest.approx(middle, abs=1)
+
+
+def test_where_the_host_cant_carry_the_window_the_page_moves_it():
+    control, native, host, clock = controller(drop=False)
+    native.carries = False
+    placed = len(native.placed)
+    assert control.drag("start") is False and control.drag("move") is False
+    assert len(native.placed) == placed
+
+
+def test_buddy_is_put_on_top_once_its_window_shows():
+    control, native, host, clock = controller()
+    assert native.on_top == 1
 
 
 @pytest.mark.parametrize("x, side", [(0, "right"), (400, "right"), (1700, "left"), (1920 - pet.PET_WIDTH, "left")])

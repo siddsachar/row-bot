@@ -373,6 +373,9 @@ class PetHelpers:
         self.placed.append(frame)
         return True
 
+    def keep_on_top(self, window: Any) -> None:
+        return None
+
     def windows(self) -> list:
         return []
 
