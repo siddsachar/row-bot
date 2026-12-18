@@ -277,6 +277,17 @@ def test_shared_instruction_terms_do_not_create_broad_suggestions(tmp_path, relo
     assert activation.suggest_skills("thread-a", "help me review and improve this content") == []
 
 
+def test_a_bigger_or_smaller_thing_is_not_what_a_message_is_about(tmp_path, reload_for_data_dir):
+    """A drawing step was offered the page skill, whose description says "small tools" (N18)."""
+    skills, activation = _reload_skill_modules(tmp_path, reload_for_data_dir)
+    skills.load_skills()
+
+    assert activation.suggest_skills(
+        "thread-a", "Draw one more, smaller circle in the middle of the canvas, then save it as house.png") == []
+    offered = activation.suggest_skills("thread-a", "I need a small form to collect names")
+    assert offered[0].name == "making_pages"
+
+
 def test_skill_choice_search_uses_shared_weighted_matcher(tmp_path, reload_for_data_dir):
     _write_skill(
         tmp_path,

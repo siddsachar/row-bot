@@ -124,6 +124,8 @@ class Shot:
     # The part of Cua's picture (width, height from its top-left) the model's picture shows: all of it, or
     # the part a window Windows scales for its display drew.
     shown: tuple[int, int] = (0, 0)
+    # What a dialog or a message box in it says (its plain text), for the model to read beside the controls.
+    says: str = field(default="", repr=False)
     _thumb: bytes | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
@@ -291,6 +293,9 @@ class Shot:
                 return centre
         return None
 
+    def has_field(self) -> bool:
+        return any(role_of(element.role) in _FIELD_ROLES for element in self.elements)
+
     def labels(self) -> list[str]:
         return [element.label for element in self.elements if element.label]
 
@@ -338,7 +343,7 @@ def drawn_part(window: Window, cua_size: tuple[int, int], scaling: Scaling) -> t
 
 
 def take(window: Window, png: bytes, cua_size: tuple[int, int], elements: tuple[CuaElement, ...],
-         scaling: Scaling | None = None) -> Shot:
+         scaling: Scaling | None = None, says: str = "") -> Shot:
     """The model's picture of a window: the part of the driver's the window drew, scaled to fit 1280×800
     (never up), as a JPEG.
 
@@ -358,7 +363,7 @@ def take(window: Window, png: bytes, cua_size: tuple[int, int], elements: tuple[
         picture = picture.resize(
             (max(1, round(picture.width * scale)), max(1, round(picture.height * scale))), Image.LANCZOS,
         )
-    shot = Shot(window, cua_size, b"", picture.size, elements, scaling=scaling, shown=shown)
+    shot = Shot(window, cua_size, b"", picture.size, elements, scaling=scaling, shown=shown, says=says)
     draw = ImageDraw.Draw(picture)
     for element in elements:
         if secret_field(element.role, element.label):

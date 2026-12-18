@@ -12,6 +12,10 @@ import { MemoryRouter, useLocation } from 'react-router-dom';
 import { ClientController } from '../../api/controller';
 import { FixtureTransport } from '../../api/fixtures';
 import type { AttentionSnapshot, PendingApprovalPage } from '../../api/types';
+import {
+  createConversationActionsSession,
+  type ConversationActionsSession,
+} from '../settings/ConversationActions';
 import { createFakePlatform } from '../../platform/fake';
 import { RuntimeContext } from '../../runtime';
 import { OverlayProvider } from '../../ui/overlays';
@@ -98,11 +102,23 @@ async function setup(
   const controller = new ClientController(transport, () => 1);
   clients.push(controller);
   await controller.start();
+  const sessions = new Map<string, ConversationActionsSession>();
+  const actions = {
+    get(id: string) {
+      const session = sessions.get(id) ?? createConversationActionsSession(id);
+      sessions.set(id, session);
+      return session;
+    },
+  };
   render(
     <MemoryRouter initialEntries={[route]}>
       <CurrentRoute />
       <RuntimeContext.Provider
-        value={{ controller, platform: createFakePlatform() }}
+        value={{
+          controller,
+          platform: createFakePlatform(),
+          conversationActionsOwner: { get: () => actions } as never,
+        }}
       >
         <OverlayProvider>
           <Navigation
@@ -1332,6 +1348,69 @@ it('pins a conversation in one tap, without opening its actions dialog', async (
   );
   expect(reviewed).toEqual([{ pinned: true }]);
   expect(screen.queryByRole('dialog')).toBeNull();
+});
+
+it('a pin that finishes saving after another chat opened leaves that chat open', async () => {
+  const user = userEvent.setup();
+  const { controller } = await setup(3);
+  await act(async () => controller.selectConversation('conversation-2'));
+  controller.conversationActions = vi.fn(async (id: string) => ({
+    schema_version: 1 as const,
+    conversation_id: id,
+    revision: '4',
+    checkpoint_revision: 'checkpoint-7',
+    title: 'Sample conversation 2',
+    pinned: false,
+    capabilities: {
+      rename: { available: true, code: null },
+      pin: { available: true, code: null },
+      archive: { available: false, code: 'conversation_archive_unavailable' },
+      export: { available: true, code: null },
+    },
+  }));
+  controller.reviewConversationAction = vi.fn(
+    async (id, action, revision, fields) => ({
+      schema_version: 1 as const,
+      conversation_id: id,
+      action,
+      revision,
+      checkpoint_revision: 'checkpoint-7',
+      fields,
+      action_digest: 'a'.repeat(64),
+      summary: 'Pin',
+      disclosures: [],
+    }),
+  ) as unknown as typeof controller.reviewConversationAction;
+  let saved!: () => void;
+  const saving = new Promise<void>((resolve) => (saved = resolve));
+  controller.executeConversationAction = vi.fn(async (_id, command) => {
+    await saving;
+    return {
+      command_id: command.command_id,
+      status: 'completed',
+      action: command.type,
+      conversation: {
+        conversation_id: 'conversation-2',
+        revision: '5',
+        title: 'Sample conversation 2',
+        pinned: true,
+      },
+    };
+  }) as unknown as typeof controller.executeConversationAction;
+  await user.click(
+    screen.getByRole('button', { name: 'Actions for Sample conversation 2' }),
+  );
+  await user.click(await screen.findByRole('menuitem', { name: 'Rename' }));
+  await user.click(await screen.findByRole('switch', { name: 'Pin' }));
+  await waitFor(() =>
+    expect(controller.executeConversationAction).toHaveBeenCalled(),
+  );
+  await act(async () => controller.selectConversation('conversation-3'));
+  await act(async () => saved());
+  expect(await screen.findByText('Pinned.')).toBeInTheDocument();
+  expect(controller.getSnapshot().selectedConversationId).toBe(
+    'conversation-3',
+  );
 });
 
 /** The floating notice that says `text` (not its screen-reader echo). */
