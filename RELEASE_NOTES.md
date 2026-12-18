@@ -250,10 +250,12 @@ it.
   on a Mac or Linux. (#1522)
 - **MCP servers you add** - start in a folder of their own in your data folder unless you name one, not inside the
   installed Row-Bot. (#1522)
-- **Downloads in Settings** - Whisper, Kokoro, SenseVoice and Cua Driver show how far they are, also when you leave
+- **Downloads in Settings** - The search model, Whisper, Kokoro, SenseVoice and Cua Driver show how far they are, also when you leave
   Settings and come back. Cua Driver says its size before you install it, Whisper's sizes are the real ones, and a
   Whisper download that stopped halfway is no longer shown as installed. Python for your projects says its real size
   too (22 to 35 MB, not 70). (#1522)
+- **Download logs stay in Row-Bot's folder** - what Hugging Face's library writes while it downloads a model is kept in
+  Row-Bot's data folder, no longer in your home folder's `.cache`. Models you already have stay where they are.
 - **Very long approval cards** - a card with many long actions shows and takes your answer about three times faster.
   (#1527)
 - **Workflows whose model isn't signed in** - the run ends at once and says which sign-in to renew, instead of trying

@@ -1180,6 +1180,7 @@ def _run_documents_action(field: str, root: Path) -> None:
         download_local_embedding_model(
             model_key,
             repair=field == "local_model.repair",
+            progress=lambda done: settings_downloads.received(field, done),
         )
         return
     raise SettingsCommandError("settings_action_unavailable")
@@ -1252,7 +1253,8 @@ def _apply(
         with settings_downloads.running(field):
             action_result = _run_system_action(field)
     elif page == "documents" and (page, field) in _ACTION_FIELDS:
-        _run_documents_action(field, root)
+        with settings_downloads.running(field):
+            _run_documents_action(field, root)
     elif intent["secret"]:
         from row_bot import api_keys
 

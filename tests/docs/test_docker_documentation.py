@@ -123,7 +123,7 @@ def test_public_guide_covers_embedding_setup_and_multiple_instances() -> None:
 
     for phrase in (
         "Mixedbread Embed Large v1",
-        "675 MB download",
+        "671 MB download",
         "Settings → Documents",
         'Screenshot id="settings-documents"',
         "## Multiple Isolated Instances",
@@ -141,7 +141,7 @@ def test_embedding_download_is_documented_for_every_install_type() -> None:
     for phrase in (
         "desktop, source, and official Docker install",
         "Mixedbread Embed Large v1",
-        "675 MB download",
+        "671 MB download",
         "Settings › Documents",
         "**Search model files** offers **Download**",
         "**Retry**",

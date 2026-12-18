@@ -1,6 +1,7 @@
 """Settings' Install buttons say how big a download is and how far it is (N19)."""
 from __future__ import annotations
 
+import os
 import sys
 import threading
 from types import SimpleNamespace
@@ -8,6 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from row_bot.application import settings_commands, settings_downloads
+from row_bot.data_paths import get_row_bot_data_dir
 from tests.subsystem.client_protocol.test_settings_snapshot_api import BASE, _execute, _review, api  # noqa: F401
 
 pytestmark = pytest.mark.platform
@@ -108,8 +110,8 @@ def test_whisper_says_how_far_it_is_and_is_installed_only_once_the_model_is_ther
     monkeypatch.setattr(service, "_ensure_whisper", lambda allow_download=True: None)
     seen = _seen(monkeypatch, "whisper.install")
 
-    def snapshot_download(repo, *, cache_dir, allow_patterns, tqdm_class):
-        assert repo == "Systran/faster-whisper-base" and "model.bin" in allow_patterns
+    def snapshot_download(*, repo_id, cache_dir, allow_patterns, tqdm_class):
+        assert repo_id == "Systran/faster-whisper-base" and "model.bin" in allow_patterns
         # As Hugging Face does it: a bar of received bytes, one of written bytes and one that counts files.
         received, written = tqdm_class(total=0, unit="B"), tqdm_class(total=0, unit="B")
         files = tqdm_class(total=4)
@@ -132,6 +134,44 @@ def test_whisper_says_how_far_it_is_and_is_installed_only_once_the_model_is_ther
         assert _row("whisper.install")["total_bytes"] == 147_882_941
     assert seen == [50_000_000, 147_882_941]
     assert service.whisper_model_available()
+
+
+@pytest.mark.parametrize("field", ["local_model.download", "local_model.repair"])
+def test_the_search_model_says_its_size_and_how_far_it_is(tmp_path, monkeypatch, field):
+    import huggingface_hub
+
+    from row_bot import embedding_config, embedding_providers
+
+    config = {"provider": "local", "local_model": "mxbai-large-v1"}
+    monkeypatch.setattr(embedding_config, "get_embedding_config", lambda: config)
+    monkeypatch.setattr(embedding_providers, "_cached_snapshot", lambda _model: None)
+    monkeypatch.setattr(embedding_providers, "retry_local_embedding_load", lambda: {})
+    monkeypatch.delenv("HF_HOME", raising=False)
+    monkeypatch.setenv("HF_XET_CACHE", "")
+    assert _row(field) == {"field": field, "total_bytes": 671_401_370, "done_bytes": 0, "running": False}
+    seen = _seen(monkeypatch, field)
+
+    def snapshot_download(*, tqdm_class, **_request):
+        # Its transfer library's logs and working files go where Row-Bot's data goes (N29).
+        assert os.environ["HF_XET_CACHE"] == str(get_row_bot_data_dir() / "cache" / "xet")
+        received = tqdm_class(total=0, unit="B")
+        received.update(300_000_000)
+        received.update(371_401_370)
+        return str(tmp_path)
+
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", snapshot_download)
+    with settings_downloads.running(field):
+        settings_commands._run_documents_action(field, tmp_path)
+    assert seen == [300_000_000, 671_401_370]
+
+
+def test_a_hugging_face_folder_the_person_chose_is_kept(monkeypatch):
+    from row_bot.hugging_face import keep_logs_in_data_folder
+
+    monkeypatch.setenv("HF_XET_CACHE", "")
+    monkeypatch.setenv("HF_HOME", "/data/cache/huggingface")
+    keep_logs_in_data_folder()
+    assert os.environ["HF_XET_CACHE"] == ""
 
 
 def test_sensevoice_is_measured_in_its_folder(tmp_path, monkeypatch):
@@ -179,4 +219,4 @@ def test_a_computer_cua_has_no_driver_for_lists_no_driver(monkeypatch):
 
     monkeypatch.setattr(readiness, "platform", SimpleNamespace(system=lambda: "Linux", machine=lambda: "x86_64"))
     assert [row["field"] for row in settings_downloads.snapshot()["downloads"]] == [
-        "tts.install", "sensevoice.install", "whisper.install"]
+        "tts.install", "sensevoice.install", "whisper.install", "local_model.download", "local_model.repair"]

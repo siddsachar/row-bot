@@ -14,7 +14,9 @@
             "tts.install",
             "whisper.install",
             "sensevoice.install",
-            "computer_use.install"
+            "computer_use.install",
+            "local_model.download",
+            "local_model.repair"
           ],
           "title": "Field",
           "type": "string"

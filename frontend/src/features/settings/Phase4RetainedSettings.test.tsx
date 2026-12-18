@@ -2566,6 +2566,50 @@ it('updates the Accounts header after Check without reloading the page (B263)', 
   expect(refreshSnapshot).toHaveBeenCalledTimes(1);
 });
 
+it('the search model says its size, then how far its download is (N28)', async () => {
+  let finish = () => {};
+  const run = mutation.execute;
+  const at = (done_bytes: number, running: boolean) => ({
+    schema_version: 1 as const,
+    downloads: [
+      {
+        field: 'local_model.download' as const,
+        total_bytes: 671_401_370,
+        done_bytes,
+        running,
+      },
+    ],
+  });
+  let now = at(0, false);
+  mutation.page = 'documents';
+  mutation.downloads = vi.fn(async () => now);
+  mutation.execute = vi.fn(async (...sent: Parameters<typeof run>) => {
+    now = at(335_700_685, true);
+    await new Promise<void>((resolve) => (finish = resolve));
+    now = at(0, false);
+    return run(...sent);
+  });
+  render(
+    <DocumentEmbeddingSnapshot
+      snapshot={{
+        ...snapshot.documents,
+        local_runtime: { state: 'missing', detail: 'Not downloaded.' },
+      }}
+      mutation={mutation}
+    />,
+  );
+  fireEvent.click(screen.getByText('Advanced'));
+  expect(await screen.findByText('671 MB download')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'download local model' }));
+  expect(
+    await screen.findByText('50% of 671 MB', undefined, { timeout: 3000 }),
+  ).toBeVisible();
+  await act(async () => finish());
+  expect(
+    await screen.findByText('download local model completed.'),
+  ).toBeVisible();
+});
+
 it('says to download the search model rather than show documents as searchable', () => {
   mutation.page = 'documents';
   render(

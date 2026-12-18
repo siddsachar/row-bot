@@ -52,6 +52,7 @@ def _folder_bytes(folder: Path) -> int:
 def snapshot() -> dict[str, object]:
     from row_bot import tts, voice
     from row_bot.computer_use.readiness import selected_asset
+    from row_bot.embedding_config import LOCAL_MODELS, get_embedding_config
     from row_bot.voice.local_provider import SENSEVOICE_DOWNLOAD_BYTES, sensevoice_cache_dir
     from row_bot.voice.setup import whisper_size
 
@@ -64,6 +65,8 @@ def snapshot() -> dict[str, object]:
         totals["whisper.install"] = voice.WHISPER_DOWNLOAD_BYTES[size]
     if asset := selected_asset():
         totals["computer_use.install"] = int(asset["size_bytes"])
+    if model := LOCAL_MODELS.get(str(get_embedding_config().get("local_model"))):
+        totals["local_model.download"] = totals["local_model.repair"] = model["download_bytes"]
     with _LOCK:
         now = dict(_RUNNING)
     if "sensevoice.install" in now:

@@ -1064,7 +1064,7 @@ function ReviewedSettingsAction({
   const start = () => (confirm ? setConfirmOpen(true) : void runAction());
   const glyph =
     icon ??
-    (field.endsWith('.install') ? (
+    (/\.(install|download)$/.test(field) ? (
       <Download size={presentation === 'block' ? 16 : 14} aria-hidden />
     ) : field.includes('stop') ? (
       <Square size={16} aria-hidden />
@@ -6653,17 +6653,23 @@ export function DocumentEmbeddingSnapshot({
                   />
                   <ReviewedSettingsAction
                     mutation={mutation}
+                    // Another model has another size.
+                    key={`download ${embedding.local_model}`}
                     field="local_model.download"
                     label="download local model"
                     text="Download"
+                    busyText="Downloading…"
+                    showSize={modelMissing}
                     description="Download the selected embedding model. This requires network access."
                     presentation="button"
                   />
                   <ReviewedSettingsAction
                     mutation={mutation}
+                    key={`repair ${embedding.local_model}`}
                     field="local_model.repair"
                     label="repair local model"
                     text="Repair"
+                    busyText="Downloading…"
                     description="Replace the selected model's cached files. This requires network access."
                     variant="danger"
                     presentation="button"

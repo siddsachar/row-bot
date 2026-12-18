@@ -51,26 +51,10 @@ def whisper_installed(size: str) -> bool:
 
 def _download_whisper(size: str, progress: Callable[[int], None] | None) -> None:
     """Fetch what faster-whisper would; *progress* is told the bytes so far."""
-    from huggingface_hub import snapshot_download
-    from tqdm import tqdm
+    from row_bot.hugging_face import download
 
-    class Received(tqdm):
-        """Hugging Face's progress bar, drawn nowhere: the bytes it counts go to *progress*."""
-
-        most = 0  # It keeps one bar for the bytes it received and one for the bytes it wrote.
-
-        def __init__(self, *args, **kwargs):
-            super().__init__(*args, **{**kwargs, "disable": True})
-            self._bytes = kwargs.get("unit") == "B"
-
-        def update(self, n: float | None = 1) -> None:
-            self.n += n or 0
-            if self._bytes and progress is not None and self.n > Received.most:
-                Received.most = int(self.n)
-                progress(Received.most)
-
-    snapshot_download(
-        f"Systran/faster-whisper-{size}", cache_dir=str(whisper_cache_dir()), tqdm_class=Received,
+    download(
+        repo_id=f"Systran/faster-whisper-{size}", cache_dir=str(whisper_cache_dir()), progress=progress,
         allow_patterns=["config.json", "preprocessor_config.json", "model.bin", "tokenizer.json", "vocabulary.*"])
 
 

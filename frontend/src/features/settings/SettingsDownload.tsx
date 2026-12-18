@@ -23,7 +23,9 @@ export function useSettingsDownload(
   },
 ): Download | undefined {
   const [download, setDownload] = useState<Download>();
-  const downloads = field.endsWith('.install') ? io.downloads : undefined;
+  const downloads = /\.(install|download|repair)$/.test(field)
+    ? io.downloads
+    : undefined;
   const { refreshSnapshot, onSnapshot } = io;
   // A download another page started has ended: what Settings shows is out of date.
   const [ended, setEnded] = useState(0);

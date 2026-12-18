@@ -18,12 +18,13 @@ DATA_DIR.mkdir(parents=True, exist_ok=True)
 
 CONFIG_PATH = DATA_DIR / "embedding_config.json"
 
+# download_bytes: the files Row-Bot fetches from Hugging Face, added up (18 Dec 2026).
 LOCAL_MODELS: dict[str, dict[str, Any]] = {
     "qwen3-0.6b": {
         "label": "Qwen3 0.6B",
         "model": "Qwen/Qwen3-Embedding-0.6B",
         "description": "Quality multilingual local embeddings. Loads from the local cache.",
-        "download_size_mb": 1200,
+        "download_bytes": 1_207_489_041,
         "dimension": 1024,
         "context": 32768,
         "trust_remote_code": False,
@@ -32,7 +33,7 @@ LOCAL_MODELS: dict[str, dict[str, Any]] = {
         "label": "Nomic Embed Text v1.5",
         "model": "nomic-ai/nomic-embed-text-v1.5",
         "description": "Fast local embeddings with lower memory pressure. Loads from the local cache.",
-        "download_size_mb": 550,
+        "download_bytes": 547_959_597,
         "dimension": 768,
         "context": 8192,
         "trust_remote_code": True,
@@ -42,7 +43,7 @@ LOCAL_MODELS: dict[str, dict[str, Any]] = {
         "label": "Mixedbread Embed Large v1",
         "model": "mixedbread-ai/mxbai-embed-large-v1",
         "description": "Strong English retrieval local embeddings. Loads from the local cache.",
-        "download_size_mb": 675,
+        "download_bytes": 671_401_370,
         "dimension": 1024,
         "context": 512,
         "trust_remote_code": False,

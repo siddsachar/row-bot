@@ -3010,7 +3010,8 @@ class SpeechModelsView(WireModel):
 class SettingsDownload(WireModel):
     """A download one Settings button starts: its size, and how far it is while it runs."""
 
-    field: Literal["tts.install", "whisper.install", "sensevoice.install", "computer_use.install"]
+    field: Literal["tts.install", "whisper.install", "sensevoice.install", "computer_use.install",
+                   "local_model.download", "local_model.repair"]
     total_bytes: int = Field(ge=1)
     done_bytes: int = Field(ge=0)
     running: bool

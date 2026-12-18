@@ -495,8 +495,8 @@ def test_the_search_model_is_downloaded_on_the_persons_ok(profile, level, person
     answer = self_settings.change("search_model", "now")
 
     [card] = person["cards"]
-    assert "about 675 MB" in card["description"]
-    assert card["question"] == "Download the search model (Mixedbread Embed Large v1, about 675 MB) now?"
+    assert "about 671 MB" in card["description"]
+    assert card["question"] == "Download the search model (Mixedbread Embed Large v1, about 671 MB) now?"
     assert downloads == ["mxbai-large-v1"]
     assert answer == "The search model (Mixedbread Embed Large v1) is downloaded."
 
