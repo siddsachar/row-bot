@@ -83,14 +83,8 @@ def test_quit_opens_no_menu_bar_app_and_touches_no_launch_state(host, tmp_path) 
     assert not (tmp_path / "install" / "state.json").exists()  # no launch was counted or rolled back
 
 
-@pytest.mark.parametrize("bundle, state, expected", [
-    ("5.5.2", None, "5.5.2"),
-    ("5.5.1", "5.5.2", "5.5.2"),  # an update is the active version
-    ("5.5.3", "5.5.2", "5.5.3"),  # a newer app dragged in wins over it
-    ("5.5.1", "9.9.9", "5.5.1"),  # the active version's folder is gone
-])
-def test_asking_for_the_version_prints_it_and_opens_nothing(host, tmp_path, bundle, state, expected) -> None:
-    """It used to open the app and print nothing: the terminal waited until Row-Bot was quit."""
+def _app(host: Path, tmp_path: Path, bundle: str) -> tuple[Path, Path, dict[str, str]]:
+    """A Row-Bot.app of version *bundle* with the update 5.5.2 installed: its program, install root and environment."""
     contents = tmp_path / "Row-Bot.app" / "Contents"
     (contents / "MacOS").mkdir(parents=True)
     program = Path(shutil.copy2(host, contents / "MacOS" / "row-bot"))
@@ -101,17 +95,140 @@ def test_asking_for_the_version_prints_it_and_opens_nothing(host, tmp_path, bund
     for folder in (contents / "Resources", install / "versions" / "5.5.2"):
         shutil.copytree(host.parent / "python", folder / "python")
         shutil.copytree(host.parent / "app", folder / "app")
-    if state:
-        layout.write_state(install, layout.InstallState(active=state, previous=bundle, pending_verification=True))
-    before = sorted(path.relative_to(install) for path in install.rglob("*"))
-    saved = (install / "state.json").read_bytes() if state else None
-    record = tmp_path / "args.txt"
     env = {**os.environ, "ROW_BOT_DATA_DIR": str(tmp_path / "data"), "ROW_BOT_INSTALL_ROOT": str(install),
-           "ROW_BOT_INSTALL_COUNT": "0", "ROW_BOT_NO_MOVE_TO_APPLICATIONS": "1", "ROW_BOT_TEST_RECORD": str(record)}
+           "ROW_BOT_INSTALL_COUNT": "0", "ROW_BOT_NO_MOVE_TO_APPLICATIONS": "1",
+           "ROW_BOT_TEST_RECORD": str(tmp_path / "args.txt")}
+    return program, install, env
+
+
+# The app's version, the saved active version, its failed starts, and the version that would start.
+STARTS = [
+    ("5.5.2", None, 0, "5.5.2"),
+    ("5.5.1", "5.5.2", 0, "5.5.2"),  # an update is the active version
+    ("5.5.3", "5.5.2", 0, "5.5.3"),  # a newer app dragged in wins over it
+    ("5.5.1", "9.9.9", 0, "5.5.1"),  # the active version's folder is gone
+    ("5.5.1", "5.5.2", 2, "5.5.1"),  # the update failed twice: the next start goes back
+]
+
+
+def _saved_state(install: Path, bundle: str, state: str | None, failed: int) -> None:
+    if state:
+        layout.write_state(install, layout.InstallState(active=state, previous=bundle, pending_verification=True,
+                                                        unverified_launches=failed))
+
+
+def _everything(install: Path) -> dict[Path, bytes | None]:
+    return {path: path.read_bytes() if path.is_file() else None for path in install.rglob("*")}
+
+
+@pytest.mark.parametrize("bundle, state, failed, expected", STARTS)
+def test_asking_for_the_version_prints_it_and_opens_nothing(host, tmp_path, bundle, state, failed, expected) -> None:
+    """It used to open the app and print nothing: the terminal waited until Row-Bot was quit."""
+    program, install, env = _app(host, tmp_path, bundle)
+    _saved_state(install, bundle, state, failed)
+    before = _everything(install)
 
     result = subprocess.run([str(program), "--version"], env=env, capture_output=True, text=True, timeout=30, check=False)
 
     assert (result.returncode, result.stdout) == (0, f"Row-Bot {expected}\n")
-    assert not record.exists() and not (tmp_path / "data").exists()
-    assert sorted(path.relative_to(install) for path in install.rglob("*")) == before
-    assert saved is None or (install / "state.json").read_bytes() == saved
+    assert not (tmp_path / "args.txt").exists() and not (tmp_path / "data").exists()
+    assert _everything(install) == before
+
+
+# Says how it was started, then what it was given to read, and ends as asked or when it is stopped.
+LAUNCHER = '''#!/bin/sh
+trap 'echo stopped; exit 43' TERM
+env > "$ROW_BOT_TEST_RECORD.env"
+pwd > "$ROW_BOT_TEST_RECORD.cwd"
+echo "$0"
+for word in "$@"; do echo "<$word>"; done
+if [ -n "$ROW_BOT_TEST_WAIT" ]; then echo ready; while :; do sleep 0.1; done; fi
+cat
+echo problem >&2
+exit "${ROW_BOT_TEST_EXIT:-0}"
+'''
+
+
+def _with_launcher(program: Path, install: Path) -> None:
+    for folder in (program.parents[1] / "Resources", install / "versions" / "5.5.2"):
+        (folder / "python" / "bin" / "python3").write_text(LAUNCHER, encoding="utf-8")
+
+
+@pytest.mark.parametrize("bundle, state, failed, expected", STARTS)
+def test_a_run_in_the_terminal_is_the_launchers_own(host, tmp_path, bundle, state, failed, expected) -> None:
+    """`row-bot run` opened the app and ignored the task. The version is the one the app would start; no launch is
+    counted, and the words, the input, both outputs and the exit code are the launcher's."""
+    program, install, env = _app(host, tmp_path, bundle)
+    _with_launcher(program, install)
+    _saved_state(install, bundle, state, failed)
+    before = _everything(install)
+    work = tmp_path / "my work"
+    work.mkdir()
+
+    result = subprocess.run([str(program), "run", "--task", "two words", "", "é"], env={**env, "ROW_BOT_TEST_EXIT": "7"},
+                            input="from the keyboard\n", capture_output=True, text=True, timeout=30, check=False, cwd=work)
+
+    home = program.parents[1] / "Resources" if expected == bundle else install / "versions" / expected
+    assert result.stdout.splitlines() == [
+        str(home / "python" / "bin" / "python3"), f"<{home / 'app' / 'launcher.py'}>",
+        "<run>", "<--task>", "<two words>", "<>", "<é>", "from the keyboard"]
+    assert (result.stderr, result.returncode) == ("problem\n", 7)
+    assert Path((tmp_path / "args.txt.cwd").read_text(encoding="utf-8").strip()).samefile(home / "app")
+    assert _everything(install) == before
+
+
+@pytest.mark.parametrize("words", [["--help"], ["-h"], ["access", "list", "--json"]])
+def test_the_launchers_other_commands_run_in_the_terminal(host, tmp_path, words) -> None:
+    program, install, env = _app(host, tmp_path, "5.5.2")
+    _with_launcher(program, install)
+
+    result = subprocess.run([str(program), *words], env=env, input="", capture_output=True, text=True, timeout=30,
+                            check=False)
+
+    assert result.stdout.splitlines()[2:] == [f"<{word}>" for word in words]
+    assert result.returncode == 0
+
+
+def test_stopping_a_run_stops_the_launcher_itself(host, tmp_path) -> None:
+    program, install, env = _app(host, tmp_path, "5.5.2")
+    _with_launcher(program, install)
+    with subprocess.Popen([str(program), "run"], env={**env, "ROW_BOT_TEST_WAIT": "1"}, stdout=subprocess.PIPE,
+                          text=True) as running:
+        try:
+            assert any(line == "ready\n" for line in running.stdout)
+            running.terminate()
+            assert running.wait(timeout=30) == 43
+            assert running.stdout.read() == "stopped\n"
+        finally:
+            running.kill()
+
+
+def test_a_run_gets_the_environment_of_a_normal_start(host, tmp_path) -> None:
+    """The same, but for the variable that says the launcher's parent is the Mac app."""
+    program, install, env = _app(host, tmp_path, "5.5.1")
+    _with_launcher(program, install)
+    _saved_state(install, "5.5.1", "5.5.2", 0)
+
+    def environment() -> dict[str, str]:
+        lines = (tmp_path / "args.txt.env").read_text(encoding="utf-8").splitlines()
+        shell = {"_", "SHLVL", "PWD", "OLDPWD"}
+        return {name: value for name, _, value in (line.partition("=") for line in lines) if name not in shell}
+
+    subprocess.run([str(program), "run"], env=env, input="", capture_output=True, timeout=30, check=True)
+    ours = environment()
+    (tmp_path / "args.txt.env").unlink()
+    with subprocess.Popen([str(program), "--", "--no-tray"], env={**env, "ROW_BOT_TEST_WAIT": "1"},
+                          stdout=subprocess.PIPE, text=True) as app:
+        try:
+            assert any(line == "ready\n" for line in app.stdout)
+            normal = environment()
+            app.terminate()
+            app.wait(timeout=30)
+        finally:
+            app.kill()
+
+    assert ours["ROW_BOT_INSTALL_ROOT"] == str(install)
+    assert normal.pop("ROW_BOT_NATIVE_TRAY_HOST") == "1"
+    assert normal.pop("ROW_BOT_TEST_WAIT") == "1"
+    # What macOS sets for any program that becomes an app.
+    assert {**normal, "__CF_USER_TEXT_ENCODING": ""} == {**ours, "__CF_USER_TEXT_ENCODING": ""}
