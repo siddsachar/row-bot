@@ -493,20 +493,6 @@ def test_the_stop_bar_gets_longer_for_its_first_start_on_a_mac(turn, desktop, fu
         assert "the Stop bar didn't start" in caplog.text
 
 
-def test_on_a_mac_the_computer_tool_says_how_to_choose_a_menu_command(monkeypatch) -> None:
-    """The menu bar isn't in the window's picture: a shortcut, never a script of the other app (T29)."""
-    from row_bot.tools import computer_use_tool
-
-    def words() -> list[str]:
-        tool = computer_use_tool.ComputerUseTool()
-        return [tool.description, next(t.description for t in tool.as_langchain_tools() if t.name == "computer")]
-
-    monkeypatch.setattr(computer_use_tool.platform, "system", lambda: "Darwin")
-    assert all("osascript" in text for text in words())
-    monkeypatch.setattr(computer_use_tool.platform, "system", lambda: "Windows")
-    assert not any("osascript" in text for text in words())
-
-
 def test_what_cua_said_of_a_window_it_did_not_raise_is_in_the_normal_log(turn, desktop, full_screen, caplog):
     """The facts only, never a title: once a run when they hold, each time they don't."""
 

@@ -418,13 +418,6 @@ DESCRIPTION = (
     "x,y are in the latest screenshot. Click a field before you type. For websites use the browser tools "
     "unless the person asks for their own browser."
 )
-# The app's menu bar is outside its window, where Row-Bot doesn't click, so models reached for AppleScript, and macOS
-# held the command behind its own permission box (T29).
-MAC_DESCRIPTION = DESCRIPTION + (
-    ' On a Mac, do a menu\'s command with its keyboard shortcut (Enter Full Screen is keys="ctrl+cmd+f") or a button '
-    "in the window. Never script another app with osascript: macOS then stops to ask the person. If there is no "
-    "shortcut, ask the person to choose it in the menu."
-)
 
 
 class ComputerUseTool(BaseTool):
@@ -438,7 +431,7 @@ class ComputerUseTool(BaseTool):
 
     @property
     def description(self) -> str:
-        return MAC_DESCRIPTION if platform.system() == "Darwin" else DESCRIPTION
+        return DESCRIPTION
 
     @property
     def enabled_by_default(self) -> bool:
@@ -455,7 +448,7 @@ class ComputerUseTool(BaseTool):
 
     def as_langchain_tools(self) -> list:
         return [
-            StructuredTool.from_function(func=computer, name="computer", description=self.description,
+            StructuredTool.from_function(func=computer, name="computer", description=DESCRIPTION,
                                          args_schema=ComputerInput),
             StructuredTool.from_function(
                 func=computer_record, name="computer_record", args_schema=ComputerRecordInput,
