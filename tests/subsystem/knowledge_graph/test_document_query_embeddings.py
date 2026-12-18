@@ -1,11 +1,13 @@
-"""Request-local query reuse through real safe FAISS stores and counting fakes."""
+"""Request-local query reuse through real safe stores and counting fakes."""
 from __future__ import annotations
 
 import json
 
+import numpy as np
 import pytest
 from langchain_core.documents import Document
 
+from row_bot.embedding_providers import LocalEmbeddingUnavailable
 from tests.subsystem.knowledge_graph.test_document_index_shards import FakeEmbeddings
 
 pytestmark = pytest.mark.subsystem
@@ -28,7 +30,6 @@ class CountingEmbeddings(FakeEmbeddings):
 @pytest.fixture
 def stores(tmp_path, monkeypatch, reload_for_data_dir):
     from row_bot.embedding_config import write_index_metadata
-    from langchain_community.vectorstores import FAISS
 
     (module,) = reload_for_data_dir(tmp_path / "data", "row_bot.document_index")
     active = {"provider": "fake", "model": "v1", "dimension": 3}
@@ -52,8 +53,8 @@ def stores(tmp_path, monkeypatch, reload_for_data_dir):
             directory = module._document_directory(root, entry)
             paths.extend(directory / segment["name"] for segment in manifest["segments"])
         if include_legacy:
-            module._save_safe_segment(FAISS.from_documents(
-                [Document(page_content="legacy", metadata={"source": "legacy.txt"})], embedding), legacy)
+            module._save_safe_segment([Document(page_content="legacy", metadata={"source": "legacy.txt"})],
+                                      np.array(embedding.embed_documents(["legacy"]), dtype=np.float32), legacy)
             write_index_metadata(legacy, dict(active, model="old") if stale else active)
             paths.append(legacy)
         facade = module.DocumentVectorStoreFacade(index_root=root, legacy_root=legacy, embedding_factory=lambda: embedding)
@@ -78,14 +79,14 @@ def test_one_query_embedding_per_request_across_compatible_stores(stores, segmen
 
 @pytest.mark.slow
 @pytest.mark.parametrize("k", [1, 2, 10])
-def test_by_vector_scores_and_order_match_original_faiss_query_path(stores, k):
+def test_the_best_of_every_store_is_what_each_store_finds(stores, k):
     module, embedding, _root, _legacy, paths, _active, build = stores
     facade = build()
     expected = []
     for path in paths:
-        store = module._load_safe_segment(path, FakeEmbeddings(), expected_dimension=3)
+        store = module._load_safe_segment(path, expected_dimension=3)
         expected.extend((document.page_content, float(score))
-                        for document, score in store.similarity_search_with_score("query", k=k))
+                        for document, score in store.search(FakeEmbeddings().embed_query("query"), k))
     expected.sort(key=lambda item: (item[1], item[0]))
     actual = [(document.page_content, float(score))
               for document, score in facade.similarity_search_with_score("query", k=k)]
@@ -99,13 +100,10 @@ def test_no_query_embedding_without_usable_stores(stores, condition):
     if condition == "missing":
         facade = build(segments=0, include_legacy=False)
     elif condition == "empty":
-        import faiss
-        from langchain_community.docstore.in_memory import InMemoryDocstore
-        from langchain_community.vectorstores import FAISS
         from row_bot.embedding_config import write_index_metadata
 
         facade = build(segments=0, include_legacy=False)
-        module._save_safe_segment(FAISS(embedding, faiss.IndexFlatL2(3), InMemoryDocstore({}), {}), legacy)
+        module._save_safe_segment([], np.empty((0, 3), dtype=np.float32), legacy)
         write_index_metadata(legacy, active)
     else:
         facade = build(stale=condition == "stale", include_legacy=condition != "incomplete")
@@ -118,7 +116,12 @@ def test_no_query_embedding_without_usable_stores(stores, condition):
             manifest = json.loads(path.read_text())
             manifest["complete"] = False
             path.write_text(json.dumps(manifest), encoding="utf-8")
-    assert facade.similarity_search("query") == []
+    if condition in {"missing", "empty"}:
+        assert facade.similarity_search("query") == []
+    else:  # Nothing was searched, so "nothing found" would be wrong.
+        with pytest.raises(module.DocumentSearchUnavailable) as failed:
+            facade.similarity_search("query")
+        assert failed.value.code == ("document_index_stale" if condition == "stale" else "document_index_unreadable")
     assert embedding.queries == []
 
 
@@ -133,11 +136,13 @@ def test_corrupt_segment_and_tombstoned_legacy_preserve_healthy_results(stores):
     assert embedding.queries == ["query"]
 
 
-def test_embedding_failure_is_not_retried_per_segment_or_cached_next_request(stores):
+def test_embedding_failure_is_not_retried_per_segment_or_cached_next_request(stores, caplog):
     _module, embedding, _root, _legacy, _paths, _active, build = stores
     facade = build()
     embedding.error = RuntimeError("Fake provider unavailable")
-    assert facade.similarity_search("query", k=10) == []
+    with pytest.raises(LocalEmbeddingUnavailable) as failed:
+        facade.similarity_search("query", k=10)
+    assert "Fake provider" not in str(failed.value) + caplog.text
     assert embedding.queries == ["query"]
     embedding.error = None
     assert len(facade.similarity_search("query", k=10)) == 4
@@ -146,24 +151,24 @@ def test_embedding_failure_is_not_retried_per_segment_or_cached_next_request(sto
 
 @pytest.mark.parametrize("vector", [[], [1.0, 2.0], [float("nan"), 0.0, 1.0],
                                     [float("inf"), 0.0, 1.0], [1e100, 0.0, 1.0], [[1.0], 0.0, 1.0]])
-def test_invalid_query_vector_never_reaches_native_search(stores, monkeypatch, vector):
-    from langchain_community.vectorstores import FAISS
-
-    _module, embedding, _root, _legacy, _paths, _active, build = stores
+def test_invalid_query_vector_never_reaches_the_search(stores, monkeypatch, vector):
+    module, embedding, _root, _legacy, _paths, _active, build = stores
     facade = build()
     searched = []
-    monkeypatch.setattr(FAISS, "similarity_search_with_score_by_vector", lambda *_a, **_kw: searched.append(True) or [])
+    monkeypatch.setattr(module, "nearest", lambda *_a, **_kw: searched.append(True) or [])
     embedding.vector = vector
-    assert facade.similarity_search("query") == []
+    with pytest.raises(LocalEmbeddingUnavailable):
+        facade.similarity_search("query")
     assert embedding.queries == ["query"] and searched == []
 
 
 def test_next_request_rechecks_active_fingerprint(stores):
-    _module, embedding, _root, _legacy, _paths, active, build = stores
+    module, embedding, _root, _legacy, _paths, active, build = stores
     facade = build()
     assert len(facade.similarity_search("query", k=10)) == 4
     active["model"] = "v2"
-    assert facade.similarity_search("query", k=10) == []
+    with pytest.raises(module.DocumentSearchUnavailable):
+        facade.similarity_search("query", k=10)
     assert embedding.queries == ["query"]
 
 
@@ -180,28 +185,17 @@ def test_stale_managed_fingerprint_leaves_compatible_legacy_queryable(stores):
 
 
 def test_loaded_store_search_failure_preserves_healthy_siblings(stores, monkeypatch):
-    from langchain_community.vectorstores import FAISS
-
-    _module, embedding, _root, _legacy, _paths, _active, build = stores
+    module, embedding, _root, _legacy, _paths, _active, build = stores
     facade = build()
-    search = FAISS.similarity_search_with_score_by_vector
+    search = module._Segment.search
 
-    def interleave(store, vector, **kwargs):
-        document = store.docstore.search(store.index_to_docstore_id[0])
-        if document.page_content == "managed-0":
+    def interleave(store, vector, k):
+        if store.chunks[0].page_content == "managed-0":
             raise ValueError("Unreadable fixture store")
-        return search(store, vector, **kwargs)
+        return search(store, vector, k)
 
-    monkeypatch.setattr(FAISS, "similarity_search_with_score_by_vector", interleave)
+    monkeypatch.setattr(module._Segment, "search", interleave)
     assert {item.page_content for item in facade.similarity_search("query", k=10)} == {"legacy", "managed-1", "managed-2"}
-    assert embedding.queries == ["query"]
-
-
-def test_existing_callable_embedding_compatibility_is_preserved(stores):
-    _module, embedding, _root, _legacy, _paths, _active, build = stores
-    facade = build()
-    facade.embedding_factory = lambda: embedding.embed_query
-    assert len(facade.similarity_search("query", k=10)) == 4
     assert embedding.queries == ["query"]
 
 
@@ -262,7 +256,9 @@ def test_a_library_with_documents_still_says_the_embedding_model_is_missing(docu
 
     answer = tool.invoke({"query": "travel policy"})
 
-    assert answer == "Error in 📄 Documents: The selected local embedding model is not available in the local cache."
+    assert "The search model isn't downloaded yet." in answer
+    assert "under Search model files choose Download" in answer
+    assert "No results found" not in answer
     assert attempts == ["load"]
 
 

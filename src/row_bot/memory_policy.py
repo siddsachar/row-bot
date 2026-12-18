@@ -114,10 +114,14 @@ def fallback_next_action(code: str) -> str:
                 "then under Memory index choose Rebuild.")
     if code == "local_model_timeout":
         return "It may still be loading: try again in a minute. If this keeps showing, restart Row-Bot."
+    if code == "local_runtime_import_failed":
+        return ""  # Its reason says what to do: the files are fine.
     if code == "local_model_missing":
         action = "under Search model files choose Download"
     elif code in {"memory_index_missing", "memory_index_stale"}:
         action = "under Memory index choose Rebuild"
+    elif code in {"document_index_stale", "document_index_unreadable"}:
+        action = "under Document index choose Rebuild"
     else:
         action = "under Search model files choose Repair"
     return f"To fix it, open Settings › Documents › Advanced, then {action}."
@@ -129,7 +133,7 @@ def _fallback_cause(code: str, detail: str) -> tuple[str, str]:
         try:
             from row_bot.embedding_providers import get_local_embedding_status
             if get_local_embedding_status()["state"] == "missing":
-                return "local_model_missing", "The search model isn't downloaded on this computer."
+                return "local_model_missing", "The search model isn't downloaded yet."
         except Exception:
             logger.debug("Could not check the local search model", exc_info=True)
     return code, detail

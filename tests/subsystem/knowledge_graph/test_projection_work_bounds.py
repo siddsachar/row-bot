@@ -378,7 +378,7 @@ def test_existing_document_finalizer_drains_bounded_saved_work_without_reextract
 
 @pytest.mark.parametrize("recalled", [False, True])
 def test_current_projection_repair_has_no_vector_or_fts_rewrites(projection_stack, monkeypatch, recalled):
-    import faiss
+    from row_bot import flat_vector_storage
 
     kg, embedding, _fingerprint, _config = projection_stack
     entities = [add(kg, f"Current source {number}") for number in range(50)]
@@ -389,7 +389,8 @@ def test_current_projection_repair_has_no_vector_or_fts_rewrites(projection_stac
     if recalled:
         kg._touch_recalled([entity["id"] for entity in entities])
     embedding.batches.clear()
-    monkeypatch.setattr(faiss, "write_index", lambda *_args: pytest.fail("current vectors must not be rewritten"))
+    monkeypatch.setattr(flat_vector_storage, "write_flat_vectors",
+                        lambda *_args: pytest.fail("current vectors must not be rewritten"))
     monkeypatch.setattr(kg, "rebuild_fts_index", lambda: pytest.fail("current lexical rows must not be rebuilt"))
     outcome = kg.repair_projections(max_entities=1000)
     assert outcome["complete"] and outcome["pending"] == {"semantic": 0, "wiki": 50}

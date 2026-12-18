@@ -1,4 +1,4 @@
-"""Document retrieval tool — searches the local FAISS vector store."""
+"""Document retrieval tool — searches the local document index."""
 
 from __future__ import annotations
 
@@ -37,6 +37,19 @@ class DocumentsTool(BaseTool):
     def untrusted_tool_names(self) -> set[str]:
         # Uploaded files hold whatever their authors wrote.
         return {self.name}
+
+    def execute(self, query: str) -> str:
+        from row_bot.document_index import DocumentSearchUnavailable
+        from row_bot.embedding_providers import LocalEmbeddingUnavailable, SearchModelError
+        from row_bot.memory_policy import fallback_next_action
+
+        try:
+            return super().execute(query)
+        except (DocumentSearchUnavailable, LocalEmbeddingUnavailable, SearchModelError) as exc:
+            # "No results found" would be wrong, and the person can fix it. Facts only: the model takes "tell the
+            # person …" in a tool's result for somebody else's instruction.
+            return ("Error: Row-Bot couldn't search the saved documents, so what they say isn't known. "
+                    f"{exc.detail} {fallback_next_action(exc.code)}").strip()
 
     def get_retriever(self, **kwargs):
         import row_bot.documents as documents

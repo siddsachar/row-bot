@@ -74,7 +74,7 @@ def test_source_commit_survives_provider_failure_and_explicit_repair(projection_
 
 
 def test_generation_write_failure_preserves_selected_bytes(projection_stack, monkeypatch):
-    import faiss
+    from row_bot import flat_vector_storage
 
     kg, _embedding, _fingerprint, _config = projection_stack
     entity = add(kg)
@@ -83,13 +83,13 @@ def test_generation_write_failure_preserves_selected_bytes(projection_stack, mon
     selected = kg._VECTOR_DIR / "generations" / before["generation"]
     original = {file.name: file.read_bytes() for file in selected.iterdir()}
     kg.update_entity(entity["id"], "Changed synthetic source remains saved.")
-    writer = faiss.write_index
+    writer = flat_vector_storage.write_flat_vectors
 
-    def fail_after_write(index, path):
-        writer(index, path)
+    def fail_after_write(*args):
+        writer(*args)
         raise OSError("synthetic publication fault")
 
-    monkeypatch.setattr(faiss, "write_index", fail_after_write)
+    monkeypatch.setattr(flat_vector_storage, "write_flat_vectors", fail_after_write)
     with pytest.raises(OSError):
         kg.rebuild_index()
     assert kg._projection_state()["generation"] == before["generation"]
@@ -151,15 +151,12 @@ def test_direct_sql_entity_and_relation_writes_invalidate_process_graph(projecti
     assert graph.has_edge(first["id"], second["id"], "direct-edge")
 
 
-def test_native_deserializer_is_never_used_for_selected_or_legacy_data(projection_stack, monkeypatch):
-    import faiss
-
+def test_the_oldest_memory_index_is_left_alone_and_never_read(projection_stack):
     kg, _embedding, _fingerprint, _config = projection_stack
     add(kg)
     kg._VECTOR_DIR.mkdir(parents=True, exist_ok=True)
     (kg._VECTOR_DIR / "index.faiss").write_bytes(b"untrusted legacy content")
     (kg._VECTOR_DIR / "id_map.json").write_text(json.dumps(["foreign"]))
-    monkeypatch.setattr(faiss, "read_index", lambda *_a: pytest.fail("native index decoder must remain unreachable"))
     assert not kg.memory_vector_status()["ready"]
     kg.rebuild_index()
     assert kg.memory_vector_status()["ready"]

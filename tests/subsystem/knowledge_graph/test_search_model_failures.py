@@ -209,6 +209,80 @@ def test_the_memory_notice_points_to_the_key_not_to_the_local_files(refused_prov
     assert "OpenAI refused the API key" in shown[0] and "Repair" not in shown[0]
 
 
+@pytest.fixture
+def document_search(refused_provider, tmp_path, monkeypatch):
+    """The chat's documents tool over two saved documents, with the search model of `refused_provider`."""
+    from langchain_core.documents import Document
+    from row_bot import document_index, documents
+    from row_bot.embedding_config import active_embedding_metadata
+    from row_bot.tools.documents_tool import DocumentsTool
+    config = refused_provider.get_embedding_config()
+    active = active_embedding_metadata(config)
+    root = tmp_path / "index"
+    for name in ("lease", "travel"):
+        work = tmp_path / "work" / name
+        manifest = document_index.build_unpublished_document(
+            document_id=name, original_name=f"{name}.md", stored_name=f"{name}.md", content_sha256="a" * 64,
+            chunks=[Document(page_content=f"The {name} notes.", metadata={"chunk_index": 0})], work_document_dir=work,
+            embedding=SimpleNamespace(embed_documents=lambda texts: [[1.0] * active["dimension"]] * len(texts)),
+            embedding_metadata=active)
+        document_index.publish_document(work, manifest, index_root=root)
+    monkeypatch.setattr(document_index, "get_embedding_config", lambda: dict(config))
+    facade = document_index.DocumentVectorStoreFacade(index_root=root, legacy_root=tmp_path / "legacy")
+    monkeypatch.setattr(documents, "_vector_store", facade)
+    tool = DocumentsTool().as_langchain_tool()
+    return SimpleNamespace(ask=lambda: tool.invoke({"query": "notice period"}), root=root, active=active,
+                           dimension=active["dimension"])
+
+
+def _works(embeddings, monkeypatch, dimension):
+    monkeypatch.setattr(embeddings, "get_embedding_provider",
+                        lambda config=None: SimpleNamespace(embed_query=lambda text: [1.0] * dimension))
+
+
+def test_searching_documents_never_passes_a_refused_key_for_nothing_found(document_search, caplog):
+    with caplog.at_level(logging.DEBUG):
+        said = document_search.ask()
+    assert "OpenAI refused the API key saved in Row-Bot. Check it in Settings › Models, or save a new one." in said
+    assert "No results found" not in said
+    for text in (said, caplog.text):
+        assert KEY not in text and MASKED not in text and "Incorrect API key" not in text
+
+
+def test_an_unknown_search_failure_never_repeats_what_the_provider_said(document_search, refused_provider, monkeypatch,
+                                                                         caplog):
+    import langchain_openai
+
+    def unknown(self, text):
+        raise RuntimeError(f"unexpected answer for {MASKED}")
+
+    monkeypatch.setattr(langchain_openai.OpenAIEmbeddings, "embed_query", unknown)
+    with caplog.at_level(logging.DEBUG):
+        said = document_search.ask()
+    assert "OpenAI couldn't run the search model just now." in said
+    assert MASKED not in said + caplog.text
+    with pytest.raises(refused_provider.SearchModelError):  # Memory search gets the same reason.
+        refused_provider.get_embedding_provider_for_recall().embed_query("Atlas")
+
+
+def test_a_damaged_document_beside_a_good_one_still_answers(document_search, refused_provider, monkeypatch):
+    _works(refused_provider, monkeypatch, document_search.dimension)
+    damaged = next((document_search.root / "documents" / "lease").rglob("index.json"))
+    damaged.write_text("damaged", encoding="utf-8")
+    said = document_search.ask()
+    assert "The travel notes." in said and "Error" not in said
+
+
+def test_documents_that_could_not_be_searched_are_not_nothing_found(document_search, refused_provider, monkeypatch):
+    from row_bot import document_index
+    _works(refused_provider, monkeypatch, document_search.dimension)
+    monkeypatch.setattr(document_index, "active_embedding_metadata",
+                        lambda config=None: {**document_search.active, "model": "another"})
+    said = document_search.ask()
+    assert "indexed with another search model" in said and "under Document index choose Rebuild" in said
+    assert "No results found" not in said
+
+
 def test_searching_memories_never_passes_a_refused_key_for_nothing_found(refused_provider, monkeypatch):
     from row_bot.tools import memory_tool
 
@@ -222,6 +296,9 @@ def test_searching_memories_never_passes_a_refused_key_for_nothing_found(refused
         return []
 
     monkeypatch.setattr(memory_tool.kg, "retrieve_memory_candidates", candidates)
+    monkeypatch.setattr(memory_tool.kg, "count_entities", lambda: 0)
+    assert memory_tool._search_memory("Atlas") == "No memories found matching that query."  # There are none.
+    monkeypatch.setattr(memory_tool.kg, "count_entities", lambda: 1)
     said = memory_tool._search_memory("Atlas")
     assert "OpenAI refused the API key saved in Row-Bot." in said and "Settings › Models" in said
     assert KEY not in said and MASKED not in said

@@ -350,7 +350,7 @@ print(json.dumps(found))
 def test_the_export_merges_each_adapted_layer_a_file_at_a_time_and_keeps_everything_else(tmp_path):
     """L2x: a 27B model's 55 GB never sits in memory to merge (one weights file at a time). The merge runs in a
     fresh interpreter, as the engine runs it in its own process: torch inside a test worker that has already loaded
-    other native libraries (faiss, CTranslate2 and scikit-learn each bring an OpenMP runtime) can abort the whole
+    other native libraries (scikit-learn brings an OpenMP runtime of its own) can abort the whole
     worker on macOS when its first parallel operation starts a second OpenMP runtime."""
 
     if importlib.util.find_spec("torch") is None or importlib.util.find_spec("safetensors") is None:

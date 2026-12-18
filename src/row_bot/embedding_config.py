@@ -112,7 +112,7 @@ def get_embedding_config() -> dict[str, Any]:
 
 
 def active_embedding_metadata(config: dict[str, Any] | None = None) -> dict[str, Any]:
-    """Return stable metadata that identifies compatible FAISS indexes."""
+    """Return stable metadata that identifies compatible search indexes."""
     cfg = config or get_embedding_config()
     if cfg.get("provider") == "cloud":
         model_def = CLOUD_MODELS[str(cfg["cloud_model"])]

@@ -119,6 +119,8 @@ it.
 - **Why a document failed** - when the search model is the problem, a document says so and how to fix it: the key was
   refused, there's no credit left, the limit is reached, the provider can't be reached, or the model isn't there. It's
   called damaged only when the file itself can't be read. Memory search and Rebuild give the same reasons. (#1534)
+- **A document search that can't run says so** - when the search model fails, or your documents need a new index,
+  Row-Bot says why and how to fix it instead of "No results found". (#1539)
 - **Search model files** - Settings › Documents › Advanced offers Download, or Retry and Repair, only when it fits, and
   shows only the progress while the model downloads. (#1534)
 - **Process right after a start** - the first Process no longer fails with "Document settings couldn't be read".
@@ -298,6 +300,13 @@ it.
 - **Telegram and WhatsApp settings** - "Reply to voice notes with a voice note" shows before the channel has loaded.
 - **Line endings on Windows** - saving over a file keeps its line endings. Files with Unix line endings were turned
   into Windows ones.
+- **Whisper beside a cloud search model** - on a Mac, Row-Bot could close when you used Whisper and searched your
+  memories or documents with a cloud search model. It no longer does. Nothing is indexed again.
+- **Memory and document search** - faster on Windows, where each search also took about 250 MB of memory for a moment.
+  Home › Monitor says how your memory index really is, and a memory saved while the index is rebuilt no longer marks it
+  as failed.
+- **Smaller installers** - a library search no longer needs is gone: Row-Bot takes 66 MB less on Windows, 65 MB on
+  Linux and 17 MB on a Mac.
 - **`row-bot run` with redirected output** - on Windows, a finished task no longer exits with an error when its answer
   has a character such as "→". The answer is printed as UTF-8.
 - **Charts** - charts are written with Python's own JSON: orjson has open advisories without a fixed release. (#1537)
