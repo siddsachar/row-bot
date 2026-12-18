@@ -27,6 +27,7 @@ import time
 from dataclasses import replace
 from typing import Any, Callable
 
+from .overlay import nearest_screen
 from .pet import (
     FOOT,
     PET_HEIGHT,
@@ -76,6 +77,8 @@ class PetController:
         self._expanded = False
         self._mask: HitMask | None = None
         self._through: bool | None = None
+        # The scale the window was last placed for, against the main screen's (DIPs here are the main screen's).
+        self._ratio = 1.0
         self._follower = Follower()
         self._move: Move | None = None
         self._dragging = False
@@ -98,8 +101,7 @@ class PetController:
             self._window = window
             self._pet = (float(x), float(y))
             self._expanded = False
-            self._mask = None
-            self._through = None
+            self._through = None  # the page's mask stays: it is sent once, perhaps before the window shows
             self._follower = Follower()
             self._move = None
             self._dragging = False
@@ -112,11 +114,13 @@ class PetController:
                 self._thread = threading.Thread(target=self._loop, daemon=True, name="buddy-pet")
                 self._thread.start()
 
-    def detach(self) -> None:
+    def detach(self, *, closed: bool = False) -> None:
         with self._lock:
             self._running = False
             self._window = None
             self._move = None
+            if closed:
+                self._mask = None
 
     def _loop(self) -> None:
         while True:
@@ -139,20 +143,28 @@ class PetController:
     def window_at(self, x: float, y: float) -> Rect:
         """The window in DIPs with Buddy's box at (x, y): Buddy stands at its bottom centre.
 
-        Without the OS helpers the room around Buddy would take clicks, so that window is only as big as
-        Buddy while nothing is open.
+        Its page is drawn at the scale of the screen it is on, so the window is sized by that scale and
+        Buddy's middle and feet stay where they are. Without the OS helpers the room around Buddy would
+        take clicks, so that window is only as big as Buddy while nothing is open.
         """
         if self._native is None and not self._expanded:
             return Rect(x, y, PET_WIDTH, PET_HEIGHT)
-        return Rect(x - (WINDOW_WIDTH - PET_WIDTH) / 2, y - (WINDOW_HEIGHT - PET_HEIGHT), WINDOW_WIDTH, WINDOW_HEIGHT)
+        ratio, middle = self._ratio, x + PET_WIDTH / 2
+        if ratio > 1 and not self._dragging:  # drawn larger than its box: still whole at a screen's edge
+            screen = nearest_screen(middle, y + PET_HEIGHT / 2, self._screens())
+            half = PET_WIDTH / 2 * ratio
+            middle = min(max(middle, screen.x + half), screen.right - half)
+        bottom = y + PET_HEIGHT - FOOT + FOOT * ratio
+        return Rect(middle - WINDOW_WIDTH * ratio / 2, bottom - WINDOW_HEIGHT * ratio,
+                    WINDOW_WIDTH * ratio, WINDOW_HEIGHT * ratio)
 
-    def _pet_offset(self) -> tuple[float, float]:
-        frame = self.window_at(*self._pet)
-        return self._pet[0] - frame.x, self._pet[1] - frame.y
+    def _scale_ratio(self) -> float:
+        return self._native.scale(self._window) / self._factor() if self._native is not None else 1.0
 
     def _place(self) -> None:
         if self._window is None:
             return
+        self._ratio = self._scale_ratio()
         frame = self.window_at(*self._pet)
         if self._native is not None:
             factor = self._factor()
@@ -229,8 +241,8 @@ class PetController:
             return self._side
         screen = min(self._screens() or [None], key=lambda area: 0 if area is None else area.distance_squared(
             self._pet[0], self._pet[1]))
-        room_right = (screen.right - (self._pet[0] + PET_WIDTH)) if screen else 10**6
-        return "right" if room_right >= GAP + BUBBLE_WIDTH else "left"
+        room_right = (screen.right - (self._pet[0] + PET_WIDTH / 2)) if screen else 10**6
+        return "right" if room_right >= (PET_WIDTH / 2 + GAP + BUBBLE_WIDTH) * self._ratio else "left"
 
     def hit(self, mask: HitMask) -> None:
         with self._lock:
@@ -251,8 +263,8 @@ class PetController:
         with self._lock:
             if self._move is not None or self._window is None:
                 return
-            offset_x, offset_y = self._pet_offset()
-            self._pet = (float(x) + offset_x, float(y) + offset_y)
+            frame = self.window_at(*self._pet)
+            self._pet = (self._pet[0] + float(x) - frame.x, self._pet[1] + float(y) - frame.y)
 
     @property
     def out(self) -> bool:
@@ -282,6 +294,8 @@ class PetController:
             window = self._window
             if window is None:
                 return
+            if self._move is None and not self._dragging and self._scale_ratio() != self._ratio:
+                self._place()  # on a screen with another scale now
             if self._move is not None:
                 self._pet = self._move.at(now)
                 self._place()
@@ -329,16 +343,13 @@ class PetController:
             return
         scale = native.scale(self._window)
         local = ((point[0] - frame.x) / scale, (point[1] - frame.y) / scale)
-        offset_x, offset_y = self._pet_offset()
-        relative = (local[0] - offset_x, local[1] - offset_y)
+        relative = (local[0] - (frame.width / scale - PET_WIDTH) / 2, local[1] - (frame.height / scale - PET_HEIGHT))
         if self._cursor is None or abs(relative[0] - self._cursor[0]) + abs(relative[1] - self._cursor[1]) > 0.5:
             self._cursor_moved = now
         self._cursor = relative
-        # Only Buddy's silhouette (its box until the page reads it) and its open bubble take clicks; a drag keeps
-        # them; none while Row-Bot acts.
-        over = (self._mask.hit(*local) if self._mask is not None
-                else Rect(0, 0, PET_WIDTH, PET_HEIGHT).contains(*relative))
-        inside = not self._acting and (self._dragging or over)
+        # Only Buddy's silhouette and its open bubble take clicks (nothing does until the page says where they
+        # are); a drag keeps them; none while Row-Bot acts.
+        inside = not self._acting and (self._dragging or (self._mask is not None and self._mask.hit(*local)))
         through = not inside
         if through != self._through and native.set_click_through(self._window, through):
             self._through = through

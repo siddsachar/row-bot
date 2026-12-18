@@ -204,7 +204,11 @@ def test_the_empty_room_around_buddy_never_takes_a_click():
     beside = (400 + pet.PET_WIDTH + 60, FLOOR_Y + 20)  # where the bubble opens
     native.cursor_at = beside
     run(control, clock, 0.1)
-    assert native.through[-1] is True  # even before the page has read Buddy's silhouette
+    assert native.through[-1] is True
+    native.cursor_at = (400 + pet.PET_WIDTH / 2, FLOOR_Y + pet.PET_HEIGHT / 2)
+    run(control, clock, 0.1)
+    assert native.through[-1] is True  # nor Buddy, until the page has said where it is drawn
+    native.cursor_at = beside
     _silhouette_everywhere(control, bubble=[BOX[0] + pet.PET_WIDTH + 8, 8, 380, 236])
     run(control, clock, 0.1)
     assert native.through[-1] is False  # the open bubble does
@@ -303,3 +307,129 @@ def test_the_clear_spot_is_on_the_floor_beside_the_target_and_stays_on_screen():
     assert near_left is not None and near_left[0] >= 40 + pet.CLEAR_MARGIN  # no room on the left: the right
     near_right = pet.clear_of((1920 - pet.PET_WIDTH, FLOOR_Y), (1900, FLOOR_Y + 60), screens)
     assert near_right is not None and near_right[0] + pet.PET_WIDTH + pet.CLEAR_MARGIN <= 1900
+
+
+def test_the_page_says_where_buddy_takes_clicks_once_even_before_its_window_shows():
+    native, host, clock = FakeNative(), FakeHost([SCREEN]), Clock()
+    control = PetController(host, native, clock=clock, threaded=False)
+    _silhouette_everywhere(control)
+    control.attach(object(), 400, FLOOR_Y, drop=False)
+    native.cursor_at = (400 + pet.PET_WIDTH / 2, FLOOR_Y + pet.PET_HEIGHT / 2)
+    run(control, clock, 0.1)
+    assert native.through[-1] is False
+    control.detach()  # hidden, then shown again: the same page
+    control.attach(object(), 400, FLOOR_Y, drop=False)
+    run(control, clock, 0.1)
+    assert native.through[-1] is False
+    control.detach(closed=True)  # a new window's page hasn't said yet
+    control.attach(object(), 400, FLOOR_Y, drop=False)
+    run(control, clock, 0.1)
+    assert native.through[-1] is True
+
+
+class Screens(FakeNative):
+    """Windows with screens of different scales: physical pixels, and a window has the scale of the screen
+    that holds most of it."""
+
+    def __init__(self, areas):
+        super().__init__()
+        self.areas = areas  # (physical area, scale), the main screen first
+
+    def scale(self, window):
+        if not self.placed:
+            return self.areas[0][1]
+        frame = self.placed[-1]
+
+        def held(area):
+            width = min(frame.x + frame.width, area.x + area.width) - max(frame.x, area.x)
+            height = min(frame.y + frame.height, area.y + area.height) - max(frame.y, area.y)
+            return max(0, width) * max(0, height)
+
+        return max(self.areas, key=lambda item: held(item[0]))[1]
+
+
+class ScaledHost(FakeHost):
+    """Places in the main screen's DIPs, as ``BuddyWindowHost`` gives them."""
+
+    def __init__(self, areas):
+        self.factor = areas[0][1]
+        super().__init__([ScreenArea(round(a.x / self.factor), round(a.y / self.factor), round(a.width / self.factor),
+                                     round(a.height / self.factor)) for a, _scale in areas])
+
+    def _factor(self):
+        return self.factor
+
+
+WIDE, SMALL = ScreenArea(0, 0, 3840, 2100), ScreenArea(3840, 0, 1920, 1040)
+MIXED = {"main at 150 %, second at 100 %": [(WIDE, 1.5), (SMALL, 1.0)],
+         "main at 100 %, second at 150 %": [(ScreenArea(0, 0, 1920, 1040), 1.0), (ScreenArea(1920, 0, 3840, 2100), 1.5)],
+         "main at 100 %, second at 200 %": [(ScreenArea(0, 0, 1920, 1040), 1.0), (ScreenArea(1920, 0, 2880, 1800), 2.0)]}
+
+
+def feet(native):
+    """Buddy's middle and feet on screen, in physical pixels, as the page draws it at its screen's scale."""
+    frame, scale = native.placed[-1], native.scale(None)
+    return frame.x + frame.width / 2, frame.y + frame.height - pet.FOOT * scale
+
+
+@pytest.mark.parametrize("areas", MIXED.values(), ids=MIXED.keys())
+def test_the_window_keeps_the_scale_of_the_screen_buddy_stands_on(areas):
+    """The wide window reaches onto the next screen long before Buddy does."""
+    native, host, clock = Screens(areas), ScaledHost(areas), Clock()
+    control = PetController(host, native, clock=clock, threaded=False)
+    edge = areas[1][0].x
+    for number, (area, scale) in enumerate(areas):
+        box = pet.PET_WIDTH * scale
+        # Against the shared edge and well away from it: Buddy whole on this screen.
+        for left in ((edge - box, edge - box - 300) if number == 0 else (edge, edge + 300)):
+            # A Buddy drawn smaller than its box keeps the box on the screen.
+            x = max((left + box / 2) / host.factor - pet.PET_WIDTH / 2, host.screens[number].x)
+            left = (x + pet.PET_WIDTH / 2) * host.factor - box / 2
+            y = (area.y + area.height) / host.factor - pet.PET_HEIGHT + pet.FOOT
+            control.attach(object(), x, y, drop=False)
+            run(control, clock, 0.3)
+            frame = native.placed[-1]
+            assert native.scale(None) == scale
+            assert (frame.width, frame.height) == (WINDOW_WIDTH * scale, WINDOW_HEIGHT * scale)
+            assert feet(native) == pytest.approx((left + box / 2, area.y + area.height), abs=1)
+            # The cursor on Buddy's middle is on Buddy's middle for the page too.
+            middle = (left + box / 2, frame.y + frame.height - pet.PET_HEIGHT * scale / 2)
+            _silhouette_everywhere(control)
+            native.cursor_at = middle
+            run(control, clock, 0.1)
+            assert native.through[-1] is False
+            assert control.state()["cursor"]["x"] == pytest.approx(pet.PET_WIDTH / 2, abs=1)
+            # Opening and closing the bubble moves nothing here either.
+            before = len(native.placed)
+            control.layout(True)
+            run(control, clock, 0.2)
+            control.layout(False)
+            run(control, clock, 0.2)
+            assert all(item == frame for item in native.placed[before:])
+
+
+def test_a_window_carried_to_a_screen_with_another_scale_takes_its_size_once_let_go():
+    areas = MIXED["main at 150 %, second at 100 %"]
+    native, host, clock = Screens(areas), ScaledHost(areas), Clock()
+    control = PetController(host, native, clock=clock, threaded=False)
+    control.attach(object(), 300, 300, drop=False)
+    control.drag("start")
+    native.placed.append(pet.Rect(4200, 100, WINDOW_WIDTH * 1.5, WINDOW_HEIGHT * 1.5))  # the page moves the window
+    control.moved(4200 / 1.5, 100 / 1.5)
+    before = len(native.placed)
+    run(control, clock, 0.3)
+    assert len(native.placed) == before  # nothing pulls at it in the person's hand
+    middle = feet(native)[0]
+    control.drag("end")
+    run(control, clock, 1.5)
+    assert native.placed[-1].width == WINDOW_WIDTH and feet(native) == pytest.approx((middle, 1040), abs=1)
+
+
+def test_a_larger_buddy_stands_whole_at_its_screens_edge():
+    areas = MIXED["main at 100 %, second at 200 %"]
+    native, host, clock = Screens(areas), ScaledHost(areas), Clock()
+    control = PetController(host, native, clock=clock, threaded=False)
+    control.attach(object(), 1920 + 2880 - pet.PET_WIDTH, 1800 - pet.PET_HEIGHT + pet.FOOT, drop=False)
+    run(control, clock, 0.3)
+    assert feet(native)[0] == 1920 + 2880 - pet.PET_WIDTH  # half its doubled width from the edge
+    assert control.state()["side"] == "left"

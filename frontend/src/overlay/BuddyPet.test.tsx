@@ -180,6 +180,22 @@ describe('BuddyPet', () => {
     frame.mockRestore();
   });
 
+  it('says again where Buddy takes clicks when the host missed it', async () => {
+    vi.useFakeTimers();
+    const { fake, requests } = platform();
+    const answer = vi.mocked(fake.buddyPet).getMockImplementation()!;
+    const hits = () => requests.filter(({ action }) => action === 'hit').length;
+    vi.mocked(fake.buddyPet).mockImplementation(async (request) => {
+      const result = await answer(request);
+      return request.action === 'hit' && hits() === 1
+        ? { status: 'unavailable', reason: 'stale_document' }
+        : result;
+    });
+    render(<Pet host={fake} />);
+    await act(() => vi.advanceTimersByTimeAsync(3000));
+    expect(hits()).toBe(2);
+  });
+
   it('opens a small menu on right-click', async () => {
     const { fake } = platform();
     render(<Pet host={fake} />);

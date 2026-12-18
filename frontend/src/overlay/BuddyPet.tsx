@@ -190,7 +190,11 @@ export function BuddyPet({
     const key = JSON.stringify(payload);
     if (key === lastMask.current) return;
     lastMask.current = key;
-    void platform.buddyPet(payload);
+    void platform.buddyPet(payload).then((result) => {
+      // Buddy takes no click until the host has it: again at the next look.
+      if (result.status !== 'ok' && lastMask.current === key)
+        lastMask.current = '';
+    });
   });
   useEffect(() => {
     const timer = window.setInterval(sendMask, MASK_EVERY_MS);

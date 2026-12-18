@@ -73,7 +73,8 @@ class _Windows:
         return self.wt.HWND(int(window.native.Handle.ToInt64()))
 
     def prepare(self, window: Any) -> bool:
-        """Real per-pixel alpha that still takes clicks (D11): no colour key, DWM glass behind the page."""
+        """Real per-pixel alpha (D11): no colour key, DWM glass behind the page. Clicks pass through until
+        ``set_click_through`` says otherwise."""
         try:
             import System
             from System.Drawing import Color
@@ -85,7 +86,7 @@ class _Windows:
             window.native.Invoke(System.Action(apply))
             hwnd = self._hwnd(window)
             style = self.user32.GetWindowLongPtrW(hwnd, self.GWL_EXSTYLE)
-            style = (style | self.WS_EX_LAYERED | self.WS_EX_TOOLWINDOW) & ~self.WS_EX_APPWINDOW & ~self.WS_EX_TRANSPARENT
+            style = (style | self.WS_EX_LAYERED | self.WS_EX_TOOLWINDOW | self.WS_EX_TRANSPARENT) & ~self.WS_EX_APPWINDOW
             self.user32.SetWindowLongPtrW(hwnd, self.GWL_EXSTYLE, style)
             self.user32.SetLayeredWindowAttributes(hwnd, 0, 255, self.LWA_ALPHA)
 
@@ -252,12 +253,12 @@ class _Mac:
         self.on_main = AppHelper.callAfter
 
     def prepare(self, window: Any) -> bool:
-        """pywebview's Cocoa window is already transparent and takes clicks: make the first one count,
-        and let the window go where it is put."""
+        """pywebview's Cocoa window is already transparent and takes clicks: none until
+        ``set_click_through`` says so, the first one counts, and the window goes where it is put."""
         try:
             _pet_windows_where_marked()
             setattr(window.native, _PET_WINDOW, True)
-            return True
+            return self.set_click_through(window, True)
         except Exception:
             logger.warning("Buddy pet: window setup failed", exc_info=True)
             return False

@@ -136,7 +136,7 @@ def test_overlay_url_and_window_options_never_expose_a_js_api() -> None:
     assert windows[0]["hidden"] and windows[0]["on_top"] and windows[0]["frameless"]
     assert "background_color" not in windows[1]
     assert not {"transparent", "shadow", "on_top", "hidden"} & set(windows[2])
-    assert windows[3] == {"title": "Buddy", "url": "u", "width": 168, "height": 176}
+    assert windows[3] == {"title": "Row-Bot Buddy", "url": "u", "width": 168, "height": 176}
     # With the OS helpers the Windows pet is transparent too (D11).
     assert overlay_window_options("u", platform="win32", transparent=True)[0]["transparent"] is True
 
@@ -375,6 +375,21 @@ class PetHelpers:
 
     def windows(self) -> list:
         return []
+
+    def scale(self, window: Any) -> float:
+        return 1.0
+
+
+def test_a_place_saved_before_the_update_is_still_buddys_place() -> None:
+    """5.5.1 and older saved Buddy's own place, for a window that was only as big as Buddy."""
+    saved = {"placement": "desktop", "visible": True, "overlay": {"x": 1300, "y": 900}}
+    harness = Harness(config=saved, pet_native=PetHelpers())
+    assert harness.host.open() is True
+    assert harness.host.mark_ready() is True
+    assert harness.host.pet.position() == (1300, 900)
+    placed = harness.host._pet_native.placed[0]
+    assert (placed.x + placed.width / 2, placed.y + placed.height) == (1300 + 168 / 2, 900 + 176)
+    assert (harness.config["overlay"]["x"], harness.config["overlay"]["y"]) == (1300, 900)
 
 
 def test_the_desktop_pets_window_opens_with_room_for_the_bubble_and_buddy_where_it_was_dropped() -> None:

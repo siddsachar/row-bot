@@ -20,8 +20,8 @@ find. 5.5.2 arrives through background updates. If the Updates page keeps loadin
   When Row-Bot waits for a plain yes or no, the pill asks with Deny and Approve. Row-Bot itself can't press them.
   Wherever the pill can't show (Row-Bot in a browser, Linux), the slim Stop bar still does.
 - **A peek when a reply is done** - a finished reply shows one short line beside the desktop pet ("Done: …"), which
-  fades after a few seconds. Click it to open the chat. Approvals, questions and problems still open the full bubble
-  at once.
+  fades after a few seconds. Click it to open Buddy's bubble and read the reply. Approvals, questions and problems
+  still open the full bubble at once.
 - **"Show me where"** - ask how or where to do something yourself and Row-Bot marks it on screen with numbered steps:
   circles, boxes, arrows and labels. It clicks and types nothing. Show again walks the steps from the first.
 - **Talk from the pet** - the microphone in Buddy's bubble starts Row-Bot Voice in Buddy's chat. On a Mac, with push

@@ -35,6 +35,8 @@ from .pet_host import PetController
 from .pet_native import PetNative
 
 OVERLAY_ROUTE = "/app-v2/buddy-overlay"
+#: As the stage's titles: computer use never counts it as an app's window.
+WINDOW_TITLE = "Row-Bot Buddy"
 READY_TIMEOUT_SECONDS = 2.0
 # Conversation ids the host accepts (the bridge's scope value).
 CONVERSATION_ID = re.compile(r"[A-Za-z0-9:_.-]{1,256}")
@@ -69,7 +71,7 @@ def overlay_window_options(
     """
 
     rich: dict[str, Any] = {
-        "title": "Buddy",
+        "title": WINDOW_TITLE,
         "url": url,
         "width": int(width),
         "height": int(height),
@@ -93,7 +95,7 @@ def overlay_window_options(
         for key, value in fallback.items()
         if key not in {"transparent", "shadow", "on_top", "hidden"}
     }
-    plain = {"title": "Buddy", "url": url, "width": int(width), "height": int(height)}
+    plain = {"title": WINDOW_TITLE, "url": url, "width": int(width), "height": int(height)}
     return [rich, fallback, minimal, plain]
 
 
@@ -321,7 +323,7 @@ class BuddyWindowHost:
             if self.window is window:
                 self.window = None
                 self.ready = False
-        self.pet.detach()
+        self.pet.detach(closed=True)
 
     def _start_pet(self, window: Any, *, drop: bool) -> None:
         """Give a shown pet window its live loop, from the remembered (or just dropped) spot."""
