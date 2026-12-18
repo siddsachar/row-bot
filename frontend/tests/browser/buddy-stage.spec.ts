@@ -286,12 +286,15 @@ for (const mode of ['light', 'dark'] as const) {
       const stop = page.getByRole('button', { name: 'Stop' });
       await expect(stop).toBeVisible();
       // One solid red Stop in both themes, white square.
-      const [background, colour] = await stop.evaluate((element) => {
-        const style = getComputedStyle(element);
-        return [style.backgroundColor, style.color];
-      });
-      expect(background).toBe('rgb(217, 45, 32)');
-      expect(colour).toBe('rgb(255, 255, 255)');
+      await expect(stop).toHaveCSS('background-color', 'rgb(217, 45, 32)');
+      await expect(stop).toHaveCSS('color', 'rgb(255, 255, 255)');
+      // The overlay has no app button styles: none may keep the browser's own.
+      for (const button of await pill.getByRole('button').all()) {
+        await expect(button).toHaveCSS('border-style', 'solid');
+        await expect(button).not.toHaveCSS('border-radius', '0px');
+        await expect(button).toHaveCSS('font-weight', '500');
+        expect((await button.boundingBox())!.height).toBe(30);
+      }
       if (state === 'waiting') {
         await expect(pill).toContainText('Send from Outlook?');
         await expect(
