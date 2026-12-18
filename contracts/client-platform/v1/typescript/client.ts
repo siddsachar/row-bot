@@ -1415,7 +1415,21 @@ function proofHeaders(proof?: SessionProof): Record<string, string> {
 }
 // Client pacing leaves headroom under the server's independently enforced
 // budgets. Pending work is bounded and abortable; no mutation is replayed.
-const budgets = new WeakMap<SessionProof, Map<string, {tokens:number; at:number; waiting:number; queue:object[]}>>();
+// Kept by session, not by proof: a page that reconnects resumes its session with a new proof, and the server
+// goes on counting where it was.
+type Bucket = {tokens:number; at:number; waiting:number; queue:object[]};
+const budgets = new Map<string, Map<string, Bucket>>();
+function refilled(session: string, lane: string): {rate:number; bucket:Bucket} {
+  let lanes = budgets.get(session);
+  if (!lanes) { lanes = new Map(); budgets.set(session, lanes); }
+  const [capacity, rate] = lane === 'terminal' ? [200, 100] : lane === 'query' ? [20, 2] : lane === 'view' ? [50, 4] : lane === 'media' ? [100, 20] : lane === 'observation' ? [100, 10] : [8, 1];
+  const now = performance.now();
+  let bucket = lanes.get(lane);
+  if (!bucket) { bucket = {tokens:capacity,at:now,waiting:0,queue:[]}; lanes.set(lane,bucket); }
+  bucket.tokens = Math.min(capacity, bucket.tokens + Math.max(0, now - bucket.at) * rate / 1000);
+  bucket.at = now;
+  return {rate, bucket};
+}
 async function pace(proof: SessionProof | undefined, path: string, method: string, signal?: AbortSignal, body?: unknown): Promise<void> {
   if (!proof) return;
   // An approval card reads what it asks about, a sent-files card what was
@@ -1467,11 +1481,7 @@ async function pace(proof: SessionProof | undefined, path: string, method: strin
   // them in the same lane, so what the client lets through it also answers.
   const media = method === 'GET' && /^(?:\/attachments\/[^/?]+(?:\/(?:thumbnail|webm))?|\/video-projects\/[^/?]+\/scenes\/[^/?]+\/frame|\/conversations\/[^/?]+\/(?:products\/[^/?]+\/images\/\d+|artifacts\/[^/?]+\/assets\/[^/?]+\/thumbnail)|(?:\/conversations\/[^/?]+)?\/buddy\/packs\/[^/?]+\/media\/[^/?]+)(?:\?|$)/.test(path);
   const lane = terminal ? 'terminal' : observation ? 'observation' : media ? 'media' : viewPost ? 'view' : method === 'GET' ? (view ? 'view' : 'query') : 'mutation';
-  let lanes = budgets.get(proof);
-  if (!lanes) { lanes = new Map(); budgets.set(proof, lanes); }
-  const [capacity, rate] = lane === 'terminal' ? [200, 100] : lane === 'query' ? [20, 2] : lane === 'view' ? [50, 4] : lane === 'media' ? [100, 20] : lane === 'observation' ? [100, 10] : [8, 1];
-  let bucket = lanes.get(lane);
-  if (!bucket) { bucket = {tokens:capacity,at:performance.now(),waiting:0,queue:[]}; lanes.set(lane,bucket); }
+  const {rate, bucket} = refilled(proof.client_session_id, lane);
   if (bucket.waiting >= 128) throw {code:'rate_limited'};
   // First come, first served: a request that is waiting is never overtaken by
   // a newer one, so a card read can't starve behind a stream of fresh reads.
@@ -1481,9 +1491,7 @@ async function pace(proof: SessionProof | undefined, path: string, method: strin
   try {
     while (true) {
       signal?.throwIfAborted();
-      const now = performance.now();
-      bucket.tokens = Math.min(capacity, bucket.tokens + Math.max(0, now - bucket.at) * rate / 1000);
-      bucket.at = now;
+      refilled(proof.client_session_id, lane);
       const ahead = bucket.queue.indexOf(turn);
       if (ahead === 0 && bucket.tokens >= 1) { bucket.tokens--; return; }
       await new Promise<void>((resolve,reject) => {
@@ -1515,7 +1523,10 @@ const query = (values: Record<string, string | number | undefined>) => '?' + new
 
 export async function handshake(baseUrl: string, body: Handshake, signal?: AbortSignal): Promise<HandshakeView> {
   validateWire<Handshake>('Handshake', body);
-  return jsonRequest(baseUrl, '/handshake', 'HandshakeView', undefined, 'POST', body, undefined, signal);
+  const view = await jsonRequest<HandshakeView>(baseUrl, '/handshake', 'HandshakeView', undefined, 'POST', body, undefined, signal);
+  // The server counts a sign-in as one of the session's reads. It never waits here, but the next reads make room.
+  refilled(view.client_session_id, 'query').bucket.tokens--;
+  return view;
 }
 export const listConversations = (base: string, proof: SessionProof, limit = 50, cursor?: string, signal?: AbortSignal, group = 'all'): Promise<ConversationPage> =>
   jsonRequest(base, '/conversations' + query({limit,cursor,group:group === 'all' ? undefined : group}), 'ConversationPage', proof, 'GET', undefined, undefined, signal);

@@ -4080,6 +4080,13 @@ export default function Conversation({
                     )}
                   </SkillOfferContext.Provider>
                 </TeachContext.Provider>
+              ) : id && state.status === 'disconnected' && !state.projection ? (
+                // Not loaded on this device yet: it may well have messages.
+                <div className="chat-empty">
+                  <p className="chat-empty-lede">
+                    This chat opens when Row-Bot reconnects.
+                  </p>
+                </div>
               ) : (
                 <ChatEmpty
                   conversationId={id}

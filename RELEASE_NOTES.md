@@ -218,6 +218,9 @@ it.
 - **No false "Row-Bot is offline"** - on the computer Row-Bot runs on, losing the network no longer says that Row-Bot
   is offline. It isn't, and the chat carries on. A phone or another computer that loses its network says so once, not
   twice. (#1520)
+- **A page that can't load says so in its place** - open a page while this device is offline and the sidebar stays,
+  with Try again on that page. It used to replace all of Row-Bot and tell you to restart it. A chat not loaded yet says
+  it opens when Row-Bot reconnects, and no longer looks empty. (#1524)
 - **Voice after a reload** - if the page closes or reloads while you talk, Talk starts again at once. It could say
   voice was busy for up to six minutes.
 - **Steps you opened stay open** - steps you open while Row-Bot works no longer close when the reply ends.

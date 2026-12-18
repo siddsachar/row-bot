@@ -50,3 +50,12 @@ export function reloadAfterUpdate(page: Page = window): () => Promise<void> {
   page.addEventListener('vite:preloadError', check);
   return check;
 }
+
+/** Whether Row-Bot can be reached right now. */
+export async function rowBotAnswers(): Promise<boolean> {
+  try {
+    return (await fetch('/app-v2/', { cache: 'no-store' })).ok;
+  } catch {
+    return false;
+  }
+}

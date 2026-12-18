@@ -159,6 +159,7 @@ it('explains disconnected conversation state, preserves the local draft, and res
           <Workspace />
           <GoTo to="/settings/models">To settings</GoTo>
           <GoTo to="/conversations/conversation-a">To the chat</GoTo>
+          <GoTo to="/conversations/conversation-b">To a new chat</GoTo>
         </OverlayProvider>
       </RuntimeContext.Provider>
     </MemoryRouter>,
@@ -188,6 +189,23 @@ it('explains disconnected conversation state, preserves the local draft, and res
     fireEvent.click(screen.getByRole('button', { name: 'To the chat' })),
   );
   expect(appPwaClient.getSnapshot().bannerShown).toBe(true);
+  // A chat this device never loaded: the banner is drawn there too.
+  await act(async () =>
+    fireEvent.click(screen.getByRole('button', { name: 'To a new chat' })),
+  );
+  expect(controller.getSnapshot().selectedConversationId).toBe(
+    'conversation-b',
+  );
+  expect(screen.getByText('Connection interrupted')).toBeVisible();
+  // Nor does it look like a new, empty chat.
+  expect(
+    screen.getByText('This chat opens when Row-Bot reconnects.'),
+  ).toBeVisible();
+  expect(screen.queryByText('What would you like to work on?')).toBeNull();
+  expect(appPwaClient.getSnapshot().bannerShown).toBe(true);
+  await act(async () =>
+    fireEvent.click(screen.getByRole('button', { name: 'To the chat' })),
+  );
   expect(screen.getByRole('button', { name: 'Reconnect' })).toBeEnabled();
   const composerReason = screen.getByText(
     'Reconnect to send. Your draft remains on this device.',

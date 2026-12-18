@@ -1685,6 +1685,10 @@ progress {
   overflow: hidden;
   padding: 0;
 }
+/* Settings pads its own pages; a page that couldn't load has only this. */
+.routed-view.settings-route > .state-message {
+  margin: 16px;
+}
 
 .compact-action,
 .workflow-card-actions .icon-button {
