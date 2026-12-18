@@ -82,9 +82,9 @@ find. 5.5.2 arrives through background updates. If the Updates page keeps loadin
 - **Documents from Knowledge** - Home › Knowledge has a Documents button, and an empty memory map offers Add
   documents. (#1489)
 - **Removing a document** - the bin on its row asks once and removes it there. The open page updates at once: it says
-  Removed instead of Completed, the searchable count goes down, and the status filter has Removed. (#1466, #PRN)
+  Removed instead of Completed, the searchable count goes down, and the status filter has Removed. (#1466, #1504)
 - **The documents list** - your newest documents come first, the panel to process a batch goes when you cancel it, and
-  when a batch needs a model you choose it right there. (#PRN)
+  when a batch needs a model you choose it right there. (#1504)
 - **Dates in the morning brief** - a birthday, deadline or renewal date you mention in a chat now reaches the morning
   brief's dates. (#1428)
 
