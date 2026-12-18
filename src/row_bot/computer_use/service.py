@@ -227,7 +227,7 @@ class ComputerUseService:
 
     SETTLE_SECONDS = 0.5
     # A tooltip over an action means something may still be opening in the app's own window. Paint froze for good
-    # when its controls were read 0.9 s after "Edit colours"; 4.5 s after it, and later, they read well.
+    # when its controls were read 1.3 s after "Edit colours"; 5.5 s after it, and later, they read well.
     OPENING_SECONDS = 4.0
     # How long a busy app gets to answer before its window is read, and how long one that didn't, twice, is let be.
     ANSWER_SECONDS = 5.0

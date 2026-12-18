@@ -221,8 +221,8 @@ def reads(desktop: FakeDesktop) -> int:
 
 
 def test_a_window_whose_dialog_is_still_opening_is_not_read(turn, desktop, painting, monkeypatch):
-    """Paint froze for good when its controls were read 0.9 s after "Edit colours" (18 Dec), as the tooltip showed;
-    every read from 4.5 s on was fine (17 Dec)."""
+    """Paint froze for good when its controls were read 1.3 s after "Edit colours" (18 Dec), as the tooltip showed;
+    every read from 5.5 s on was fine (17 Dec)."""
 
     clock, read, opened = turn.service._clock, desktop._get_window_state, []
 
