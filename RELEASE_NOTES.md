@@ -118,9 +118,9 @@ it.
   when a batch needs a model you choose it right there. (#1504)
 - **Why a document failed** - when the search model is the problem, a document says so and how to fix it: the key was
   refused, there's no credit left, the limit is reached, the provider can't be reached, or the model isn't there. It's
-  called damaged only when the file itself can't be read. Memory search and Rebuild give the same reasons. (#PRNUM)
+  called damaged only when the file itself can't be read. Memory search and Rebuild give the same reasons. (#1534)
 - **Process right after a start** - the first Process no longer fails with "Document settings couldn't be read".
-  (#PRNUM)
+  (#1534)
 - **Dates in the morning brief** - a birthday, deadline or renewal date you mention in a chat now reaches the morning
   brief's dates. (#1428)
 
@@ -186,7 +186,7 @@ it.
   with no camera no longer offers Camera 1. (#1508)
 - **Collapsed sidebar** - no sideways scrollbar under Buddy on Windows. (#1508)
 - **Long messages in Settings** - when an install or a check fails, the message gets its own line, and the text beside
-  the button stays readable. (#PRNUM)
+  the button stays readable. (#1534)
 - **Installs in Settings** - while a voice, Cua Driver or Row-Bot's browser installs, its button says what it's
   doing instead of "Checking…". (#1505)
 - **Buddy's Stop button** - the red Stop on Buddy's pill has the same shape as the buttons beside it. (#1501)
