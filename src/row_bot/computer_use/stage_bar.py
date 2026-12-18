@@ -75,6 +75,12 @@ class StageBar:
     def pid(self) -> int:
         return int(getattr(self._helper, "pid", 0) or 0)
 
+    @property
+    def reach(self) -> bool | None:
+        """Whether a Stop shows on the desktop in view (a Mac has several), or None when nobody says."""
+
+        return getattr(self._helper, "reach", None)
+
     def _pill_up(self) -> bool:
         return self._bus.surfaces()["pill"] > 0
 
@@ -129,9 +135,14 @@ class StageBar:
         self._cancel_fallback()
         self._helper.close()
         if asked:
-            self._later(TAUGHT_SECONDS if self._bus.marked() else CLOSE_AFTER_SECONDS, self._close_stage)
+            seq = self._bus.seq
+            self._later(TAUGHT_SECONDS if self._bus.marked() else CLOSE_AFTER_SECONDS, lambda: self._close_stage(seq))
 
-    def _close_stage(self) -> None:
+    def _close_stage(self, since: int) -> None:
+        if self._bus.marked_since(since):  # "Show again" drew them meanwhile: they stay as long as at first.
+            seq = self._bus.seq
+            self._later(TAUGHT_SECONDS, lambda: self._close_stage(seq))
+            return
         latest = next((event for event in self._bus.scene() if event["kind"] == "state"), None)
         if latest is not None and latest.get("state") == "done":
             try:

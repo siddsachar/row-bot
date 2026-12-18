@@ -154,9 +154,10 @@ class BlobReader:
         return ...
 
     def safe_tool_args(self, position: int) -> dict[str, Any]:
-        """Read only reviewed primitive tool arguments from one encoded map."""
+        """Read only reviewed primitive tool arguments from one encoded map, and whether a command scripts a Mac app
+        (never the command)."""
 
-        from row_bot.application.conversation_traces import SAFE_TOOL_CALL_ARG_KEYS
+        from row_bot.application.conversation_traces import SAFE_TOOL_CALL_ARG_KEYS, scripts_mac_app
 
         node = self.node(position)
         if node.kind != "map" or node.size > 64:
@@ -182,6 +183,10 @@ class BlobReader:
                     value = self._public_scalar(value_position, 180)
                     if value is not ...:
                         safe[key] = value
+            elif key == "command" and value_node.kind == "str":
+                self.blob.seek(value_node.body)
+                if scripts_mac_app(self._read(min(value_node.size, 1024)).decode("utf-8", errors="ignore")):
+                    safe["scripts_app"] = True
             current = self.end(value_position)
         return safe
 

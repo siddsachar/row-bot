@@ -24,8 +24,10 @@ it.
   fades after a few seconds. Click it to open Buddy's bubble and read the reply. Approvals, questions and problems
   still open the full bubble at once.
 - **"Show me where"** - ask how or where to do something yourself and Row-Bot marks it on screen with numbered steps:
-  circles, boxes, arrows and labels. It clicks and types nothing. Show again walks the steps from the first.
-  You can keep using the mouse meanwhile: marks don't wait for you, and each goes where its control is now. (#1511)
+  circles, boxes, arrows and labels. It clicks and types nothing. The marks go when the window moves, closes or is
+  covered, and Show again brings it forward and draws them afresh. If it can't, it says why.
+  You can keep using the mouse meanwhile: marks don't wait for you, and each goes where its control is now.
+  (#1511, #1525)
 - **Talk from the pet** - the microphone in Buddy's bubble starts Row-Bot Voice in Buddy's chat. On a Mac, with push
   to talk on, hold Control + Option + Space, Control + Shift + Space or F13 to talk. It needs no permission.
 - **Buddy steps aside** - Row-Bot's clicks pass through the desktop pet, and the pet hops clear of where Row-Bot is
@@ -60,7 +62,12 @@ it.
 - **Known limit** - in Paint, Row-Bot usually doesn't see the dialog that Edit colours opens. (#1514)
 - **Ctrl+A and other shortcuts in newer Windows apps** - they now work in apps such as the new Notepad. (#1511)
 - **Apps in full screen on a Mac** - Row-Bot switches to an app that is in full screen or on another desktop, and
-  Buddy's pill and marks show there too. If macOS doesn't switch, Row-Bot says why and what to do. (#1511)
+  Buddy's pill and marks show there too. If macOS doesn't switch, Row-Bot says why and what to do. When the app also
+  has a window on the desktop you're on, Row-Bot uses that one and says which. A Stop button always shows on the
+  desktop Row-Bot works on; if it can't, Row-Bot does nothing there. (#1511, #1525)
+- **macOS permissions, easier to follow** - Restart to finish, pressed in Settings, brings you back to Computer use
+  there, so you see it is done. When a command that scripts another Mac app doesn't return, its step says that macOS
+  may be asking for permission on the Mac's screen. (#1525)
 - **The right picture when Row-Bot asks** - "Let Row-Bot use Notepad" no longer shows a picture of the app used
   before. (#1511)
 - **Menus and dialogs** - computer use follows a menu or dialog that opens, such as Save As, and a window that closes

@@ -116,7 +116,10 @@
   "additionalProperties": false,
   "properties": {
     "action": {
-      "const": "computer_use.stop",
+      "enum": [
+        "computer_use.stop",
+        "computer_use.show_again"
+      ],
       "title": "Action",
       "type": "string"
     },

@@ -152,6 +152,43 @@ describe("Buddy's teach steps and the person's own buttons", () => {
     expect(replay(EMPTY_SCENE, 5)).toBe(EMPTY_SCENE);
   });
 
+  it('takes the marks away when their window changed, and draws new ones in their place', () => {
+    const circle = { kind: 'annotate', shape: 'circle' } as const;
+    const marked = [
+      event(1, { kind: 'state', state: 'acting' }),
+      event(2, { ...circle, rect: [10, 10, 40, 40], text: 'Here' }),
+      event(3, { kind: 'state', state: 'done' }),
+      event(4, { kind: 'lapse' }),
+    ];
+    const gone = play(marked, 1000);
+    expect(gone.lapsed).toBe('');
+    // Kept for "Show again", and the stage stays as long as it would have.
+    expect(gone.marks).toHaveLength(1);
+    expect(finished(gone)).toBe(false);
+    expect(
+      reduce(gone, event(5, { kind: 'lapse', text: 'Notepad is closed.' }), 2)
+        .lapsed,
+    ).toBe('Notepad is closed.');
+
+    const again = [
+      event(5, { kind: 'clear' }),
+      event(6, { ...circle, rect: [90, 10, 40, 40], text: 'Here' }),
+      event(7, { kind: 'replay' }),
+    ].reduce((scene, next) => reduce(scene, next, 5000), gone);
+    expect(again.lapsed).toBeNull();
+    expect(again.marks.map((item) => item.event.rect)).toEqual([
+      [90, 10, 40, 40],
+    ]);
+    expect(again.replayAt).toBe(5000);
+    // A mark of the same run replaces the ones that went.
+    const next = reduce(
+      gone,
+      event(5, { ...circle, rect: [0, 0, 9, 9] }),
+      5000,
+    );
+    expect([next.marks.length, next.lapsed]).toEqual([1, null]);
+  });
+
   it('dismisses one card and leaves the others', () => {
     const beats = storyboard('cards', display).map((beat) => beat.event);
     const scene = play(beats);

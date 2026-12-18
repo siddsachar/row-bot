@@ -94,6 +94,33 @@ def test_on_macos_the_pets_window_goes_where_it_is_put_even_past_the_menu_bar():
     assert main.constrainFrameRect_toScreen_(above, screen).origin.y < above.origin.y
 
 
+@pytest.mark.skipif(sys.platform != "darwin", reason="AppKit's panels are macOS's")
+def test_on_macos_the_stage_and_pill_are_panels_that_dont_activate_row_bot(monkeypatch):
+    """macOS shows no ordinary window of a Dock app over another app in full screen: the pill, with its Stop, was
+    missing there (T26). Only windows with the stage's titles are panels. No window is shown."""
+    import AppKit
+    from webview.platforms.cocoa import BrowserView
+
+    from row_bot.buddy import pet_native as module
+
+    def make(self, window):  # as pywebview makes its windows
+        self.window = BrowserView.WindowHost.alloc().initWithContentRect_styleMask_backing_defer_(
+            AppKit.NSMakeRect(0, 0, 200, 200), AppKit.NSWindowStyleMaskTitled, AppKit.NSBackingStoreBuffered, False)
+
+    monkeypatch.setattr(BrowserView, "__init__", make)
+    module._made_as_panels.cache_clear()
+    pet_native().float_over_apps(("Row-Bot pill",))
+    try:
+        pill = BrowserView(SimpleNamespace(title="Row-Bot pill")).window
+        main = BrowserView(SimpleNamespace(title="Row-Bot")).window
+    finally:
+        module._made_as_panels.cache_clear()
+
+    assert pill.isKindOfClass_(AppKit.NSPanel) and pill.styleMask() & AppKit.NSWindowStyleMaskNonactivatingPanel
+    assert not pill.hidesOnDeactivate() and not pill.canBecomeKeyWindow()
+    assert not main.isKindOfClass_(AppKit.NSPanel)
+
+
 def test_elsewhere_there_is_no_adapter_and_the_pet_stays_an_ordinary_window():
     assert pet_native("linux") is None
 
