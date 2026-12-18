@@ -41,6 +41,8 @@ find. 5.5.2 arrives through background updates. If the Updates page keeps loadin
 - **Fixed: Buddy flickering as its bubble opens** - the desktop pet jumped or blinked for a moment each time its
   bubble, peek or right-click menu opened or closed. Now Buddy stays exactly where it is, and the bubble eases in and
   out beside it, or just appears with reduced motion. Popping Buddy out no longer flashes a white box. (#1506)
+- **Fixed: Buddy on two screens (Windows)** - dragged between screens with different scaling, Buddy stays under the
+  cursor. It also no longer starts out behind other windows now and then. (#PRNUM)
 
 ### Computer Use
 
