@@ -1215,9 +1215,8 @@ def _ask_sign_ins(offered: list[dict[str, Any]], chat_provider: str) -> list[str
     """Ask the person once which of their sign-ins a new sandbox may use (SB4): the provider ids they chose. Only
     the person answers (a question is never an approval); nobody answering lends none. The chat's own provider,
     the least it needs to answer, is recommended."""
-    from langgraph.types import interrupt
-
     from row_bot import questions
+    from row_bot.tools.approval_gate import call_binding, person_answer
 
     ids, names = [item["provider_id"] for item in offered], [item["name"] for item in offered]
     kinds = {item["provider_id"]: item.get("how", "copied") for item in offered}
@@ -1252,7 +1251,9 @@ def _ask_sign_ins(offered: list[dict[str, Any]], chat_provider: str) -> list[str
         "header": "Sign-ins",
         "question": "Which of your sign-ins may the new sandbox use? Its chats answer with them.",
         "options": [option for option, _ids in choices]}]))
-    value = interrupt(item)
+    # Sign-ins are read again when the turn goes on: a choice only ever lends what its own card offered.
+    value = person_answer(item, binding=call_binding("sandbox_sign_ins", [item["questions"],
+                                                                          [chosen for _option, chosen in choices]]))
     if questions.outcome(value) != "answered":
         return []
     try:
@@ -1409,32 +1410,61 @@ def _sandbox_question(item: Any, view: dict[str, Any]) -> dict[str, Any]:
 def _sandbox_approval(item: Any, view: dict[str, Any]) -> dict[str, Any]:
     """An approval the sandbox waits on, as the approval card the person knows, named for the sandbox."""
     label = str(view.get("question") or view.get("action_label") or "An action")
-    detail = str(view.get("summary") or view.get("safe_argument_summary") or "")
+    detail = str(view.get("reason") or view.get("safe_argument_summary") or "")
     return {"tool": "sandbox", "label": label[:120], "question": _sandbox_asks(item, label, 240),
             "description": detail if detail and detail != label else label, "args": {},
             "sandbox": {"name": item.name,
                         "hint": "It goes ahead this once, in the sandbox, with whatever it's connected to."}}
 
 
+# New on every read of an approval, or about its buttons: no part of what it asks.
+_NOT_WHAT_IT_ASKS = frozenset({"nonce", "policy_revision", "repeatable", "rule_eligible"})
+
+
+def _sandbox_binding(item: Any, approval_id: str, view: dict[str, Any]) -> str:
+    """What the person's answer holds for: this sandbox, this approval, and everything it asks (its card and the
+    sandbox's digest of the whole request). Read again when the turn goes on, the same request gives the same
+    binding; a changed one is another question, asked again."""
+    from row_bot.tools.approval_gate import call_binding
+
+    asks = {key: value for key, value in view.items() if key not in _NOT_WHAT_IT_ASKS}
+    return call_binding("sandbox", {"sandbox": item.sandbox_id, "approval": approval_id, "asks": asks})
+
+
+def _sandbox_not_waiting(item: Any, approval_id: str) -> str:
+    return (f'"{item.name}" sandbox waits on no {approval_id or "such approval"} now: it was answered there, ran out '
+            "of time or was withdrawn, so no answer went from here. send with its chat and no message to see where "
+            "it stands.")
+
+
 def _sandbox_answer(item: Any, approval_id: str) -> str:
     """The person answers, in this chat, what one of the sandbox's chats waits on (SB5); never Row-Bot itself."""
-    from langgraph.types import interrupt
-
-    from row_bot import questions, sandbox_chat
+    from row_bot import sandbox_chat
 
     approval_id = approval_id.strip()
+    try:
+        return _sandbox_ask_and_answer(item, approval_id)
+    except (sandbox_chat.NoLongerWaiting, sandbox_chat.NoSuchChat):
+        return _sandbox_not_waiting(item, approval_id)
+
+
+def _sandbox_ask_and_answer(item: Any, approval_id: str) -> str:
+    from row_bot import questions, sandbox_chat
+    from row_bot.tools import approval_gate
+
     if item.status != "running":
         return f"\"{item.name}\" isn't running: what it waited on ended with it."
     waiting = sandbox_chat.signed_in(item.sandbox_id, lambda client: client.waiting())
     found = next((entry for entry in waiting if entry.approval_id == approval_id), None)
     if found is None:
-        return (f'"{item.name}" sandbox waits on no {approval_id or "such approval"} now: send with its chat and no '
-                "message to see.")
+        return _sandbox_not_waiting(item, approval_id)
+    # Read again when the turn goes on after the person answers: its nonce is new each time, and only sends the answer.
     view = sandbox_chat.signed_in(item.sandbox_id, lambda client: client.approval(approval_id))
+    binding = _sandbox_binding(item, approval_id, view)
     answers = None
     if view.get("questions"):
         card = _sandbox_question(item, view)
-        value = interrupt(card)
+        value = approval_gate.person_answer(card, binding=binding)
         if questions.outcome(value) not in {"answered", "skipped"}:
             return (f"Nobody answered, so it still waits: {approval_id}. Don't ask again unless the person brings it "
                     "up.")
@@ -1446,12 +1476,11 @@ def _sandbox_answer(item: Any, approval_id: str) -> str:
         approve = answers is not None
         done = "The person answered it." if approve else "The person skipped it."
     else:
-        from row_bot.tools import approval_gate
-
         # Only the person answers it, bound to exactly this card: no level, reviewer or allowance does.
-        approve, _line = approval_gate.person_approval(
-            _sandbox_approval(item, view), binding=f"{item.sandbox_id}:{approval_id}:{view.get('nonce')}",
-            reason="Only you answer what a sandbox waits on.")
+        approve, line = approval_gate.person_approval(
+            _sandbox_approval(item, view), binding=binding, reason="Only you answer what a sandbox waits on.")
+        if line == approval_gate.APPROVAL_CHANGED:  # Neither a yes nor a no to what it asks now.
+            return f"What it asks changed after the person answered, so it still waits: {approval_id}."
         # A no is the person's Deny, or a helper's card left a day: never said to be the person's own.
         done = ("Approval: the person approved it." if approve
                 else "Approval: not approved, so the sandbox's Row-Bot was told no.")

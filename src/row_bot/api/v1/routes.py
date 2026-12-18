@@ -12761,6 +12761,7 @@ def create_router(
                 "sandbox",
                 "sandbox_keep",
                 "policy_revision",
+                "action_digest",
             )
             if k in view
         }

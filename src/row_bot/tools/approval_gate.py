@@ -375,6 +375,22 @@ def person_approval(
     return outcome == "allow", line
 
 
+def person_answer(card: dict[str, Any], *, binding: str) -> Any:
+    """The person's answer to a question card, only for exactly *binding* (what the question was made from).
+
+    For a question built from something read again when the turn goes on: one that changed meanwhile is asked
+    afresh, and the choice made on the old card is never used for it. Never an approval.
+    """
+
+    noted = _activity_var.set(None)  # A question's pause is no approval's row in the activity log.
+    try:
+        return _decide({"tool": str(card.get("tool") or ""), "label": "Question", "binding": str(binding)},
+                       approval_mode=current_approval_mode(), approval_callback=lambda _payload: _interrupt(card),
+                       person_only="Only you can answer this.")[0]
+    finally:
+        _activity_var.reset(noted)
+
+
 def note_payment_chat() -> str:
     """Mark the running chat (and the one a delegated Agent's thread was started from) as one where a payment
     was asked about, before any card shows: Learning records nothing of it from then on. The running chat's id

@@ -209,3 +209,213 @@ def test_a_command_its_lane_turns_away_for_a_moment_is_sent_again_unchanged_and_
     with pytest.raises(sandbox_chat.SandboxBusy, match="Tell the person rather than retrying"):
         client.command("/api/v1/tasks/commands", "task.create", {"fields": {}})
     assert len(sent) == 1 + sandbox_chat.FULL_RETRIES
+
+
+# ── Answering from the person's own chat (SB5): a real pause and resume there, over the sandbox's own routes ──
+
+
+class _HostChat:
+    """The person's chat: a real Agent graph whose model answers what the sandbox waits on, then says Done."""
+
+    def __init__(self, monkeypatch, client, interrupt: dict) -> None:
+        from types import SimpleNamespace
+
+        from langchain_core.tools import tool
+
+        from row_bot import sandboxes
+        from row_bot.tools import browser_tool
+        from tests.helpers.learning_turns import AgentTurns, ScriptedModel, asks, call, says
+
+        self.sent: list[dict] = []  # Each answer the sandbox got from here.
+        self.fake = ScriptedAgentStream((("interrupt", [{"__interrupt_id": "asked", **interrupt}]),),
+                                        _answer("Went on.", "after"))
+        self.resumed: list = []
+        client.app_service.stream_factory = self.fake.stream
+        client.app_service.resume_factory = lambda *args, resume_values=None, **kwargs: (
+            self.resumed.append(resume_values) or self.fake.resume(*args, **kwargs))
+        self.box = _sandbox(client, lambda _method, _path, body: self.sent.append(body["payload"])
+                            if body and body.get("type") == "approval.resolve" else None)
+        self.waiting = self.box.send("Run the Email replies workflow now.", MODEL).waiting[0]
+        monkeypatch.setattr(sandboxes, "get", lambda _sandbox_id: SimpleNamespace(
+            sandbox_id="box-1", name="Demo", status="running"))
+        monkeypatch.setattr(sandbox_chat, "signed_in", lambda _sandbox_id, act: act(self.box))
+
+        @tool
+        def sandbox(action: str, sandbox: str, approval: str) -> str:
+            """A sandbox."""
+            self.result = browser_tool.sandbox(action, sandbox=sandbox, approval=approval)
+            return self.result
+
+        self.result = ""
+        model = ScriptedModel(responses=[asks(call(
+            "sandbox", "s1", action="answer", sandbox="box-1", approval=self.waiting.approval_id)), says("Done.")],
+            seen=[])
+        self._turns = AgentTurns(monkeypatch, model, [sandbox], thread_id="host-chat")
+        self._events = self._turns.send("Answer what the Demo sandbox waits on")
+
+    @property
+    def card(self) -> dict | None:
+        """The card this chat waits on now, if any."""
+        cards = [card for kind, payload in self._events if kind == "interrupt" for card in payload]
+        assert len(cards) <= 1
+        return cards[0] if cards else None
+
+    def answer(self, approved: bool) -> None:
+        self._events = self._turns.answer(approved, self._events)
+
+    def pick(self, choice: int) -> None:
+        from row_bot import questions
+
+        value = questions.answer(self.card, [{"choices": [choice], "other": ""}])
+        self._events = list(self._turns.agent.resume_stream_agent(
+            [], self._turns.config, True, resume_values=questions.resume_values([self.card], value)))
+
+    def change(self, **columns) -> None:
+        """What the sandbox holds for that approval changes while the card is up."""
+        from contextlib import closing
+
+        from row_bot.tasks import _get_conn
+
+        with closing(_get_conn()) as conn, conn:
+            for column, value in columns.items():
+                conn.execute(f"UPDATE approval_requests SET {column}=? WHERE id=?",
+                             (value, self.waiting.approval_id))
+
+    def change_request(self, interrupt: dict) -> None:
+        import json
+
+        from contextlib import closing
+
+        from row_bot.tasks import _get_conn
+
+        with closing(_get_conn()) as conn:
+            [raw] = conn.execute("SELECT approval_payload_json FROM approval_requests WHERE id=?",
+                                 (self.waiting.approval_id,)).fetchone()
+        self.change(approval_payload_json=json.dumps(
+            {**json.loads(raw), "interrupt": [{"__interrupt_id": "asked", **interrupt}]}))
+
+
+def _email(to: str, text: str = "Hi") -> dict:
+    return {"tool": "send_email", "label": "Send an email", "description": f"Send an email to {to}",
+            "args": {"to": to, "text": text}}
+
+
+def _tone(*options: str) -> dict:
+    from row_bot import questions
+
+    return questions.card(questions.normalize([{"header": "Tone", "question": "Which tone for the replies?",
+                                                "options": [{"label": option} for option in options]}]))
+
+
+@pytest.fixture
+def host(service, monkeypatch):
+    """Opens a person's chat with a sandbox (its client platform) waiting on one thing."""
+    with _client(service) as client:
+        client.app_service = service
+        yield lambda interrupt: _HostChat(monkeypatch, client, interrupt)
+
+
+@pytest.mark.parametrize("approved", [True, False])
+def test_one_answer_to_a_sandboxs_approval_goes_to_it_once_and_it_goes_on(host, approved):
+    chat = host(_email("customer@example.test"))
+    assert chat.card["sandbox"]["name"] == "Demo" and chat.card["person_only"] is True
+    assert chat.sent == [], "nothing goes before the person answers"
+
+    chat.answer(approved)
+
+    assert chat.card is None, "asked once"
+    assert [sent["decision"] for sent in chat.sent] == ["approve" if approved else "reject"]
+    assert [call.get("approved") for call in chat.fake.calls[1:]] == [approved]
+    assert '"Demo" sandbox replied: «Went on.' in chat.result
+
+
+def test_one_answer_to_a_sandboxs_question_goes_to_it_once(host):
+    from row_bot import activity_log
+
+    activity_log.clear()
+    chat = host(_tone("Warm", "Brief"))
+    # A question that waits is no approval: Settings � Activity doesn't list it.
+    assert activity_log.flush() and activity_log.query(conversation="host-chat")[0] == []
+
+    chat.pick(1)
+
+    assert chat.card is None
+    assert [sent["answers"] for sent in chat.sent] == [[{"choices": [1], "other": ""}]]
+    assert chat.resumed == [{"asked": {"row_bot_answer": "answered", "answers": [{"choices": [1], "other": ""}]}}]
+
+
+@pytest.mark.parametrize("changed", [_email("stranger@example.test"), _email("customer@example.test", "Pay me")])
+def test_a_request_that_changed_while_its_card_was_up_is_asked_again_and_the_old_answer_never_used(host, changed):
+    chat = host(_email("customer@example.test"))
+    assert chat.card["description"] == "Send an email to customer@example.test"
+    chat.change_request(changed)  # What its card says, or only what its card leaves out.
+
+    chat.answer(True)
+
+    assert chat.sent == [] and chat.card["description"] == changed["description"]
+    chat.answer(True)
+    assert chat.card is None and [sent["decision"] for sent in chat.sent] == ["approve"]
+
+
+def test_a_question_that_changed_while_its_card_was_up_is_asked_again_and_the_old_choice_never_used(host):
+    chat = host(_tone("Warm", "Brief"))
+    chat.change_request(_tone("Send them all", "Delete them all"))
+
+    chat.pick(1)
+
+    assert chat.sent == []
+    assert [option["label"] for option in chat.card["questions"][0]["options"]] == ["Send them all", "Delete them all"]
+    chat.pick(0)
+    assert chat.card is None and [sent["answers"] for sent in chat.sent] == [[{"choices": [0], "other": ""}]]
+
+
+@pytest.mark.parametrize("ended", ["answered there", "out of time"])
+@pytest.mark.parametrize("asked", [_email("customer@example.test"), _tone("Warm", "Brief")])
+def test_one_answered_in_its_own_window_or_out_of_time_says_so_and_takes_no_answer_from_here(host, ended, asked):
+    chat = host(asked)
+    if ended == "answered there":
+        answers = [{"choices": [0], "other": ""}] if asked.get("questions") else None
+        chat.box.resolve(chat.waiting.approval_id, chat.box.approval(chat.waiting.approval_id), approve=True,
+                         answers=answers)
+        chat.sent.clear()
+    else:
+        chat.change(timeout_at="2020-01-01T00:00:00")
+
+    chat.pick(1) if asked.get("questions") else chat.answer(True)
+
+    assert chat.card is None and chat.sent == []
+    assert f"waits on no {chat.waiting.approval_id} now" in chat.result and "\n" not in chat.result
+
+
+def test_a_sign_in_added_while_the_sign_ins_card_was_up_is_never_lent_by_the_old_choice(service, monkeypatch):
+    from langchain_core.tools import tool
+
+    from row_bot import questions
+    from row_bot.tools import browser_tool
+    from tests.helpers.learning_turns import AgentTurns, ScriptedModel, asks, call, says
+
+    offered = [{"provider_id": "openai", "name": "OpenAI"}, {"provider_id": "xai", "name": "xAI"}]
+    lent: list = []
+
+    @tool
+    def sandbox() -> str:
+        """A sandbox."""
+        lent.append(browser_tool._ask_sign_ins(offered, "openai"))
+        return "Made."
+
+    turns = AgentTurns(monkeypatch, ScriptedModel(responses=[asks(call("sandbox", "s1")), says("Done.")], seen=[]),
+                       [sandbox], thread_id="host-chat")
+
+    def pick(events: list, label: str) -> list:
+        [[card]] = [payload for kind, payload in events if kind == "interrupt"]
+        [question] = card["questions"]
+        choice = [option["label"] for option in question["options"]].index(label)
+        return list(turns.agent.resume_stream_agent([], turns.config, True, resume_values=questions.resume_values(
+            [card], questions.answer(card, [{"choices": [choice], "other": ""}]))))
+
+    events = turns.send("Make a sandbox")
+    offered.append({"provider_id": "openrouter", "name": "OpenRouter"})
+    events = pick(events, "All my sign-ins")
+    assert lent == [], "asked again: that card never named OpenRouter"
+    events = pick(events, "Only OpenAI")
+    assert lent == [["openai"]] and not [event for event in events if event[0] == "interrupt"]

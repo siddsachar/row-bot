@@ -11622,6 +11622,9 @@ class ApprovalView(WireModel):
     sandbox: SandboxAsking | None = None
     sandbox_keep: SandboxKeep | None = None
     policy_revision: Revision
+    # The whole request's own keyed digest, the same on every read until anything in it changes: an answer given
+    # elsewhere (a sandbox's, in the person's chat) is bound to it. The nonce is new on every read.
+    action_digest: str = Field(default="", max_length=128)
     nonce: str = Field(min_length=32, max_length=256)
 
 

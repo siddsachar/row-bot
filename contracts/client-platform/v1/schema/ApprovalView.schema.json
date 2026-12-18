@@ -606,6 +606,12 @@
   },
   "additionalProperties": false,
   "properties": {
+    "action_digest": {
+      "default": "",
+      "maxLength": 128,
+      "title": "Action Digest",
+      "type": "string"
+    },
     "action_label": {
       "default": "Requested action",
       "maxLength": 180,

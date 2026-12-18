@@ -225,6 +225,7 @@ class RecordedProtocolTrace:
             # counter. Preserve equality while retaining the decimal wire type.
             return self._policy_revisions.setdefault(value, str(len(self._policy_revisions) + 1))
         if key in {
+            "action_digest",
             "attestation",
             "csrf_token",
             "cursor",

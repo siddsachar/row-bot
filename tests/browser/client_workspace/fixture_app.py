@@ -3002,10 +3002,10 @@ def _sb5_card() -> dict:
     from row_bot.tools.browser_tool import _sandbox_approval
 
     view = {"action_label": "Send an email", "question": "", "questions": [],
-            "summary": "Reply to Ana Ortiz: \u201cYour order ships on Friday.\u201d"}
+            "reason": "Reply to Ana Ortiz: \u201cYour order ships on Friday.\u201d"}
     # As person_approval asks it: only the person answers, bound to this card.
     return {**_sandbox_approval(SimpleNamespace(name="Caf\u00e9 demo"), view), "person_only": True,
-            "binding": "box-0a1b2c3d:appr-1:" + "n" * 32}
+            "binding": "b" * 64}
 
 
 # The sandbox row's own Bring in and "Use in my Row-Bot" (X2) and a busy Save (L3-4): a sandbox shown running
