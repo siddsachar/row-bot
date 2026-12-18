@@ -685,13 +685,14 @@ def _spawn(work: Callable[[], None]) -> None:
 
 def _launch(ctx: Context, record: dict, background: bool) -> dict:
     """Reserve the plan, then run it here or on a background thread; the client polls ``read_plan``."""
+    from row_bot.runtime import admissions
     plan_id = record["plan_id"]
     with _plan_lock(plan_id), _LOCK:
         if plan_id in _RUNNING:
             raise PlanError("operation_pending")
         _RUNNING.add(plan_id)
     if not background:
-        return _run(ctx, record)
+        return admissions.work(_run, ctx, record)
     record.update(state="running", pause=None, message="")
     try:
         _save(record)
@@ -702,7 +703,7 @@ def _launch(ctx: Context, record: dict, background: bool) -> dict:
 
     def work() -> None:
         try:
-            _run(ctx, record)
+            admissions.work(_run, ctx, record)
         except PlanError as error:  # Cancelled or finished meanwhile; its record says so.
             logger.debug("Integration plan %s stopped: %s", plan_id, error.code)
     _spawn(work)

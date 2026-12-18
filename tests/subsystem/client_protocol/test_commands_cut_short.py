@@ -223,6 +223,16 @@ def test_its_page_gets_the_reason_not_a_failed_server(code):
     assert answer.status_code == 409 and f'"code":"{code}"'.encode() in answer.body
 
 
+def test_a_change_with_its_own_recovery_keeps_its_own_answer():
+    """An installer that failed for good says why, each time it is asked."""
+    kind, target = "mcp.runtime.install", "mcp:runtime:node"
+    failed = {"status": "partial", "code": "checksum_mismatch"}
+    command_id = claim(kind, target)
+    admissions.complete_command("person", command_id, {"command_id": command_id, **failed})
+
+    assert admissions.work(lambda: admissions.receipt("person", command_id)) == {"command_id": command_id, **failed}
+
+
 def test_a_first_answer_that_is_uncertain_is_still_given():
     def request():
         command_id = claim("channel.control", "settings:channel:slack")

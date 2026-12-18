@@ -255,7 +255,9 @@ def _cut_short(command_id: str) -> str:
     with reading() as conn:
         row = conn.execute("SELECT owner_id,key,type,status,owner_pid,owner_birth,cut_short FROM client_commands "
                            "WHERE command_id=?", (command_id,)).fetchone()
-    if row is None or row["status"] == "rejected" or row["status"] != "completed" and _keeps_target(row):
+    if row is None or row["status"] == "rejected" or _recovers_itself(row):  # Its own recovery says how it ended.
+        return ""
+    if row["status"] != "completed" and _running(row):
         return ""
     return str(row["cut_short"])
 

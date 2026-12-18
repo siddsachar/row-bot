@@ -281,6 +281,8 @@ it('stops waiting for a plugin change that was cut short', async () => {
     await screen.findByRole('button', { name: 'Check original plugin change' }),
   );
   await screen.findByText(/This was cut short/);
+  // The plugins are read again, as they are now.
+  await waitFor(() => expect(props.load).toHaveBeenCalledTimes(2));
   expect(
     screen.queryByRole('button', { name: 'Check original plugin change' }),
   ).toBeNull();
