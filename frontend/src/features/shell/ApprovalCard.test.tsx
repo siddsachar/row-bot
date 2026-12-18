@@ -1159,3 +1159,92 @@ it('shows the shortcut only where it works', async () => {
   const button = await screen.findByRole('button', { name: 'Change' });
   expect(button).not.toHaveAttribute('aria-keyshortcuts');
 });
+
+it('names what a sandbox asks for as its own card does, shows all of it, and says when it changed', async () => {
+  approval.mockResolvedValue({
+    ...view,
+    action_label: 'sandbox',
+    question: 'Demo sandbox asks: Workspace delete file',
+    reason: "Delete file: 'notes-552.txt'",
+    safe_argument_summary: '',
+    sandbox: {
+      name: 'Demo',
+      hint: 'It goes ahead this once, in the sandbox.',
+      action: 'workspace_delete_file',
+    },
+    changed: true,
+  });
+  render(
+    <ApprovalCard
+      id="approval-a"
+      conversationId="conversation-a"
+      onAllowInChat={vi.fn()}
+    />,
+  );
+
+  expect(
+    await screen.findByText('Demo sandbox asks: Delete a file'),
+  ).toBeVisible();
+  // Auto never answers for a sandbox, so its card doesn't offer it.
+  expect(
+    screen.queryByRole('button', { name: 'Use Auto in this chat' }),
+  ).toBeNull();
+  expect(screen.getByText(/notes-552\.txt/)).toBeVisible();
+  expect(
+    screen.getByText(/This changed while you were deciding/),
+  ).toBeVisible();
+  expect(screen.queryByText(/workspace_delete_file/)).toBeNull();
+});
+
+it('lists every action that one yes covers', async () => {
+  approval.mockResolvedValue({
+    ...view,
+    question: 'Allow these 2 actions?',
+    actions: ['Run shell command: npm test', "Delete file: 'notes.txt'"],
+    reason: "1. Run shell command: npm test\n2. Delete file: 'notes.txt'",
+    safe_argument_summary: '',
+  });
+  render(<ApprovalCard id="approval-a" conversationId="conversation-a" />);
+
+  expect(await screen.findByText('Allow these 2 actions?')).toBeVisible();
+  const items = screen.getAllByRole('listitem');
+  expect(items.map((item) => item.textContent)).toEqual([
+    'Run shell command: npm test',
+    "Delete file: 'notes.txt'",
+  ]);
+});
+
+it.each([
+  [
+    'echo ' + 'a'.repeat(900),
+    'There’s more than fits here. Read it all in Details.',
+  ],
+  [
+    'echo ' + 'a'.repeat(900) + '… (cut here: 20,039 characters in all)',
+    'This is 20,039 characters long, too long to show in full. Details shows how it starts.',
+  ],
+])('says when a text goes on past what it shows', async (reason, line) => {
+  approval.mockResolvedValue({ ...view, reason });
+  render(<ApprovalCard id="approval-a" conversationId="conversation-a" />);
+  expect(await screen.findByText(line)).toBeVisible();
+});
+
+it.each([
+  ['', 'There’s more than fits here. Read it all in Details.'],
+  [
+    '… (cut here: 9,000 characters in all)',
+    'Some of these are too long to show in full. Details shows how each starts, and how long it is.',
+  ],
+])('says when some of several actions go on past it', async (end, line) => {
+  approval.mockResolvedValue({
+    ...view,
+    question: 'Allow these 3 actions?',
+    actions: [
+      'Run shell command: npm test',
+      'b'.repeat(500),
+      'c'.repeat(500) + end,
+    ],
+  });
+  render(<ApprovalCard id="approval-a" conversationId="conversation-a" />);
+  expect(await screen.findByText(line)).toBeVisible();
+});

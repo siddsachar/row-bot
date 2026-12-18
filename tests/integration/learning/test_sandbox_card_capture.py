@@ -4,6 +4,7 @@ Learning, and approving it is no approval of Row-Bot's own either."""
 
 from __future__ import annotations
 
+import uuid
 from types import SimpleNamespace
 
 import pytest
@@ -27,7 +28,8 @@ class _Sandbox:
         return [] if self.resolved else [Waiting("appr-1", "approval", "Send an email", "To a customer", "chat-1")]
 
     def approval(self, approval_id: str) -> dict:
-        return {"nonce": "n" * 32, "revision": "3", "action_label": "Send an email", "summary": "To a customer",
+        # A new nonce on every read, as its real route gives it.
+        return {"nonce": uuid.uuid4().hex, "revision": "3", "action_label": "Send an email", "reason": "To a customer",
                 "question": "", "questions": []}
 
     def resolve(self, approval_id: str, view: dict, *, approve: bool, answers=None) -> None:

@@ -12,6 +12,7 @@ import threading
 import time
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
+from dataclasses import replace
 from pathlib import Path
 
 from row_bot.data_paths import get_row_bot_data_dir
@@ -88,7 +89,9 @@ _COLUMNS = ("id, payee_host, payee_name, currency, total_minor, items, way, orig
 
 def quote(payment: Payment, *, now: float | None = None, chat_id: str = "") -> Payment:
     """Record a payment as quoted; one already recorded under its id comes back as it is (never quoted twice).
-    *chat_id* is the conversation it was asked in ("" outside one)."""
+    *chat_id* is the conversation it was asked in ("" outside one). A turn that goes on after its card runs the tool
+    again, which makes the payment anew: the same one still waiting in this chat comes back, so the person's answer
+    finds exactly the payment its card asked about."""
 
     at = time.time() if now is None else now
     items = json.dumps([[item.name, item.price.minor, item.price.currency] for item in payment.items],
@@ -97,6 +100,13 @@ def quote(payment: Payment, *, now: float | None = None, chat_id: str = "") -> P
         found = db.execute(f"SELECT {_COLUMNS} FROM payments WHERE id = ?", (payment.id,)).fetchone()
         if found is not None:
             return _payment(found)
+        waiting = db.execute(f"SELECT {_COLUMNS} FROM payments WHERE chat_id = ? AND chat_id != '' AND "
+                             "status = 'quoted' AND reference = '' ORDER BY created_at DESC", (chat_id,)).fetchall()
+        for earlier in map(_payment, waiting):
+            if replace(earlier, id=payment.id) == payment:
+                # Asked about now: what is paid counts towards this month's limits, not the month it first waited in.
+                db.execute("UPDATE payments SET created_at = ?, updated_at = ? WHERE id = ?", (at, at, earlier.id))
+                return earlier
         db.execute(f"INSERT INTO payments ({_COLUMNS}, created_at, updated_at, chat_id) VALUES "
                    "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'quoted', '', '', ?, ?, ?)",
                    (payment.id, payment.payee.host, payment.payee.name, payment.total.currency,

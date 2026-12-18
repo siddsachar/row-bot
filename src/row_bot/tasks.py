@@ -36,6 +36,7 @@ import sqlite3
 import threading
 import uuid
 from collections.abc import Iterator
+from contextlib import closing
 from contextvars import ContextVar
 from datetime import datetime, timedelta
 from functools import wraps
@@ -4951,6 +4952,14 @@ def claim_conversation_approval(approval_id: str, approved: bool, *, expected_pa
         return dict(row) if changed else None
     finally:
         conn.close()
+
+
+@_publishes_live("approvals", "conversations")
+def unclaim_conversation_approval(approval_id: str) -> None:
+    """The answer was never used (its turn couldn't start): the approval waits for the person again."""
+    with closing(_get_conn()) as conn, conn:
+        conn.execute("UPDATE approval_requests SET status='pending',responded_at=NULL WHERE id=? "
+                     "AND resume_kind='conversation' AND status IN ('approved','denied')", (approval_id,))
 
 
 def _check_approval_timeouts() -> None:

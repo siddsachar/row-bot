@@ -5945,8 +5945,13 @@ def _readable(value, nested: bool = False) -> str:
 
 
 def _argument(value) -> str:
-    """One argument as the approval line writes it: ``'text'`` (quoted) or ``3``; a list or mapping in words."""
-    return repr(_readable(value)) if isinstance(value, (dict, list, tuple, set)) else repr(value)
+    """One argument as the approval line writes it: ``'text'`` (quoted) or ``3``; a list or mapping in words. A long
+    one says how long it is, so every argument shows: a long body never hides who it goes to."""
+    if isinstance(value, (dict, list, tuple, set)):
+        value = _readable(value)
+    if isinstance(value, str) and len(value) > 300:
+        value = f"{value[:300].rstrip()}… ({len(value):,} characters in all)"
+    return repr(value)
 
 
 def _enrich_description(tool_name: str, label: str, args_str: str, kwargs: dict) -> str:
@@ -5969,8 +5974,6 @@ def _enrich_description(tool_name: str, label: str, args_str: str, kwargs: dict)
                 return summary
         except Exception:
             pass
-    if len(args_str) > 300:
-        args_str = args_str[:300] + "…"
     return f"{label}: {args_str}"
 
 

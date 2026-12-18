@@ -156,6 +156,16 @@ find. 5.5.2 arrives through background updates. If the Updates page keeps loadin
 - **Installs in Settings** - while a voice, Cua Driver or Row-Bot's browser installs, its button says what it's
   doing instead of "Checking…". (#1505)
 - **Buddy's Stop button** - the red Stop on Buddy's pill has the same shape as the buttons beside it. (#1501)
+- **A sandbox's approvals and questions** - Approve, Deny or a choice in your main chat reaches the sandbox the first
+  time; the same card no longer comes back. The card now says what you approve: the file, the command or the address. A
+  request that changed while its card was up is asked again, and the card says so. (#1503)
+- **Approvals for several actions** - when Row-Bot asks for several actions at once, the card lists every one of them,
+  not only the first. A card with a long text shows how it starts and says there's more; Details has the rest. A card
+  with very long or very many actions no longer ends the reply. (#1503)
+- **Paying on a website** (Payments, preview) - your answer to the payment card counts the first time, and the shop's
+  button is pressed once. (#1503)
+- **Chats that message each other** - Deny on "Keep going?" now stops the message, and a chat that waited for your
+  answer still sends its reply back. (#1503)
 - **Links with brackets** - a link whose address has brackets, as many Wikipedia pages do, opens the right page and no
   longer leaves a stray bracket, in chats, cards and guides, spoken answers, and messages sent to Slack and Telegram.
   (#1500, #1507)
