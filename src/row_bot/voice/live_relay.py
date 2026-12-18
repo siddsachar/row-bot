@@ -269,10 +269,12 @@ async def run_live_socket(transport: Any, redeemed: Any, *, link: Any, receive: 
             task.cancel()
         if waiter is not None:
             waiter.cancel()
-        await asyncio.gather(*workers, *([waiter] if waiter is not None else []), return_exceptions=True)
-        if relay is not None:
-            try:
-                await relay.close()
-            except Exception:
-                logger.debug("Live voice relay close failed", exc_info=True)
-        transport.detach(redeemed, stop=stop_requested)
+        try:
+            await asyncio.gather(*workers, *([waiter] if waiter is not None else []), return_exceptions=True)
+            if relay is not None:
+                try:
+                    await relay.close()
+                except Exception:
+                    logger.debug("Live voice relay close failed", exc_info=True)
+        finally:  # However its end goes, it lets go of voice.
+            transport.detach(redeemed, stop=stop_requested)

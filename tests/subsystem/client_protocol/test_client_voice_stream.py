@@ -132,8 +132,44 @@ def test_a_reloaded_page_starts_voice_at_once_but_never_over_a_live_session(voic
     deadline = time.monotonic() + 10
     while (reply := voice.client.post(url, headers=reloaded, json=again)).status_code == 429:
         assert time.monotonic() < deadline
-        time.sleep(0.01)
+        time.sleep(0.5)  # Asked more often, the start's rate limit refuses it too.
     assert reply.status_code == 200, reply.text
+
+
+def test_a_voice_socket_cut_off_while_it_ends_still_lets_go_of_voice(voice):
+    import anyio
+
+    from row_bot.voice.client_duplex import run_socket_session, session_settings
+
+    started = _start(voice.client, voice.headers, voice.conversation, voice.body)
+    redeemed = voice.service.talk.redeem(started["ticket"])
+
+    async def cut_off() -> None:
+        ready = anyio.Event()
+
+        class Link:
+            async def send_event(self, event: dict) -> None:
+                if event["type"] == "ready":
+                    ready.set()
+
+            async def send_audio(self, segment: int, pcm16: bytes) -> None:
+                pass
+
+        async def revalidate() -> None:
+            pass
+
+        async def run() -> None:
+            await run_socket_session(voice.service.talk, redeemed, link=Link(), receive=anyio.sleep_forever,
+                                     validate=lambda: None, revalidate=revalidate, settings=session_settings())
+
+        async with anyio.create_task_group() as group:
+            group.start_soon(run)
+            await ready.wait()
+            group.cancel_scope.cancel()  # Every wait in its clean-up is refused too.
+
+    anyio.run(cut_off)
+    _, reloaded = bootstrap(voice.client)  # The same person's new page.
+    _start(voice.client, reloaded, voice.conversation, {**voice.body, "request_id": str(uuid4())})
 
 
 def test_another_devices_voice_session_is_never_taken_over(voice):
