@@ -629,8 +629,9 @@
 @media (prefers-reduced-motion: reduce) {
   .settings-page-content [data-search-hit='true'] {
     animation: none;
+    /* Inside, as the glow's ring: a clipped surface cuts off one outside. */
     outline: 2px solid var(--accent-solid);
-    outline-offset: 4px;
+    outline-offset: -2px;
   }
 }
 

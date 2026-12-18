@@ -2600,14 +2600,107 @@ it('the search model says its size, then how far its download is (N28)', async (
   );
   fireEvent.click(screen.getByText('Advanced'));
   expect(await screen.findByText('671 MB download')).toBeVisible();
-  fireEvent.click(screen.getByRole('button', { name: 'download local model' }));
+  fireEvent.click(
+    screen.getByRole('button', { name: 'download search model' }),
+  );
   expect(
     await screen.findByText('50% of 671 MB', undefined, { timeout: 3000 }),
   ).toBeVisible();
   await act(async () => finish());
   expect(
-    await screen.findByText('download local model completed.'),
+    await screen.findByText('download search model completed.'),
   ).toBeVisible();
+});
+
+it.each([
+  ['missing', ['Download']],
+  ['loading', []],
+  ['failed', ['Retry', 'Repair']],
+  ['cached', ['Repair']],
+  ['ready', ['Repair']],
+] as const)(
+  'a search model that is %s offers only what fits',
+  (state, offered) => {
+    mutation.page = 'documents';
+    render(
+      <DocumentEmbeddingSnapshot
+        snapshot={{
+          ...snapshot.documents,
+          local_runtime: { state, detail: "It didn't load." },
+        }}
+        mutation={mutation}
+      />,
+    );
+    fireEvent.click(screen.getByText('Advanced'));
+    const row = screen
+      .getByText('Search model files')
+      .closest<HTMLElement>('[data-setting-anchor]')!;
+    expect(
+      within(row)
+        .queryAllByRole('button')
+        .map((button) => button.textContent),
+    ).toEqual(offered);
+    expect(row).not.toHaveTextContent(/cache|recall|index/);
+  },
+);
+
+it('while the search model is repaired, its row shows only the progress', async () => {
+  mutation.page = 'documents';
+  mutation.downloads = vi.fn(async () => ({
+    schema_version: 1 as const,
+    downloads: [
+      {
+        field: 'local_model.repair' as const,
+        total_bytes: 671_401_370,
+        done_bytes: 335_700_685,
+        running: true,
+      },
+    ],
+  }));
+  render(
+    <DocumentEmbeddingSnapshot
+      snapshot={{
+        ...snapshot.documents,
+        local_runtime: { state: 'failed', detail: "It didn't load." },
+      }}
+      mutation={mutation}
+    />,
+  );
+  fireEvent.click(screen.getByText('Advanced'));
+  expect(await screen.findByText('50% of 671 MB')).toBeVisible();
+  const row = screen
+    .getByText('Search model files')
+    .closest<HTMLElement>('[data-setting-anchor]')!;
+  expect(within(row).queryByRole('button')).toBeNull();
+  expect(within(row).queryByText("Couldn't load")).toBeNull();
+});
+
+it('a search model that loads is followed until it is ready', async () => {
+  vi.useFakeTimers();
+  try {
+    mutation.page = 'documents';
+    const ready = {
+      ...snapshot,
+      documents: {
+        ...snapshot.documents,
+        local_runtime: { state: 'ready' as const, detail: 'Loaded.' },
+      },
+    };
+    mutation.refreshSnapshot = vi.fn(async () => ready);
+    render(
+      <DocumentEmbeddingSnapshot
+        snapshot={{
+          ...snapshot.documents,
+          local_runtime: { state: 'loading', detail: '' },
+        }}
+        mutation={mutation}
+      />,
+    );
+    await act(() => vi.advanceTimersByTimeAsync(2000));
+    expect(mutation.onSnapshot).toHaveBeenCalledWith(ready);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it('says to download the search model rather than show documents as searchable', () => {
@@ -2737,7 +2830,7 @@ it('renders editable document, tool, and preference owners', async () => {
     screen.getByRole('button', { name: 'Rebuild document index' }),
   ).toBeEnabled();
   expect(
-    screen.getByRole('button', { name: 'repair local model' }),
+    screen.getByRole('button', { name: 'repair search model' }),
   ).toBeEnabled();
   fireEvent.click(
     screen.getByRole('button', { name: 'Rebuild document index' }),

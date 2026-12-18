@@ -119,6 +119,8 @@ it.
 - **Why a document failed** - when the search model is the problem, a document says so and how to fix it: the key was
   refused, there's no credit left, the limit is reached, the provider can't be reached, or the model isn't there. It's
   called damaged only when the file itself can't be read. Memory search and Rebuild give the same reasons. (#1534)
+- **Search model files** - Settings › Documents › Advanced offers Download, or Retry and Repair, only when it fits, and
+  shows only the progress while the model downloads. (#1534)
 - **Process right after a start** - the first Process no longer fails with "Document settings couldn't be read".
   (#1534)
 - **Dates in the morning brief** - a birthday, deadline or renewal date you mention in a chat now reaches the morning

@@ -112,10 +112,10 @@ def fallback_next_action(code: str) -> str:
     if code == "memory_index_pending":
         return ("It catches up by itself. If this keeps showing, open Settings › Documents › Advanced, "
                 "then under Memory index choose Rebuild.")
+    if code == "local_model_timeout":
+        return "It may still be loading: try again in a minute. If this keeps showing, restart Row-Bot."
     if code == "local_model_missing":
         action = "under Search model files choose Download"
-    elif code == "local_model_timeout":
-        action = "under Search model files choose Retry"
     elif code in {"memory_index_missing", "memory_index_stale"}:
         action = "under Memory index choose Rebuild"
     else:

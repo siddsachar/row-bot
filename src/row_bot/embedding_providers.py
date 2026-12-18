@@ -416,11 +416,11 @@ def _classify_local_load_error(exc: Exception) -> tuple[str, str]:
     if isinstance(exc, ImportError):  # Its packages are installed (checked first): they failed to load (RM4).
         return (
             _IMPORT_FAILED,
-            "The local embedding runtime didn't load. Row-Bot tries again shortly; restart it if this stays.",
+            "The search model's software didn't load. Row-Bot tries again shortly; restart it if this stays.",
         )
     return (
         "local_model_failed",
-        "The cached local embedding model could not be loaded.",
+        "The search model's files are here, but it didn't load.",
     )
 
 

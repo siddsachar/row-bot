@@ -870,6 +870,7 @@ function ReviewedSettingsAction({
   busyText,
   showSize = false,
   icon,
+  onRunning,
   value = true,
 }: {
   mutation: SettingsMutationIO;
@@ -894,6 +895,8 @@ function ReviewedSettingsAction({
   /** An install says how big its download is, where nothing else on the row does. */
   showSize?: boolean;
   icon?: ReactNode;
+  /** Told when it starts and ends, also when another page started it: the row's other actions step aside. */
+  onRunning?: (running: boolean) => void;
 }) {
   const tunnelRecovery =
     field === 'tunnel.start_main' || field === 'tunnel.stop_main';
@@ -935,6 +938,11 @@ function ReviewedSettingsAction({
   // "Check again" is for an outcome Row-Bot doesn't know, never for one it is waiting for.
   const unconfirmed = Boolean(pendingCommand) && !sending;
   const download = useSettingsDownload(field, sending, mutation);
+  const inProgress = busy || Boolean(download?.running);
+  useEffect(() => {
+    onRunning?.(inProgress);
+    return () => onRunning?.(false);
+  }, [inProgress, onRunning]);
 
   async function runAction() {
     if (running.current || pendingCommand) return;
@@ -6413,6 +6421,18 @@ function healthWords(state: string, model = false) {
     (model && MODEL_WORDS[key]) || INDEX_WORDS[key] || humanizeToken(state)
   );
 }
+const MODEL_LOADING_MS = 2000;
+function modelFilesHelp({ state, detail }: { state: string; detail: string }) {
+  const use =
+    'Row-Bot uses them to search your documents and memories by meaning.';
+  return state === 'missing'
+    ? `${use} It only downloads them when you press Download.`
+    : ['failed', 'unavailable'].includes(state)
+      ? `${detail} Repair downloads the files again.`
+      : state === 'loading'
+        ? use
+        : `${use} Repair downloads them again, if search stops working.`;
+}
 function healthTone(state: string): 'success' | 'warning' | undefined {
   return ['current', 'cached', 'ready', 'loaded'].includes(state)
     ? 'success'
@@ -6441,6 +6461,21 @@ export function DocumentEmbeddingSnapshot({
     if (!mutation.drafts.has(mutation.page, 'embedding.provider'))
       setProvider(embedding.provider);
   }, [embedding.provider, mutation.drafts, mutation.page]);
+  // Its files are on their way (Download or Repair).
+  const [fetching, setFetching] = useState(false);
+  // It loads in the background, after a download too: the page follows it.
+  const loading = snapshot.local_runtime?.state === 'loading';
+  const { refreshSnapshot, onSnapshot } = mutation;
+  useEffect(() => {
+    if (!loading || !refreshSnapshot) return;
+    const timer = window.setInterval(
+      () => void refreshSnapshot().then(onSnapshot, () => undefined),
+      MODEL_LOADING_MS,
+    );
+    return () => window.clearInterval(timer);
+    // Once for each load, not for each new snapshot's callbacks.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loading]);
   if (snapshot.availability !== 'available')
     return (
       <SettingsGroup title="Search" anchor="embedding">
@@ -6473,6 +6508,7 @@ export function DocumentEmbeddingSnapshot({
   const local = provider === 'local';
   // Searching needs the search model on this computer: until it is downloaded the header says so.
   const modelMissing = localRuntime.state === 'missing';
+  const modelFailed = ['failed', 'unavailable'].includes(localRuntime.state);
   return (
     <>
       <SettingsStatus
@@ -6634,47 +6670,60 @@ export function DocumentEmbeddingSnapshot({
             <SettingsItem
               label="Search model files"
               anchor="search-model-files"
-              help={`${localRuntime.detail} Normal recall never downloads a model; saving a field does not rebuild either index.`}
+              help={modelFilesHelp(localRuntime)}
               bind={false}
               status={
-                <StatusLine tone={healthTone(localRuntime.state)}>
-                  {healthWords(localRuntime.state, true)}
-                </StatusLine>
+                fetching ? undefined : (
+                  <StatusLine tone={healthTone(localRuntime.state)}>
+                    {healthWords(localRuntime.state, true)}
+                  </StatusLine>
+                )
               }
               control={
-                <>
-                  <ReviewedSettingsAction
-                    mutation={mutation}
-                    field="local_model.retry"
-                    label="retry local load"
-                    text="Retry"
-                    description="Retry loading the selected model from the existing on-device cache."
-                    presentation="button"
-                  />
+                // What fits its state: it loads by itself, and while its files download there's only their progress.
+                modelMissing ? (
                   <ReviewedSettingsAction
                     mutation={mutation}
                     // Another model has another size.
                     key={`download ${embedding.local_model}`}
                     field="local_model.download"
-                    label="download local model"
+                    label="download search model"
                     text="Download"
                     busyText="Downloading…"
-                    showSize={modelMissing}
-                    description="Download the selected embedding model. This requires network access."
+                    showSize
+                    description="Download the search model's files."
                     presentation="button"
+                    onRunning={setFetching}
                   />
-                  <ReviewedSettingsAction
-                    mutation={mutation}
-                    key={`repair ${embedding.local_model}`}
-                    field="local_model.repair"
-                    label="repair local model"
-                    text="Repair"
-                    busyText="Downloading…"
-                    description="Replace the selected model's cached files. This requires network access."
-                    variant="danger"
-                    presentation="button"
-                  />
-                </>
+                ) : localRuntime.state === 'loading' ? undefined : (
+                  <>
+                    {modelFailed && !fetching && (
+                      <ReviewedSettingsAction
+                        mutation={mutation}
+                        field="local_model.retry"
+                        label="retry loading the search model"
+                        text="Retry"
+                        busyText="Loading…"
+                        icon={<RotateCw size={16} aria-hidden />}
+                        description="Load the search model again from its files."
+                        presentation="button"
+                      />
+                    )}
+                    <ReviewedSettingsAction
+                      mutation={mutation}
+                      key={`repair ${embedding.local_model}`}
+                      field="local_model.repair"
+                      label="repair search model"
+                      text="Repair"
+                      busyText="Downloading…"
+                      showSize
+                      icon={<Wrench size={16} aria-hidden />}
+                      description="Download the search model's files again."
+                      presentation="button"
+                      onRunning={setFetching}
+                    />
+                  </>
+                )
               }
             />
           )}
