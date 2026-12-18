@@ -14,6 +14,7 @@ export const STORYBOARDS = [
   'paused',
   'approval',
   'teach',
+  'lapsed',
   'cards',
 ] as const;
 export type StoryboardName = (typeof STORYBOARDS)[number];
@@ -220,6 +221,13 @@ function drafts(name: StoryboardName, d: Box): Array<[number, Draft]> {
             { ...mid(PLACES.send), ...busy('reply') },
           ),
         ],
+      ];
+    case 'lapsed':
+      // Teach mode's marks, taken away because their window changed, and "Show again" that couldn't.
+      return [
+        ...drafts('teach', d),
+        [3000, { kind: 'lapse', text: '' }],
+        [3100, { kind: 'lapse', text: 'The Microsoft Edge window is closed.' }],
       ];
     case 'teach': {
       const page = 'Settings – Microsoft Edge';

@@ -158,7 +158,7 @@ def test_whisper_install_uses_the_saved_size(monkeypatch):
     class FakeVoice:
         whisper_size = "small"
 
-        def install_whisper_model(self):
+        def install_whisper_model(self, progress=None):
             calls.append(self.whisper_size)
 
     fake = FakeVoice()

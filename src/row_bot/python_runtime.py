@@ -23,7 +23,9 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 VERSION = "3.13"
-SIZE_BYTES = 70_000_000
+# The download (uv's python-build-standalone archive of 3.13, December 2026), and the room it needs unpacked.
+DOWNLOAD_BYTES = {"win32": 22_000_000, "darwin": 25_000_000}.get(sys.platform, 35_000_000)
+DISK_BYTES = 100_000_000
 HOST = "github.com"
 INSTALL_SECONDS = 20 * 60
 _FOLDER = "python"
@@ -45,7 +47,7 @@ def install_root() -> Path:
 
 
 def size_words() -> str:
-    return f"about {round(SIZE_BYTES / 1_000_000)} MB"
+    return f"about {round(DOWNLOAD_BYTES / 1_000_000)} MB"
 
 
 def installed() -> dict[str, str] | None:
@@ -198,7 +200,7 @@ def install() -> dict[str, str]:
             return found
         root = install_root()
         root.mkdir(parents=True, exist_ok=True)
-        disk_space.require(root, SIZE_BYTES)
+        disk_space.require(root, DOWNLOAD_BYTES + DISK_BYTES)
         cache = root / ".uv-cache"
         # Only this folder: no shims in ~/.local/bin, no Windows registry entry, no user or project uv config,
         # and never a virtual environment that happens to be active (uv would find that first).

@@ -11,7 +11,7 @@ import {
   type ReactNode,
 } from 'react';
 import { createPortal } from 'react-dom';
-import { Link, useNavigate } from 'react-router-dom';
+import { useLocation, Link, useNavigate } from 'react-router-dom';
 import type {
   AttachmentView,
   ClientError,
@@ -441,6 +441,7 @@ export default function Conversation({
     live: LiveVoiceProvider[];
     dictateReason: string;
     talkReason: string;
+    talkNeeds: string;
   }>({
     key: '',
     dictate: false,
@@ -448,9 +449,18 @@ export default function Conversation({
     live: [],
     dictateReason: voiceReasons.checking,
     talkReason: voiceReasons.checking,
+    talkNeeds: '',
   });
   // Read once per settled server identity, once the first screen is up, so
-  // it never competes with open, subscribe or the conversation's reads (B29).
+  // it never competes with open, subscribe or the conversation's reads (B29),
+  // and again on coming back to the chat while Talk still needs a model: it
+  // may have been installed in Settings meanwhile.
+  const { pathname } = useLocation();
+  const [voiceReads, setVoiceReads] = useState(0);
+  const readVoiceAgain = useEffectEvent(() => {
+    if (voiceExposure.talkNeeds) setVoiceReads((reads) => reads + 1);
+  });
+  useEffect(() => readVoiceAgain(), [pathname]);
   const settledIdentity = useSettledIdentity();
   const backgroundReady = useBackgroundReady();
   useEffect(() => {
@@ -471,23 +481,31 @@ export default function Conversation({
               value.reason === 'available'
                 ? 'Dictate'
                 : voiceReasons.dictateOff,
-            talkReason:
-              value.talk_reason === 'available' ? 'Talk' : voiceReasons.talkOff,
+            talkReason: value.talk_available ? 'Talk' : voiceReasons.talkOff,
+            talkNeeds:
+              value.talk_available && value.talk_reason !== 'available'
+                ? (value.talk_reason ?? '')
+                : '',
           });
       })
       .catch(() => {
         if (!abort.signal.aborted)
-          setVoiceExposure({
-            key: voiceHostKey,
-            dictate: false,
-            talk: false,
-            live: [],
-            dictateReason: voiceReasons.unread,
-            talkReason: voiceReasons.unread,
-          });
+          setVoiceExposure((known) =>
+            known.key === voiceHostKey
+              ? known
+              : {
+                  key: voiceHostKey,
+                  dictate: false,
+                  talk: false,
+                  live: [],
+                  dictateReason: voiceReasons.unread,
+                  talkReason: voiceReasons.unread,
+                  talkNeeds: '',
+                },
+          );
       });
     return () => abort.abort();
-  }, [controller, settledIdentity, backgroundReady]);
+  }, [controller, settledIdentity, backgroundReady, voiceReads]);
   const [busy, setBusy] = useState(false);
   /** Reading what became of a send that was never confirmed, at the person's press. */
   const [checking, setChecking] = useState(false);
@@ -4924,6 +4942,7 @@ export default function Conversation({
                           composerRef.current?.focus({ preventScroll: true })
                         }
                         unavailableReason={voiceExposure.talkReason}
+                        needs={voiceExposure.talkNeeds}
                         liveProviders={
                           voiceExposure.key === voiceHostKey
                             ? voiceExposure.live

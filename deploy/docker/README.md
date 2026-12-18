@@ -304,7 +304,7 @@ Interactive downloads chosen later by the owner are kept in the named volume:
 Whisper, Kokoro, embedding, and other model files are not baked into the image.
 The same first-run flow is used by Docker, desktop, and source installs. It
 clearly discloses and selects **Mixedbread Embed Large v1**, the recommended
-private knowledge model, as a checked-by-default 675 MB download. It is separate
+private knowledge model, as a checked-by-default 671 MB download. It is separate
 from the chat model and provides semantic memory and document search. The
 download starts only when the owner finishes setup and can be skipped; bounded
 lexical and graph recall continue until it is installed later from

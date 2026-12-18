@@ -1,9 +1,9 @@
 """Narration for Show Row-Bot how (C3): transcribed on this computer only, never kept as audio.
 
-A fake ffmpeg (the decoder's runner) and a fake local speech model stand in: nothing is installed
-or downloaded. What's checked: the bounds; without a local model or ffmpeg there is no narration
+A fake decoder and a fake local speech model stand in: nothing is installed
+or downloaded. What's checked: the bounds; without a local model there is no narration
 (and never a cloud one, even when Dictate or Talk use one); the words go to the steps they were
-said around; the audio reaches ffmpeg through a pipe and no file is written; a secret step keeps
+said around; the audio reaches the decoder through a pipe and no file is written; a secret step keeps
 no words; secrets and long numbers said aloud are taken out.
 """
 
@@ -70,14 +70,14 @@ def setup(monkeypatch, tmp_path):
     piped: list[dict] = []
     seconds = [30]
 
-    def ffmpeg(command, **options):
+    def decoder(command, **options):
         piped.append({"command": command, "input": options.get("input")})
         # Each second of decoded audio carries one letter, A, B, C…
         pcm = b"".join(bytes([65 + index % 26]) * SECOND for index in range(seconds[0]))
         return SimpleNamespace(returncode=0, stdout=pcm)
 
     service = BrowserLocalVoiceService(voice_service=Voice(model), tts_service=SimpleNamespace(),
-                                       runner=ffmpeg, ffmpeg_path="ffmpeg")
+                                       runner=decoder)
     browser_local._set_browser_local_voice_service_for_tests(service)
     monkeypatch.setattr(providers, "load_voice_runtime_settings", lambda: VoiceRuntimeSettings())
     monkeypatch.setattr(providers.LocalWhisperProvider, "status", lambda self: model.status())
@@ -124,8 +124,8 @@ def test_narration_goes_to_the_steps_it_was_said_around_and_no_audio_is_kept(set
     assert first["narration"] == " ".join(f"word{letter}" for letter in "HIJKLMNOPQ")  # 7 to 17 s
     assert second["narration"].startswith("wordR") and view["narrated"] is True
     [call] = setup.piped
-    assert call["input"] == b"webm-bytes" and "pipe:0" in call["command"]  # Through a pipe, in memory.
-    assert call["command"][call["command"].index("-t") + 1] == str(narration.MAX_SECONDS)
+    assert call["input"] == b"webm-bytes"  # Through a pipe, in memory.
+    assert call["command"][-1] == str(narration.MAX_SECONDS)
     assert list(setup.folder.iterdir()) == []  # Nothing was written to disk.
 
 
@@ -166,7 +166,7 @@ def test_clips_are_bounded(setup, size, kind, code):
     assert refused.value.code == code and setup.piped == []
 
 
-def test_a_clip_ffmpeg_cant_read_is_refused(setup):
+def test_a_clip_that_cant_be_read_is_refused(setup):
     recorded = _demo_with_steps(setup)
     setup.service._runner = lambda command, **options: SimpleNamespace(returncode=1, stdout=b"")
 
@@ -176,7 +176,7 @@ def test_a_clip_ffmpeg_cant_read_is_refused(setup):
     assert refused.value.code == "malformed_audio" and recorded.steps[0].narration == ""
 
 
-def test_without_a_local_speech_model_or_ffmpeg_there_is_no_narration(setup, monkeypatch):
+def test_without_a_local_speech_model_there_is_no_narration(setup, monkeypatch):
     recorded = _demo_with_steps(setup)
     setup.model.ready = False
     assert narration.status() == {"ready": False, "code": "narration_no_model"}
@@ -185,9 +185,8 @@ def test_without_a_local_speech_model_or_ffmpeg_there_is_no_narration(setup, mon
     assert refused.value.code == "narration_no_model" and setup.piped == []
 
     setup.model.ready = True
-    setup.service._ffmpeg_path = None
-    monkeypatch.setenv("PATH", "")  # and none in the data folder: no ffmpeg anywhere
-    assert narration.status() == {"ready": False, "code": "narration_no_ffmpeg"}
+    monkeypatch.setenv("PATH", "")  # No ffmpeg anywhere, and none is needed (5.5.2 T30).
+    assert narration.status() == {"ready": True, "code": ""}
 
 
 def test_narration_is_local_even_when_dictate_and_talk_use_a_cloud_service(setup, monkeypatch):

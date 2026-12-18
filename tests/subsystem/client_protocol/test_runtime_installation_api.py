@@ -57,7 +57,7 @@ def runtimes(tmp_path, monkeypatch):
         calls.append("uv:metadata")
         return "1.2.3", {"name": "uv.zip", "browser_download_url": "https://example.invalid/uv.zip",
             "size": len(archives["uv"]), "digest": "sha256:" + hashlib.sha256(archives["uv"]).hexdigest()}
-    def download(url, destination, progress=None, *, validate=lambda: None):
+    def download(url, destination, progress=None, *, validate=lambda: None, **_options):
         validate()
         runtime_id = "node" if url == "https://nodejs.org/dist/v1.2.3/node.zip" else "uv"
         assert runtime_id == "node" or url == "https://example.invalid/uv.zip"

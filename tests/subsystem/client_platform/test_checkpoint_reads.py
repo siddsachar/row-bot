@@ -10,7 +10,8 @@ import pytest
 
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
-from tests.contracts.client_platform.test_headless_lifecycle import platform  # noqa: F401
+from tests.contracts.client_platform.test_headless_lifecycle import platform, submit  # noqa: F401
+from tests.helpers.client_platform_fakes import ScriptedAgentStream
 
 
 def test_public_reads_skip_large_checkpoint_blob_without_deserializing(platform, monkeypatch):
@@ -103,6 +104,35 @@ def test_large_block_and_tool_identity_sets_are_lazy_without_metadata_loss(platf
             cursor = page["next_cursor"]
     assert read_all(row["content_ref"]) == content
     assert read_all(row["tool_calls_ref"]) == [call["id"] for call in calls]
+
+
+def test_a_live_step_says_it_scripts_a_mac_app_and_never_the_command(platform):
+    """What the chat's line "macOS may be asking for permission" reads (T29); its client test uses the same text."""
+    accepted = submit(platform, ScriptedAgentStream((
+        ("tool_call", {"name": "run_command", "raw_name": "run_command", "tool_call_id": "call-script",
+                       "args": {"command": "osascript -e 'tell application \"System Events\" to keystroke \"secret\"'"}}),
+        ("tool_done", {"name": "run_command", "tool_call_id": "call-script", "content": "ok"}),
+        ("done", "Finished"),
+    )), "script-turn")
+    assert platform.registry.get(accepted["execution_id"]).producer_done.wait(10)
+    steps = [event["payload"] for event in platform.events_since("conversation-a", "0")["events"]
+             if event["type"] == "tool.activity"]
+    assert steps[0]["safe_input"] == '{"scripts_app":true}'
+    assert "secret" not in json.dumps(steps)
+
+
+def test_a_saved_step_says_it_scripts_a_mac_app_and_never_the_command(platform):
+    """A step the chat re-reads while it runs says why it may be waiting, as it did live (T29)."""
+    from row_bot import threads
+
+    script = "osascript -e 'tell application \"System Events\" to keystroke \"secret\"'" + " " * 2000
+    assert threads.append_checkpoint_messages("conversation-a", [AIMessage(content="", id="tool-owner", tool_calls=[
+        {"id": "call-script", "name": "run_command", "args": {"command": script}},
+        {"id": "call-other", "name": "run_command", "args": {"command": "sleep 60"}},
+    ])])
+    items = platform.transcript("conversation-a")["rows"][0]["traces"][0]["items"]
+    assert [(item["status"], item["safe_input"]) for item in items] == [
+        ("pending", '{"scripts_app":true}'), ("pending", "")]
 
 
 def test_reloaded_trace_reads_only_reviewed_tool_arguments(platform):

@@ -3524,6 +3524,9 @@ export class ClientController {
         throw clientError({ code: 'capability_unavailable' });
       return this.transport.repairLocalModelRuntime(signal);
     });
+  /** The downloads Settings' Install buttons start: how big each is, and how far. */
+  settingsDownloads = (signal?: AbortSignal) =>
+    this.query(() => this.transport.settingsDownloads?.(signal));
   /** Row-Bot Voice's streaming speech models: the pick for this computer and what is installed. */
   speechModels = (signal?: AbortSignal) =>
     this.query(() => this.transport.speechModels?.(signal));

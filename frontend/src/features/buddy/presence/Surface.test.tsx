@@ -164,6 +164,28 @@ describe("Buddy's stage and pill pages", () => {
     );
   });
 
+  it('says a run the person stopped is stopped, not done', async () => {
+    for (const [label, words] of [
+      ['Stopped', 'Stopped'],
+      ['', 'Done'],
+    ]) {
+      const { controller, platform } = harness([
+        { schema_version: 1, seq: 1, kind: 'state', state: 'acting' },
+        { schema_version: 1, seq: 2, kind: 'state', state: 'done', label },
+      ]);
+      const pill = render(
+        <Surface
+          controller={controller}
+          platform={platform}
+          surface="pill"
+          params={params('pill')}
+        />,
+      );
+      expect(await pill.findByText(words)).toBeInTheDocument();
+      pill.unmount();
+    }
+  });
+
   it('draws Buddy on the stage, but none while the desktop pet is out: one Buddy on screen', async () => {
     const events = storyboard('sheet', display)
       .map((beat) => beat.event)
@@ -205,16 +227,39 @@ describe("Buddy's stage and pill pages", () => {
 
   it('offers Show again after teach mode even with no Buddy on the stage (the pet is out)', async () => {
     const events = storyboard('teach', display).map((beat) => beat.event);
-    const { stage, requests } = stageWithPill(events);
+    const { stage, container, requests, commands } = stageWithPill(events);
     const again = await stage.findByRole('button', { name: /Show again/ });
     await vi.waitFor(() =>
       expect(requests.some((request) => request.action === 'stage_hit')).toBe(
         true,
       ),
     );
+    expect(container.querySelector('.stage-mark-group')).not.toBeNull();
+    // Row-Bot draws them afresh: the window may have moved.
     fireEvent.click(again);
-    // Replaying, the steps come one after another and the button waits until they have.
-    expect(stage.queryByRole('button', { name: /Show again/ })).toBeNull();
+    expect(commands).toEqual([
+      ['demo-conversation', 'computer_use.show_again'],
+    ]);
+  });
+
+  it('draws no mark once its window changed, and says why Show again did not work', async () => {
+    const events = storyboard('teach', display).map((beat) => beat.event);
+    const { stage, container } = stageWithPill([
+      ...events,
+      {
+        schema_version: 1,
+        seq: 99,
+        kind: 'lapse',
+        text: 'The Notepad window is closed.',
+      } as PresenceEvent,
+    ]);
+    expect(
+      await stage.findByText('The Notepad window is closed.'),
+    ).toBeTruthy();
+    expect(stage.getByRole('button', { name: /Show again/ })).toBeTruthy();
+    expect(container.querySelector('.stage-mark-group')).toBeNull();
+    expect(container.querySelector('.stage-annotate')).toBeNull();
+    expect(container.querySelector('.stage-badge')).toBeNull();
   });
 
   it("says what Row-Bot is doing in the pill, and Stop stops that conversation's run", async () => {

@@ -20,7 +20,7 @@ from collections import deque
 from contextlib import contextmanager
 from typing import Any, Callable, Iterator, Sequence
 
-KINDS = ("state", "point", "type", "carry", "caption", "card", "annotate", "clear")
+KINDS = ("state", "point", "type", "carry", "caption", "card", "annotate", "clear", "lapse", "replay")
 STATES = ("listening", "thinking", "acting", "paused", "waiting", "done")
 SHAPES = ("circle", "arrow", "box", "label")
 SURFACES = ("stage", "pill")
@@ -140,6 +140,19 @@ def clear() -> dict[str, Any]:
     return {"kind": "clear"}
 
 
+def lapse(text: str = "") -> dict[str, Any]:
+    """Teach mode's marks go: the window they were drawn on moved, closed or was covered. "Show again" stays, with
+    *text* when showing them again didn't work."""
+
+    return {"kind": "lapse", "text": _text(text, "text")}
+
+
+def replay() -> dict[str, Any]:
+    """The marks just drawn again walk from the first step."""
+
+    return {"kind": "replay"}
+
+
 class _Watch:
     """One stream's wake-up: set from any thread, awaited on the stream's loop."""
 
@@ -178,6 +191,7 @@ class PresenceBus:
         self._listeners: list[Callable[[dict[str, int]], None]] = []
         # Teach mode's marks stay until cleared or the next run starts, so the person can follow them.
         self._marks: list[dict[str, Any]] = []
+        self._lapsed: dict[str, Any] | None = None
         self._done = True
         self._motion = motion or _buddy_motion
 
@@ -191,10 +205,14 @@ class PresenceBus:
             kind = event["kind"]
             if kind == "clear" or (kind == "state" and self._done and event.get("state") != "done"):
                 self._marks.clear()
+                self._lapsed = None
             if kind == "state":
                 self._done = event.get("state") == "done"
             elif kind == "annotate":
-                self._marks = [*self._marks, stored][-MARKS:]
+                self._marks = [*([] if self._lapsed else self._marks), stored][-MARKS:]
+                self._lapsed = None
+            elif kind == "lapse" and self._marks:
+                self._lapsed = stored
             watches = list(self._watches)
         for watch in watches:
             watch.notify()
@@ -205,7 +223,7 @@ class PresenceBus:
 
         with self._lock:
             events = list(self._events)
-            marks = list(self._marks)
+            marks = [*self._marks, *([self._lapsed] if self._lapsed else [])]
         start = max((index for index, event in enumerate(events) if event["kind"] == "state"), default=0)
         cleared = max((index for index, event in enumerate(events) if event["kind"] == "clear"), default=-1)
         # What a clear took away is never drawn again.
@@ -218,6 +236,12 @@ class PresenceBus:
 
         with self._lock:
             return bool(self._marks)
+
+    def marked_since(self, seq: int) -> bool:
+        """Teach marks were drawn after *seq* ("Show again"), and are up."""
+
+        with self._lock:
+            return bool(self._marks) and self._marks[-1]["seq"] > seq
 
     def after(self, seq: int) -> list[dict[str, Any]] | None:
         """The events after *seq*, or None when some of them are gone (the reader starts from the scene)."""

@@ -24,8 +24,10 @@ it.
   fades after a few seconds. Click it to open Buddy's bubble and read the reply. Approvals, questions and problems
   still open the full bubble at once.
 - **"Show me where"** - ask how or where to do something yourself and Row-Bot marks it on screen with numbered steps:
-  circles, boxes, arrows and labels. It clicks and types nothing. Show again walks the steps from the first.
-  You can keep using the mouse meanwhile: marks don't wait for you, and each goes where its control is now. (#1511)
+  circles, boxes, arrows and labels. It clicks and types nothing. The marks go when the window moves, closes or is
+  covered, and Show again brings it forward and draws them afresh. If it can't, it says why.
+  You can keep using the mouse meanwhile: marks don't wait for you, and each goes where its control is now.
+  (#1511, #1525)
 - **Talk from the pet** - the microphone in Buddy's bubble starts Row-Bot Voice in Buddy's chat. On a Mac, with push
   to talk on, hold Control + Option + Space, Control + Shift + Space or F13 to talk. It needs no permission.
 - **Buddy steps aside** - Row-Bot's clicks pass through the desktop pet, and the pet hops clear of where Row-Bot is
@@ -60,7 +62,12 @@ it.
 - **Known limit** - in Paint, Row-Bot usually doesn't see the dialog that Edit colours opens. (#1514)
 - **Ctrl+A and other shortcuts in newer Windows apps** - they now work in apps such as the new Notepad. (#1511)
 - **Apps in full screen on a Mac** - Row-Bot switches to an app that is in full screen or on another desktop, and
-  Buddy's pill and marks show there too. If macOS doesn't switch, Row-Bot says why and what to do. (#1511)
+  Buddy's pill and marks show there too. If macOS doesn't switch, Row-Bot says why and what to do. When the app also
+  has a window on the desktop you're on, Row-Bot uses that one and says which. A Stop button always shows on the
+  desktop Row-Bot works on; if it can't, Row-Bot does nothing there. (#1511, #1525)
+- **macOS permissions, easier to follow** - Restart to finish, pressed in Settings, brings you back to Computer use
+  there, so you see it is done. When a command that scripts another Mac app doesn't return, its step says that macOS
+  may be asking for permission on the Mac's screen. (#1525)
 - **The right picture when Row-Bot asks** - "Let Row-Bot use Notepad" no longer shows a picture of the app used
   before. (#1511)
 - **Menus and dialogs** - computer use follows a menu or dialog that opens, such as Save As, and a window that closes
@@ -206,10 +213,13 @@ it.
 - **A message that couldn't be saved** - when Row-Bot can't save what you send, it now says nothing was sent and you can
   send it again. Before, the chat could stay stuck on "Check if it was sent" and take no more messages. (#1529)
 - **Reloading while you talk** - after a reload, voice could say it was busy for up to 6 minutes. Now the new page can
-  start it again at once, and a Live voice session that's cut off always ends its call with the provider.
-  (#1526)
+  start it again at once, and a Live voice session that's cut off always ends its call with the provider. (#1526)
 - **OpenAI Realtime** - Live voice says Listening only once the call is connected, so your first words aren't lost.
   (#1516)
+- **Dictate without ffmpeg** - Dictate and narrating in Show Row-Bot how work on a computer without ffmpeg; before,
+  Dictate recorded, then said the audio decoder wasn't available. (#1532)
+- **What Talk still needs** - without its voice (Kokoro), Talk says so and opens the set-up, where it said voice
+  stopped working. The message goes at your next press, so it no longer covers Dictate. (#1532)
 - **The chat you picked stays open** - renaming or pinning a chat and quickly opening another no longer brings the first
   one back. (#1520)
 - **Quick chat switching** - going back and forth between chats stays fast for much longer. (#1520)
@@ -221,8 +231,6 @@ it.
 - **A page that can't load says so in its place** - open a page while this device is offline and the sidebar stays,
   with Try again on that page. It used to replace all of Row-Bot and tell you to restart it. A chat not loaded yet says
   it opens when Row-Bot reconnects, and no longer looks empty. (#1524)
-- **Voice after a reload** - if the page closes or reloads while you talk, Talk starts again at once. It could say
-  voice was busy for up to six minutes.
 - **Steps you opened stay open** - steps you open while Row-Bot works no longer close when the reply ends.
 - **Apps › Advanced** - the server list loads when an app you installed has saved settings.
 - **Home** - with For you on, Home says when it couldn't read your workflows or health checks.
@@ -236,6 +244,24 @@ it.
 - **Self-improvement store** - a read during a save sees the previous store, never an empty one. (#1460)
 - **`row-bot --version`** - prints the version and exits. (#1485) It leaves nothing in your data folder, and asking it
   right after an update no longer counts as a failed start. On a Mac it no longer opens Row-Bot.
+- **`row-bot` commands on a Mac** - `run`, `serve`, `access`, `plugins`, `--compact-chats`, `--restore-data` and
+  `--help` work in Terminal as on Windows and Linux, instead of opening the app. (#1522)
+- **Paths you type after `row-bot`** - `--output-dir out` or `--workspace sub` counts from the folder you're in. An
+  installed Row-Bot counted from its own folder. `row-bot access --data-dir` is used, not ignored. (#1522)
+- **A failed `row-bot run` right after an update** - is no longer run a second time, and no longer undoes the update.
+  (#1522)
+- **Stopping Row-Bot while it starts or closes** - Ctrl+C then, or pressed twice, no longer leaves its server running
+  on a Mac or Linux. (#1522)
+- **MCP servers you add** - start in a folder of their own in your data folder unless you name one, not inside the
+  installed Row-Bot. (#1522)
+- **Downloads in Settings** - The search model, Whisper, Kokoro, SenseVoice and Cua Driver show how far they are, also when you leave
+  Settings and come back. Cua Driver says its size before you install it, Whisper's sizes are the real ones, and a
+  Whisper download that stopped halfway is no longer shown as installed. Python for your projects says its real size
+  too (22 to 35 MB, not 70). (#1522)
+- **Download logs stay in Row-Bot's folder** - what Hugging Face's library writes while it downloads a model is kept in
+  Row-Bot's data folder, no longer in your home folder's `.cache`. Models you already have stay where they are.
+- **Very long approval cards** - a card with many long actions shows and takes your answer about three times faster.
+  (#1527)
 - **Workflows whose model isn't signed in** - the run ends at once and says which sign-in to renew, instead of trying
   for two and a half minutes. A run that will try again says when, in its chat and beside it.
 - **Skipped questions** - when you skip a question and Row-Bot goes on with its own pick, that pick is never saved to

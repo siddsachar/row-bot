@@ -8,20 +8,17 @@ from typing import Any
 
 from row_bot.application.conversation_traces import (
     canonical_tool_name,
+    safe_tool_call_args,
     safe_tool_input,
 )
 
 
 _RISK_CLASSES = {"low", "medium", "high", "critical"}
+_CONTROLS = re.compile(r"[\x00-\x08\x0b-\x1f]")  # Every control character but a new line and a tab.
 
 
 def _text(value: Any, maximum: int) -> str:
-    text = str(value or "").strip()[:maximum]
-    return "".join(
-        character
-        for character in text
-        if character in "\n\t" or ord(character) >= 32
-    )
+    return _CONTROLS.sub("", str(value or "").strip()[:maximum])
 
 
 # What one approval says it does. A longer text says it was cut, and how long it is, so nothing hides past its end.
@@ -121,12 +118,14 @@ def project_approval_context(value: Any, *, fallback_reason: str = "") -> dict[s
     )
     from row_bot.approval_messages import reviewer_reason
 
+    shown = safe_tool_call_args(item.get("args"))
+    shown.pop("scripts_app", None)  # The step's note that its command scripts a Mac app, never an argument (T29).
     projected: dict[str, Any] = {
         "action_label": action_label,
         "reason": reason,
         "risk_class": risk,
         "scope": scope,
-        "safe_argument_summary": "" if actions else safe_tool_input(item.get("args")),
+        "safe_argument_summary": "" if actions else safe_tool_input(shown),
         "requesting_trace_id": requesting_trace_id,
     }
     if actions:

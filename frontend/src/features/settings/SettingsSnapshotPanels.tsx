@@ -91,9 +91,12 @@ import ConnectedGitHubAccess, {
 } from './GitHubAccessControls';
 import ConnectedAccountAuth, { type AccountAuth } from './AccountAuthControls';
 import { ConnectSheet, type ConnectStep } from './ConnectSheet';
+import { DownloadProgress, useSettingsDownload } from './SettingsDownload';
+import { sizeWords } from '../local-runtime/words';
 import { ACCOUNT_LINKS, OUTLOOK_PERMISSIONS } from './connect-guides';
 import type {
   DocumentRuntimeStatus,
+  SettingsDownloadsView,
   SettingsMutationReceipt,
   SettingsMutationRequest,
   SettingsMutationReview,
@@ -187,6 +190,10 @@ export type SettingsMutationIO = {
     signal?: AbortSignal,
   ) => Promise<SettingsMutationReceipt>;
   refreshSnapshot?: () => Promise<SettingsSnapshot>;
+  /** How big the downloads behind Install buttons are, and how far. */
+  downloads?: (
+    signal?: AbortSignal,
+  ) => Promise<SettingsDownloadsView | undefined>;
   drafts: SettingsDraftOwner;
   onSnapshot: (snapshot: SettingsSnapshot) => void;
   /** Saved defaults for this page's fields, when the server reports them. */
@@ -861,6 +868,7 @@ function ReviewedSettingsAction({
   presentation = 'block',
   text,
   busyText,
+  showSize = false,
   icon,
   value = true,
 }: {
@@ -883,6 +891,8 @@ function ReviewedSettingsAction({
   text?: string;
   /** What it says while it runs ("Downloading…"), when that's more than Working (U33); an icon button says it too. */
   busyText?: string;
+  /** An install says how big its download is, where nothing else on the row does. */
+  showSize?: boolean;
   icon?: ReactNode;
 }) {
   const tunnelRecovery =
@@ -924,6 +934,7 @@ function ReviewedSettingsAction({
   useEffect(() => () => abort.current?.abort(), []);
   // "Check again" is for an outcome Row-Bot doesn't know, never for one it is waiting for.
   const unconfirmed = Boolean(pendingCommand) && !sending;
+  const download = useSettingsDownload(field, sending, mutation);
 
   async function runAction() {
     if (running.current || pendingCommand) return;
@@ -1053,7 +1064,7 @@ function ReviewedSettingsAction({
   const start = () => (confirm ? setConfirmOpen(true) : void runAction());
   const glyph =
     icon ??
-    (field.endsWith('.install') ? (
+    (/\.(install|download)$/.test(field) ? (
       <Download size={presentation === 'block' ? 16 : 14} aria-hidden />
     ) : field.includes('stop') ? (
       <Square size={16} aria-hidden />
@@ -1076,7 +1087,11 @@ function ReviewedSettingsAction({
       {presentation === 'block' && (
         <p className="settings-help">{description}</p>
       )}
+      {!unconfirmed && download?.running && (
+        <DownloadProgress download={download} label={busyText ?? label} />
+      )}
       {!unconfirmed &&
+        !download?.running &&
         (presentation === 'icon' && !(busy && busyText) ? (
           <IconButton
             label={label}
@@ -1108,6 +1123,16 @@ function ReviewedSettingsAction({
             {busy ? (busyText ?? 'Working…') : shown}
           </Button>
         ))}
+      {showSize && download && !busy && !download.running && (
+        <small className="settings-help">
+          {sizeWords(download.total_bytes)} download
+        </small>
+      )}
+      {sending && !download && field.endsWith('.install') && (
+        <small className="settings-help" role="status">
+          This can take a minute.
+        </small>
+      )}
       {unconfirmed && (
         <Button disabled={busy} onClick={() => void checkReceipt()}>
           {busy ? 'Checking…' : 'Check again'}
@@ -1817,7 +1842,7 @@ function SecretSetting({
   );
 }
 
-/** "Small (~244 MB)" from the size option "Small (~244 MB, accurate)". */
+/** "Small (~486 MB)" from the size option "Small (~486 MB, accurate)". */
 function whisperSize(
   options: readonly { value: string; label: string }[],
   value: string,
@@ -1827,7 +1852,7 @@ function whisperSize(
   return label.replace(/,\s*[^)]*\)/, ')');
 }
 
-/** "Small · 244 MB" from the size option "Small (~244 MB, accurate)". */
+/** "Small · 486 MB" from the size option "Small (~486 MB, accurate)". */
 function whisperOptionLabel(label: string) {
   const match = /^(.*?)\s*\(~?([^,)]+)(?:,[^)]*)?\)\s*$/.exec(label);
   return match ? `${match[1]} · ${match[2]}` : label;
@@ -2474,7 +2499,7 @@ export function VoiceSnapshotPanel({
           {setupVoice && (
             <SettingsItem
               label="Voice"
-              help="Kokoro, so Row-Bot can answer out loud and read replies to you."
+              help="Kokoro (206 MB), so Row-Bot can answer out loud and read replies to you."
               icon={<Volume2 size={16} aria-hidden />}
               bind={false}
               control={
@@ -2484,7 +2509,7 @@ export function VoiceSnapshotPanel({
                   label="Install Kokoro TTS"
                   text="Install"
                   variant={setupSpeech ? undefined : 'primary'}
-                  busyText="Downloading Kokoro… 206 MB"
+                  busyText="Downloading Kokoro…"
                   description="Downloads the Kokoro model and voices, then keeps speech generation local. This action uses network access."
                   presentation="button"
                 />
@@ -3861,6 +3886,7 @@ export function ComputerUseSetup({
               text="Install"
               variant="primary"
               busyText="Installing Cua Driver…"
+              showSize
               description={`Downloads the reviewed version of Cua Driver for ${place.again}.`}
               presentation="button"
             />
@@ -6627,17 +6653,23 @@ export function DocumentEmbeddingSnapshot({
                   />
                   <ReviewedSettingsAction
                     mutation={mutation}
+                    // Another model has another size.
+                    key={`download ${embedding.local_model}`}
                     field="local_model.download"
                     label="download local model"
                     text="Download"
+                    busyText="Downloading…"
+                    showSize={modelMissing}
                     description="Download the selected embedding model. This requires network access."
                     presentation="button"
                   />
                   <ReviewedSettingsAction
                     mutation={mutation}
+                    key={`repair ${embedding.local_model}`}
                     field="local_model.repair"
                     label="repair local model"
                     text="Repair"
+                    busyText="Downloading…"
                     description="Replace the selected model's cached files. This requires network access."
                     variant="danger"
                     presentation="button"

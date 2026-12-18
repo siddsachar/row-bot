@@ -4,6 +4,7 @@ import json
 import logging
 import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 import threading
@@ -1059,6 +1060,54 @@ def test_direct_monitor_tolerates_launcher_controlled_restart(monkeypatch):
     )
 
     assert server.stopped is True
+
+
+@pytest.fixture
+def ended():
+    """The stop signals this process would have died of."""
+    seen: list[int] = []
+    before = {name: signal.signal(name, lambda number, _frame: seen.append(number))
+              for name in (signal.SIGINT, signal.SIGTERM)}
+    yield seen
+    for name, handler in before.items():
+        signal.signal(name, handler)
+
+
+def test_a_second_stop_while_the_server_closes_never_leaves_it_running(ended):
+    stopped: list[bool] = []
+
+    class ClosingServer:
+        @property
+        def is_alive(self):
+            signal.raise_signal(signal.SIGTERM)
+            return True
+
+        def stop(self):
+            signal.raise_signal(signal.SIGINT)
+            signal.raise_signal(signal.SIGTERM)
+            stopped.append(True)
+
+    launcher._block_until_interrupted(ClosingServer(), owns_server=True)
+
+    assert (stopped, ended) == ([True], [])
+
+
+@pytest.mark.parametrize("name", [signal.SIGINT, signal.SIGTERM])
+def test_a_stop_while_the_server_starts_ends_python_in_order_so_it_is_stopped(ended, name):
+    """Ended by the signal itself, the launcher never ran the clean-up that stops the server."""
+    with pytest.raises(SystemExit) as stop, launcher._stop_signals_stop_the_server():
+        signal.raise_signal(name)
+    signal.raise_signal(name)  # While the clean-up runs.
+
+    assert (stop.value.code, ended) == (0, [])
+
+
+def test_a_start_that_ends_by_itself_leaves_the_signals_as_they_were(ended):
+    with launcher._stop_signals_stop_the_server():
+        pass
+    signal.raise_signal(signal.SIGTERM)
+
+    assert ended == [signal.SIGTERM]
 
 
 def test_a_server_that_stops_on_its_own_starts_again_but_not_over_and_over(monkeypatch):

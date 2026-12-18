@@ -431,6 +431,7 @@ def install_cua_runtime(
     *,
     progress: Callable[[str], None] | None = None,
     cancelled: Callable[[], bool] | None = None,
+    received: Callable[[int, int | None], None] | None = None,
 ) -> Any:
     """Explicit install action. Merely enabling Computer Use never calls this."""
 
@@ -452,6 +453,7 @@ def install_cua_runtime(
         ),
         progress=progress,
         cancelled=cancelled,
+        received=received,
         preserve_top_level_directory=asset.get("platform_key") == "macos-universal",
     )
 
