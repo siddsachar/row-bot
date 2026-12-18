@@ -157,7 +157,14 @@ find. 5.5.2 arrives through background updates. If the Updates page keeps loadin
   doing instead of "Checking…". (#1505)
 - **Buddy's Stop button** - the red Stop on Buddy's pill has the same shape as the buttons beside it. (#1501)
 - **Links with brackets** - a link whose address has brackets, as many Wikipedia pages do, opens the right page and no
-  longer leaves a stray bracket, in chats and in messages sent to Slack and Telegram. (#1500)
+  longer leaves a stray bracket, in chats, cards and guides, spoken answers, and messages sent to Slack and Telegram.
+  (#1500, #1507)
+- **Long chats** - steps from earlier replies no longer show again under every new one, and the start of a long open
+  chat is still there when you scroll back. (#1507)
+- **"Check message"** - no longer flashes by on every send. Only when a send couldn't be confirmed, the chat offers
+  Check if it was sent. (#1507)
+- **Buddy after a reply** - Buddy's line in the sidebar catches up as soon as a reply ends. It could say it was still
+  working for a while longer. (#1507)
 - **Claude plan** - Home says Claude signed you out only after you used Claude in Row-Bot. (#1468)
 - **Subscriptions** - a sign-in that connects in the dialog says Connected. (#1467)
 - **Updates on a Mac** - a Mac whose menu-bar app is older than 5.5.1 is offered the full installer. (#1458)

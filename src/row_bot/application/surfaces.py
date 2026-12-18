@@ -1383,8 +1383,8 @@ def state_key(message_id: str, surface_id: str) -> str:
     return "block:" + hashlib.sha256(f"surface\0{message_id}\0{surface_id}".encode("utf-8")).hexdigest()[:24]
 
 
-_LEADING_LINK = re.compile(r"^(?:\d+\.\s+)?\[([^\]]+)\]\([^)]*\)")
-_LINK = re.compile(r"\[([^\]]+)\]\([^)]*\)")
+_LEADING_LINK = re.compile(r"^(?:\d+\.\s+)?\[([^\]]+)\]\([^()]*(?:\([^()]*\)[^()]*)*\)")
+_LINK = re.compile(r"\[([^\]]+)\]\([^()]*(?:\([^()]*\)[^()]*)*\)")
 
 
 def _title_from_line(line: str) -> str:

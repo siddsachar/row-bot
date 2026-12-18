@@ -123,7 +123,7 @@ export function plainSnippet(text: string): string {
     .replace(/```[a-z]*|`/gi, '')
     .replace(/(\*\*|__|~~)/g, '')
     .replace(/^\s*(#{1,6}|>|[-*+]|\d+\.)\s+/gm, '')
-    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/\[([^\]]*)\]\([^()]*(?:\([^()]*\)[^()]*)*\)/g, '$1')
     .replace(/\s+/g, ' ')
     .trim();
 }
