@@ -371,9 +371,11 @@ async def run_socket_session(transport: DuplexTalkTransport, redeemed: RedeemedT
             task.cancel()
         if waiter is not None:
             waiter.cancel()
-        await asyncio.gather(*workers, *([waiter] if waiter is not None else []), return_exceptions=True)
-        await session.close()
-        close_end = getattr(parts.end_of_turn, "close", None)
-        if close_end is not None:
-            await close_end()
-        transport.detach(redeemed, stop=stop_requested)
+        try:
+            await asyncio.gather(*workers, *([waiter] if waiter is not None else []), return_exceptions=True)
+            await session.close()
+            close_end = getattr(parts.end_of_turn, "close", None)
+            if close_end is not None:
+                await close_end()
+        finally:  # However its end goes, it lets go of voice.
+            transport.detach(redeemed, stop=stop_requested)
