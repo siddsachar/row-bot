@@ -106,6 +106,7 @@ describe('tool activity', () => {
     expect(stepVerb('🖥️ shell', 'pending')).toBe('Running a command');
     expect(stepVerb('🧩 frobnicate', 'succeeded')).toBe('Frobnicate');
     expect(stepVerb('workspace_write_file', 'succeeded')).toBe('Wrote a file');
+    expect(stepVerb('workspace_edit_file', 'succeeded')).toBe('Edited a file');
     expect(stepVerb('create_code_folder', 'pending')).toBe(
       'Creating a code folder',
     );

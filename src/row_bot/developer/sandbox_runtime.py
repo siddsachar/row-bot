@@ -18,6 +18,7 @@ from functools import wraps
 from dataclasses import dataclass, field
 from datetime import datetime
 
+from row_bot import text_files
 from row_bot.developer import sandbox_egress
 from row_bot.developer.executables import resolve_docker, resolve_podman
 from row_bot.developer.state import DeveloperWorkspace
@@ -669,7 +670,8 @@ def write_file_in_docker_sandbox(
     try:
         target = _validate_shadow_relative_path(shadow, path)
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(content, encoding="utf-8")
+        old = target.read_bytes() if target.exists() else None
+        target.write_bytes(text_files.encode_like(content, old, suffix=target.suffix))
     except Exception as exc:
         return SandboxCommandOutcome(
             command=f"write {path}",

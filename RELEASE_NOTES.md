@@ -104,6 +104,12 @@ find. 5.5.2 arrives through background updates.
 
 - **Send feels instant** - a sent message leaves the composer at once with its bubble. Only a slow send says it's
   sending, and a failed send puts your text back. (#1434)
+- **Changing a few lines of a file** - Row-Bot now edits part of a text file in place. The rest of the file, its
+  encoding and its line endings stay exactly as they were. If the text it means to change isn't there, or is there
+  twice, nothing changes.
+- **A long file is never cut by mistake** - a write that would drop most of a long file stops and leaves it alone,
+  and replacing a file says how many lines it had and has now. Before, Row-Bot could replace a 2,000-line file with
+  its first 25 lines and say it was saved. Code folders get the same stop.
 - **Connect a provider by asking** - asking Row-Bot to connect a provider you haven't set up shows the Connect card.
   (#1447)
 - **Questions you can answer** - a question card's choices no longer ask you to type something in them. (#1448)
@@ -130,6 +136,10 @@ find. 5.5.2 arrives through background updates.
 - **Pages that reload** - a page closing a sheet as it reloads no longer hangs. (#1482)
 - **Self-improvement store** - a read during a save sees the previous store, never an empty one. (#1460)
 - **`row-bot --version`** - prints the version and exits. (#1485)
+- **Line endings on Windows** - saving over a file keeps its line endings. Files with Unix line endings were turned
+  into Windows ones.
+- **`row-bot run` with redirected output** - on Windows, a finished task no longer exits with an error when its answer
+  has a character such as "→". The answer is printed as UTF-8.
 
 ### Downloads You Can Check
 

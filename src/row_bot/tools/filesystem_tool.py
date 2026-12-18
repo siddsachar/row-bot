@@ -3,8 +3,17 @@
 from __future__ import annotations
 
 import os
+import threading
 from pathlib import Path
 
+from langchain_community.tools.file_management import WriteFileTool
+from langchain_community.tools.file_management.utils import (
+    INVALID_PATH_TEMPLATE, BaseFileToolMixin, FileValidationError,
+)
+from langchain_core.tools import BaseTool as LangChainTool
+from pydantic import BaseModel, Field
+
+from row_bot import text_files
 from row_bot.data_paths import is_private_data_path
 from row_bot.tools.base import BaseTool
 from row_bot.tools import registry
@@ -106,7 +115,7 @@ class FileSystemTool(BaseTool):
 
         # Separate custom tools from LangChain FileManagementToolkit tools. Listing and searching are
         # one tool, workspace_find; each stays its own allowed operation.
-        _CUSTOM_OPS = {"export_to_pdf", *_FIND_OPS}
+        _CUSTOM_OPS = {"write_file", "export_to_pdf", *_FIND_OPS}
         lc_selected = [op for op in selected if op not in _CUSTOM_OPS]
 
         tools = []
@@ -116,6 +125,8 @@ class FileSystemTool(BaseTool):
                 selected_tools=lc_selected,
             )
             tools = toolkit.get_tools()
+        if "write_file" in selected:  # Editing part of a file is the same permission as writing one.
+            tools += [_WriteFileTool(root_dir=root), _EditFileTool(root_dir=root)]
 
         # Wrap each built-in tool to normalise paths, add sandbox
         # redirect for out-of-workspace paths, rename to workspace_*,
@@ -276,7 +287,85 @@ def _absolute(value: str, root_dir: str) -> Path:
 
 
 # The operations that leave a file somewhere, and the argument naming where.
-_SAVED_TO = {"write_file": "file_path", "copy_file": "destination_path", "move_file": "destination_path"}
+_SAVED_TO = {"write_file": "file_path", "edit_file": "file_path", "copy_file": "destination_path",
+             "move_file": "destination_path"}
+# One model reply can write and edit the same file in parallel: each change reads and saves the file on its own.
+_CHANGING = threading.Lock()
+
+
+class _WriteFileInput(BaseModel):
+    file_path: str
+    text: str = Field(description="The whole file, or what to append.")
+    append: bool = Field(default=False, description="Add to the end.")
+    allow_shorter: bool = Field(default=False, description="Only if a long file should lose most of its text.")
+
+
+class _WriteFileTool(WriteFileTool):
+    """LangChain's, but it stops before a write that would cut a long file (#1495) and keeps the file's line endings."""
+
+    args_schema: type[BaseModel] = _WriteFileInput
+    description: str = "Save a new text file, or replace a whole one. To change part of a file use workspace_edit_file."
+
+    def _run(self, file_path: str, text: str, append: bool = False, allow_shorter: bool = False,
+             run_manager=None) -> str:
+        try:
+            target = self.get_relative_path(file_path)
+        except FileValidationError:
+            return INVALID_PATH_TEMPLATE.format(arg_name="file_path", value=file_path)
+        try:
+            with _CHANGING:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                old = target.read_bytes() if target.exists() else None
+                data = text_files.encode_like(text, old, suffix=target.suffix, append=append)
+                if old is None:
+                    target.write_bytes(data)
+                    return ""
+                if append:
+                    with target.open("ab") as stream:
+                        stream.write(data)
+                    return ""
+                if not allow_shorter and text_files.much_shorter(old, text):
+                    return text_files.shorter_refusal(file_path, old, text, edit_with="workspace_edit_file")
+                text_files.replace_file(target, data)
+                return text_files.replaced_counts(old, text)
+        except (OSError, ValueError) as exc:
+            return f"Error: {exc}"
+
+
+class _Edit(BaseModel):
+    old_text: str = Field(description="Exact text in the file now, with enough around it to be found once.")
+    new_text: str
+    replace_all: bool = Field(default=False, description="Change every match.")
+
+
+class _EditFileInput(BaseModel):
+    file_path: str
+    edits: list[_Edit]
+
+
+class _EditFileTool(BaseFileToolMixin, LangChainTool):
+    name: str = "edit_file"
+    args_schema: type[BaseModel] = _EditFileInput
+    description: str = ("Change parts of a text file by replacing exact text; the rest stays as it is. All edits are "
+                        "made, or none.")
+
+    def _run(self, file_path: str, edits: list[_Edit], run_manager=None) -> str:
+        try:
+            target = self.get_relative_path(file_path)
+        except FileValidationError:
+            return INVALID_PATH_TEMPLATE.format(arg_name="file_path", value=file_path)
+        if not target.is_file():
+            return (f"Error: file not found: {file_path}. A file attached to this chat is copied into the workspace "
+                    "before it's changed.")
+        try:
+            with _CHANGING:
+                data, changed = text_files.apply_edits(target.read_bytes(), edits)
+                text_files.replace_file(target, data)
+            return changed
+        except text_files.EditError as exc:
+            return f"Error: nothing was changed in {file_path}. {str(exc)[:1].upper()}{str(exc)[1:]}"
+        except (OSError, ValueError) as exc:
+            return f"Error: nothing was changed in {file_path}: {exc}"
 
 
 def _make_folder_for(relative: str, root_dir: str) -> None:
@@ -295,7 +384,7 @@ def _make_folder_for(relative: str, root_dir: str) -> None:
 
 
 def _where_saved(operation: str, result, kwargs: dict, target: Path, root_dir: str):
-    """A write, copy or move result that says where the file now is (A2), so the reply can name it.
+    """A write, edit, copy or move result that says where the file now is (A2), so the reply can name it.
 
     The place is shown as the turn context names folders: ``~/…`` under the home folder, as it is elsewhere.
     A refusal or error is returned unchanged.
@@ -306,14 +395,16 @@ def _where_saved(operation: str, result, kwargs: dict, target: Path, root_dir: s
         return result
     inside = _within(target, root_dir)
     shown = os.path.relpath(target, Path(root_dir).resolve()).replace("\\", "/") if inside else target.name
-    if operation == "write_file":
-        lead = f"Added to {shown}" if kwargs.get("append") else f"Saved {shown}"
+    detail = ""
+    if operation in {"write_file", "edit_file"}:
+        lead = f"{'Edited' if operation == 'edit_file' else 'Added to' if kwargs.get('append') else 'Saved'} {shown}"
+        detail = f" {result}" if result else ""
     else:
         source = str(kwargs.get("source_path") or "").strip()
         lead = f"{'Copied' if operation == 'copy_file' else 'Moved'} {source} to {shown}"
     if inside:
-        return f"{lead} in the workspace ({display_path(target)})."
-    return f"{lead} outside the workspace: {display_path(target)}."
+        return f"{lead} in the workspace ({display_path(target)}).{detail}"
+    return f"{lead} outside the workspace: {display_path(target)}.{detail}"
 
 
 def _is_bare_name(value: str) -> bool:
@@ -418,7 +509,7 @@ def _wrap_tool_with_path_fix(tool, root_dir: str, *, card_tool: str = ""):
             if refusal:
                 return refusal
         saving = paths.get(_SAVED_TO.get(operation, ""))
-        if saving is not None and _within(saving, root_dir):
+        if saving is not None and operation != "edit_file" and _within(saving, root_dir):
             # A copy from elsewhere into a new workspace folder ("Sandbox outputs/…") makes the folder, as it does
             # from inside the workspace.
             saving.parent.mkdir(parents=True, exist_ok=True)
@@ -446,7 +537,7 @@ def _wrap_tool_with_path_fix(tool, root_dir: str, *, card_tool: str = ""):
                 if is_private_data_path(Path(root_dir) / kwargs[key]):
                     return PRIVATE_DATA_PATH_REFUSAL
         saving = kwargs.get(_SAVED_TO.get(operation, ""))
-        if isinstance(saving, str):
+        if isinstance(saving, str) and operation != "edit_file":
             _make_folder_for(saving, root_dir)
         source = kwargs.get("source_path")
         if operation == "copy_file" and isinstance(source, str) and isinstance(saving, str):
@@ -630,7 +721,7 @@ def _make_pdf_aware_read_tool(root_dir: str):
                 return f"Error reading PDF '{file_path}': {exc}"
         else:
             try:
-                text = resolved.read_text(encoding="utf-8", errors="replace")
+                text = text_files.plain_newlines(text_files.decode(resolved.read_bytes(), "replace")[0])
                 return _page(text, offset, limit)
             except Exception as exc:
                 return f"Error reading '{file_path}': {exc}"

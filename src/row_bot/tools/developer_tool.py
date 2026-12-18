@@ -12,6 +12,7 @@ from langchain_core.tools import StructuredTool
 from langgraph.types import interrupt
 from pydantic import BaseModel, Field
 
+from row_bot import text_files
 from row_bot.developer import change_ledger
 from row_bot.developer import edits as developer_edits
 from row_bot.developer.git import (
@@ -35,6 +36,7 @@ from row_bot.developer.sandbox_runtime import (
     list_pending_changes,
     mark_pending_change_imported,
     restore_shadow_files,
+    sandbox_shadow_path,
     set_pending_change_aside,
     write_file_in_docker_sandbox,
 )
@@ -815,6 +817,7 @@ class _WriteFileInput(BaseModel):
     content: str = Field(description="Complete UTF-8 text content for the file.")
     summary: str = Field(default="", description="Short summary of the intended file change.")
     expected_sha256: str = Field(default="", description="SHA256 from developer_read_file when replacing an existing file. Leave empty only for a new file.")
+    allow_shorter: bool = Field(default=False, description="Only if a long file should lose most of its text.")
 
 
 class _ImportMediaInput(BaseModel):
@@ -848,9 +851,15 @@ def _import_media(media_ref: str, path: str) -> str:
     return f"Imported {path} as change set {change_set.id}."
 
 
-def _write_file(path: str, content: str, summary: str = "", expected_sha256: str = "") -> str:
-    workspace, _root = _active_workspace(write=True)
+def _write_file(path: str, content: str, summary: str = "", expected_sha256: str = "",
+                allow_shorter: bool = False) -> str:
+    workspace, root = _active_workspace(write=True)
     thread_id = get_thread_id()
+    if workspace.execution_mode == "docker" and sandbox_shadow_path(workspace.id).is_dir():
+        root = sandbox_shadow_path(workspace.id).resolve()  # The sandbox's own copy is the one this write replaces.
+    existing = developer_edits._validate_relative_path(root, path)
+    if not allow_shorter and existing.is_file() and text_files.much_shorter(old := existing.read_bytes(), content):
+        return text_files.shorter_refusal(path, old, content, edit_with="developer_apply_patch")
     if workspace.execution_mode == "docker":
         decision = developer_edits.ordinary_edit_decision(_active_approval_mode())
         if decision.decision == "block":

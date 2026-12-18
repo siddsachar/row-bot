@@ -7,14 +7,17 @@ before anything is loaded or written.
 
 from __future__ import annotations
 
+import io
 import os
 import shutil
+import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from row_bot import launcher
-from row_bot.headless.cli import EXIT_USAGE, options_from_args, prepare_process
+from row_bot.headless.cli import EXIT_DONE, EXIT_USAGE, dispatch_run_command, options_from_args, prepare_process
 
 pytestmark = [pytest.mark.subsystem, pytest.mark.installer, pytest.mark.platform]
 
@@ -186,3 +189,22 @@ def test_a_data_folder_the_run_makes_starts_with_learning_off(tmp_path, _process
                     "--data-dir", str(tmp_path / "used-profile"))
     prepare_process(used)
     assert not (tmp_path / "used-profile" / "learning_config.json").exists(), "a folder already there is left as it is"
+
+
+def test_an_answer_the_system_code_page_lacks_is_still_printed_when_output_is_redirected(tmp_path, monkeypatch):
+    """Redirected on Windows, standard output is cp1252: an answer with "→" ended a finished run with exit code 1."""
+    from row_bot.headless import run as headless_run
+
+    for name in ("ROW_BOT_DATA_DIR", "ROW_BOT_WORKSPACE", "ROW_BOT_INSTALL_COUNT"):
+        monkeypatch.setenv(name, os.environ.get(name, ""))  # what the command sets is put back
+    monkeypatch.setattr(headless_run, "run", lambda *_args, **_kwargs: SimpleNamespace(
+        answer="pending → active ✓", status="done", reason="", exit_code=EXIT_DONE))
+    redirected = io.BytesIO()
+    monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(redirected, encoding="cp1252"))
+
+    code = dispatch_run_command(launcher._build_arg_parser().parse_args(
+        ["run", "--task", "x", "--workspace", str(tmp_path), "--data-dir", str(tmp_path / "data"), "--model", "ollama:fake"]))
+    sys.stdout.flush()
+
+    assert code == EXIT_DONE
+    assert redirected.getvalue().decode("utf-8").strip() == "pending → active ✓"

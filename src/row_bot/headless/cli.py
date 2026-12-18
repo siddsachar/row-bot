@@ -8,6 +8,7 @@ is imported. Nothing here opens a database, reads a secret or reaches the networ
 from __future__ import annotations
 
 import argparse
+import io
 import logging
 import os
 import sys
@@ -232,6 +233,9 @@ def dispatch_run_command(args: argparse.Namespace) -> int:
     from row_bot.headless.run import run
 
     result = run(options, data_dir=data_dir, throwaway=throwaway)
+    if isinstance(sys.stdout, io.TextIOWrapper):
+        # Redirected on Windows, standard output is in the system's code page, which lacks many characters ("→").
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     if result.answer:
         print(result.answer)
     if result.status != "done":
