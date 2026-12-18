@@ -144,6 +144,8 @@ find. 5.5.2 arrives through background updates. If the Updates page keeps loadin
   chat is still there when you scroll back. (#1507)
 - **"Check message"** - no longer flashes by on every send. Only when a send couldn't be confirmed, the chat offers
   Check if it was sent. (#1507)
+- **Buddy after a reply** - Buddy's line in the sidebar catches up as soon as a reply ends. It could say it was still
+  working for a while longer. (#1507)
 - **Claude plan** - Home says Claude signed you out only after you used Claude in Row-Bot. (#1468)
 - **Subscriptions** - a sign-in that connects in the dialog says Connected. (#1467)
 - **Updates on a Mac** - a Mac whose menu-bar app is older than 5.5.1 is offered the full installer. (#1458)
