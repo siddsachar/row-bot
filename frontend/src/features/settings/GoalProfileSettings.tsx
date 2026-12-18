@@ -47,6 +47,7 @@ import {
   Toggle,
 } from '../../ui/primitives';
 import { humanizeToken } from '../../ui/format';
+import { cutShort } from '../../api/errors';
 import { ProfileChecklist, type ChecklistOption } from './ProfileChecklist';
 import { TryInSandbox } from './TryInSandbox';
 import {
@@ -1099,13 +1100,19 @@ export default function GoalProfileSettings(props: GoalProfileSettingsProps) {
             'The original change is unconfirmed. Check it before making another change.',
         });
       }
-    } catch {
-      if (session.getSnapshot().active)
-        session.update({
-          busy: '',
-          message:
-            'The original change is unconfirmed. Check it before making another change.',
-        });
+    } catch (cause) {
+      if (!session.getSnapshot().active) return;
+      const ended = cutShort(cause);
+      session.update({
+        busy: '',
+        ...(ended ? { pending: null } : {}),
+        message:
+          ended ||
+          'The original change is unconfirmed. Check it before making another change.',
+      });
+      if (!ended) return;
+      if (attempt.kind === 'goal') session.refreshGoals();
+      else session.refreshProfiles();
     }
   };
 

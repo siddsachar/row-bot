@@ -146,6 +146,9 @@ class HfHub:
         self._namespace = namespace
 
     def _api(self) -> Any:
+        from row_bot.hugging_face import keep_logs_in_data_folder
+
+        keep_logs_in_data_folder()
         for key, value in SWITCHES.items():
             os.environ.setdefault(key, value)
         try:

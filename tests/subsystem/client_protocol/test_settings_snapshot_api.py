@@ -1049,14 +1049,14 @@ def test_set_up_voice_reviews_what_it_downloads_and_runs_once(api, monkeypatch):
 
     client, headers, data, _ = api
     monkeypatch.setattr(voice_setup, "missing", lambda: [
-        voice_setup.Part("whisper", "Whisper small speech model", "about 244 MB", "Hugging Face", "Talk and Dictate")])
+        voice_setup.Part("whisper", "Whisper small speech model", "about 486 MB", "Hugging Face", "Talk and Dictate")])
     snapshot = client.get(BASE, headers=headers).json()
     before = _tree(data)
     request = {"settings_revision": snapshot["revision"], "page": "voice", "field": "setup", "value": True}
 
     review = _review(client, headers, request)
 
-    assert review["value_summary"] == ("Download Whisper small speech model (about 244 MB, from Hugging Face) "
+    assert review["value_summary"] == ("Download Whisper small speech model (about 486 MB, from Hugging Face) "
                                        "for Talk and Dictate, on this computer")
     assert _tree(data) == before
     calls = []
@@ -1075,7 +1075,7 @@ def test_set_up_voice_says_what_it_installed(api, monkeypatch):
 
     client, headers, _data, _ = api
     monkeypatch.setattr(voice_setup, "missing", lambda: [
-        voice_setup.Part("whisper", "Whisper small speech model", "about 244 MB", "Hugging Face", "Talk and Dictate"),
+        voice_setup.Part("whisper", "Whisper small speech model", "about 486 MB", "Hugging Face", "Talk and Dictate"),
         voice_setup.Part("kokoro", "Kokoro voice", "about 337 MB", "GitHub", "spoken replies")])
     monkeypatch.setattr(voice_setup, "run", lambda: ["Whisper small speech model downloaded.",
                                                      "Kokoro voice downloaded."])
@@ -1270,6 +1270,27 @@ def test_a_failed_cua_check_says_so_and_logs_why_without_the_user_name(api, monk
     assert shown.startswith(f"Settings action system.{field} failed: PermissionError: [Errno 13] Access is denied")
     assert "cua-driver.exe" in shown and str(home) not in shown and home.name not in shown
     assert line.exc_info is None
+
+
+@pytest.mark.parametrize("field", ["vectors.rebuild", "memory_index.rebuild"])
+def test_a_rebuild_refused_by_the_search_model_says_why_and_how_to_fix_it(api, monkeypatch, field):
+    """T34: with a refused key, Rebuild said "Row-Bot couldn't confirm that" and left it at that."""
+    from row_bot import documents, knowledge_graph
+    from row_bot.embedding_providers import SearchModelError
+
+    client, headers, _data, _ = api
+
+    def refused(**_kwargs):
+        raise SearchModelError("search_key_refused", "openai")
+
+    monkeypatch.setattr(documents, "rebuild_vector_store_from_vault", refused)
+    monkeypatch.setattr(knowledge_graph, "rebuild_index", refused)
+    request = {"settings_revision": client.get(BASE, headers=headers).json()["revision"], "page": "documents",
+               "field": field, "value": True}
+    body = _execute(client, headers, request, _review(client, headers, request), str(uuid4())).json()
+    assert body["status"] == "rejected"
+    assert body["action_result"] == {"code": "failed", "message": "OpenAI refused the API key saved in Row-Bot.",
+                                     "remediation": "Check it in Settings › Models, or save a new one."}
 
 
 def test_system_cua_override_requires_disclosure_and_redacts_path(api, monkeypatch):
@@ -1557,8 +1578,9 @@ def test_main_tunnel_save_failure_closes_only_newly_opened_tunnel(
     assert bool(closed) is not already_active
     assert bool(active) is already_active
     assert _tree(data) == before
+    # Nothing runs it any more, so asking again is a final answer: its page stops waiting.
     receipt = client.get(BASE + "/commands/" + command_id, headers=headers)
-    assert receipt.status_code == 200 and receipt.json() == result.json()
+    assert (receipt.status_code, receipt.json()["code"]) == (409, "operation_cut_short")
 
 
 def _remote_system(tmp_path, monkeypatch):
@@ -1802,10 +1824,10 @@ def test_tracker_delete_all_uncertain_outcome_is_not_replayed(api, monkeypatch):
         "snapshot": None,
     }
     assert calls == 1
-    assert _execute(client, headers, request, review, command_id).json() == result
+    assert _execute(client, headers, request, review, command_id).json()["code"] == "operation_cut_short"
     assert calls == 1
     receipt = client.get(BASE + "/commands/" + command_id, headers=headers)
-    assert receipt.status_code == 200 and receipt.json() == result
+    assert (receipt.status_code, receipt.json()["code"]) == (409, "operation_cut_short")
     connection = sqlite3.connect(path)
     assert connection.execute("SELECT COUNT(*) FROM trackers").fetchone()[0] == 0
     assert connection.execute("SELECT COUNT(*) FROM entries").fetchone()[0] == 0

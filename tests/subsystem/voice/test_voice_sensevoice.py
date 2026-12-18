@@ -244,7 +244,6 @@ def _browser(service: VoiceService):
         voice_service=service,
         tts_service=SimpleNamespace(),
         runner=decoded,
-        ffmpeg_path="ffmpeg",
     )
 
 

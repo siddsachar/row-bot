@@ -69,7 +69,7 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react';
-import { clientError } from '../../api/errors';
+import { clientError, cutShort } from '../../api/errors';
 import { useWakeWordAvailable } from '../voice/WakeWord';
 import { announceWakeWord } from '../voice/wake-word';
 import { usePlace, type PlaceWords } from '../../api/place';
@@ -91,9 +91,12 @@ import ConnectedGitHubAccess, {
 } from './GitHubAccessControls';
 import ConnectedAccountAuth, { type AccountAuth } from './AccountAuthControls';
 import { ConnectSheet, type ConnectStep } from './ConnectSheet';
+import { DownloadProgress, useSettingsDownload } from './SettingsDownload';
+import { sizeWords } from '../local-runtime/words';
 import { ACCOUNT_LINKS, OUTLOOK_PERMISSIONS } from './connect-guides';
 import type {
   DocumentRuntimeStatus,
+  SettingsDownloadsView,
   SettingsMutationReceipt,
   SettingsMutationRequest,
   SettingsMutationReview,
@@ -187,6 +190,10 @@ export type SettingsMutationIO = {
     signal?: AbortSignal,
   ) => Promise<SettingsMutationReceipt>;
   refreshSnapshot?: () => Promise<SettingsSnapshot>;
+  /** How big the downloads behind Install buttons are, and how far. */
+  downloads?: (
+    signal?: AbortSignal,
+  ) => Promise<SettingsDownloadsView | undefined>;
   drafts: SettingsDraftOwner;
   onSnapshot: (snapshot: SettingsSnapshot) => void;
   /** Saved defaults for this page's fields, when the server reports them. */
@@ -682,7 +689,13 @@ export function SavedSetting({
         );
       }
     } catch (cause) {
-      if (!abort.current.signal.aborted) setError(clientError(cause).message);
+      if (abort.current.signal.aborted) return;
+      setError(clientError(cause).message);
+      if (cutShort(cause)) {
+        setPendingCommand('');
+        setNotice('');
+        showSavedState(mutation);
+      }
     } finally {
       setBusy('');
     }
@@ -861,7 +874,9 @@ function ReviewedSettingsAction({
   presentation = 'block',
   text,
   busyText,
+  showSize = false,
   icon,
+  onRunning,
   value = true,
 }: {
   mutation: SettingsMutationIO;
@@ -883,7 +898,11 @@ function ReviewedSettingsAction({
   text?: string;
   /** What it says while it runs ("Downloading…"), when that's more than Working (U33); an icon button says it too. */
   busyText?: string;
+  /** An install says how big its download is, where nothing else on the row does. */
+  showSize?: boolean;
   icon?: ReactNode;
+  /** Told when it starts and ends, also when another page started it: the row's other actions step aside. */
+  onRunning?: (running: boolean) => void;
 }) {
   const tunnelRecovery =
     field === 'tunnel.start_main' || field === 'tunnel.stop_main';
@@ -911,8 +930,6 @@ function ReviewedSettingsAction({
     }
   }
   const [pendingCommand, setPendingCommand] = useState(readPending);
-  const [terminalPartial, setTerminalPartial] = useState(false);
-  const [inspectedPartial, setInspectedPartial] = useState(false);
   const [busy, setBusy] = useState(false);
   // The command is on its way and unanswered: the action keeps its own button and busy words.
   const [sending, setSending] = useState(false);
@@ -924,6 +941,12 @@ function ReviewedSettingsAction({
   useEffect(() => () => abort.current?.abort(), []);
   // "Check again" is for an outcome Row-Bot doesn't know, never for one it is waiting for.
   const unconfirmed = Boolean(pendingCommand) && !sending;
+  const download = useSettingsDownload(field, sending, mutation);
+  const inProgress = busy || Boolean(download?.running);
+  useEffect(() => {
+    onRunning?.(inProgress);
+    return () => onRunning?.(false);
+  }, [inProgress, onRunning]);
 
   async function runAction() {
     if (running.current || pendingCommand) return;
@@ -995,7 +1018,6 @@ function ReviewedSettingsAction({
     try {
       const receipt = await mutation.receipt(pendingCommand);
       if (receipt.status === 'partial') {
-        setTerminalPartial(true);
         setMessage('The original outcome is still unconfirmed.');
       } else {
         storePending('');
@@ -1016,35 +1038,12 @@ function ReviewedSettingsAction({
       }
     } catch (cause) {
       setError(clientError(cause).message);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function inspectPartial() {
-    if (!mutation.refreshSnapshot || busy) return;
-    setBusy(true);
-    setError('');
-    try {
-      const snapshot = await mutation.refreshSnapshot();
-      mutation.onSnapshot(snapshot);
-      const tunnel = snapshot.system.tunnel;
-      if (computerRecovery) {
-        const computer = snapshot.system.computer_use;
-        setMessage(
-          `Computer use: ${computer.status_message} ${computer.remediation} ` +
-            'You can start a new action after inspecting this state.',
-        );
-      } else {
-        setMessage(
-          `Current saved restart choice: ${tunnel.main_app_enabled ? 'enabled' : 'disabled'}; ` +
-            `app tunnel: ${tunnel.main_app_url ? 'active' : 'not active'}. ` +
-            'You can start a new action after inspecting this state.',
-        );
+      if (cutShort(cause)) {
+        storePending('');
+        setPendingCommand('');
+        setMessage('');
+        showSavedState(mutation);
       }
-      setInspectedPartial(true);
-    } catch (cause) {
-      setError(clientError(cause).message);
     } finally {
       setBusy(false);
     }
@@ -1053,7 +1052,7 @@ function ReviewedSettingsAction({
   const start = () => (confirm ? setConfirmOpen(true) : void runAction());
   const glyph =
     icon ??
-    (field.endsWith('.install') ? (
+    (/\.(install|download)$/.test(field) ? (
       <Download size={presentation === 'block' ? 16 : 14} aria-hidden />
     ) : field.includes('stop') ? (
       <Square size={16} aria-hidden />
@@ -1076,7 +1075,11 @@ function ReviewedSettingsAction({
       {presentation === 'block' && (
         <p className="settings-help">{description}</p>
       )}
+      {!unconfirmed && download?.running && (
+        <DownloadProgress download={download} label={busyText ?? label} />
+      )}
       {!unconfirmed &&
+        !download?.running &&
         (presentation === 'icon' && !(busy && busyText) ? (
           <IconButton
             label={label}
@@ -1108,33 +1111,19 @@ function ReviewedSettingsAction({
             {busy ? (busyText ?? 'Working…') : shown}
           </Button>
         ))}
+      {showSize && download && !busy && !download.running && (
+        <small className="settings-help">
+          {sizeWords(download.total_bytes)} download
+        </small>
+      )}
+      {sending && !download && field.endsWith('.install') && (
+        <small className="settings-help" role="status">
+          This can take a minute.
+        </small>
+      )}
       {unconfirmed && (
         <Button disabled={busy} onClick={() => void checkReceipt()}>
           {busy ? 'Checking…' : 'Check again'}
-        </Button>
-      )}
-      {pendingCommand &&
-        terminalPartial &&
-        (tunnelRecovery || computerRecovery) &&
-        mutation.refreshSnapshot && (
-          <Button disabled={busy} onClick={() => void inspectPartial()}>
-            Inspect current {computerRecovery ? 'computer use' : 'tunnel'} state
-          </Button>
-        )}
-      {pendingCommand && inspectedPartial && (
-        <Button
-          disabled={busy}
-          onClick={() => {
-            storePending('');
-            setPendingCommand('');
-            setTerminalPartial(false);
-            setInspectedPartial(false);
-            setMessage('The next action will use the refreshed saved state.');
-          }}
-        >
-          {tunnelRecovery
-            ? 'Try another tunnel action'
-            : 'Try another computer use action'}
         </Button>
       )}
       {error && <p role="alert">{error}</p>}
@@ -1817,7 +1806,7 @@ function SecretSetting({
   );
 }
 
-/** "Small (~244 MB)" from the size option "Small (~244 MB, accurate)". */
+/** "Small (~486 MB)" from the size option "Small (~486 MB, accurate)". */
 function whisperSize(
   options: readonly { value: string; label: string }[],
   value: string,
@@ -1827,7 +1816,7 @@ function whisperSize(
   return label.replace(/,\s*[^)]*\)/, ')');
 }
 
-/** "Small · 244 MB" from the size option "Small (~244 MB, accurate)". */
+/** "Small · 486 MB" from the size option "Small (~486 MB, accurate)". */
 function whisperOptionLabel(label: string) {
   const match = /^(.*?)\s*\(~?([^,)]+)(?:,[^)]*)?\)\s*$/.exec(label);
   return match ? `${match[1]} · ${match[2]}` : label;
@@ -2474,7 +2463,7 @@ export function VoiceSnapshotPanel({
           {setupVoice && (
             <SettingsItem
               label="Voice"
-              help="Kokoro, so Row-Bot can answer out loud and read replies to you."
+              help="Kokoro (206 MB), so Row-Bot can answer out loud and read replies to you."
               icon={<Volume2 size={16} aria-hidden />}
               bind={false}
               control={
@@ -2484,7 +2473,7 @@ export function VoiceSnapshotPanel({
                   label="Install Kokoro TTS"
                   text="Install"
                   variant={setupSpeech ? undefined : 'primary'}
-                  busyText="Downloading Kokoro… 206 MB"
+                  busyText="Downloading Kokoro…"
                   description="Downloads the Kokoro model and voices, then keeps speech generation local. This action uses network access."
                   presentation="button"
                 />
@@ -3861,6 +3850,7 @@ export function ComputerUseSetup({
               text="Install"
               variant="primary"
               busyText="Installing Cua Driver…"
+              showSize
               description={`Downloads the reviewed version of Cua Driver for ${place.again}.`}
               presentation="button"
             />
@@ -4709,7 +4699,13 @@ function useTrackerDeletion(
         setError('The original reviewed deletion was rejected.');
       }
     } catch (cause) {
-      if (!abort.current.signal.aborted) setError(clientError(cause).message);
+      if (abort.current.signal.aborted) return;
+      setError(clientError(cause).message);
+      if (cutShort(cause)) {
+        setPendingCommand('');
+        setNotice('');
+        showSavedState(mutation);
+      }
     } finally {
       setBusy('');
     }
@@ -5004,8 +5000,8 @@ function TrackerDeleteAll({ mutation }: { mutation: SettingsMutationIO }) {
   );
 }
 
-/** After an account action the page shows its new saved state (B263). */
-function reloadAccounts(mutation: SettingsMutationIO) {
+/** After an account action, or a change that was cut short, the page shows what is saved now (B263). */
+function showSavedState(mutation: SettingsMutationIO) {
   // A failed reload keeps the page as it was; the action's own result shows.
   mutation.refreshSnapshot?.().then(mutation.onSnapshot, () => undefined);
 }
@@ -6139,7 +6135,7 @@ export function AccountsSnapshotPanel({
   ];
   const count = (state: AccountState) =>
     states.filter((item) => item === state).length;
-  const changed = () => reloadAccounts(mutation);
+  const changed = () => showSavedState(mutation);
   const shown = (account: 'github' | 'google' | 'x' | 'microsoft') =>
     !only || only === account;
   return (
@@ -6387,6 +6383,18 @@ function healthWords(state: string, model = false) {
     (model && MODEL_WORDS[key]) || INDEX_WORDS[key] || humanizeToken(state)
   );
 }
+const MODEL_LOADING_MS = 2000;
+function modelFilesHelp({ state, detail }: { state: string; detail: string }) {
+  const use =
+    'Row-Bot uses them to search your documents and memories by meaning.';
+  return state === 'missing'
+    ? `${use} It only downloads them when you press Download.`
+    : ['failed', 'unavailable'].includes(state)
+      ? `${detail} Repair downloads the files again.`
+      : state === 'loading'
+        ? use
+        : `${use} Repair downloads them again, if search stops working.`;
+}
 function healthTone(state: string): 'success' | 'warning' | undefined {
   return ['current', 'cached', 'ready', 'loaded'].includes(state)
     ? 'success'
@@ -6415,6 +6423,21 @@ export function DocumentEmbeddingSnapshot({
     if (!mutation.drafts.has(mutation.page, 'embedding.provider'))
       setProvider(embedding.provider);
   }, [embedding.provider, mutation.drafts, mutation.page]);
+  // Its files are on their way (Download or Repair).
+  const [fetching, setFetching] = useState(false);
+  // It loads in the background, after a download too: the page follows it.
+  const loading = snapshot.local_runtime?.state === 'loading';
+  const { refreshSnapshot, onSnapshot } = mutation;
+  useEffect(() => {
+    if (!loading || !refreshSnapshot) return;
+    const timer = window.setInterval(
+      () => void refreshSnapshot().then(onSnapshot, () => undefined),
+      MODEL_LOADING_MS,
+    );
+    return () => window.clearInterval(timer);
+    // Once for each load, not for each new snapshot's callbacks.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loading]);
   if (snapshot.availability !== 'available')
     return (
       <SettingsGroup title="Search" anchor="embedding">
@@ -6447,6 +6470,7 @@ export function DocumentEmbeddingSnapshot({
   const local = provider === 'local';
   // Searching needs the search model on this computer: until it is downloaded the header says so.
   const modelMissing = localRuntime.state === 'missing';
+  const modelFailed = ['failed', 'unavailable'].includes(localRuntime.state);
   return (
     <>
       <SettingsStatus
@@ -6608,41 +6632,60 @@ export function DocumentEmbeddingSnapshot({
             <SettingsItem
               label="Search model files"
               anchor="search-model-files"
-              help={`${localRuntime.detail} Normal recall never downloads a model; saving a field does not rebuild either index.`}
+              help={modelFilesHelp(localRuntime)}
               bind={false}
               status={
-                <StatusLine tone={healthTone(localRuntime.state)}>
-                  {healthWords(localRuntime.state, true)}
-                </StatusLine>
+                fetching ? undefined : (
+                  <StatusLine tone={healthTone(localRuntime.state)}>
+                    {healthWords(localRuntime.state, true)}
+                  </StatusLine>
+                )
               }
               control={
-                <>
+                // What fits its state: it loads by itself, and while its files download there's only their progress.
+                modelMissing ? (
                   <ReviewedSettingsAction
                     mutation={mutation}
-                    field="local_model.retry"
-                    label="retry local load"
-                    text="Retry"
-                    description="Retry loading the selected model from the existing on-device cache."
-                    presentation="button"
-                  />
-                  <ReviewedSettingsAction
-                    mutation={mutation}
+                    // Another model has another size.
+                    key={`download ${embedding.local_model}`}
                     field="local_model.download"
-                    label="download local model"
+                    label="download search model"
                     text="Download"
-                    description="Download the selected embedding model. This requires network access."
+                    busyText="Downloading…"
+                    showSize
+                    description="Download the search model's files."
                     presentation="button"
+                    onRunning={setFetching}
                   />
-                  <ReviewedSettingsAction
-                    mutation={mutation}
-                    field="local_model.repair"
-                    label="repair local model"
-                    text="Repair"
-                    description="Replace the selected model's cached files. This requires network access."
-                    variant="danger"
-                    presentation="button"
-                  />
-                </>
+                ) : localRuntime.state === 'loading' ? undefined : (
+                  <>
+                    {modelFailed && !fetching && (
+                      <ReviewedSettingsAction
+                        mutation={mutation}
+                        field="local_model.retry"
+                        label="retry loading the search model"
+                        text="Retry"
+                        busyText="Loading…"
+                        icon={<RotateCw size={16} aria-hidden />}
+                        description="Load the search model again from its files."
+                        presentation="button"
+                      />
+                    )}
+                    <ReviewedSettingsAction
+                      mutation={mutation}
+                      key={`repair ${embedding.local_model}`}
+                      field="local_model.repair"
+                      label="repair search model"
+                      text="Repair"
+                      busyText="Downloading…"
+                      showSize
+                      icon={<Wrench size={16} aria-hidden />}
+                      description="Download the search model's files again."
+                      presentation="button"
+                      onRunning={setFetching}
+                    />
+                  </>
+                )
               }
             />
           )}

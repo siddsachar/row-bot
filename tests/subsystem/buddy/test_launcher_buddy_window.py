@@ -104,7 +104,8 @@ def _free_port() -> int:
 
 
 def _run(tmp_path: Path, port: int, scenario: str, *,
-         control_port: int = 0, buddy_config: dict | None = None, script: str = launcher._WINDOW_SCRIPT) -> dict:
+         control_port: int = 0, buddy_config: dict | None = None, script: str = launcher._WINDOW_SCRIPT,
+         page: str = "") -> dict:
     data = tmp_path / "data"
     data.mkdir()
     if buddy_config is not None:
@@ -123,7 +124,7 @@ def _run(tmp_path: Path, port: int, scenario: str, *,
         "FAKE_WEBVIEW_REPORT": str(report),
     })
     completed = subprocess.run(
-        [sys.executable, "-", f"http://127.0.0.1:{port}/app-v2/", "Row-Bot",
+        [sys.executable, "-", f"http://127.0.0.1:{port}/app-v2/{page}", "Row-Bot",
          "1280", "900", "", str(control_port)],
         input=script,
         text=True,
@@ -143,14 +144,19 @@ def _ok(value):
 
 
 @pytest.mark.slow
-def test_the_window_opens_signed_in_from_the_sign_in_in_its_pipe(tmp_path, api) -> None:
+@pytest.mark.parametrize("page, address", [
+    ("", "#sign-in="),
+    # After Restart to finish: the page's own place stays readable beside the sign-in.
+    ("settings/system#browser-computer-use", "settings/system#browser-computer-use&sign-in="),
+])
+def test_the_window_opens_signed_in_from_the_sign_in_in_its_pipe(tmp_path, api, page, address) -> None:
     """R5: the launcher puts the one-time sign-in in the script's pipe; the window adds it to its address."""
     port = api.server_address[1]
     script = "SIGN_IN = 'rbi_v1.inv%2Fite%2Btoken'\n" + launcher._WINDOW_SCRIPT
 
-    report = _run(tmp_path, port, "opened_address", script=script)
+    report = _run(tmp_path, port, "opened_address", script=script, page=page)
 
-    assert report["main_url"] == f"http://127.0.0.1:{port}/app-v2/#sign-in=rbi_v1.inv%2Fite%2Btoken"
+    assert report["main_url"] == f"http://127.0.0.1:{port}/app-v2/{address}rbi_v1.inv%2Fite%2Btoken"
 
 
 @pytest.mark.slow

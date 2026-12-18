@@ -1,4 +1,5 @@
 import { useEffect, useSyncExternalStore } from 'react';
+import { cutShort } from '../../api/errors';
 import { Button, Field, Input, Select, Toggle } from '../../ui/primitives';
 import { humanizeToken } from '../../ui/format';
 import { ConnectSheet, type ConnectStep } from './ConnectSheet';
@@ -371,6 +372,38 @@ export default function PluginSettings({
     }
   };
 
+  /** The change has ended, whichever way: read the plugins as they are now. */
+  const showSaved = async (message: string) => {
+    const current = session.getSnapshot();
+    session.update({
+      busy: 'load',
+      pending: null,
+      selected: null,
+      page: null,
+      settings: {},
+      secrets: {},
+      message,
+    });
+    const abort = session.beginRead();
+    try {
+      const page = boundedPage(
+        await load(
+          { query: current.query.trim(), source: current.source },
+          abort.signal,
+        ),
+      );
+      if (!abort.signal.aborted) session.update({ page, busy: '', message });
+    } catch {
+      if (!abort.signal.aborted)
+        session.update({
+          busy: '',
+          message: `${message} Refresh to view the saved state.`,
+        });
+    } finally {
+      session.endRead(abort);
+    }
+  };
+
   const apply = async (attempt: Attempt | null) => {
     if (!attempt || !state.active || state.busy) return;
     session.update({
@@ -383,43 +416,7 @@ export default function PluginSettings({
       const receipt = await execute(attempt.command, attempt.review);
       if (receipt.command_id !== attempt.command.command_id) throw Error();
       if (receipt.status === 'completed') {
-        const current = session.getSnapshot();
-        session.update({
-          busy: 'load',
-          pending: null,
-          selected: null,
-          page: null,
-          settings: {},
-          secrets: {},
-          message: 'Plugin change completed.',
-        });
-        const abort = session.beginRead();
-        try {
-          const page = boundedPage(
-            await load(
-              {
-                query: current.query.trim(),
-                source: current.source,
-              },
-              abort.signal,
-            ),
-          );
-          if (!abort.signal.aborted)
-            session.update({
-              page,
-              busy: '',
-              message: 'Plugin change completed.',
-            });
-        } catch {
-          if (!abort.signal.aborted)
-            session.update({
-              busy: '',
-              message:
-                'Plugin change completed. Refresh to view the saved state.',
-            });
-        } finally {
-          session.endRead(abort);
-        }
+        await showSaved('Plugin change completed.');
       } else if (receipt.status === 'rejected') {
         session.update({
           busy: '',
@@ -435,12 +432,15 @@ export default function PluginSettings({
             'The original plugin change is unconfirmed. Check it before making another change.',
         });
       }
-    } catch {
-      session.update({
-        busy: '',
-        message:
-          'The original plugin change is unconfirmed. Check it before making another change.',
-      });
+    } catch (cause) {
+      const ended = cutShort(cause);
+      if (ended) await showSaved(ended);
+      else
+        session.update({
+          busy: '',
+          message:
+            'The original plugin change is unconfirmed. Check it before making another change.',
+        });
     }
   };
 

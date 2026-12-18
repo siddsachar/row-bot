@@ -44,7 +44,6 @@ const LIMITS: Record<string, string> = {
 
 const NARRATION: Record<string, string> = {
   narration_no_model: 'Install a speech model in Settings › Voice to narrate',
-  narration_no_ffmpeg: "Narration needs Row-Bot's audio support",
   narration_unavailable: "Narration isn't available right now",
 };
 

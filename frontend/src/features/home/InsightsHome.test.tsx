@@ -132,6 +132,22 @@ it('shows a proposal preview and applies only after a click', async () => {
   });
 });
 
+it('stops waiting for an action that was cut short', async () => {
+  const { controller, executeInsight } = controllerFor(snapshot);
+  executeInsight.mockRejectedValueOnce(new Error('network_lost'));
+  Object.assign(controller, {
+    insightReceipt: vi.fn().mockRejectedValue({ code: 'operation_cut_short' }),
+  });
+  render(<InsightsHome controller={controller} />);
+  await screen.findByRole('heading', { name: 'Synthetic finding' });
+  fireEvent.click(
+    within(row('Synthetic finding')).getByRole('button', { name: /^Pin/ }),
+  );
+  fireEvent.click(await screen.findByRole('button', { name: /^Check/ }));
+  expect(await screen.findByText(/This was cut short/)).toBeVisible();
+  expect(screen.queryByRole('button', { name: /^Check/ })).toBeNull();
+});
+
 it('shows feedback actions only for the applicable proposal state', async () => {
   const feedback = structuredClone(snapshot);
   feedback.items[0].proposals[0] = {

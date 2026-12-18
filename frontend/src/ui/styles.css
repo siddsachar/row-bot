@@ -4223,8 +4223,7 @@ details[open] > summary > .settings-disclosure-chevron {
   line-height: var(--type-line-metadata);
   overflow-wrap: anywhere;
 }
-.nav-conversation-error,
-.voice-error {
+.nav-conversation-error {
   color: var(--status-danger-text);
 }
 .delegated-activity {
@@ -4757,20 +4756,6 @@ details[open] > summary > .settings-disclosure-chevron {
 .dictation-controls-compact .actions {
   display: inline-flex;
   align-items: center;
-}
-.dictation-controls-compact > .voice-state-reason,
-.dictation-controls-compact > .voice-error,
-.dictation-controls-compact > .voice-recovery {
-  position: absolute;
-  z-index: 21;
-  inset-inline-end: 0;
-  bottom: calc(100% + 8px);
-  width: min(360px, calc(100vw - 24px));
-  padding: 8px;
-  border: 1px solid var(--border-control);
-  border-radius: 10px;
-  background: var(--surface);
-  box-shadow: var(--shadow-shell);
 }
 .resource-chips {
   gap: 4px;

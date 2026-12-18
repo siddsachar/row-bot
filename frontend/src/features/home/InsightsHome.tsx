@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ClientController } from '../../api/controller';
+import { cutShort } from '../../api/errors';
 import { readRetainedCommand, retainCommand } from '../../api/retained-command';
 import type {
   InsightCommand,
@@ -284,7 +285,13 @@ export default function InsightsHome({
       setError('');
       if (result.status !== 'uncertain') remember('');
     } catch (cause) {
-      setError(String(cause));
+      const ended = cutShort(cause);
+      if (ended) {
+        remember('');
+        setMessage('');
+        refresh();
+      }
+      setError(ended || String(cause));
     } finally {
       setBusy(false);
     }

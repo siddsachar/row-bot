@@ -29,6 +29,7 @@ from row_bot.data_paths import get_row_bot_data_dir
 from row_bot.voice import cloud_speech
 from row_bot.runtime import admissions
 
+from . import settings_downloads
 from .settings_snapshot import read_settings_snapshot
 
 _PAGES = {
@@ -918,6 +919,9 @@ def _clear_tracker_data(
 
 
 def _run_voice_action(field: str) -> dict[str, str] | None:
+    def progress(done: int) -> None:
+        settings_downloads.received(field, done)
+
     if field == "setup":
         from row_bot.voice import setup as voice_setup
 
@@ -930,12 +934,12 @@ def _run_voice_action(field: str) -> dict[str, str] | None:
     if field == "whisper.install":
         from row_bot.voice import setup as voice_setup
 
-        voice_setup.install_whisper()
+        voice_setup.install_whisper(progress)
         return
     if field == "tts.install":
         from row_bot.tts import TTSService
 
-        TTSService().download_model()
+        TTSService().download_model(progress)
         return
     if field == "sensevoice.install":
         from row_bot.voice import VoiceService
@@ -1002,7 +1006,7 @@ def _run_system_action(field: str) -> dict[str, str] | None:
     if field == "computer_use.install":
         from row_bot.computer_use.readiness import install_cua_runtime
 
-        result = install_cua_runtime()
+        result = install_cua_runtime(received=lambda done, _total: settings_downloads.received(field, done))
         if not result.ok:
             raise SettingsCommandError("runtime_install_failed")
         return
@@ -1176,6 +1180,7 @@ def _run_documents_action(field: str, root: Path) -> None:
         download_local_embedding_model(
             model_key,
             repair=field == "local_model.repair",
+            progress=lambda done: settings_downloads.received(field, done),
         )
         return
     raise SettingsCommandError("settings_action_unavailable")
@@ -1240,13 +1245,16 @@ def _apply(
         selected = resolve_folder_grant(value)
         _write_tool_setting(root, "system", "workspace.path", selected)
     elif page == "voice" and (page, field) in _ACTION_FIELDS:
-        action_result = _run_voice_action(field)
+        with settings_downloads.running(field):
+            action_result = _run_voice_action(field)
     elif (page, field) == ("system", "computer_use.restart"):
         action_result = _restart_for_mac_permissions(value)
     elif page == "system" and (page, field) in _ACTION_FIELDS:
-        action_result = _run_system_action(field)
+        with settings_downloads.running(field):
+            action_result = _run_system_action(field)
     elif page == "documents" and (page, field) in _ACTION_FIELDS:
-        _run_documents_action(field, root)
+        with settings_downloads.running(field):
+            _run_documents_action(field, root)
     elif intent["secret"]:
         from row_bot import api_keys
 
@@ -1374,8 +1382,23 @@ def execute_settings_update(
             "action_result": action_result,
         }
     except Exception as exc:
+        from row_bot.embedding_providers import search_model_failure
+
         failure = _ACTION_FAILURES.get((intent["page"], intent["field"]))
-        if failure is None:
+        if (search_model := search_model_failure(exc)) is not None:
+            from row_bot.memory_policy import fallback_next_action
+
+            _LOG.warning("Settings action %s.%s failed: %s", intent["page"], intent["field"], search_model.code)
+            result = {
+                "command_id": command_id,
+                "status": "rejected",
+                "code": "settings_action_failed",
+                "settings_revision": None,
+                "snapshot": None,
+                "action_result": {"code": "failed", "message": search_model.detail,
+                                  "remediation": fallback_next_action(search_model.code)},
+            }
+        elif failure is None:
             result = {
                 "command_id": command_id,
                 "status": "partial",

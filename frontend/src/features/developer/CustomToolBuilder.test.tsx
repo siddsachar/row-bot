@@ -156,6 +156,33 @@ it('keeps the opaque command ID across a remount for receipt recovery', async ()
   ).toBeNull();
 });
 
+it('stops waiting for an action that was cut short and shows the tool as it is now', async () => {
+  const controller = {
+    customTools: vi
+      .fn()
+      .mockResolvedValueOnce(empty)
+      .mockResolvedValue(inspected),
+    executeCustomTool: vi.fn().mockRejectedValue(new Error('network_lost')),
+    customToolReceipt: vi
+      .fn()
+      .mockRejectedValue({ code: 'operation_cut_short' }),
+  } as unknown as ClientController;
+  render(
+    <CustomToolBuilder
+      controller={controller}
+      conversation="conversation"
+      binding="binding"
+      visible
+    />,
+  );
+  fireEvent.click(await screen.findByRole('button', { name: 'Inspect tool' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Check outcome' }));
+  expect(await screen.findByText(/This was cut short/)).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Check outcome' })).toBeNull();
+  expect(screen.getByRole('button', { name: 'Inspect tool' })).toBeEnabled();
+  expect(await screen.findByDisplayValue('Example')).toBeVisible();
+});
+
 it('allows another explicit inspection after a failed proposal saved no draft', async () => {
   const customTools = vi.fn().mockResolvedValue(empty);
   const executeCustomTool = vi

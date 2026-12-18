@@ -12,14 +12,10 @@ reviewed action, or Row-Bot's card in a chat, which only the person answers.
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
 
 logger = logging.getLogger(__name__)
-
-# What each Whisper size downloads, in the words the cards use.
-WHISPER_SIZE_WORDS = {"tiny": "about 39 MB", "base": "about 74 MB", "small": "about 244 MB",
-                      "medium": "about 769 MB"}
-
 
 @dataclass(frozen=True)
 class Part:
@@ -27,7 +23,7 @@ class Part:
 
     id: str  # "whisper", "sensevoice", "kokoro" or a streaming model's id
     name: str  # "Whisper small speech model"
-    size: str  # "about 244 MB"
+    size: str  # "about 486 MB"
     source: str  # Where it comes from
     used_for: str  # "Talk and Dictate", "spoken replies"
 
@@ -40,10 +36,16 @@ def _mb(size: int) -> str:
     return f"about {size / 1e9:.1f} GB" if size >= 1e9 else f"about {round(size / 1e6)} MB"
 
 
-def _whisper_size() -> str:
+def whisper_size() -> str:
     from row_bot.voice import _load_voice_settings, get_voice_service
 
     return str(_load_voice_settings().get("whisper_model") or get_voice_service().whisper_size)
+
+
+def whisper_size_words(size: str) -> str:
+    from row_bot.voice import WHISPER_DOWNLOAD_BYTES
+
+    return _mb(WHISPER_DOWNLOAD_BYTES[size]) if size in WHISPER_DOWNLOAD_BYTES else "a few hundred MB"
 
 
 def _listening(provider: str, model: str) -> str:
@@ -79,13 +81,12 @@ def _part(engine: str, used_for: str) -> Part | None:
     from row_bot.voice import get_voice_service, speech_models
 
     if engine == "whisper":
-        from row_bot.voice import whisper_cache_dir
+        from row_bot.voice import whisper_installed
 
-        size = _whisper_size()
-        folder = whisper_cache_dir() / f"models--Systran--faster-whisper-{size}"
-        if folder.is_dir() and any(folder.iterdir()):
+        size = whisper_size()
+        if whisper_installed(size):
             return None
-        return Part("whisper", f"Whisper {size} speech model", WHISPER_SIZE_WORDS.get(size, "a few hundred MB"),
+        return Part("whisper", f"Whisper {size} speech model", whisper_size_words(size),
                     "Hugging Face", used_for)
     if engine == "sensevoice":
         from row_bot.voice.local_provider import SENSEVOICE_DOWNLOAD_BYTES
@@ -128,16 +129,16 @@ def describe(parts: list[Part]) -> str:
     return "; ".join(f"{part.words} for {part.used_for}" for part in parts)
 
 
-def install_whisper() -> None:
+def install_whisper(progress: Callable[[int], None] | None = None) -> None:
     """Download Whisper at the size saved in Voice settings; the running service loads that size, so Dictate
-    and Talk can use it at once (B140)."""
+    and Talk can use it at once (B140). *progress* is told the bytes so far."""
     from row_bot.voice import get_voice_service
 
     service = get_voice_service()
-    size = _whisper_size()
+    size = whisper_size()
     if size != service.whisper_size:
         service.whisper_size = size
-    service.install_whisper_model()
+    service.install_whisper_model(progress)
 
 
 def _install(part: Part) -> str:

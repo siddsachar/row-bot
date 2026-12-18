@@ -12,7 +12,10 @@
       "type": "string"
     },
     "type": {
-      "const": "computer_use.stop",
+      "enum": [
+        "computer_use.stop",
+        "computer_use.show_again"
+      ],
       "title": "Type",
       "type": "string"
     }

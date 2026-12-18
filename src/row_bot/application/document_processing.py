@@ -16,7 +16,6 @@ from copy import deepcopy
 from dataclasses import asdict, dataclass
 import json
 import logging
-import sys
 from typing import Any
 
 from row_bot.application import knowledge_commands as common
@@ -102,11 +101,9 @@ class DocumentProcessingPolicy:
         if decision_for_action(context.get("approval_mode")) == "block":
             raise common._error("document_processing_denied")
         self.validate_action("document.batch.process")
-        # Passive review must not initialize the embedding data owner on a cold
-        # process. The application supplies the already initialized canonical one.
-        embedding_owner = sys.modules.get("row_bot.embedding_providers")
-        if embedding_owner is None:
-            raise common._error("document_processing_policy_unavailable")
+        # Loading this code reads no model and no saved search data, so the first Process after a start
+        # waits for it rather than fail until something else has loaded it (N30).
+        from row_bot import embedding_providers as embedding_owner
         from row_bot.providers.runtime import capture_chat_runtime
         from row_bot.providers.reasoning import ReasoningCapabilities
         from row_bot.providers.background import background_reasoning
@@ -123,7 +120,10 @@ class DocumentProcessingPolicy:
         plan = background_reasoning(selection, ReasoningCapabilities.from_json(snapshot.get("capabilities")),
                                     remembered_refusals=False).plan
         chat = capture_chat_runtime(selection, reasoning_plan=plan)
-        embedding = embedding_owner.capture_embedding_runtime(embedding_owner.get_embedding_config())
+        try:
+            embedding = embedding_owner.capture_embedding_runtime(embedding_owner.get_embedding_config())
+        except embedding_owner.SearchModelError:
+            raise common._error("document_processing_search_key_missing") from None
         common._id(self.conversation_id)
         digest = admissions.keyed_digest({"context":context,"chat":asdict(chat),"embedding":asdict(embedding),
             "processing_owner_id":self.owner_id,"conversation_id":self.conversation_id}, read_only=True)
@@ -139,8 +139,8 @@ class DocumentProcessingPolicy:
         captured = self.capture()
         # Searchable documents need the search model on this computer: say so before processing starts,
         # rather than every document failing at "parse" with no reason.
-        embedding_owner = sys.modules.get("row_bot.embedding_providers")
-        if (captured.embedding.provider == "local" and embedding_owner is not None
+        from row_bot import embedding_providers as embedding_owner
+        if (captured.embedding.provider == "local"
                 and embedding_owner._cached_snapshot(str(captured.embedding.config.get("local_model") or "")) is None):
             raise common._error("document_processing_search_model_missing")
         resolved = captured.chat.resolved

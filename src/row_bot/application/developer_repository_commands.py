@@ -59,6 +59,9 @@ _POLICY_ACTION = {
 }
 _REVISION = re.compile(r"[0-9a-f]{64}")
 _LOCK = threading.RLock()
+# These reach the repository's host: cut short, they may have gone through.
+_CUT_SHORT = {"developer.repository.push": "push_cut_short",
+              "developer.repository.pull_request": "pull_request_cut_short"}
 
 
 class DeveloperRepositoryError(ClientPlatformError):
@@ -677,6 +680,7 @@ def execute_developer_repository_command(command: dict[str, Any], resource_id: s
                 command,
                 f"developer-repository:{conversation_id}",
                 exclusive_target=True,
+                cut_short=_CUT_SHORT.get(action, "operation_cut_short"),
                 initial_result=progress,
             )
         except admissions.AdmissionError as exc:

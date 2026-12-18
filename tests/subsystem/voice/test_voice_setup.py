@@ -43,7 +43,7 @@ def test_a_fresh_computer_needs_whisper_for_talk_and_dictate_and_kokoro_for_repl
 
     assert [(part.id, part.used_for) for part in parts] == [
         ("whisper", "Talk and Dictate"), ("kokoro", "spoken replies and Read aloud")]
-    assert parts[0].words == "Whisper small speech model (about 244 MB, from Hugging Face)"
+    assert parts[0].words == "Whisper small speech model (about 486 MB, from Hugging Face)"
     assert voice["installed"] == []
 
 

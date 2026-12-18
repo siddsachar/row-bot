@@ -33,11 +33,22 @@ while [ -L "$SOURCE" ]; do
     esac
 done
 SELF="$(cd -P "$(dirname "$SOURCE")/.." && pwd)"
+# Python starts in the app folder: launcher.py counts the paths the person types from here.
+export ROW_BOT_START_DIR="${ROW_BOT_START_DIR:-$PWD}"
 DATA_DIR="${ROW_BOT_DATA_DIR:-$HOME/.row-bot}"
-# `row-bot --version` only prints: it writes nothing, and is no launch the loop guard counts.
-only_version=""
-[ "$#" -eq 1 ] && [ "$1" = "--version" ] && only_version=1
-[ -n "$only_version" ] || mkdir -p "$DATA_DIR"
+case "$DATA_DIR" in
+    /*) ;;
+    *) export ROW_BOT_DATA_DIR="$PWD/$DATA_DIR"; DATA_DIR="$ROW_BOT_DATA_DIR" ;;
+esac
+# The launcher.py commands that do one thing and exit, by their first word, as in Row-Bot.exe and the macOS
+# host: no launch the loop guard counts, so one is never started a second time when it fails, and this script
+# writes nothing for it.
+terminal_command=""
+case "${1:-}" in
+    run | access | plugins | --help | -h | --version | --compact-chats | --restore-data | --restore-data=*)
+        terminal_command=1 ;;
+esac
+[ -n "$terminal_command" ] || mkdir -p "$DATA_DIR"
 
 if [ "$#" -eq 0 ]; then
     set -- --browser --no-tray
@@ -71,7 +82,7 @@ use_version() {
     if [ -d "$VROOT/python/playwright-browsers" ]; then
         export PLAYWRIGHT_BROWSERS_PATH="$VROOT/python/playwright-browsers"
     else
-        [ -n "$only_version" ] || mkdir -p "$DATA_DIR/playwright-browsers"
+        [ -n "$terminal_command" ] || mkdir -p "$DATA_DIR/playwright-browsers"
         export PLAYWRIGHT_BROWSERS_PATH="$DATA_DIR/playwright-browsers"
     fi
     cd "$VROOT/app" || exit 1
@@ -104,7 +115,7 @@ unset ROW_BOT_LAUNCH_ERROR_RELAUNCHES ROW_BOT_LAUNCH_QUICK_RELAUNCHES
 
 # The supervising wrapper holds this lock (python inherits it) until the app exits.
 supervising=1
-if [ -n "$only_version" ]; then
+if [ -n "$terminal_command" ]; then
     supervising=""
 elif command -v flock >/dev/null 2>&1; then
     # A relaunch keeps the lock it already holds on fd 9.
@@ -116,7 +127,7 @@ elif command -v flock >/dev/null 2>&1; then
 fi
 unset ROW_BOT_LAUNCH_LOCKED
 if [ -z "$supervising" ]; then
-    # Row-Bot already runs from this install (launcher.py shows it and exits), or only its version is asked.
+    # Row-Bot already runs from this install (launcher.py shows it and exits), or this is a command for the terminal.
     active="$(current_release)" || active="$SELF"
     runnable "$active" || active="$SELF"
     use_version "$active"

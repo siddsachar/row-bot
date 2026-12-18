@@ -113,10 +113,10 @@ def speech_model_consent(tool: str) -> tuple[str, str]:
     voice = get_voice_service()
     if voice.whisper_model_available():
         return "", ""
-    from row_bot.voice.setup import WHISPER_SIZE_WORDS
+    from row_bot.voice.setup import whisper_size_words
 
     model = f"Whisper {voice.whisper_size}"
-    size = WHISPER_SIZE_WORDS.get(voice.whisper_size, "a few hundred MB")
+    size = whisper_size_words(voice.whisper_size)
     refusal, line = approval_check(
         {"tool": tool, "label": "Download the speech model",
          "question": f"Transcribing needs the speech model ({model}, {size}) from Hugging Face. Download it now?",

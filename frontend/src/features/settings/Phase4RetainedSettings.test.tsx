@@ -1274,7 +1274,7 @@ it('runs Computer Use diagnostics only after the explicit click', async () => {
 });
 
 it.each([
-  ['Kokoro', 'Install Kokoro TTS', 'Downloading Kokoro… 206 MB'],
+  ['Kokoro', 'Install Kokoro TTS', 'Downloading Kokoro…'],
   ['SenseVoice', 'Install SenseVoice Small', 'Downloading…'],
   ['Cua Driver', 'Install Cua Driver', 'Installing Cua Driver…'],
 ])(
@@ -1328,6 +1328,121 @@ it.each([
   },
 );
 
+const voicePanel = () => (
+  <MemoryRouter>
+    <VoiceSnapshotPanel
+      snapshot={{
+        ...snapshot.voice,
+        tts: { ...snapshot.voice.tts, installed: false },
+      }}
+      conversationId="conversation-a"
+      mutation={mutation}
+    />
+  </MemoryRouter>
+);
+const kokoroAt = (done_bytes: number, running = true) => ({
+  schema_version: 1 as const,
+  downloads: [
+    {
+      field: 'tts.install' as const,
+      total_bytes: 205_679_185,
+      done_bytes,
+      running,
+    },
+  ],
+});
+
+it('a voice download shows how far it is, then that it is finishing (N19)', async () => {
+  let finish = () => {};
+  const run = mutation.execute;
+  let now = kokoroAt(0, false);
+  mutation.downloads = vi.fn(async () => now);
+  mutation.execute = vi.fn(async (...sent: Parameters<typeof run>) => {
+    now = kokoroAt(88_500_000);
+    await new Promise<void>((resolve) => (finish = resolve));
+    now = kokoroAt(0, false);
+    return run(...sent);
+  });
+  render(voicePanel());
+  fireEvent.click(screen.getByRole('button', { name: 'Install Kokoro TTS' }));
+  expect(
+    await screen.findByText('43% of 206 MB', undefined, { timeout: 3000 }),
+  ).toBeVisible();
+  expect(
+    screen.getByRole('progressbar', { name: 'Downloading Kokoro…' }),
+  ).toHaveAttribute('value', '43');
+  expect(screen.queryByRole('button', { name: /Kokoro/ })).toBeNull();
+  now = kokoroAt(205_679_185);
+  expect(
+    await screen.findByText('Finishing…', undefined, { timeout: 3000 }),
+  ).toBeVisible();
+  await act(async () => finish());
+  expect(
+    await screen.findByText('Install Kokoro TTS completed.'),
+  ).toBeVisible();
+  await waitFor(() => expect(screen.queryByRole('progressbar')).toBeNull());
+});
+
+it('a download another page started shows here too, and Settings reads the result (N19)', async () => {
+  let now = kokoroAt(20_567_919);
+  mutation.downloads = vi.fn(async () => now);
+  mutation.refreshSnapshot = vi.fn(async () => ({
+    ...snapshot,
+    revision: 'settings-after',
+  }));
+  render(voicePanel());
+  expect(await screen.findByText('10% of 206 MB')).toBeVisible();
+  now = kokoroAt(0, false);
+  await waitFor(
+    () =>
+      expect(mutation.onSnapshot).toHaveBeenCalledWith(
+        expect.objectContaining({ revision: 'settings-after' }),
+      ),
+    { timeout: 3000 },
+  );
+  expect(mutation.refreshSnapshot).toHaveBeenCalledTimes(1);
+  expect(mutation.execute).not.toHaveBeenCalled();
+});
+
+it('Cua Driver says its size before Install, and that it can take a minute when nothing tells how far (N19)', async () => {
+  mutation.page = 'system';
+  const panel = () => (
+    <SystemSnapshotPanel
+      snapshot={systemWithComputer({
+        enabled: true,
+        runtime_state: 'not_installed',
+      })}
+      mutation={mutation}
+    />
+  );
+  mutation.downloads = vi.fn(async () => ({
+    schema_version: 1 as const,
+    downloads: [
+      {
+        field: 'computer_use.install' as const,
+        total_bytes: 27_036_874,
+        done_bytes: 0,
+        running: false,
+      },
+    ],
+  }));
+  const { unmount } = render(panel());
+  openSetup();
+  expect(await screen.findByText('27 MB download')).toBeVisible();
+  expect(mutation.execute).not.toHaveBeenCalled();
+  unmount();
+
+  mutation.downloads = undefined;
+  mutation.execute = vi.fn(
+    () => new Promise<SettingsMutationReceipt>(() => {}),
+  );
+  render(panel());
+  openSetup();
+  fireEvent.click(screen.getByRole('button', { name: 'Install Cua Driver' }));
+  expect(await screen.findByText('This can take a minute.')).toBeVisible();
+  expect(screen.queryByRole('progressbar')).toBeNull();
+});
+
 it('an install whose answer was lost can only be checked, never sent again', async () => {
   let lose = () => {};
   mutation.execute = vi.fn(
@@ -1357,7 +1472,7 @@ it('an install whose answer was lost can only be checked, never sent again', asy
     </MemoryRouter>,
   );
   fireEvent.click(screen.getByRole('button', { name: 'Install Kokoro TTS' }));
-  await screen.findByRole('button', { name: 'Downloading Kokoro… 206 MB' });
+  await screen.findByRole('button', { name: 'Downloading Kokoro…' });
   await waitFor(() => expect(mutation.execute).toHaveBeenCalledTimes(1));
   await act(async () => lose());
   const check = await screen.findByRole('button', { name: 'Check again' });
@@ -1964,13 +2079,7 @@ it('recovers an interrupted tunnel command from its original receipt after remou
   mutation.execute = vi.fn(async () => {
     throw new Error('synthetic response lost');
   });
-  mutation.receipt = vi.fn(async (commandId) => ({
-    command_id: commandId,
-    status: 'partial' as const,
-    code: 'settings_save_unconfirmed',
-    settings_revision: null,
-    snapshot: null,
-  }));
+  mutation.receipt = vi.fn().mockRejectedValue({ code: 'operation_cut_short' });
   mutation.refreshSnapshot = vi.fn(async () => snapshot);
   const first = render(
     <SystemSnapshotPanel
@@ -2004,22 +2113,9 @@ it('recovers an interrupted tunnel command from its original receipt after remou
   ).toBeInTheDocument();
   expect(vi.mocked(mutation.review).mock.calls.length).toBe(priorReviews);
   fireEvent.click(screen.getByRole('button', { name: 'Check again' }));
-  expect(
-    await screen.findByRole('button', { name: 'Inspect current tunnel state' }),
-  ).toBeInTheDocument();
-  fireEvent.click(
-    screen.getByRole('button', { name: 'Inspect current tunnel state' }),
-  );
-  expect(
-    await screen.findByRole('button', { name: 'Try another tunnel action' }),
-  ).toBeInTheDocument();
-  expect(
-    screen.getByText(/Current saved restart choice: disabled/),
-  ).toBeInTheDocument();
+  expect(await screen.findByText(/This was cut short/)).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Check again' })).toBeNull();
   expect(mutation.refreshSnapshot).toHaveBeenCalledTimes(1);
-  fireEvent.click(
-    screen.getByRole('button', { name: 'Try another tunnel action' }),
-  );
   expect(
     screen.getByRole('button', { name: 'Start public link' }),
   ).toBeInTheDocument();
@@ -2158,6 +2254,23 @@ it('checks the original receipt instead of replaying an uncertain save', async (
   expect(execute).toHaveBeenCalledTimes(1);
   expect(mutation.onSnapshot).toHaveBeenCalledWith(
     expect.objectContaining({ revision: 'settings-b' }),
+  );
+});
+
+it('stops waiting for a save that was cut short and shows what is saved now', async () => {
+  mutation.execute = vi.fn().mockRejectedValue({ code: 'operation_uncertain' });
+  mutation.receipt = vi.fn().mockRejectedValue({ code: 'operation_cut_short' });
+  mutation.refreshSnapshot = vi.fn(async () => snapshot);
+  renderSetting('system');
+  const field = screen.getByLabelText('Blocked commands');
+  fireEvent.change(field, { target: { value: 'medium' } });
+  fireEvent.keyDown(field, { key: 'Enter' });
+  fireEvent.click(await screen.findByRole('button', { name: 'Check again' }));
+  expect(await screen.findByText(/This was cut short/)).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Check again' })).toBeNull();
+  expect(screen.getByLabelText('Blocked commands')).toBeEnabled();
+  await waitFor(() =>
+    expect(mutation.onSnapshot).toHaveBeenCalledWith(snapshot),
   );
 });
 
@@ -2451,6 +2564,143 @@ it('updates the Accounts header after Check without reloading the page (B263)', 
   expect(refreshSnapshot).toHaveBeenCalledTimes(1);
 });
 
+it('the search model says its size, then how far its download is (N28)', async () => {
+  let finish = () => {};
+  const run = mutation.execute;
+  const at = (done_bytes: number, running: boolean) => ({
+    schema_version: 1 as const,
+    downloads: [
+      {
+        field: 'local_model.download' as const,
+        total_bytes: 671_401_370,
+        done_bytes,
+        running,
+      },
+    ],
+  });
+  let now = at(0, false);
+  mutation.page = 'documents';
+  mutation.downloads = vi.fn(async () => now);
+  mutation.execute = vi.fn(async (...sent: Parameters<typeof run>) => {
+    now = at(335_700_685, true);
+    await new Promise<void>((resolve) => (finish = resolve));
+    now = at(0, false);
+    return run(...sent);
+  });
+  render(
+    <DocumentEmbeddingSnapshot
+      snapshot={{
+        ...snapshot.documents,
+        local_runtime: { state: 'missing', detail: 'Not downloaded.' },
+      }}
+      mutation={mutation}
+    />,
+  );
+  fireEvent.click(screen.getByText('Advanced'));
+  expect(await screen.findByText('671 MB download')).toBeVisible();
+  fireEvent.click(
+    screen.getByRole('button', { name: 'download search model' }),
+  );
+  expect(
+    await screen.findByText('50% of 671 MB', undefined, { timeout: 3000 }),
+  ).toBeVisible();
+  await act(async () => finish());
+  expect(
+    await screen.findByText('download search model completed.'),
+  ).toBeVisible();
+});
+
+it.each([
+  ['missing', ['Download']],
+  ['loading', []],
+  ['failed', ['Retry', 'Repair']],
+  ['cached', ['Repair']],
+  ['ready', ['Repair']],
+] as const)(
+  'a search model that is %s offers only what fits',
+  (state, offered) => {
+    mutation.page = 'documents';
+    render(
+      <DocumentEmbeddingSnapshot
+        snapshot={{
+          ...snapshot.documents,
+          local_runtime: { state, detail: "It didn't load." },
+        }}
+        mutation={mutation}
+      />,
+    );
+    fireEvent.click(screen.getByText('Advanced'));
+    const row = screen
+      .getByText('Search model files')
+      .closest<HTMLElement>('[data-setting-anchor]')!;
+    expect(
+      within(row)
+        .queryAllByRole('button')
+        .map((button) => button.textContent),
+    ).toEqual(offered);
+    expect(row).not.toHaveTextContent(/cache|recall|index/);
+  },
+);
+
+it('while the search model is repaired, its row shows only the progress', async () => {
+  mutation.page = 'documents';
+  mutation.downloads = vi.fn(async () => ({
+    schema_version: 1 as const,
+    downloads: [
+      {
+        field: 'local_model.repair' as const,
+        total_bytes: 671_401_370,
+        done_bytes: 335_700_685,
+        running: true,
+      },
+    ],
+  }));
+  render(
+    <DocumentEmbeddingSnapshot
+      snapshot={{
+        ...snapshot.documents,
+        local_runtime: { state: 'failed', detail: "It didn't load." },
+      }}
+      mutation={mutation}
+    />,
+  );
+  fireEvent.click(screen.getByText('Advanced'));
+  expect(await screen.findByText('50% of 671 MB')).toBeVisible();
+  const row = screen
+    .getByText('Search model files')
+    .closest<HTMLElement>('[data-setting-anchor]')!;
+  expect(within(row).queryByRole('button')).toBeNull();
+  expect(within(row).queryByText("Couldn't load")).toBeNull();
+});
+
+it('a search model that loads is followed until it is ready', async () => {
+  vi.useFakeTimers();
+  try {
+    mutation.page = 'documents';
+    const ready = {
+      ...snapshot,
+      documents: {
+        ...snapshot.documents,
+        local_runtime: { state: 'ready' as const, detail: 'Loaded.' },
+      },
+    };
+    mutation.refreshSnapshot = vi.fn(async () => ready);
+    render(
+      <DocumentEmbeddingSnapshot
+        snapshot={{
+          ...snapshot.documents,
+          local_runtime: { state: 'loading', detail: '' },
+        }}
+        mutation={mutation}
+      />,
+    );
+    await act(() => vi.advanceTimersByTimeAsync(2000));
+    expect(mutation.onSnapshot).toHaveBeenCalledWith(ready);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it('says to download the search model rather than show documents as searchable', () => {
   mutation.page = 'documents';
   render(
@@ -2578,7 +2828,7 @@ it('renders editable document, tool, and preference owners', async () => {
     screen.getByRole('button', { name: 'Rebuild document index' }),
   ).toBeEnabled();
   expect(
-    screen.getByRole('button', { name: 'repair local model' }),
+    screen.getByRole('button', { name: 'repair search model' }),
   ).toBeEnabled();
   fireEvent.click(
     screen.getByRole('button', { name: 'Rebuild document index' }),
@@ -2979,7 +3229,7 @@ it('installs the chosen Whisper size from Voice settings (B140)', () => {
           ...snapshot.voice,
           local: { ...snapshot.voice.local, whisper_model: 'base' },
           whisper_options: [
-            { value: 'base', label: 'Base (~74 MB, balanced)' },
+            { value: 'base', label: 'Base (~148 MB, balanced)' },
           ],
         }}
         conversationId="conversation-a"
@@ -2992,12 +3242,12 @@ it('installs the chosen Whisper size from Voice settings (B140)', () => {
   expect(
     screen.getByText('Set up voice, above, installs the size picked here.'),
   ).toBeVisible();
-  // The size reads "Base · 74 MB"; Install sits beside it.
+  // The size reads "Base · 148 MB"; Install sits beside it.
   expect(
-    screen.getByRole('option', { name: 'Base · 74 MB' }),
+    screen.getByRole('option', { name: 'Base · 148 MB' }),
   ).toBeInTheDocument();
   const install = screen.getByRole('button', {
-    name: 'Install Whisper Base (~74 MB)',
+    name: 'Install Whisper Base (~148 MB)',
   });
   expect(install).toHaveTextContent('Install');
   fireEvent.click(install);
@@ -3016,7 +3266,7 @@ it('installs the chosen Whisper size from Voice settings (B140)', () => {
           ...snapshot.voice,
           local: { ...snapshot.voice.local, whisper_installed: true },
           whisper_options: [
-            { value: 'base', label: 'Base (~74 MB, balanced)' },
+            { value: 'base', label: 'Base (~148 MB, balanced)' },
           ],
         }}
         conversationId="conversation-a"
@@ -3024,7 +3274,7 @@ it('installs the chosen Whisper size from Voice settings (B140)', () => {
       />
     </MemoryRouter>,
   );
-  expect(screen.getByText('Whisper Base (~74 MB) installed')).toBeVisible();
+  expect(screen.getByText('Whisper Base (~148 MB) installed')).toBeVisible();
   expect(screen.getByText('Talk and dictation on this computer')).toBeVisible();
   expect(screen.queryByRole('button', { name: /Install Whisper/ })).toBeNull();
 });

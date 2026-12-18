@@ -38,7 +38,7 @@ def test_pinned_installer_verifies_hash_layout_and_writes_manifest_atomically(tm
     sha = _zip(archive, {"bundle/cua-driver.exe": b"reviewed-binary", "bundle/LICENSE": b"MIT"})
     runtimes = tmp_path / "runtimes"
     monkeypatch.setattr(requirements, "runtimes_dir", lambda: runtimes)
-    monkeypatch.setattr(requirements, "_download", lambda _url, destination, _progress=None: shutil.copyfile(archive, destination))
+    monkeypatch.setattr(requirements, "_download", lambda _url, destination, _progress=None, **_options: shutil.copyfile(archive, destination))
     result = requirements.install_pinned_archive_runtime(
         "cua-driver", version="0.7.1", url="https://example.invalid/pinned.zip", sha256=sha,
         asset_name="pinned.zip", executable_candidates=("cua-driver.exe",),
@@ -58,7 +58,7 @@ def test_pinned_installer_still_installs_when_windows_briefly_refuses_a_move(tmp
     sha = _zip(archive, {"bundle/cua-driver.exe": b"reviewed-binary", "bundle/LICENSE": b"MIT"})
     runtimes = tmp_path / "runtimes"
     monkeypatch.setattr(requirements, "runtimes_dir", lambda: runtimes)
-    monkeypatch.setattr(requirements, "_download", lambda _url, destination, _progress=None: shutil.copyfile(archive, destination))
+    monkeypatch.setattr(requirements, "_download", lambda _url, destination, _progress=None, **_options: shutil.copyfile(archive, destination))
     rename, refused = edits._rename_edit_no_replace, []
 
     def busy_once(*args, **kwargs):
@@ -95,7 +95,7 @@ def test_macos_cua_install_finds_the_driver_in_the_reviewed_release_layout(tmp_p
     })
     monkeypatch.setattr(readiness, "selected_asset", lambda: {**asset, "sha256": sha})
     monkeypatch.setattr(requirements, "runtimes_dir", lambda: tmp_path / "runtimes")
-    monkeypatch.setattr(requirements, "_download", lambda _url, destination, _progress=None: shutil.copyfile(archive, destination))
+    monkeypatch.setattr(requirements, "_download", lambda _url, destination, _progress=None, **_options: shutil.copyfile(archive, destination))
 
     result = readiness.install_cua_runtime()
 
@@ -119,7 +119,7 @@ def test_pinned_installer_preserves_a_reviewed_macos_app_bundle(tmp_path, monkey
     monkeypatch.setattr(
         requirements,
         "_download",
-        lambda _url, destination, _progress=None: shutil.copyfile(archive, destination),
+        lambda _url, destination, _progress=None, **_options: shutil.copyfile(archive, destination),
     )
 
     result = requirements.install_pinned_archive_runtime(
@@ -179,7 +179,7 @@ def test_pinned_installer_repairs_legacy_flattened_macos_app_layout(tmp_path, mo
     monkeypatch.setattr(
         requirements,
         "_download",
-        lambda _url, destination, _progress=None: shutil.copyfile(archive, destination),
+        lambda _url, destination, _progress=None, **_options: shutil.copyfile(archive, destination),
     )
 
     result = requirements.install_pinned_archive_runtime(
@@ -232,7 +232,7 @@ def test_failed_macos_layout_repair_restores_the_previous_managed_runtime(
     monkeypatch.setattr(
         requirements,
         "_download",
-        lambda _url, destination, _progress=None: shutil.copyfile(archive, destination),
+        lambda _url, destination, _progress=None, **_options: shutil.copyfile(archive, destination),
     )
     def _fail_manifest_write(*_args, **_kwargs):
         raise OSError("disk full")
@@ -259,7 +259,7 @@ def test_corrupt_download_never_activates(tmp_path, monkeypatch) -> None:
     _zip(archive, {"bundle/cua-driver.exe": b"tampered"})
     runtimes = tmp_path / "runtimes"
     monkeypatch.setattr(requirements, "runtimes_dir", lambda: runtimes)
-    monkeypatch.setattr(requirements, "_download", lambda _url, destination, _progress=None: shutil.copyfile(archive, destination))
+    monkeypatch.setattr(requirements, "_download", lambda _url, destination, _progress=None, **_options: shutil.copyfile(archive, destination))
     with pytest.raises(RuntimeError, match="checksum mismatch"):
         requirements.install_pinned_archive_runtime(
             "cua-driver", version="0.7.1", url="https://example.invalid/pinned.zip", sha256="0" * 64,
@@ -291,7 +291,7 @@ def test_cancel_after_download_leaves_no_active_runtime(tmp_path, monkeypatch) -
     runtimes = tmp_path / "runtimes"
     cancelled = {"value": False}
     monkeypatch.setattr(requirements, "runtimes_dir", lambda: runtimes)
-    def _download(_url, destination, _progress=None):
+    def _download(_url, destination, _progress=None, **_options):
         shutil.copyfile(archive, destination)
         cancelled["value"] = True
     monkeypatch.setattr(requirements, "_download", _download)
@@ -312,7 +312,7 @@ def test_upgrade_retains_known_good_until_doctor_then_supports_rollback_or_final
     runtimes = tmp_path / "runtimes"
     monkeypatch.setattr(requirements, "runtimes_dir", lambda: runtimes)
 
-    def _download(url, destination, _progress=None):
+    def _download(url, destination, _progress=None, **_options):
         shutil.copyfile(new_archive if url.endswith("new.zip") else old_archive, destination)
 
     monkeypatch.setattr(requirements, "_download", _download)

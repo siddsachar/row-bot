@@ -13,6 +13,27 @@ const FAILURES: Record<string, string> = {
     "Row-Bot couldn't read this file. It may be damaged, password-protected or in a format Row-Bot can't read.",
   embed_failed:
     "Row-Bot couldn't prepare this file for search. Check the search model, then try again.",
+  // The search model itself failed: the reason, and how to fix it (T34).
+  search_key_missing:
+    'Row-Bot has no API key for the search model. Save one in Settings › Models, then try again.',
+  search_key_refused:
+    "The search model's provider refused the API key saved in Row-Bot. Check it in Settings › Models, then try again.",
+  search_no_credit:
+    "Your account with the search model's provider has no credit left. Add credit there, then try again.",
+  search_rate_limited:
+    "The search model's provider says your API key has reached its limit for now. Wait a few minutes, then try again.",
+  search_unreachable:
+    "Row-Bot couldn't reach the search model's provider. Check your internet connection, then try again.",
+  search_model_missing:
+    "The search model isn't available with your API key. Choose another in Settings › Documents › Advanced, then try again.",
+  search_service_failed:
+    "The search model's provider had a problem. Wait a few minutes, then try again.",
+  local_model_missing:
+    "The search model isn't on this computer. Download it in Settings › Documents › Advanced, then try again.",
+  local_model_failed:
+    "The search model on this computer didn't load. Repair it in Settings › Documents › Advanced, then try again.",
+  local_runtime_import_failed:
+    "The search model on this computer didn't load. Try again; if this stays, restart Row-Bot.",
   index_commit_failed: "Row-Bot couldn't save this file to search. Try again.",
   compatibility_index_failed:
     "Row-Bot couldn't save this file to search. Try again.",

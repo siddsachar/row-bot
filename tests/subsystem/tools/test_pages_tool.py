@@ -133,6 +133,27 @@ def test_the_caps_hold(chat):
     assert pages.get(page_id).state == {} and pages.get(page_id).decisions == {}
 
 
+def test_a_page_saves_when_something_holds_its_file_for_a_moment(chat, monkeypatch):
+    """On Windows antivirus or an indexer can hold a file that was just written."""
+    from row_bot import text_files
+    tool, pages, _current = chat
+    page_id = _page_id(tool._page_create(title="Launch plan", html=PLAN))
+    replace, held = text_files.os.replace, []
+
+    def busy(source, target):
+        if len(held) < 2:
+            held.append(target)
+            error = PermissionError("Access is denied")
+            error.winerror = 5
+            raise error
+        replace(source, target)
+
+    monkeypatch.setattr(text_files.os, "replace", busy)
+    pages.set_state(page_id, {"n": 1})
+
+    assert len(held) == 2 and pages.get(page_id).state == {"n": 1}
+
+
 def test_a_page_s_writes_are_rate_limited(chat):
     tool, pages, _current = chat
     page_id = _page_id(tool._page_create(title="Launch plan", html=PLAN))

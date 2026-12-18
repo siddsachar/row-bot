@@ -577,6 +577,26 @@ const CATALOG: Record<string, Entry> = {
     'retry',
     RETRY,
   ],
+  operation_cut_short: [
+    "This was cut short, so Row-Bot can't tell if it finished. Check how it is now, then try again.",
+    'review',
+  ],
+  channel_test_cut_short: [
+    'This may have been sent. Check the channel before you try again.',
+    'review',
+  ],
+  custom_tool_test_cut_short: [
+    'This command may have run. Check what it changed before you try again.',
+    'review',
+  ],
+  push_cut_short: [
+    "This may have been pushed. Check the branch on the repository's site before you try again.",
+    'review',
+  ],
+  pull_request_cut_short: [
+    "This may have been opened. Check the pull requests on the repository's site before you try again.",
+    'review',
+  ],
   operation_uncertain: [
     "Row-Bot couldn't confirm whether that finished. Check again before doing anything new.",
     'review',
@@ -2336,10 +2356,6 @@ const CATALOG: Record<string, Entry> = {
     'none',
     VOICE,
   ],
-  narration_no_ffmpeg: [
-    "Narration needs Row-Bot's audio support (ffmpeg). Your steps are still kept.",
-    'none',
-  ],
   narration_unavailable: [
     "Narration isn't available right now. Your steps are still kept.",
     'none',
@@ -2898,6 +2914,11 @@ const CATALOG: Record<string, Entry> = {
     "This chat can't process documents: its Approvals are set to Block, or its agent profile leaves documents out. Open a new chat, then try again.",
     'none',
   ],
+  document_processing_search_key_missing: [
+    'Documents need the search model, and Row-Bot has no API key for it. Save the key in Settings › Models, or choose another search model in Documents › Advanced.',
+    'none',
+    PROVIDERS,
+  ],
   document_processing_search_model_missing: [
     (place) =>
       `Documents need the search model ${place.on} first. In Documents › Advanced, under Search model files, choose Download.`,
@@ -3288,7 +3309,15 @@ const CATALOG: Record<string, Entry> = {
     'retry',
     RETRY,
   ],
-  audio_duration_invalid: ['Keep each dictation under 30 seconds.', 'review'],
+  audio_duration_invalid: [
+    'That recording was too short to hear. Try dictation again.',
+    'review',
+  ],
+  audio_decode_unavailable: [
+    "Row-Bot couldn't open the recording. Restart Row-Bot, then try again.",
+    'retry',
+    RETRY,
+  ],
   audio_receive_timeout: [
     'The audio upload took too long. Start Dictate again when the connection is ready.',
     'retry',
@@ -3297,11 +3326,6 @@ const CATALOG: Record<string, Entry> = {
   empty_audio: [
     'No audio was recorded. Check the microphone permission, then try again.',
     'review',
-  ],
-  ffmpeg_unavailable: [
-    "The audio decoder isn't available. Check Voice setup before using Dictate.",
-    'review',
-    VOICE,
   ],
   invalid_voice_event: ["Voice couldn't start. Try again.", 'retry', RETRY],
   invalid_voice_sdp: ["Voice couldn't start. Try again.", 'retry', RETRY],
@@ -3598,6 +3622,12 @@ export function clientError(value: unknown): ClientError {
     recovery: 'retry',
     action: RETRY,
   };
+}
+
+/** The words for a change that was cut short, or ''. Nothing runs it any more: its page stops waiting for it. */
+export function cutShort(value: unknown): string {
+  const { code, message } = clientError(value);
+  return code.endsWith('cut_short') ? message : '';
 }
 
 export function failureStatus(error: ClientError): ClientStatus {

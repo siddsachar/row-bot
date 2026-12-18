@@ -124,6 +124,28 @@ def test_start_needs_the_price_the_person_saw_and_then_uploads_and_submits(hf):
     assert hub.calls.count("run_job") == 1 and FakeSignIn.TOKEN not in json.dumps(receipt)
 
 
+def test_a_start_that_lost_its_answer_blocks_nothing_and_is_never_paid_for_twice(hf, monkeypatch):
+    client, headers, data, hub, sign_in, trainer = hf
+    sign_in.authorize()
+    job = _plan(data, trainer)
+    cents = round(_snapshot(client, headers)["personal_model"]["hugging_face"]["quote"]["cost_usd"] * 100)
+    start = trainer.start
+
+    def lost(*args, **options):
+        start(*args, **options)
+        raise RuntimeError("Row-Bot closed before it answered")
+
+    monkeypatch.setattr(trainer, "start", lost)
+    _command(client, headers, "hf_start", job_id=job.id, cap_usd=20, quote_cost_cents=cents)
+    monkeypatch.setattr(trainer, "start", start)
+
+    _error(_command(client, headers, "hf_start", job_id=job.id, cap_usd=20, quote_cost_cents=cents),
+           "learning_training_changed")
+
+    assert hub.calls.count("run_job") == 1
+    assert _ok(_command(client, headers, "hf_check_now", job_id=job.id))["summary"] == "Checked Hugging Face."
+
+
 def test_cancel_stops_billing_and_deletes_the_uploads_and_sign_out_waits_for_a_run(hf):
     client, headers, data, hub, sign_in, trainer = hf
     sign_in.authorize()

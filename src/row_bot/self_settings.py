@@ -702,7 +702,7 @@ def _prepare_search_model(setting: Setting, value: str) -> Change:
         raise SettingRefused(f"The search model ({status['label']}) is already downloaded.")
     key = str(status["model_key"])
     model = LOCAL_MODELS[key]
-    size = "about " + size_words(int(model["download_size_mb"]) * 1_000_000)  # Every download card says its size.
+    size = "about " + size_words(int(model["download_bytes"]))  # Every download card says its size.
 
     def apply() -> str:
         from row_bot.embedding_providers import download_local_embedding_model

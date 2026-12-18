@@ -923,6 +923,10 @@ button.conversation-waiting-chip:hover {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* Something the person must do: never cut short, on a phone either. */
+.activity-summary-text[data-whole] {
+  white-space: normal;
+}
 /* Live work breathes with opacity only: compositor-driven, so it never adds
    a main-thread paint to every frame of a streaming reply. */
 .activity-summary-text[data-live='true'] {
@@ -2609,6 +2613,19 @@ button.conversation-waiting-chip:hover {
 .chat-error > span {
   flex: 1;
   min-width: 0;
+}
+/* Check and Stop checking: beside the words, or under them where they don't fit. */
+.chat-check {
+  flex-wrap: wrap;
+}
+.chat-check > span {
+  flex-basis: 240px;
+}
+.chat-check-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-inline-start: auto;
 }
 .chat-error-dismiss {
   display: grid;

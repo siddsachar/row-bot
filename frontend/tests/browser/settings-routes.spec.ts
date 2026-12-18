@@ -927,3 +927,48 @@ test('Memory says its saved settings are loading while they are slow, then shows
   ).toBeVisible();
   await expect(loading).toHaveCount(0);
 });
+
+test('a long error in a Settings row leaves its description readable', async ({
+  page,
+}, info) => {
+  // A failed download answers with what went wrong and what to do (staged: nothing is downloaded).
+  await page.route('**/api/v1/settings/snapshot/commands', (route) =>
+    route.fulfill({
+      json: {
+        command_id: route.request().postDataJSON().command_id,
+        status: 'rejected',
+        code: 'settings_action_failed',
+        settings_revision: null,
+        snapshot: null,
+        action_result: {
+          code: 'failed',
+          message: "The speech model couldn't be downloaded.",
+          remediation:
+            'Check your connection and try again. Settings › System › Logs says why.',
+        },
+      },
+    }),
+  );
+  await page.goto('/app-v2/settings/voice');
+  await waitForSettings(page, 'Voice');
+  const row = page
+    .locator('.settings-row')
+    .filter({ has: page.getByRole('button', { name: /^Install/ }) })
+    .first();
+  await row.getByRole('button', { name: /^Install/ }).click();
+  await expect(row.getByRole('alert')).toContainText("couldn't be downloaded");
+  for (const [width, height] of [
+    [1211, 820],
+    [390, 844],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    const text = await row.locator('.settings-row-text').boundingBox();
+    expect(text!.width).toBeGreaterThan(240);
+    await assertNoOverflow(page);
+    for (const colorScheme of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme });
+      await row.scrollIntoViewIfNeeded();
+      await screenshot(page, info, `row-error-${width}-${colorScheme}`);
+    }
+  }
+});

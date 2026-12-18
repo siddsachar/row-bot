@@ -126,6 +126,41 @@ it('saves the Memory switch on one click with its exact reviewed request', async
   expect(mutation.onSnapshot).toHaveBeenCalledWith(saved);
 });
 
+it('stops waiting for a Memory switch that was cut short and shows what is saved now', async () => {
+  const now = { revision: 'saved-now' } as SettingsSnapshot;
+  const mutation = {
+    revision: 'saved-a',
+    page: 'knowledge',
+    review: vi.fn<SettingsMutationIO['review']>(async (request) => ({
+      schema_version: 1,
+      operation: 'settings.update',
+      settings_revision: request.settings_revision,
+      page: request.page,
+      field: request.field,
+      value_summary: 'disabled',
+      secret: false,
+      action_digest: 'd'.repeat(64),
+      review_id: 'review-memory',
+    })),
+    execute: vi
+      .fn<SettingsMutationIO['execute']>()
+      .mockRejectedValue(new Error('response lost')),
+    receipt: vi
+      .fn<SettingsMutationIO['receipt']>()
+      .mockRejectedValue({ code: 'operation_cut_short' }),
+    refreshSnapshot: vi.fn(async () => now),
+    drafts: new SettingsDraftOwner(),
+    onSnapshot: vi.fn(),
+  } satisfies SettingsMutationIO;
+  render(<MemorySettings snapshot={snapshot} settingsMutation={mutation} />);
+  fireEvent.click(screen.getByRole('switch', { name: 'Enable Memory' }));
+  fireEvent.click(await screen.findByRole('button', { name: /^Check/ }));
+  expect(await screen.findByText(/This was cut short/)).toBeVisible();
+  expect(screen.queryByRole('button', { name: /^Check/ })).toBeNull();
+  expect(screen.getByRole('switch', { name: 'Enable Memory' })).toBeEnabled();
+  expect(mutation.onSnapshot).toHaveBeenCalledWith(now);
+});
+
 it('Delete all reads the saved catalog itself and runs the reviewed deletion', async () => {
   const read = pending<EntitySummaryPage>();
   const review = {

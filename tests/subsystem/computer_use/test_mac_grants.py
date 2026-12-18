@@ -228,6 +228,8 @@ class _Platform:
 
 def _waiting_chats(monkeypatch) -> tuple[_Platform, dict[str, str]]:
     """chat-a stopped at setup in turn-a, which ended normally; each chat's saved revision."""
+    # Imported before its service is faked: first imported after, the tool would keep the fake for later tests.
+    import row_bot.tools.computer_use_tool  # noqa: F401  (registers the Computer use tool)
     from row_bot.computer_use.service import ComputerError, ComputerUseService
 
     computer = ComputerUseService(client_factory=lambda: None)
@@ -265,7 +267,6 @@ def _first_run_chat(monkeypatch, platform: _Platform, revisions: dict[str, str])
     """chat-c, computer use still off: the model showed the setup card and the computer tool never ran."""
     from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
-    import row_bot.tools.computer_use_tool  # noqa: F401  (registers the Computer use tool)
     from row_bot import self_settings
 
     monkeypatch.setattr("row_bot.tools.registry.is_enabled", lambda _name: False)

@@ -1,6 +1,6 @@
 {
   "additionalProperties": false,
-  "description": "Buddy's stage, on this computer only: what Row-Bot is doing and about to do, in screen coordinates.\n\n``state`` events carry the pill's words, the app and its window's box (and the point an approval waits\non); ``point``, ``type`` and ``carry`` come before the input they announce; ``caption``, ``card`` and\n``annotate`` are what Row-Bot shows beside a window; ``clear`` takes everything but the state away.",
+  "description": "Buddy's stage, on this computer only: what Row-Bot is doing and about to do, in screen coordinates.\n\n``state`` events carry the pill's words, the app and its window's box (and the point an approval waits\non); ``point``, ``type`` and ``carry`` come before the input they announce; ``caption``, ``card`` and\n``annotate`` are what Row-Bot shows beside a window; ``clear`` takes everything but the state away. ``lapse``\ntakes teach marks away until the person asks to see them again, and ``replay`` walks them from the first.",
   "properties": {
     "app": {
       "default": "",
@@ -55,7 +55,9 @@
         "caption",
         "card",
         "annotate",
-        "clear"
+        "clear",
+        "lapse",
+        "replay"
       ],
       "title": "Kind",
       "type": "string"

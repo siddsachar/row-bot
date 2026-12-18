@@ -11,7 +11,7 @@ import {
   type ReactNode,
 } from 'react';
 import { createPortal } from 'react-dom';
-import { Link, useNavigate } from 'react-router-dom';
+import { useLocation, Link, useNavigate } from 'react-router-dom';
 import type {
   AttachmentView,
   ClientError,
@@ -73,7 +73,6 @@ import {
   Layers,
   LifeBuoy,
   ListPlus,
-  MoreHorizontal,
   Palette,
   Paperclip,
   CircleStop,
@@ -339,6 +338,10 @@ const OPENROUTER_CREDITS = 'https://openrouter.ai/settings/credits';
 const signInFrom = (reason: string) =>
   /^Sign in to (.+) again\.$/.exec(reason)?.[1] ?? '';
 
+/** Refused before anything ran. A check that finds no record can't say that: the message may still arrive. */
+const neverRan = (error: ClientError, checking: boolean) =>
+  rejectedBeforeRunning(error) && !(checking && error.code === 'not_found');
+
 export default function Conversation({
   onPanel,
   completedDesignId,
@@ -441,6 +444,7 @@ export default function Conversation({
     live: LiveVoiceProvider[];
     dictateReason: string;
     talkReason: string;
+    talkNeeds: string;
   }>({
     key: '',
     dictate: false,
@@ -448,9 +452,18 @@ export default function Conversation({
     live: [],
     dictateReason: voiceReasons.checking,
     talkReason: voiceReasons.checking,
+    talkNeeds: '',
   });
   // Read once per settled server identity, once the first screen is up, so
-  // it never competes with open, subscribe or the conversation's reads (B29).
+  // it never competes with open, subscribe or the conversation's reads (B29),
+  // and again on coming back to the chat while Talk still needs a model: it
+  // may have been installed in Settings meanwhile.
+  const { pathname } = useLocation();
+  const [voiceReads, setVoiceReads] = useState(0);
+  const readVoiceAgain = useEffectEvent(() => {
+    if (voiceExposure.talkNeeds) setVoiceReads((reads) => reads + 1);
+  });
+  useEffect(() => readVoiceAgain(), [pathname]);
   const settledIdentity = useSettledIdentity();
   const backgroundReady = useBackgroundReady();
   useEffect(() => {
@@ -471,26 +484,35 @@ export default function Conversation({
               value.reason === 'available'
                 ? 'Dictate'
                 : voiceReasons.dictateOff,
-            talkReason:
-              value.talk_reason === 'available' ? 'Talk' : voiceReasons.talkOff,
+            talkReason: value.talk_available ? 'Talk' : voiceReasons.talkOff,
+            talkNeeds:
+              value.talk_available && value.talk_reason !== 'available'
+                ? (value.talk_reason ?? '')
+                : '',
           });
       })
       .catch(() => {
         if (!abort.signal.aborted)
-          setVoiceExposure({
-            key: voiceHostKey,
-            dictate: false,
-            talk: false,
-            live: [],
-            dictateReason: voiceReasons.unread,
-            talkReason: voiceReasons.unread,
-          });
+          setVoiceExposure((known) =>
+            known.key === voiceHostKey
+              ? known
+              : {
+                  key: voiceHostKey,
+                  dictate: false,
+                  talk: false,
+                  live: [],
+                  dictateReason: voiceReasons.unread,
+                  talkReason: voiceReasons.unread,
+                  talkNeeds: '',
+                },
+          );
       });
     return () => abort.abort();
-  }, [controller, settledIdentity, backgroundReady]);
+  }, [controller, settledIdentity, backgroundReady, voiceReads]);
   const [busy, setBusy] = useState(false);
   /** Reading what became of a send that was never confirmed, at the person's press. */
   const [checking, setChecking] = useState(false);
+  const [checked, setChecked] = useState(''); // The command a check could not settle.
   // A message answering Row-Bot's waiting question is on its way.
   const answeringQuestion = useRef(false);
   const [error, setErrorState] = useState<{
@@ -543,10 +565,6 @@ export default function Conversation({
   const [skillClaim, setSkillClaim] = useState<{
     key: string;
     claim: PendingCommand;
-  } | null>(null);
-  const [missingReceipt, setMissingReceipt] = useState<{
-    key: string;
-    commandId: string;
   } | null>(null);
   const receiptOperation = useRef(false);
   const receiptAlive = useRef(true);
@@ -640,7 +658,6 @@ export default function Conversation({
   const pendingSkill = skillClaim?.key === skillKey ? skillClaim.claim : null;
   useEffect(() => {
     setSteeringClaim(null);
-    setMissingReceipt(null);
     if (!steeringKey) return;
     try {
       const claim = commandReceipts.read(steeringKey);
@@ -798,7 +815,6 @@ export default function Conversation({
   const [skillsOpen, setSkillsOpen] = useState(false);
   const toolbarRef = useRef<HTMLDivElement>(null);
   const composerFieldRef = useRef<HTMLDivElement>(null);
-  const [compactToolbar, setCompactToolbar] = useState(false);
   // A narrow composer (phones, a squeezed chat) is two rows: the text full
   // width, then + · chips · voice or send, with the model, approvals and
   // context usage under +.
@@ -809,7 +825,6 @@ export default function Conversation({
     const measure = (width: number) => {
       // A hidden conversation (Home, a route) measures 0: keep the mode.
       if (width <= 0) return;
-      setCompactToolbar(width < 600);
       setSingleLine(width < SINGLE_LINE_COMPOSER);
     };
     measure(composer.getBoundingClientRect().width);
@@ -902,6 +917,34 @@ export default function Conversation({
   const checkSubmit = unconfirmed && pendingSubmit;
   const checkResume = unconfirmed && pendingResume;
   const checkSteering = unconfirmed && pendingSteering;
+  // The one place to find out, above the message box on every screen: nothing
+  // else can be sent until it is known, so it can't be dismissed.
+  const toCheck = checkSteering
+    ? {
+        claim: checkSteering,
+        scope: steeringKey,
+        read: queueMessage,
+        label: 'Check if it’s waiting',
+        what: 'your message is waiting',
+      }
+    : checkSubmit
+      ? {
+          claim: checkSubmit,
+          scope: submitKey,
+          read: recover,
+          label: 'Check if it was sent',
+          what: 'your message was sent',
+        }
+      : checkResume
+        ? {
+            claim: checkResume,
+            scope: resumeKey,
+            read: () => resume(true),
+            label: 'Check if it resumed',
+            what: 'Resume went through',
+          }
+        : null;
+  const stillUnknown = toCheck?.claim.commandId === checked;
   const composerStateReason = checkSteering
     ? 'Checking whether your waiting message went through before another message can be sent.'
     : checkSubmit
@@ -1706,17 +1749,11 @@ export default function Conversation({
             key: resumeKey,
             claim: commandReceipts.read(resumeKey)!,
           });
-          setError(
-            'Row-Bot is still checking whether Resume went through. Check it before sending another message.',
-          );
           return;
         }
         const steering = steeringKey ? commandReceipts.read(steeringKey) : null;
         if (steering) {
           setSteeringClaim({ key: steeringKey, claim: steering });
-          setError(
-            'Row-Bot is still checking your waiting message. Check it before sending another message.',
-          );
           return;
         }
         claim = {
@@ -1825,7 +1862,6 @@ export default function Conversation({
         leaveComposer(receipt);
         if (current()) {
           setUnknown(null);
-          setMissingReceipt(null);
           setError('');
           controller.showLatest();
         }
@@ -1834,28 +1870,19 @@ export default function Conversation({
         if (receipt.status === 'rejected' && rejectedBeforeRunning(refused)) {
           dropClaim(scope, claim.commandId);
           setError(refused);
-        } else {
-          if (receipt.status === 'rejected')
-            setMissingReceipt({ key: scope, commandId: claim.commandId });
-          setError(
-            "Row-Bot couldn't confirm whether your message was sent. Check it before sending again.",
-          );
-        }
+        } else setError('');
       }
     } catch (cause) {
       if (current()) {
         const safe = clientError(cause);
         if (cause instanceof ReceiptStorageError) setError(cause.message);
-        else if (claim && checking && safe.code === 'not_found') {
-          setMissingReceipt({ key: scope, commandId: claim.commandId });
-          setError(safe);
-        } else if (claim && rejectedBeforeRunning(safe)) {
+        else if (claim && neverRan(safe, checking)) {
           // The server refused before anything ran (a message waiting, a
           // run in progress, no model...): nothing can be duplicated, so
           // the request is dropped instead of blocking the composer (B107).
           dropClaim(scope, claim.commandId);
           setError(safe);
-        } else setError(safe, claim ? () => void recover() : undefined);
+        } else setError(claim ? '' : safe);
       }
     } finally {
       // Not taken: back in its conversation's composer, even after switching away.
@@ -1991,9 +2018,6 @@ export default function Conversation({
           key: steeringKey,
           claim: commandReceipts.read(steeringKey)!,
         });
-        setError(
-          'Row-Bot is still checking your waiting message. Check it before sending another message.',
-        );
         return;
       }
     } catch (cause) {
@@ -2219,9 +2243,6 @@ export default function Conversation({
         if (submission || steering) {
           if (submission) setUnknown({ key: submitKey, claim: submission });
           if (steering) setSteeringClaim({ key: steeringKey, claim: steering });
-          setError(
-            'Row-Bot is still checking whether your last message went through. Check it before resuming.',
-          );
           return;
         }
         claim = { commandId: crypto.randomUUID(), steeringId: null };
@@ -2247,7 +2268,6 @@ export default function Conversation({
         commandReceipts.clear(scope, claim.commandId);
         if (current()) {
           setResumeClaim(null);
-          setMissingReceipt(null);
           setError('');
           if (checking) overlay.notify('Resume went through.');
         }
@@ -2256,28 +2276,16 @@ export default function Conversation({
         if (result.status === 'rejected' && rejectedBeforeRunning(refused)) {
           dropClaim(scope, claim.commandId);
           setError(refused);
-        } else {
-          if (result.status === 'rejected')
-            setMissingReceipt({ key: scope, commandId: claim.commandId });
-          setError(
-            "Row-Bot couldn't confirm whether Resume went through. Check it before resuming again.",
-          );
-        }
+        } else setError('');
       }
     } catch (cause) {
       if (current()) {
         const safe = clientError(cause);
         if (cause instanceof ReceiptStorageError) setError(cause.message);
-        else if (claim && checking && safe.code === 'not_found') {
-          setMissingReceipt({ key: scope, commandId: claim.commandId });
-          setError(safe);
-        } else if (claim && rejectedBeforeRunning(safe)) {
+        else if (claim && neverRan(safe, checking)) {
           dropClaim(scope, claim.commandId);
           setError(safe);
-        } else
-          setError(
-            "Row-Bot couldn't confirm whether Resume went through. Check it before resuming again.",
-          );
+        } else setError(claim ? '' : safe);
       }
     } finally {
       receiptOperation.current = false;
@@ -2307,17 +2315,11 @@ export default function Conversation({
             key: resumeKey,
             claim: commandReceipts.read(resumeKey)!,
           });
-          setError(
-            'Row-Bot is still checking whether Resume went through. Check it before adding another message.',
-          );
           return;
         }
         const submission = submitKey ? commandReceipts.read(submitKey) : null;
         if (submission) {
           setUnknown({ key: submitKey, claim: submission });
-          setError(
-            'Row-Bot is still checking whether your last message went through. Check it before adding another message.',
-          );
           return;
         }
         const captured = controller.getDraft(target);
@@ -2371,7 +2373,6 @@ export default function Conversation({
           controller.setDraft(target, { ...captured.value, text: '' });
         if (current()) {
           setSteeringClaim(null);
-          setMissingReceipt(null);
           setError('');
           // The waiting list above the composer shows it; only a checked one says so.
           if (checking)
@@ -2385,28 +2386,16 @@ export default function Conversation({
         if (result.status === 'rejected' && rejectedBeforeRunning(refused)) {
           dropClaim(scope, claim.commandId);
           setError(refused);
-        } else {
-          if (result.status === 'rejected')
-            setMissingReceipt({ key: scope, commandId: claim.commandId });
-          setError(
-            "Row-Bot couldn't confirm your message is waiting. Check it before sending it again.",
-          );
-        }
+        } else setError('');
       }
     } catch (cause) {
       if (current()) {
         const safe = clientError(cause);
         if (cause instanceof ReceiptStorageError) setError(cause.message);
-        else if (claim && checking && safe.code === 'not_found') {
-          setMissingReceipt({ key: scope, commandId: claim.commandId });
-          setError(safe);
-        } else if (claim && rejectedBeforeRunning(safe)) {
+        else if (claim && neverRan(safe, checking)) {
           dropClaim(scope, claim.commandId);
           setError(safe);
-        } else
-          setError(
-            "Row-Bot couldn't confirm your message is waiting. Check it before sending it again.",
-          );
+        } else setError(claim ? '' : safe);
       }
     } finally {
       receiptOperation.current = false;
@@ -2431,12 +2420,10 @@ export default function Conversation({
     }
     if (scope === steeringKey) setSteeringClaim(null);
     if (scope === resumeKey) setResumeClaim(null);
-    setMissingReceipt(null);
   }
-  function reviewMissingReceipt() {
-    if (!missingReceipt) return;
-    const saved = missingReceipt,
-      selection = controller.getSelectionVersion(),
+  /** The way on when no check can tell what became of it: forget it, so the chat can send again. */
+  function stopChecking({ scope, claim }: NonNullable<typeof toCheck>) {
+    const selection = controller.getSelectionVersion(),
       instance = state.handshake?.instance_id;
     overlay.open({
       kind: 'alert',
@@ -2451,24 +2438,9 @@ export default function Conversation({
           controller.getSnapshot().handshake?.instance_id !== instance
         )
           return;
-        try {
-          commandReceipts.clear(saved.key, saved.commandId);
-          if (saved.key === steeringKey) setSteeringClaim(null);
-          if (saved.key === submitKey) {
-            setUnknown(null);
-            setPending(null);
-          }
-          if (saved.key === resumeKey) setResumeClaim(null);
-          setMissingReceipt(null);
-          setError('');
-          overlay.close();
-        } catch (cause) {
-          setError(
-            cause instanceof ReceiptStorageError
-              ? cause.message
-              : clientError(cause).message,
-          );
-        }
+        setError('');
+        dropClaim(scope, claim.commandId);
+        overlay.close();
       },
     });
   }
@@ -2748,12 +2720,15 @@ export default function Conversation({
   async function recover() {
     if (pendingSubmit) await dispatch();
   }
-  async function check(read: () => Promise<void>) {
+  async function check({ claim, read }: NonNullable<typeof toCheck>) {
     setChecking(true);
     try {
       await read();
     } finally {
-      if (receiptAlive.current) setChecking(false);
+      if (receiptAlive.current) {
+        setChecking(false);
+        setChecked(claim.commandId);
+      }
     }
   }
   async function openDelegatedConversation(target: string) {
@@ -3894,14 +3869,6 @@ export default function Conversation({
           >
             {/* A phone has no sidebar: a sandbox or a view-only tab says so here, one icon (R7). */}
             {phone && <PhoneNotices combined />}
-            {missingReceipt &&
-              (missingReceipt.key === steeringKey ||
-                missingReceipt.key === submitKey ||
-                missingReceipt.key === resumeKey) && (
-                <Button disabled={busy} onClick={reviewMissingReceipt}>
-                  Stop checking
-                </Button>
-              )}
           </ConversationHeader>
           <div
             role="log"
@@ -4446,6 +4413,26 @@ export default function Conversation({
           <p role="status" className="visually-hidden run-status">
             {runAnnouncement}
           </p>
+          {toCheck && (
+            <div role="alert" className="chat-error chat-check">
+              <TriangleAlert aria-hidden />
+              <span>
+                {stillUnknown
+                  ? `Row-Bot still can't tell whether ${toCheck.what}.`
+                  : `Row-Bot couldn't confirm whether ${toCheck.what}.`}
+              </span>
+              <div className="chat-check-actions">
+                <Button disabled={busy} onClick={() => void check(toCheck)}>
+                  {stillUnknown ? 'Check again' : toCheck.label}
+                </Button>
+                {stillUnknown && (
+                  <Button disabled={busy} onClick={() => stopChecking(toCheck)}>
+                    Stop checking
+                  </Button>
+                )}
+              </div>
+            </div>
+          )}
           {error && (
             <div role="alert" className="chat-error">
               <TriangleAlert aria-hidden />
@@ -4813,67 +4800,6 @@ export default function Conversation({
               <div className="composer-toolbar" ref={toolbarRef}>
                 {!singleLine && composerControls}
                 <div className="composer-actions">
-                  {compactToolbar &&
-                    (checkSubmit || checkResume || checkSteering) && (
-                      <Menu
-                        label="Message actions"
-                        iconOnly
-                        variant="ghost"
-                        actions={[
-                          ...(checkSubmit
-                            ? [
-                                {
-                                  label: 'Check if it was sent',
-                                  disabled: busy,
-                                  onSelect: () => void check(recover),
-                                },
-                              ]
-                            : []),
-                          ...(checkResume
-                            ? [
-                                {
-                                  label: 'Check if it resumed',
-                                  disabled: busy,
-                                  onSelect: () =>
-                                    void check(() => resume(true)),
-                                },
-                              ]
-                            : []),
-                          ...(checkSteering
-                            ? [
-                                {
-                                  label: 'Check if it’s waiting',
-                                  disabled: busy,
-                                  onSelect: () => void check(queueMessage),
-                                },
-                              ]
-                            : []),
-                        ]}
-                      >
-                        <MoreHorizontal size={18} aria-hidden />
-                      </Menu>
-                    )}
-                  {!compactToolbar && checkSubmit && (
-                    <Button disabled={busy} onClick={() => void check(recover)}>
-                      Check if it was sent
-                    </Button>
-                  )}
-                  {!compactToolbar && checkResume && (
-                    <Button
-                      disabled={busy}
-                      onClick={() => void check(() => resume(true))}
-                    >
-                      Check if it resumed
-                    </Button>
-                  )}
-                  {!compactToolbar && checkSteering && (
-                    <Button
-                      disabled={busy}
-                      onClick={() => void check(queueMessage)}
-                    >
-                      Check if it’s waiting
-                    </Button>
-                  )}
                   {!singleLine && (
                     <ContextUsage usage={state.workspace?.context_usage} />
                   )}
@@ -4924,6 +4850,7 @@ export default function Conversation({
                           composerRef.current?.focus({ preventScroll: true })
                         }
                         unavailableReason={voiceExposure.talkReason}
+                        needs={voiceExposure.talkNeeds}
                         liveProviders={
                           voiceExposure.key === voiceHostKey
                             ? voiceExposure.live

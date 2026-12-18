@@ -95,6 +95,97 @@ class LocalEmbeddingUnavailable(RuntimeError):
         super().__init__(self.detail)
 
 
+# Why a cloud search model can't be used, and how the person fixes it.
+_SEARCH_MODEL_WORDS = {
+    "search_key_missing": (
+        "{name} needs an API key for the search model, and none is saved in Row-Bot.",
+        "Save one in Settings › Models, or choose another search model in Settings › Documents › Advanced."),
+    "search_key_refused": (
+        "{name} refused the API key saved in Row-Bot.",
+        "Check it in Settings › Models, or save a new one."),
+    "search_no_credit": (
+        "Your {name} account has no credit left for the search model.",
+        "Add credit with {name}, then try again."),
+    "search_rate_limited": (
+        "{name} says this API key has reached its limit for now.",
+        "Wait a few minutes, then try again. If it keeps happening, check your plan with {name}."),
+    "search_unreachable": (
+        "Row-Bot couldn't reach {name} for the search model.",
+        "Check your internet connection, then try again."),
+    "search_model_missing": (
+        "{name} doesn't offer this search model to your API key.",
+        "Choose another search model in Settings › Documents › Advanced, then try again."),
+    "search_service_failed": (
+        "{name} couldn't run the search model just now.",
+        "Wait a few minutes, then try again."),
+}
+
+
+class SearchModelError(RuntimeError):
+    """Why a cloud search model failed, in plain words: never the key or the provider's own text."""
+
+    def __init__(self, code: str, provider: str):
+        name = _provider_name(provider)
+        self.code = code
+        self.detail, self.fix = (words.format(name=name) for words in _SEARCH_MODEL_WORDS[code])
+        super().__init__(f"{self.detail} {self.fix}")
+
+
+def _provider_name(provider: str) -> str:
+    from row_bot.providers.catalog import get_provider_definition
+
+    definition = get_provider_definition(provider)
+    return definition.display_name.removesuffix(" API") if definition is not None else provider
+
+
+def search_model_fix(code: str) -> str:
+    """How the person fixes a cloud search model's failure; empty for any other code."""
+    provider = CLOUD_MODELS[str(get_embedding_config()["cloud_model"])]["provider"]
+    return _SEARCH_MODEL_WORDS[code][1].format(name=_provider_name(provider)) if code in _SEARCH_MODEL_WORDS else ""
+
+
+def search_model_failure(exc: BaseException | None) -> SearchModelError | LocalEmbeddingUnavailable | None:
+    """The search model's own failure behind an error, if that is the cause."""
+    while exc is not None:
+        if isinstance(exc, (SearchModelError, LocalEmbeddingUnavailable)):
+            return exc
+        exc = exc.__cause__
+    return None
+
+
+def _search_model_error(exc: Exception, provider: str) -> SearchModelError | None:
+    """What a cloud search model's failure means for the person; None when the service isn't the cause."""
+    import httpx
+
+    status, unreachable, texts, link = 0, False, [], exc
+    while link is not None and len(texts) < 8:
+        texts.append(f"{link} {getattr(link, 'code', '')}".lower())
+        for value in (getattr(link, "status_code", None), getattr(link, "code", None)):
+            status = status or (value if type(value) is int else 0)
+        unreachable = unreachable or isinstance(link, (httpx.TransportError, ConnectionError, TimeoutError))
+        link = link.__cause__ or link.__context__
+    text = "\n".join(texts)
+    if "document_provider_" in text:
+        return None  # Row-Bot's own limits on a document call.
+    if not status:
+        code = "search_unreachable" if unreachable else ""
+    elif status == 404 or "model_not_found" in text:
+        code = "search_model_missing"
+    elif status in {401, 403} or "api_key_invalid" in text or "api key not valid" in text:
+        code = "search_key_refused"
+    elif status == 402 or "insufficient_quota" in text:
+        code = "search_no_credit"
+    elif status == 429:
+        code = "search_rate_limited"
+    else:
+        code = "search_service_failed"
+    if not code:
+        return None
+    # The provider's own words can repeat part of the key: the log keeps only what kind of failure it was.
+    logger.warning("The search model at %s failed: %s, HTTP %s (%s)", provider, type(exc).__name__, status or "-", code)
+    return SearchModelError(code, provider)
+
+
 @dataclass(frozen=True, repr=False)
 class CapturedEmbeddingRuntime:
     config: dict[str, Any]
@@ -140,7 +231,9 @@ def capture_embedding_runtime(config: dict[str, Any]) -> CapturedEmbeddingRuntim
     definition = CLOUD_MODELS[cfg["cloud_model"]]
     provider = definition["provider"]
     credential = get_provider_secret(provider) or ""
-    if not credential or len(credential) > 16384:
+    if not credential:
+        raise SearchModelError("search_key_missing", provider)
+    if len(credential) > 16384:
         raise ValueError("document_embedding_unavailable")
     base_url = get_provider_definition(provider).base_url
     if provider == "google":
@@ -149,14 +242,17 @@ def capture_embedding_runtime(config: dict[str, Any]) -> CapturedEmbeddingRuntim
 
 
 class _CapturedEmbeddings(Embeddings):
-    def __init__(self, inner, validate):
-        self.inner, self.validate = inner, validate
+    def __init__(self, inner, validate, cloud=""):
+        self.inner, self.validate, self.cloud = inner, validate, cloud
     def _call(self, method, value):
         try:
             return self._invoke(method,value)
-        except Exception:
+        except Exception as exc:
             if getattr(self.validate,"error",None) is not None:
                 raise self.validate.error
+            error = _search_model_error(exc, self.cloud) if self.cloud else None
+            if error is not None:
+                raise error from None
             raise
     def _invoke(self, method, value):
         self.validate()
@@ -224,7 +320,29 @@ def captured_embedding_provider(capture: CapturedEmbeddingRuntime, *, validate: 
         else:
             raise ValueError("document_embedding_unavailable")
         validate()
-        yield _CapturedEmbeddings(provider, validate)
+        yield _CapturedEmbeddings(provider, validate, capture.provider)
+
+
+class _CloudEmbeddings(Embeddings):
+    """A cloud search model whose failures say why in plain words."""
+
+    def __init__(self, inner: Any, provider: str):
+        self.inner, self.provider = inner, provider
+
+    def _call(self, method: str, value: Any) -> Any:
+        try:
+            return getattr(self.inner, method)(value)
+        except Exception as exc:
+            error = _search_model_error(exc, self.provider)
+            if error is None:
+                raise
+        raise error
+
+    def embed_query(self, text: str) -> list[float]:
+        return self._call("embed_query", text)
+
+    def embed_documents(self, texts: list[str]) -> list[list[float]]:
+        return self._call("embed_documents", texts)
 
 
 class _DimensionAdapter(Embeddings):
@@ -298,11 +416,11 @@ def _classify_local_load_error(exc: Exception) -> tuple[str, str]:
     if isinstance(exc, ImportError):  # Its packages are installed (checked first): they failed to load (RM4).
         return (
             _IMPORT_FAILED,
-            "The local embedding runtime didn't load. Row-Bot tries again shortly; restart it if this stays.",
+            "The search model's software didn't load. Row-Bot tries again shortly; restart it if this stays.",
         )
     return (
         "local_model_failed",
-        "The cached local embedding model could not be loaded.",
+        "The search model's files are here, but it didn't load.",
     )
 
 
@@ -398,7 +516,7 @@ def get_embedding_provider(config: dict[str, Any] | None = None) -> Any:
         provider = _get_or_build_provider(cfg, key, generation=generation)
     except Exception as exc:
         _finish_local_load(key, generation, error=exc)
-        raise
+        raise LocalEmbeddingUnavailable(*_classify_local_load_error(exc)) from exc
     _finish_local_load(key, generation)
     return provider
 
@@ -545,18 +663,20 @@ def retry_local_embedding_load() -> dict[str, Any]:
     return start_local_embedding_load(force=True)
 
 
-def download_local_embedding_model(model_key: str, *, repair: bool = False) -> pathlib.Path:
-    """Explicitly download or repair a selected model into Row-Bot's models folder."""
+def download_local_embedding_model(model_key: str, *, repair: bool = False,
+                                   progress: Callable[[int], None] | None = None) -> pathlib.Path:
+    """Explicitly download or repair a selected model into Row-Bot's models folder; *progress* is told the bytes."""
     if model_key not in LOCAL_MODELS:
         raise ValueError(f"Unknown local embedding model: {model_key}")
     if not repair:
         cached = _cached_snapshot(model_key)
         if cached is not None:
             return cached
-    from huggingface_hub import snapshot_download
+    from row_bot.hugging_face import download
 
     path = pathlib.Path(
-        snapshot_download(
+        download(
+            progress=progress,
             repo_id=str(LOCAL_MODELS[model_key]["model"]),
             cache_dir=str(embeddings_cache_dir()),
             local_files_only=False,
@@ -611,7 +731,7 @@ def release_embedding_resources(reason: str = "manual", *, collect: bool = True)
 
 def _build_provider(cfg: dict[str, Any]) -> Any:
     if cfg.get("provider") == "cloud":
-        return _build_cloud_provider(cfg)
+        return _CloudEmbeddings(_build_cloud_provider(cfg), str(CLOUD_MODELS[str(cfg["cloud_model"])]["provider"]))
     return _build_local_provider(cfg)
 
 
@@ -624,7 +744,7 @@ def ensure_embedding_runtime_available(cfg: dict[str, Any] | None = None) -> Non
         model_key = str(cfg.get("cloud_model") or "openai:text-embedding-3-small")
         model_def = CLOUD_MODELS[model_key]
         if not get_key(str(model_def["api_key"])):
-            raise RuntimeError(f"{model_def['api_key']} is required for {model_def['label']}")
+            raise SearchModelError("search_key_missing", str(model_def["provider"]))
         return
 
     model_key = str(cfg.get("local_model") or "qwen3-0.6b")
@@ -682,7 +802,7 @@ def _build_cloud_provider(cfg: dict[str, Any]) -> Any:
     dimension = int(active_embedding_metadata(cfg)["dimension"])
     api_key = get_key(str(model_def["api_key"]))
     if not api_key:
-        raise RuntimeError(f"{model_def['api_key']} is required for {model_def['label']}")
+        raise SearchModelError("search_key_missing", str(model_def["provider"]))
     provider_name = str(model_def["provider"])
     model = str(model_def["model"])
     logger.info("Using cloud embedding provider %s model=%s dimension=%d", provider_name, model, dimension)
