@@ -110,3 +110,21 @@ def test_on_windows_buddy_is_put_above_other_windows_without_moving_it_or_taking
     assert hwnd.value == 77 and after.value == topmost
     stays, keeps_size, no_focus = 0x0002, 0x0001, 0x0010
     assert flags & stays and flags & keeps_size and flags & no_focus and not flags & 0x0004
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Win32's own monitors")
+@pytest.mark.parametrize(("dpis", "mixed"), [([144], False), ([96, 96], False), ([144, 96], True), ([], False)])
+def test_on_windows_screens_of_different_scales_are_told_from_screens_of_one(monkeypatch, dpis, mixed):
+    native = pet_native()
+
+    class Dpi:
+        def __call__(self, monitor, _kind, across, down) -> int:
+            across._obj.value = down._obj.value = dpis[monitor - 1]
+            return 0
+
+    def monitors(_dc, _clip, visit, _data) -> bool:
+        return all(visit(number, None, None, 0) for number in range(1, len(dpis) + 1))
+
+    native.user32 = SimpleNamespace(EnumDisplayMonitors=monitors)
+    monkeypatch.setattr(native.ctypes, "windll", SimpleNamespace(shcore=SimpleNamespace(GetDpiForMonitor=Dpi())))
+    assert native.mixed_scales() is mixed

@@ -23,7 +23,10 @@ class FakeNative:
         self.on_top = 0
         self.screen_scale = lambda: 1.0
 
-    carries = False
+    mixed = False
+
+    def mixed_scales(self):
+        return self.mixed
 
     def keep_on_top(self, window):
         self.on_top += 1
@@ -181,7 +184,7 @@ def test_only_the_silhouette_takes_clicks_and_a_drag_keeps_them():
     assert state["cursor"]["x"] == pytest.approx(2) and state["cursor"]["age"] >= 0
 
 
-@pytest.mark.parametrize("main, other", [(1.0, 1.0), (1.5, 1.0), (1.0, 2.0)])
+@pytest.mark.parametrize("main, other", [(1.5, 1.0), (1.0, 2.0)])
 def test_dragged_between_screens_of_different_scales_buddy_stays_under_the_cursor(main, other):
     """The page's coordinates jump where the screens meet; the cursor's own don't (physical pixels)."""
 
@@ -189,7 +192,7 @@ def test_dragged_between_screens_of_different_scales_buddy_stays_under_the_curso
     native, clock = FakeNative(), Clock()
     host = FakeHost([SCREEN, ScreenArea(1920, 0, round(2560 * other / main), round(1440 * other / main))])
     host._factor = lambda: main
-    native.carries = True
+    native.mixed = True
     native.screen_scale = lambda: (
         other if native.placed and native.placed[-1].x + native.placed[-1].width / 2 >= edge else main)
     control = PetController(host, native, clock=clock, threaded=False)
@@ -218,12 +221,17 @@ def test_dragged_between_screens_of_different_scales_buddy_stays_under_the_curso
     assert control.position()[0] + pet.PET_WIDTH / 2 == pytest.approx(middle, abs=1)
 
 
-def test_where_the_host_cant_carry_the_window_the_page_moves_it():
+def test_on_screens_of_one_scale_the_page_moves_the_window_as_it_always_did():
     control, native, host, clock = controller(drop=False)
-    native.carries = False
     placed = len(native.placed)
-    assert control.drag("start") is False and control.drag("move") is False
-    assert len(native.placed) == placed
+    native.cursor_at = (500, 400)
+    assert control.drag("start") is False
+    native.cursor_at = (700, 500)
+    assert control.drag("move") is False
+    run(control, clock, 0.2)
+    assert len(native.placed) == placed  # nothing but the page places it while it is dragged
+    carry(control, 600, 400)
+    assert control.drag("end") is False and control.position() == (600, 400)
 
 
 def test_buddy_is_put_on_top_once_its_window_shows():

@@ -110,7 +110,7 @@ class PetController:
             self._hidden = False
             self._place()
             if self._native is not None:
-                self._native.keep_on_top(window)  # now that it shows: it could come up under other windows
+                self._native.keep_on_top(window)  # put on top again each time it shows
             if drop:
                 self._drop(by_hand=False)
             if self._threaded and not self._running:
@@ -269,8 +269,9 @@ class PetController:
             return self._grip is not None
 
     def _held(self) -> tuple[float, float] | None:
+        """What to carry the window by; none where every screen has one scale: the page moves it there."""
         native = self._native
-        if native is None or not native.carries or self._window is None:
+        if native is None or self._window is None or not native.mixed_scales():
             return None
         point, frame, scale = native.cursor(), native.frame(self._window), native.scale(self._window)
         return ((point[0] - frame.x) / scale, (point[1] - frame.y) / scale) if point and frame else None

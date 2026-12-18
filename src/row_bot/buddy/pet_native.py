@@ -24,12 +24,12 @@ logger = logging.getLogger(__name__)
 class PetNative(Protocol):
     def prepare(self, window: Any) -> bool: ...
     def set_click_through(self, window: Any, through: bool) -> bool: ...
-    #: The window is carried by the cursor in a drag: a page's own coordinates are off between screens of
-    #: different scales.
-    carries: bool
+    def mixed_scales(self) -> bool:
+        """The connected screens have different scales: a page's own coordinates jump between them."""
+        ...
 
     def keep_on_top(self, window: Any) -> None:
-        """Above the other apps' windows, whatever creating and showing it did."""
+        """Above the other apps' windows again, without moving it or taking the keyboard."""
 
     def place(self, window: Any, frame: Rect) -> bool: ...
     def cursor(self) -> tuple[float, float] | None: ...
@@ -106,7 +106,25 @@ class _Windows:
             logger.warning("Buddy pet: transparent window setup failed", exc_info=True)
             return False
 
-    carries = True
+    def mixed_scales(self) -> bool:
+        found: set[int] = set()
+        try:
+            dpi = self.ctypes.windll.shcore.GetDpiForMonitor
+            dpi.argtypes = [self.wt.HMONITOR, self.ctypes.c_int, self.ctypes.POINTER(self.wt.UINT),
+                            self.ctypes.POINTER(self.wt.UINT)]
+            callback_type = self.ctypes.WINFUNCTYPE(self.wt.BOOL, self.wt.HMONITOR, self.wt.HDC,
+                                                    self.ctypes.POINTER(self.wt.RECT), self.wt.LPARAM)
+
+            def visit(monitor, *_):
+                across, down = self.wt.UINT(), self.wt.UINT()
+                if dpi(monitor, 0, self.ctypes.byref(across), self.ctypes.byref(down)) == 0:
+                    found.add(across.value)
+                return True
+
+            self.user32.EnumDisplayMonitors(None, None, callback_type(visit), 0)
+        except Exception:
+            logger.debug("Buddy pet: the screens' scales can't be read", exc_info=True)
+        return len(found) > 1
 
     def keep_on_top(self, window: Any) -> None:
         # HWND_TOPMOST with SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS
@@ -319,7 +337,8 @@ class _Mac:
         except Exception:
             return None
 
-    carries = False  # points are the same on every screen: the page's own coordinates hold
+    def mixed_scales(self) -> bool:
+        return False  # points are the same on every screen: the page's own coordinates hold
 
     def keep_on_top(self, window: Any) -> None:
         return None  # pywebview's floating level holds
