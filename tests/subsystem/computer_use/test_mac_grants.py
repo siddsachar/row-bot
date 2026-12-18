@@ -105,13 +105,29 @@ def test_screen_recording_is_asked_for_from_a_fresh_process(data, monkeypatch) -
     assert "CGRequestScreenCaptureAccess()" in ran[0][-1]
     assert "Preflight" not in ran[0][-1]  # Reading the grant first is what keeps the prompt away.
 
-    def _still_open(argv, **kwargs):
-        raise mac_grants.subprocess.TimeoutExpired(argv, kwargs["timeout"])
 
-    # A dialog the person hasn't answered holds nothing up.
-    monkeypatch.setattr(mac_grants, "_save", lambda _values: None)
-    monkeypatch.setattr(mac_grants.subprocess, "run", _still_open)
-    mac_grants._prompt_screen_recording()
+def test_an_unanswered_screen_recording_dialog_counts_as_asked_and_a_failure_does_not(data, monkeypatch) -> None:
+    import subprocess
+
+    monkeypatch.setattr(mac_grants.platform, "system", lambda: "Darwin")
+    opened: list[str] = []
+    monkeypatch.setattr(mac_grants, "open_pane", opened.append)
+    problem: list[Exception] = [subprocess.CalledProcessError(1, "python")]
+
+    def _run(argv, **_kwargs):
+        raise problem[0]
+
+    monkeypatch.setattr(mac_grants.subprocess, "run", _run)
+    with pytest.raises(subprocess.CalledProcessError):
+        mac_grants.ask("screen_recording")
+    assert mac_grants.asked() == ()
+
+    # The request may not return until the person answers: the dialog is up, so it was asked.
+    problem[0] = subprocess.TimeoutExpired("python", 10)
+    assert mac_grants.ask("screen_recording") is False
+    assert mac_grants.asked() == ("screen_recording",)
+    assert mac_grants.ask("screen_recording") is True
+    assert opened == ["screen_recording"]
 
 
 def test_after_a_denial_allow_asks_again_and_opens_that_permissions_settings(data, monkeypatch) -> None:
