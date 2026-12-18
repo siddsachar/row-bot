@@ -1916,11 +1916,9 @@ def _in_front_on_mac(response: CuaResponse) -> bool:
     effect = response.structured.get("exact_window_effect")
     effect = effect if isinstance(effect, dict) else {}
     facts = (response.structured.get("process_activated"), effect.get("target_visible_ordinary"), effect.get("focused"))
-    if all(fact is True for fact in facts):
-        return True
-    logger.info("Computer use: the window isn't in front: app in front %s, window on screen %s, has the keyboard %s",
-                *facts)
-    return False
+    logger.debug("Computer use: Cua didn't raise the window: app in front %s, window on screen %s, window focused %s, "
+                 "frontmost window %s", *facts, effect.get("frontmost_ordinary"))
+    return all(fact is True for fact in facts)
 
 
 def _clicked_anyway(response: CuaResponse) -> bool:

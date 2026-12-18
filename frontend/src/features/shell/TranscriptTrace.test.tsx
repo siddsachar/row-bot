@@ -845,6 +845,39 @@ it('a local model says it waits for the model until its first thought or word (P
   expect(screen.queryByText('Waiting for the model…')).toBeNull();
 });
 
+it('a command that scripts a Mac app says macOS may be asking, once it has not returned for a while (T29)', () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(0);
+  const asks = "macOS may be asking for permission on the Mac's screen";
+  const view = (id: string, line: string, live: Partial<LiveActivity> = {}) => (
+    <TranscriptTrace
+      conversation="conversation-a"
+      groups={command({
+        call_id: id,
+        status: 'pending',
+        safe_input: JSON.stringify({ command: line }),
+      })}
+      live={{ running: true, startedAt: 0, ...live }}
+    />
+  );
+  const script = `osascript -e 'tell application "System Events" to keystroke "f"'`;
+  const { rerender } = render(view('call-script', script, { waiting: true }));
+  // Waiting for Row-Bot's own approval is said as that, however long it takes.
+  act(() => vi.advanceTimersByTime(30_000));
+  expect(screen.getByRole('status')).toHaveTextContent(
+    'Waiting for your approval',
+  );
+  rerender(view('call-script', script));
+  act(() => vi.advanceTimersByTime(9_000));
+  expect(screen.getByText(/^Running a command · osascript/)).toBeVisible();
+  act(() => vi.advanceTimersByTime(2_000));
+  expect(screen.getAllByText(asks)).toHaveLength(2); // The line, and what a screen reader hears.
+
+  rerender(view('call-other', 'sleep 60'));
+  act(() => vi.advanceTimersByTime(30_000));
+  expect(screen.queryByText(asks)).toBeNull();
+});
+
 it('a model elsewhere still says Thinking while nothing has come back (P1-6)', () => {
   render(
     <TranscriptTrace

@@ -65,6 +65,9 @@ it.
   Buddy's pill and marks show there too. If macOS doesn't switch, Row-Bot says why and what to do. When the app also
   has a window on the desktop you're on, Row-Bot uses that one and says which. A Stop button always shows on the
   desktop Row-Bot works on; if it can't, Row-Bot does nothing there. (#1511, #1525)
+- **macOS permissions, easier to follow** - Restart to finish, pressed in Settings, brings you back to Computer use
+  there, so you see it is done. When a command that scripts another Mac app doesn't return, its step says that macOS
+  may be asking for permission on the Mac's screen. (#1525)
 - **The right picture when Row-Bot asks** - "Let Row-Bot use Notepad" no longer shows a picture of the app used
   before. (#1511)
 - **Menus and dialogs** - computer use follows a menu or dialog that opens, such as Save As, and a window that closes

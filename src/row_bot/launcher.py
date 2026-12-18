@@ -2365,7 +2365,7 @@ def _start_control_server(control_port):
 url, title = sys.argv[1], sys.argv[2]
 # The launcher's one-time sign-in comes in this script's pipe, not on the command line (R5).
 if globals().get("SIGN_IN"):
-    url += "#sign-in=" + SIGN_IN
+    url += ("&" if "#" in url else "#") + "sign-in=" + SIGN_IN  # Beside a page's own place ("#browser-computer-use").
 _APP_PORT = _port_from_url(url)
 w, h = int(sys.argv[3]), int(sys.argv[4])
 _ICON_PATH = sys.argv[5] if len(sys.argv) > 5 else ""
@@ -3625,17 +3625,21 @@ def _end_native_host(host: int | None) -> None:
 
 
 def _page_after_restart(host: int | None) -> str:
-    """The page the first window opens on: the chat that waits for a macOS permission's restart, else Home."""
+    """The page the first window opens on: after Restart to finish, the chat that waits for a macOS permission, or
+    Computer use in Settings, where the person pressed it; else Home."""
     if host is None:
         return ""
     try:
-        from row_bot.computer_use.mac_grants import waiting_resume
+        from row_bot.computer_use.mac_grants import restarted_to_finish, waiting_resume
 
         conversation_id, _revision = waiting_resume()
+        finishing = restarted_to_finish()
     except Exception:
         logger.debug("Could not read the chat waiting for the restart", exc_info=True)
         return ""
-    return f"conversations/{quote(conversation_id, safe='')}" if conversation_id else ""
+    if conversation_id:
+        return f"conversations/{quote(conversation_id, safe='')}"
+    return "settings/system#browser-computer-use" if finishing else ""
 
 
 def _run_direct(args: argparse.Namespace) -> None:
