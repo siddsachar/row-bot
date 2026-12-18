@@ -491,13 +491,14 @@ def test_a_front_that_cannot_take_images_is_never_shown_one(live):
         socket.send_text(json.dumps({"type": "end"}))
 
 
-@pytest.mark.parametrize("provider", ["openai", "gemini"])
-def test_a_call_is_told_a_minute_before_its_time_is_up_and_then_ends_with_the_reason(live, provider):
+@pytest.mark.parametrize(("provider", "muted"), [("openai", False), ("gemini", False), ("gemini", True)])
+def test_a_call_is_told_a_minute_before_its_time_is_up_and_then_ends_with_the_reason(live, provider, muted):
     transport, clock = live.service.realtime._transport, FakeClock()
     transport._clock = transport.coordinator._dictation_clock = clock
     started = start(live, provider)
     with live.client.websocket_connect(LIVE, headers=ORIGIN) as socket:
         hello(socket, started)
+        socket.send_text(json.dumps({"type": "mute", "muted": muted}))
         lease = transport.coordinator._dictation_lease
 
         def at(seconds: float) -> None:
@@ -514,7 +515,10 @@ def test_a_call_is_told_a_minute_before_its_time_is_up_and_then_ends_with_the_re
         socket.send_text(json.dumps({"type": "share", "source": "picture frame"}))
         assert until(socket, "notice")["code"] == "voice_share_unavailable"
         at(541)
-        assert until(socket, "notice")["code"] == "voice_ending_soon"
+        assert until(socket, "notice") == {"type": "notice", "code": "voice_ending_soon", "minutes": 10}
         at(599.5)
-        assert until(socket, "error")["code"] == "voice_time_up"
+        # Its own kind of message: the call ran its time, nothing failed.
+        assert until(socket, "ended") == {"type": "ended", "code": "voice_time_up", "minutes": 10}
+    # None of it was said into the call.
+    assert not any(relay.outputs for relay in live.relays)
     assert all(relay.closed for relay in live.relays)

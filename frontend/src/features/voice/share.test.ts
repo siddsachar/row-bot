@@ -330,18 +330,19 @@ it('a Live call says it is about to end until it does, and then why it ended', a
   const socket = await ready(session, sockets, { sees_images: true });
   vi.useFakeTimers();
   const soon =
-    'This call ends in a minute: a Live voice call lasts up to ten minutes.';
-  socket.emit({ type: 'notice', code: 'voice_ending_soon' });
+    'This call ends in 1 minute, at Row-Bot’s 10-minute limit for Live voice.';
+  socket.emit({ type: 'notice', code: 'voice_ending_soon', minutes: 10 });
   expect(session.getSnapshot().notice).toBe(soon);
   // A passing notice gives way to it again.
   socket.emit({ type: 'notice', code: 'voice_still_refused' });
   await vi.advanceTimersByTimeAsync(20_000);
   expect(session.getSnapshot().notice).toBe(soon);
-  socket.emit({ type: 'error', code: 'voice_time_up' });
+  socket.emit({ type: 'ended', code: 'voice_time_up', minutes: 10 });
+  // It ran its time: nothing about it reads as a failure, and the words stay.
+  await vi.advanceTimersByTimeAsync(20_000);
   expect(session.getSnapshot()).toMatchObject({
     orb: 'ended',
-    notice: '',
-    error:
-      'The call reached ten minutes, the most a Live voice call lasts. Start it again to go on talking.',
+    notice: 'The call reached Row-Bot’s 10-minute limit for Live voice.',
+    error: '',
   });
 });

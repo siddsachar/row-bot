@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+from collections import deque
 import json
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -31,7 +32,7 @@ from row_bot.voice.agent_bridge import realtime_bridge_tool_declarations
 from row_bot.voice.closing import close_apart
 from row_bot.voice.engine.stills import Still
 from row_bot.voice.live_front import RUN_ANSWER, RUN_STATUS, front_instructions
-from row_bot.voice.live_relay import LiveOutput, connect_socket
+from row_bot.voice.live_relay import CallNotResumed, LiveOutput, connect_socket
 from row_bot.voice.provider_base import VoiceProviderStatus, live_voice_status, provider_api_key
 
 logger = logging.getLogger(__name__)
@@ -43,6 +44,8 @@ INPUT_RATE = 16000
 # Google closes a socket after 120 s without a message from the client; a WebSocket ping is none.
 QUIET_SECONDS = 60.0
 _SILENCE = b"\0\0" * (INPUT_RATE // 10)
+MOVE_SECONDS = 15.0  # A new connection that takes longer than this has failed.
+_UNKEPT_FRAMES = 500  # Ten seconds of the page's 20 ms frames.
 _CONSULT = "row_bot_agent_consult"
 # The bridge's consult runs while the front keeps talking (asynchronous function calling).
 _NON_BLOCKING = {_CONSULT}
@@ -138,6 +141,8 @@ class GeminiRelay:
         self._leaving = False  # Google said it is ending this connection.
         self._handle = ""  # Where the call can go on from, and whether that is up to now.
         self._resumable = False
+        # The microphone's messages since that handle or the last answer: the new connection gets them again.
+        self._unkept: deque[str] = deque(maxlen=_UNKEPT_FRAMES)
         self._counter = 0
         self._heard = ""
         self._heard_item = ""
@@ -160,6 +165,8 @@ class GeminiRelay:
                     return False
                 await self._socket.send(data)
             self._sent_at = monotonic()
+            if message.get("realtimeInput", {}).keys() & {"audio", "audioStreamEnd"}:
+                self._unkept.append(data)
             return True
 
     async def keep_alive(self) -> None:
@@ -234,6 +241,7 @@ class GeminiRelay:
         self._turn = {"id": f"gemini-{self._counter}", "segment": self._counter,
                       "origin": "row_bot" if self._row_bot_next else "front", "text": ""}
         self._row_bot_next = False
+        self._unkept.clear()  # It is answered.
         return [*actions, ("event", {"type": "output_started", "response_id": self._turn["id"],
                                      "origin": self._turn["origin"]})]
 
@@ -291,17 +299,30 @@ class GeminiRelay:
         if isinstance(update, dict):
             handle = str(update.get("newHandle") or "")
             self._resumable = bool(update.get("resumable") and handle)
-            self._handle = handle if self._resumable else self._handle
+            if self._resumable:
+                self._handle = handle
+                self._unkept.clear()
+        content = message.get("serverContent") or {}
+        if "toolCall" in message or content.keys() & {"inputTranscription", "modelTurn", "outputTranscription"}:
+            self._resumable = False  # The handle is from before this.
         self._leaving = self._leaving or "goAway" in message
 
     def _goes_on(self, socket: Any) -> bool:
         """Whether the call outlives *socket*: it moved already, or Google said the end was coming."""
-        return self._socket is not socket or bool(self._leaving and self._handle)
+        return self._socket is not socket or self._leaving
 
     async def _move(self) -> None:
         """Go on with the call in a new connection (``_sending`` is held)."""
         await self._socket.close()
-        self._socket = await self._reopen(self._handle)
+        if not self._handle:
+            raise CallNotResumed
+        try:
+            async with asyncio.timeout(MOVE_SECONDS):
+                self._socket = await self._reopen(self._handle)
+                for data in self._unkept:
+                    await self._socket.send(data)
+        except Exception as exc:
+            raise CallNotResumed from exc
         self._sent_at = monotonic()
         self._leaving = self._resumable = False
         self._left_open = set(self._names)

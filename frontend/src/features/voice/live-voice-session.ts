@@ -98,8 +98,8 @@ const ERRORS: Record<string, string> = {
   realtime_provider_unavailable:
     'The provider isn’t responding. Try again in a moment.',
   realtime_disconnected: 'Live voice disconnected.',
-  voice_time_up:
-    'The call reached ten minutes, the most a Live voice call lasts. Start it again to go on talking.',
+  realtime_not_resumed:
+    'The provider ended its connection, and the call couldn’t go on in a new one.',
 };
 
 const NOTICES: Record<string, string> = {
@@ -108,8 +108,9 @@ const NOTICES: Record<string, string> = {
   voice_still_refused:
     'A picture of what you share couldn’t be sent. You can keep talking.',
 };
-const ENDING_SOON =
-  'This call ends in a minute: a Live voice call lasts up to ten minutes.';
+/** Row-Bot's own limit, as long as the host says it is. */
+const limit = (event: Record<string, unknown>) =>
+  `Row-Bot’s ${Number(event.minutes)}-minute limit for Live voice`;
 
 /** Only the whitelisted fields of one of the call's events, checked. */
 export function projectEvent(
@@ -471,7 +472,7 @@ export class LiveVoiceSession {
       case 'notice': {
         const code = String(event.code ?? '');
         if (code === 'voice_ending_soon') {
-          this.notices.stay(ENDING_SOON);
+          this.notices.stay(`This call ends in 1 minute, at ${limit(event)}.`);
           break;
         }
         // The host took no share: the camera or screen is let go of here too.
@@ -482,6 +483,9 @@ export class LiveVoiceSession {
         this.notices.say(code);
         break;
       }
+      case 'ended':
+        this.finish('', `The call reached ${limit(event)}.`);
+        break;
       case 'error':
         this.finish(String(event.code ?? ''));
         break;
@@ -624,7 +628,7 @@ export class LiveVoiceSession {
     await this.stopped;
   }
 
-  private finish(code: string) {
+  private finish(code: string, notice = '') {
     if (this.ended) return;
     this.ended = true;
     this.ready?.();
@@ -651,7 +655,7 @@ export class LiveVoiceSession {
     this.notices.clear();
     this.set({
       orb: 'ended',
-      notice: '',
+      notice,
       error: code ? (ERRORS[code] ?? voiceError(code)) : '',
     });
     setBuddyListening(false);

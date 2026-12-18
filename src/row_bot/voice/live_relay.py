@@ -11,7 +11,8 @@ the socket carries the events and what Row-Bot asks the front to say.
 Host to browser: ``ready``, ``state`` (the orb), ``caption``, ``flush``,
 ``say`` (OpenAI: an answer, a status or a call's result for the browser's
 call), ``event_result`` (OpenAI: an event's outcome), ``notice`` (the person is
-told something and the call goes on), ``error`` (it ends the call), and binary
+told something and the call goes on), ``ended`` (the call's time is up),
+``error`` (it ends the call), and binary
 speech frames (``<BI`` 1, segment, then PCM16). Browser to host: binary
 microphone frames, ``event`` (OpenAI), ``mute``, ``stop_speaking``, ``end``.
 
@@ -54,6 +55,10 @@ class LiveOutput:
     silent: bool = False
 
 
+class CallNotResumed(RuntimeError):
+    """The provider ended its connection, and the call could not go on in a new one."""
+
+
 async def connect_socket(url: str, *, headers: dict[str, str]) -> Any:
     """The provider's WebSocket, from the host (the key goes in its headers, never in a page)."""
     from websockets.asyncio.client import connect
@@ -67,6 +72,7 @@ async def run_live_socket(transport: Any, redeemed: Any, *, link: Any, receive: 
                           connect: Callable[..., Awaitable[Any]] = connect_socket) -> None:
     """Drive one Live voice socket until it ends: the session's events, the relay, Row-Bot's answers."""
     from row_bot.voice.client_realtime import RELAYED, RealtimeEvent, _provider_error
+    from row_bot.voice.client_transport import REALTIME_SESSION_SECONDS
     from row_bot.voice.engine.stills import SHARE_SOURCES, checked_still
     from row_bot.voice.live_front import RUN_ANSWER, RUN_STATUS, live_outputs
 
@@ -246,12 +252,14 @@ async def run_live_socket(transport: Any, redeemed: Any, *, link: Any, receive: 
             await revalidate()
             left = await asyncio.to_thread(transport.keepalive, owner, handle)
             if left <= 1:  # Ended here, with the reason, before the lease runs out under the session.
-                await link.send_event({"type": "error", "code": "voice_time_up"})
+                await link.send_event({"type": "ended", "code": "voice_time_up",
+                                       "minutes": REALTIME_SESSION_SECONDS // 60})
                 ended.set()
                 return
             if left <= ENDING_SOON_SECONDS and not told:
                 told = True
-                await link.send_event({"type": "notice", "code": "voice_ending_soon"})
+                await link.send_event({"type": "notice", "code": "voice_ending_soon",
+                                       "minutes": REALTIME_SESSION_SECONDS // 60})
             if hasattr(relay, "keep_alive"):
                 await relay.keep_alive()
             wait = min(transport.tick_seconds, left - 1)
@@ -281,8 +289,12 @@ async def run_live_socket(transport: Any, redeemed: Any, *, link: Any, receive: 
         waiter = asyncio.create_task(ended.wait())
         done, _ = await asyncio.wait([waiter, *workers], return_when=asyncio.FIRST_COMPLETED)
         for task in done:
-            if task is not waiter and not task.cancelled() and task.exception() is not None:
-                raise task.exception()
+            if task is not waiter and not task.cancelled() and (error := task.exception()) is not None:
+                if not isinstance(error, CallNotResumed):
+                    raise error
+                logger.warning("Live voice could not go on in a new connection to %s", kind)
+                await link.send_event({"type": "error", "code": "realtime_not_resumed"})
+                return
     finally:
         for task in workers:
             task.cancel()

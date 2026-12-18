@@ -24,7 +24,7 @@ if TYPE_CHECKING:
 
 LEASE_SECONDS = 360.0  # Longer than the longest utterance.
 REALTIME_LEASE_SECONDS = 120.0  # Realtime speaks in short turns; its lease stays two minutes.
-REALTIME_SESSION_SECONDS = 600.0  # Live voice is paid by the minute: a forgotten call ends.
+REALTIME_SESSION_SECONDS = 600  # Live voice is paid by the minute: a forgotten call ends. What says so reads it here.
 MAX_RECEIVE_SECONDS = 30.0
 _CONVERSATION = re.compile(r"^[A-Za-z0-9:_-]{1,128}$")
 

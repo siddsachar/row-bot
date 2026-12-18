@@ -114,7 +114,8 @@ export default function ConversationVoice(props: {
     session: VoiceBarSession;
     handle: DictationHandle;
     targets: string[];
-    label?: string;
+    /** The Live voice provider, or none for Row-Bot Voice. */
+    live?: LiveVoiceProvider;
     /** What the chat already had when voice began. */
     outputsBefore: OutputsBefore;
   } | null>(null);
@@ -230,7 +231,7 @@ export default function ConversationVoice(props: {
         session,
         handle,
         targets: [...latest.current.targets],
-        label: provider.label,
+        live: provider,
         outputsBefore: outputsBefore(latest.current.outputs),
       });
       setTyping(false);
@@ -240,6 +241,14 @@ export default function ConversationVoice(props: {
     } finally {
       setStarting(false);
     }
+  }
+
+  /** The same Live voice again, once the call that ended has let go of voice. */
+  async function liveAgain(provider: LiveVoiceProvider) {
+    await current.current?.session.end();
+    current.current = null;
+    setVoice(null);
+    await startLive(provider);
   }
 
   function chooseLive(provider: LiveVoiceProvider) {
@@ -370,7 +379,7 @@ export default function ConversationVoice(props: {
             typing={typing}
             phone={props.phone}
             targets={voice.targets}
-            label={voice.label}
+            label={voice.live?.label}
             result={
               overlay &&
               newestResult(
@@ -397,6 +406,7 @@ export default function ConversationVoice(props: {
               if (next) latest.current.focusComposer?.();
             }}
             onEnded={() => setVoice(null)}
+            onAgain={voice.live && (() => void liveAgain(voice.live!))}
           />,
         )}
       {(error.text || said) && !voice && (

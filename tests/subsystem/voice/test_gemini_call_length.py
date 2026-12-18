@@ -179,7 +179,7 @@ class Call:
         try:
             await run_live_socket(transport, SimpleNamespace(owner=None, handle=None), link=self,
                                   receive=self.incoming.get, validate=lambda: None, revalidate=tick,
-                                  connect=self.google.connect)
+                                  connect=lambda url, *, headers: self.google.connect(url, headers=headers))
         except ConnectionClosedError:
             self.events.append({"type": "error", "code": "the call broke off"})
         self.lasted = ticks * TICK
@@ -295,3 +295,64 @@ def test_a_tool_answered_just_as_the_connection_ends_goes_on_in_the_new_one():
         assert google.connections[1].received[0]["clientContent"]["turns"][0]["parts"] == [
             {"text": RUN_ANSWER + "Sunny."}]
     asyncio.run(asyncio.wait_for(scenario(), 10))
+
+
+def test_what_was_being_said_as_the_call_moves_is_neither_lost_nor_said_twice():
+    """The handle is where Google last kept the call: what it heard since goes to the new connection."""
+    async def scenario():
+        google = Google(FakeClock())
+        relay = await GeminiLiveProvider(api_key="g_synthetic").open_relay("Synthetic front", connect=google.connect)
+        old = google.connections[0]
+        answered, first, rest = b"\x01\x00" * 160, b"\x02\x00" * 160, b"\x03\x00" * 160
+        saved = {"sessionResumptionUpdate": {"newHandle": "handle-1", "resumable": True}}
+        await relay.send_audio(answered)
+        old.tell({"serverContent": {"inputTranscription": {"text": "Hello"}}})
+        old.tell({"serverContent": {"outputTranscription": {"text": "Hi!"}}})
+        old.tell({"serverContent": {"turnComplete": True}})
+        actions = relay.actions()
+        while (await anext(actions))[1]["type"] != "response_done":
+            pass
+        await relay.send_audio(first)
+        # Google says the end is near. Its newest handle is from before this turn, so the call waits for one after.
+        old.tell({"goAway": {"timeLeft": "50s"}})
+        reading = asyncio.create_task(anext(actions))
+        await asyncio.sleep(0.01)
+        assert len(google.connections) == 1
+        old.tell(saved)
+        await asyncio.sleep(0.01)
+        new = google.connections[1]
+        assert old.closed and new.setup["sessionResumption"] == {"handle": "handle-1"}
+        await relay.send_audio(rest)
+        assert google.audio() == [answered, first, rest]
+        # Cut off before Google kept the last words: they are sent again, what was answered is not.
+        new.tell({"goAway": {"timeLeft": "1s"}})
+        new.end(1008, "the connection's limit")
+        await asyncio.sleep(0.01)
+        third = [base64.b64decode(message["realtimeInput"]["audio"]["data"])
+                 for message in google.connections[2].received]
+        assert third == [rest]
+        reading.cancel()
+    asyncio.run(asyncio.wait_for(scenario(), 10))
+
+
+@pytest.mark.parametrize("refused", [True, False])
+def test_a_call_that_cannot_go_on_in_a_new_connection_says_why_it_ended(monkeypatch, refused):
+    async def scenario():
+        call = Call(monkeypatch)
+        google = call.google
+
+        async def connect(url, *, headers):
+            raise OSError("synthetic refusal")
+
+        def page(tick):
+            call.say(SPOKEN)
+            if tick == 20:
+                google.connect = connect
+                google.connections[0].tell({"goAway": {"timeLeft": "5s"}})
+            elif tick == 21:
+                google.connections[0].end(1008, "the connection's limit")
+
+        google.working = not refused  # Google has given no handle.
+        await call.last(300, page)
+        assert call.errors() == ["realtime_not_resumed"]
+    asyncio.run(scenario())
