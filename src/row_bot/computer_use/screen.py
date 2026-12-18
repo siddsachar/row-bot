@@ -34,10 +34,12 @@ from row_bot.computer_use.policy import Control, role_of, secret_field
 MODEL_MAX_WIDTH = 1280
 MODEL_MAX_HEIGHT = 800
 THUMB_MAX_WIDTH = 640
-TOOLTIP_HEIGHT = 160
+TOOLTIP_SIZE = 160
 
 # Roles a person types into.
 _FIELD_ROLES = frozenset({"edit", "textfield", "textbox", "textarea", "combobox", "searchfield"})
+# Plain words, nothing to press.
+_WORD_ROLES = frozenset({"text", "statictext", "tooltip"})
 # The controls list leads with fields and ends with list items, so a long file list never hides a dialog's
 # File name box (K3); the same group goes top to bottom, left to right.
 _ORDER = {"field": 0, "search field": 0, "dropdown": 0, "number field": 0, "item": 2, "cell": 2, "option": 2}
@@ -299,9 +301,13 @@ class Shot:
 
     def is_tooltip(self) -> bool:
         """A short window with nothing in it to press: a tooltip (Paint's "Black", 84×61), which Windows lists as it
-        does a menu. It closes by itself, and what the click really opened is elsewhere."""
+        does a menu. It closes by itself, and what the click really opened is elsewhere. A wide one counts only when
+        it lists its words: an app that draws its own menus lists nothing in them."""
 
-        return self.window.bounds[3] < TOOLTIP_HEIGHT and not self.controls(4096)
+        _x, _y, width, height = self.window.bounds
+        words = bool(self.says) or any(element.label and role_of(element.role) in _WORD_ROLES
+                                       for element in self.elements)
+        return height < TOOLTIP_SIZE and (words or width < TOOLTIP_SIZE) and not self.controls(4096)
 
     def labels(self) -> list[str]:
         return [element.label for element in self.elements if element.label]

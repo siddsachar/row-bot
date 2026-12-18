@@ -147,7 +147,16 @@ def tooltip(words: str, width: int) -> FakeWindow:
     """A tooltip as Windows lists it: a window like a menu's, with its words in it and nothing to press."""
 
     return FakeWindow(pid=5001, window_id=5104, process="mspaint.exe", title="Pop-upHost",
-                      bounds=(660, 160, width, 61), controls=[FakeControl("Pane", words, (8, 8, width - 16, 40))])
+                      bounds=(660, 160, width, 61),
+                      # Paint's empty one had a single unnamed pane.
+                      controls=[FakeControl("Text" if words else "Pane", words, (8, 8, width - 16, 40))])
+
+
+def drawn_menu(window_id: int, panes: int = 1) -> FakeWindow:
+    """A menu an app draws itself (Java, older tools): short and wide, and nothing in it is listed."""
+
+    return FakeWindow(pid=5001, window_id=window_id, process="mspaint.exe", title="menu", bounds=(300, 200, 260, 90),
+                      controls=[FakeControl("Pane", "", (0, 0, 258, 88))] * panes)
 
 
 @pytest.mark.parametrize(("words", "width"), [("", 84), ("Black", 84), ("Edit colours", 138),
@@ -185,6 +194,26 @@ def test_a_menu_that_opens_under_a_tooltip_is_still_followed(turn, desktop, pain
     menu = click(turn, painting, "File")
 
     assert 'A new Paint window opened: "Pop-upHost"' in menu and "Save as" in controls(menu)
+
+
+@pytest.mark.parametrize("panes", [0, 1])
+def test_a_short_wide_menu_that_lists_nothing_is_followed_and_stays_in_use(turn, desktop, painting, panes):
+    """It could only be told from a tooltip by its words: skipping it would look as if the click did nothing."""
+
+    desktop.window(5101).control("File").on_click = lambda desk, _window: desk.open_window(drawn_menu(5107, panes))
+
+    menu = click(turn, painting, "File")
+    assert 'A new Paint window opened: "menu"' in menu and "none listed; aim by the picture" in menu
+    assert '"menu"' in turn.call("screenshot", app="Paint")
+
+    desktop.open_window(tooltip("New", 60))  # A tooltip over it: the menu is still the one in use.
+    assert '"menu"' in turn.call("screenshot", app="Paint")
+    desktop.close_window(5104)
+
+    desktop.open_window(drawn_menu(5108, panes))  # Its submenu opens and closes: back to the menu, not to Paint.
+    assert '"menu"' in turn.call("wait", seconds=1)
+    desktop.close_window(5108)
+    assert 'this is "menu" now.' in turn.call("wait", seconds=1)
 
 
 def test_an_app_asked_for_by_name_is_its_window_or_menu_never_the_tooltip_in_front(turn, desktop, painting):

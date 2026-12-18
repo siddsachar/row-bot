@@ -47,7 +47,7 @@ from row_bot.cancellation import current_cancellation_scope
 from row_bot.computer_use import display, policy, timing
 from row_bot.computer_use.client import MAX_FIELD_CHARS, CuaClient, CuaResponse
 from row_bot.computer_use.control_bar import ControlBar
-from row_bot.computer_use.screen import TOOLTIP_HEIGHT, Shot, Window, take
+from row_bot.computer_use.screen import TOOLTIP_SIZE, Shot, Window, take
 from row_bot.computer_use.stage_bar import StageBar
 
 logger = logging.getLogger(__name__)
@@ -959,17 +959,17 @@ class ComputerUseService:
         """The app's own window or menu when *window* is only a tooltip: an app's front window while the pointer
         rests on one of its buttons."""
 
-        if window.bounds[3] >= TOOLTIP_HEIGHT or window.hosted:
+        if window.bounds[3] >= TOOLTIP_SIZE or window.hosted:
             return window
         others = [item for item in self.windows(session) if item.pid == window.pid and not item.minimized
-                  and item.window_id != window.window_id and item.bounds[3] >= TOOLTIP_HEIGHT]
-        if not others:
+                  and item.window_id != window.window_id]
+        followed = session.window.window_id if session.window else 0  # An open menu stays the one in use.
+        other = next((item for item in others if item.window_id == followed),
+                     next((item for item in others if item.bounds[3] >= TOOLTIP_SIZE), None))
+        if other is None:
             return window
         with self._acting:
-            if not self._capture(session, window=window, keep=False).is_tooltip():
-                return window
-        followed = session.window.window_id if session.window else 0  # An open menu stays the one in use.
-        return next((item for item in others if item.window_id == followed), others[0])
+            return other if self._capture(session, window=window, keep=False).is_tooltip() else window
 
     def _select(self, session: _Session, window: Window) -> Shot:
         window = self._past_tooltip(session, window)
@@ -1468,8 +1468,10 @@ class ComputerUseService:
         closed = f' The "{_title_of(window)[:60]}" window closed'
         # The app's front window, but a tooltip only when nothing else is left.
         if same:
-            left = min(same, key=lambda item: item.bounds[3] < TOOLTIP_HEIGHT)
-            shot = self._capture(session, window=left, listed=listed)
+            for left in same:
+                shot = self._capture(session, window=left, listed=listed)
+                if not shot.is_tooltip():
+                    break
             return f'{closed}; this is "{_title_of(left)[:60]}" now.', shot
         with self._lock:
             session.window = session.shot = None
