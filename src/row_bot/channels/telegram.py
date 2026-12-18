@@ -969,8 +969,10 @@ def _build_stream_display(tool_lines: list[str], accumulated: str) -> str:
 # ──────────────────────────────────────────────────────────────────────
 # Markdown → Telegram HTML converter
 # ──────────────────────────────────────────────────────────────────────
-# Code, kept as it is, or a named link [text](url) to an http or https address.
-_LINK = re.compile(r"(<pre>[\s\S]*?</pre>|<code>[\s\S]*?</code>)|\[([^\]\n]+)\]\((https?://[^\s()]+)\)",
+# Code, kept as it is, or a named link [text](url) to an http or https address, which may hold balanced brackets
+# (…/ISBN_(identifier)).
+_LINK = re.compile(r"(<pre>[\s\S]*?</pre>|<code>[\s\S]*?</code>)|"
+                   r"\[([^\]\n]+)\]\((https?://[^\s()]+(?:\([^\s()]*\)[^\s()]*)*)\)",
                    re.IGNORECASE)
 
 

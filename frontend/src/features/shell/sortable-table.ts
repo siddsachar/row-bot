@@ -12,7 +12,7 @@ export type TableSort = { column: number; direction: SortDirection } | null;
 export function plainCell(value: string) {
   return value
     .replace(/`([^`]+)`/g, '$1')
-    .replace(/\[([^\]]+)\]\(([^\s)]+)\)/g, '$1')
+    .replace(/\[([^\]]+)\]\((?!\))[^\s()]*(?:\([^\s()]*\)[^\s()]*)*\)/g, '$1')
     .replace(/(\*\*|__|~~)/g, '')
     .trim();
 }
