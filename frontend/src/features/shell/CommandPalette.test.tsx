@@ -241,7 +241,7 @@ it('lists an older chat found by its title with the chats, beyond the loaded pag
 it('shows message snippets as one line of plain text', () => {
   expect(
     plainSnippet(
-      '## Plan\n\n**local** prospect → `tour` and [pricing](https://example.com)\n- next',
+      '## Plan\n\n**local** prospect → `tour` and [pricing](https://example.com/a_(b))\n- next',
     ),
   ).toBe('Plan local prospect → tour and pricing next');
 });

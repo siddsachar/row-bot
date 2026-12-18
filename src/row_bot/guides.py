@@ -148,7 +148,7 @@ def clean_markdown(body: str) -> str:
 
 def heading_text(markdown: str) -> str:
     """A heading as the docs site shows it: without emphasis, code marks or link targets."""
-    text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", markdown)
+    text = re.sub(r"\[([^\]]*)\]\([^()]*(?:\([^()]*\)[^()]*)*\)", r"\1", markdown)
     text = re.sub(r"[*_`]", "", text)
     return text.strip()
 
