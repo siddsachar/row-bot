@@ -24,13 +24,13 @@ find. 5.5.2 arrives through background updates. If the Updates page keeps loadin
   at once.
 - **"Show me where"** - ask how or where to do something yourself and Row-Bot marks it on screen with numbered steps:
   circles, boxes, arrows and labels. It clicks and types nothing. Show again walks the steps from the first.
-  You can keep using the mouse meanwhile: marks don't wait for you, and each goes where its control is now. (#PRNUM)
+  You can keep using the mouse meanwhile: marks don't wait for you, and each goes where its control is now. (#1511)
 - **Talk from the pet** - the microphone in Buddy's bubble starts Row-Bot Voice in Buddy's chat. On a Mac, with push
   to talk on, hold Control + Option + Space, Control + Shift + Space or F13 to talk. It needs no permission.
 - **Buddy steps aside** - Row-Bot's clicks pass through the desktop pet, and the pet hops clear of where Row-Bot is
   about to click. On Windows it hides while another app has the whole screen.
 - **The same ring in Row-Bot's browser** - the Browser pane rings the control Row-Bot is about to use, on the desktop,
-  in a browser, on a phone and in server mode. It stays a moment after a quick step, then fades. (#PRNUM)
+  in a browser, on a phone and in server mode. It stays a moment after a quick step, then fades. (#1511)
 - **Mouths that follow the words** - Buddy's mouth follows the sounds it says ("oo", "ee", "ah"), worked out on your
   computer. A new look paints two more mouth shapes, so New look makes nine image requests and says so before it
   starts. Older looks keep their one open mouth.
@@ -47,12 +47,12 @@ find. 5.5.2 arrives through background updates. If the Updates page keeps loadin
   says so when the words aren't there, instead of saying it's done. (#1490)
 - **Nothing lands in the wrong window** - on Windows, before a mouse click or a drag, Row-Bot checks that the app is
   the window under the pointer. If another window is in the way, it stops and names it. Typing stops at once if
-  another window takes the keyboard, and Row-Bot says how much of the text arrived and where the rest went. (#PRNUM)
-- **Ctrl+A and other shortcuts in newer Windows apps** - they now work in apps such as the new Notepad. (#PRNUM)
+  another window takes the keyboard, and Row-Bot says how much of the text arrived and where the rest went. (#1511)
+- **Ctrl+A and other shortcuts in newer Windows apps** - they now work in apps such as the new Notepad. (#1511)
 - **Apps in full screen on a Mac** - Row-Bot switches to an app that is in full screen or on another desktop, and
-  Buddy's pill and marks show there too. If macOS doesn't switch, Row-Bot says why and what to do. (#PRNUM)
+  Buddy's pill and marks show there too. If macOS doesn't switch, Row-Bot says why and what to do. (#1511)
 - **The right picture when Row-Bot asks** - "Let Row-Bot use Notepad" no longer shows a picture of the app used
-  before. (#PRNUM)
+  before. (#1511)
 - **Menus and dialogs** - computer use follows a menu or dialog that opens, such as Save As, and a window that closes
   is reported as closed, not as an error. (#1473)
 - **A dialog's buttons come first** - when an app asks something in its own window, such as Paint's "Do you want to
@@ -67,7 +67,7 @@ find. 5.5.2 arrives through background updates. If the Updates page keeps loadin
   press Allow again: it also opens the exact System Settings page. macOS asks once more the first time Row-Bot looks
   at the screen, about skipping the window picker: press Allow. If Row-Bot needs a restart to use a permission,
   **Restart to finish** does it, checks the setup, and opens the chat that was waiting, which carries on by itself.
-  If Row-Bot isn't in a list, the step shows how to drag it in. (#1491, #PRNUM)
+  If Row-Bot isn't in a list, the step shows how to drag it in. (#1491, #1511)
 
 ### Easier Connections
 
