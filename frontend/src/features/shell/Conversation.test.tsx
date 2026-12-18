@@ -1165,6 +1165,17 @@ it('opens reviewed conversation management from the existing action menu', async
     execute: mock.executeConversationAction,
     onDelete: expect.any(Function),
   });
+
+  // A name or pin saved here shows in the chat…
+  mock.selectConversation.mockClear();
+  options.content.props.onChanged();
+  expect(mock.selectConversation).toHaveBeenCalledWith('conversation-a');
+  // …but one that finishes saving once another chat is open never brings
+  // the person back.
+  mock.selectConversation.mockClear();
+  mock.state.selectedConversationId = 'conversation-b';
+  options.content.props.onChanged();
+  expect(mock.selectConversation).not.toHaveBeenCalled();
 });
 
 it('publishes how far the composer reaches up from the bottom, so notices float above it', async () => {

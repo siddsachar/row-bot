@@ -580,7 +580,11 @@ export default function Navigation({
           initialExport={initialExport}
           onChanged={() => {
             void controller.loadMoreConversations(true);
-            if (state.selectedConversationId === conversation.id)
+            // The chat open now: the person may have opened another since.
+            if (
+              controller.getSnapshot().selectedConversationId ===
+              conversation.id
+            )
               void controller.selectConversation(conversation.id);
           }}
           onDelete={(closeActions) => {

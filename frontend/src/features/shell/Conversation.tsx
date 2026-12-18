@@ -2647,10 +2647,10 @@ export default function Conversation({
           execute={controller.executeConversationAction}
           save={platform.save}
           onChanged={() => {
-            void Promise.all([
-              controller.selectConversation(id),
-              controller.loadMoreConversations(true),
-            ]);
+            void controller.loadMoreConversations(true);
+            // A change can finish saving after the person opened another chat.
+            if (controller.getSnapshot().selectedConversationId === id)
+              void controller.selectConversation(id);
           }}
           onDelete={(closeActions) =>
             deleteConversation(
