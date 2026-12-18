@@ -119,6 +119,7 @@ class _Lease:
     realtime: _RealtimeState | None = None
     chat_context: dict | None = field(default=None, repr=False)
     admitted_run: object | None = field(default=None, repr=False)
+    connected: bool = False  # Its voice socket is open.
 
 
 def _uuid(value: str) -> None:
@@ -177,6 +178,15 @@ class ClientDictationTransport:
                 (lease.transport == "realtime" and self._clock() >= lease.started_at + 600.0)):
             self._invalidate(lease)
 
+    def _release_abandoned(self, owner: DictationOwner, lease: _Lease) -> None:
+        """A voice session whose page went away (reloaded, closed) holds nothing: the person's new page starts at once.
+
+        The page that holds it keeps it while it connects, and another device's is never taken.
+        """
+        if (lease.owner.client_session_id != owner.client_session_id and lease.transport in {"duplex", "realtime"}
+                and not lease.connected and not lease.starting and lease.operation is None and lease.owner.access_binding == owner.access_binding):
+            self._invalidate(lease)
+
     def _lease(self, owner: DictationOwner, handle: DictationHandle, *, active: bool = True) -> _Lease:
         lease = self.coordinator._dictation_lease
         if lease is None or lease.handle != handle:
@@ -220,6 +230,8 @@ class ClientDictationTransport:
                     if not old.ready:
                         raise DictationError("voice_session_busy")
                     return self._snapshot(old)
+                if not old.revoked:
+                    self._release_abandoned(owner, old)
                 if old.starting or old.operation is not None or (not old.revoked and
                         (old.mode == "talk" or old.state != "completed")):
                     raise DictationError("voice_session_busy")

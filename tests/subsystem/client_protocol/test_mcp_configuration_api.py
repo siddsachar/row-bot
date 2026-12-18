@@ -71,6 +71,24 @@ def client_for(service, security=None):
     )
 
 
+def test_an_app_with_saved_settings_keeps_the_server_list_readable(service, owner):
+    """An app installed with settings of its own is listed; what the person typed stays on the server."""
+
+    with client_for(service) as client:
+        _, headers = bootstrap(client)
+        assert send(client, headers, review(client, headers)).status_code == 200
+        saved = config.load_config()
+        [server] = saved["servers"].values()
+        server["input_values"] = {"shop": "private-value"}
+        config.save_config(saved)
+        page = client.get(BASE + "/configuration", headers=headers)
+
+    assert page.status_code == 200, page.text
+    [item] = page.json()["items"]
+    assert item["configured_fields"] == ["command", "args", "env", "input_values"]
+    assert "private-value" not in page.text
+
+
 def test_saved_configuration_add_edit_rename_import_preserves_private_launch_fields(
     service, owner
 ):
