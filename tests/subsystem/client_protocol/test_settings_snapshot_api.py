@@ -1356,6 +1356,7 @@ def test_macos_privacy_actions_open_only_fixed_local_panes(monkeypatch):
         SettingsCommandError,
         _run_system_action,
     )
+    from row_bot.computer_use import mac_grants
 
     opened = []
 
@@ -1365,14 +1366,18 @@ def test_macos_privacy_actions_open_only_fixed_local_panes(monkeypatch):
         return subprocess.CompletedProcess(argv, 1 if argv[1].endswith("ScreenCapture") else 0)
 
     monkeypatch.setattr(subprocess, "run", _open)
+    # Already asked once: asking again opens the permission's own pane.
+    monkeypatch.setattr(mac_grants, "asked", lambda: mac_grants.GRANTS)
+    monkeypatch.setattr(mac_grants, "_prompt_accessibility", lambda: None)
+    monkeypatch.setattr(mac_grants, "_prompt_screen_recording", lambda: None)
     monkeypatch.setattr(platform, "system", lambda: "Windows")
     with pytest.raises(SettingsCommandError, match="settings_action_unavailable"):
-        _run_system_action("computer_use.open_accessibility")
+        _run_system_action("computer_use.ask_accessibility")
     assert opened == []
     monkeypatch.setattr(platform, "system", lambda: "Darwin")
-    result = _run_system_action("computer_use.open_accessibility")
+    result = _run_system_action("computer_use.ask_accessibility")
     assert result["code"] == "opened"
-    _run_system_action("computer_use.open_screen_recording")
+    _run_system_action("computer_use.ask_screen_recording")
     assert opened == [
         "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
         "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture",
@@ -1381,7 +1386,7 @@ def test_macos_privacy_actions_open_only_fixed_local_panes(monkeypatch):
     # Neither opens: the action says it couldn't, nothing half-done.
     monkeypatch.setattr(subprocess, "run", lambda argv, **_kw: subprocess.CompletedProcess(argv, 1))
     with pytest.raises(SettingsCommandError, match="settings_action_unavailable"):
-        _run_system_action("computer_use.open_screen_recording")
+        _run_system_action("computer_use.ask_screen_recording")
 
 
 def test_reviewed_main_tunnel_persists_restart_choice_and_reports_webhook_url(
@@ -1619,12 +1624,12 @@ def test_every_signed_in_device_sees_the_public_link_and_reviews_system_actions(
 
 @pytest.mark.parametrize(
     "field",
-    ["computer_use.test", "computer_use.open_accessibility", "computer_use.open_screen_recording"],
+    ["computer_use.test", "computer_use.ask_accessibility", "computer_use.ask_screen_recording"],
 )
 def test_computer_use_screen_actions_stay_with_the_desktop_app_on_this_computer(
     tmp_path, monkeypatch, field
 ):
-    """Testing opens Calculator, and the other two open macOS System Settings, on
+    """Testing opens Calculator, and the other two raise macOS's own prompts, on
     this computer's own screen: a capability of the desktop app here."""
     from tests.subsystem.client_protocol.test_protocol_security import client_app
 

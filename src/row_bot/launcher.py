@@ -2798,8 +2798,9 @@ def _open_in_browser(port: int = _PORT) -> None:
 def _open_window(
     port: int = _PORT,
     control_port: int | None = None,
+    page: str = "",
 ) -> subprocess.Popen | None:
-    """Open a pywebview native window pointing at the running server.
+    """Open a pywebview native window pointing at the running server, on *page* of the client.
 
     Returns the subprocess handle, or None on failure.
     The window is a standalone process — closing it does NOT
@@ -2819,7 +2820,7 @@ def _open_window(
         args = [
             *_gui_python(),
             "-",
-            _client_url_for_port(port),
+            _client_url_for_port(port) + page,
             APP_DISPLAY_NAME,
             "1280",
             "900",
@@ -3623,6 +3624,20 @@ def _end_native_host(host: int | None) -> None:
         logger.debug("Could not end the macOS host %s", host, exc_info=True)
 
 
+def _page_after_restart(host: int | None) -> str:
+    """The page the first window opens on: the chat that waits for a macOS permission's restart, else Home."""
+    if host is None:
+        return ""
+    try:
+        from row_bot.computer_use.mac_grants import waiting_resume
+
+        conversation_id, _revision = waiting_resume()
+    except Exception:
+        logger.debug("Could not read the chat waiting for the restart", exc_info=True)
+        return ""
+    return f"conversations/{quote(conversation_id, safe='')}" if conversation_id else ""
+
+
 def _run_direct(args: argparse.Namespace) -> None:
     """Run Row-Bot without a tray icon, for Linux/browser/server modes."""
     host_input = getattr(args, "_dynamic_host_input", args.host)
@@ -3648,15 +3663,17 @@ def _run_direct(args: argparse.Namespace) -> None:
     splash_proc: subprocess.Popen | None = _claim_early_splash()
     native_host = _native_host_pid()
     _stop_when_host_quits(native_host)
+    # Read before the server starts: the server takes the mark when it carries the chat on.
+    first_page = _page_after_restart(native_host)
     window_lock = threading.Lock()
     window_control_port: int | None = None
     window_proc: subprocess.Popen | None = None
     native_window = False  # Row-Bot opened its own window (not the browser)
 
-    def _start_window() -> None:
+    def _start_window(page: str = "") -> None:
         nonlocal window_control_port, window_proc
         window_control_port = window_control_port or _find_free_port(port + 10000, max_tries=50)
-        window_proc = _open_window(port, window_control_port)
+        window_proc = _open_window(port, window_control_port, page)
         if window_proc is None:
             window_control_port = None
         else:
@@ -3799,7 +3816,7 @@ def _run_direct(args: argparse.Namespace) -> None:
     if not args.no_open:
         if selected_mode == "native" and _has_display_server():
             with window_lock:
-                _start_window()
+                _start_window(first_page)
                 native_window = window_proc is not None
             if window_proc is None:
                 mode_for_state = "browser"

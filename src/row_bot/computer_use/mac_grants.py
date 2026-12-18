@@ -5,9 +5,13 @@ Row-Bot, and in that mode Cua never raises the system prompts itself (Cua 0.20.0
 ``host_owns_permission_ux``). Row-Bot asks, on the person's press: the prompts also put Row-Bot
 in each list, so there is only a switch to turn on.
 
-macOS answers Screen Recording from a per-process cache: a process that started without the
-grant keeps reading it as off. A fresh child process reads the grant as it is now, so the
-setup step ticks it as soon as it lands; this run of Row-Bot still needs a restart to use it.
+A process that started without a grant can keep reading it as off: Screen Recording from macOS's
+per-process cache, and Accessibility too on macOS 27. A fresh child process reads each grant as it
+is now, so the setup step ticks it as soon as it lands; while this run of Row-Bot still reads one
+as off, it needs a restart to use it.
+Asking for Screen Recording needs a fresh process too: from the app's own, macOS 27 showed no
+prompt and left Row-Bot out of the list, most likely because it had already read the grant there
+and macOS caches that answer.
 Nothing here runs anywhere but macOS.
 """
 
@@ -49,13 +53,20 @@ _PROBE = (
     "print(json.dumps({'accessibility':bool(ax.AXIsProcessTrusted()),"
     "'screen_recording':bool(cg.CGPreflightScreenCaptureAccess())}))\n"
 )
+# Asked by a child process that hasn't read the grant first (see above).
+_ASK_SCREEN_RECORDING = (
+    "import ctypes\n"
+    f"cg=ctypes.CDLL('{_FRAMEWORKS}/CoreGraphics.framework/CoreGraphics')\n"
+    "cg.CGRequestScreenCaptureAccess.restype=ctypes.c_bool\n"
+    "cg.CGRequestScreenCaptureAccess()\n"
+)
 
 
 @dataclass(frozen=True)
 class MacPermissions:
     accessibility: bool
     screen_recording: bool
-    # Screen Recording is on, but this run of Row-Bot started without it: a restart finishes it.
+    # A grant is on, but this run of Row-Bot, started without it, can't use it: a restart finishes it.
     restart_needed: bool = False
 
     @property
@@ -130,22 +141,26 @@ def status() -> MacPermissions | None:
     return MacPermissions(
         accessibility=now["accessibility"],
         screen_recording=now["screen_recording"],
-        restart_needed=now["screen_recording"] and not here["screen_recording"],
+        restart_needed=any(now[name] and not here[name] for name in GRANTS),
     )
 
 
-def ask() -> MacPermissions | None:
-    """Raise macOS's own prompts for the missing grants, which also puts Row-Bot in each list."""
+def ask(grant: str) -> bool:
+    """Ask macOS for one grant with its own prompt, which also puts Row-Bot in that list.
 
-    before = status()
-    if before is None:
+    macOS may show a prompt only once, so asking again also opens the grant's pane. True when it did."""
+
+    if grant not in GRANTS:
+        raise ValueError(f"Unknown macOS permission: {grant}")
+    if not on_mac():
         raise RuntimeError("macOS permissions exist only on a Mac")
-    if "accessibility" in before.missing:
-        _prompt_accessibility()
-    if "screen_recording" in before.missing:
-        _prompt_screen_recording()
-    _save({ASKED_KEY: True})
-    return status()
+    before = asked()
+    (_prompt_accessibility if grant == "accessibility" else _prompt_screen_recording)()
+    _save({ASKED_KEY: [name for name in GRANTS if name == grant or name in before]})
+    if grant not in before:
+        return False
+    open_pane(grant)
+    return True
 
 
 def _prompt_accessibility() -> None:
@@ -177,17 +192,22 @@ def _prompt_accessibility() -> None:
 
 
 def _prompt_screen_recording() -> None:
-    """``CGRequestScreenCaptureAccess``."""
+    """``CGRequestScreenCaptureAccess``, from a new child of Row-Bot, so macOS counts it against Row-Bot."""
 
-    import ctypes
+    try:
+        subprocess.run(  # noqa: S603 - this Python, a fixed request
+            [sys.executable, "-I", "-S", "-c", _ASK_SCREEN_RECORDING],
+            capture_output=True, timeout=10, check=True,
+        )
+    except subprocess.TimeoutExpired:
+        logger.debug("macOS's Screen Recording prompt is still waiting for its answer")
 
-    cg = _framework("CoreGraphics")
-    cg.CGRequestScreenCaptureAccess.restype = ctypes.c_bool
-    cg.CGRequestScreenCaptureAccess()
 
+def asked() -> tuple[str, ...]:
+    """The grants Row-Bot has asked macOS for."""
 
-def asked() -> bool:
-    return _settings().get(ASKED_KEY) is True
+    saved = _settings().get(ASKED_KEY)
+    return tuple(name for name in GRANTS if isinstance(saved, list) and name in saved)
 
 
 def open_pane(grant: str) -> None:
@@ -298,10 +318,16 @@ def take_resume(*, now: float | None = None) -> tuple[str, str]:
     """The chat to carry on after a restart for the grants and its revision then (("", "") for none);
     read once."""
 
+    found = waiting_resume(now=now)
+    if RESUME_KEY in _settings():
+        _save({RESUME_KEY: None})
+    return found
+
+
+def waiting_resume(*, now: float | None = None) -> tuple[str, str]:
+    """What ``take_resume`` would give, left in place: the launcher opens the window on that chat."""
+
     marker = _settings().get(RESUME_KEY)
-    if marker is None:
-        return "", ""
-    _save({RESUME_KEY: None})
     if not isinstance(marker, dict):
         return "", ""
     at = marker.get("at")
