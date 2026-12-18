@@ -6,7 +6,7 @@ import {
   screenshot,
   test,
 } from './evidence';
-import { openSeedConversation } from './surface-helpers';
+import { newConversation } from './unified-helpers';
 
 /*
  * V17 · A key pasted into a chat never reaches its history, memory or the
@@ -31,7 +31,7 @@ async function views(page: Page, info: TestInfo, name: string) {
 test('a pasted key is kept out of the chat, and the chat says where it goes', async ({
   page,
 }, info) => {
-  await openSeedConversation(page);
+  await newConversation(page);
   await page
     .getByRole('textbox', { name: 'Message', exact: true })
     .fill(`My OpenRouter key is ${KEY} kept out fixture`);

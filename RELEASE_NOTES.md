@@ -159,6 +159,11 @@ it.
 - **Windows PowerShell** - the version Row-Bot reports comes from PowerShell itself, not an out-of-date registry
   entry. (#1461)
 - **Pages that reload** - a page closing a sheet as it reloads no longer hangs. (#1482)
+- **Voice after a reload** - if the page closes or reloads while you talk, Talk starts again at once. It could say
+  voice was busy for up to six minutes.
+- **Steps you opened stay open** - steps you open while Row-Bot works no longer close when the reply ends.
+- **Apps › Advanced** - the server list loads when an app you installed has saved settings.
+- **Home** - with For you on, Home says when it couldn't read your workflows or health checks.
 - **Self-improvement store** - a read during a save sees the previous store, never an empty one. (#1460)
 - **`row-bot --version`** - prints the version and exits. (#1485)
 - **Line endings on Windows** - saving over a file keeps its line endings. Files with Unix line endings were turned

@@ -1624,10 +1624,10 @@ export default function OverviewHome({
 
       {!needsModel &&
         !phone &&
-        (today.length > 0 || unread.length > 0) &&
-        !(proactiveOn && forYou) && (
+        (unread.length > 0 ||
+          (today.length > 0 && !(proactiveOn && forYou))) && (
           <Section id="overview-today" title="Today" order={3}>
-            {today.length > 0 && (
+            {today.length > 0 && !(proactiveOn && forYou) && (
               <ul className="overview-rows" aria-label="Today">
                 {today.map((item) => (
                   <Row key={item.key} item={item} />

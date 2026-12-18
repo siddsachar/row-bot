@@ -594,6 +594,23 @@ it('error: an unreadable source is one quiet line under Today, not a box', async
   expect(summary()).toBe('All quiet.');
 });
 
+it('says what it couldn’t read with For you in Today’s place too', async () => {
+  proactive.on = true;
+  try {
+    show({
+      forYou: () => <section aria-label="For you" />,
+      loadTasks: vi.fn().mockRejectedValue(new Error('offline')),
+    });
+    const today = await screen.findByRole('region', { name: 'Today' });
+    expect(within(today).getByRole('status')).toHaveTextContent(
+      'Couldn’t read workflows just now.',
+    );
+    expect(within(today).queryByRole('list')).toBeNull();
+  } finally {
+    proactive.on = false;
+  }
+});
+
 it('greets in the afternoon and evening by the local hour', () => {
   const { unmount } = show({ now: new Date(2026, 8, 26, 14, 0, 0) });
   expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent(

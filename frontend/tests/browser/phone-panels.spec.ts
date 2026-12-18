@@ -78,7 +78,7 @@ for (const phone of PHONES)
       const panel = preview(page);
       const next = panel.getByRole('button', { name: 'Next slide' });
       expect(await tapPath(page, [workingOn(page)])).toBe(1);
-      await expect(panel.locator('iframe')).toBeVisible();
+      await expect(panel.locator('iframe.design-frame')).toBeVisible();
       await expectNoEditing(panel);
 
       // One row each: the name with Share and ⋯, and ‹ 1 / 2 › (G16).
@@ -194,6 +194,19 @@ for (const phone of PHONES)
       page,
     }, info) => {
       test.setTimeout(120_000);
+      // The folder becomes a repository while the panel may still be listing it:
+      // that one read is refused as out of date, and the panel reads again.
+      info.annotations.push({
+        type: 'expected-console-error',
+        description: JSON.stringify({
+          owner: 'phone panels',
+          fixture: 'the folder changes under the listing',
+          signature:
+            'Failed to load resource: the server responded with a status of 409 (Conflict)',
+          count: 1,
+          upTo: true,
+        }),
+      });
       await newConversation(page);
       await revealContextControl(page, 'Add resource');
       await page
@@ -258,7 +271,8 @@ for (const phone of PHONES)
       await openConversation(page, 'a2-design-chat');
       const panel = preview(page);
       await openFromHeader(page, panel, /Community Workshop Deck/i);
-      await expect(panel.locator('iframe')).toBeVisible();
+      // The slide itself: a tablet may list its thumbnails beside it too.
+      await expect(panel.locator('iframe.design-frame')).toBeVisible();
       await panel.getByRole('radio', { name: 'Edit' }).tap();
       const sheet = panel.getByRole('complementary', {
         name: 'Design inspector',
@@ -295,7 +309,7 @@ test.describe('desktop keeps every tool', () => {
     await openConversation(page, 'a2-design-chat');
     const panel = preview(page);
     await openFromHeader(page, panel, /Community Workshop Deck/i);
-    await expect(panel.locator('iframe')).toBeVisible();
+    await expect(panel.locator('iframe.design-frame')).toBeVisible();
     await expect(panel.getByRole('radio', { name: 'Edit' })).toBeVisible();
     await expect(
       panel.getByRole('combobox', { name: 'Preview zoom' }),
