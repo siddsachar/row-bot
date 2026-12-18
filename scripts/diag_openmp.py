@@ -1,43 +1,47 @@
-"""Throwaway: which native libraries end a process on a Mac. Never merged."""
-import glob, os, subprocess, sys
-FAISS = "import faiss, numpy as np; i=faiss.IndexFlatL2(64); x=np.random.rand(20000,64).astype('float32'); i.add(x); i.search(x[:2000],5); print('faiss used', faiss.omp_get_max_threads())"
-TORCH = "import torch; a=torch.rand(1500,1500); (a@a).sum(); torch.nn.functional.softmax(a,0); print('torch used', torch.get_num_threads())"
-SK = "import numpy as np; from sklearn.cluster import KMeans; KMeans(8,n_init=1).fit(np.random.rand(20000,16)); print('sklearn used')"
+"""Throwaway: faiss and torch in one process on a Mac, with Row-Bot's own calls. Never merged."""
+import os, pathlib, subprocess, sys, sysconfig
+MEM = ("import faiss, numpy as np\nx=np.random.rand(%d,1024).astype('float32'); faiss.normalize_L2(x); i=faiss.IndexFlatIP(1024); i.add(x)\n"
+       "i.search(x[:1],5); print('faiss memory search, %d rows')")
+SMALL, BIG = MEM % (300, 300), MEM % (30000, 30000)
+EMB = ("import torch, sentence_transformers\nl=torch.nn.TransformerEncoderLayer(384,6,1536,batch_first=True).eval()\n"
+       "with torch.inference_mode(): l(torch.rand(8,128,384))\nprint('torch embeds')")
 FW = "import faster_whisper; print('faster_whisper imported')"
-ORT = "import onnxruntime; print('onnxruntime imported')"
+WAV = ("import av, io, numpy as np\nb=io.BytesIO(); c=av.open(b,'w',format='wav'); s=c.add_stream('pcm_s16le',rate=16000)\n"
+       "f=av.AudioFrame.from_ndarray(np.zeros((1,16000),dtype='int16'),layout='mono'); f.sample_rate=16000\n"
+       "[c.mux(p) for p in s.encode(f)]; [c.mux(p) for p in s.encode(None)]; c.close(); b.seek(0)\n"
+       "print('av decoded', sum(x.samples for x in av.open(b).decode(audio=0)))")
+CV = ("import cv2, numpy as np, tempfile, os\np=os.path.join(tempfile.mkdtemp(),'a.avi'); w=cv2.VideoWriter(p,cv2.VideoWriter_fourcc(*'MJPG'),10,(64,64))\n"
+      "[w.write(np.full((64,64,3),n*9,dtype='uint8')) for n in range(20)]; w.release(); r=cv2.VideoCapture(p); print('cv2 read', r.read()[0])")
 CASES = {
-    "faster_whisper alone": [FW], "faiss used, torch imported": [FAISS, "import torch; print('torch imported')"],
-    "faiss used, torch used": [FAISS, TORCH], "torch used, faiss used": [TORCH, FAISS],
-    "torch imported, faiss used": ["import torch", FAISS], "faiss imported, torch used": ["import faiss", TORCH],
-    "faiss used, faster_whisper": [FAISS, FW], "sklearn used, torch used": [SK, TORCH], "torch used, sklearn used": [TORCH, SK],
-    "faiss used, sklearn used": [FAISS, SK], "cv2, then av": ["import cv2", "import av; print('av')"], "all": [ORT, FAISS, SK, TORCH, FW],
-    "faiss, torch, faiss again": [FAISS, TORCH, FAISS],
-    "torch used on a thread after faiss": [FAISS, "import threading; t=threading.Thread(target=lambda: exec(" + repr(TORCH) + ")); t.start(); t.join()"],
+    "local embeddings: embed, small search": [EMB, SMALL], "local embeddings: embed, big search": [EMB, BIG],
+    "local, index build: import faiss, embed, search": ["import faiss", EMB, SMALL],
+    "cloud embeddings: small search, then whisper": [SMALL, FW], "whisper, then small search": [FW, SMALL],
+    "search, embed, search, embed": [SMALL, EMB, SMALL, EMB],
+    "av decode, cv2 decode": [WAV, CV], "cv2 decode, av decode": [CV, WAV], "av, cv2, whisper, av": [WAV, CV, FW, WAV],
 }
-for name, steps in CASES.items():
-    run = subprocess.run([sys.executable, "-X", "faulthandler", "-c", "\n".join(steps)], capture_output=True, text=True, timeout=300)
-    print(f"DIAG {name}: exit {run.returncode} | {' ; '.join(run.stdout.split(chr(10))).strip()}", flush=True)
-    if run.returncode:
-        print("DIAG   stderr:", run.stderr[:1800], flush=True)
+def show(title):
+    print(f"DIAG ==== {title}", flush=True)
+    for name, steps in CASES.items():
+        try:
+            run = subprocess.run([sys.executable, "-X", "faulthandler", "-c", "\n".join(steps)], capture_output=True, text=True, timeout=90)
+            code, out, err = run.returncode, run.stdout, run.stderr
+        except subprocess.TimeoutExpired:
+            code, out, err = "HANGS", "", ""
+        print(f"DIAG {name}: exit {code} | {' ; '.join(out.split(chr(10))).strip()}", flush=True)
+        if code:
+            print("DIAG   stderr:", [x[:160] for x in err.split("\n") if x.startswith(("OMP: Error", "Fatal", "  File"))][:6], flush=True)
+show("as installed")
 if sys.platform != "darwin":
     sys.exit(0)
-env = {**os.environ, "ROW_BOT_TEST_MODE": "1"}
-run = subprocess.run([sys.executable, "-m", "pytest", "tests", "-s", "-n", "auto", "--dist", "loadfile", "--max-worker-restart=0", "-m",
-                      "platform and not slow and not live_provider and not e2e", "-q"], env=env, stdout=open("diag-out.txt", "w"), stderr=subprocess.STDOUT)
-text = open("diag-out.txt", errors="replace").read()
-print("DIAG suite exit", run.returncode, flush=True)
-lines = text.split("\n")
-for n, line in enumerate(lines):
-    if "OMP" in line or "node down" in line or "DIAGLIB" in line or "Fatal Python" in line or line.startswith("FAILED"):
-        print("DIAG |", line[:400]); [print("DIAG >", x[:200]) for x in lines[n + 1:n + (40 if "Fatal" in line else 3)]]
-for path in glob.glob("/private/var/folders/**/fatal*.log", recursive=True, include_hidden=True) + glob.glob(".tmp/**/*fatal*", recursive=True, include_hidden=True):
-    try:
-        body = open(path, errors="replace").read()
-    except OSError:
-        continue
-    if "Fatal" in body:
-        print("DIAG file", path); print(body[:6000])
-for path in glob.glob(os.path.expanduser("~/Library/Logs/DiagnosticReports/*.ips")):
-    body = open(path, errors="replace").read()
-    print("DIAG report", path, len(body))
-    i = body.find('"termination"'); print(body[i:i + 400]); i = body.find('"faultingThread"'); print(body[i:i + 2500])
+site = pathlib.Path(sysconfig.get_paths()["purelib"])
+torch, faiss, sk = site / "torch/lib/libomp.dylib", site / "faiss/.dylibs/libomp.dylib", site / "sklearn/.dylibs/libomp.dylib"
+for lib in (torch, faiss, sk, site / "faiss/libfaiss.dylib", site / "torch/lib/libtorch_cpu.dylib"):
+    print("DIAG", lib.relative_to(site), subprocess.run(f"otool -L '{lib}' | grep -i omp; strings '{lib}' | grep -iE 'LLVM OMP version|clang version' | head -3; vtool -show-build '{lib}' | grep minos",
+          shell=True, capture_output=True, text=True).stdout.replace("\n", " | "), flush=True)
+kept = {lib: lib.read_bytes() for lib in (faiss, sk)}
+for lib in (faiss, sk):
+    lib.unlink(); lib.symlink_to(os.path.relpath(torch, lib.parent))
+show("faiss and sklearn use torch's libomp (links)")
+print("DIAG", subprocess.run([sys.executable, "-m", "pytest", "-q", "tests/subsystem/knowledge_graph", "-x", "-n", "3", "-m", "not slow"], capture_output=True, text=True).stdout[-300:], flush=True)
+for lib, data in kept.items():
+    lib.unlink(); lib.write_bytes(data)
