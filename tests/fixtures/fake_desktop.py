@@ -30,7 +30,7 @@ import io
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
-from row_bot.computer_use.display import CHARACTERS_PER_BATCH, WindowDisplay
+from row_bot.computer_use.display import CHARACTERS_PER_BATCH, InView, WindowDisplay
 from row_bot.mcp_client.results import RawCallContent, RawCallResult
 
 CUA_MAX_DIMENSION = 1568
@@ -202,6 +202,17 @@ class FakeDesktop:
 
     def app_name(self, pid: int) -> str:
         return self.file_names.get(pid, "")
+
+    def window_in_view(self, window_id: int, pid: int, places: list[tuple[float, float]]) -> InView:
+        window = next((window for window in self.windows if window.window_id == window_id), None)
+        if window is None or window.minimized or window.elsewhere:
+            return InView(None)
+        box = tuple(float(value) for value in window.bounds)
+        for place in places:
+            found = self.window_at(*place)
+            if found is not None and found[0] != window_id and found[1] != pid:
+                return InView(box, self.apps.get(found[1], ""))
+        return InView(box)
 
     # ── Row-Bot's own real input (Windows) ───────────────────────────────────
 
@@ -508,6 +519,7 @@ class FakeBar:
         self.busy_flags: list[bool] = []
         self.closed = False
         self.pid = 0
+        self.reach: bool | None = True  # A Stop shows on the desktop in view.
         FakeBar.instances.append(self)
 
     def show(self, words: str, near: Any = None) -> None:

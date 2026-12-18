@@ -215,7 +215,8 @@ def computer(
                 result = _result(lead + (f"Opened {app}." if app else "Opened."), opened, thread_id)
             elif action == "screenshot":
                 shot = service.screenshot(str(app or ""))
-                result = _result(lead + "Took a screenshot.", shot, thread_id)
+                said = lead + "Took a screenshot." + (service.also_elsewhere(str(app)) if app else "")
+                result = _result(said, shot, thread_id)
             elif action == "show":
                 if app and not marks:
                     service.use(str(app))

@@ -61,6 +61,11 @@ export type Scene = {
   doneAt: number | null;
   /** When the person asked to see teach mode's steps again. */
   replayAt: number | null;
+  /**
+   * Teach mode's marks were taken away, because their window moved, closed or
+   * was covered: kept only for "Show again". The text says why that didn't work.
+   */
+  lapsed: string | null;
 };
 
 export const EMPTY_SCENE: Scene = {
@@ -78,6 +83,7 @@ export const EMPTY_SCENE: Scene = {
   marks: [],
   doneAt: null,
   replayAt: null,
+  lapsed: null,
 };
 
 const box = (value: number[] | null | undefined): Box | null =>
@@ -199,18 +205,28 @@ export function reduce(scene: Scene, event: PresenceEvent, now: number): Scene {
         marks: mark(next, event, 'card', now + LIFETIMES.card),
       };
     case 'annotate':
-      // After the run, a mark stays as long as teach marks do then.
+      // After the run, a mark stays as long as teach marks do then. New marks replace ones taken away.
       return {
         ...next,
+        lapsed: null,
         marks: mark(
-          next,
+          next.lapsed === null
+            ? next
+            : {
+                ...next,
+                marks: next.marks.filter((item) => item.kind !== 'annotate'),
+              },
           event,
           'annotate',
           next.state === 'done' ? now + LIFETIMES.taught : Infinity,
         ),
       };
+    case 'lapse':
+      return { ...next, lapsed: event.text ?? '', replayAt: null };
+    case 'replay':
+      return replay(next, now);
     case 'clear':
-      return { ...next, marks: [], ghost: null };
+      return { ...next, marks: [], ghost: null, lapsed: null };
   }
   return next;
 }

@@ -429,6 +429,47 @@ def test_an_app_with_a_window_here_too_is_used_here_and_its_full_screen_document
     assert desktop.activated == []  # It wouldn't help, so nobody waits for it.
 
 
+def test_row_bot_stays_with_its_document_though_the_app_has_another_on_this_desktop(turn, desktop, full_screen):
+    """Never another document in silence: not when only the app is named again, once the person left its desktop."""
+
+    turn.call("screenshot", app="notes.txt")
+    desktop.windows.append(FakeWindow(pid=full_screen.pid, window_id=702, process="Notepad.exe",
+                                      title="list.txt - Notepad", bounds=(300, 300, 800, 600)))
+    full_screen.elsewhere = True
+    said = turn.call("screenshot", app="Notepad")
+    assert said.startswith('Error: "notes.txt" in Notepad is in full screen') and '"list.txt"' in said
+
+
+def test_the_other_document_in_full_screen_is_said_when_only_the_app_was_named(turn, desktop, full_screen):
+    desktop.windows.append(FakeWindow(pid=full_screen.pid, window_id=702, process="Notepad.exe",
+                                      title="list.txt - Notepad", bounds=(300, 300, 800, 600)))
+    said = turn.call("screenshot", app="Notepad")
+    assert 'Notepad also has "notes.txt" open in full screen or on another desktop' in said
+    assert 'tell the person you used "list.txt".' in said
+    assert "also has" not in turn.call("screenshot", app="list.txt")  # They named the document.
+
+
+def test_no_input_goes_to_a_mac_desktop_where_no_stop_shows(turn, desktop, full_screen, clock):
+    turn.call("screenshot", app="Notepad")
+    x, y = _notepad_text(turn, desktop)
+    bar, sent = FakeBar.instances[-1], len(desktop.inputs)
+    bar.reach = False
+    refused = turn.call("click", x=x, y=y)
+    assert refused.startswith("Error: Row-Bot can't show its Stop button on the desktop Notepad is on, so nothing was")
+    assert 'asking the person: "Please take Notepad out of full screen' in refused
+    assert len(desktop.inputs) == sent
+
+    # The slim bar comes by itself a moment later, and the same click goes through.
+    start = clock.now
+
+    def comes(now: float) -> None:
+        bar.reach = now > start + 1
+
+    clock.meanwhile = comes
+    assert not turn.call("click", x=x, y=y).startswith("Error")
+    assert len(desktop.inputs) == sent + 1
+
+
 def test_a_window_that_comes_over_the_point_as_a_drag_begins_gets_no_press(turn, desktop):
     turn.mode = "full"
     turn.call("screenshot", app="Notepad")

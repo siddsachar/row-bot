@@ -360,6 +360,7 @@ html[data-surface] #root {
 }
 .stage-replay-alone {
   position: absolute;
+  border-radius: 999px;
   box-shadow: var(--shadow-sm, 0 2px 8px rgb(0 0 0 / 18%));
 }
 .stage-replay:hover {

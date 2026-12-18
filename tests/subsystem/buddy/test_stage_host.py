@@ -84,6 +84,30 @@ def test_the_stage_opens_hidden_on_every_display_with_one_pill_and_never_takes_t
     assert host.show() is True and len(made) == 3  # Asked again while open: nothing new.
 
 
+@pytest.mark.parametrize("system", ["win32", "darwin"])
+def test_no_white_box_shows_before_the_stage_has_drawn(system):
+    """On Windows pywebview shows a transparent window as its page starts to load, though it is asked to hide it."""
+
+    made: list[Window] = []
+    native = Native()
+
+    def create(**options):
+        made.append(Window(options))
+        return made[-1]
+
+    host = StageHost(create_window=create, screens=lambda: [MAIN, LEFT], attach=lambda _window: None, port=8476,
+                     native=native, platform=system, on_ui_thread=lambda function, *args: function(*args))
+    host.show()
+    if system == "win32":
+        assert all(window.options["y"] >= max(MAIN.bottom, LEFT.bottom) for window in made)
+    else:  # Hidden there until it is revealed; below the screens macOS would move it back.
+        assert not any("y" in window.options for window in made)
+    for window in made:
+        stage_callback(host, window)({"action": "stage_ready"})
+    # In its place before it is revealed.
+    assert [call[0] for call in native.calls if call[0] in ("place", "reveal")] == ["place", "reveal"] * 3
+
+
 def test_a_page_shows_only_once_drawn_the_stage_takes_no_clicks_and_the_pill_sits_top_centre():
     native = Native(scale=1.5)
     host, made, _ = make(native)

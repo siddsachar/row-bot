@@ -23,7 +23,8 @@ find. 5.5.2 arrives through background updates. If the Updates page keeps loadin
   fades after a few seconds. Click it to open Buddy's bubble and read the reply. Approvals, questions and problems
   still open the full bubble at once.
 - **"Show me where"** - ask how or where to do something yourself and Row-Bot marks it on screen with numbered steps:
-  circles, boxes, arrows and labels. It clicks and types nothing. Show again walks the steps from the first.
+  circles, boxes, arrows and labels. It clicks and types nothing. The marks go when the window moves, closes or is
+  covered, and Show again brings it forward and draws them afresh. If it can't, it says why.
   You can keep using the mouse meanwhile: marks don't wait for you, and each goes where its control is now. (#1511)
 - **Talk from the pet** - the microphone in Buddy's bubble starts Row-Bot Voice in Buddy's chat. On a Mac, with push
   to talk on, hold Control + Option + Space, Control + Shift + Space or F13 to talk. It needs no permission.
@@ -56,7 +57,8 @@ find. 5.5.2 arrives through background updates. If the Updates page keeps loadin
 - **Ctrl+A and other shortcuts in newer Windows apps** - they now work in apps such as the new Notepad. (#1511)
 - **Apps in full screen on a Mac** - Row-Bot switches to an app that is in full screen or on another desktop, and
   Buddy's pill and marks show there too. If macOS doesn't switch, Row-Bot says why and what to do. When the app also
-  has a window on the desktop you're on, Row-Bot uses that one and says which. (#1511)
+  has a window on the desktop you're on, Row-Bot uses that one and says which. A Stop button always shows on the
+  desktop Row-Bot works on; if it can't, Row-Bot does nothing there. (#1511)
 - **The right picture when Row-Bot asks** - "Let Row-Bot use Notepad" no longer shows a picture of the app used
   before. (#1511)
 - **Menus and dialogs** - computer use follows a menu or dialog that opens, such as Save As, and a window that closes

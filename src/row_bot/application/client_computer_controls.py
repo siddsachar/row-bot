@@ -25,7 +25,7 @@ from row_bot.application.client_platform import ClientPlatformError
 from row_bot.runtime import admissions
 
 
-ACTIONS = frozenset({"computer_use.stop"})
+ACTIONS = frozenset({"computer_use.stop", "computer_use.show_again"})
 _REVISION = re.compile(r"[0-9a-f]{64}")
 _MAX_PICTURE_BYTES = 1_500_000
 _PICTURE_TYPES = frozenset({"image/png", "image/jpeg"})
@@ -281,7 +281,7 @@ def execute_computer_command(
     validate: Callable[[], None],
     computer: Any | None = None,
 ) -> dict[str, Any]:
-    """Run one Stop; a repeated command reads its first outcome."""
+    """Run one Stop, or the stage's "Show again"; a repeated command reads its first outcome."""
 
     validate()
     conversation_id = _identifier(conversation_id)
@@ -320,8 +320,13 @@ def execute_computer_command(
         admissions.reject_command(owner_id, key, str(getattr(exc, "code", "authentication_required")))
         raise
     try:
-        # Stop is always safe: it releases the computer and ends the turn.
-        platform.stop_conversation(conversation_id)
+        if action == "computer_use.show_again":
+            # The stage itself says how that went; no input is sent.
+            if (service := _service(computer)) is not None:
+                service.show_again(conversation_id)
+        else:
+            # Stop is always safe: it releases the computer and ends the turn.
+            platform.stop_conversation(conversation_id)
         receipt.update(status="completed", code=None)
     except ClientPlatformError as exc:
         receipt.update(status="rejected", code=exc.code)

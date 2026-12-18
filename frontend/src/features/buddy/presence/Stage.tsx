@@ -315,8 +315,10 @@ export function Stage({
     : null;
 
   // Teach mode: its marks, numbered, and the step Buddy is on.
-  const annotations = scene.marks.filter((item) => item.kind === 'annotate');
-  const numbered = steps(annotations);
+  const taught = scene.marks.filter((item) => item.kind === 'annotate');
+  // Their window changed: nothing is drawn until the person asks to see them again.
+  const annotations = scene.lapsed === null ? taught : [];
+  const numbered = steps(taught);
   const stepCount = numbered.size
     ? Math.max(...[...numbered.values()].map((item) => item.step))
     : 0;
@@ -359,9 +361,11 @@ export function Stage({
                   done: false,
                   step: numbered.get(stepMark.id)!.step,
                 }
-              : done && !cards.length
-                ? { text: scene.label || 'Done', done: !scene.label }
-                : null;
+              : done && scene.lapsed
+                ? { text: scene.lapsed, done: false }
+                : done && !cards.length
+                  ? { text: scene.label || 'Done', done: !scene.label }
+                  : null;
   const anchor: Box | null =
     (scene.spark && !done ? targetBox : null) ??
     (stepMark ? shapeBox(stepMark) : null) ??
@@ -403,6 +407,7 @@ export function Stage({
     (item) =>
       item.kind === 'caption' ||
       (item.kind === 'annotate' &&
+        scene.lapsed === null &&
         Boolean(item.event.text) &&
         item.id !== narrated),
   );
@@ -431,14 +436,25 @@ export function Stage({
     });
   }
   // With no Buddy of its own on this display (the desktop pet is out, or Buddy is hidden),
-  // "Show again" sits beside the first step instead of in Buddy's bubble.
+  // "Show again" sits beside the first step instead of in Buddy's bubble; with the marks gone, by the window.
   const firstStep = annotations.find((item) => numbered.get(item.id)?.first);
   const replayNear =
-    done && stepCount > 0 && !replaying && !showBuddy && firstStep
-      ? shapeBox(firstStep)
+    done && stepCount > 0 && !replaying && !showBuddy
+      ? firstStep
+        ? shapeBox(firstStep)
+        : windowBox && onArea(windowBox, area)
+          ? windowBox
+          : null
       : null;
+  const replayWords = scene.lapsed ?? '';
   if (replayNear)
-    wants.push({ size: { width: 128, height: 30 }, near: replayNear, gap: 12 });
+    wants.push({
+      size: replayWords
+        ? { width: 256, height: 96 }
+        : { width: 128, height: 30 },
+      near: replayNear,
+      gap: 12,
+    });
   const placed = layout(wants, area, blocked, busy);
   let index = 0;
   const ghostAt = ghost && ghostNear ? placed[index++] : null;
@@ -771,16 +787,21 @@ export function Stage({
         </div>
       )}
       {replayAt && (
-        <button
-          type="button"
-          className="stage-replay stage-replay-alone stage-hit"
+        <div
+          className={replayWords ? 'stage-bubble' : 'stage-replay-alone'}
           style={{ left: replayAt[0], top: replayAt[1] }}
-          onClick={onReplay}
-          title="Show the steps again"
         >
-          <RotateCcw size={13} aria-hidden />
-          Show again
-        </button>
+          {replayWords && <span role="status">{replayWords}</span>}
+          <button
+            type="button"
+            className="stage-replay stage-hit"
+            onClick={onReplay}
+            title="Show the steps again"
+          >
+            <RotateCcw size={13} aria-hidden />
+            Show again
+          </button>
+        </div>
       )}
       {notes.map((item, position) => {
         const at = noteAt[position];

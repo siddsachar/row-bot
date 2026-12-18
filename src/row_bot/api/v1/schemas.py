@@ -563,7 +563,7 @@ class BrowserSitesCleared(WireModel):
 # A 64-hex revision (computer use's card state).
 BrowserRevision = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
 
-ComputerUseAction = Literal["computer_use.stop"]
+ComputerUseAction = Literal["computer_use.stop", "computer_use.show_again"]
 
 
 class ComputerUseProblem(WireModel):
@@ -629,12 +629,13 @@ class PresenceEvent(WireModel):
 
     ``state`` events carry the pill's words, the app and its window's box (and the point an approval waits
     on); ``point``, ``type`` and ``carry`` come before the input they announce; ``caption``, ``card`` and
-    ``annotate`` are what Row-Bot shows beside a window; ``clear`` takes everything but the state away.
+    ``annotate`` are what Row-Bot shows beside a window; ``clear`` takes everything but the state away. ``lapse``
+    takes teach marks away until the person asks to see them again, and ``replay`` walks them from the first.
     """
 
     schema_version: Literal[1]
     seq: int = Field(ge=1)
-    kind: Literal["state", "point", "type", "carry", "caption", "card", "annotate", "clear"]
+    kind: Literal["state", "point", "type", "carry", "caption", "card", "annotate", "clear", "lapse", "replay"]
     state: Literal["listening", "thinking", "acting", "paused", "waiting", "done"] | None = None
     conversation_id: str = Field(default="", max_length=256)
     label: str = Field(default="", max_length=80)
