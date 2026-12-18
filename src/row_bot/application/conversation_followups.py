@@ -706,7 +706,8 @@ def _latest_turn_shows_setup_card(conversation_id: str) -> bool:
 def continue_after_computer_use_setup(service: Any) -> str:
     """After Row-Bot restarted for a macOS permission, the chat that waited for computer use carries on.
 
-    Once, and only when the person pressed Restart in setup moments ago, the chat is just as it was then
+    Computer use is checked first, as the setup card's Check does: that is what the restart was for. The
+    chat: once, and only when the person pressed Restart in setup moments ago, it is just as it was then
     and computer use is ready now. The turn is an ordinary one: Cua's notice, Ask's approvals and every
     other ask still come first. Returns the chat ("" for none).
     """
@@ -714,7 +715,10 @@ def continue_after_computer_use_setup(service: Any) -> str:
     from row_bot.computer_use import mac_grants
     from row_bot.computer_use.readiness import ReadinessCode, readiness
 
+    finishing = mac_grants.restarted_to_finish()
     conversation_id, revision = mac_grants.take_resume()
+    if finishing:
+        _check_computer_use()
     if not conversation_id:
         return ""
     if (not revision or threads.get_latest_checkpoint_revision(conversation_id) != revision
@@ -728,6 +732,18 @@ def continue_after_computer_use_setup(service: Any) -> str:
     receipt = start(service, conversation_id, Followup(
         kind="setup", prompt=COMPUTER_USE_SETUP_PROMPT, note=COMPUTER_USE_SETUP_NOTE))
     return conversation_id if receipt is not None else ""
+
+
+def _check_computer_use() -> None:
+    """The setup card's Check, for the person who pressed Restart to finish; the card still has it if this fails."""
+    from row_bot.computer_use.readiness import ReadinessCode, readiness, run_cua_diagnostics
+
+    if readiness().code is not ReadinessCode.DEGRADED:
+        return  # Checked already, or something else is missing: the card says what.
+    try:
+        run_cua_diagnostics()
+    except Exception:
+        _LOG.warning("Computer use couldn't be checked after the restart", exc_info=True)
 
 
 def after_goal_change(service: Any, conversation_id: str, operation: str,

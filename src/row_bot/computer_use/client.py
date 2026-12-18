@@ -16,6 +16,7 @@ import io
 import math
 import os
 import platform
+import re
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -69,6 +70,9 @@ class CuaElement:
     bounds: tuple[float, float, float, float]
     enabled: bool | None = None
     in_web_content: bool = False
+    # In a dialog open inside the window (a XAML app's "Save your work?", a Mac sheet), or listed after it: Cua
+    # leaves unnamed containers out, so where the dialog ends doesn't always show.
+    in_dialog: bool = False
 
 
 @dataclass(frozen=True)
@@ -174,6 +178,31 @@ def _flag(item: dict[str, Any], name: str) -> bool | None:
     return bool(item[name]) if name in item and item[name] is not None else None
 
 
+_TREE_LINE = re.compile(r"^(?P<indent> *)- (?:\[(?P<index>\d+)\] )?(?P<role>\w+)")
+_DIALOG_ROLES = frozenset({"window", "dialog", "sheet", "alert"})
+
+
+def _in_dialogs(tree: Any) -> set[int]:
+    """The elements from a dialog open inside the window on: only Cua's text tree names what holds them. The first
+    line is the window itself; a Store app's window holds one more of the same name."""
+
+    found: set[int] = set()
+    dialog = -1  # the open dialog's indent
+    window, *lines = str(tree or "").splitlines() or [""]
+    for line in lines:
+        match = _TREE_LINE.match(line)
+        if match is None:
+            continue
+        indent = len(match["indent"])
+        if dialog >= 0 and indent <= dialog:
+            dialog = -1
+        if dialog < 0 and match["role"].casefold().removeprefix("ax") in _DIALOG_ROLES and line.strip() != window:
+            dialog = indent
+        elif dialog >= 0 and match["index"]:
+            found.add(int(match["index"]))
+    return found
+
+
 def parse_cua_result(result: Any) -> CuaResponse:
     raw = result if isinstance(result, RawCallResult) else raw_call_result(result)
     texts: list[str] = []
@@ -191,6 +220,7 @@ def parse_cua_result(result: Any) -> CuaResponse:
     elements: list[CuaElement] = []
     seen: set[int] = set()
     rows = structured.get("elements") if isinstance(structured.get("elements"), list) else []
+    in_dialogs = _in_dialogs(structured.get("tree_markdown")) if rows else set()
     for item in rows[:MAX_ELEMENTS]:
         if not isinstance(item, dict):
             continue
@@ -210,6 +240,7 @@ def parse_cua_result(result: Any) -> CuaResponse:
             bounds=bounds,
             enabled=_flag(item, "enabled"),
             in_web_content=bool(item.get("in_web_content")),
+            in_dialog=index in in_dialogs,
         ))
     error = structured.get("error") if isinstance(structured.get("error"), dict) else {}
     error_code = str(error.get("code") or structured.get("error_code")
