@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import atexit
 import argparse
+from contextlib import contextmanager
 from dataclasses import dataclass
 import io
 import json
@@ -70,7 +71,7 @@ from row_bot.data_paths import (
     get_threads_db_path,
     get_row_bot_data_dir,
 )
-from row_bot import install_layout
+from row_bot import install_layout, start_folder
 from row_bot.console_logging import route_console_by_level
 from row_bot.runtime_paths import app_icon_path, app_root, static_dir
 
@@ -3548,14 +3549,40 @@ def _block_until_interrupted(
     except KeyboardInterrupt:
         logger.info("Interrupted — shutting down")
     finally:
-        for signal_value, previous in previous_handlers.items():
-            try:
-                signal.signal(signal_value, previous)
-            except (OSError, ValueError):
-                pass
-        if owns_server and server is not None:
-            server.stop()
-            _clear_launcher_state()
+        try:
+            if owns_server and server is not None:
+                server.stop()
+                _clear_launcher_state()
+        finally:  # Only now: a second stop while the server closes would end this process and leave the server.
+            for signal_value, previous in previous_handlers.items():
+                try:
+                    signal.signal(signal_value, previous)
+                except (OSError, ValueError):
+                    pass
+
+
+@contextmanager
+def _stop_signals_stop_the_server():
+    """A stop while the server still starts ends Python itself (atexit stops the server), and a second one changes
+    nothing: ended by the signal, this process left its server running alone."""
+    if threading.current_thread() is not threading.main_thread():
+        yield
+        return
+    previous: dict[int, object] = {}
+
+    def stop(_signum, _frame) -> None:
+        for signal_value in previous:
+            signal.signal(signal_value, signal.SIG_IGN)
+        raise SystemExit(0)
+
+    for signal_value in (signal.SIGINT, signal.SIGTERM):
+        previous[signal_value] = signal.signal(signal_value, stop)
+    try:
+        yield
+    finally:
+        for signal_value, handler in previous.items():
+            if signal.getsignal(signal_value) is stop:
+                signal.signal(signal_value, handler)
 
 
 def _ask_window(control_port: int | None, path: str, *, timeout: float = 1.5) -> bool:
@@ -3739,6 +3766,7 @@ def _run_direct(args: argparse.Namespace) -> None:
     )
     launcher_control.start()
     _set_process_launch_environment(server, launcher_control.child_environment())
+    atexit.register(server.stop)
     server.start(port, resolved_host)
     _launch_event(
         "server_spawned",
@@ -3749,7 +3777,6 @@ def _run_direct(args: argparse.Namespace) -> None:
     )
     owns_server = True
     _verify_install_when_ready(port, server)
-    atexit.register(server.stop)
     if (
         splash_proc is None
         and not args.no_splash
@@ -4049,9 +4076,10 @@ def _restore_data(selector: str | None = None) -> int:
         print(f"No restorable backup found under {recovery_root}")
         return 1
     if selector and selector != "latest":
-        source_dir = Path(selector).expanduser()
-        if not source_dir.is_absolute():
-            source_dir = recovery_root / selector
+        # A backup's name in the recovery folder, or the path of one as it was typed.
+        source_dir = recovery_root / selector
+        if not source_dir.exists():
+            source_dir = Path(start_folder.typed_path(selector))
     else:
         candidates = [p for p in recovery_root.iterdir() if p.is_dir()]
         source_dir = (
@@ -4136,9 +4164,9 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     validate_parser = plugin_sub.add_parser(
         "validate", help="Validate a plugin directory"
     )
-    validate_parser.add_argument("path")
+    validate_parser.add_argument("path", type=start_folder.typed_path)
     link_parser = plugin_sub.add_parser("link", help="Link a local plugin directory")
-    link_parser.add_argument("path")
+    link_parser.add_argument("path", type=start_folder.typed_path)
     reload_parser = plugin_sub.add_parser(
         "reload", help="Reload one linked or installed plugin"
     )
@@ -4314,6 +4342,7 @@ def _request_update_apply(port: int, server: "_RowBotProcess") -> str:
 
 def main(argv: list[str] | None = None) -> None:
     global _ACTIVE_TRAY, _EARLY_SPLASH_PROC
+    start_folder.adopt()
     args = _build_arg_parser().parse_args(argv)
     if getattr(args, "command", "") == "run":
         # Headless (``row-bot run``): before anything below touches a data folder, writes launcher.log or
@@ -4445,7 +4474,8 @@ def main(argv: list[str] | None = None) -> None:
         if direct:
             if sys.platform.startswith("linux") and preferred_mode is None:
                 args.browser = True
-            _run_direct(args)
+            with _stop_signals_stop_the_server():
+                _run_direct(args)
             if _requested_exit_code:
                 raise SystemExit(_requested_exit_code)
             return
@@ -4464,7 +4494,8 @@ def main(argv: list[str] | None = None) -> None:
             "System tray unavailable (%s); falling back to direct launch mode", exc
         )
         args.no_tray = True
-        _run_direct(args)
+        with _stop_signals_stop_the_server():
+            _run_direct(args)
         if _requested_exit_code:
             raise SystemExit(_requested_exit_code)
     except KeyboardInterrupt:

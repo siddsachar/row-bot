@@ -11,6 +11,7 @@ from typing import Any
 
 from row_bot.data_paths import get_row_bot_data_dir
 from row_bot.plugins.manifest import PluginManifest, parse_manifest
+from row_bot.start_folder import typed_path
 
 DATA_DIR = get_row_bot_data_dir()
 LINKS_PATH = DATA_DIR / "plugin_links.json"
@@ -89,9 +90,9 @@ def iter_linked_plugin_dirs() -> dict[str, Path]:
 
 
 def find_plugin_dir(plugin_id_or_path: str | Path) -> Path | None:
-    candidate = Path(plugin_id_or_path).expanduser()
+    candidate = Path(typed_path(str(plugin_id_or_path)))
     if candidate.is_dir():
-        return candidate.resolve()
+        return candidate
     plugin_id = str(plugin_id_or_path)
     links = iter_linked_plugin_dirs()
     if plugin_id in links:

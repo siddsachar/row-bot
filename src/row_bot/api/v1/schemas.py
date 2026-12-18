@@ -3006,6 +3006,20 @@ class SpeechModelsView(WireModel):
     freed_bytes: int | None = Field(default=None, ge=0)
 
 
+class SettingsDownload(WireModel):
+    """A download one Settings button starts: its size, and how far it is while it runs."""
+
+    field: Literal["tts.install", "whisper.install", "sensevoice.install", "computer_use.install"]
+    total_bytes: int = Field(ge=1)
+    done_bytes: int = Field(ge=0)
+    running: bool
+
+
+class SettingsDownloadsView(WireModel):
+    schema_version: Literal[1]
+    downloads: list[SettingsDownload] = Field(max_length=8)
+
+
 class SpeechModelInstallRequest(WireModel):
     model_id: SpeechModelId
     # The size the Download button showed; the download starts only while it still holds.

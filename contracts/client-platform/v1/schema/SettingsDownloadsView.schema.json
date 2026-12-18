@@ -1,0 +1,64 @@
+{
+  "$defs": {
+    "SettingsDownload": {
+      "additionalProperties": false,
+      "description": "A download one Settings button starts: its size, and how far it is while it runs.",
+      "properties": {
+        "done_bytes": {
+          "minimum": 0,
+          "title": "Done Bytes",
+          "type": "integer"
+        },
+        "field": {
+          "enum": [
+            "tts.install",
+            "whisper.install",
+            "sensevoice.install",
+            "computer_use.install"
+          ],
+          "title": "Field",
+          "type": "string"
+        },
+        "running": {
+          "title": "Running",
+          "type": "boolean"
+        },
+        "total_bytes": {
+          "minimum": 1,
+          "title": "Total Bytes",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "field",
+        "total_bytes",
+        "done_bytes",
+        "running"
+      ],
+      "title": "SettingsDownload",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "downloads": {
+      "items": {
+        "$ref": "#/$defs/SettingsDownload"
+      },
+      "maxItems": 8,
+      "title": "Downloads",
+      "type": "array"
+    },
+    "schema_version": {
+      "const": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "schema_version",
+    "downloads"
+  ],
+  "title": "SettingsDownloadsView",
+  "type": "object"
+}

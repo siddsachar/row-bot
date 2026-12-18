@@ -196,7 +196,7 @@ class BrowserLocalVoiceService:
     def install_kokoro(
         self,
         session_key: str,
-        progress: Callable[[float], None] | None = None,
+        progress: Callable[[int], None] | None = None,
     ) -> None:
         with self._job(session_key):
             self.tts_service.download_model(progress)

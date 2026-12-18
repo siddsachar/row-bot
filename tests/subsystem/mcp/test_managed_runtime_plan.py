@@ -29,7 +29,7 @@ def owner(tmp_path, monkeypatch):
     monkeypatch.setattr(runtime, "runtimes_dir", lambda: tmp_path / "runtimes")
     calls = []
     data = archive({"bundle/runtime.exe": b"synthetic executable", "bundle/LICENSE": b"license"})
-    def download(url, destination, progress=None):
+    def download(url, destination, progress=None, **_options):
         calls.append(url)
         destination.write_bytes(data)
     monkeypatch.setattr(runtime, "_download", download)
@@ -325,7 +325,7 @@ def test_generation_change_in_final_publication_callback_is_not_reported_install
 def test_cancellation_after_download_never_activates_generation(owner, monkeypatch):
     _, data, _, make = owner
     cancelled = False
-    def download(_url, path, _progress=None):
+    def download(_url, path, _progress=None, **_options):
         nonlocal cancelled
         path.write_bytes(data)
         cancelled = True

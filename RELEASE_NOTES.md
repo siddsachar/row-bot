@@ -233,6 +233,20 @@ it.
 - **Self-improvement store** - a read during a save sees the previous store, never an empty one. (#1460)
 - **`row-bot --version`** - prints the version and exits. (#1485) It leaves nothing in your data folder, and asking it
   right after an update no longer counts as a failed start. On a Mac it no longer opens Row-Bot.
+- **`row-bot` commands on a Mac** - `run`, `serve`, `access`, `plugins`, `--compact-chats`, `--restore-data` and
+  `--help` work in Terminal as on Windows and Linux, instead of opening the app. (#1522)
+- **Paths you type after `row-bot`** - `--output-dir out` or `--workspace sub` counts from the folder you're in. An
+  installed Row-Bot counted from its own folder. `row-bot access --data-dir` is used, not ignored. (#1522)
+- **A failed `row-bot run` right after an update** - is no longer run a second time, and no longer undoes the update.
+  (#1522)
+- **Stopping Row-Bot while it starts or closes** - Ctrl+C then, or pressed twice, no longer leaves its server running
+  on a Mac or Linux. (#1522)
+- **MCP servers you add** - start in a folder of their own in your data folder unless you name one, not inside the
+  installed Row-Bot. (#1522)
+- **Downloads in Settings** - Whisper, Kokoro, SenseVoice and Cua Driver show how far they are, also when you leave
+  Settings and come back. Cua Driver says its size before you install it, Whisper's sizes are the real ones, and a
+  Whisper download that stopped halfway is no longer shown as installed. Python for your projects says its real size
+  too (22 to 35 MB, not 70).
 - **Very long approval cards** - a card with many long actions shows and takes your answer about three times faster.
 - **Workflows whose model isn't signed in** - the run ends at once and says which sign-in to renew, instead of trying
   for two and a half minutes. A run that will try again says when, in its chat and beside it.

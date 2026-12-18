@@ -7629,6 +7629,13 @@ def create_router(
 
         return await respond(request, dto.SpeechModelsView, await call(snapshot))
 
+    @router.get("/settings/downloads")
+    async def settings_downloads_view(request: Request) -> JSONResponse:
+        await session(request)
+        from row_bot.application.settings_downloads import snapshot
+
+        return await respond(request, dto.SettingsDownloadsView, await call(snapshot))
+
     @router.post("/voice/speech-models/install")
     async def speech_models_install(request: Request) -> JSONResponse:
         # The person pressed Download (the button named the size).
