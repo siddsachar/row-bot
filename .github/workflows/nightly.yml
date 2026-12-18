@@ -33,10 +33,12 @@ env:
 
 jobs:
   python-full:
-    name: Full suite (${{ matrix.os }})
+    name: Full suite (${{ matrix.os }} ${{ matrix.shard }})
     if: github.event.schedule != '23 5 * * 0'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
+    # In one job each, Linux took up to 88 minutes and macOS 82; Windows takes about 50. Linux's first
+    # shard also runs the nightly tier's other checks.
     strategy:
       fail-fast: false
       matrix:
@@ -44,12 +46,23 @@ jobs:
           - os: ubuntu-24.04
             python: "3.12"
             tier: nightly
+            shard: "1/2"
+          - os: ubuntu-24.04
+            python: "3.12"
+            tier: python-full
+            shard: "2/2"
           - os: windows-latest
             python: "3.13"
             tier: deterministic
+            shard: "1/1"
           - os: macos-latest
             python: "3.12"
             tier: deterministic
+            shard: "1/2"
+          - os: macos-latest
+            python: "3.12"
+            tier: deterministic
+            shard: "2/2"
     steps:
       - uses: actions/checkout@v7
 
@@ -76,14 +89,16 @@ jobs:
       - name: Install Python packages
         run: uv sync --locked --all-extras --group test
 
-      - name: Run the ${{ matrix.tier }} tier
+      - name: Run the ${{ matrix.tier }} tier (one shard)
+        env:
+          ROW_BOT_TEST_SHARD: ${{ matrix.shard }}
         run: uv run python scripts/run_test_matrix.py ${{ matrix.tier }}
 
       - name: Upload coverage report
         if: always() && runner.os == 'Linux'
         uses: actions/upload-artifact@v7
         with:
-          name: coverage-nightly
+          name: coverage-nightly-${{ strategy.job-index }}
           path: .tmp/coverage/python-full.xml
           if-no-files-found: ignore
           retention-days: 30
