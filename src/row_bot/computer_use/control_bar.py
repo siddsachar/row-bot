@@ -460,6 +460,22 @@ def _monitor_area(near: list[float] | None) -> tuple[int, int, int, int, float] 
     return work.left, work.top, work.right, work.bottom, scale
 
 
+def _on_every_mac_desktop() -> None:  # pragma: no cover - needs a Mac
+    """The bar shows on every desktop, over an app in full screen too: its Stop must always be in reach."""
+
+    if sys.platform != "darwin":
+        return
+    try:
+        from AppKit import NSApplication
+
+        for window in NSApplication.sharedApplication().windows():
+            # NSWindowCollectionBehavior: joins all Spaces, stays out of the window cycle, beside full screen.
+            window.setCollectionBehavior_((1 << 0) | (1 << 6) | (1 << 8))
+            window.orderFrontRegardless()
+    except Exception:
+        logger.debug("The Stop bar stays on one desktop", exc_info=True)
+
+
 def main() -> None:  # pragma: no cover - the helper process; exercised by the platform smoke
     # The window in front (the app Row-Bot is about to use): Tk makes its own window the foreground one,
     # hidden, as it creates it, and the bar hands the foreground straight back before it shows.
@@ -579,6 +595,7 @@ def main() -> None:  # pragma: no cover - the helper process; exercised by the p
             if state["bar"] and state["told"]:
                 if not state["shown"]:
                     root.deiconify()
+                    _on_every_mac_desktop()
                     root.update_idletasks()
                     place()
                     state["shown"] = True

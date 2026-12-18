@@ -31,8 +31,14 @@ class PetNative(Protocol):
     def keep_on_top(self, window: Any) -> None:
         """Above the other apps' windows again, without moving it or taking the keyboard."""
 
+    def float_over_apps(self, titles: tuple[str, ...]) -> None:
+        """Before they are made: windows with these titles can show over a Mac app in full screen."""
+        ...
     def on_every_space(self, window: Any) -> None:
         """Show the window on every desktop of a Mac, an app in full screen's own included."""
+        ...
+    def reveal(self, window: Any) -> None:
+        """Show a window made hidden, the app in use staying in front."""
         ...
     def place(self, window: Any, frame: Rect) -> bool: ...
     def cursor(self) -> tuple[float, float] | None: ...
@@ -135,6 +141,12 @@ class _Windows:
             self.user32.SetWindowPos(self._hwnd(window), self.wt.HWND(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010 | 0x4000)
         except Exception:
             logger.debug("Buddy pet: it couldn't be kept on top", exc_info=True)
+
+    def float_over_apps(self, titles: tuple[str, ...]) -> None:
+        """As below: nothing to do on Windows."""
+
+    def reveal(self, window: Any) -> None:
+        window.show()  # It was made never to take the focus.
 
     def on_every_space(self, window: Any) -> None:
         """Windows keeps an always-on-top window over an app in full screen by itself."""
@@ -304,6 +316,16 @@ class _Mac:
             logger.warning("Buddy pet: window setup failed", exc_info=True)
             return False
 
+    def float_over_apps(self, titles: tuple[str, ...]) -> None:
+        try:
+            _made_as_panels(titles)
+        except Exception:
+            logger.warning("Buddy's stage won't show over an app in full screen", exc_info=True)
+
+    def reveal(self, window: Any) -> None:
+        # Not pywebview's show(): that brings all of Row-Bot in front of the app Row-Bot is using.
+        self.on_main(window.native.orderFrontRegardless)
+
     def on_every_space(self, window: Any) -> None:
         try:
             # NSWindowCollectionBehavior: can join all Spaces, beside an app in full screen too, and stays out of
@@ -445,6 +467,44 @@ def _pet_windows_where_marked() -> None:
 
     objc.classAddMethods(host, [acceptsFirstMouse_])
     objc.classAddMethods(frame_host, [constrainFrameRect_toScreen_])
+
+
+@functools.cache
+def _made_as_panels(titles: tuple[str, ...]) -> None:
+    """pywebview makes its windows with these *titles* as panels that don't activate Row-Bot.
+
+    Over another app in full screen, macOS shows no ordinary window of an app that has a Dock icon, whatever
+    its collection behaviour; a panel of this kind it does. Clicking one leaves the app in use in front too.
+    A window can't become a panel later, so this is settled as pywebview makes it.
+    """
+    import AppKit
+    import objc
+    from webview.platforms.cocoa import BrowserView
+
+    class RowBotFloatingPanel(AppKit.NSPanel):
+        def initWithContentRect_styleMask_backing_defer_(self, rect, mask, backing, defer):
+            panel = objc.super(RowBotFloatingPanel, self).initWithContentRect_styleMask_backing_defer_(
+                rect, mask | (1 << 7), backing, defer)  # NSWindowStyleMaskNonactivatingPanel
+            if panel is not None:
+                panel.setHidesOnDeactivate_(False)
+            return panel
+
+        def canBecomeKeyWindow(self):
+            return False
+
+        def constrainFrameRect_toScreen_(self, frame, screen):
+            return frame  # The stage covers the menu bar too.
+
+    ordinary, make = BrowserView.WindowHost, BrowserView.__init__
+
+    def __init__(self, window):
+        BrowserView.WindowHost = RowBotFloatingPanel if window.title in titles else ordinary
+        try:
+            make(self, window)
+        finally:
+            BrowserView.WindowHost = ordinary
+
+    BrowserView.__init__ = __init__
 
 
 def pet_native(platform: str | None = None) -> PetNative | None:

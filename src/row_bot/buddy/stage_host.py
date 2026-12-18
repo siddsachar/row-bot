@@ -140,6 +140,7 @@ class StageHost:
             if not displays:
                 return False
             self._displays, self._side = displays, "top"
+        self._native.float_over_apps((STAGE_TITLE, PILL_TITLE))
         opened = [self._open("stage", display) for display in displays]
         pill = self._open("pill", displays[0])
         if pill and any(opened):
@@ -254,7 +255,7 @@ class StageHost:
             # The stage never takes a click; the pill takes clicks (Stop) but never the focus.
             native.set_click_through(window, surface == "stage")
             native.place(window, self._frame(window, surface, display))
-            self._on_ui(window.show)
+            self._on_ui(native.reveal, window)
             return {"accepted": True}
         if (action == "stage_pill" and surface == "pill" and set(payload) == {"action", "side", "display"}
                 and payload["side"] in SIDES):

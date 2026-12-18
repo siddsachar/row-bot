@@ -360,7 +360,7 @@ export function Stage({
                   step: numbered.get(stepMark.id)!.step,
                 }
               : done && !cards.length
-                ? { text: 'Done', done: true }
+                ? { text: scene.label || 'Done', done: !scene.label }
                 : null;
   const anchor: Box | null =
     (scene.spark && !done ? targetBox : null) ??

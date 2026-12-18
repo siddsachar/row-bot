@@ -177,6 +177,8 @@ class _Session:
     # A browser titled as a Row-Bot page whose address couldn't be read: it may be this Row-Bot, so its
     # approval cards are never decided from here (R15).
     maybe_own: bool = False
+    # The person pressed Stop or Esc: the pill says so when the run ends.
+    stopped: bool = False
 
 
 def _this_instance() -> tuple[int, frozenset[str]]:
@@ -329,8 +331,9 @@ class ComputerUseService:
                     number = self._totals.add(step)
                 logger.info("%s", step.words(number))
 
-    def stop(self) -> None:
-        """End the session: input stops, the bar goes, the driver closes. The chats' approvals stay."""
+    def stop(self, *, by_person: bool = False) -> None:
+        """End the session: input stops, the bar goes, the driver closes. The chats' approvals stay. *by_person*:
+        they stopped Row-Bot, so the pill says that and not that it is done."""
 
         with self._lock:
             session, self._session = self._session, None
@@ -341,7 +344,8 @@ class ComputerUseService:
             totals, self._totals = self._totals, timing.Totals()
         if session is None:
             return
-        self._publish(presence.state("done", conversation_id=session.thread_id))
+        self._publish(presence.state("done", conversation_id=session.thread_id,
+                                     label="Stopped" if by_person or session.stopped else ""))
         if totals.steps:
             logger.info("%s", totals.words())
         if session.client is not None:
@@ -349,11 +353,11 @@ class ComputerUseService:
         if session.bar is not None:
             session.bar.close()
 
-    def close_for_thread(self, thread_id: str) -> None:
+    def close_for_thread(self, thread_id: str, *, by_person: bool = False) -> None:
         with self._lock:
             belongs = self._session is not None and self._session.thread_id == thread_id
         if belongs:
-            self.stop()
+            self.stop(by_person=by_person)
 
     def forget(self, thread_id: str) -> None:
         """A deleted chat: its session, approvals and problems go."""
@@ -396,6 +400,7 @@ class ComputerUseService:
         with self._lock:
             if self._session is None or self._session.thread_id != thread_id:
                 return
+            self._session.stopped = True
             self._cancel.set()
         try:
             self._stop_turn(thread_id)
@@ -648,15 +653,20 @@ class ComputerUseService:
                 except (TypeError, ValueError):
                     continue
 
-    def windows(self, session: _Session | None = None) -> list[Window]:
-        """The windows a person works in, front first (never Row-Bot's own, nor the shell's)."""
+    def _listed(self, session: _Session) -> list[dict[str, Any]]:
+        """Cua's rows for every window, Row-Bot's own included."""
 
-        session = session or self._current()
         response = self._call(session, "list_windows", {})
         if response.is_error:
             raise ComputerError("Row-Bot couldn't list the open windows.", code="driver",
                                 fix="Try again in a moment.")
-        rows = [row for row in response.structured.get("windows") or [] if isinstance(row, dict)]
+        return [row for row in response.structured.get("windows") or [] if isinstance(row, dict)]
+
+    def windows(self, session: _Session | None = None) -> list[Window]:
+        """The windows a person works in, front first (never Row-Bot's own, nor the shell's)."""
+
+        session = session or self._current()
+        rows = self._listed(session)
         own = {session.bar.pid} if session.bar is not None and session.bar.pid else set()
         candidates: list[tuple[dict[str, Any], int]] = []
         for row in rows:
@@ -743,15 +753,17 @@ class ComputerUseService:
         if not wanted:
             raise ComputerError("Say which app: app=\"Microsoft Edge\", for example.", code="input",
                                 fix="Call list_apps to see what's open.")
-        best: tuple[tuple[int, bool], Window] | None = None
+        best: tuple[tuple[int, bool, bool], Window] | None = None
         for window in self.windows(session):
             names, title = (window.shown, window.app), _words_of(window.title)
             score = (4 if wanted in {_key(name) for name in names}
                      else 3 if any(words <= _words_of(name) or wanted in _key(name) for name in names)
                      else 2 if words and words <= title else 1 if wanted in _key(window.title) else 0)
             own = score > 2 and (not window.program or (wanted == _key(window.app) and not window.hosted))
-            if score and (best is None or (score, own) > best[0]):
-                best = ((score, own), window)
+            # An app with windows on several desktops of a Mac: the one the person sees.
+            rank = (score, own, window.on_screen)
+            if score and (best is None or rank > best[0]):
+                best = (rank, window)
         if best is None:
             raise ComputerError(f'No window of "{app}" is open.', code="no_window",
                                 fix="Call list_apps to see what's open, or open_app to open it.")
@@ -981,17 +993,27 @@ class ComputerUseService:
             if strict:
                 raise _no_foreground(window)
             return
-        if response.is_error and not self._switch_space(session, window):
+        if not response.is_error or _in_front_on_mac(response):
+            return
+        if not self._switch_space(session, window):
             self._window_gone(session, window)
+        if strict:  # On screen isn't enough for input: the app must be the one in front now.
+            response = self._call(session, "bring_to_front", {"pid": window.pid, "window_id": window.window_id})
+            if response.is_error and not _in_front_on_mac(response):
+                self._window_gone(session, window)
 
     def _switch_space(self, session: _Session, window: Window) -> bool:
         """A Mac app in full screen, or on another desktop: Cua can't raise its window from here. Activating the
-        app, as a click on it in the Dock does, makes macOS switch to it. Whether its window is on screen then."""
+        app, as a click on it in the Dock does, makes macOS switch to it, unless the app has a window on this
+        desktop too. Whether its window is on screen then."""
 
         def there() -> bool:
             return any(item.window_id == window.window_id and item.on_screen for item in self.windows(session))
 
-        if window.on_screen or window.minimized or not self._real_input.activate_app(window.pid):
+        # As the windows are now: the person may have left its desktop since the last picture.
+        app = [item for item in self.windows(session) if item.pid == window.pid and not item.minimized]
+        if (window.window_id not in {item.window_id for item in app} or any(item.on_screen for item in app)
+                or not self._real_input.activate_app(window.pid)):
             return False
         deadline = self._clock() + self.SPACE_WAIT_SECONDS
         while self._clock() < deadline:
@@ -1002,12 +1024,22 @@ class ComputerUseService:
         return False
 
     def _window_gone(self, session: _Session, window: Window) -> None:
-        left = next((item for item in self.windows(session) if item.window_id == window.window_id), None)
+        listed = self.windows(session)
+        left = next((item for item in listed if item.window_id == window.window_id), None)
         if left is not None and not left.on_screen and not left.minimized and platform.system() == "Darwin":
-            raise ComputerError(f"{window.shown} is in full screen or on another desktop, and macOS didn't switch to "
-                                "it, so nothing was done.", code="space",
-                                fix=f"Ask the person to click {window.shown} in the Dock, or to take it out of full "
-                                    "screen, then try again.")
+            here = next((item for item in listed if item.pid == window.pid and item.on_screen), None)
+            if here is not None:
+                title, other = _title_of(left)[:60], _title_of(here)[:60]
+                raise ComputerError(
+                    f'"{title}" in {window.shown} is in full screen or on another desktop. macOS doesn\'t switch to it, '
+                    f'because {window.shown} has "{other}" open on this desktop too. Nothing was done.', code="space",
+                    fix=f'If "{other}" is the right one, use app="{other}". If not, end your answer by asking the '
+                        f'person: "Please switch to {title} in {window.shown}, then tell me to carry on."')
+            raise ComputerError(
+                f"{window.shown} is in full screen or on another desktop, and macOS didn't switch to it, so nothing "
+                "was done.", code="space",
+                fix=f'End your answer by asking the person: "Please click {window.shown} in the Dock, or take it out '
+                    'of full screen, then tell me to carry on."')
         if left is not None:
             raise ComputerError(f"Row-Bot couldn't bring {window.shown} to the front.", code="driver",
                                 fix="Try again in a moment.")
@@ -1419,6 +1451,26 @@ class ComputerUseService:
                             code="foreground", fix=f"Take a screenshot of {window.shown} and try again; if the same "
                                                    "window is still in the way, ask the person to move it.")
 
+    def _check_uncovered(self, session: _Session, window: Window, screen: tuple[float, float]) -> None:
+        """A mark for the person goes on the app's window only: refuse it when another window lies over the place."""
+
+        if platform.system() == "Darwin":
+            rows = self._listed(session)
+            order = next((row.get("z_index") or 0 for row in rows if row.get("window_id") == window.window_id), 0)
+            over = [row for row in rows if row.get("is_on_screen") is not False and row.get("pid") != window.pid
+                    and (row.get("z_index") or 0) > order and _holds(row.get("bounds"), screen)]
+        else:
+            found = self._covering(window, screen, session.bar)
+            over = [row for row in self._listed(session) if row.get("window_id") == found[0]] if found else []
+        # Buddy's pill is above every app, and moves away by itself.
+        cover = next((row for row in over if str(row.get("title") or "").casefold() not in _SHELL_TITLES), None)
+        if cover is None:
+            return
+        app = re.sub(r"\.(?:exe|app)$", "", str(cover.get("app_name") or ""), flags=re.IGNORECASE)[:60]
+        raise ComputerError(f"{f'A {app}' if app else 'Another'} window is over that place, in front of "
+                            f"{window.shown}, so nothing was marked.", code="foreground",
+                            fix=f"Ask the person to bring {window.shown} to the front, then show it again.")
+
     def _after(self, session: _Session, window: Window) -> tuple[str, Shot | None]:
         """After an action: what changed among the app's windows, and the picture of the one to use next.
 
@@ -1488,6 +1540,7 @@ class ComputerUseService:
         else:  # An arrow is about where it points, a box about its middle.
             aimed = end if shape == "arrow" else ((point[0] + end[0]) / 2, (point[1] + end[1]) / 2)
         with self._acting:
+            self._front(session, window, strict=False)  # Behind another window, the mark would be on that one.
             now = self._capture(session, keep=False)
             shift = shot.shift_to(now, aimed)
             if shift is None:
@@ -1512,6 +1565,7 @@ class ComputerUseService:
                     rect = (left, top, right - left, bottom - top)
             event = presence.annotate(shape, rect=rect, text=words)
             target = shot.control_at(*point)
+        self._check_uncovered(session, window, shot.to_screen(*shift(*aimed)))
         self._show(session, f"Showing you in {window.shown}")
         self._publish(event)
         named = f' "{target.label[:60]}"' if target is not None and target.label else ""
@@ -1637,6 +1691,25 @@ def _refused_foreground(response: CuaResponse) -> bool:
     """Windows kept another window in front (a locked screen, or the focus held elsewhere)."""
 
     return response.error_code == "foreground_unavailable" or "foreground_unavailable" in response.text
+
+
+def _holds(bounds: object, point: tuple[float, float]) -> bool:
+    """Whether a window's *bounds*, as Cua gives them, hold a screen point."""
+
+    if not isinstance(bounds, dict):
+        return False
+    return (0 <= point[0] - float(bounds.get("x") or 0) < float(bounds.get("width") or 0)
+            and 0 <= point[1] - float(bounds.get("y") or 0) < float(bounds.get("height") or 0))
+
+
+def _in_front_on_mac(response: CuaResponse) -> bool:
+    """Cua says it couldn't raise a window that is in front already: in full screen, where a window of the app's
+    toolbar lies over it. Only when Cua says the app is the one in front, and this window is on screen and has
+    the keyboard, so input can't go to another."""
+
+    effect = response.structured.get("exact_window_effect")
+    return (isinstance(effect, dict) and response.structured.get("process_activated") is True
+            and effect.get("target_visible_ordinary") is True and effect.get("focused") is True)
 
 
 def _no_foreground(window: Window) -> ComputerError:

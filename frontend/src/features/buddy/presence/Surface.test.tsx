@@ -164,6 +164,28 @@ describe("Buddy's stage and pill pages", () => {
     );
   });
 
+  it('says a run the person stopped is stopped, not done', async () => {
+    for (const [label, words] of [
+      ['Stopped', 'Stopped'],
+      ['', 'Done'],
+    ]) {
+      const { controller, platform } = harness([
+        { schema_version: 1, seq: 1, kind: 'state', state: 'acting' },
+        { schema_version: 1, seq: 2, kind: 'state', state: 'done', label },
+      ]);
+      const pill = render(
+        <Surface
+          controller={controller}
+          platform={platform}
+          surface="pill"
+          params={params('pill')}
+        />,
+      );
+      expect(await pill.findByText(words)).toBeInTheDocument();
+      pill.unmount();
+    }
+  });
+
   it('draws Buddy on the stage, but none while the desktop pet is out: one Buddy on screen', async () => {
     const events = storyboard('sheet', display)
       .map((beat) => beat.event)

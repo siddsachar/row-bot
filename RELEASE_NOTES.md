@@ -55,7 +55,8 @@ find. 5.5.2 arrives through background updates. If the Updates page keeps loadin
   another window takes the keyboard, and Row-Bot says how much of the text arrived and where the rest went. (#1511)
 - **Ctrl+A and other shortcuts in newer Windows apps** - they now work in apps such as the new Notepad. (#1511)
 - **Apps in full screen on a Mac** - Row-Bot switches to an app that is in full screen or on another desktop, and
-  Buddy's pill and marks show there too. If macOS doesn't switch, Row-Bot says why and what to do. (#1511)
+  Buddy's pill and marks show there too. If macOS doesn't switch, Row-Bot says why and what to do. When the app also
+  has a window on the desktop you're on, Row-Bot uses that one and says which. (#1511)
 - **The right picture when Row-Bot asks** - "Let Row-Bot use Notepad" no longer shows a picture of the app used
   before. (#1511)
 - **Menus and dialogs** - computer use follows a menu or dialog that opens, such as Save As, and a window that closes

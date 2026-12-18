@@ -371,7 +371,62 @@ def test_an_app_in_full_screen_on_a_mac_comes_forward_by_activating_it(turn, des
     sent = len(desktop.inputs)
     refused = turn.call("screenshot", app="Notepad")
     assert refused.startswith("Error: Notepad is in full screen or on another desktop, and macOS didn't switch to it")
-    assert "click Notepad in the Dock" in refused and len(desktop.inputs) == sent
+    assert 'asking the person: "Please click Notepad in the Dock' in refused and len(desktop.inputs) == sent
+
+
+@pytest.fixture
+def full_screen(turn, desktop, monkeypatch) -> FakeWindow:
+    """Notepad in full screen on a Mac: a desktop of its own, where Cua never says it raised the window (T26)."""
+
+    turn.mode = "full"
+    monkeypatch.setattr("platform.system", lambda: "Darwin")
+    window = desktop.window(701)
+    window.elsewhere = window.full_screen = True
+    return window
+
+
+def test_every_action_works_in_an_app_in_full_screen_on_a_mac(turn, desktop, full_screen):
+    turn.call("screenshot", app="Notepad")
+    x, y = _notepad_text(turn, desktop)
+    for action, arguments in (("click", {"x": x, "y": y}), ("type", {"text": "hello"}), ("key", {"keys": "enter"}),
+                              ("scroll", {"x": x, "y": y, "scroll": "down"}),
+                              ("drag", {"x": x, "y": y, "to_x": x + 60, "to_y": y + 30})):
+        sent = len(desktop.inputs)
+        said = turn.call(action, **arguments)
+        assert not said.startswith("Error") and len(desktop.inputs) == sent + 1, (action, said)
+        assert desktop.inputs[-1]["window_id"] == 701
+    assert desktop.activated == [full_screen.pid]  # The desktop switched once, and nothing waited for it again.
+
+
+def test_a_full_screen_window_on_screen_gets_no_input_while_another_app_is_in_front(turn, desktop, full_screen):
+    turn.call("screenshot", app="Notepad")
+    x, y = _notepad_text(turn, desktop)
+    desktop.front, sent = 601, len(desktop.inputs)
+    assert turn.call("click", x=x, y=y).startswith("Error: Row-Bot couldn't bring Notepad to the front")
+    assert len(desktop.inputs) == sent
+
+
+def test_row_bot_goes_back_to_the_full_screen_app_when_the_person_left_its_desktop(turn, desktop, full_screen):
+    turn.call("screenshot", app="Notepad")
+    x, y = _notepad_text(turn, desktop)
+    full_screen.elsewhere, desktop.front = True, 601
+    assert not turn.call("click", x=x, y=y).startswith("Error")
+    assert desktop.activated == [full_screen.pid] * 2 and desktop.inputs[-1]["window_id"] == 701
+
+
+def test_an_app_with_a_window_here_too_is_used_here_and_its_full_screen_document_is_named(turn, desktop, full_screen):
+    """macOS doesn't switch desktops for an app that also has a window on this one (T27)."""
+
+    here = FakeWindow(pid=full_screen.pid, window_id=702, process="Notepad.exe", title="list.txt - Notepad",
+                      bounds=(300, 300, 800, 600))
+    desktop.windows.append(here)
+    desktop.front = 701  # First in macOS's order, though on the other desktop.
+    assert '\nNotepad · "list.txt - Notepad"' in turn.call("screenshot", app="Notepad")
+
+    refused = turn.call("screenshot", app="notes.txt")
+    assert refused.startswith('Error: "notes.txt" in Notepad is in full screen or on another desktop.')
+    assert 'because Notepad has "list.txt" open on this desktop too' in refused and 'app="list.txt"' in refused
+    assert desktop.activated == []  # It wouldn't help, so nobody waits for it.
 
 
 def test_a_window_that_comes_over_the_point_as_a_drag_begins_gets_no_press(turn, desktop):

@@ -11,6 +11,7 @@ import math
 import pytest
 
 from row_bot.buddy.presence import PresenceBus
+from tests.fixtures.fake_desktop import FakeWindow
 from tests.subsystem.computer_use.test_task_suite import controls, questions_asked
 
 pytestmark = [pytest.mark.subsystem]
@@ -84,6 +85,35 @@ def test_show_refuses_a_point_outside_the_picture_and_an_unknown_mark(turn, stag
     assert "outside the screenshot" in turn.call("show", shape="circle", x=99999, y=5)
     assert "isn't a mark" in turn.call("show", shape="star", x=5, y=5)
     assert marks(stage) == []
+
+
+def test_a_mark_goes_on_the_app_brought_forward_and_never_on_another_window(turn, desktop, stage, monkeypatch):
+    """Row-Bot's own window lay over the app, and the circle was drawn on Row-Bot's chat (T28)."""
+
+    turn.mode = "full"
+    x, y = controls(turn.call("screenshot", app="Microsoft Edge"))["Sign out"]
+    desktop.front = 901  # Row-Bot's window
+    assert turn.call("show", shape="circle", x=x, y=y).startswith("Showed the person")
+    assert desktop.front == 501 and len(marks(stage)) == 1
+
+    place = (-2560, 0, 2560, 1440)
+    desktop.overlays = [(901, 4001, place)]
+    said = turn.call("show", shape="circle", x=x, y=y)
+    assert said.startswith("Error: A Row-Bot window is over that place, in front of Microsoft Edge")
+    # Buddy's pill is over everything, and moves out of the way.
+    pill = FakeWindow(pid=4001, window_id=906, process="Row-Bot.exe", title="Row-Bot pill", bounds=place)
+    desktop.windows.append(pill)
+    desktop.overlays = [(906, 4001, place)]
+    assert turn.call("show", shape="circle", x=x, y=y).startswith("Showed the person") and len(marks(stage)) == 2
+
+    # On a Mac the order of the windows says it.
+    monkeypatch.setattr("platform.system", lambda: "Darwin")
+    desktop.windows.remove(pill)
+    assert turn.call("show", shape="circle", x=x, y=y).startswith("Showed the person")
+    desktop.window(501).full_screen, desktop.window(901).bounds = True, place
+    desktop.front = 901
+    said = turn.call("show", shape="circle", x=x, y=y)
+    assert said.startswith("Error: ") and "Microsoft Edge" in said and len(marks(stage)) == 3
 
 
 def _person_moves_the_mouse(computer, clock) -> None:

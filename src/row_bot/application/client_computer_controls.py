@@ -93,11 +93,11 @@ def stop_computer_use(conversation_id: str, *, generation_id: str = "", computer
     service = _service(computer)
     if service is not None:
         if not generation_id:
-            service.close_for_thread(conversation_id)
+            service.close_for_thread(conversation_id, by_person=True)
         else:
             raw = _status(service)
             if _belongs(raw, conversation_id) and raw.get("generation_id") == generation_id:
-                service.stop()
+                service.stop(by_person=True)
     return []
 
 

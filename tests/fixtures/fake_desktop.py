@@ -63,6 +63,8 @@ class FakeWindow:
     minimized: bool = False
     # On another desktop of a Mac (an app in full screen has its own): only activating the app shows it.
     elsewhere: bool = False
+    # In full screen on a Mac: Cua says it couldn't raise the window, though the app is in front.
+    full_screen: bool = False
     window_dpi: int = 96
     monitor_dpi: int = 96
     border: tuple[int, int] = (0, 0)  # the invisible border: the frame's origin less the window rectangle's
@@ -257,6 +259,17 @@ class FakeDesktop:
                     window.elsewhere, self.front = False, window.window_id
         return True
 
+    def _not_verified(self, window: FakeWindow) -> RawCallResult:
+        """Cua 0.20.0's answer on a Mac when it can't prove it raised the window."""
+
+        front = self.front_window()
+        return RawCallResult((RawCallContent(kind="text", text="bring_to_front: not verified as frontmost"),), {
+            "status": "partial", "code": "bring_to_front_exact_window_unverified", "activated": False,
+            "process_activated": front.pid == window.pid,
+            "exact_window_effect": {"verified": False, "focused": front is window, "frontmost_ordinary": False,
+                                    "target_visible_ordinary": not (window.elsewhere or window.minimized)},
+        }, True)
+
     def call_raw(self, name: str, arguments: dict[str, Any] | None = None) -> RawCallResult:
         args = dict(arguments or {})
         recorded = {key: ("<typed>" if key == "text" else value) for key, value in args.items()}
@@ -328,8 +341,8 @@ class FakeDesktop:
         if not any(window.window_id == args.get("window_id") for window in self.windows):
             return self._error("not_found", "no such window")
         window = self.window(args["window_id"])
-        if window.elsewhere:
-            return self._error("failed", "AXRaise didn't bring the window forward")
+        if window.elsewhere or window.full_screen:
+            return self._not_verified(window)
         window.minimized = False
         self.front = window.window_id
         return self._result({"now_fg_hwnd": window.window_id})

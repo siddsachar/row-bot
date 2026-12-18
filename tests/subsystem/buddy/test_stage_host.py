@@ -32,8 +32,14 @@ class Native:
         self.calls.append(("through", window.options["title"], through))
         return True
 
+    def float_over_apps(self, titles: tuple[str, ...]) -> None:
+        self.calls.append(("float", titles))
+
     def on_every_space(self, window: Any) -> None:
         self.calls.append(("every_space", window.options["title"]))
+
+    def reveal(self, window: Any) -> None:
+        self.calls.append(("reveal", window.options["title"]))
 
     def place(self, window: Any, frame: Rect) -> bool:
         self.calls.append(("place", window.options["title"], frame))
@@ -85,14 +91,16 @@ def test_a_page_shows_only_once_drawn_the_stage_takes_no_clicks_and_the_pill_sit
     stage, _left, pill = made
     assert stage_callback(host, stage)({"action": "stage_ready"}) == {"accepted": True}
     assert stage_callback(host, pill)({"action": "stage_ready"}) == {"accepted": True}
-    assert ("show",) in stage.calls and ("show",) in pill.calls and ("show",) not in _left.calls
+    # The app Row-Bot is using stays in front: pywebview's own show() would bring all of Row-Bot over it on a Mac.
+    assert [call[1] for call in native.calls if call[0] == "reveal"] == ["Row-Bot stage", "Row-Bot pill"]
+    assert not [window for window in made if ("show",) in window.calls]
     assert ("through", "Row-Bot stage", True) in native.calls
     assert ("through", "Row-Bot pill", False) in native.calls
     # A Mac app in full screen has its own desktop: the stage and the pill show there too.
     assert {call[1] for call in native.calls if call[0] == "every_space"} == {"Row-Bot stage", "Row-Bot pill"}
     assert ("place", "Row-Bot stage", Rect(0, 0, 3840, 2100)) in native.calls
     width = round(PILL_WIDTH * 1.5)
-    assert native.calls[-1] == ("place", "Row-Bot pill", Rect((3840 - width) // 2, round(PILL_MARGIN * 1.5), width,
+    assert native.calls[-2] == ("place", "Row-Bot pill", Rect((3840 - width) // 2, round(PILL_MARGIN * 1.5), width,
                                                              round(PILL_HEIGHT * 1.5)))
 
 
