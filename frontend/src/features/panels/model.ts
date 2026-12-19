@@ -123,11 +123,27 @@ export const samplePanels: readonly PanelDescriptor[] = [
 export function widthClass(width: number): WidthClass {
   return width >= 1024 ? 'desktop' : width >= 768 ? 'tablet' : 'phone';
 }
+const NAVIGATION_ROOM = 744;
 const clamp = (value: number, min: number, max: number) =>
   Math.max(
     min,
     Math.min(Number.isFinite(value) ? value : min, Math.max(min, max)),
   );
+/** The sidebar, a 400px conversation and a 320px panel don't fit side by side: a wide layout then opens the sidebar as a drawer. */
+export function navigationInDrawer(
+  layout: Pick<PanelLayout, 'width' | 'navigation'>,
+): boolean {
+  return (
+    widthClass(layout.width) === 'desktop' &&
+    layout.width < layout.navigation.size + NAVIGATION_ROOM
+  );
+}
+/** The sidebar shows as its rail: the person closed it, or it doesn't fit (which is never saved as their choice). */
+export function navigationIsRail(
+  layout: Pick<PanelLayout, 'width' | 'navigation'>,
+): boolean {
+  return layout.navigation.collapsed || navigationInDrawer(layout);
+}
 export function regionBounds(
   layout: Pick<PanelLayout, 'width' | 'height' | 'navigation'>,
   region: 'navigation' | PanelPlacement,
@@ -138,7 +154,7 @@ export function regionBounds(
       min: 160,
       max: Math.max(160, Math.min(layout.height * 0.45, layout.height - 240)),
     };
-  const navigation = layout.navigation.collapsed ? 48 : layout.navigation.size;
+  const navigation = navigationIsRail(layout) ? 48 : layout.navigation.size;
   return {
     min: 320,
     max: Math.max(
@@ -188,9 +204,6 @@ export function reconcileLayout(
     widthClass: widthClass(width),
     navigation: { ...layout.navigation },
   };
-  // Preserve the 400px conversation and 320px resource minima before a desktop split.
-  if (widthClass(width) === 'desktop' && width < next.navigation.size + 744)
-    next.navigation.collapsed = true;
   for (const region of ['navigation', 'side', 'bottom'] as const) {
     const bounds = regionBounds(next, region);
     next[region] = {
@@ -221,7 +234,7 @@ export function panelPresentation(
   if (
     layout.widthClass === 'desktop' &&
     layout.width >=
-      (layout.navigation.collapsed ? 48 : layout.navigation.size) + 744
+      (navigationIsRail(layout) ? 48 : layout.navigation.size) + NAVIGATION_ROOM
   )
     return panel.placement;
   return (
@@ -416,7 +429,12 @@ export function resizeRegion(
   size: number,
 ): PanelLayout {
   const { min, max } = regionBounds(layout, region);
-  const bounded = clamp(size, min, max);
+  // A sidebar that fits is never dragged so wide that it no longer does.
+  const room =
+    region === 'navigation' && !navigationInDrawer(layout)
+      ? Math.max(min, Math.min(max, layout.width - NAVIGATION_ROOM))
+      : max;
+  const bounded = clamp(size, min, room);
   return reconcileLayout(
     {
       ...layout,
