@@ -1758,7 +1758,7 @@ def _s3_stream(text: str, config: dict):
         if "viewport" in text:
             steps = [
                 ("browser_viewport", {"preset": "phone"}, lambda: (
-                    "The page now shows at phone size: 390×844 at 3× scale, as a touch screen. "
+                    "The page now shows at phone size: 390×844, as a touch screen. "
                     "Observe the page again before acting on it.", [])),
                 ("browser_screenshot", {"full_page": False}, lambda: (
                     "Screenshot of http://localhost:5173/signup (what's on screen, phone size at 2× scale). "
@@ -1828,7 +1828,7 @@ def _s3_resume(enabled_tools: list[str], config: dict, approved: bool, *, interr
             yield from _natural_final(call, thread, "OK, I won't open localhost:5173.", "s3-denied")
             return
         steps = [("browser_screenshot", {"full_page": False}, lambda: (
-            "Screenshot of http://localhost:5173/signup (what's on screen, 1280×800 at 1× scale). "
+            "Screenshot of http://localhost:5173/signup (what's on screen, 1280×800 at 2× scale). "
             "Password and card fields are covered. Saved to this chat's files and shown to the person.",
             _s3_media(thread, _s3_page_picture(1280, 800))))]
         yield from _s3_steps(thread, identity, steps)
