@@ -1375,9 +1375,9 @@ def _setup_guidance(tool_names: list[str]) -> str:
     """
     parts: list[str] = []
     if "conversation_setup" in tool_names:
-        from row_bot.tools.conversation_setup_tool import GUIDANCE
+        from row_bot.tools.conversation_setup_tool import guidance
 
-        parts.append(GUIDANCE)
+        parts.append(guidance())
         if "developer" in tool_names:
             # Developer tools are bound only with a code folder (WP A5); the model can still offer one.
             parts.append(

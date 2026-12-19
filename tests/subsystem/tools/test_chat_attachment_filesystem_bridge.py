@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import re
 import sys
 from types import SimpleNamespace
 
@@ -149,7 +150,7 @@ def test_process_attached_files_includes_original_names_chat_hints_and_cache(mon
     monkeypatch.setattr(
         data_reader,
         "read_data_file",
-        lambda source, *, name="", max_chars=None, sheet="": f"summary for {name}",
+        lambda source, *, name="", **_options: f"summary for {name}",
     )
 
     files = [
@@ -366,18 +367,18 @@ def test_a_file_that_fits_is_shown_whole_with_no_marker(monkeypatch):
     assert "aren't shown" not in context
 
 
-def test_an_attachment_cut_by_characters_says_how_to_read_the_rest(monkeypatch):
-    import row_bot.data_reader as data_reader
+def test_an_attached_table_says_how_to_read_the_rest(monkeypatch):
     import row_bot.file_context as file_context
 
     monkeypatch.setattr(file_context, "file_budget", lambda _model=None: 4_000)
-    monkeypatch.setattr(data_reader, "read_data_file",
-                        lambda source, *, name="", max_chars=None, sheet="": "row, value\n" * 1_000)
-    files = [{"name": "rows.csv", "data": b"a"}, {"name": "more.csv", "data": b"a"}]
+    data = b"row,value\n" + b"one,two\n" * 1_000
+    files = [{"name": "rows.csv", "data": data}, {"name": "more.csv", "data": data}]
 
     context, _images, _warnings = file_context.process_attached_files(files, None, {}, model_name="qwen")
 
     rows, more = context.split("\n\n[Attached data file: more.csv]")
     for part, name in ((rows, "rows.csv"), (more, "more.csv")):
-        assert part.endswith("[Cut here to fit: the rest of this attachment isn't shown. Read it with "
-                             f'workspace_read_file (file_path "{name}") before saying it doesn\'t hold something.]')
+        last = int(re.search(r"Rows 1–(\d+) of 1,000", part)[1])
+        assert part.endswith(f"[Rows 1–{last} of 1,000. {1_000 - last} more aren't shown. Read them with "
+                             f'workspace_read_file (file_path "{name}", offset {last + 1}) before saying the file '
+                             "doesn't hold something.]")

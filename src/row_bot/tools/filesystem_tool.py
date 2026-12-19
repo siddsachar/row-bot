@@ -593,9 +593,9 @@ def _make_pdf_aware_read_tool(root_dir: str):
         file_path: str = _F(description="Relative to the workspace, or a full path. Excel: add '::Sheet'.")
         offset: int = _F(
             default=0,
-            description="First line (1-based); 0: the top, or a CSV or JSON file's summary.",
+            description="First line, or row of a table (1-based); 0: the top, with a table's summary.",
         )
-        limit: int = _F(default=PAGE_LINES, description="Most lines.")
+        limit: int = _F(default=PAGE_LINES, description="Most lines or rows.")
 
     def _page(text: str, offset: int, limit: int) -> str:
         page, footer = page_lines(
@@ -631,8 +631,8 @@ def _make_pdf_aware_read_tool(root_dir: str):
 
     def read_file(file_path: str, offset: int = 0, limit: int = PAGE_LINES) -> str:
         """Read the contents of a file. For PDF files, extracts all text
-        from every page. For CSV/Excel/JSON files, returns schema, stats,
-        and a preview. The file_path is relative to the workspace root.
+        from every page. For CSV/Excel/JSON tables, returns schema, stats
+        and the first rows, then rows from offset. The file_path is relative to the workspace root.
         For Excel files, append '::SheetName' to read a specific sheet
         (e.g. 'data.xlsx::Sheet2')."""
         notes: list[str] = []
@@ -691,19 +691,25 @@ def _make_pdf_aware_read_tool(root_dir: str):
                     size_str = f"{size_kb / 1024:.1f} MB"
                 else:
                     size_str = f"{size_kb:.0f} KB"
+                from row_bot.agent import tool_offered
                 from row_bot.tools.vision_tool import pictures_unseen
 
                 look = pictures_unseen() or (
                     f"To look at it, use analyze_image with source='file' and file_path='{file_path}'")
-                return f"Image: {file_path} ({size_str}). {look}; to show it to the person, use present."
+                show = next((f"; to show it to the person, use {name}" for name, parent in (
+                    ("present", "presentation"), ("send_file", "file_delivery")) if tool_offered(name, parent=parent)), "")
+                return f"Image: {file_path} ({size_str}). {look}{show}."
             except Exception as exc:
                 return f"Error reading image '{file_path}': {exc}"
 
         # ── Structured data files (CSV, Excel, JSON) ────────────────────
-        from row_bot.data_reader import can_read_data_files, is_data_file, read_data_file
-        if is_data_file(resolved.name) and can_read_data_files() and (
-                offset <= 0 or resolved.suffix.lower() in {".xlsx", ".xls"}):
-            return read_data_file(resolved, sheet=sheet_name, max_chars=PAGE_CHARS)
+        from row_bot.data_reader import NotATable, can_read_data_files, is_data_file, read_table
+        if is_data_file(resolved.name) and can_read_data_files():
+            try:
+                return read_table(resolved, sheet=sheet_name, offset=offset, limit=limit, max_chars=PAGE_CHARS,
+                                  read_on="Continue with offset={offset}.")
+            except NotATable as why:  # a settings file, say: read as text below
+                notes.extend([str(why)] if str(why) else [])
 
         if resolved.suffix.lower() == ".pdf":
             try:

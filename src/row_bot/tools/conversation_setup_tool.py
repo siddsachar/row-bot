@@ -29,6 +29,7 @@ import json
 import logging
 import re
 import uuid
+from pathlib import Path
 from typing import Any, Literal
 
 from langchain_core.tools import StructuredTool
@@ -48,7 +49,7 @@ _DESIGN_WORDS = {
     "storyboard": "storyboard",
 }
 
-GUIDANCE = (
+_GUIDANCE = (
     "CREATING A DESIGN OR CODE FOLDER: when the person asks you to build, make or write an app, "
     "website, script, program or other code project, call create_code_folder first (name it from "
     "the request); for a deck, slides, a presentation, a document or poster to design, a landing page, a "
@@ -56,14 +57,17 @@ GUIDANCE = (
     "an image, a video or its storyboard (the video tool's), a workflow, results wanted in the chat or the "
     "app only, or a file in their workspace "
     "(there already or asked for there): work on it where it is. If the conversation already has the "
-    "code folder or design they mean, keep working in it. After creating one, end your reply with one "
-    "short sentence: the work continues by itself in the next step, where the new folder or design is "
-    "available. Never write a project's files loosely into the workspace folder. EXISTING FOLDERS AND "
+    "code folder or design they mean, keep working in it. {after} "
+    "Never write a project's files loosely into the workspace folder. EXISTING FOLDERS AND "
     "REPOSITORIES: for a folder or project they already have, call use_code_folder (with its name if "
     "they gave one); for a Git repository to clone or work on, call clone_repository with its URL. "
     "Never run git clone in the shell and never ask for a folder path: the person chooses the folder "
     "on a card, and you work only in the conversation's code folder."
 )
+_NEXT_STEP = ("After creating one, end your reply with one short sentence: the work continues by itself in the next "
+              "step, where the new folder or design is available.")
+_SAME_TURN = ("After creating one, carry on with the work in this same turn, as the tool's result says: here no next "
+              "step starts by itself.")
 # A name that reads as a path is never used: the person picks folders.
 _PATH_LIKE = re.compile(r"[\\/]|^~|^[A-Za-z]:")
 _MAX_FOLDER_CHOICES = 8
@@ -98,6 +102,14 @@ def _followups_available() -> bool:
 
     execution = current_execution()
     return bool(execution is not None and getattr(execution, "followups", False))
+
+
+def guidance() -> str:
+    """When to make a design or a code folder, and how the work goes on: by itself in Row-Bot's own chats, in the
+    same turn in a chat app, a helper or a ``row-bot run``."""
+    from row_bot.runtime.executions import current_execution
+
+    return _GUIDANCE.format(after=_SAME_TURN if current_execution() is None else _NEXT_STEP)
 
 
 def _clean_name(value: str, fallback: str) -> str:
@@ -163,6 +175,29 @@ def _continue_after(conversation_id: str, prompt: str, note: str) -> bool:
     return True
 
 
+def _go_on_here(kind: str, resource_id: str) -> str:
+    """How the work goes on in this turn where Row-Bot starts no next one itself (a chat app, a ``row-bot run``)."""
+    from row_bot.agent import tool_offered
+    from row_bot.application.conversation_creation import configured_workspace_root
+    from row_bot.application.conversation_followups import no_next_turn
+    from row_bot.developer.storage import get_workspace
+
+    if kind == "design":
+        if tool_offered("designer_get_project", parent="designer"):
+            return "It is open now: carry on in it in this turn, with the designer tools."
+        return no_next_turn("Designer")
+    if tool_offered("developer_write_file", parent="developer"):
+        return "It is ready now: carry on in it in this turn, with the Developer tools."
+    workspace = get_workspace(resource_id)
+    if workspace is not None and tool_offered("workspace_write_file", parent="filesystem"):
+        try:
+            inside = Path(workspace.path).resolve().relative_to(configured_workspace_root()).as_posix()
+        except (OSError, ValueError):  # The person's own folder, elsewhere: the file tools don't reach it.
+            return no_next_turn("the Developer tools")
+        return f"It is ready now: carry on in this turn with the workspace file tools, only inside “{inside}”."
+    return no_next_turn("the Developer tools")
+
+
 def _created(kind: str, result: dict[str, Any], name: str, continues: bool) -> str:
     noun = "design" if kind == "design" else "code folder"
     return _json({
@@ -177,7 +212,7 @@ def _created(kind: str, result: dict[str, Any], name: str, continues: bool) -> s
             "Stop here and end this reply with one short sentence. The work continues by itself in "
             f"the next step, where the {noun} is available."
             if continues
-            else f"The {noun} is ready. Continue in your next reply."
+            else _go_on_here(kind, str(result.get("resource_id") or ""))
         ),
     })
 
@@ -345,7 +380,7 @@ def _bound_folder(conversation_id: str, asked: str = "") -> str | None:
         step = ("Stop here and end this reply with one short sentence. The work continues by itself in "
                 "the next step, where the code folder is available.")
     else:
-        step = "It is ready. Continue in your next reply."
+        step = _go_on_here("code", binding.resource_id)
     return _json({
         "ok": True,
         "kind": "resource_bound",

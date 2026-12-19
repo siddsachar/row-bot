@@ -170,6 +170,8 @@ it.
 
 ### Fixes
 
+- **CSV, Excel and JSON tables** - every row is counted and shown as it is in the file. Before, a row with a comma too
+  many was left out without a word, 00123 became 123, and rows far down an Excel sheet couldn't be read. (#1563)
 - **Whisper beside a cloud search model** - on a Mac, Row-Bot could close when you used Whisper and searched your
   memories or documents with a cloud search model. It no longer does. Nothing is indexed again. (#1533)
 - **Needs you** - an app package that won't load no longer empties Needs you on Home. It's listed there, beside
@@ -304,6 +306,12 @@ it.
 - **Skill suggestions** - asking for a smaller circle in a drawing no longer offers the skill for making a page. (#1523)
   Workflows about IT and automation, such as a Microsoft 365 device inventory, are no longer mistaken for Row-Bot's own
   maintenance and dropped. (#1498)
+- **A tool turned on in the middle of a task** - where the running task can't use it yet, as in `row-bot run` or a
+  helper, Row-Bot says so and goes on without it instead of looking for it. (#1562)
+- **A new design or code folder outside Row-Bot's own chats** - asked for in a chat app or with `row-bot run`, Row-Bot
+  goes on working in it at once instead of stopping after making it. (#1562)
+- **Showing a picture** - in chat apps and `row-bot run`, Row-Bot no longer tries to show a picture with a tool it
+  doesn't have there. (#1562)
 - **Links in bold** - a bold link in a reply shows its words, not asterisks. (#1518)
 - **Telegram and WhatsApp settings** - "Reply to voice notes with a voice note" shows before the channel has loaded.
   (#1518)
