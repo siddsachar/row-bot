@@ -46,6 +46,20 @@ def test_the_outline_keeps_what_the_agent_acts_on_and_drops_layout():
     assert controls == 6
 
 
+def test_a_control_with_a_colon_or_quote_in_its_name_gets_a_ref_that_works():
+    """Playwright puts such a head in single quotes: its ref was the page's own, which no click could find."""
+    refs = RefMap()
+    text, controls = compact("""- 'button "Approvals: Ask" [ref=e400] [cursor=pointer]'
+- 'button "Today''s plan: \\"A\\"" [ref=e401]':
+  - text: Today
+- 'link "Total: 5" [ref=e402]': five""", refs)
+
+    assert text.splitlines() == [
+        '- button "Approvals: Ask" [ref=e1]', '- button "Today\'s plan: \\"A\\"" [ref=e2]:', "  - text: Today",
+        '- link "Total: 5" [ref=e3]: five']
+    assert controls == 3 and refs.page_ref("e1") == "e400" and refs.page_ref("e400") is None
+
+
 def test_a_ref_stays_through_a_re_render_and_a_new_document():
     refs = RefMap()
     compact(STEP_ONE, refs)

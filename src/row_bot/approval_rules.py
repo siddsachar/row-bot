@@ -286,7 +286,7 @@ def conversations_here() -> list[str]:
     return found
 
 
-def _shared_here() -> bool:
+def shared_here() -> bool:
     """Whether this action is in a conversation other people share, or under one (a helper's). Fails closed."""
 
     try:
@@ -321,7 +321,7 @@ def candidate(payload: Mapping[str, Any], risks: Iterable[str] = (), *, person_o
     except Exception:
         logger.debug("No rule scope for %s", tool[:80], exc_info=True)
         return None
-    if scope is None or _shared_here():
+    if scope is None or shared_here():
         return None
     return scope
 

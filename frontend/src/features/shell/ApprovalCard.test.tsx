@@ -305,6 +305,12 @@ it('warns on a payment card only when an earlier payment may have gone through',
   expect(screen.queryByRole('button', { name: 'Pay £60.00' })).toBeNull();
 });
 
+it('marks a real payment for the Row-Bot outside a sandbox, with or without a total', async () => {
+  approval.mockResolvedValue({ ...teaPayment, payment: null, app_only: true });
+  await renderCard('Approve');
+  expect(document.querySelector('.approval-card[data-payment]')).not.toBeNull();
+});
+
 const picture = {
   ...view,
   action_label: 'generate_image',

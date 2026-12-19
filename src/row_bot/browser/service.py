@@ -186,9 +186,45 @@ _TARGET_JS = r"""
     if (b) submit = String(b.innerText || b.value || b.getAttribute('aria-label') || '').trim().slice(0, 160); }
   const text = String((document.body && document.body.innerText) || '').slice(0, 30000);
   const price = /[£$€¥₹]\s?\d|\d\s?(GBP|USD|EUR)\b|\b(excess|deposit|call.?out (fee|charge)|order total|amount due|to pay)\b/i.test(text);
-  return {secret, card, search, submit, price, file: type === 'file'};
+  // Which document it's in (a frame may show another site), the parts of a sandbox's page only the person uses, and
+  // a choice of approval level: judged by Row-Bot's own pages, and only ever to ask more.
+  const where = String(location.href || '');
+  const surface = el.closest('.browser-pane, .browser-window') ? 'browser' : el.closest('.native-terminal') ? 'terminal' : '';
+  const group = el.closest('[role=radiogroup], [role=menu], [role=listbox], [role=group], [role=dialog], [role=alertdialog], select, fieldset');
+  const near = [el, group].map((node) => String((node && node.textContent) || '')).filter((words) => words.length < 1200);
+  // What it says on itself, never what is typed in it: judged when the page gives it no name.
+  const said = el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) ? '' : String(el.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 160);
+  return {secret, card, search, submit, price, said, file: type === 'file', where, surface, levels: near.some((words) => /hands-off/i.test(words))};
 }
 """
+# The control at a point of the page, or the focused one (null): its role and words with the same facts.
+_AT_JS = r"""
+(point) => {
+  let root = document, found = null, x = point ? point[0] : 0, y = point ? point[1] : 0;
+  for (;;) {
+    const next = point ? root.elementFromPoint(x, y) : root.activeElement;
+    if (!next || next === found) break;
+    found = next;
+    if (found.shadowRoot) { root = found.shadowRoot; continue; }
+    if (found.tagName !== 'IFRAME') break;
+    let inner = null;
+    try { inner = found.contentDocument; } catch (error) { inner = null; }
+    if (!inner) return {role: 'iframe', name: String(found.title || ''), where: String(found.src || 'about:srcdoc'), surface: '', levels: false, secret: ''};
+    const box = found.getBoundingClientRect();
+    x -= box.left; y -= box.top; root = inner;
+  }
+  if (!found) return null;
+  const el = found.closest('button, a, input, select, textarea, summary, label, [role=button], [role=link], [role=menuitem], [role=menuitemradio], [role=menuitemcheckbox], [role=option], [role=radio], [role=checkbox], [role=switch], [role=tab]') || found;
+  const tag = el.tagName.toLowerCase();
+  const role = el.getAttribute('role') || {a: 'link', button: 'button', select: 'combobox', textarea: 'textbox', summary: 'button',
+    input: {checkbox: 'checkbox', radio: 'radio', button: 'button', submit: 'button'}[el.type] || 'textbox'}[tag] || 'generic';
+  const named = el === document.body || el === document.documentElement ? ''
+    : el.getAttribute('aria-label') || (el.labels && el.labels[0] && el.labels[0].innerText) || (role === 'textbox' ? el.getAttribute('placeholder') : el.innerText) || (role === 'button' ? el.value : '') || '';
+  return {role, name: String(named || '').replace(/\s+/g, ' ').trim().slice(0, 160), ...(FACTS)(el)};
+}
+""".replace("FACTS", _TARGET_JS.strip())
+# A real payment's card showing on one of the sandboxes' pages.
+PAYMENT_SHOWN_JS = "() => !!document.querySelector('.approval-card[data-payment]')"
 _QUIET_JS = r"""
 ([quiet, limit]) => new Promise((done) => {
   let timer = setTimeout(finish, quiet);
@@ -1569,7 +1605,25 @@ class BrowserEngine:
             except Exception:
                 return None
             known = tab.refs.describe(ref) or ("", "")
-            return {"role": known[0], "name": known[1], "url": str(tab.page.url or ""), **dict(facts or {})}
+            facts = dict(facts or {})
+            name = known[1] or str(facts.get("said") or "")
+            return {"role": known[0], "name": name, "url": str(tab.page.url or ""), **facts}
+
+        return self._run(run, timeout=30.0)
+
+    def inspect_at(self, chat_id: str, point: tuple[float, float] | None) -> dict[str, Any] | None:
+        """What is at a point of the page, or focused (None), with the same facts as ``inspect`` (None: nothing)."""
+
+        if not self.running:
+            self.ensure_started()
+
+        async def run() -> dict[str, Any] | None:
+            tab = await self._agent_tab(self._chat(chat_id))
+            try:
+                facts = await tab.page.evaluate(_AT_JS, list(point) if point else None)
+            except Exception:
+                return None
+            return {"url": str(tab.page.url or ""), **facts} if facts else None
 
         return self._run(run, timeout=30.0)
 

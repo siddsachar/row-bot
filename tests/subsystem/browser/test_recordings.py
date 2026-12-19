@@ -506,7 +506,7 @@ def test_while_recording_clicks_and_typing_go_at_a_viewers_pace_with_the_pointer
         async def move(self, x, y, steps=1):
             typed.append(("move", f"{x},{y}"))
 
-    tab = SimpleNamespace(page=SimpleNamespace(mouse=_Mouse(), evaluate=lambda _js: _async((400, 200))))
+    tab = SimpleNamespace(page=SimpleNamespace(url="", mouse=_Mouse(), evaluate=lambda _js: _async((400, 200))))
     session = browser_tool._session_manager.get_session("conversation-a")
     monkeypatch.setattr(session, "inspect", lambda _thread, _ref: {"name": "Email", "role": "textbox"})
     monkeypatch.setattr(session, "locate", lambda _tab, _ref: _async(_Locator()))

@@ -330,7 +330,7 @@ def _message_text(message: Any) -> str:
     return content if isinstance(content, str) else ""
 
 
-def _is_persons_own(message: Any) -> bool:
+def is_persons_own(message: Any) -> bool:
     """A message the person wrote: not Row-Bot's turn context, events, notes or a delegated task."""
 
     from row_bot.turn_context import is_person_message
@@ -353,7 +353,7 @@ def person_messages(messages: Sequence[Any], limit: int = MAX_PERSON_MESSAGES) -
     for message in reversed(list(messages or [])):
         if len(found) >= limit:
             break
-        if not _is_persons_own(message):
+        if not is_persons_own(message):
             continue
         text = _clean(_message_text(message), _MAX_MESSAGE_CHARS)
         if text:

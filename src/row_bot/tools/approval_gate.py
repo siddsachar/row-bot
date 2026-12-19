@@ -59,6 +59,7 @@ APPROVAL_DENIED = "Approval: asked; denied by you — did not run"
 APPROVAL_FULL_AUTONOMY = "Approval: allowed by Hands-off"
 APPROVAL_CHANGED = "Approval: asked; what you approved has changed since — did not run"
 APPROVAL_ALLOWED_IN_CHAT = "Approval: allowed by you for this chat"
+APPROVAL_SANDBOX_USE = "Approval: allowed by you for this sandbox"
 REVIEWER_APPROVAL = "Approval: approved by the reviewer"
 APPROVAL_REVIEWED_SCRIPT_CHANGED = "Approval: approved by the reviewer; the script changed after the review — did not run"
 _APPROVAL_PREFIX = "Approval: "
@@ -87,6 +88,12 @@ def nobody_to_ask() -> Iterator[None]:
         yield
     finally:
         _nobody_to_ask = earlier
+
+
+def asks_nobody() -> bool:
+    """A headless run: whatever is asked is answered no, by nobody."""
+
+    return _nobody_to_ask
 
 
 def refused_for_nobody(notes: Iterable[dict[str, Any]]) -> bool:
@@ -383,6 +390,18 @@ def approval_not_used(payload: dict[str, Any]) -> None:
     if decisions and decisions[-1] in {APPROVAL_GIVEN, APPROVAL_DENIED}:
         decisions.pop()
     _activity_note("decided", {**payload, "person_only": True}, current_approval_mode(), outcome="changed", by="person")
+
+
+def note_sandbox_use(sandbox: str, what: str) -> str:
+    """Something Row-Bot did by itself in a sandbox the person lets it use (``sandbox_use``): the result's approval
+    line, and a row in the activity log saying what, in plain words."""
+
+    payload = {"tool": "sandbox", "label": f"Used {sandbox}", "description": what, "person_only": True}
+    _scope_var.set(None)
+    _record(APPROVAL_SANDBOX_USE)
+    _activity_note("decided", payload, current_approval_mode(), outcome="allow", by="chat_grant",
+                   reason=f"You let Row-Bot use {sandbox} in this chat.")
+    return APPROVAL_SANDBOX_USE
 
 
 def person_answer(card: dict[str, Any], *, binding: str) -> Any:
