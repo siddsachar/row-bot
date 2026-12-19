@@ -220,7 +220,10 @@ def _run(name: str, text: str, carried: list[str], boundary: str, at: datetime) 
 
 
 def morning(boundary: str | None, at: datetime, settings: dict[str, Any]) -> None:
-    """The first break of the day runs the morning brief (once a day)."""
+    """The first break of the day runs the morning brief (once a day). Not in quiet hours: nothing may show it
+    then, and one made just after midnight would run out before they end. Their end is a break (``day_start``)."""
+    if timing.in_quiet_hours(at, settings):
+        return
     if (boundary not in timing.DAY_OPENERS or not settings["kinds"].get("brief")
             or store.kind_stats("brief")["quieted_at"]):
         return  # Not a day's first break, or the brief is off or went quiet: no run at all.

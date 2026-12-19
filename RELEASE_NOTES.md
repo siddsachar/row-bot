@@ -174,6 +174,17 @@ it.
   many was left out without a word, 00123 became 123, and rows far down an Excel sheet couldn't be read. (#1563)
 - **Saving on Windows** - a setting, note, chat or plugin no longer fails to save because another program, often the
   virus scanner, holds its file for a moment. Row-Bot waits up to half a second and tries again. (#1566)
+- **A data folder behind a link** - if you moved Row-Bot's data folder to another drive and left a link in its place,
+  every tool stayed off. Row-Bot now uses the folder the link leads to. (#1568)
+- **Commands and Row-Bot's private folder** - a command that reaches it by a pattern now asks too. (#1568)
+- **Documents after a restart** - finished documents stay Completed. Each start of Row-Bot marked those added in the app
+  as failed, though search still found them. Documents marked that way are put right by themselves. (#1572)
+- **Removing a cancelled or failed document** - it leaves the list at once. Row-Bot said it couldn't confirm the removal,
+  though it had worked. (#1572)
+- **The morning brief after a late night** - open Row-Bot between midnight and 01:30 and that day's brief still comes,
+  once your quiet hours are over. It used to be made in the night and ran out before it could show. (#1570)
+- **A file that was meant to be deleted** - after a reply that says a file was made and then deleted, or that a sandbox
+  made it, Row-Bot no longer takes an extra turn to look for it. (#1570)
 - **Whisper beside a cloud search model** - on a Mac, Row-Bot could close when you used Whisper and searched your
   memories or documents with a cloud search model. It no longer does. Nothing is indexed again. (#1533)
 - **Needs you** - an app package that won't load no longer empties Needs you on Home. It's listed there, beside
@@ -184,6 +195,8 @@ it.
   older one. (#1497)
 - **An open Updates page** - it follows an update that downloads in the background, and it no longer stays on loading
   bars after the restart. A page that can't read Row-Bot's newer answer reloads itself. (#1508)
+- **Going back to an older version** - Settings › Updates offers it only while that version is on your computer, and
+  says so if going back didn't work. (#1569)
 - **Going back a version** - Settings › Updates says which version you're back on, and that the newer one is still
   here to switch to. (#1508)
 - **Setup without Ollama** - the row for models on this computer names the model Row-Bot can download, instead of
@@ -281,6 +294,7 @@ it.
 - **Paths you type after `row-bot`** - `--output-dir out` or `--workspace sub` counts from the folder you're in. An
   installed Row-Bot counted from its own folder. `row-bot access --data-dir` is used, not ignored. (#1522)
 - **A failed `row-bot run` right after an update** - is no longer run a second time, and no longer undoes the update.
+- **A sandbox started by `row-bot run`** - stops when the run ends. It used to keep running, and nothing stopped it.
   (#1522)
 - **Stopping Row-Bot while it starts or closes** - Ctrl+C then, or pressed twice, no longer leaves its server running
   on a Mac or Linux. (#1522)
@@ -317,6 +331,12 @@ it.
 - **Links in bold** - a bold link in a reply shows its words, not asterisks. (#1518)
 - **Telegram and WhatsApp settings** - "Reply to voice notes with a voice note" shows before the channel has loaded.
   (#1518)
+- **Videos from pictures** - still pictures and screenshots in a video keep their own colours. Before, red could turn
+  purple and white mint. (#1571)
+- **Other shapes in the Video panel** - Make shows "Making" at once, also after a reload, and the finished video appears
+  by itself. If it can't be made, its row says why. (#1571)
+- **The sidebar in a narrow window** - in a window just over 1,024 pixels wide, its button opens it over the chat
+  instead of doing nothing, and it's open again once the window is wide. (#1571)
 - **Line endings on Windows** - saving over a file keeps its line endings. Files with Unix line endings were turned into
   Windows ones. (#1496)
 - **Memory and document search** - faster on Windows, where each search also took about 250 MB of memory for a moment.

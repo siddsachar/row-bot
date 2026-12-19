@@ -511,6 +511,9 @@ export type LiveActivity = {
   local?: boolean;
 };
 
+/** What holds the turn on screen: an approval, or Row-Bot's question. */
+export type HeldTurn = '' | 'approval' | 'question';
+
 /**
  * A local model's silent first wait (launch P1-6): it may be loading into
  * memory or reading a long prompt, and nothing reports which yet, so the line
@@ -600,6 +603,7 @@ export default function TranscriptTrace({
   computer = '',
   browser = '',
   offerBrowser = false,
+  held = '',
   children,
 }: {
   conversation: string;
@@ -614,6 +618,8 @@ export default function TranscriptTrace({
   computer?: string;
   /** What Row-Bot's browser waits on now ("Waiting for your bank"): the live step line says it. */
   browser?: string;
+  /** A saved step that still waits says so: after a reload it's here, not on the live line. */
+  held?: HeldTurn;
   /** Always-visible content anchored below the row, such as an approval. */
   children?: ReactNode;
 }) {
@@ -638,7 +644,9 @@ export default function TranscriptTrace({
     answering && !steps.length && (phase.took ?? 0) >= 1000
       ? phase.took!
       : null;
-  const waiting = Boolean(live?.waiting);
+  const waiting = live
+    ? Boolean(live.waiting)
+    : Boolean(held) && summary.pending > 0;
   const [, setTimingVersion] = useState(0);
   const signature = steps
     .map((step) => `${step.call_id}:${step.status}`)
@@ -702,7 +710,9 @@ export default function TranscriptTrace({
     computing || (live && running && !current) ? computer : '';
   // A question card holds the turn for an answer, never an approval (R7).
   const waitingWords =
-    live?.asking || (current && asksPerson(current))
+    live?.asking ||
+    (!live && held === 'question') ||
+    (current && asksPerson(current))
       ? 'Waiting for your answer'
       : 'Waiting for your approval';
   const macPermission = current && !waiting && mayWaitForMacPermission(current);
@@ -712,7 +722,7 @@ export default function TranscriptTrace({
       ? computerLine
       : live?.paused
         ? 'Paused while you use the computer'
-        : live?.waiting
+        : waiting
           ? waitingWords
           : browser && running
             ? browser

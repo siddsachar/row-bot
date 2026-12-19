@@ -115,7 +115,7 @@ export default function DocumentsPage({
       kind: 'alert',
       title: `Remove ${label}?`,
       description: listOnly
-        ? 'It never reached search, so it only leaves this list.'
+        ? 'It never reached search, so it only leaves this list. Row-Bot keeps any copy it made.'
         : 'It leaves search, and the memories Row-Bot took from it are deleted. Row-Bot keeps a recovery copy.',
       confirmLabel: 'Remove',
       onConfirm: () => void removals?.remove(id, label),

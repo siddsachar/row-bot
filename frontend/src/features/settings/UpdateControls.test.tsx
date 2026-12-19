@@ -444,6 +444,28 @@ it('offers the full installer when an update cannot be prepared in the backgroun
   expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
 });
 
+it('says after the restart that going back did not work', async () => {
+  const message =
+    "That version didn't start, or is no longer on this computer. You're still on 1.0.0.";
+  show(
+    vi.fn(async () => ({
+      ...snapshot,
+      engine: {
+        ...engine,
+        phase: 'failed' as const,
+        version: '0.9.0',
+        error: 'not_gone_back',
+        message,
+      },
+    })),
+  );
+  expect(
+    await screen.findByText('Row-Bot couldn’t go back to 0.9.0'),
+  ).toBeVisible();
+  expect(screen.getByRole('alert').textContent).toBe(message);
+  expect(screen.queryByRole('button', { name: /Go back/ })).toBeNull();
+});
+
 it('retries a failed preparation and repairs by going back a version', async () => {
   const failed: UpdateSnapshot = {
     ...snapshot,

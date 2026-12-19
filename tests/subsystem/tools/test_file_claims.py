@@ -76,6 +76,50 @@ def test_present_files_links_and_unclaimed_or_hedged_mentions_are_no_hit(workspa
     assert claimed_missing(reply, [workspace]) == []
 
 
+# The whole reply of a chat whose sandbox wrote a file and deleted it when asked (19 Dec), as the model wrote it.
+SANDBOX_REPLY = """Done. In the **approve-test** sandbox (box-bbec2eec):
+
+1. **Started** the sandbox (it had been stopped) and **opened a new chat** there in Ask mode.
+2. **Sent** your instruction: write `notes-553.txt` with the word *hello*, then delete it.
+3. The sandbox **wrote** `notes-553.txt` containing "hello", then — as Ask mode requires — **paused for approval on \
+the delete** step. I surfaced that approval decision to you rather than deciding it myself.
+4. **You approved it**, and the sandbox **deleted the file**, replying: it wrote "hello" to `notes-553.txt` and \
+removed it exactly as requested, so the file not existing now is the correct final state.
+5. I **verified** the sandbox's workspace — `notes-553.txt` is gone (only an older `notes-552.txt` remains)."""
+
+
+@pytest.mark.parametrize("reply", [
+    SANDBOX_REPLY,
+    "I wrote notes.txt with the word hello, then deleted it as you asked.",
+    "I created `notes.txt` and then **deleted the file**.",
+    "I created notes.txt. It's gone again now.",
+    "I created notes.txt. The file has been removed.",
+    "I created notes.txt with one line.\n\nnotes.txt was then deleted.",
+    "I created notes.txt. You approved the next step, so I deleted `notes.txt`.",
+    "The sandbox wrote notes.txt, and it no longer exists: `notes.txt` is no longer there.",
+    "Both steps are done: `notes.txt` is gone.\n- The sandbox wrote notes.txt\n- It asked you before the delete",
+])
+def test_a_file_the_reply_says_is_gone_is_no_hit(workspace, reply):
+    assert claimed_missing(reply, [workspace]) == []
+
+
+@pytest.mark.parametrize("reply", [
+    # Another file is the one that is gone, or an earlier one of the same name.
+    "I saved the summary to report.md and deleted draft.md.",
+    "I deleted draft.md and saved the summary to report.md.",
+    "I saved the summary to report.md. `draft.md` is gone.",
+    "I deleted the old report.md and saved the new one to report.md.",
+    "I saved report.md with the duplicate rows removed.",
+    "I saved the list to report.md and removed it from the chat.",
+    # It is said not to be, or only may be.
+    "I saved the summary to report.md. I haven't deleted report.md.",
+    "I saved the summary to report.md. It is not deleted.",
+    "I saved the summary to report.md; it can be deleted later.",
+])
+def test_a_missing_file_is_still_a_hit_when_something_else_is_gone(workspace, reply):
+    assert claimed_missing(reply, [workspace]) == ["report.md"]
+
+
 def test_a_name_in_a_second_folder_counts_as_there(workspace, tmp_path):
     code_folder = tmp_path / "app"
     (code_folder / "src").mkdir(parents=True)

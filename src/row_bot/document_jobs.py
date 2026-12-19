@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Callable, Iterator
 
-from row_bot.data_paths import get_row_bot_data_dir
+from row_bot.data_paths import get_row_bot_data_dir, under_present_name
 
 logger = logging.getLogger(__name__)
 
@@ -355,7 +355,7 @@ class DocumentJobService:
         if (not re.fullmatch(r"[a-f0-9]{64}",job.content_sha256) or job.extension not in {".pdf",".doc",".docx",".txt",".md",".html",".htm",".epub"}
                 or type(job.size_bytes) is not int or not 0 < job.size_bytes <= MAX_UPLOAD_BYTES):
             raise DocumentJobError("Invalid document parser snapshot identity")
-        source = pathlib.Path(job.staged_path).absolute()
+        source = self._saved_source(job.staged_path)
         root = self.work_root.absolute()
         def leaf(directory, name, descriptor):
             return name if descriptor is not None else directory / name
@@ -1201,10 +1201,10 @@ class DocumentJobService:
         stored_name = str(record["stored_name"])
         if pathlib.Path(stored_name).name != stored_name or "/" in stored_name or "\\" in stored_name:
             raise DocumentJobError("Invalid retained document filename")
-        source = pathlib.Path(str(record["staged_path"]))
+        source = self._saved_source(record["staged_path"])
         candidates = {self.completed_root / document_id / stored_name,
                       self.staging_root / document_id / stored_name}
-        if source.absolute() not in {path.absolute() for path in candidates}:
+        if source not in {path.absolute() for path in candidates}:
             raise DocumentJobError("Document source does not match its owned staging/completed location")
         for path in candidates:
             self._validate_source_path(path)
@@ -1247,6 +1247,10 @@ class DocumentJobService:
         if expected_hash and self._source_hash(retired) != expected_hash:
             raise DocumentJobError("Retained source changed during retirement; its copy is preserved")
         return retired
+
+    def _saved_source(self, staged_path: object) -> pathlib.Path:
+        """A saved source's path by the data folder's name now: it may have been saved by a link's."""
+        return under_present_name(str(staged_path), self.root).absolute()
 
     def _validate_source_path(self, path: pathlib.Path) -> None:
         root = self.root.absolute()
@@ -1483,7 +1487,7 @@ class DocumentJobService:
             raise DocumentJobError("Invalid document source name")
         staged = self.staging_root / job.id / job.stored_name
         completed = self.completed_root / job.id / job.stored_name
-        if pathlib.Path(job.staged_path).absolute() not in {staged.absolute(), completed.absolute()}:
+        if self._saved_source(job.staged_path) not in {staged.absolute(), completed.absolute()}:
             raise DocumentJobError("Document source is outside its owned locations")
         for path in (staged, completed):
             self._validate_source_path(path)
@@ -1597,7 +1601,7 @@ class DocumentJobService:
                 raise
 
     def _record_is_current(self, job: DocumentJob, source: pathlib.Path) -> bool:
-        if job.staged_path != str(source) or not job.searchable_at or not job.completed_at:
+        if self._saved_source(job.staged_path) != source.absolute() or not job.searchable_at or not job.completed_at:
             return False
         with contextlib.closing(self._connect()) as conn:
             record = conn.execute("SELECT * FROM document_records WHERE document_id=?", (job.id,)).fetchone()
@@ -1616,6 +1620,38 @@ class DocumentJobService:
                 )
         except Exception:
             logger.warning("Finalization failure could not be recorded; saved intent remains", exc_info=True)
+
+    def _is_finished(self, job: DocumentJob) -> bool:
+        """Its record is current and its file is in place, so nothing is left to do for it.
+
+        One that failed only with ``finalization_incomplete`` counts too: up to 5.5.1 every start marked the
+        documents added in the app that way, because it finished them again without the approval of their run.
+        """
+        completed = self.completed_root / job.id / job.stored_name
+        if (job.error_code != {"completed": "", "failed": "finalization_incomplete"}.get(job.status)
+                or not self._record_is_current(job, completed)):
+            return False
+        try:
+            self._owned_source_locations(job)
+            if job.status == "failed":
+                self._validate_source_bytes(job, completed)
+            return completed.is_file() and completed.stat().st_size == job.size_bytes
+        except (OSError, DocumentJobError):
+            return False
+
+    def _restore_completed(self, job_id: str) -> None:
+        """A finished document marked as failed is completed again, as it was, and so is its upload."""
+        with contextlib.closing(self._connect()) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute(
+                """UPDATE document_jobs SET status='completed', error_code='', error_message='', updated_at=completed_at
+                    WHERE id=? AND status='failed' AND stage='finalize' AND error_code='finalization_incomplete'
+                    AND NOT EXISTS (SELECT 1 FROM document_removals WHERE target=document_jobs.id)""", (job_id,))
+            batch = conn.execute(
+                """SELECT id FROM document_batches WHERE status='completed_with_errors'
+                    AND id=(SELECT batch_id FROM document_jobs WHERE id=?)""", (job_id,)).fetchone()
+            if batch is not None:
+                self._finalize_batch_in_connection(conn, batch["id"])
 
     def _recover_finalizations(self) -> dict[str, int]:
         counts = {"finalization_recovered": 0, "finalization_incomplete": 0}
@@ -1640,14 +1676,18 @@ class DocumentJobService:
                         continue
                     is_finalizing = job.status == "completed" or job.stage == "finalize"
                     try:
-                        if is_finalizing:
+                        if self._is_finished(job):
+                            if job.status == "failed":
+                                self._restore_completed(job.id)
+                                counts["finalization_recovered"] += 1
+                        elif is_finalizing:
                             was_current = self._record_is_current(job, self.completed_root / job.id / job.stored_name)
                             self.mark_completed(job.id)
                             counts["finalization_recovered"] += not was_current
                         else:
                             self._owned_source_locations(job)
                             if pathlib.Path(job.staged_path).is_file():
-                                self._validate_source_bytes(job, pathlib.Path(job.staged_path))
+                                self._validate_source_bytes(job, self._saved_source(job.staged_path))
                                 self.mark_searchable(job.id)
                                 counts["finalization_recovered"] += 1
                     except DocumentCancelled:
@@ -1706,7 +1746,7 @@ class DocumentJobService:
                             removed = any(item["target"] == job.id for item in current["removals"])
                             if not removed and (not record or any(record[key] != getattr(job, key) for key in (
                                     "staged_path", "content_sha256", "size_bytes", "searchable_at", "completed_at"))
-                                    or pathlib.Path(job.staged_path) != completed):
+                                    or self._saved_source(job.staged_path) != completed.absolute()):
                                 raise DocumentJobError("Document finalization remains incomplete")
                             if not removed:
                                 self._validate_source_bytes(job, completed)
@@ -1752,7 +1792,7 @@ class DocumentJobService:
                     if not 0 < job.size_bytes <= MAX_UPLOAD_BYTES:
                         raise DocumentJobError("Document source exceeds the ingestion budget")
                     if job.stage != "finalize":
-                        self._validate_source_bytes(job, pathlib.Path(job.staged_path))
+                        self._validate_source_bytes(job, self._saved_source(job.staged_path))
                         searchable = any(row["document_id"] == job.id for row in current["records"])
                         if not searchable:
                             self._retain_retry_work(job.id, validate=validate)
@@ -2000,7 +2040,7 @@ class DocumentJobService:
             # A removal receipt owns its own recovery. Do not erase a legacy
             # completed source which that operation has not yet retired.
             batch_ids = [batch_id for batch_id in batch_ids if not any(
-                pathlib.Path(str(row["staged_path"])).absolute() !=
+                self._saved_source(row["staged_path"]) !=
                 (self.completed_root / str(row["id"]) / str(row["stored_name"])).absolute()
                 for row in conn.execute("SELECT id,stored_name,staged_path FROM document_jobs WHERE batch_id=? AND status='completed'", (batch_id,))
             )]

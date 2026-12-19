@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import plistlib
 import sys
 from types import SimpleNamespace
 
@@ -171,6 +172,38 @@ def test_macos_repair_can_go_back_to_the_app_bundle(tmp_path):
     assert switcher.runnable_version(running, "5.1.0") is False
     assert switcher.rollback(running) == "5.2.0"
     assert install_layout.read_state(root).active == "5.2.0"
+
+
+@pytest.mark.parametrize(("app", "there"), [("5.2.0", True), ("5.2.1", False), (None, False)])
+def test_macos_never_goes_back_to_an_app_that_was_replaced(tmp_path, monkeypatch, app, there):
+    """The bundle's version was recorded at the first update; the person may put a newer app over it since."""
+    contents = tmp_path / "Row-Bot.app" / "Contents"
+    contents.mkdir(parents=True)
+    if app:
+        (contents / "Info.plist").write_bytes(plistlib.dumps({"CFBundleShortVersionString": app}))
+    monkeypatch.setenv("ROW_BOT_HOST_EXECUTABLE", str(contents / "MacOS" / "Row-Bot"))
+    layout = make_install(tmp_path, "5.2.1", kind=install_layout.InstallKind.MACOS)
+    state = install_layout.read_state(layout.root)
+    state.previous, state.extra[switcher.SEED_VERSION_KEY] = "5.2.0", "5.2.0"
+    install_layout.write_state(layout.root, state)
+
+    assert switcher.runnable_version(layout, "5.2.0") is there
+    if not there:
+        with pytest.raises(switcher.SwitchError):
+            switcher.rollback(layout)
+        assert install_layout.read_state(layout.root).active == "5.2.1"
+
+
+def test_the_macos_app_itself_never_offers_the_version_it_replaced(tmp_path):
+    """T37: the app put over the one that updated itself runs, and the record still names the old one."""
+    root = tmp_path / "Application Support" / "Row-Bot"
+    bundle = make_version(tmp_path / "Row-Bot.app" / "Contents", "Resources", dists={"pip": "26.0"})
+    install_layout.write_state(root, install_layout.InstallState(
+        active="5.2.1", previous="5.2.0", extra={switcher.SEED_VERSION_KEY: "5.2.0"}))
+    seed = install_layout.InstallLayout(install_layout.InstallKind.MACOS, root, "5.2.1", bundle, seed=True)
+
+    assert switcher.runnable_version(seed, "5.2.0") is False
+    assert switcher.runnable_version(seed, "5.2.1") is True
 
 
 def test_the_tray_never_bypasses_the_apps_restart_guard(tmp_path, monkeypatch):

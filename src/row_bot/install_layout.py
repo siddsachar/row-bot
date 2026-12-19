@@ -253,7 +253,8 @@ def _default_app_root(environ: Mapping[str, str]) -> Path:
     return Path(__file__).resolve().parents[2]
 
 
-def _bundle_version(bundle_contents: Path) -> str | None:
+def bundle_version(bundle_contents: Path) -> str | None:
+    """The macOS app's own version, from its ``Contents/Info.plist``."""
     import plistlib
 
     try:
@@ -291,7 +292,7 @@ def detect(
     container = version_root.parent
     if selected == "darwin" and version_root.name == "Resources" and container.name == "Contents" \
             and container.parent.suffix == ".app":
-        version = _bundle_version(container)
+        version = bundle_version(container)
         configured = str(env.get(INSTALL_ROOT_ENV) or "").strip()
         root = Path(configured).expanduser() if configured else default_install_root("darwin", env, home)
         if version is None or root is None:

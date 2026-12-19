@@ -131,8 +131,12 @@ def runnable_version(layout: InstallLayout, version: str | None) -> bool:
         return False
     if install_layout.version_runnable(layout.root, layout.kind, version):
         return True
-    if layout.kind is InstallKind.MACOS:
-        # The bundle (the seed) lives outside versions/; the tray host starts it.
+    if layout.kind is InstallKind.MACOS and not layout.seed:
+        # The bundle (the seed) lives outside versions/; the tray host starts it. The app may have been replaced
+        # since its version was recorded, so it is asked; one older than 5.3 doesn't say where it is.
+        program = os.environ.get("ROW_BOT_HOST_EXECUTABLE")
+        if program:
+            return install_layout.bundle_version(Path(program).parent.parent) == version
         state = install_layout.read_state(layout.root)
         return bool(state is not None and state.extra.get(SEED_VERSION_KEY) == version)
     return False

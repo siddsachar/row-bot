@@ -891,8 +891,11 @@ def prepare(inputs: list[Any], step: Any, folder: Path, *, stopped: Callable[[],
     drawing = sum(1 for *_rest, clip, kept in plans if clip is not None and not kept)
 
     def matched(scene: Any, item: Any, frame: Frame) -> str:
-        """The source a scene's colour is matched as (C5), or "": a screen recording, a card or a framed picture."""
-        return (item.identity or item.path) if item is not None and scene.matched and frame.framing == "full" else ""
+        """The source a scene's colour is matched as (C5), or "": a screen recording, a card, a framed picture or a
+        still one (a product photo, a logo or a screenshot keeps its own colours)."""
+        if item is None or item.info.still or not scene.matched or frame.framing != "full":
+            return ""
+        return item.identity or item.path
 
     # Footage from more than one source is matched to one look: each source's colour, from its scenes' clips.
     matching = len({matched(scene, item, frame) for scene, item, _part, _keys, frame, _clip, _kept in plans} - {""}) > 1

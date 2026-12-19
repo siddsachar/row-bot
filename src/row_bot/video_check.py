@@ -530,10 +530,12 @@ def look(sheet: bytes, lines: list[str] | None = None) -> list[Finding]:
 TARGET_SLACK = 2.0
 
 
-def _sound(info: VideoInfo, measures: Measures, target: float | None = None) -> Finding | None:
+def _sound(info: VideoInfo, measures: Measures, target: float | None = None, silent: bool = False) -> Finding | None:
     """The sound line: None when it's fine. *target*: the loudness the brand kit had this video's mix aim at, so a
-    quiet kit (broadcast, -24) is never called too quiet."""
+    quiet kit (broadcast, -24) is never called too quiet. *silent*: it was asked for without sound."""
     loudness, peak = measures.loudness, measures.peak
+    if silent and (loudness is None or loudness <= -70):
+        return Finding("Sound: none, as asked.", fix=False)
     if loudness is None:
         return Finding("Sound: none. Add a voice or music if this video should have sound.")
     quietest = QUIETEST if target is None else min(QUIETEST, target - TARGET_SLACK)
@@ -553,11 +555,12 @@ def _sound(info: VideoInfo, measures: Measures, target: float | None = None) -> 
 
 
 def checks(info: VideoInfo, measures: Measures, found: list[Finding], *, narrated: bool = False,
-           review: list[str] | None = None, target: float | None = None) -> Checks:
+           review: list[str] | None = None, target: float | None = None, silent: bool = False) -> Checks:
     """The check's lines: what needs fixing (with scenes and times), what passed, then what's worth a look. A video
-    passes when nothing needs fixing. *target*: the brand kit's loudness its mix aimed at (C6), when it had one."""
+    passes when nothing needs fixing. *target*: the brand kit's loudness its mix aimed at (C6), when it had one. *silent*:
+    it was asked for without sound."""
     lines = [f"Length {clock(info.duration)}, {info.width}×{info.height}."]
-    sound = _sound(info, measures, target)
+    sound = _sound(info, measures, target, silent)
     fixes = [sound] if sound is not None else []
     # A fade at the very start or end isn't a problem.
     inside = [(a, b) for a, b in measures.black if not (a <= 1.0 and b - a <= 1.5)

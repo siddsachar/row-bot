@@ -108,7 +108,7 @@ import {
 } from './command-receipts';
 import SafeMarkdown from './chat-parity-markdown';
 import { SkillOfferContext, useChatSkillOffers } from '../skills/skill-offers';
-import TranscriptTrace from './TranscriptTrace';
+import TranscriptTrace, { type HeldTurn } from './TranscriptTrace';
 import { writingLabel } from './tool-activity';
 import SlashPalette, { type SlashPaletteHandle } from './SlashPalette';
 import MentionPalette, { type MentionItem } from './MentionPalette';
@@ -1133,6 +1133,12 @@ export default function Conversation({
   // The person is using the computer: Row-Bot goes on by itself once they stop.
   const computerPause =
     Boolean(computer.snapshot?.active) && computer.snapshot?.state === 'paused';
+  const heldTurn: HeldTurn =
+    state.history || generation?.status !== 'waiting_approval' || computerPause
+      ? ''
+      : waitingOnQuestion
+        ? 'question'
+        : 'approval';
   // A computer step's row says what is happening, as the browser's step does.
   const computerLine = !computer.snapshot?.active
     ? ''
@@ -4014,6 +4020,7 @@ export default function Conversation({
                           latest={index === lastAssistant && !turnInFlight}
                           reasonBelow={item.row.id === signInRun}
                           computer={computerLine}
+                          held={index > turns.lastUser ? heldTurn : ''}
                           // The live browser step stands in for it while this turn runs.
                           offerBrowser={
                             turns.browser[index] &&

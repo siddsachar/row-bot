@@ -11,7 +11,7 @@ import threading
 from datetime import datetime, timedelta
 
 import pytest
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, ToolMessage
 
 from tests.contracts.client_platform.test_headless_lifecycle import command, platform  # noqa: F401
 from tests.helpers.client_platform_fakes import CheckpointCommit, ScriptedAgentStream, fixture_id
@@ -234,6 +234,56 @@ def test_a_reply_naming_a_file_that_is_there_a_link_or_an_offer_does_not_check(c
     settle(chat, fake, 1)
     assert len(fake.calls) == 1
     assert notes(chat) == []
+
+
+def stepped(text: str, tool: str, args: dict, result: str):
+    """A turn that used *tool*, then ended its reply with *text*."""
+    native_id = fixture_id("stepped:assistant")
+    step = AIMessage(content="", id=fixture_id("stepped:call"),
+                     tool_calls=[{"id": "call-1", "name": tool, "args": args}])
+    return (CheckpointCommit((step, ToolMessage(content=result, tool_call_id="call-1", name=tool,
+                                                id=fixture_id("stepped:tool")),
+                              AIMessage(content=text, id=native_id)), native_id), ("done", text))
+
+
+SANDBOX_RESULT = '"Trial" sandbox replied: I wrote launch-notes.md.'
+
+
+@pytest.mark.parametrize(("tool", "args", "result", "turns"), [
+    ("workspace_delete_file", {"file_path": "launch-notes.md"}, "File deleted successfully: launch-notes.md.", 1),
+    ("run_command", {"command": "del notes\\launch-notes.md"}, "", 1),
+    ("sandbox", {"action": "send", "message": "Write the launch notes"}, SANDBOX_RESULT, 1),
+    # A really missing file is still noticed: nothing was deleted, or the step was about another file.
+    ("workspace_delete_file", {"file_path": "launch-notes.md"}, "Error: no such file: launch-notes.md", 2),
+    ("workspace_delete_file", {"file_path": "old-launch-notes.md"}, "File deleted successfully.", 2),
+    ("run_command", {"command": "dir launch-notes.md"}, "File Not Found", 2),
+    ("sandbox", {"action": "list"}, '"Trial" sandbox is running.', 2),
+])
+def test_a_file_this_turn_deleted_or_a_sandbox_wrote_does_not_check(chat, tool, args, result, turns):
+    fake = Recording(stepped(MISSING, tool, args, result), replied("It isn't there.", "second"),
+                     replied("unused", "third"))
+    send(chat, fake, "Write up the launch notes", "notes")
+    settle(chat, fake, turns)
+    assert len(fake.calls) == turns
+
+
+def test_a_file_waiting_in_the_code_folders_sandbox_copy_does_not_check(chat, monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    from row_bot.developer import sandbox_runtime, storage, tool_context
+    folder, root = tmp_path / "app", tmp_path / "copies"
+    folder.mkdir()
+    monkeypatch.setattr(sandbox_runtime, "SANDBOX_ROOT", root)
+    copy = sandbox_runtime.sandbox_shadow_path("app-1")
+    copy.mkdir(parents=True)
+    (copy / "launch-notes.md").write_text("# Launch\n", encoding="utf-8")
+    monkeypatch.setattr(tool_context, "infer_workspace_id_from_thread", lambda _thread: "app-1")
+    monkeypatch.setattr(storage, "get_workspace",
+                        lambda _id: SimpleNamespace(id="app-1", path=str(folder), execution_mode="docker"))
+    fake = Recording(replied(MISSING, "only"), replied("unused", "extra"))
+    send(chat, fake, "Write up the launch notes", "notes")
+    settle(chat, fake, 1)
+    assert len(fake.calls) == 1
 
 
 @pytest.mark.parametrize("status", ["waiting_approval", "interrupted", "stopped"])

@@ -1,4 +1,5 @@
 import {
+  cleanup,
   fireEvent,
   render,
   screen,
@@ -1015,4 +1016,70 @@ it('plays the made video from its WebM copy in a browser without H.264 (G1)', as
     'conversation-a:g1',
     expect.any(AbortSignal),
   );
+});
+
+it('a shape that couldn’t be made says why under its name, with Make to try again', async () => {
+  // It went back to Make and said nothing, like a button that does nothing.
+  const reason =
+    "Footage can't be found: scene 1 (signup.mp4). Put it back and try again, or give it other footage.";
+  const failed = view({ export_problems: [{ shape: '9:16', reason }] });
+  const { controller } = setup(failed); // As read after a reload.
+  const shapes = await screen.findByRole('list', { name: 'Other shapes' });
+  const tall = within(shapes).getByText('Tall 9:16').closest('li')!;
+  expect(within(tall).getByRole('alert')).toHaveTextContent(reason);
+  expect(within(shapes).getAllByRole('alert')).toHaveLength(1);
+
+  const starting = view({ exports_starting: ['9:16'] });
+  Object.assign(controller, {
+    exportVideoProject: vi.fn(async () => starting),
+    videoProject: vi
+      .fn(async () => failed)
+      .mockImplementationOnce(async () => starting),
+  });
+  await userEvent.click(within(tall).getByRole('button', { name: 'Make' }));
+  expect(await within(tall).findByText('Making')).toBeVisible();
+  expect(within(tall).queryByRole('alert')).toBeNull();
+  // It fails again: the reason is back by itself.
+  expect(
+    await within(tall).findByRole('alert', {}, { timeout: 4000 }),
+  ).toHaveTextContent(reason);
+  expect(within(tall).getByRole('button', { name: 'Make' })).toBeEnabled();
+});
+
+it('another shape shows Making at once, also after the panel opens again, and its file by itself', async () => {
+  // Make showed nothing: the answer came before the export's edit was saved, and nothing read it again.
+  const made = {
+    ...view().edit!,
+    edit_id: 'edit-00000009',
+    output_name: 'Launch demo v2 9x16.mp4',
+    media_ref: 'conversation-a:tall',
+  };
+  const starting = view({ exports_starting: ['9:16'] });
+  const { controller } = setup();
+  const tall = async () =>
+    (await screen.findByText('Tall 9:16')).closest('li') as HTMLElement;
+  Object.assign(controller, {
+    exportVideoProject: vi.fn(async () => starting),
+    videoProject: vi
+      .fn(async () => view({ exports: [{ shape: '9:16', edit: made }] }))
+      .mockImplementationOnce(async () => starting),
+  });
+  await userEvent.click(
+    within(await tall()).getByRole('button', { name: 'Make' }),
+  );
+  expect(await within(await tall()).findByText('Making')).toBeVisible();
+  expect(
+    within(await tall()).queryByRole('button', { name: 'Make' }),
+  ).toBeNull();
+  expect(
+    await screen.findByRole(
+      'button',
+      { name: 'Download Tall 9:16' },
+      { timeout: 4000 },
+    ),
+  ).toBeVisible();
+
+  cleanup();
+  setup(starting); // Opened while it's being made.
+  expect(await within(await tall()).findByText('Making')).toBeVisible();
 });

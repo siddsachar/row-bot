@@ -11,6 +11,7 @@ import io
 import os
 import shutil
 import sys
+import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -126,6 +127,27 @@ def test_each_run_gets_a_fresh_throwaway_data_folder_with_counting_off(tmp_path,
     finally:
         shutil.rmtree(first, ignore_errors=True)
         shutil.rmtree(second, ignore_errors=True)
+
+
+def test_a_run_can_read_its_settings_when_the_temporary_folder_is_behind_a_link(
+        tmp_path, monkeypatch, _process_environment):
+    """As on a Mac, where /var is a link: every run failed there before it asked the model."""
+    from row_bot import tool_configuration
+
+    (tmp_path / "real").mkdir()
+    link = tmp_path / "link"
+    if sys.platform == "win32":
+        import _winapi
+
+        _winapi.CreateJunction(str(tmp_path / "real"), str(link))
+    else:
+        link.symlink_to(tmp_path / "real", target_is_directory=True)
+    monkeypatch.setattr(tempfile, "tempdir", str(link))
+
+    data_dir, throwaway = prepare_process(_options("--task", "Hi", "--model", "m", "--workspace", str(tmp_path)))
+
+    assert throwaway and data_dir.parent == (tmp_path / "real").resolve()
+    assert not tool_configuration.unreadable()
 
 
 def test_learning_is_off_in_a_throwaway_data_folder_whatever_its_default(tmp_path, monkeypatch, _process_environment):

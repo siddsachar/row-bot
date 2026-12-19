@@ -160,9 +160,10 @@ def command_ok(command: str, folder: str = "") -> bool:
 
     if has_shell_control_operator(text) or classify_command_action(text) not in _COMMAND_CLASSES:
         return False
-    from row_bot.tools.shell_tool import names_private_data
+    from row_bot.tools.command_paths import Reach
+    from row_bot.tools.shell_tool import private_data_reach
 
-    return not names_private_data(text, folder or None)
+    return private_data_reach(text, folder or None) is Reach.NO
 
 
 def _folder(value: Any) -> str:

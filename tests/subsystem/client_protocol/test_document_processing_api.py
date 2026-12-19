@@ -26,6 +26,7 @@ def providers(monkeypatch, tmp_path, queue):
     state = {"secret": "synthetic-processing-credential", "embed": [], "chat": [], "factory": [], "start": [], "usage": []}
     config = {**embedding_config.DEFAULT_CONFIG, "provider": "cloud",
         "cloud_model": "openai:text-embedding-3-small", "dimension": 1536}
+    state["config"] = config
     # Every reader of the settings, each through monkeypatch: a module first imported under the patch keeps the
     # cloud reader for the rest of the worker otherwise (document_index did, and later document searches went cloud).
     for module in (embedding_config, embedding_providers, document_index):

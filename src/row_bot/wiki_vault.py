@@ -40,7 +40,7 @@ from datetime import datetime
 from typing import Any, Literal
 
 from row_bot import file_replace
-from row_bot.data_paths import get_row_bot_data_dir
+from row_bot.data_paths import get_row_bot_data_dir, under_present_name
 
 logger = logging.getLogger(__name__)
 
@@ -77,10 +77,17 @@ def _load_config() -> dict[str, Any]:
             cfg = json.loads(raw)
             # Merge with defaults for any missing keys
             merged = {**_DEFAULT_CONFIG, **cfg}
-            return merged
+            return _by_present_name(merged)
         except (json.JSONDecodeError, OSError):
             pass
     return dict(_DEFAULT_CONFIG)
+
+
+def _by_present_name(cfg: dict[str, Any]) -> dict[str, Any]:
+    """A vault in the data folder, by that folder's name now: it may have been saved by a link's."""
+    if isinstance(cfg.get("vault_path"), str) and cfg["vault_path"]:
+        cfg["vault_path"] = str(under_present_name(cfg["vault_path"], _CONFIG_PATH.parent))
+    return cfg
 
 
 def _save_config(cfg: dict[str, Any]) -> None:
@@ -97,7 +104,7 @@ def read_control_config() -> tuple[dict, str]:
     cfg = {**_DEFAULT_CONFIG, **raw}
     if type(cfg.get("enabled")) is not bool or not isinstance(cfg.get("vault_path"), str):
         raise ValueError("wiki_unavailable")
-    return cfg, revision
+    return _by_present_name(cfg), revision
 
 
 def configure_vault(*, enabled: bool, vault_path: pathlib.Path, expected_revision: str,

@@ -68,6 +68,8 @@ import {
   closeResourcePanels,
   focusPanel,
   movePanel,
+  navigationInDrawer,
+  navigationIsRail,
   openPanel,
   panelKey,
   panelPresentation,
@@ -745,6 +747,9 @@ export default function Workspace() {
   const sideRef = usePanelRef();
   const bottomRef = usePanelRef();
   const desktop = layout.widthClass === 'desktop';
+  // Just past a tablet's width the sidebar doesn't fit beside a chat and a panel: its rail opens it as a drawer.
+  const navigationDrawer = !desktop || navigationInDrawer(layout);
+  const navigationRail = navigationIsRail(layout);
   // Phones get one 48px conversation header (back, title, ⋯); tablets keep
   // their icon actions in the same single row.
   const phone = layout.widthClass === 'phone';
@@ -1186,7 +1191,8 @@ export default function Workspace() {
               icon: <PanelLeft size={16} />,
               run: () => {
                 overlay.close();
-                update((previous) => toggleRegion(previous, 'navigation'));
+                if (navigationDrawer) openNavigationDrawer();
+                else update((previous) => toggleRegion(previous, 'navigation'));
               },
             },
           ]
@@ -1426,7 +1432,7 @@ export default function Workspace() {
   useEffect(() => bindVisualViewportState(document.documentElement), []);
   useEffect(() => {
     navRef.current?.resize(
-      desktop ? (layout.navigation.collapsed ? 48 : layout.navigation.size) : 0,
+      desktop ? (navigationRail ? 48 : layout.navigation.size) : 0,
     );
     sideRef.current?.resize(sideVisible ? layout.side.size : 0);
     bottomRef.current?.resize(bottomVisible ? layout.bottom.size : 0);
@@ -1434,7 +1440,7 @@ export default function Workspace() {
     desktop,
     sideVisible,
     bottomVisible,
-    layout.navigation.collapsed,
+    navigationRail,
     layout.navigation.size,
     layout.side.size,
     layout.bottom.size,
@@ -1450,8 +1456,8 @@ export default function Workspace() {
   function restoreColumns() {
     if (!desktop) return;
     const nav = navRef.current;
-    if (nav && nav.isCollapsed() !== layout.navigation.collapsed)
-      nav.resize(layout.navigation.collapsed ? 48 : layout.navigation.size);
+    if (nav && nav.isCollapsed() !== navigationRail)
+      nav.resize(navigationRail ? 48 : layout.navigation.size);
     const side = sideRef.current;
     if (side && side.isCollapsed() === sideVisible)
       side.resize(sideVisible ? layout.side.size : 0);
@@ -1512,6 +1518,9 @@ export default function Workspace() {
   ): PanelLayout {
     if (pixels === undefined || !Number.isFinite(pixels)) return previous;
     const collapsedSize = region === 'navigation' ? 48 : 0;
+    // A rail that only stands in for a sidebar without room is no choice to keep.
+    if (region === 'navigation' && navigationInDrawer(previous))
+      return previous;
     if (Math.abs(pixels - collapsedSize) < 0.5)
       return previous[region].collapsed
         ? previous
@@ -1869,17 +1878,15 @@ export default function Workspace() {
     <IconButton
       size="sm"
       label={
-        desktop && layout.navigation.collapsed
-          ? 'Expand navigation'
-          : 'Toggle navigation'
+        desktop && navigationRail ? 'Expand navigation' : 'Toggle navigation'
       }
       // Desktop shows and hides the sidebar in place; tablets open it as a drawer.
-      aria-expanded={desktop ? !layout.navigation.collapsed : undefined}
-      aria-haspopup={desktop ? undefined : 'dialog'}
+      aria-expanded={navigationDrawer ? undefined : !navigationRail}
+      aria-haspopup={navigationDrawer ? 'dialog' : undefined}
       onClick={() =>
-        desktop
-          ? update((previous) => toggleRegion(previous, 'navigation'))
-          : openNavigationDrawer()
+        navigationDrawer
+          ? openNavigationDrawer()
+          : update((previous) => toggleRegion(previous, 'navigation'))
       }
     >
       <PanelLeft size={16} aria-hidden />
@@ -2026,7 +2033,7 @@ export default function Workspace() {
   );
   const navigation = (inPane: boolean) => (
     <Navigation
-      showBuddy={!layout.navigation.collapsed}
+      showBuddy={!navigationRail}
       headerActions={
         inPane ? (
           <>
@@ -2064,7 +2071,7 @@ export default function Workspace() {
   return (
     <ContextHostContext.Provider value={contextHost}>
       <div
-        className={`workspace ${layout.navigation.collapsed ? 'navigation-collapsed' : ''} ${layout.panels.length > 0 ? 'has-resource-panels' : ''}`}
+        className={`workspace ${navigationRail ? 'navigation-collapsed' : ''} ${layout.panels.length > 0 ? 'has-resource-panels' : ''}`}
         data-phone-tab={phoneTab ?? undefined}
         ref={workspaceRef}
       >
@@ -2173,13 +2180,11 @@ export default function Workspace() {
             collapsible
             collapsedSize={desktop ? 48 : 0}
             className={
-              layout.navigation.collapsed
-                ? 'navigation-pane collapsed'
-                : 'navigation-pane'
+              navigationRail ? 'navigation-pane collapsed' : 'navigation-pane'
             }
           >
             {desktop &&
-              (layout.navigation.collapsed ? (
+              (navigationRail ? (
                 <NavigationRail
                   railActions={
                     <>
@@ -2197,7 +2202,7 @@ export default function Workspace() {
                 navigation(true)
               ))}
           </Panel>
-          {desktop && (
+          {!navigationDrawer && (
             <Separator
               className="resize-handle"
               aria-label="Resize navigation"

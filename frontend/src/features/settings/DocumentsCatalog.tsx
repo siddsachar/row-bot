@@ -151,10 +151,12 @@ export default function DocumentsCatalog({
         <ul className="settings-results settings-document-results">
           {page.items.map((saved) => {
             const item = fresh.get(saved.id) ?? saved;
-            const failure = documentFailure(item.status, item.error_code);
             const note = recordNotes[item.record_state];
-            // Removed: its history stays listed, but it isn't Completed and there's nothing left to remove (S5).
+            // Removed: its history stays listed, but it isn't Completed and there's nothing left to remove (S5),
+            // nor to try again.
             const removed = item.record_state === 'removed';
+            const failure =
+              !removed && documentFailure(item.status, item.error_code);
             return (
               <li
                 className="settings-document-result settings-divided"

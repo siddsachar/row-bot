@@ -194,7 +194,8 @@ def test_a_sandbox_finds_row_bots_code_from_its_own_workspace(home):
 
 def test_inside_a_sandbox_the_real_data_folder_is_private_and_the_workspace_is_its_own(home, monkeypatch):
     from row_bot.data_paths import default_workspace_root, is_private_data_path
-    from row_bot.tools.shell_tool import names_private_data
+    from row_bot.tools.command_paths import Reach
+    from row_bot.tools.shell_tool import private_data_reach
 
     real = home / "data"
     (real / "memory").mkdir(parents=True)
@@ -211,10 +212,10 @@ def test_inside_a_sandbox_the_real_data_folder_is_private_and_the_workspace_is_i
     assert not is_private_data_path(workspace / "docs" / "orders-october.csv"), "its own made-up files are its own"
     assert is_private_data_path(Path(env["ROW_BOT_DATA_DIR"]) / "threads.db")
     assert is_private_data_path(other / "notes.md"), "another sandbox's files are not"
-    assert not names_private_data(f'python -c "print(1)" "{workspace / "docs" / "orders-october.csv"}"')
-    assert names_private_data(f'type "{real / "memory" / "graph.db"}"')
-    assert names_private_data(f'type "{workspace}/../../box-other/workspace/notes.md"'), "no climbing out"
-    assert names_private_data(f'type "{other / "notes.md"}"')
+    assert private_data_reach(f'python -c "print(1)" "{workspace / "docs" / "orders-october.csv"}"') is Reach.NO
+    assert private_data_reach(f'type "{real / "memory" / "graph.db"}"') is Reach.YES
+    assert private_data_reach(f'type "{workspace}/../../box-other/workspace/notes.md"') is Reach.YES, "no climbing out"
+    assert private_data_reach(f'type "{other / "notes.md"}"') is Reach.YES
 
 
 def test_a_sandbox_starts_from_its_pack_runs_stops_resets_and_goes(fake_process, home):
@@ -1602,3 +1603,22 @@ def test_copy_diagnostics_gives_its_logs_and_settings_without_a_key_and_says_wha
     assert "line 499" in text and "line 299" not in text, "the end of a long log only"
     assert '"context_size": 65536' in text and '"port": 11434' in text
 
+
+def test_a_headless_run_stops_the_sandbox_it_started(home, fake_process, monkeypatch):
+    """Nothing else could: a run's data folder is usually gone with it, so no later start finds the sandbox."""
+    from row_bot.headless import run as headless
+
+    def uses_a_sandbox(*_args):
+        sandboxes.start(sandboxes.create("Shop", "shop").sandbox_id)
+
+    monkeypatch.setattr(headless, "_setup", lambda *_args: "test-model")
+    monkeypatch.setattr(headless, "_new_conversation", lambda *_args: "thread")
+    monkeypatch.setattr(headless, "drive", uses_a_sandbox)
+    (home / "data").mkdir(exist_ok=True)
+
+    headless.run(headless.RunOptions(task="Try it", workspace=home, model="test-model"),
+                 data_dir=home / "data", throwaway=False)
+
+    [box] = sandboxes.list_sandboxes()
+    assert len(fake_process) == 1 and box.status == "stopped"
+    assert not sandboxes.running_ports()
