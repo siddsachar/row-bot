@@ -326,15 +326,13 @@ def test_preparation_failure_has_no_receipt_and_prepared_ids_ack_exactly(platfor
             ("human", two["submission_id"], {"mid_turn": True})], "marked as arrived mid-turn, for Learning"
         assert client_queue._staged("conversation-a")[1]["messages"] == []
         assert "messages" not in agent._pre_model_trim({"messages": []}), "taken once"
-        listed = client_queue.read_queue(platform, "conversation-a", waiting=True).items
-        assert [(item.state, item.editable) for item in listed if item.id == two["submission_id"]] == [
-            ("steered", False)], "listed as read while its turn runs"
+        assert client_queue.read_queue(platform, "conversation-a", waiting=True).items == (), "read: it waits no more"
     finally:
         platform.registry.stop("conversation-a")
         barrier.release.set()
         assert handle.producer_done.wait(10)
-    listed = client_queue.read_queue(platform, "conversation-a", waiting=True).items
-    assert two["submission_id"] not in [item.id for item in listed], "the transcript shows it once its turn ends"
+    shown = [row["message_id"] for row in platform.snapshot("conversation-a")["rows"] if row["role"] == "user"]
+    assert shown[-1] == two["submission_id"], "its turn ended before the step was saved: the chat keeps it"
 
 
 @pytest.mark.parametrize("preparation_fails", [False, True])

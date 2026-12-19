@@ -10,6 +10,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
   ApprovalView,
+  AttachmentView,
   CommandReceipt,
   ConversationView as ConversationRow,
   ConversationWorkspace,
@@ -87,7 +88,7 @@ const mock = vi.hoisted(() => ({
   writeClipboard: vi.fn(),
   openExternal: vi.fn(),
   platformDiscover: vi.fn(),
-  drafts: new Map<string, { text: string; attachments: [] }>(),
+  drafts: new Map<string, { text: string; attachments: AttachmentView[] }>(),
   setDraft: vi.fn(),
   upload: vi.fn(),
   attachmentThumbnail: vi.fn(() => new Promise<Blob>(() => undefined)),
@@ -1041,6 +1042,23 @@ it('opens the Browser pane by itself once when a turn starts using the browser',
   rendered.rerender(<Conversation onPanel={onPanel} />);
   await act(async () => {});
   expect(opened()).toHaveLength(1);
+  // Nor when Row-Bot reads a message the person sent meanwhile: it is the same turn.
+  mock.state.projection = {
+    ...mock.state.projection,
+    rows: [
+      ...mock.state.projection!.rows,
+      {
+        id: 'u2',
+        message_id: 'u2',
+        role: 'user',
+        mid_turn: true,
+        blocks: [{ type: 'text', text: 'Then star it.' }],
+      },
+    ],
+  } as unknown as Snapshot;
+  rendered.rerender(<Conversation onPanel={onPanel} />);
+  await act(async () => {});
+  expect(opened()).toHaveLength(1);
   // On a narrow window the pane would cover the chat: the step's Open stays.
   rendered.unmount();
   onPanel.mockClear();
@@ -1685,6 +1703,99 @@ it('drops a send the server refused because a message waits, and offers Send now
     { submission_id: 'submission-waiting', expected_queue_revision: '2' },
     '7',
   );
+});
+
+it('queues a file with the message it was sent with, and leaves the composer empty', async () => {
+  activeConversation();
+  const notes = {
+    attachment_ref: 'conversation-a:00000000-0000-4000-8000-000000000001',
+    name: 'notes.txt',
+    mime_type: 'text/plain',
+    size_bytes: 12,
+    revision: '1',
+  } as AttachmentView;
+  mock.drafts.set('conversation-a', {
+    text: 'Use these notes',
+    attachments: [notes],
+  });
+  mock.intent.mockImplementation(
+    async (target, _type, payload, _revision, commandId) => ({
+      command_id: commandId,
+      conversation_id: target,
+      submission_id: payload.steering_id,
+      status: 'accepted',
+    }),
+  );
+  mock.waitingMessages.mockResolvedValue({
+    conversation_id: 'conversation-a',
+    generation_id: '',
+    items: [
+      {
+        ...waitingItem('Use these notes'),
+        state: 'queued',
+        attachments: [notes],
+      },
+    ],
+    has_more: false,
+  });
+  render(<Conversation onPanel={vi.fn()} />);
+  await act(async () =>
+    fireEvent.click(screen.getByRole('button', { name: 'Queue message' })),
+  );
+  expect(mock.intent.mock.calls.at(-1)!.slice(1, 3)).toEqual([
+    'conversation.steer',
+    expect.objectContaining({
+      text: 'Use these notes',
+      attachment_refs: [notes.attachment_ref],
+    }),
+  ]);
+  expect(mock.drafts.get('conversation-a')).toEqual({
+    text: '',
+    attachments: [],
+  });
+  // Its file waits with it, and nothing here takes it out.
+  const files = await screen.findByRole(
+    'list',
+    { name: 'Files sent with this message' },
+    { timeout: 2000 },
+  );
+  expect(files).toHaveTextContent('notes.txt');
+  expect(within(files).queryByRole('button', { name: /^Remove/ })).toBeNull();
+});
+
+it('shows a message in one place: waiting, or in the chat once Row-Bot read it', async () => {
+  activeConversation();
+  // The list as it was read before Row-Bot took the message.
+  mock.waitingMessages.mockResolvedValue({
+    conversation_id: 'conversation-a',
+    generation_id: '',
+    items: [{ ...waitingItem('Make it blue'), state: 'queued' }],
+    has_more: false,
+  });
+  const rendered = render(<Conversation onPanel={vi.fn()} />);
+  expect(
+    await screen.findByRole(
+      'region',
+      { name: 'Waiting messages' },
+      { timeout: 2000 },
+    ),
+  ).toHaveTextContent('Make it blue');
+  mock.state.projection = {
+    ...mock.state.projection,
+    rows: [
+      ...mock.state.projection!.rows,
+      {
+        id: 'user:submission:submission-waiting',
+        message_id: 'submission-waiting',
+        role: 'user',
+        mid_turn: true,
+        blocks: [{ type: 'text', text: 'Make it blue' }],
+      },
+    ],
+  } as unknown as Snapshot;
+  rendered.rerender(<Conversation onPanel={vi.fn()} />);
+  expect(screen.queryByRole('region', { name: 'Waiting messages' })).toBeNull();
+  expect(screen.getAllByText('Make it blue')).toHaveLength(1);
 });
 
 it('leaves no Check message once a send is accepted, though the chat was selected again meanwhile (B107)', async () => {
@@ -3688,7 +3799,11 @@ it('checks the exact lost queue receipt after remount and run completion, preser
   expect(mock.intent).toHaveBeenCalledWith(
     'conversation-a',
     'conversation.steer',
-    { text: 'Original queued draft', steering_id: saved.steeringId },
+    {
+      text: 'Original queued draft',
+      steering_id: saved.steeringId,
+      attachment_refs: [],
+    },
     '1',
     saved.commandId,
   );
@@ -5318,6 +5433,27 @@ it('on a phone the header switches the model and starts a new chat, and only the
       .getAllByRole('toolbar')
       .map((bar) => bar.closest('article')?.getAttribute('data-message-id')),
   ).toEqual(['u2', 'a2']);
+});
+
+it('keeps a phone steady when Row-Bot has read a message and not answered it yet', async () => {
+  activeConversation();
+  mock.state.projection = {
+    ...mock.state.projection,
+    rows: [
+      row('u1', 'user', 'Plan the launch.'),
+      row('a1', 'assistant', 'I am reading the plan.'),
+      { ...row('u2', 'user', 'Add a timeline.'), mid_turn: true },
+    ],
+  } as unknown as Snapshot;
+  await act(async () => {
+    render(<ConversationView onPanel={vi.fn()} headerMenu={[]} />);
+  });
+  // The step before it is no longer the newest: no icons that go again.
+  expect(
+    screen
+      .getAllByRole('toolbar')
+      .map((bar) => bar.closest('article')?.getAttribute('data-message-id')),
+  ).toEqual(['u2']);
 });
 
 function forkable() {

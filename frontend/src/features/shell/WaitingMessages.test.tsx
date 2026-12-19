@@ -228,7 +228,10 @@ it('reads the server list on each change and never counts events (B108)', async 
     expect(result.current.items.map((value) => value.id)).toEqual(['a']);
     rerender({ refreshKey: 'event-2' });
     await act(async () => vi.advanceTimersByTimeAsync(200));
-    // Consumed: gone, whatever the event said.
+    // Consumed: it stays until the chat shows it, for a moment at most, then
+    // it's gone, whatever the event said.
+    expect(result.current.items.map((value) => value.id)).toEqual(['a']);
+    await act(async () => vi.advanceTimersByTimeAsync(3000));
     expect(result.current.items).toEqual([]);
     rerender({ refreshKey: 'event-3' });
     await act(async () => vi.advanceTimersByTimeAsync(200));
@@ -240,23 +243,36 @@ it('reads the server list on each change and never counts events (B108)', async 
   }
 });
 
-it('marks what the running turn has read, and offers nothing on it (5.3.1)', () => {
-  list(
-    waitingFrom(
-      view(item('a', 'steered', 'Use the blue logo'), item('b', 'queued')),
-      null,
-    ),
-    true,
-  );
-  const region = screen.getByRole('region', { name: 'Waiting messages' });
-  expect(region).toHaveTextContent(
-    '1 message waiting · Row-Bot reads it at its next step',
-  );
-  const [read] = screen.getAllByRole('listitem');
-  expect(read).toHaveTextContent('Use the blue logoRow-Bot read this');
-  expect(
-    within(read).queryByRole('button', { name: 'Edit' }),
-  ).not.toBeInTheDocument();
+it('drops a message the person discarded at once', async () => {
+  vi.useFakeTimers();
+  try {
+    const readWaiting = vi
+      .fn()
+      .mockResolvedValueOnce(view(item('a', 'queued'), item('b', 'queued')))
+      .mockResolvedValue(view(item('b', 'queued')));
+    const { result } = renderHook(() =>
+      useWaitingMessages({
+        conversationId: 'conversation-a',
+        refreshKey: '',
+        steeringGeneration: '',
+        readWaiting,
+        readSteering: vi.fn(),
+      }),
+    );
+    await act(async () => vi.advanceTimersByTimeAsync(200));
+    act(() => result.current.forget('a'));
+    expect(result.current.items.map((value) => value.id)).toEqual(['b']);
+    act(() => result.current.reload());
+    await act(async () => vi.advanceTimersByTimeAsync(200));
+    expect(result.current.items.map((value) => value.id)).toEqual(['b']);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('lists a message only until the running turn has read it', () => {
+  const read = view(item('a', 'steered', 'Use the blue logo'));
+  expect(waitingFrom(read, null)).toEqual([]);
 });
 
 it('says "them" while two messages wait for the running turn', () => {
@@ -266,11 +282,4 @@ it('says "them" while two messages wait for the running turn', () => {
   ).toHaveTextContent(
     '2 messages waiting · Row-Bot reads them at its next step',
   );
-});
-
-it('says so when everything waiting has been read', () => {
-  list(waitingFrom(view(item('a', 'steered')), null), true);
-  expect(
-    screen.getByRole('region', { name: 'Waiting messages' }),
-  ).toHaveTextContent('Row-Bot read your message');
 });

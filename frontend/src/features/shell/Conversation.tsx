@@ -188,6 +188,7 @@ import {
   liveTurn,
   settleFinishedSteps,
   withoutSavedAbove,
+  turnBegins,
   turnStarts,
   type TranscriptItem,
 } from './transcript-model';
@@ -1079,7 +1080,7 @@ export default function Conversation({
   // signed-in device; tapping it opens the Browser pane (N12-A).
   // The turn's tool steps settle into the transcript as they're saved, so this
   // follows the turn's own steps (settled or live), not only steps in flight.
-  const turnStart = rows.map((row) => row.role).lastIndexOf('user');
+  const turnStart = turnBegins(rows);
   const browserLive =
     Boolean(
       generation &&
@@ -2358,6 +2359,9 @@ export default function Conversation({
             {
               steering_id: claim.steeringId,
               text: captured!.value.text,
+              attachment_refs: captured!.value.attachments.map(
+                (item) => item.attachment_ref,
+              ),
             },
             state.conversation!.revision,
             claim.commandId,
@@ -2376,7 +2380,7 @@ export default function Conversation({
           controller.getSnapshot().handshake?.instance_id === instance &&
           controller.getDraft(target) === captured.value
         )
-          controller.setDraft(target, { ...captured.value, text: '' });
+          controller.setDraft(target, { text: '', attachments: [] });
         if (current()) {
           setSteeringClaim(null);
           setError('');
@@ -3111,6 +3115,7 @@ export default function Conversation({
     }
   // A phone shows message icons only under the newest answer and the
   // person's last message; the others open theirs with a long-press (D14).
+  // Once the person has sent another, the answer to it is the newest.
   let lastOwn = -1;
   for (let index = items.length - 1; index >= 0; index -= 1)
     if (
@@ -3121,7 +3126,9 @@ export default function Conversation({
       break;
     }
   const pressOnly = (index: number) =>
-    Boolean(headerMenu) && index !== lastAssistant && index !== lastOwn;
+    Boolean(headerMenu) &&
+    index !== lastOwn &&
+    (index !== lastAssistant || (turnInFlight && index < lastOwn));
   // Actions show once per assistant turn (its last row) and copy the turn.
   const turns = useMemo(() => {
     const starts = turnStarts(items);
@@ -3166,7 +3173,7 @@ export default function Conversation({
       texts,
       tools,
       browser: browserOffers(items),
-      lastUser: items.map((item) => item.row.role).lastIndexOf('user'),
+      began: turnBegins(items.map((item) => item.row)),
     };
   }, [items]);
   const newChatRef = useRef(onNewChat);
@@ -3197,6 +3204,10 @@ export default function Conversation({
       String(Boolean(generation?.quiesced)),
       state.projection?.server_epoch ?? '',
       pendingSteering?.commandId ?? '',
+      // One that Row-Bot has just read waits no more.
+      (state.projection?.rows ?? EMPTY_ROWS)
+        .filter((row) => row.mid_turn)
+        .at(-1)?.id ?? '',
     ].join(':'),
     steeringGeneration:
       turnInFlight &&
@@ -3240,6 +3251,7 @@ export default function Conversation({
           if (!fresh?.editable || fresh.text !== item.text) throw cause;
           await run(fresh.revision);
         }
+        if (action === 'remove') waiting.forget(item.id);
       } catch (cause) {
         setError(clientError(cause), () => waiting.reload());
         throw cause;
@@ -3249,7 +3261,16 @@ export default function Conversation({
     },
     [controller, id, setError, waiting],
   );
-  const nextWaiting = sendable(waiting.items, turnInFlight);
+  // One that Row-Bot has read is in the transcript: it waits no more.
+  const waitingItems = waiting.items.filter(
+    (item) =>
+      !rows.some(
+        (row) =>
+          row.message_id &&
+          item.id === (item.forAgents ? 'steering:' : '') + row.message_id,
+      ),
+  );
+  const nextWaiting = sendable(waitingItems, turnInFlight);
   const sendWaitingNow = () => {
     if (nextWaiting)
       void waitingAction('dispatch', nextWaiting).catch(() => undefined);
@@ -4020,11 +4041,11 @@ export default function Conversation({
                           latest={index === lastAssistant && !turnInFlight}
                           reasonBelow={item.row.id === signInRun}
                           computer={computerLine}
-                          held={index > turns.lastUser ? heldTurn : ''}
+                          held={index > turns.began ? heldTurn : ''}
                           // The live browser step stands in for it while this turn runs.
                           offerBrowser={
                             turns.browser[index] &&
-                            !(browserLive && index > turns.lastUser)
+                            !(browserLive && index > turns.began)
                           }
                           toolbar={turns.ends[index]}
                           pressOnly={pressOnly(index)}
@@ -4239,7 +4260,7 @@ export default function Conversation({
                         : "Your last message wasn't answered."}
                     </span>
                   </div>
-                  {!waiting.items.length && (
+                  {!waitingItems.length && (
                     <div className="turn-notice-actions">
                       <Button
                         variant="secondary"
@@ -4478,7 +4499,7 @@ export default function Conversation({
             }}
           >
             <WaitingMessages
-              items={waiting.items}
+              items={waitingItems}
               running={turnInFlight}
               busy={busy || state.status !== 'ready'}
               onAction={waitingAction}
@@ -4908,13 +4929,7 @@ export default function Conversation({
                       className="composer-queue-button"
                       aria-label="Queue message"
                       title="Queue this message for the running response (Enter)"
-                      disabled={
-                        draft.text.length > 16000 ||
-                        busy ||
-                        Boolean(pendingSteering) ||
-                        Boolean(pendingSubmit) ||
-                        Boolean(pendingResume)
-                      }
+                      disabled={draft.text.length > 16000 || sendBlocked}
                       onClick={() => void action('conversation.steer')}
                     >
                       <ListPlus size={16} aria-hidden />
