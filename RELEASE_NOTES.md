@@ -401,7 +401,7 @@ it.
 - **Several windows at once** - Row-Bot no longer freezes with three windows or side-by-side tabs showing chats. Each
   window now holds one connection to Row-Bot instead of two. (#1592)
 - **The browser in its own window** - approving a browser step works with the Browser pane popped out. Both windows
-  froze before. (#PRNUM)
+  froze before. (#1595)
 - **Line endings on Windows** - saving over a file keeps its line endings. Files with Unix line endings were turned into
   Windows ones. (#1496)
 - **Memory and document search** - faster on Windows, where each search also took about 250 MB of memory for a moment.
