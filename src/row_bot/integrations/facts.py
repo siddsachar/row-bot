@@ -33,6 +33,7 @@ BLOCKING = {
     "cleanup_incomplete": ("attention", "retry"),
     "source_removed": ("attention", "fix"),
     "source_blocked": ("attention", "fix"),
+    "package_unreadable": ("attention", "fix"),
     "package_failed": ("attention", "fix"),
     "included_attention": ("attention", "fix"),
     "missing_runtime": ("needs_runtime", "install_runtime"),
@@ -354,13 +355,15 @@ def _package(plugin: dict, validate: Callable[[], None]) -> dict:
     app = _app(apps.repository_refs(plugin.get("source_identity", "")))
     blockers = []
     for item in plugin.get("diagnostics", [])[:16]:
-        code = "source_removed" if item.get("component") == "source" else "diagnostic"
+        code = {"source": "source_removed", "unreadable": "package_unreadable"}.get(str(item.get("component")), "diagnostic")
         blockers.append(blocker(code, str(item.get("message", item.get("reason", "Unsupported component")))))
     if plugin.get("capabilities", {}).get("enable", {}).get("code") == "package_source_removed":
         blockers.append(blocker("source_removed"))
     if plugin.get("publication_pending"):
         blockers.append(blocker("change_unconfirmed", "Check the interrupted package operation before making another change."))
-    if plugin.get("health") in {"failed", "error", "load_failed"}:
+    if any(item["code"] == "package_unreadable" for item in blockers):
+        pass  # It says what to do; "failed to load" would add nothing.
+    elif plugin.get("health") in {"failed", "error", "load_failed"}:
         blockers.append(blocker("package_failed"))
     elif plugin["installed"] and (not plugin.get("setup_complete") or plugin.get("health") != "passed"):
         blockers.append(blocker("package_setup"))

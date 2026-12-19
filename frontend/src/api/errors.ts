@@ -367,6 +367,11 @@ const CATALOG: Record<string, Entry> = {
     'review',
     MCP,
   ],
+  package_unreadable: [
+    "Row-Bot can't read this package. Remove it, then add it again.",
+    'review',
+    MCP,
+  ],
   plugin_child_owned: [
     'Manage this connection through its parent package.',
     'review',
