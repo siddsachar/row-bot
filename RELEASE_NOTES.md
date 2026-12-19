@@ -170,6 +170,8 @@ it.
 
 ### Fixes
 
+- **CSV, Excel and JSON tables** - every row is counted and shown as it is in the file. Before, a row with a comma too
+  many was left out without a word, 00123 became 123, and rows far down an Excel sheet couldn't be read. (#PRNUM)
 - **Whisper beside a cloud search model** - on a Mac, Row-Bot could close when you used Whisper and searched your
   memories or documents with a cloud search model. It no longer does. Nothing is indexed again. (#1533)
 - **Needs you** - an app package that won't load no longer empties Needs you on Home. It's listed there, beside
