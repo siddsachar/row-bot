@@ -219,6 +219,8 @@ it.
   Windows' own error text. (#1586)
 - **Grok** - when your Grok plan's allowance is used up, Row-Bot now says so and links to where you see when it resets,
   in chats, for pictures and video, and in the runtime test. It used to say the account wasn't authorized. (#1581)
+- **Writing while a goal works** - when your message starts an agent, the goal's next step waits for that agent. It ran
+  beside it, which used up one of the goal's turns. (#1587)
 - **Goals with agents** - a goal whose agents finished after the reply did every step twice at once, which used up its
   turns and paid models twice as fast. It now takes one step at a time, and you see each one in the chat. (#1579)
 - **A no stays a no** - when you decline an action while an agent is still at work, Row-Bot now only tells you what the
@@ -386,6 +388,8 @@ it.
   work shows in the chat the same way. (#1582)
 - **A file you send while Row-Bot works** - it waits and is read with its message. It used to stay behind in the
   message box, and nothing said so. (#1582)
+- **A message right after Deny** - it goes like any other. Sent within a moment of answering a card, it was refused
+  with "This approval expired". (#1588)
 - **Line endings on Windows** - saving over a file keeps its line endings. Files with Unix line endings were turned into
   Windows ones. (#1496)
 - **Memory and document search** - faster on Windows, where each search also took about 250 MB of memory for a moment.
