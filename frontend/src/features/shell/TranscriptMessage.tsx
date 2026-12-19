@@ -1,4 +1,11 @@
-import { memo, useEffect, useRef, useState, type ReactNode } from 'react';
+import {
+  memo,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import { Link } from 'react-router-dom';
 import {
   MessageSquareShare,
@@ -6,6 +13,7 @@ import {
   BookOpen,
   BookmarkCheck,
   BookmarkPlus,
+  ChevronDown,
   Copy,
   CornerDownRight,
   Cpu,
@@ -29,6 +37,7 @@ import {
   MousePointerClick,
   MoreHorizontal,
   X,
+  type LucideIcon,
 } from 'lucide-react';
 import type {
   ClientError,
@@ -272,42 +281,103 @@ function runFailureDetail(notice: string) {
 }
 
 /**
- * A message from another conversation: who sent it, linked, and what it
- * said. Never the person's bubble: it isn't theirs.
+ * A message that isn't the person's, as one line like a turn's activity: who
+ * it came from, and the whole message once opened. Never their bubble.
  */
-function LinkedNote({
-  from,
-  kind,
-  text,
+function MessageStub({
+  icon: Icon,
+  title,
+  name,
+  note,
+  blocks,
   messageId,
   rowId,
 }: {
-  from: { id: string; title: string };
-  kind: 'message' | 'reply';
-  text: string;
+  icon: LucideIcon;
+  title: ReactNode;
+  /** What the button that opens it is called. */
+  name: string;
+  note: string;
+  blocks: TranscriptRow['blocks'];
   messageId?: string;
   rowId?: string;
 }) {
+  const { platform } = useRuntime();
+  const [open, setOpen] = useState(false);
+  const body = useId();
   return (
     <div
-      className="transcript-note"
+      className="activity-row message-stub"
       role="note"
-      data-note="linked"
+      data-note={note}
       data-message-id={messageId}
       data-row-id={rowId}
     >
-      <MessageSquareShare aria-hidden />
-      <span>
-        <strong>
-          {kind === 'reply' ? 'Reply from ' : 'From '}
+      <div className="activity-summary">
+        <span className="activity-summary-icon" aria-hidden>
+          <Icon />
+        </span>
+        <span className="activity-summary-text">{title}</span>
+        {/* Covers the line, so a press anywhere but the link opens it. */}
+        <button
+          type="button"
+          className="message-stub-toggle"
+          aria-label={name}
+          aria-expanded={open}
+          aria-controls={open ? body : undefined}
+          onClick={() => setOpen(!open)}
+        >
+          <ChevronDown className="activity-chevron" aria-hidden />
+        </button>
+      </div>
+      {open && (
+        <div id={body} className="message-stub-body message-text">
+          <TranscriptBlocks
+            blocks={blocks}
+            copyText={async (value) =>
+              (await platform.writeClipboard(value)).status === 'ok'
+            }
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** A message or a reply from another chat (5.3.1 C), its name opening it. */
+function LinkedNote({
+  from,
+  kind,
+  ...rest
+}: {
+  from: { id: string; title: string };
+  kind: 'message' | 'reply';
+  blocks: TranscriptRow['blocks'];
+  messageId?: string;
+  rowId?: string;
+}) {
+  const what = kind === 'reply' ? 'Reply' : 'Message';
+  return (
+    <MessageStub
+      {...rest}
+      icon={MessageSquareShare}
+      note="linked"
+      name={`${what} from ${from.title}`}
+      title={
+        <>
+          Received a {what.toLowerCase()} from{' '}
           <Link to={`/conversations/${encodeURIComponent(from.id)}`}>
             {from.title}
           </Link>
-        </strong>
-        <span className="transcript-note-body">{text}</span>
-      </span>
-    </div>
+        </>
+      }
+    />
   );
+}
+
+/** More than a few lines: it shows as a stub instead of in full. */
+function isLong(text: string) {
+  return text.length > 280 || text.split('\n').length > 4;
 }
 
 /** What a refused fork says under its control (B5). */
@@ -792,7 +862,7 @@ export const TranscriptMessage = memo(function TranscriptMessage({
             key={`${item.id}:${index}`}
             from={item}
             kind="message"
-            text={item.text}
+            blocks={[{ id: item.id, type: 'markdown', text: item.text }]}
           />
         ))}
         {row.run_retry ? (
@@ -859,20 +929,35 @@ export const TranscriptMessage = memo(function TranscriptMessage({
       </div>
     );
   if (row.note === 'linked' && row.linked_from)
-    // A message from another conversation (5.3.1 C): who sent it, linked,
-    // and what it said. Never the person's bubble: it isn't theirs.
     return (
       <LinkedNote
         from={row.linked_from}
         kind={row.linked_from.kind ?? 'message'}
-        text={visibleText(shown)}
+        blocks={shown}
         messageId={row.message_id ?? row.id}
         rowId={row.id}
       />
     );
-  if (row.note === 'agent_task' || row.note === 'agent_guidance')
+  if (row.note === 'agent_task' || row.note === 'agent_guidance') {
     // A delegated agent's thread: what the parent asked it to do, never its
     // internal handoff prompt as the person's bubble (B167).
+    const title =
+      row.note === 'agent_task'
+        ? 'Task from the parent conversation'
+        : 'Message from the parent conversation';
+    const words = visibleText(shown);
+    if (isLong(words))
+      return (
+        <MessageStub
+          icon={CornerDownRight}
+          title={title}
+          name={title}
+          note={row.note}
+          blocks={shown}
+          messageId={row.message_id ?? row.id}
+          rowId={row.id}
+        />
+      );
     return (
       <div
         className="transcript-note"
@@ -883,15 +968,12 @@ export const TranscriptMessage = memo(function TranscriptMessage({
       >
         <CornerDownRight aria-hidden />
         <span>
-          <strong>
-            {row.note === 'agent_task'
-              ? 'Task from the parent conversation'
-              : 'Message from the parent conversation'}
-          </strong>
-          <span className="transcript-note-body">{visibleText(shown)}</span>
+          <strong>{title}</strong>
+          <span className="transcript-note-body">{words}</span>
         </span>
       </div>
     );
+  }
   return (
     <article
       ref={article}

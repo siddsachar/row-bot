@@ -197,10 +197,17 @@ test('a proposed conversation starts with one tap and reads as from this chat (5
   });
   await expect(started.getByRole('button', { name: 'Open' })).toBeVisible();
   await started.getByRole('button', { name: 'Open' }).click();
-  const from = page.getByRole('note').filter({ hasText: 'From ' });
-  await expect(from).toContainText(
+  // The message it started from takes one line, and opens to the whole text.
+  const from = page
+    .getByRole('note')
+    .filter({ hasText: 'Received a message from ' });
+  const words = from.getByText(
     'Script, record and cut a 60 second demo of the browser pane.',
   );
+  await expect(from).toBeVisible();
+  await expect(words).toHaveCount(0);
+  await from.getByRole('button', { name: /^Message from / }).click();
+  await expect(words).toBeVisible();
   await expect(
     page.getByRole('button', {
       name: 'Make the 5.3 demo video (started by another conversation)',
