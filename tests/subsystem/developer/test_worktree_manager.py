@@ -162,6 +162,34 @@ def test_thread_deletion_removes_clean_worktree_but_retains_branch_and_repositor
     assert _git_out(repo, "branch", "--list", branch_name).strip()
 
 
+def test_thread_deletion_keeps_a_worktree_whose_commits_no_other_branch_has(tmp_path, monkeypatch, reload_for_data_dir):
+    _tasks, threads, storage, worktrees = _fresh_modules(tmp_path, reload_for_data_dir)
+    from row_bot.thread_cleanup import delete_thread
+
+    repo = _create_repo(tmp_path)
+    parent = storage.add_or_update_local_workspace(str(repo))
+
+    def deleted_after_a_commit(*, merged: bool):
+        thread_id = threads.create_thread(f"Merged {merged}", thread_type="code", developer_workspace_id=parent.id,
+                                          project_workspace_id=parent.id)
+        allocated = worktrees.allocate_worktree("thread", thread_id, parent.id, seed_mode="last_commit")
+        assert allocated["status"] == "active", allocated.get("error")
+        folder = Path(allocated["worktree_path"])
+        (folder / f"{merged}.md").write_text("The work", encoding="utf-8")
+        _run_git(folder, "add", ".")
+        _commit(folder)
+        if merged:
+            _run_git(repo, "merge", allocated["branch_name"])
+        return folder, delete_thread(thread_id)
+
+    folder, result = deleted_after_a_commit(merged=False)
+    assert folder.exists() and result.retained_worktree_path == str(folder)
+    assert result.warnings == ("A Developer worktree with commits not merged yet was kept.",)
+
+    folder, result = deleted_after_a_commit(merged=True)
+    assert not folder.exists() and result.retained_worktree_path == "" and result.warnings == ()
+
+
 @pytest.mark.slow
 def test_child_delete_captures_owned_allocation_before_purging_run(tmp_path, monkeypatch, reload_for_data_dir):
     _tasks, threads, storage, worktrees = _fresh_modules(tmp_path, reload_for_data_dir)

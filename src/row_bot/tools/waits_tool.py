@@ -45,7 +45,7 @@ class _WaitForInput(BaseModel):
 
 
 class _WaitStopInput(BaseModel):
-    wait_id: str = Field(description="The wait's id from waits.")
+    wait_id: str = Field(description="Its id from waits.")
 
 
 def _here() -> str:
@@ -240,8 +240,7 @@ class WaitsTool(BaseTool):
                 description=(
                     "Carry on here when something happens: a process ends, a check (CI, a deploy, a page) shows a "
                     "text, a time comes ('check back in 10 minutes'), a conversation finishes, or a watch sees a "
-                    "change (/watch, /loop). Use it, not polling or a task. Nothing runs meanwhile. Then end "
-                    "this turn."
+                    "change (/watch, /loop). Use it, not polling or a task. Then end this turn."
                 ),
                 args_schema=_WaitForInput,
             ),

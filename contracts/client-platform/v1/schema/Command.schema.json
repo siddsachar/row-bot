@@ -2215,6 +2215,43 @@
       "title": "ConversationIncognitoCommand",
       "type": "object"
     },
+    "ConversationLinkContinueCommand": {
+      "additionalProperties": false,
+      "properties": {
+        "client_session_id": {
+          "format": "uuid",
+          "title": "Client Session Id",
+          "type": "string"
+        },
+        "command_id": {
+          "format": "uuid",
+          "title": "Command Id",
+          "type": "string"
+        },
+        "expected_revision": {
+          "pattern": "^(0|[1-9][0-9]{0,19})$",
+          "title": "Expected Revision",
+          "type": "string"
+        },
+        "payload": {
+          "$ref": "#/$defs/EmptyPayload"
+        },
+        "type": {
+          "const": "conversation.link.continue",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "command_id",
+        "client_session_id",
+        "expected_revision",
+        "type",
+        "payload"
+      ],
+      "title": "ConversationLinkContinueCommand",
+      "type": "object"
+    },
     "ConversationLinkDismissCommand": {
       "additionalProperties": false,
       "properties": {
@@ -11069,6 +11106,7 @@
       "conversation.delete": "#/$defs/ConversationDeleteCommand",
       "conversation.fork": "#/$defs/ConversationForkCommand",
       "conversation.incognito": "#/$defs/ConversationIncognitoCommand",
+      "conversation.link.continue": "#/$defs/ConversationLinkContinueCommand",
       "conversation.link.dismiss": "#/$defs/ConversationLinkDismissCommand",
       "conversation.link.start": "#/$defs/ConversationLinkStartCommand",
       "conversation.pin": "#/$defs/ConversationPinCommand",
@@ -11287,6 +11325,9 @@
     },
     {
       "$ref": "#/$defs/ConversationLinkDismissCommand"
+    },
+    {
+      "$ref": "#/$defs/ConversationLinkContinueCommand"
     },
     {
       "$ref": "#/$defs/MediaSaveCommand"

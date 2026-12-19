@@ -952,7 +952,7 @@ class AgentsTool(BaseTool):
                 func=_delegate_work,
                 name="delegate_work",
                 description=(
-                    "Start a helper Agent for focused background work; use it on your own for research or "
+                    "Start a helper Agent (not a chat) for background work; use it on your own for research or "
                     "several separate items, one each. Keep working, then agent_wait(orchestration_id) before "
                     "you answer. More: agents_guide."
                 ),

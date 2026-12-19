@@ -625,6 +625,14 @@ def worktree_diff_summary(owner_kind: str, owner_id: str | None = None) -> dict[
     return summary
 
 
+def _commits_only_here(path: pathlib.Path, branch: str, base_commit: str) -> bool:
+    """Whether a worktree has commits of its own that no other branch, here or on a remote, has yet."""
+    known = [base_commit] if base_commit else []
+    count = _run_git_text(path, ["rev-list", "--count", "HEAD", "--not", *known, f"--exclude={branch}", "--branches",
+                                 "--remotes"])
+    return count.strip() != "0"
+
+
 def _delete_worktree_record(row_id: str) -> bool:
     _ensure_schema()
     from row_bot import tasks
@@ -727,10 +735,14 @@ def cleanup_thread_developer_state(
         result["changed"] += clear_thread_references(clean_thread_id)
         return result
 
-    if dirty or retained_sandbox or not bool(summary.get("ok")) or unsafe_reason:
+    unmerged = bool(summary.get("ok")) and not unsafe_reason and _commits_only_here(
+        safe_worktree_path, str(summary.get("branch") or ""), str(worktree.get("base_commit") or ""))
+    if dirty or unmerged or retained_sandbox or not bool(summary.get("ok")) or unsafe_reason:
         reason_parts = []
         if dirty:
             reason_parts.append("worktree has changes")
+        if unmerged:
+            reason_parts.append("worktree has commits no other branch has")
         if retained_sandbox:
             reason_parts.append("sandbox has unimported changes")
         if not bool(summary.get("ok")):
@@ -748,6 +760,8 @@ def cleanup_thread_developer_state(
         result["retained_sandbox"] = retained_sandbox
         if dirty:
             result["warnings"].append("A Developer worktree with changes was kept.")
+        elif unmerged:
+            result["warnings"].append("A Developer worktree with commits not merged yet was kept.")
         if retained_sandbox:
             result["warnings"].append("A Developer sandbox with unimported changes was kept.")
         if unsafe_reason:

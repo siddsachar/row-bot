@@ -308,6 +308,7 @@ OPERATIONS = (
     ("post", "/row-bot-sandboxes", "RowBotSandboxCreate", "RowBotSandboxView"),
     ("post", "/row-bot-sandboxes/{sandbox_id}/link", None, "RowBotSandboxLink"),
     ("get", "/row-bot-sandboxes/{sandbox_id}/diagnostics", None, "RowBotSandboxDiagnostics"),
+    ("get", "/sandbox-standing", None, "SandboxStanding"),
     ("get", "/row-bot-sandboxes/{sandbox_id}/items", None, "RowBotSandboxItems"),
     ("post", "/row-bot-sandboxes/{sandbox_id}/bring", "RowBotSandboxBring", "RowBotSandboxBrought"),
     ("post", "/row-bot-sandboxes/{sandbox_id}/keep", "RowBotSandboxKeepRequest", "RowBotSandboxKeepView"),

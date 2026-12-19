@@ -52,13 +52,19 @@ export function agentLive(state: AgentState) {
 }
 
 /** Status as shape, then word: a pulsing dot while working, a ring once stopped. */
-export function AgentStatus({ state }: { state: AgentState }) {
+export function AgentStatus({
+  state,
+  label = AGENT_STATE_WORDS[state],
+}: {
+  state: AgentState;
+  label?: string;
+}) {
   return (
     <StatusDot
       className="agent-status"
       tone={TONES[state]}
       pulse={state === 'working'}
-      label={AGENT_STATE_WORDS[state]}
+      label={label}
       showLabel
     />
   );

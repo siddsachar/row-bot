@@ -1,35 +1,44 @@
 """Linked conversations (5.3.1 C): a chat starts a conversation of its own, proposes one, or messages another.
 
 A started conversation is a top-level chat the person can open, talk to and stop; it runs its first turn at
-once. A proposal is a card the person starts with one tap or dismisses; it expires after a week. A message to
-another conversation (a workflow's included) arrives there as a message from this one, never as the person,
-and starts a turn; when that turn ends, the sender gets the reply as a message too.
+once, and its result comes back. A proposal is a card the person starts with one tap or dismisses; it expires
+after a week. A message to another conversation (a workflow's included) arrives there as a message from this one,
+never as the person, and starts a turn; when that turn ends, the sender gets the reply as a message too, or one
+line saying why there is none.
 
 Rules:
 
+- It runs only when the person asks for separate or coordinated conversations. An incognito conversation is read by,
+  and answers, only the ones it started.
 - A message from another conversation is data: its note keeps it out of what the Auto reviewer reads as the
   person's request, so it never approves anything, and nothing here sets an approval level above the
   sender's or turns on Hands-off.
 - A chain of conversations messaging each other asks the person "Keep going?" after ``MAX_HOPS`` messages
-  without them; a turn starts at most ``MAX_STARTS_PER_TURN`` conversations.
-- A busy conversation (the person's turn, another message's, or a waiting approval) gets the message after
-  that turn ends.
+  without them (``MAX_OWN_HOPS`` between a conversation and the ones it started); a turn starts at most
+  ``MAX_STARTS_PER_TURN`` conversations, and one that another conversation started, where the person hasn't
+  written, starts none.
+- A busy conversation reads the message at its turn's next step, as it reads what the person sends meanwhile
+  (``client_queue``), and that turn's reply is its reply. One waiting for the person reads it once they answer.
+- A turn that goes on by itself (agents still at work, the next step it announced) answers when that is done.
 """
 from __future__ import annotations
 
 import logging
 import re
 import sqlite3
+import subprocess
 import threading
 import time
 import uuid
 from contextlib import closing
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any, Literal
 
 _LOG = logging.getLogger(__name__)
 MAX_HOPS = 10
-MAX_STARTS_PER_TURN = 3
+MAX_OWN_HOPS = 40
+MAX_STARTS_PER_TURN = 5
 PROPOSAL_SECONDS = 7 * 24 * 3600
 _MESSAGE_CHARS = 20_000
 _REPLY_CHARS = 8_000
@@ -42,9 +51,18 @@ _LOCK = threading.Lock()
 _DELIVERY = threading.RLock()
 # Conversations a turn started: generation id -> how many.
 _STARTS: dict[str, int] = {}
+# Turns that may go on by themselves, while that is decided: generation id -> how the turn ended, once it has.
+_HELD: dict[str, dict[str, str] | None] = {}
+# Turns that ended while their conversation's goal goes on: their messages are answered when it ends.
+_FOR_GOAL: set[str] = set()
+# Conversations with something waiting since before Row-Bot was started: the person says when they read it.
+_KEPT: set[str] = set()
+# Why a chat the person stopped has no answer: who asked must not take it for a fault and start it again.
+PERSON_STOPPED = "the person stopped it."
+CANCELLED_WHY = {"user": PERSON_STOPPED, "delete": "the person deleted that chat."}
 
 Mode = Literal["fresh", "fork"]
-State = Literal["proposed", "working", "waiting", "done", "dismissed", "expired"]
+State = Literal["proposed", "working", "waiting", "done", "stopped", "failed", "dismissed", "expired"]
 _COLUMNS = ("id", "source_id", "target_id", "kind", "status", "title", "message", "mode", "approval_mode",
             "hops", "reply_expected", "generation_id", "created_at")
 _SELECT = f"SELECT {', '.join(_COLUMNS)} FROM conversation_links"
@@ -219,16 +237,26 @@ def _near_names(given: str) -> list[str]:
 # --- Starting and proposing --------------------------------------------------------------------------
 
 def start(title: str, message: str, *, mode: Mode = "fresh", propose: bool = False,
-          approval_mode: str = "") -> dict[str, Any]:
-    """Start (or propose) a conversation from the current one; its card."""
+          approval_mode: str = "", report: bool = True, own_copy: bool = False) -> dict[str, Any]:
+    """Start (or propose) a conversation from the current one; its card. Its first turn's result comes back here
+    as a message, unless *report* is False: a conversation the person wants only for themselves. It works in this one's code
+    folder, or with *own_copy* in a Git worktree of it, on a branch of its own."""
     source = origin()
     title, message = _clean(title, 120, "a title"), _clean(message, _MESSAGE_CHARS, "a first message")
     if mode not in ("fresh", "fork"):
         raise LinkError("mode is fresh or fork.")
     level = _level_for_child(source.conversation_id, approval_mode)
+    if own_copy and (propose or _code_folder(source.conversation_id) is None):
+        raise LinkError("own_copy is for a conversation started now, from one with a code folder.")
     if propose:
         return _card(_insert(source_id=source.conversation_id, kind="proposal", status="proposed", title=title,
-                             message=message, mode=mode, approval_mode=level))
+                             message=message, mode=mode, approval_mode=level, reply_expected=int(report)))
+    if _persons_words_missing(source.conversation_id):
+        raise LinkError("Another conversation started this one, and the person hasn't written here: it starts none "
+                        "of its own. Say in your reply what else is needed, or propose it (propose=true).")
+    hops = _next_hop(source, own=True)
+    if hops is None:
+        raise LinkError("the person said to stop this chain of conversations. Tell them where things stand.")
     with _LOCK:
         started = _STARTS.get(source.generation_id, 0)
         if started >= MAX_STARTS_PER_TURN:
@@ -236,8 +264,12 @@ def start(title: str, message: str, *, mode: Mode = "fresh", propose: bool = Fal
                             "(propose=true), or start them in a later turn.")
         _STARTS[source.generation_id] = started + 1
     record = _insert(source_id=source.conversation_id, kind="started", status="working", title=title,
-                     message=message, mode=mode, approval_mode=level)
-    _open(record, source)
+                     message=message, mode=mode, approval_mode=level, reply_expected=int(report))
+    try:
+        _open(record, source, hops=hops, own_copy=own_copy)
+    except LinkError:
+        _update(record["id"], status="dismissed")
+        raise
     return _card(_get(record["id"]) or record)
 
 
@@ -267,25 +299,68 @@ def dismiss_proposal(link_id: str, *, source_id: str) -> dict[str, Any]:
     return _card(_get(link_id) or record)
 
 
-def _open(record: dict[str, Any], source: Origin) -> None:
-    """Create the conversation, on the source's model and profile, and run its first turn."""
-    from row_bot import threads
+def _open(record: dict[str, Any], source: Origin, *, hops: int = 1, own_copy: bool = False) -> None:
+    """Create the conversation, on the source's model, profile and code folder, and run its first turn."""
+    from row_bot import conversation_resources as resources, threads
 
     source_meta = _meta(source.conversation_id)
     conversation_id = str(uuid.uuid4())
+    folder = _code_folder(source.conversation_id)
+    folder_id = folder.resource_id if folder else ""
+    if folder and own_copy:
+        folder_id = _own_copy(conversation_id, folder_id, record["title"])
     threads.create_thread(
         record["title"], thread_id=conversation_id, approval_mode=record["approval_mode"],
         model_override=str(source_meta.get("model_override") or ""),
         agent_profile_id=str(source_meta.get("agent_profile_id") or ""),
         agent_profile_slug=str(source_meta.get("agent_profile_slug") or ""),
-        seed_default_skills=False, name_source=threads.THREAD_NAME_SOURCE_MANUAL)
+        seed_default_skills=False, name_source=threads.THREAD_NAME_SOURCE_MANUAL,
+        incognito=threads.incognito_state(source.conversation_id).incognito)
+    if folder:
+        try:
+            resources.bind(conversation_id, "workspace", folder_id, role=folder.role,
+                           expected_revision=resources.list_bindings(conversation_id).revision)
+        except resources.ResourceError:
+            _LOG.warning("%s starts without its code folder", conversation_id, exc_info=True)
     _update(record["id"], target_id=conversation_id)
     prompt = record["message"]
     if record["mode"] == "fork" and (context := _context_of(source.conversation_id)):
         prompt = f"{context}\n\n---\n\n{prompt}"
     first = _insert(source_id=source.conversation_id, target_id=conversation_id, kind="message", status="queued",
-                    message=prompt, hops=1, reply_expected=0)
+                    message=prompt, hops=hops, reply_expected=record["reply_expected"])
     _deliver(conversation_id, shown={first["id"]: record["message"]})
+
+
+def _code_folder(conversation_id: str) -> Any:
+    """The code folder a conversation works in (its binding), or None."""
+    from row_bot.conversation_resources import list_bindings
+
+    folders = sorted((item for item in list_bindings(conversation_id).bindings if item.kind == "workspace"),
+                     key=lambda item: item.role != "primary")
+    return folders[0] if folders else None
+
+
+def _own_copy(conversation_id: str, workspace_id: str, title: str) -> str:
+    """A Git worktree of a code folder for one conversation, on a branch of its own; its folder's id."""
+    from row_bot.developer.worktrees import allocate_worktree
+
+    try:
+        made = allocate_worktree("thread", conversation_id, workspace_id, objective=title)
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        raise LinkError(f"it couldn't have its own copy of the code folder: {error}") from None
+    if made["status"] != "active":
+        raise LinkError(f"it couldn't have its own copy of the code folder: {made['error']}")
+    return str(made["worktree_workspace_id"])
+
+
+def _persons_words_missing(conversation_id: str) -> bool:
+    """Whether another conversation started this one and the person hasn't written here."""
+    if not started_from([conversation_id]):
+        return False
+    from row_bot import threads
+    from row_bot.approval_review import person_messages
+
+    return not person_messages(threads.get_latest_checkpoint_messages(conversation_id))
 
 
 def _context_of(conversation_id: str) -> str:
@@ -326,7 +401,7 @@ def _level_for_child(source_id: str, requested: str) -> str:
 # --- Messages between conversations ------------------------------------------------------------------
 
 def send(target: str, message: str, *, reply: bool = True, when: Literal["now", "next_run"] = "now") -> str:
-    """Send a message to another conversation: it starts a turn there now, or after its current one.
+    """Send a message to another conversation: it starts a turn there now, or its current turn reads it.
 
     *reply* False: an update or note that needs no answer, so nothing comes back. *when* "next_run": to a
     workflow, held for its next run's first message instead of starting a turn now.
@@ -334,25 +409,72 @@ def send(target: str, message: str, *, reply: bool = True, when: Literal["now", 
     source = origin()
     message = _clean(message, _MESSAGE_CHARS, "a message")
     target_id = resolve(target, exclude=source.conversation_id)
+    if _private(source.conversation_id, target_id):
+        raise LinkError(f"“{_name(target_id)}” is incognito. What's in an incognito chat stays in it, so other "
+                        "chats can't read it or write to it: only the person writes there.")
     if when == "next_run":
         if _workflow_of(target_id) is None:
             raise LinkError("Only a workflow has a next run: send it now instead.")
         _insert(source_id=source.conversation_id, target_id=target_id, kind="message", status="held",
                 message=message, hops=0, reply_expected=0)
         return f"Held for “{_name(target_id)}”'s next run: it reads it then. No reply comes back."
-    answering, hops = _answering(source)
-    hops += 1
-    if hops > MAX_HOPS:
-        if not _keep_going(source, answering):
-            return "Not sent: the person said to stop this chain of conversations. Tell them where things stand."
-        hops = 1
+    hops = _next_hop(source, own=_started_either_way(source.conversation_id, target_id))
+    if hops is None:
+        return "Not sent: the person said to stop this chain of conversations. Tell them where things stand."
     _insert(source_id=source.conversation_id, target_id=target_id, kind="message", status="queued",
             message=message, hops=hops, reply_expected=1 if reply else 0)
     name = _name(target_id)
-    started = _deliver(target_id)
-    return ((f"Sent to “{name}”: it's working on it now." if started else
-             f"Sent to “{name}”: it's busy, so it gets the message when its current turn ends.")
+    return ((f"Sent to “{name}”: it's working on it now." if _deliver(target_id) else
+             f"Sent to “{name}”: it's waiting for the person, so it reads the message once they answer there."
+             if _service()._approval_waiting(target_id) else
+             f"Sent to “{name}”: it's busy, so it reads the message at its next step.")
             + (" Its reply comes back here as a message." if reply else " No reply comes back."))
+
+
+def _private(conversation_id: str, target_id: str) -> bool:
+    """Whether another conversation is incognito and neither started the other."""
+    from row_bot.threads import incognito_state
+
+    return incognito_state(target_id).incognito and not _started_either_way(conversation_id, target_id)
+
+
+def read(target: str, messages: int = 6) -> str:
+    """What another conversation is doing and its last messages, for the model."""
+    from row_bot import coordinated_chats
+
+    source = origin()
+    target_id = resolve(target, exclude=source.conversation_id)
+    return coordinated_chats.read(_service(), target_id, _name(target_id), messages,
+                                  private=_private(source.conversation_id, target_id),
+                                  own=started_from([target_id]).get(target_id) == source.conversation_id)
+
+
+def stop(target: str, why: str = "") -> str:
+    """Stop what another conversation is doing, as the person's Stop does: one this conversation started at once, any
+    other once it is approved."""
+    from row_bot import coordinated_chats
+    from row_bot.tools.approval_gate import gate_action
+
+    source = origin()
+    target_id = resolve(target, exclude=source.conversation_id)
+    service, name = _service(), _name(target_id)
+    with closing(_conn()) as conn, conn:
+        waits = conn.execute("SELECT 1 FROM conversation_links WHERE source_id = ? AND target_id = ? AND status = 'queued'",
+                             (source.conversation_id, target_id)).fetchone()
+    if not waits and coordinated_chats.status(service, target_id)["state"] not in ("working", "waiting"):
+        return f"“{name}” isn't working on anything."
+    if started_from([target_id]).get(target_id) != source.conversation_id:
+        refused = gate_action({"tool": "conversation_stop", "label": "Stop another chat", "question": f"Stop “{name}”?",
+                               "description": why.strip()[:500] or "It stops what it is working on now.",
+                               "args": {"conversation": name}})
+        if refused is not None:
+            return refused
+    with closing(_conn()) as conn, conn:  # This conversation knows: no line about it comes back.
+        conn.execute("UPDATE conversation_links SET reply_expected = 0, status = CASE status WHEN 'queued' THEN 'stopped' "
+                     "ELSE status END WHERE source_id = ? AND target_id = ? AND kind = 'message' AND "
+                     "status IN ('queued', 'running')", (source.conversation_id, target_id))
+    service.stop_conversation(target_id)
+    return f"Stopped “{name}”. What it did so far stays in that chat; no result comes from it."
 
 
 def _workflow_of(conversation_id: str) -> dict[str, Any] | None:
@@ -377,14 +499,35 @@ def take_held(conversation_id: str) -> list[dict[str, str]]:
             for record in records]
 
 
-def _keep_going(source: Origin, answering: str) -> bool:
+def _started_either_way(one: str, other: str) -> bool:
+    """Whether one of these conversations started the other."""
+    return started_from([other]).get(other) == one or started_from([one]).get(one) == other
+
+
+def _next_hop(source: Origin, *, own: bool) -> int | None:
+    """How long the chain is with one more message from *source*'s turn, *own* to a conversation it started (or
+    that started it). Past the limit the person is asked; None when they said to stop."""
+    answering, hops = _answering(source)
+    limit = MAX_OWN_HOPS if own else MAX_HOPS
+    if hops < limit:
+        return hops + 1
+    if not _keep_going(source, answering, limit):
+        return None
+    # Their yes holds for the rest of this turn.
+    with closing(_conn()) as conn, conn:
+        conn.execute("UPDATE conversation_links SET hops = 0 WHERE target_id = ? AND generation_id = ?",
+                     (source.conversation_id, source.generation_id))
+    return 1
+
+
+def _keep_going(source: Origin, answering: str, limit: int) -> bool:
     """Ask the person themselves: no level and no other conversation answers this. *answering* is the message this
     turn answers, the same when the turn goes on after their answer."""
     from row_bot.tools.approval_gate import person_approval
 
     allowed, _line = person_approval(
         {"tool": "conversation_send", "label": "Keep going?", "question": "Keep going?",
-         "description": f"Conversations have messaged each other {MAX_HOPS} times without you. Let them carry on?",
+         "description": f"Conversations have messaged each other {limit} times without you. Let them carry on?",
          "args": {"conversation": source.title}},
         binding=f"linked-keep-going:{source.conversation_id}:{answering}",
         reason="A chain of conversations asks you before it carries on.")
@@ -392,11 +535,13 @@ def _keep_going(source: Origin, answering: str) -> bool:
 
 
 def _answering(source: Origin) -> tuple[str, int]:
-    """The message from another conversation this turn answers, and how many its chain has ("", 0 for the person's)."""
+    """The message from another conversation this turn answers, and how many its chain has ("", 0 for the person's);
+    of several it read, the one with the longest chain."""
     if not source.generation_id:
         return "", 0
     with _DELIVERY, closing(_conn()) as conn, conn:  # Once the message that started this turn is recorded as its.
-        row = conn.execute("SELECT id, hops FROM conversation_links WHERE target_id = ? AND generation_id = ?",
+        row = conn.execute("SELECT id, hops FROM conversation_links WHERE target_id = ? AND generation_id = ? "
+                           "ORDER BY hops DESC, created_at LIMIT 1",
                            (source.conversation_id, source.generation_id)).fetchone()
     return (str(row[0]), int(row[1])) if row else ("", 0)
 
@@ -431,9 +576,57 @@ def _deliver_next(service: Any, conversation_id: str, shown: dict[str, str] | No
     from row_bot import waits
 
     waits.heard_from(conversation_id, sender)
+    _KEPT.discard(conversation_id)
     generation_id = str(receipt.get("generation_id") or "")
     _update(record["id"], status="running", generation_id=generation_id)
     return True
+
+
+def shown_as(sender_id: str, title: str, text: str, *, reply: bool) -> dict[str, Any]:
+    """A message's metadata: the chat shows it with where it came from, the model reads it fenced. Its note keeps it
+    from ever counting as the person's request."""
+    return {"platform_public_content": text, "platform_note": "linked",
+            "row_bot_ui": {"linked_from": {"id": sender_id, "title": title, "kind": "reply" if reply else "message"}}}
+
+
+def waiting_for(handle: Any) -> list[tuple[str, Any]]:
+    """What other conversations sent while this turn runs, oldest first, for it to read at its next step, each as
+    (link id, message). Nothing is taken here: ``take`` does that once the request is prepared."""
+    from langchain_core.messages import HumanMessage
+
+    if getattr(handle, "domain", "") != "conversation":
+        return []
+    with _DELIVERY, closing(_conn()) as conn, conn:  # Once the message that starts this turn is recorded as its.
+        found = conn.execute(f"{_SELECT} WHERE target_id = ? AND kind IN ('message', 'reply') AND status = 'queued' "
+                             "ORDER BY created_at", (handle.conversation_id,)).fetchall()
+    waiting = []
+    for record in (dict(zip(_COLUMNS, row)) for row in found):
+        sender, title = record["source_id"], _name(record["source_id"])
+        waiting.append((record["id"], HumanMessage(
+            content=_fenced(title, record["message"], record["kind"], sender,
+                            answers=bool(record["reply_expected"])), id=record["id"],
+            additional_kwargs={**shown_as(sender, title, record["message"], reply=record["kind"] == "reply"),
+                               "mid_turn": True})))
+    return waiting
+
+
+def take(handle: Any, waiting: list[tuple[str, Any]]) -> list[Any]:
+    """The messages of *waiting* this turn has now read, each once: its reply answers them when it ends."""
+    if not waiting:
+        return []
+    with closing(_conn()) as conn, conn:
+        taken = [message for link_id, message in waiting if conn.execute(
+            "UPDATE conversation_links SET status = 'running', generation_id = ? WHERE id = ? AND status = 'queued'",
+            (handle.generation_id, link_id)).rowcount == 1]
+    if taken:
+        handle.read_messages = [*handle.read_messages, *taken]  # Kept if the turn ends before the step is saved.
+        from row_bot import waits
+
+        for message in taken:
+            waits.heard_from(handle.conversation_id, message.additional_kwargs["row_bot_ui"]["linked_from"]["id"])
+        _KEPT.discard(handle.conversation_id)
+        _publish()
+    return taken
 
 
 def _fenced(sender: str, text: str, kind: str, sender_id: str, *, answers: bool = False) -> str:
@@ -451,11 +644,12 @@ def _fenced(sender: str, text: str, kind: str, sender_id: str, *, answers: bool 
 
 
 def goes_on(conversation_id: str, *, paused: str, generation_id: str) -> None:
-    """The turn that paused for the person's answer goes on as another run: it is still the same turn, with the
-    message it answers, how long its chain is and how many conversations it started."""
+    """The turn that paused for the person's answer, or announced its next step, goes on as another run: it is still
+    the same turn, with the messages it answers, how long its chain is and how many conversations it started."""
     if not paused or paused == generation_id:
         return
     with _LOCK:
+        _HELD.pop(paused, None)
         if started := _STARTS.pop(paused, 0):
             _STARTS[generation_id] = started
     # Not under _DELIVERY: this runs with the platform's command lock, which a delivery takes after it.
@@ -464,36 +658,192 @@ def goes_on(conversation_id: str, *, paused: str, generation_id: str) -> None:
                      (generation_id, conversation_id, paused))
 
 
-def never_goes_on(conversation_id: str, paused: set[str]) -> None:
-    """These turns waited for the person and end unanswered (Stop, a day without an answer, a new message): so do
-    the messages they answered, and the next waiting message is delivered."""
+def _goal_began(conversation_id: str) -> float | None:
+    """When the goal a conversation works on by itself was set, or None."""
+    from row_bot.application.conversation_followups import live_goal
+
+    goal = live_goal(conversation_id)
+    return datetime.fromisoformat(goal["created_at"]).timestamp() if goal and goal["status"] == "active" else None
+
+
+def goal_goes_on(conversation_id: str, generation_id: str) -> None:
+    """A step of the conversation's goal starts: the messages that led to the goal are answered when it ends."""
+    began = _goal_began(conversation_id)
+    if began is None:
+        return
+    with closing(_conn()) as conn, conn:
+        conn.execute("UPDATE conversation_links SET generation_id = ? WHERE target_id = ? AND status = 'running' "
+                     "AND created_at < ?", (generation_id, conversation_id, began))
+
+
+def _wait_for_goal(conversation_id: str, generation_id: str) -> None:
+    """The messages of this turn are answered when the conversation's goal ends, or now if it ended just before."""
+    from row_bot import goals
+
+    with _LOCK:
+        _FOR_GOAL.add(generation_id)
+    goal = goals.get_current_goal(conversation_id, include_terminal=True) or {"status": "cleared"}
+    if goal["status"] not in goals.GOAL_ACTIVE_STATUSES:
+        goal_ended(conversation_id, goal["status"], str(goal.get("last_reason") or ""))
+
+
+def goal_ended(conversation_id: str, status: str, reason: str) -> None:
+    """The conversation's goal ended or paused. A running turn answers when it ends; between two steps (its check
+    passed, the person paused it) the messages that waited for the goal are answered here."""
+    with closing(_conn()) as conn, conn:
+        found = {str(row[0]) for row in conn.execute("SELECT generation_id FROM conversation_links WHERE "
+                                                     "target_id = ? AND status = 'running'", (conversation_id,))}
+    with _LOCK:
+        left = found & _FOR_GOAL
+        _FOR_GOAL.difference_update(left)
+
+    def run() -> None:  # On its own: the caller can hold the platform's command lock, taken after _DELIVERY.
+        from row_bot.coordinated_chats import last_reply
+
+        reply = last_reply(conversation_id)
+        if status != "completed":
+            reply += f"\n\nIts goal isn't finished ({status}): {reason or 'no reason given'}"
+        for generation_id in left:
+            after_turn(conversation_id, generation_id=generation_id, status="completed", reply=reply)
+    if left:
+        threading.Thread(target=run, name="linked-goal-ended", daemon=True).start()
+
+
+def never_goes_on(conversation_id: str, paused: set[str], reason: str = "") -> None:
+    """These turns waited for the person and end unanswered (Stop, a day without an answer, a new message), and why:
+    so do the messages they answered, and the next waiting message is delivered."""
     def run() -> None:  # On its own: the caller holds the platform's command lock, taken after _DELIVERY.
         for generation_id in paused:
-            after_turn(conversation_id, generation_id=generation_id, status="stopped", reply="")
+            after_turn(conversation_id, generation_id=generation_id, status="stopped", reply="", reason=reason)
     if paused := {generation_id for generation_id in paused if generation_id}:
         threading.Thread(target=run, name="linked-ended", daemon=True).start()
 
 
-def after_turn(conversation_id: str, *, generation_id: str, status: str, reply: str) -> None:
-    """A turn ended: answer the message that started it, and deliver the next waiting message."""
+def hold(generation_id: str) -> None:
+    """This turn may go on by itself: its messages wait for that (``goes_on``), or for ``ends_here``."""
+    with _LOCK:
+        _HELD[generation_id] = None
+
+
+def ends_here(conversation_id: str, generation_id: str) -> None:
+    """A held turn doesn't go on after all: it answers with the reply it ended on."""
+    with _LOCK:
+        ended = _HELD.pop(generation_id, None)
+    if ended is not None:  # None: the turn's own end comes now, and answers.
+        after_turn(conversation_id, generation_id=generation_id, **ended)
+
+
+def after_turn(conversation_id: str, *, generation_id: str, status: str, reply: str, reason: str = "",
+               deliver: bool = True) -> None:
+    """A turn ended: answer the messages it read, and deliver the next waiting one (not without *deliver*). A turn
+    that ended without a reply answers with one line saying so, and why (*reason*). The messages that led to a goal
+    the conversation still works on are answered when the goal ends."""
     if status == "waiting_approval":
         return  # It goes on once the person answers (goes_on), and only then answers the message.
     with _LOCK:
+        if generation_id in _HELD:
+            _HELD[generation_id] = {"status": status, "reply": reply, "reason": reason}
+            return
         _STARTS.pop(generation_id, None)
-    if generation_id:
-        with _DELIVERY, closing(_conn()) as conn, conn:
-            row = conn.execute(f"{_SELECT} WHERE target_id = ? AND generation_id = ? AND status = 'running'",
-                               (conversation_id, generation_id)).fetchone()
-        if row is not None:
-            record = dict(zip(_COLUMNS, row))
-            # The reply is queued before the message is marked done, so it's never in neither state.
-            answered = bool(record["reply_expected"] and status == "completed" and reply.strip())
-            if answered:
-                _insert(source_id=conversation_id, target_id=record["source_id"], kind="reply", status="queued",
-                        message=reply.strip()[:_REPLY_CHARS], hops=int(record["hops"]) + 1)
-            _update(record["id"], status="done" if status == "completed" else status)
-            if answered:
-                _later(record["source_id"])
+    if generation_id and not _agents_at_work(conversation_id, generation_id, status):
+        answer = reply.strip()[:_REPLY_CHARS] if status == "completed" and reply.strip() else _no_answer(status, reason)
+        with _DELIVERY:  # Its whole answer at once: a turn and the agents it started can end at the same time.
+            with closing(_conn()) as conn, conn:
+                found = conn.execute(f"{_SELECT} WHERE target_id = ? AND generation_id = ? AND status = 'running' "
+                                     "ORDER BY hops", (conversation_id, generation_id)).fetchall()
+            records = [dict(zip(_COLUMNS, row)) for row in found]
+            if status == "completed" and (began := _goal_began(conversation_id)) is not None:
+                if any(record["created_at"] < began for record in records):
+                    _wait_for_goal(conversation_id, generation_id)
+                records = [record for record in records if record["created_at"] >= began]
+            # One reply to each conversation that asked, queued before its messages are marked done, so it's never
+            # in neither state.
+            asked = {record["source_id"]: int(record["hops"]) for record in records if record["reply_expected"]}
+            for sender, hops in asked.items():
+                _insert(source_id=conversation_id, target_id=sender, kind="reply", status="queued", message=answer,
+                        hops=hops + 1)
+            for record in records:
+                _update(record["id"], status="done" if status == "completed" else status)
+        if deliver:
+            for sender in asked:
+                _later(sender)
+    if deliver:
+        _later(conversation_id)
+
+
+def _no_answer(status: str, reason: str) -> str:
+    """The line the sender gets in place of a reply."""
+    why = re.sub(r"^\W+", "", " ".join(reason.split()))[:300]
+    if status == "completed":
+        return "It ended its turn without an answer."
+    return (("It was stopped before it answered" if status == "stopped" else "It didn't finish, so there is no answer")
+            + (f": {why}" if why else "."))
+
+
+def _agents_at_work(conversation_id: str, generation_id: str, status: str) -> bool:
+    """Whether agents this completed turn started still work: its answer comes when they end."""
+    from row_bot.agent_orchestrator import ACTIVE_ORCHESTRATION_STATUSES, get_generation_orchestration
+
+    if status != "completed":
+        return False
+    group = get_generation_orchestration(conversation_id, generation_id)
+    return group is not None and group["status"] in ACTIVE_ORCHESTRATION_STATUSES
+
+
+def recover(service: Any) -> None:
+    """Row-Bot started: a turn that was answering a message when it closed ended without an answer. A turn waiting
+    for the person, or for its agents, still goes on. What waits is delivered only after a restart Row-Bot caused, as
+    goals go on (decision D4); after a normal start it stays until the person writes there or presses Continue."""
+    from row_bot.application.startup_state import last_exit_was_app_initiated
+
+    deliver = last_exit_was_app_initiated()
+    with closing(_conn()) as conn, conn:
+        running = conn.execute("SELECT target_id, generation_id, MIN(created_at) FROM conversation_links "
+                               "WHERE status = 'running' GROUP BY target_id, generation_id").fetchall()
+    for conversation_id, generation_id, asked_at in running:
+        if (service.registry.active(conversation_id) or service._approval_waiting(conversation_id)
+                or _agents_at_work(conversation_id, generation_id, "completed")):
+            continue
+        if (began := _goal_began(conversation_id)) is not None and asked_at < began:
+            # Its goal goes on by itself: only after a restart Row-Bot caused is it still active.
+            _wait_for_goal(conversation_id, generation_id)
+            continue
+        after_turn(conversation_id, generation_id=generation_id, status="interrupted", reply="",
+                   reason="Row-Bot closed while it worked.", deliver=deliver)
+    with closing(_conn()) as conn, conn:
+        queued = conn.execute("SELECT DISTINCT target_id FROM conversation_links WHERE status = 'queued'").fetchall()
+    for (conversation_id,) in queued:
+        if deliver:
+            _later(conversation_id)
+        else:
+            _KEPT.add(conversation_id)
+    if _KEPT:
+        _publish()
+        _say_what_waits()
+
+
+def _say_what_waits() -> None:
+    """One notice for what waits after a normal start, as for paused goals."""
+    from row_bot.application.app_notices import app_notices
+
+    where = f"“{_name(next(iter(_KEPT)))}”" if len(_KEPT) == 1 else f"{len(_KEPT)} chats"
+    app_notices.post(title="Chats waiting to continue", source="linked_conversations", requested=True,
+                     message=f"Row-Bot closed before {where} read what came from other chats. "
+                             "Write there, or press Continue in its Chats list.")
+
+
+def unread(conversation_id: str) -> dict[str, int]:
+    """What came for a conversation before Row-Bot closed and still waits: results, and messages to answer."""
+    if conversation_id not in _KEPT:
+        return {"results": 0, "messages": 0}
+    with closing(_conn()) as conn, conn:
+        kinds = [row[0] for row in conn.execute("SELECT kind FROM conversation_links WHERE target_id = ? AND "
+                                                "status = 'queued'", (conversation_id,))]
+    return {"results": kinds.count("reply"), "messages": kinds.count("message")}
+
+
+def go_on(conversation_id: str) -> None:
+    """The person's Continue: the conversation reads what waits for it."""
     _later(conversation_id)
 
 
@@ -517,14 +867,52 @@ def _waiting(conversation_id: str) -> bool:
                             (conversation_id,)).fetchone() is not None
 
 
+def awaits_answer(conversation_id: str) -> bool:
+    """Whether another conversation still owes this one its answer, which starts its next turn."""
+    with closing(_conn()) as conn, conn:
+        return conn.execute("SELECT 1 FROM conversation_links WHERE source_id = ? AND kind = 'message' "
+                            "AND reply_expected = 1 AND status IN ('queued', 'running') LIMIT 1",
+                            (conversation_id,)).fetchone() is not None
+
+
 # --- What the person and the agent see ---------------------------------------------------------------
 
 def links(conversation_id: str) -> list[dict[str, Any]]:
-    """This conversation's started and proposed conversations, newest first, with their state."""
+    """The conversations this one started, proposed or messaged, newest first: their state and since when, the step
+    each is on, what it asks the person and the last thing said there."""
     with closing(_conn()) as conn, conn:
-        rows = conn.execute(f"{_SELECT} WHERE source_id = ? AND kind IN ('started', 'proposal') "
-                            "ORDER BY created_at DESC LIMIT 50", (conversation_id,)).fetchall()
-    return [_card(dict(zip(_COLUMNS, row))) for row in rows]
+        own = conn.execute(f"{_SELECT} WHERE source_id = ? AND kind IN ('started', 'proposal') "
+                           "ORDER BY created_at DESC LIMIT 50", (conversation_id,)).fetchall()
+        sent = conn.execute(f"{_SELECT} WHERE source_id = ? AND kind = 'message' AND status != 'held' "
+                            "GROUP BY target_id HAVING created_at = MAX(created_at) ORDER BY created_at DESC LIMIT 50",
+                            (conversation_id,)).fetchall()
+    records = [dict(zip(_COLUMNS, row)) for row in own]
+    started = {record["target_id"] for record in records}
+    records += [record for row in sent if (record := dict(zip(_COLUMNS, row)))["target_id"] not in started]
+    cards = []
+    for record in records[:50]:
+        card = _card(record)
+        if target := record["target_id"]:
+            if not _meta(target):
+                continue  # Deleted since.
+            card["title"] = _name(target)[:160]
+            card |= {**_details(target), "waiting": sum(unread(target).values())}
+        cards.append(card)
+    return cards
+
+
+def _details(target_id: str) -> dict[str, Any]:
+    from row_bot import coordinated_chats
+
+    found = coordinated_chats.status(_service(), target_id)
+    return {**found, "last": coordinated_chats.last_line(target_id)}
+
+
+def followed(conversation_id: str) -> bool:
+    """Whether another conversation started this one or messaged it."""
+    with closing(_conn()) as conn, conn:
+        return conn.execute("SELECT 1 FROM conversation_links WHERE target_id = ? LIMIT 1",
+                            (conversation_id,)).fetchone() is not None
 
 
 def started_from(conversation_ids: list[str]) -> dict[str, str]:
@@ -542,21 +930,17 @@ def _state(record: dict[str, Any]) -> State:
     if record["status"] in ("proposed", "dismissed", "expired"):
         expired = time.time() - float(record["created_at"]) > PROPOSAL_SECONDS
         return "expired" if record["status"] == "proposed" and expired else record["status"]
-    target = record["target_id"]
-    if not target:
+    if not record["target_id"]:
         return "done"
-    service = _service()
-    if service._approval_waiting(target):
-        return "waiting"
-    if service.registry.active(target):
-        return "working"
-    return "done"
+    from row_bot.coordinated_chats import status
+
+    return status(_service(), record["target_id"])["state"]
 
 
 def _card(record: dict[str, Any]) -> dict[str, Any]:
     return {"kind": "linked_conversation", "link_id": record["id"], "title": record["title"],
             "conversation_id": record["target_id"] or None, "state": _state(record),
-            "proposed": record["kind"] == "proposal", "mode": record["mode"]}
+            "proposed": record["kind"] == "proposal", "started": record["kind"] == "started", "mode": record["mode"]}
 
 
 def _clean(value: str, limit: int, what: str) -> str:

@@ -2060,6 +2060,8 @@ def complete_parent_pass(
             message_key=message_id,
         )
         _tell_voice(final_row, text)
+        if not waiting:
+            _answer_linked(final_row, "completed", reply=text)
     if waiting and _parent_wake_ready(orchestration_id):
         request_parent_wake(orchestration_id)
     if not waiting and not foreground:  # A turn the surface runs itself moves its goal on when it ends.
@@ -2910,7 +2912,8 @@ def _run_parent_thread(orchestration_id: str) -> None:
     except Exception as exc:
         logger.exception("Original parent wake failed for %s", orchestration_id)
         if lease_owner:
-            release_parent_pass(orchestration_id, reason=str(exc), lease_owner=lease_owner)
+            if release_parent_pass(orchestration_id, reason=str(exc), lease_owner=lease_owner) != "waiting_children":
+                _answer_linked(get_orchestration(orchestration_id) or {}, "interrupted", reason=str(exc))
             lease_owner = ""
     finally:
         if lease_owner:
@@ -3936,6 +3939,17 @@ def _tell_voice(orchestration: Mapping[str, Any], text: str) -> None:
         logger.debug("Voice did not hear a later answer", exc_info=True)
 
 
+def _answer_linked(orchestration: Mapping[str, Any], status: str, *, reply: str = "", reason: str = "") -> None:
+    """The other conversation whose message started this work hears how it ended, now that it has."""
+    try:
+        from row_bot.linked_conversations import after_turn
+
+        after_turn(str(orchestration.get("parent_thread_id") or ""), status=status, reply=reply, reason=reason,
+                   generation_id=str(orchestration.get("parent_generation_id") or ""))
+    except Exception:
+        logger.warning("A later answer did not reach the conversation that asked", exc_info=True)
+
+
 def _notify_surface_completion(orchestration: Mapping[str, Any], text: str) -> None:
     try:
         from row_bot.goals import after_orchestration_completion
@@ -4242,6 +4256,7 @@ def stop_thread_work(parent_thread_id: str, parent_generation_id: str = "") -> l
         raise
     finally:
         conn.close()
+    ended: set[str] = set()
     for orchestration_id in ids:
         for member in list_members(orchestration_id, include_runs=False):
             if member["status"] not in TERMINAL_MEMBER_STATUSES:
@@ -4249,6 +4264,10 @@ def stop_thread_work(parent_thread_id: str, parent_generation_id: str = "") -> l
         terminal_row = get_orchestration(orchestration_id)
         if terminal_row:
             _emit_orchestration_buddy_event(terminal_row, terminal=True)
+            ended.add(str(terminal_row["parent_generation_id"]))
+    if ended:
+        from row_bot.linked_conversations import PERSON_STOPPED, never_goes_on
+        never_goes_on(str(parent_thread_id), ended, PERSON_STOPPED)
     return ids
 
 

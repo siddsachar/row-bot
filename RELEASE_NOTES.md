@@ -144,6 +144,14 @@ it.
 
 ### Chats, Tools And Answers
 
+- **Row-Bot coordinates several chats** - ask for it ("Coordinate this: three chats, each writes a section") and Row-Bot
+  plans the pieces, starts a chat for each, checks what comes back and reports to you. Results come back by themselves,
+  and so does a line saying why when a chat fails or is stopped. A busy chat reads a new message at its next step. It
+  starts chats only when you ask for that. (#1584)
+- **Chats, beside the chat** - the details beside a chat list the chats it runs: what each is doing now, what it waits
+  for and the last thing it said, with Stop beside each that is still going. (#1584)
+- **Closing Row-Bot isn't your Stop** - a goal at work when Row-Bot closes is no longer marked as stopped by you, so it
+  goes on after an update as it should. (#1584)
 - **Row-Bot can use a sandbox for you** - ask it to do something in a sandbox, and it clicks, types and approves there
   itself. It asks you once per sandbox and chat, naming what the sandbox is connected to. After your yes there are no
   more cards for that sandbox, so commands it approves there run on this computer without asking. Real payments still

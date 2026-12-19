@@ -639,6 +639,7 @@ it('reads a proposed conversation’s card at once while the reads a reply sets 
                 conversation_id: null,
                 state: 'proposed',
                 proposed: true,
+                started: false,
                 mode: 'fresh',
               },
             ],
