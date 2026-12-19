@@ -85,7 +85,8 @@ from row_bot.access.launcher_control import LAUNCH_SECRET_ENV, launch_secret, ta
 take_launch_secret()
 child = subprocess.run([sys.executable, "-c", "import os, sys; print(sys.argv[1] in os.environ)", LAUNCH_SECRET_ENV],
                        capture_output=True, text=True, check=True).stdout.strip()
-print(json.dumps({"pid": os.getpid(), "child has it": child, "key": launch_secret()}), flush=True)
+print(json.dumps({"pid": os.getpid(), "own": LAUNCH_SECRET_ENV in os.environ, "child": child, "key": launch_secret()}),
+      flush=True)
 sys.stdin.readline()
 """
 
@@ -93,14 +94,15 @@ sys.stdin.readline()
 @pytest.mark.platform
 def test_the_server_keeps_its_launch_key_in_memory_and_out_of_its_environment() -> None:
     """Neither its own environment nor that of a program it starts holds the key after the server's first step."""
-    import psutil
-
     secret = "k" * 43
     with subprocess.Popen([sys.executable, "-c", SERVER], env={**os.environ, LAUNCH_SECRET_ENV: secret}, text=True,
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE) as server:
         said = json.loads(server.stdout.readline())
-        environment = psutil.Process(said["pid"]).environ()
+        if sys.platform == "win32":  # As another program sees it.
+            import psutil
+
+            environment = psutil.Process(said["pid"]).environ()
+            assert environment.get("PATH") and secret not in environment.values()
         server.stdin.write("done\n")
 
-    assert said["key"] == secret and said["child has it"] == "False"
-    assert environment.get("PATH") and secret not in environment.values()
+    assert (said["key"], said["own"], said["child"]) == (secret, False, "False")

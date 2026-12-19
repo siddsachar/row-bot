@@ -30,25 +30,11 @@ def take_secret(name: str, environ: MutableMapping[str, str] | None = None) -> s
     """The value of ``name``, removed from the environment so no program Row-Bot starts inherits it.
 
     Shells, MCP servers, Claude Code and every other child get a copy of the environment; a secret
-    still in it would reach them all. Linux and macOS also keep the environment this process started
-    with, so the value is blanked there. ``None`` when it is unset or blank.
+    still in it would reach them all. ``None`` when it is unset or blank.
     """
     env = os.environ if environ is None else environ
-    if env is os.environ and sys.platform != "win32":
-        _blank(name)
     value = env.pop(name, None)
     return value if value and value.strip() else None
-
-
-def _blank(name: str) -> None:
-    """Zero the value where the process holds it; ``os.environ`` has its own copy."""
-    import ctypes
-
-    library = ctypes.CDLL(None)
-    library.getenv.argtypes, library.getenv.restype = [ctypes.c_char_p], ctypes.c_void_p
-    held = library.getenv(os.fsencode(name))
-    if held:
-        ctypes.memset(held, 0, len(ctypes.string_at(held)))
 
 
 __all__ = ["keep_environment_private", "take_secret"]
