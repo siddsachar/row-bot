@@ -7,10 +7,11 @@ import os
 import re
 import shutil
 import tempfile
-import time
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Protocol
+
+from row_bot import file_replace
 
 _BOMS = ((codecs.BOM_UTF8, "utf-8"), (codecs.BOM_UTF16_LE, "utf-16-le"), (codecs.BOM_UTF16_BE, "utf-16-be"))
 # One line break as the file has it; "\r\n" is never matched as two.
@@ -197,18 +198,6 @@ def _ranges(ranges: list[tuple[int, int]], more: int) -> str:
     return f"{shown} and {more} more" if more > 0 else shown
 
 
-def swap(temporary: Path, path: Path) -> None:
-    """``os.replace`` that waits while antivirus or an indexer holds a file for a moment on Windows (WinError 5 or 32)."""
-    for attempt in range(5):
-        try:
-            os.replace(temporary, path)
-            return
-        except OSError as exc:
-            if getattr(exc, "winerror", None) not in (5, 32) or attempt == 4:
-                raise
-            time.sleep(0.05 * (attempt + 1))
-
-
 def replace_file(path: Path, data: bytes) -> None:
     """Replace an existing file in one step: whoever reads it sees the old file or the new one, never half."""
     if not os.access(path, os.W_OK):
@@ -227,6 +216,6 @@ def replace_file(path: Path, data: bytes) -> None:
             except OSError:
                 pass  # Only root may give a file away; the file is then this account's, as a new one is.
         shutil.copymode(path, temporary)
-        swap(temporary, path)
+        file_replace.replace(temporary, path)
     finally:
         temporary.unlink(missing_ok=True)

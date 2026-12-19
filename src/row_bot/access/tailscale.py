@@ -25,6 +25,7 @@ from typing import Any, Callable, Mapping, Sequence
 from urllib.parse import urlsplit
 from uuid import uuid4
 
+from row_bot import file_replace
 from row_bot.access.config import AccessConfig, parse_trusted_proxy_cidrs
 from row_bot.data_paths import get_row_bot_data_dir
 
@@ -863,7 +864,7 @@ class TailscaleOwnershipStore:
                 temporary.chmod(0o600)
             except OSError:
                 pass
-            os.replace(temporary, self.path)
+            file_replace.replace(temporary, self.path)
             try:
                 self.path.chmod(0o600)
             except OSError:

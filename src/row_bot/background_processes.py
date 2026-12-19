@@ -32,6 +32,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable, Literal
 
+from row_bot import file_replace
 from row_bot.process_cancellation import kill_process_tree
 from row_bot.application.live_updates import publish as _publish_live, publishes as _publishes_live
 
@@ -305,7 +306,7 @@ def _save(record: BackgroundProcess) -> None:
         folder.mkdir(parents=True, exist_ok=True)
         partial = folder / f"{_RECORD}.{os.getpid()}.part"
         partial.write_text(json.dumps(_record_data(record)), encoding="utf-8")
-        os.replace(partial, folder / _RECORD)
+        file_replace.replace(partial, folder / _RECORD)
     except OSError:
         logger.warning("Could not save a background process record", exc_info=True)
 

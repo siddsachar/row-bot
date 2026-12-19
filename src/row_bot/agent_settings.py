@@ -11,6 +11,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Mapping
 
+from row_bot import file_replace
 from row_bot.data_paths import get_row_bot_data_dir
 
 
@@ -149,7 +150,7 @@ def save_agent_runtime_settings(
             with os.fdopen(fd, "w", encoding="utf-8") as handle:
                 json.dump(asdict(validated), handle, indent=2, sort_keys=True)
                 handle.write("\n")
-            temporary_path.replace(path)
+            file_replace.replace(temporary_path, path)
         finally:
             temporary_path.unlink(missing_ok=True)
     _notify_dispatcher()

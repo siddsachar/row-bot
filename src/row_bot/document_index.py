@@ -13,7 +13,6 @@ import pickletools
 import re
 import shutil
 import threading
-import time
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -23,6 +22,7 @@ from uuid import uuid4
 import numpy as np
 from langchain_core.documents import Document
 
+from row_bot import file_replace
 from row_bot.data_paths import get_row_bot_data_dir
 from row_bot.document_jobs import INDEX_SEGMENT_CHUNKS
 from row_bot.flat_vector_storage import (
@@ -314,27 +314,11 @@ def _read_json(path: pathlib.Path, default: Any) -> Any:
         return default
 
 
-def _replace_with_retry(
-    source: str | os.PathLike[str], target: str | os.PathLike[str]
-) -> None:
-    """Windows refuses a replace while another process (often an antivirus
-    scan of the files just written) holds one of them; a moment later it
-    succeeds."""
-    for attempt in range(5):
-        try:
-            os.replace(source, target)
-            return
-        except OSError as exc:
-            if getattr(exc, "winerror", None) not in {5, 32} or attempt == 4:
-                raise
-            time.sleep(0.05 * (attempt + 1))
-
-
 def _atomic_write_json(
     path: pathlib.Path,
     value: Any,
     *,
-    replace: Callable[[str | os.PathLike[str], str | os.PathLike[str]], None] = _replace_with_retry,
+    replace: Callable[[str | os.PathLike[str], str | os.PathLike[str]], None] = file_replace.replace,
     validate: Callable[[], None] | None = None,
 ) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -505,7 +489,7 @@ def publish_document(
     document_manifest: dict[str, Any],
     *,
     index_root: pathlib.Path = DOCUMENT_INDEX_DIR,
-    replace: Callable[[str | os.PathLike[str], str | os.PathLike[str]], None] = _replace_with_retry,
+    replace: Callable[[str | os.PathLike[str], str | os.PathLike[str]], None] = file_replace.replace,
     validate: Callable[[], None] | None = None,
 ) -> None:
     """Expose a complete immutable generation with one corpus manifest commit.
@@ -526,7 +510,7 @@ def publish_document(
         generation_dir.parent.mkdir(parents=True, exist_ok=True)
         if validate is not None:
             validate()
-        _replace_with_retry(work_document_dir, generation_dir)
+        file_replace.replace(work_document_dir, generation_dir)
 
         manifest_path = index_root / CORPUS_MANIFEST_NAME
         corpus = read_corpus_manifest(index_root)
@@ -868,7 +852,7 @@ def reset_sharded_index(
             retired = index_root.with_name(
                 f"{index_root.name}.retired-{datetime.now(UTC).strftime('%Y%m%dT%H%M%S')}"
             )
-            os.replace(index_root, retired)
+            file_replace.replace(index_root, retired)
         initialize_index(index_root)
         return retired
 

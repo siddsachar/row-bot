@@ -18,7 +18,7 @@ from functools import wraps
 from dataclasses import dataclass, field
 from datetime import datetime
 
-from row_bot import text_files
+from row_bot import file_replace, text_files
 from row_bot.developer import sandbox_egress
 from row_bot.developer.executables import resolve_docker, resolve_podman
 from row_bot.developer.state import DeveloperWorkspace
@@ -1399,7 +1399,7 @@ def _save_pending_payload(payload: dict) -> None:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             fd = None
             json.dump(payload, handle, ensure_ascii=False, indent=2)
-        tmp_path.replace(PENDING_CHANGES_PATH)
+        file_replace.replace(tmp_path, PENDING_CHANGES_PATH)
     finally:
         if fd is not None:
             os.close(fd)
@@ -1435,7 +1435,7 @@ def _save_sessions_payload(payload: dict) -> None:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             fd = None
             json.dump(payload, handle, ensure_ascii=False, indent=2)
-        tmp_path.replace(SESSIONS_PATH)
+        file_replace.replace(tmp_path, SESSIONS_PATH)
     finally:
         if fd is not None:
             os.close(fd)

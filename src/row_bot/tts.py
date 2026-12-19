@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 import numpy as np
+from row_bot import file_replace
 from row_bot.data_paths import get_row_bot_data_dir
 from row_bot.voice import languages
 from row_bot.voice.speech_policy import clean_for_speech
@@ -313,7 +314,7 @@ def _download_file(
                     progress(downloaded)
         if (size is not None and downloaded != size) or (sha256 and digest.hexdigest() != sha256):
             raise RuntimeError(f"{dest.name} didn't match the fingerprint saved in Row-Bot, so it wasn't kept.")
-        os.replace(partial, dest)
+        file_replace.replace(partial, dest)
     finally:
         partial.unlink(missing_ok=True)
 

@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
+from row_bot import file_replace
 from row_bot.developer.executables import resolve_github_cli
 from row_bot.developer.sandbox import ApprovalDecision, decide_action
 from row_bot.developer.state import ApprovalMode
@@ -215,7 +216,7 @@ def remember_pull_request(workspace_id: str, branch: str, url: str, *, title: st
         path.parent.mkdir(parents=True, exist_ok=True)
         temporary = path.with_name(f"{path.name}.{os.getpid()}.tmp")
         temporary.write_text(json.dumps(rows, ensure_ascii=False, indent=1), encoding="utf-8", newline="\n")
-        temporary.replace(path)
+        file_replace.replace(temporary, path)
     return branch_pull_request(workspace_id, branch)
 
 

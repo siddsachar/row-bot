@@ -30,6 +30,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Literal
 
+from row_bot import file_replace
 from row_bot.video_editing import ASPECTS, clock, moment_words, shape_of
 
 logger = logging.getLogger(__name__)
@@ -192,7 +193,7 @@ def _save(edit: VideoEdit) -> None:
         partial = path.with_name(f"{path.name}.{os.getpid()}.{uuid.uuid4().hex[:6]}.part")
         partial.write_text(json.dumps({name: getattr(edit, name) for name in _SAVED_FIELDS}), encoding="utf-8",
                            newline="\n")
-        os.replace(partial, path)
+        file_replace.replace(partial, path)
     except OSError:
         logger.warning("Could not save a video edit's record", exc_info=True)
 
@@ -432,7 +433,7 @@ def _copy_in(edit: VideoEdit, source: Any, ffmpeg: Any, folder: Path, name: str)
         encoding="utf-8", newline="\n")
     _set(edit, detail="Joining the recording's parts")
     _run_process(edit, ffmpeg, join_arguments(listing.name, f"{stem}-joined.mp4"), folder, "Join recording parts")
-    os.replace(folder / f"{stem}-joined.mp4", folder / name)
+    file_replace.replace(folder / f"{stem}-joined.mp4", folder / name)
     for path in [*parts[1:], listing]:
         path.unlink(missing_ok=True)
 
@@ -794,7 +795,7 @@ def _keep(cache: Path | None, made: Path, name: str) -> Path:
     if cache is None:
         return made
     cache.mkdir(parents=True, exist_ok=True)
-    os.replace(made, cache / name)
+    file_replace.replace(made, cache / name)
     return cache / name
 
 

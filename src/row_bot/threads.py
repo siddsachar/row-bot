@@ -16,6 +16,7 @@ from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
+from row_bot import file_replace
 from row_bot.data_paths import get_row_bot_data_dir
 from row_bot.approval_policy import DEFAULT_APPROVAL_MODE, normalize_approval_mode
 from row_bot.application.live_updates import publishes as _publishes_live
@@ -995,7 +996,7 @@ def save_thread_draft(thread_id: str, text: str, *, source: str = "", attachment
             temporary = path.with_name(path.name + "." + uuid.uuid4().hex + ".tmp")
             try:
                 temporary.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
-                temporary.replace(path)
+                file_replace.replace(temporary, path)
             finally:
                 temporary.unlink(missing_ok=True)
     except Exception:

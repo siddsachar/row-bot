@@ -28,6 +28,7 @@ PLATFORM_SENSITIVE = frozenset({
     "row_bot.document_jobs",
     "row_bot.ffmpeg_runtime",
     "row_bot.file_ownership",
+    "row_bot.file_replace",
     "row_bot.install_layout",
     "row_bot.launcher",
     "row_bot.learning.sandbox",

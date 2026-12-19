@@ -1,3 +1,4 @@
+import os
 from dataclasses import replace
 from uuid import uuid4
 
@@ -43,16 +44,16 @@ def test_a_skill_still_installs_when_windows_briefly_refuses_to_move_it_into_pla
     skills, = reload_for_data_dir(tmp_path, "row_bot.skills")
     reload_for_data_dir(tmp_path, "row_bot.tasks")
     monkeypatch.setattr(installer, "_clear_agent_cache", lambda: None)
-    rename, refused = pathlib.Path.rename, []
+    rename, refused = os.rename, []
 
-    def busy_once(self, target):
+    def busy_once(source, target):
         if pathlib.Path(target).name == "writing" and not refused:
-            refused.append(self)
+            refused.append(source)
             error = PermissionError(13, "Access is denied")
             error.winerror = 5  # How Windows reports it, on every platform this test runs on.
             raise error
-        return rename(self, target)
-    monkeypatch.setattr(pathlib.Path, "rename", busy_once)
+        return rename(source, target)
+    monkeypatch.setattr(os, "rename", busy_once)
     result = installer.install_bundle(bundle("Original."), enabled=False)
     assert result.success, result.message
     assert refused and "Original." in (skills.USER_SKILLS_DIR / "writing" / "SKILL.md").read_text()

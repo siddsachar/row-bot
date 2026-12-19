@@ -22,6 +22,8 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Literal
 
+from row_bot import file_replace
+
 logger = logging.getLogger(__name__)
 
 CaptionStyle = Literal["box", "clean", "bold", "title", "word"]
@@ -178,7 +180,7 @@ def save(data: dict[str, Any]) -> Brand:
     path.parent.mkdir(parents=True, exist_ok=True)
     partial = path.with_name(f"{path.name}.{os.getpid()}.{uuid.uuid4().hex[:6]}.part")
     partial.write_text(json.dumps({**asdict(brand), "kit": _KIT}), encoding="utf-8", newline="\n")
-    os.replace(partial, path)
+    file_replace.replace(partial, path)
     return brand
 
 

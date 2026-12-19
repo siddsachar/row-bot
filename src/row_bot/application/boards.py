@@ -15,6 +15,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from row_bot import file_replace
+
 MAX_PINS = 24
 _LOCK = threading.Lock()
 
@@ -43,7 +45,7 @@ def _save(pins: list[dict[str, Any]]) -> None:
     try:
         temporary.write_text(json.dumps({"pins": pins}, ensure_ascii=False, indent=1), encoding="utf-8",
                              newline="\n")
-        temporary.replace(path)
+        file_replace.replace(temporary, path)
     finally:
         temporary.unlink(missing_ok=True)
 

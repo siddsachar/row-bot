@@ -27,6 +27,8 @@ from typing import Any, Iterable, Iterator
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, Field
 
+from row_bot import file_replace
+
 logger = logging.getLogger(__name__)
 
 # About 25K tokens at the ~4 characters a token Row-Bot estimates with (Claude Code's default).
@@ -174,7 +176,7 @@ def spill(text: str, *, thread_id: str | None = None, source: str = "", external
         if not path.exists():
             partial = folder / f"{handle}.{os.getpid()}.part"
             partial.write_bytes(data)
-            os.replace(partial, path)
+            file_replace.replace(partial, path)
             _keep_newest(folder, keep=path)
         _remember_source(folder / f"{handle}.json", source=source, external=external,
                          fenced="<EXTERNAL_CONTENT" in text)
@@ -196,7 +198,7 @@ def _remember_source(path: Path, *, source: str, external: bool, fenced: bool) -
     if record != known:
         partial = path.with_name(f"{path.stem}.{os.getpid()}.part")
         partial.write_text(json.dumps(record), encoding="utf-8")
-        os.replace(partial, path)
+        file_replace.replace(partial, path)
 
 
 def _read_source(path: Path) -> dict | None:

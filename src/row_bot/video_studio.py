@@ -33,6 +33,8 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
+from row_bot import file_replace
+
 FRAMINGS = ("framed", "full")
 # A key of the camera: seconds from the scene's start (in its recording's time), where the view's middle is (0–1
 # across the picture) and how far in it is (1 is the whole picture).
@@ -724,7 +726,7 @@ def _tones(shelf: Path) -> dict[str, list[float]]:
 def _keep_tones(shelf: Path, tones: dict[str, list[float]]) -> None:
     partial = shelf / f"{TONES}.{os.getpid()}.{uuid.uuid4().hex[:6]}.part"
     partial.write_text(json.dumps(tones), encoding="utf-8", newline="\n")
-    os.replace(partial, shelf / TONES)
+    file_replace.replace(partial, shelf / TONES)
 
 
 def frame_rate(scenes: list[Any], inputs: list[Any]) -> float:
@@ -919,7 +921,7 @@ def prepare(inputs: list[Any], step: Any, folder: Path, *, stopped: Callable[[],
                         studio.add(source, begin, until, keys, frame, stopped=stopped, marks=lit)
             finally:
                 studio.close()
-            os.replace(part, clip)
+            file_replace.replace(part, clip)
             made.append("new")
             if matching:
                 noted[clip.name] = studio.tone
