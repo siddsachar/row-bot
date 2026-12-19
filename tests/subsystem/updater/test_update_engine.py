@@ -514,6 +514,50 @@ def test_after_repair_the_version_left_is_offered_again_without_downloading(tmp_
     assert switcher.held_back(newer) is None
 
 
+@pytest.mark.parametrize("gone", [True, False], ids=["its-files-are-gone", "it-does-not-start"])
+def test_going_back_that_fails_is_said_after_the_restart(tmp_path, gone):
+    import shutil
+
+    from tests.fixtures.updates import make_version
+
+    layout = make_install(tmp_path, "5.2.1")
+    old = make_version(layout.versions_dir, "5.2.0", dists={"pip": "26.0"})
+    state = install_layout.read_state(layout.root)
+    state.previous = "5.2.0"
+    install_layout.write_state(layout.root, state)
+    if layout.kind is install_layout.InstallKind.LINUX:
+        install_layout.set_linux_current(layout.root, "5.2.1")
+    assert _engine(layout, FakeTransport({})).rollback() == "5.2.0"
+    if gone:  # As the macOS host does: the version there is starts with a clean state.
+        shutil.rmtree(old)
+        install_layout.write_state(layout.root, install_layout.new_state("5.2.1"))
+        if layout.kind is install_layout.InstallKind.LINUX:
+            install_layout.set_linux_current(layout.root, "5.2.1")
+    else:
+        _launcher_gives_up(layout)
+
+    after = _engine(layout, FakeTransport({}))
+    status = after.status()
+    assert (status.phase, status.version, status.error) == ("failed", "5.2.0", "not_gone_back")
+    assert "still on 5.2.1" in status.message
+    after.acknowledge()
+    assert _engine(layout, FakeTransport({})).status().phase == "idle"
+
+
+def test_going_back_that_works_says_nothing_failed(tmp_path):
+    from tests.fixtures.updates import make_version
+
+    layout = make_install(tmp_path, "5.2.1")
+    make_version(layout.versions_dir, "5.2.0", dists={"pip": "26.0"})
+    state = install_layout.read_state(layout.root)
+    state.previous = "5.2.0"
+    install_layout.write_state(layout.root, state)
+    _engine(layout, FakeTransport({})).rollback()
+
+    older = InstallLayout(layout.kind, layout.root, "5.2.0", layout.versions_dir / "5.2.0")
+    assert _engine(older, FakeTransport({})).status().phase == "verified"
+
+
 def test_the_active_version_is_refused_before_anything_is_downloaded(tmp_path):
     layout = make_install(tmp_path)
     state = install_layout.read_state(layout.root)
