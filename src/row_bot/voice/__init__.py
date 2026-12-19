@@ -115,10 +115,11 @@ class VoiceService:
     def _ensure_whisper(self, *, allow_download: bool = True):
         if self._whisper_model is not None:
             return self._whisper_model
-        from row_bot import onnxruntime_telemetry
+        from row_bot import onnxruntime_telemetry, torch_threads
 
         # Before faster-whisper's voice filter (Silero VAD) opens an ONNX Runtime session.
         onnxruntime_telemetry.switch_off()
+        torch_threads.start()
         from faster_whisper import WhisperModel
 
         cache = whisper_cache_dir()
