@@ -81,6 +81,16 @@ def test_a_quiet_mix_a_loud_one_and_peaks_that_clip_need_fixing():
     assert not silent.passed and silent.lines[1].startswith("Sound: none.")
 
 
+def test_a_video_asked_for_without_sound_passes_and_says_so_but_one_with_sound_is_checked_as_ever():
+    """"No voice, no music" was marked Needs a look only for having no sound (19 Dec)."""
+    nothing = video_check.checks(WIDE, video_check.read_measures("", WIDE), [], silent=True)
+    assert nothing.passed and "Sound: none, as asked." in nothing.lines and nothing.lines[-1] == "Result: passed."
+    track = video_check.checks(MINUTE, video_check.read_measures(_ebur128("-70.0", "-inf"), MINUTE), [], silent=True)
+    assert track.passed and "Sound: none, as asked." in track.lines, "a clip's own silent track is none too"
+    loud = video_check.checks(MINUTE, video_check.read_measures(_ebur128("-6.5", "-0.4"), MINUTE), [], silent=True)
+    assert not loud.passed, "a clip's own loud sound still needs fixing"
+
+
 def test_a_brand_kit_set_quiet_for_broadcast_is_never_called_too_quiet():
     """C6: a mix brought to the kit's -24 (or -23) lands there, or a little under: that's as asked, not a fix. The
     remakes it would ask for couldn't fix it."""

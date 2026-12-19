@@ -2,11 +2,13 @@
 crossfades between scenes, and the brand kit's typeface and title styles.
 
 ffmpeg's own filters run here through PyAV's copy of them (the media extra; skipped without it), on tiny pictures.
-No ffmpeg program: the nightly's real-ffmpeg make covers the whole command (``test_video_edit_lifecycle``).
+No ffmpeg program, but for the last test, which the nightly runs with ``test_video_edit_lifecycle``.
 """
 from __future__ import annotations
 
 import io
+import shutil
+import threading
 from fractions import Fraction
 
 import pytest
@@ -250,3 +252,40 @@ def test_still_pictures_keep_their_colours_and_never_change_how_clips_are_matche
     alone = tones("clips", [warm, cool])
     assert all(alone)
     assert tones("clips and pictures", [warm, cool, red, blue]) == [*alone, (), ()]
+
+
+@pytest.mark.slow
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="No ffmpeg on this computer")
+def test_a_silent_video_of_two_pictures_keeps_their_colours_and_passes_its_checks(tmp_path, monkeypatch,
+                                                                                  reload_for_data_dir):
+    """As asked in a chat on 19 Dec: two slides, no voice, no music. The red came out purple, and it wasn't done."""
+    import av
+
+    (threads,) = reload_for_data_dir(tmp_path / "data", "row_bot.threads")
+    from row_bot import video_edits, video_projects
+    from row_bot.application.attachments import read_attachment, register_attachment
+
+    monkeypatch.setattr("row_bot.video_check.look", lambda *_args, **_options: [])
+    chat = threads.create_thread("Slides", seed_default_skills=False)
+    colours = {"red.png": (180, 40, 40), "blue.png": (40, 60, 180)}
+    for name, colour in colours.items():
+        out = io.BytesIO()
+        Image.new("RGB", (1280, 720), colour).save(out, "PNG")
+        register_attachment(chat, name, out.getvalue())
+    project = video_projects.create(chat, "Slides", [{"source": name, "end": 2} for name in colours],
+                                    voice_lines=False, brand=False)
+    video_projects.make(project, 1)
+    for thread in threading.enumerate():
+        if thread.name == f"row-bot-{project.project_id}":
+            thread.join(timeout=60)
+    edit = video_edits.get(video_projects.get(project.project_id).latest.edit_id)
+    assert video_edits.wait(edit, 120) and edit.status == "saved", edit.detail
+
+    made = tmp_path / "made.mp4"
+    made.write_bytes(read_attachment(edit.media_ref)[1])
+    with av.open(str(made)) as reader:
+        pictures = [frame.to_image() for frame in reader.decode(video=0)]
+    for picture, colour in zip((pictures[10], pictures[-10]), colours.values(), strict=True):
+        shown = picture.getpixel((picture.width // 2, picture.height // 2))
+        assert all(abs(a - b) <= 6 for a, b in zip(shown, colour)), (shown, colour)
+    assert edit.checks_passed and "Sound: none, as asked." in edit.checks, edit.checks

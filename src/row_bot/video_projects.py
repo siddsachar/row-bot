@@ -1433,6 +1433,8 @@ def _make(project_id: str, conversation_id: str, number: int, download: bool, sh
             conversation_id=conversation_id, kind="video", sources=media, steps=steps,
             output_name=_file_name(project.title, ".mp4", shape.replace(":", "x")),
             download=download, sounds=sounds, check=True,
+            silent=not (version.voice_lines or version.narration or version.music
+                        or any(scene.effects for scene in version.scenes)),
             footage=[known.get(scene.source, Footage()) for scene in version.scenes],
             role="draft", output_id=project.project_id, version=number, scene_cache=scene_cache(project),
             score=(version.music_mood or kit.music_mood) if fitted else "", on_beat=version.on_beat,

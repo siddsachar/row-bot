@@ -379,6 +379,21 @@ def test_an_export_asked_for_is_in_the_answer_until_its_edit_is_there(studio, mo
         "an export that moved on since the project was read is never missing from both"
 
 
+@pytest.mark.parametrize(("options", "scene", "silent"), [
+    ({"voice_lines": False}, {}, True),
+    ({}, {}, False),
+    ({"voice_lines": False, "music": "fit"}, {}, False),
+    ({"voice_lines": False}, {"effects": ["rain"]}, False),
+])
+def test_only_a_video_asked_for_with_no_voice_music_or_effects_may_be_silent(studio, options, scene, silent):
+    from row_bot import video_projects
+
+    project = video_projects.create("conversation-a", "Slides", [{"source": "signup.mp4", "end": 3, **scene}], **options)
+    video_projects.make(project, 1)
+    _wait(project.project_id, 1)
+    assert studio["started"][0].silent is silent
+
+
 def test_an_export_that_cannot_be_made_says_why_in_the_videos_summary(studio, monkeypatch):
     """R5 (12 Nov): a 9:16 export twice made no file and said nothing; the summary never listed exports."""
     import threading
