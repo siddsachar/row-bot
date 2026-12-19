@@ -403,6 +403,7 @@ it.
 - **WhatsApp** - the libraries behind the WhatsApp bridge are up to date. (#1536)
 - **Workflow runs that end at once** - a run always lists what it posted or sent, and one that failed after that never
   tries again by itself. (#1590)
+- **Start-up** - the server no longer keeps its launch key in its environment. (#1589)
 
 ### Downloads You Can Check
 
