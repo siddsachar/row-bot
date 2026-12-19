@@ -264,7 +264,7 @@ def a5_claude_install(outcome: str, x_fixture_token: str = Header(default="")) -
 # no Chromium starts. A spec sets what the pane shows (/__n12_fixture/browser) and the picture,
 # which it renders itself from the task suite's fixture pages (/__n12_fixture/site/{page}).
 from row_bot.browser.service import BrowserEngine as _BrowserEngine, BrowserSessionManager as _Manager  # noqa: E402
-from row_bot.browser.service import Frame as _Frame, _Live  # noqa: E402
+from row_bot.browser.service import PAGE_SCALE, Frame as _Frame, _Live  # noqa: E402
 from row_bot.tools import browser_tool as _browser_tool  # noqa: E402
 
 
@@ -355,11 +355,13 @@ def n12_browser(body: dict, x_fixture_token: str = Header(default="")) -> dict:
 
 @app.get("/__n12_fixture/browser/size")
 def n12_browser_size(conversation_id: str, x_fixture_token: str = Header(default="")) -> dict:
-    """The page's size in the engine (the pane's while one shows it), for the spec to picture the page at."""
+    """The page's size in the engine (the pane's while one shows it) and the live picture's scale, for the spec to
+    picture the page at."""
     predecessor._authorize(x_fixture_token)
     engine = _browser_tool.get_session_manager().get_session()
-    width, height, scale = engine.page_metrics(conversation_id)
-    return {"width": width, "height": height, "scale": scale}
+    width, height = engine.page_size(conversation_id)
+    fit = engine._pane_fit(conversation_id)
+    return {"width": width, "height": height, "scale": max(1.0, min(fit[2], PAGE_SCALE)) if fit else 1.0}
 
 
 @app.get("/__n12_fixture/site/{page}")
@@ -1758,7 +1760,7 @@ def _s3_stream(text: str, config: dict):
         if "viewport" in text:
             steps = [
                 ("browser_viewport", {"preset": "phone"}, lambda: (
-                    "The page now shows at phone size: 390×844 at 3× scale, as a touch screen. "
+                    "The page now shows at phone size: 390×844, as a touch screen. "
                     "Observe the page again before acting on it.", [])),
                 ("browser_screenshot", {"full_page": False}, lambda: (
                     "Screenshot of http://localhost:5173/signup (what's on screen, phone size at 2× scale). "
@@ -1828,7 +1830,7 @@ def _s3_resume(enabled_tools: list[str], config: dict, approved: bool, *, interr
             yield from _natural_final(call, thread, "OK, I won't open localhost:5173.", "s3-denied")
             return
         steps = [("browser_screenshot", {"full_page": False}, lambda: (
-            "Screenshot of http://localhost:5173/signup (what's on screen, 1280×800 at 1× scale). "
+            "Screenshot of http://localhost:5173/signup (what's on screen, 1280×800 at 2× scale). "
             "Password and card fields are covered. Saved to this chat's files and shown to the person.",
             _s3_media(thread, _s3_page_picture(1280, 800))))]
         yield from _s3_steps(thread, identity, steps)

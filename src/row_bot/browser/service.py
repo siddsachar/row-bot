@@ -63,13 +63,17 @@ logger = logging.getLogger(__name__)
 
 PROFILE_DIR = get_row_bot_data_dir() / "browser_profile"
 VIEWPORT = {"width": 1280, "height": 800}
+# The browser starts at this scale and draws every page at it. A frame from another site or a sandboxed one runs in its
+# own process and is laid out at the browser's scale, never the page's: were they different, it got the wrong width.
+# Only the live picture follows the pane's own scale.
+PAGE_SCALE = 2.0
 # How long a local address stays allowed in a conversation.
 LOCAL_ADDRESS_SECONDS = 60 * 60
-# Page sizes people check a design at (CSS pixels, device scale, touch screen).
-VIEWPORT_PRESETS: dict[str, tuple[int, int, float, bool]] = {
-    "phone": (390, 844, 3.0, True),
-    "tablet": (820, 1180, 2.0, True),
-    "desktop": (1280, 800, 1.0, False),
+# Page sizes people check a design at (CSS pixels, touch screen).
+VIEWPORT_PRESETS: dict[str, tuple[int, int, bool]] = {
+    "phone": (390, 844, True),
+    "tablet": (820, 1180, True),
+    "desktop": (1280, 800, False),
 }
 MAX_FULL_PAGE_CSS = 10_000
 MAX_FULL_PAGE_DEVICE = 16_384
@@ -80,16 +84,16 @@ THUMB_WIDTH = 480
 # While a recording runs the page keeps this size, whatever the pane does: a 16:9 desktop window drawn at twice its
 # size (2880×1620), so the video fills its frame and text stays sharp when a scene zooms in (C9); the video made from
 # it is the usual 1920×1080.
-RECORD_METRICS = (1440, 810, 2.0)
+RECORD_SIZE = (1440, 810)
 MAX_RECORD_SIDE = 2880
 # The drawn pointer's height in a recording, in the page's CSS pixels.
 RECORD_POINTER_CSS = 24
 RECORD_QUALITY = 90
-# The page follows the Browser pane's size (CSS pixels and device scale), so sites lay out
-# for it and the picture shows 1:1. Narrower than this, the page keeps this width and the
+# The page follows the Browser pane's size (CSS pixels), so sites lay out for it, and the
+# picture has the pane's own pixels. Narrower than this, the page keeps this width and the
 # picture scales down; with no pane showing, the page is an ordinary desktop window.
 MIN_PANE_CSS_WIDTH = 360
-DESKTOP_METRICS = (1280, 800, 1.0)
+DESKTOP_SIZE = (1280, 800)
 # A pane that reconnects at a new size (a resize) doesn't flash the desktop layout in between.
 PANE_GONE_GRACE_SECONDS = 1.0
 ACTION_TIMEOUT_MS = 8_000
@@ -309,8 +313,8 @@ class _Tab:
     page: Any
     refs: RefMap = field(default_factory=RefMap)
     session: Any = None  # Row-Bot's own CDP session: the guard, history and pictures.
-    viewport: tuple[str, float] | None = None  # A size the agent chose (browser_viewport) wins over the pane.
-    fitted: tuple[int, int, float] | None = None  # The size (CSS width, height, scale) the page has now.
+    viewport: str = ""  # A size the agent chose (browser_viewport) wins over the pane.
+    fitted: tuple[int, int] | None = None  # The size (CSS width, height) the page has now.
     crashed: bool = False
 
 
@@ -573,14 +577,13 @@ class BrowserEngine:
         options: dict[str, Any] = {
             "headless": True,
             "viewport": dict(VIEWPORT),
+            "device_scale_factor": PAGE_SCALE,
             "accept_downloads": True,
             # Automation tells: Chromium's "controlled by automated software" switch and webdriver flag.
             "ignore_default_args": ["--enable-automation"],
             "args": [
                 "--disable-blink-features=AutomationControlled",
-                # Room for a sharp picture on a high-density screen: each page still renders at the
-                # scale Row-Bot gives it (the pane's, or 1× with no pane), up to 2×.
-                "--force-device-scale-factor=2",
+                f"--force-device-scale-factor={PAGE_SCALE:g}",
                 "--disable-domain-reliability",
                 "--disable-sync",
                 "--no-pings",
@@ -1122,38 +1125,39 @@ class BrowserEngine:
                      if viewer.chat == chat_id and viewer.fit is not None]
         return max(panes)[1] if panes else None
 
-    def page_metrics(self, chat_id: str) -> tuple[int, int, float]:
-        """The page size for a conversation: a recording's while one runs, its pane's (CSS width, height,
-        scale), else a desktop window."""
+    def page_size(self, chat_id: str) -> tuple[int, int]:
+        """The page size (CSS pixels) for a conversation: a recording's while one runs, its pane's, else a
+        desktop window."""
 
         if chat_id in self._recorders:
-            return RECORD_METRICS
+            return RECORD_SIZE
         fit = self._pane_fit(chat_id)
         if fit is None:
-            return DESKTOP_METRICS
-        width, height, scale = fit
+            return DESKTOP_SIZE
+        width, height, _scale = fit
         if width < MIN_PANE_CSS_WIDTH:
             # Too narrow to lay out a site: keep a phone's width and let the picture scale down.
             height = round(height * MIN_PANE_CSS_WIDTH / width)
             width = MIN_PANE_CSS_WIDTH
-        height = max(240, min(height, 2400))
-        scale = max(1.0, min(scale, 2.0, MAX_PANE_WIDTH / width))
-        return width, height, round(scale, 2)
+        return width, max(240, min(height, 2400))
+
+    @staticmethod
+    async def _size_page(session: Any, width: int, height: int, *, touch: bool = False) -> None:
+        await session.send("Emulation.setDeviceMetricsOverride", {
+            "width": width, "height": height, "deviceScaleFactor": PAGE_SCALE, "mobile": touch})
 
     async def _fit(self, chat: _Chat) -> None:
         """Give the active tab the size the person sees it at (or a desktop window when nobody does)."""
 
         tab = chat.active
-        if tab is None or tab.viewport is not None or self._context is None:
+        if tab is None or tab.viewport or self._context is None:
             return
-        wanted = self.page_metrics(chat.id)
+        wanted = self.page_size(chat.id)
         if tab.fitted == wanted:
             return
         try:
             tab.session = tab.session or await self._context.new_cdp_session(tab.page)
-            width, height, scale = wanted
-            await tab.session.send("Emulation.setDeviceMetricsOverride", {
-                "width": width, "height": height, "deviceScaleFactor": scale, "mobile": False})
+            await self._size_page(tab.session, *wanted)
         except Exception:
             logger.debug("The page could not take the pane's size", exc_info=True)
             return
@@ -1162,10 +1166,10 @@ class BrowserEngine:
                               "its layout may have changed.")
         tab.fitted = wanted
 
-    def _where(self, chat_id: str, size: tuple[int, int, float]) -> str:
-        if chat_id in self._recorders and size == RECORD_METRICS:
+    def _where(self, chat_id: str, size: tuple[int, int]) -> str:
+        if chat_id in self._recorders and size == RECORD_SIZE:
             return "the recording's size"
-        return "a desktop window's size" if size == DESKTOP_METRICS else "the Browser pane's size"
+        return "a desktop window's size" if size == DESKTOP_SIZE else "the Browser pane's size"
 
     async def _follow_live(self, chat_id: str, after: float = 0.0) -> None:
         """Size the active tab for whoever watches, and run its screencast while someone does."""
@@ -1193,10 +1197,10 @@ class BrowserEngine:
         if recorder is not None and recorder.size is not None:
             # The recording's own pixels, whoever else watches: the pane shows them scaled.
             (width, height), quality = recorder.size, RECORD_QUALITY
-        elif any(viewer.fit is not None for viewer in viewers) and chat.active.fitted is not None:
-            # 1:1 with the pane: the page's own pixels, at most the cap.
-            css_width, css_height, scale = chat.active.fitted
-            width = min(MAX_PANE_WIDTH, round(css_width * scale))
+        elif (fit := self._pane_fit(chat_id)) is not None and chat.active.fitted is not None:
+            # 1:1 with the pane: its own pixels, at most the cap.
+            css_width, css_height = chat.active.fitted
+            width = min(MAX_PANE_WIDTH, round(css_width * max(1.0, min(fit[2], PAGE_SCALE))))
             height = round(css_height * width / css_width)
         else:
             width = max(viewer.width for viewer in viewers)
@@ -1913,7 +1917,7 @@ class BrowserEngine:
             picture = self._run(lambda: self._picture(tab, jpeg=True, quality=70), timeout=15.0)
         except Exception:
             return None
-        if picture and tab.fitted and tab.fitted[2] > 1:
+        if picture and tab.fitted:
             import io
 
             from PIL import Image
@@ -1958,7 +1962,7 @@ class BrowserEngine:
                 return None, "The screenshot couldn't be taken. Try again in a moment."
             if len(image) > MAX_SCREENSHOT_BYTES:
                 return None, "The page is too large to save as one picture; take a screenshot of what's on screen."
-            size = f"{tab.viewport[0]} size" if tab.viewport else (f"{width}×{height}" if width else "its size")
+            size = f"{tab.viewport} size" if tab.viewport else (f"{width}×{height}" if width else "its size")
             what = "the whole page" if full_page and not cut else (
                 f"the first {cut:,} pixels of a longer page" if cut else "what's on screen")
             return image, (f"Screenshot of {history_url(str(page.url))} ({what}, {size} at {ratio:g}× scale). "
@@ -1972,21 +1976,14 @@ class BrowserEngine:
         image, _words = self.capture_page(str(chat_id or "default"))
         return image
 
-    def set_viewport(self, preset: str, device_scale: float | None = None, thread_id: str = "default") -> str:
-        """Show this conversation's page at a phone, tablet or desktop size (optionally another device scale), or
-        ``pane``: back to the Browser pane's size. While a recording runs, desktop is the recording's size."""
+    def set_viewport(self, preset: str, thread_id: str = "default") -> str:
+        """Show this conversation's page at a phone, tablet or desktop size, or ``pane``: back to the
+        Browser pane's size. While a recording runs, desktop is the recording's size."""
 
         if preset not in VIEWPORT_PRESETS and preset != "pane":
             return "Choose phone, tablet, desktop or pane."
         follow = preset == "pane" or (preset == "desktop" and thread_id in self._recorders)
-        width, height, scale, touch = VIEWPORT_PRESETS.get(preset, VIEWPORT_PRESETS["desktop"])
-        if device_scale is not None:
-            try:
-                scale = float(device_scale)
-            except (TypeError, ValueError):
-                return "The device scale must be a number from 1 to 3."
-            if not 1.0 <= scale <= 3.0:
-                return "The device scale must be a number from 1 to 3."
+        width, height, touch = VIEWPORT_PRESETS.get(preset, VIEWPORT_PRESETS["desktop"])
 
         async def step(tab: _Tab) -> str:
             session = tab.session or await self._context.new_cdp_session(tab.page)
@@ -1994,21 +1991,20 @@ class BrowserEngine:
             if follow:
                 # Back to the size the person sees it at (or a desktop window, or the recording's).
                 await session.send("Emulation.setTouchEmulationEnabled", {"enabled": False})
-                tab.viewport, tab.fitted = None, None
+                tab.viewport, tab.fitted = "", None
                 await self._fit(self._chat(thread_id))
                 tab.refs.reset()
-                size = tab.fitted or DESKTOP_METRICS
-                where = "desktop size" if size == DESKTOP_METRICS else self._where(thread_id, size)
-                return f"The page now shows at {where}: {size[0]}×{size[1]} at {size[2]:g}× scale."
+                size = tab.fitted or DESKTOP_SIZE
+                where = "desktop size" if size == DESKTOP_SIZE else self._where(thread_id, size)
+                return f"The page now shows at {where}: {size[0]}×{size[1]}."
             else:
-                await session.send("Emulation.setDeviceMetricsOverride", {
-                    "width": width, "height": height, "deviceScaleFactor": scale, "mobile": touch})
+                await self._size_page(session, width, height, touch=touch)
                 # Chromium refuses touch points outside 1-16, even when switching touch off.
                 await session.send("Emulation.setTouchEmulationEnabled",
                                    {"enabled": True, "maxTouchPoints": 5} if touch else {"enabled": False})
-                tab.viewport, tab.fitted = (preset, scale), None
+                tab.viewport, tab.fitted = preset, None
             tab.refs.reset()
-            return (f"The page now shows at {preset} size: {width}×{height} at {scale:g}× scale"
+            return (f"The page now shows at {preset} size: {width}×{height}"
                     + (", as a touch screen." if touch else "."))
 
         label = "the Browser pane's size" if preset == "pane" else f"{preset} size"
@@ -2026,14 +2022,13 @@ class BrowserEngine:
             raise RuntimeError("already_recording")
         if not self.running or chat is None or chat.active is None or str(chat.active.page.url) in _BLANK_URLS:
             raise LookupError("no_page")
-        css_width, css_height, scale = self._record_metrics(chat.active)
-        width, height = css_width * scale, css_height * scale
+        css_width, css_height = self._record_size(chat.active)
+        width, height = css_width * PAGE_SCALE, css_height * PAGE_SCALE
         shrink = min(1.0, MAX_RECORD_SIDE / max(width, height))
         recorder = PageRecorder(path, size_limit=size_limit, show_pointer=show_pointer,
                                 size=(round(width * shrink), round(height * shrink)),
-                                pointer_size=RECORD_POINTER_CSS * scale * shrink,
-                                touch=chat.active.viewport is not None
-                                and VIEWPORT_PRESETS.get(chat.active.viewport[0], (0, 0, 1.0, False))[3],
+                                pointer_size=RECORD_POINTER_CSS * PAGE_SCALE * shrink,
+                                touch=VIEWPORT_PRESETS.get(chat.active.viewport, VIEWPORT_PRESETS["desktop"])[2],
                                 on_end=lambda reason, video: self._recording_ended(thread_id, on_end, reason, video))
         self._recorders[thread_id] = recorder
         # The page takes the recording's size before the first picture is kept.
@@ -2046,15 +2041,14 @@ class BrowserEngine:
         self._publish(thread_id)
         return recorder
 
-    def _record_metrics(self, tab: _Tab) -> tuple[int, int, float]:
+    def _record_size(self, tab: _Tab) -> tuple[int, int]:
         """The page size a recording keeps: a phone or tablet size the agent chose, else the recording's own."""
 
-        if tab.viewport is not None and tab.viewport[0] != "desktop":
-            width, height, _scale, _touch = VIEWPORT_PRESETS[tab.viewport[0]]
-            return width, height, tab.viewport[1]
+        if tab.viewport and tab.viewport != "desktop":
+            return VIEWPORT_PRESETS[tab.viewport][:2]
         # A desktop size chosen earlier gives way to the recording's.
-        tab.viewport, tab.fitted = None, None
-        return RECORD_METRICS
+        tab.viewport, tab.fitted = "", None
+        return RECORD_SIZE
 
     def _recording_ended(self, chat_id: str, on_end: Any, reason: str, video: Path | None) -> None:
         recorder = self._recorders.pop(chat_id, None)

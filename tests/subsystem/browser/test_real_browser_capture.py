@@ -9,6 +9,7 @@ from __future__ import annotations
 import base64
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
+import re
 import threading
 import time
 from pathlib import Path
@@ -45,6 +46,8 @@ class _Local(BaseHTTPRequestHandler):
         # /plain is the same page without its password field.
         body = _PAGE if self.path != "/plain" else _PAGE.replace(b'<input type="password"', b'<input type="text"')
         body = _CODE if self.path == "/code" else body
+        body = _FRAMES % self.server.server_address[1] if self.path == "/frames" else body
+        body = _INSIDE if self.path == "/inside" else body
         self.send_response(200)
         self.send_header("Content-Type", "text/html")
         self.send_header("Content-Length", str(len(body)))
@@ -110,6 +113,59 @@ def test_the_persons_paste_reaches_the_page_as_its_own_paste(browser):
     assert value("#note") == "Order 1042, damaged in transit"
 
 
+# A frame from another site, and a sandboxed one drawn small as the design canvas is; each says what was clicked in it.
+_FRAMES = b"""<!doctype html><html><head><title>Frames</title></head><body style="margin:0">
+<iframe id="other" src="http://localhost:%d/inside" style="position:absolute;left:0;top:0;width:300px;height:200px;border:0"></iframe>
+<iframe id="canvas" sandbox="allow-scripts" style="position:absolute;left:0;top:220px;width:1920px;height:1080px;border:0;
+transform:scale(.15);transform-origin:top left" srcdoc="<body style='margin:0'><h1 style='margin:400px 800px;width:300px'>Title</h1>
+<script>onclick=e=>parent.postMessage('canvas '+e.target.tagName,'*')</script>"></iframe>
+<script>window.said=[];addEventListener('message',e=>said.push(e.data))</script></body></html>"""
+_INSIDE = b"""<!doctype html><button style="margin:60px 150px">Pay</button>
+<script>onclick=e=>parent.postMessage('other '+e.target.tagName,'*')</script>"""
+
+
+def test_frames_are_laid_out_at_their_own_width_and_take_clicks_whatever_the_panes_scale(browser):
+    """At 1x a 300 px frame was laid out at 600 px, and the design canvas took no clicks."""
+    session, origin = browser
+    session.allow_local_address("chat", origin, source="you")
+    session.allow_local_address("chat", origin.replace("127.0.0.1", "localhost"), source="you")
+    assert "Frames" in _open(session, "chat", origin + "/frames")
+    page = lambda: session._chats["chat"].active.page  # noqa: E731
+
+    def widths() -> list[int]:
+        async def read():
+            return [await (await (await page().query_selector(name)).content_frame()).evaluate("innerWidth")
+                    for name in ("#other", "#canvas")]
+        return session._run(read)
+
+    def said() -> list[str]:
+        return session._run(lambda: page().evaluate("() => said.splice(0)"))
+
+    async def by_ref(tab):
+        outline, _controls = await session._outline(tab)
+        ref = re.search(r'button "Pay" \[ref=(e\d+)\]', outline)[1]
+        await (await session.locate(tab, ref)).click(timeout=5_000)
+        return ""
+
+    async def by_point(tab):
+        await tab.page.mouse.click((800 + 100) * .15, 220 + (400 + 15) * .15)
+        return ""
+
+    assert widths() == [300, 1920], "with no pane"
+    watch = None
+    for scale in (1.0, 1.5, 2.0, 1.0):  # The page stays open while the pane's scale changes under it.
+        pane = session.watch("chat", kind="pane", width=700, height=600, scale=scale)
+        if watch:
+            watch.close()
+        watch = pane
+        session._run(lambda: session._follow_live("chat"))
+        assert widths() == [300, 1920], scale
+        session.act("chat", "Click", by_ref)
+        session.act("chat", "Click", by_point)
+        assert said() == ["other BUTTON", "canvas H1"], scale
+    watch.close()
+
+
 def _inner_width(session, chat: str) -> int:
     return session._run(lambda: session._chats[chat].active.page.evaluate("innerWidth"))
 
@@ -143,11 +199,11 @@ def test_a_granted_local_page_opens_streams_is_captured_at_phone_size_and_record
     session._run(lambda: session._follow_live("chat"))
     assert _inner_width(session, "chat") == 1280
 
-    assert session.set_viewport("phone", None, "chat").startswith("The page now shows at phone size")
+    assert session.set_viewport("phone", "chat").startswith("The page now shows at phone size")
     image, words = session.capture_page("chat")
-    assert image is not None and "phone size at 3× scale" in words
+    assert image is not None and "phone size at 2× scale" in words
     picture = Image.open(io.BytesIO(image)).convert("RGB")
-    assert picture.size == (390 * 3, 844 * 3)
+    assert picture.size == (390 * 2, 844 * 2)
     # The password field is covered.
     raw = picture.tobytes()
     cover = bytes((38, 40, 46))
@@ -156,7 +212,7 @@ def test_a_granted_local_page_opens_streams_is_captured_at_phone_size_and_record
     full, words = session.capture_page("chat", full_page=True)
     assert full is not None and "pixels of a longer page" in words
     width, height = Image.open(io.BytesIO(full)).size
-    assert width >= 390 * 3 and height <= 16_384
+    assert width >= 390 * 2 and height <= 16_384
 
     assert "Local app" in _open(session, "chat", origin + "/plain")
     ended = threading.Event()
@@ -177,7 +233,7 @@ def test_a_granted_local_page_opens_streams_is_captured_at_phone_size_and_record
     with av.open(str(result["video"])) as container:
         decoded = [frame for frame in container.decode(video=0)]
     assert len(decoded) >= 12
-    # The phone size chosen above is kept: the video is the phone's shape, at its own 3× (within 2880).
-    assert {(frame.width, frame.height) for frame in decoded} == {(1170, 2532)}
+    # The phone size chosen above is kept: the video is the phone's shape, drawn twice over.
+    assert {(frame.width, frame.height) for frame in decoded} == {(780, 1688)}
     # The page kept counting: the recording isn't one still picture.
     assert decoded[0].to_image().tobytes() != decoded[-1].to_image().tobytes()
