@@ -70,6 +70,7 @@ from row_bot.data_paths import (
     get_tasks_db_path,
     get_threads_db_path,
     get_row_bot_data_dir,
+    use_real_data_folder,
 )
 from row_bot import install_layout, start_folder
 from row_bot.console_logging import route_console_by_level
@@ -4351,6 +4352,8 @@ def main(argv: list[str] | None = None) -> None:
         run_as_container_user()
     except ContainerUserError as exc:
         raise SystemExit(f"Row-Bot didn't start: {exc}") from None
+    # Never as root, above: a link in the container's volume must not choose what root gives away.
+    use_real_data_folder()
     _ensure_launcher_file_logging()
     _launch_event(
         "process_start",

@@ -22,6 +22,47 @@ def get_row_bot_data_dir(*, create: bool = True) -> Path:
     return get_row_bot_target_data_dir(create=create)
 
 
+def use_real_data_folder() -> None:
+    """Name the data folder by its real path when a link leads to it, before anything reads it.
+
+    ``~/.row-bot`` moved to another drive with a link left behind, or a home folder that is itself behind a link:
+    what Row-Bot writes there refuses links on the way (``file_ownership.guard_directory``), on purpose, so every
+    tool stayed off. Without a link nothing changes: a mapped or ``subst`` drive keeps its letter.
+    """
+    folder = get_row_bot_data_dir(create=False).absolute()
+    real = _without_links(folder)
+    if real != folder:
+        os.environ[APP_DATA_DIR_ENV] = str(real)
+
+
+def _without_links(path: Path) -> Path:
+    """*path* with each link on its way replaced by the folder it leads to. A link that leads nowhere, such as to a
+    drive that isn't connected, stays, so no new folder is made in its place."""
+    real = Path(path.anchor)
+    for part in path.parts[1:]:
+        real = real / part
+        if real.is_symlink() or real.is_junction():
+            try:
+                real = Path(os.path.realpath(real, strict=True))
+            except OSError:
+                return path
+    return real
+
+
+def under_present_name(saved: str | os.PathLike[str], folder: Path) -> Path:
+    """A path in *folder* that was saved while the folder had another name (a link to it, or where it was before it
+    was moved and a link left behind), by the folder's name now. Any other path comes back as it is."""
+    path = Path(saved)
+    if folder not in path.parents:
+        for parent in path.parents:
+            try:
+                if os.path.samefile(parent, folder):
+                    return folder / path.relative_to(parent)
+            except OSError:
+                continue
+    return path
+
+
 # Where Row-Bot keeps what it downloads (SB1): a sandbox is given its host's, so nothing is downloaded twice.
 DOWNLOADS_DIR_ENV = "ROW_BOT_DOWNLOADS_DIR"
 # The folder the person chose for it (Settings › Storage), recorded in the data folder.

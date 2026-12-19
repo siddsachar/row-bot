@@ -469,9 +469,21 @@ def _read_manifest(runtime_id: str) -> dict[str, Any]:
     try:
         data = _manifest_bytes(runtime_id)
         value = _manifest_json(data) if data else {}
-        return value if isinstance(value, dict) else {}
+        return _by_present_names(runtime_id, value) if isinstance(value, dict) else {}
     except Exception:
         return {}
+
+
+def _by_present_names(runtime_id: str, manifest: dict[str, Any]) -> dict[str, Any]:
+    """The manifest with its paths by the runtimes folder's name now: they may have been saved by a link's."""
+    from row_bot.data_paths import under_present_name
+
+    folder = runtimes_dir() / runtime_id
+    named = {key: str(under_present_name(manifest[key], folder)) for key in ("root", "bin_dir", "executable_path")
+             if isinstance(manifest.get(key), str) and manifest[key]}
+    if isinstance(manifest.get("previous_manifest"), dict):
+        named["previous_manifest"] = _by_present_names(runtime_id, manifest["previous_manifest"])
+    return {**manifest, **named}
 
 
 def owned_manifest(runtime_id: str) -> dict[str, Any]:
