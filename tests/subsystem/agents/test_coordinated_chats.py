@@ -686,6 +686,11 @@ def test_a_started_chat_works_in_the_same_code_folder_or_in_its_own_copy(chats, 
     chats.model.replies = {"Menu": [says("Done.")], "Footer": [says("Done.")]}
     chats.as_tool_of(HERE)
 
+    with monkeypatch.context() as without_git:
+        without_git.setenv("PATH", str(tmp_path))
+        refused = _start("Header", "Write the header.", report=False, own_copy=True)
+    assert "Git isn't installed on this computer." in refused
+
     same = chats.linked.start("Menu", "Write the menu.", report=False)["conversation_id"]
     answer = json.loads(_start("Footer", "Write the footer.", report=False, own_copy=True))
     own = answer["conversation_id"]
