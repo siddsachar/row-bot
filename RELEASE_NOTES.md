@@ -370,6 +370,11 @@ it.
 - **Messages from other chats take one line** - "Received a message from" or "Received a reply from" and the chat's
   name. Open the line to read it all. A long task given to an agent folds the same way. (#1578)
 - **Chats answer each other once** - a chat asked something by another chat no longer sends its answer twice. (#1578)
+- **What you send while Row-Bot works** - once Row-Bot has read it, it's an ordinary message in the chat, with what
+  Row-Bot does next below it. It used to stay above the message box until the reply ended. A follow-up to agents at
+  work shows in the chat the same way. (#1582)
+- **A file you send while Row-Bot works** - it waits and is read with its message. It used to stay behind in the
+  message box, and nothing said so. (#1582)
 - **Line endings on Windows** - saving over a file keeps its line endings. Files with Unix line endings were turned into
   Windows ones. (#1496)
 - **Memory and document search** - faster on Windows, where each search also took about 250 MB of memory for a moment.

@@ -171,7 +171,7 @@ function Tile({
   retryDisabled?: boolean;
   onOpen?: () => void;
   onRetry?: () => void;
-  onRemove: () => void;
+  onRemove?: () => void;
 }) {
   const picture = usePicture(mime, file, reference);
   const uploading = sent !== undefined && error === undefined;
@@ -253,14 +253,16 @@ function Tile({
           )}
         </>
       )}
-      <IconButton
-        size="sm"
-        className="attachment-tile-remove"
-        label={`Remove ${name}`}
-        onClick={onRemove}
-      >
-        <X aria-hidden />
-      </IconButton>
+      {onRemove && (
+        <IconButton
+          size="sm"
+          className="attachment-tile-remove"
+          label={`Remove ${name}`}
+          onClick={onRemove}
+        >
+          <X aria-hidden />
+        </IconButton>
+      )}
     </li>
   );
 }
@@ -268,28 +270,31 @@ function Tile({
 /**
  * The composer's attachments as small tiles (B232): pictures show a
  * thumbnail, other files a type icon, the name and the size. Uploads show
- * their progress or failure; a tile opens the attachment's preview.
+ * their progress or failure; a tile opens the attachment's preview. A waiting
+ * message shows its files the same way, with nothing to remove.
  */
 export function ComposerAttachments({
   attachments,
-  uploads,
+  label = 'Attachments',
+  uploads = [],
   retryDisabled = false,
   onRemove,
   onRetry,
   onDismiss,
 }: {
   attachments: readonly AttachmentView[];
-  uploads: readonly AttachmentUpload[];
+  label?: string;
+  uploads?: readonly AttachmentUpload[];
   /** While other files upload, a failed one waits to be retried. */
   retryDisabled?: boolean;
-  onRemove: (reference: string) => void;
-  onRetry: (upload: AttachmentUpload) => void;
-  onDismiss: (key: string) => void;
+  onRemove?: (reference: string) => void;
+  onRetry?: (upload: AttachmentUpload) => void;
+  onDismiss?: (key: string) => void;
 }) {
   const overlay = useOverlay();
   if (!attachments.length && !uploads.length) return null;
   return (
-    <ul className="composer-attachments" aria-label="Attachments">
+    <ul className="composer-attachments" aria-label={label}>
       {attachments.map((item) => (
         <Tile
           key={item.attachment_ref}
@@ -312,7 +317,7 @@ export function ComposerAttachments({
               ),
             })
           }
-          onRemove={() => onRemove(item.attachment_ref)}
+          onRemove={onRemove && (() => onRemove(item.attachment_ref))}
         />
       ))}
       {uploads.map((item) => (
@@ -325,8 +330,8 @@ export function ComposerAttachments({
           sent={item.sent}
           error={item.error}
           retryDisabled={retryDisabled}
-          onRetry={() => onRetry(item)}
-          onRemove={() => onDismiss(item.key)}
+          onRetry={onRetry && (() => onRetry(item))}
+          onRemove={onDismiss && (() => onDismiss(item.key))}
         />
       ))}
     </ul>

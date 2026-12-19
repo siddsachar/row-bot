@@ -12,6 +12,7 @@ import {
   liveMedia,
   liveTurn,
   tracedMedia,
+  turnBegins,
   withoutSavedAbove,
   type TranscriptItem,
 } from './transcript-model';
@@ -171,6 +172,36 @@ describe('a turn of several steps', () => {
     // The step in progress stays on the live line, after the newest words.
     expect(live.running.map((group) => group.items[0].call_id)).toEqual(['c4']);
     expect(live.all).toHaveLength(4);
+  });
+
+  it('shows a message Row-Bot has just read where it read it, what follows below', () => {
+    const run = new LiveRun();
+    run.say('s1', 'First, a video of the sign-up flow.');
+    run.call('s1', 'c1', 'generate_video');
+    run.done('s1', 'c1', 'generate_video');
+    revision += 1;
+    const sent: TranscriptRow = {
+      id: 'user:submission:u2',
+      role: 'user',
+      blocks: [{ type: 'text', text: 'Make it blue.' }],
+      mid_turn: true,
+      render_revision: String(revision),
+    };
+    run.rows = [...run.rows, sent];
+    const before = [
+      'text: Make the sign-up videos.',
+      'text: First, a video of the sign-up flow.',
+      'step: generate_video',
+      'text: Make it blue.',
+    ];
+    expect(reading(run.items())).toEqual(before);
+    run.say('s2', 'Blue it is.');
+    run.call('s2', 'c2', 'generate_image');
+    run.done('s2', 'c2', 'generate_image');
+    const after = [...before, 'text: Blue it is.', 'step: generate_image'];
+    expect(reading(run.items())).toEqual(after);
+    // It began no turn: a step still running before or after it is this turn's.
+    expect(turnBegins(run.rows)).toBe(0);
   });
 
   it('shows each picture or video once, live and once the steps settle (B22)', () => {

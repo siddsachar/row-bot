@@ -69,24 +69,38 @@ def tool_attachment_scope() -> Iterator[AttachmentExecutionCaches | None]:
         child.presented = []
 
 
+def _context(files: list[dict], caches: AttachmentExecutionCaches, model_ref: str | None) -> str:
+    """The words the model reads of these files; their bytes join the turn's caches for its tools."""
+    from row_bot.vision_runtime import get_vision_service
+
+    vision = get_vision_service() if any(Path(item["name"]).suffix.lower() in IMAGE_EXTENSIONS
+                                         for item in files) else None
+    context, _, _warnings = process_attached_files(files, vision, caches.data, model_name=model_ref)
+    caches.images.update({item["name"]: item["data"] for item in files
+                          if Path(item["name"]).suffix.lower() in IMAGE_EXTENSIONS})
+    return wrap_attachment_context(context)
+
+
+def with_files(text: str, references: list[str], model_ref: str | None) -> str:
+    """The *text* of a message the running turn reads at a step, with what the model reads of its files."""
+    from row_bot.application.attachments import read_attachment
+
+    files = []
+    for reference in references:
+        metadata, data = read_attachment(reference)
+        files.append({"name": metadata["name"], "data": data})
+    context = _context(files, _current.get(), model_ref) if files else ""
+    return text + ("\n\n" + context if context else "")
+
+
 @contextmanager
 def prepared_attachments(conversation_id: str, files: list[dict], *,
                          model_ref: str | None = None) -> Iterator[str]:
     """Prepare after admission, retaining scoped caches through provider teardown."""
-    from row_bot.vision_runtime import get_vision_service
-
     caches = AttachmentExecutionCaches(conversation_id)
     token = _current.set(caches)
     try:
-        if not files:
-            yield ""
-            return
-        vision = get_vision_service() if any(Path(item["name"]).suffix.lower() in IMAGE_EXTENSIONS
-                                            for item in files) else None
-        context, _, _warnings = process_attached_files(files, vision, caches.data, model_name=model_ref)
-        caches.images.update({item["name"]: item["data"] for item in files
-                              if Path(item["name"]).suffix.lower() in IMAGE_EXTENSIONS})
-        yield wrap_attachment_context(context)
+        yield _context(files, caches, model_ref) if files else ""
     finally:
         _current.reset(token)
         caches.data.clear()

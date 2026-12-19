@@ -4,14 +4,15 @@ import type {
   ClientQueueView,
   ParentSteeringView,
 } from '../../api/types';
+import { ComposerAttachments } from './ComposerAttachments';
 import { useOverlay } from '../../ui/overlays';
 import { Button } from '../../ui/primitives';
 
 /**
  * Messages typed while Row-Bot was answering, until they are sent or
  * discarded (B107, B108, U21). The running turn reads them at its next step,
- * as Claude Code does (5.3.1); one it has read stays listed, marked so, until
- * that turn ends and the transcript shows it in its place. The list reads the server's waiting messages
+ * as Claude Code does (5.3.1); from then the transcript shows them, as
+ * ordinary messages. The list reads the server's waiting messages
  * and never counts events, so it cannot show a message that is not there.
  * Follow-ups for running agents are listed too; they cannot be changed.
  */
@@ -21,11 +22,17 @@ export type WaitingMessage = {
   revision: string;
   state: ClientQueueItem['state'];
   editable: boolean;
+  /** The files sent with it, read with it. */
+  attachments?: ClientQueueItem['attachments'];
   /** Guidance already handed to running agents: listed, never changed. */
   forAgents?: boolean;
 };
 
-const WAITING = new Set(['queued', 'paused', 'dispatching', 'steered']);
+/** A message that left the list is in the chat a moment later: it stays until
+ * then, and no longer than this. */
+const LEAVING_MS = 3000;
+
+const WAITING = new Set(['queued', 'paused', 'dispatching']);
 
 export function waitingFrom(
   queue: ClientQueueView | null | undefined,
@@ -39,6 +46,7 @@ export function waitingFrom(
       revision: item.revision,
       state: item.state,
       editable: item.editable,
+      attachments: item.attachments,
     }));
   const agents: WaitingMessage[] = (steering?.items ?? [])
     .filter((item) => item.state === 'queued')
@@ -56,7 +64,9 @@ export function waitingFrom(
 /**
  * Reads the waiting messages for a conversation whenever `refreshKey`
  * changes (a queue event, a run starting or ending, a new server). Keeps the
- * last list it read while a read is in flight or fails.
+ * last list it read while a read is in flight or fails. A message the server
+ * no longer lists stays for a moment, until the chat shows it, unless the
+ * person discarded it (`forget`).
  */
 export function useWaitingMessages({
   conversationId,
@@ -78,11 +88,16 @@ export function useWaitingMessages({
     generation: string,
     signal: AbortSignal,
   ) => Promise<ParentSteeringView>;
-}): { items: WaitingMessage[]; reload: () => void } {
+}): {
+  items: WaitingMessage[];
+  reload: () => void;
+  forget: (id: string) => void;
+} {
   const [loaded, setLoaded] = useState<{
     conversation: string;
     items: WaitingMessage[];
-  }>({ conversation: conversationId, items: [] });
+    leaving: WaitingMessage[];
+  }>({ conversation: conversationId, items: [], leaving: [] });
   const [reloads, setReloads] = useState(0);
   const readers = useRef({ readWaiting, readSteering });
   useEffect(() => {
@@ -106,10 +121,17 @@ export function useWaitingMessages({
         ([queue, agents]) => {
           if (abort.signal.aborted || queue.conversation_id !== conversationId)
             return;
-          setLoaded({
+          const items = waitingFrom(queue, agents);
+          setLoaded((last) => ({
             conversation: conversationId,
-            items: waitingFrom(queue, agents),
-          });
+            items,
+            leaving:
+              last.conversation === conversationId
+                ? [...last.leaving, ...last.items].filter(
+                    (item) => !items.some((value) => value.id === item.id),
+                  )
+                : [],
+          }));
         },
         () => undefined,
       );
@@ -119,9 +141,27 @@ export function useWaitingMessages({
       abort.abort();
     };
   }, [conversationId, refreshKey, steeringGeneration, reloads]);
+  const { leaving } = loaded;
+  useEffect(() => {
+    if (!leaving.length) return;
+    const timer = setTimeout(
+      () => setLoaded((last) => ({ ...last, leaving: [] })),
+      LEAVING_MS,
+    );
+    return () => clearTimeout(timer);
+  }, [leaving]);
   return {
-    items: loaded.conversation === conversationId ? loaded.items : [],
+    items:
+      loaded.conversation === conversationId
+        ? [...leaving, ...loaded.items]
+        : [],
     reload: () => setReloads((value) => value + 1),
+    forget: (id) =>
+      setLoaded((last) => ({
+        ...last,
+        items: last.items.filter((item) => item.id !== id),
+        leaving: last.leaving.filter((item) => item.id !== id),
+      })),
   };
 }
 
@@ -186,8 +226,7 @@ export default function WaitingMessages({
       onConfirm: () => void act('remove', item),
     });
   }
-  const read = items.filter((item) => item.state === 'steered').length;
-  const count = items.length - read;
+  const count = items.length;
   return (
     <section
       className="waiting-messages"
@@ -196,13 +235,9 @@ export default function WaitingMessages({
     >
       <p className="waiting-messages-title">
         <strong>
-          {count === 0
-            ? 'Row-Bot read your message'
-            : count === 1
-              ? '1 message waiting'
-              : `${count} messages waiting`}
+          {count === 1 ? '1 message waiting' : `${count} messages waiting`}
         </strong>
-        {running && count > 0 && (
+        {running && (
           <span>
             {' · Row-Bot reads '}
             {count === 1 ? 'it' : 'them'} at its next step
@@ -253,10 +288,6 @@ export default function WaitingMessages({
                     <span className="waiting-message-note">
                       For the running agents
                     </span>
-                  ) : item.state === 'steered' ? (
-                    <span className="waiting-message-note">
-                      Row-Bot read this
-                    </span>
                   ) : item.state === 'dispatching' ? (
                     <span className="waiting-message-note">Sending…</span>
                   ) : !item.editable ? (
@@ -293,6 +324,10 @@ export default function WaitingMessages({
                   )}
                 </>
               )}
+              <ComposerAttachments
+                label="Files sent with this message"
+                attachments={item.attachments ?? []}
+              />
             </li>
           );
         })}
