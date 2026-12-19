@@ -55,9 +55,21 @@ def chat(platform, monkeypatch):  # noqa: F811
     AgentTurns(monkeypatch, model, [start_helper, run_command], thread_id=CHAT)
     threads._set_thread_model_override(CHAT, "fixture/model")
     platform.stream_factory, platform.resume_factory = agent.stream_agent, agent.resume_stream_agent
-    orchestrator.set_test_executors(parent=lambda *_: "The film is ready, with its music.", delivery=lambda *_: True)
+    woken: list[tuple[str, object]] = []
+
+    def wake(_group, _context, _tools, config) -> str:
+        woken.append((config["configurable"]["thread_event_messages"][-1]["content"],
+                      config["configurable"].get("tool_allowlist")))
+        return "The film is ready, with its music."
+
+    orchestrator.set_test_executors(parent=wake, delivery=lambda *_: True)
 
     class Chat:
+        """``woken``: what the turn was told, and the only tools it may use (None: all), each time its helper woke it."""
+
+        def __init__(self) -> None:
+            self.woken = woken
+
         def send(self, text: str, key: str) -> None:
             revision = str(threads.get_thread_composer_context(CHAT)["client_revision"])
             platform.execute(owner_id="owner", idempotency_key=key, target=CHAT,
@@ -113,6 +125,27 @@ def test_agents_still_working_when_the_turn_ends_wake_it_when_they_finish(chat):
     assert not chat.waits()
     chat.helper_ends()
     assert chat.agents() == "terminal"
+
+
+def test_a_no_stays_a_no_when_a_helper_ends_later(chat):
+    """The helper's end woke the turn with every tool and the words "Continue as the original parent"."""
+    chat.answer("reject")
+    assert not chat.waits()
+    chat.helper_ends()
+    assert chat.agents() == "terminal"
+    [(told, tools)] = chat.woken
+    assert "Found the music." in told and "The person said no" in told and "Continue as" not in told
+    assert tools == []
+
+
+def test_a_message_after_a_no_goes_on_with_everything(chat):
+    chat.answer("reject")
+    assert not chat.waits()
+    chat.send("Do the sound instead", "second")
+    chat.waits()
+    assert chat.agents()
+    [(told, tools)] = chat.woken
+    assert (told, tools) == ("Do the sound instead", None)
 
 
 @pytest.mark.parametrize(("ends", "agents"), [

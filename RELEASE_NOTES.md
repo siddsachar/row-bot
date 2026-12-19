@@ -207,6 +207,8 @@ it.
   answered it. (#1577)
 - **Goals with agents** - a goal whose agents finished after the reply did every step twice at once, which used up its
   turns and paid models twice as fast. It now takes one step at a time, and you see each one in the chat. (#1579)
+- **A no stays a no** - when you decline an action while an agent is still at work, Row-Bot now only tells you what the
+  agent found when it ends, and doesn't take the work up again. (#1580)
 - **Memory search** - without its search model, the notice now says to download it, instead of promising that it catches
   up by itself. (#1576)
 - **Needs you** - an app package that won't load no longer empties Needs you on Home. It's listed there, beside
