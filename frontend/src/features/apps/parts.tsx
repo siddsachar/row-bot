@@ -131,6 +131,8 @@ export async function yourItems(
   controller: Controller,
   kind: 'app' | 'skill',
   signal?: AbortSignal,
+  /** Told, in words, which of your items couldn't be read and so are missing. */
+  missing?: (words: string) => void,
 ) {
   const items: IntegrationEntry[] = [];
   let cursor: string | undefined;
@@ -141,6 +143,8 @@ export async function yourItems(
     );
     items.push(...value.items);
     cursor = value.next_cursor ?? undefined;
+    if (!cursor && !signal?.aborted)
+      missing?.(value.sources.map((source) => source.message).join(' '));
   } while (cursor && !signal?.aborted);
   return items;
 }

@@ -321,13 +321,13 @@ def _static(validate: Callable[[], None]) -> tuple[list[dict], list[dict]]:
                 blockers=[blocker("source_blocked", blocked)] if blocked else [], app=app,
                 **({"attributions": [featured_attribution(featured)], "publisher": featured["publisher"]} if featured else {})))
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        errors.append({"source": "skills", "status": "error", "message": "The skill inventory is unavailable; other integrations remain available.", "fetched_at": None})
+        errors.append({"source": "skills", "status": "error", "message": "Row-Bot couldn't read your skills, so they aren't listed.", "fetched_at": None})
     try:
         for plugin in plugin_commands.read_integration_packages(validate=validate):
             if plugin["installed"] or plugin.get("retained"):
                 rows.append(_package(plugin, validate))
     except (OSError, ValueError, KeyError, TypeError):
-        errors.append({"source": "plugins", "status": "error", "message": "The package inventory is unavailable; other integrations remain available.", "fetched_at": None})
+        errors.append({"source": "plugins", "status": "error", "message": "Row-Bot couldn't read your packages, so they aren't listed.", "fetched_at": None})
     try:
         from row_bot.application.capability_configuration_controls import _revision, _server_id
         saved = config.read_saved_configuration()
@@ -338,7 +338,7 @@ def _static(validate: Callable[[], None]) -> tuple[list[dict], list[dict]]:
                 target={"kind": "standalone"}, source_url=public_url(source.get("url")),
                 app=_app(_mcp_refs(cfg)), _mcp={"name": name, "cfg": cfg, "active": saved.document.get("enabled") is True}))
     except (OSError, ValueError, KeyError, TypeError):
-        errors.append({"source": "mcp", "status": "error", "message": "The MCP inventory is unavailable; other integrations remain available.", "fetched_at": None})
+        errors.append({"source": "mcp", "status": "error", "message": "Row-Bot couldn't read your connections, so they aren't listed.", "fetched_at": None})
     return rows, errors
 
 
