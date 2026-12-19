@@ -239,6 +239,10 @@ function turnActivity(
   );
 }
 
+/** Ctrl+K's message search stops at this many hits, or after this many pages (800 chats). */
+const SEARCH_HITS = 20;
+const SEARCH_PAGES = 25;
+
 /** One authenticated connection owner. Presentation stores never receive session proofs. */
 export class ClientController {
   private state: ClientState = { ...INITIAL };
@@ -2444,6 +2448,45 @@ export class ClientController {
       if (ticket === this.searchNumber) {
         this.update({ searching: false });
         throw error;
+      }
+    }
+  }
+  /**
+   * Search on from the newest chats to the older ones, showing hits as they
+   * come, until there are enough of them or every chat was read. A page reads
+   * only so many chats, so the first one alone can miss a message that exists.
+   */
+  async searchAllChats(query: string): Promise<void> {
+    const first = this.searchLibrary(query),
+      ticket = this.searchNumber;
+    await first;
+    for (let pages = 1; pages < SEARCH_PAGES; pages += 1) {
+      const found = this.state.search;
+      if (
+        ticket !== this.searchNumber ||
+        !found?.next_cursor ||
+        found.items.length >= SEARCH_HITS
+      )
+        return;
+      this.update({ searching: true });
+      try {
+        const page = await this.query(() =>
+          this.transport.search?.(
+            query,
+            undefined,
+            found.next_cursor!,
+            this.lifetime.signal,
+          ),
+        );
+        if (ticket !== this.searchNumber) return;
+        this.update({
+          search: page && { ...page, items: [...found.items, ...page.items] },
+          searching: false,
+        });
+      } catch {
+        // A chat changed meanwhile: what was found stays, and so does that there is more to read.
+        if (ticket === this.searchNumber) this.update({ searching: false });
+        return;
       }
     }
   }

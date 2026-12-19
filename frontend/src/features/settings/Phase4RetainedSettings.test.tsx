@@ -1321,7 +1321,7 @@ it.each([
     // Nothing is in doubt yet, so there is nothing to check.
     expect(screen.queryByRole('button', { name: /^Check/ })).toBeNull();
     await act(async () => finish());
-    expect(await screen.findByText(`${name} completed.`)).toBeVisible();
+    expect(await screen.findByText(`${name}: done.`)).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Check again' })).toBeNull();
     expect(mutation.review).toHaveBeenCalledTimes(1);
     expect(mutation.execute).toHaveBeenCalledTimes(1);
@@ -1377,9 +1377,7 @@ it('a voice download shows how far it is, then that it is finishing (N19)', asyn
     await screen.findByText('Finishing…', undefined, { timeout: 3000 }),
   ).toBeVisible();
   await act(async () => finish());
-  expect(
-    await screen.findByText('Install Kokoro TTS completed.'),
-  ).toBeVisible();
+  expect(await screen.findByText('Install Kokoro TTS: done.')).toBeVisible();
   await waitFor(() => expect(screen.queryByRole('progressbar')).toBeNull());
 });
 
@@ -2605,9 +2603,7 @@ it('the search model says its size, then how far its download is (N28)', async (
     await screen.findByText('50% of 671 MB', undefined, { timeout: 3000 }),
   ).toBeVisible();
   await act(async () => finish());
-  expect(
-    await screen.findByText('download search model completed.'),
-  ).toBeVisible();
+  expect(await screen.findByText('download search model: done.')).toBeVisible();
 });
 
 it.each([
