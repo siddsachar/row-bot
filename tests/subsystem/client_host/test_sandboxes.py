@@ -1182,8 +1182,8 @@ def test_send_never_reaches_a_sandbox_without_a_model(fake_process, monkeypatch)
 @pytest.mark.parametrize("mode", ["approve", "auto", "full"])
 @pytest.mark.parametrize(("bound", "approved", "said"), [
     (True, True, "Approval: the person approved it."),
-    (False, False, "Approval: not approved, so the sandbox's Row-Bot was told no."),
-    (None, False, "Approval: not approved, so the sandbox's Row-Bot was told no."),  # A plain True: never one.
+    (False, False, "Approval: the person was asked and didn't approve it, so the sandbox's Row-Bot was told no."),
+    (None, False, "Approval: the person was asked and didn't approve it, so the sandbox's Row-Bot was told no."),  # A plain True: never one.
 ])
 def test_its_approval_is_the_persons_own_card_at_every_level_and_only_their_approval_goes_through(
         talking, monkeypatch, mode, bound, approved, said):

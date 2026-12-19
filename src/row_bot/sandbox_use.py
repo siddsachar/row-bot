@@ -342,6 +342,50 @@ def may(sandbox_id: str) -> bool:
     return said is not None and said.allowed
 
 
+# What the person didn't approve of what a sandbox's chats wait on: {(conversation, sandbox): (their message, what)}.
+_TOLD_NO: dict[tuple[str, str], tuple[str, set[str]]] = {}
+
+
+def _asks(card: Mapping[str, Any]) -> str:
+    from row_bot.tools.approval_gate import call_binding
+
+    return call_binding("sandbox_no", card)
+
+
+def _for_message(sandbox_id: str) -> tuple[tuple[str, str], str] | None:
+    """Where a no is kept, and the person's message it holds for; None when that can't be told: they're asked."""
+    from row_bot.approval_rules import conversations_here
+
+    try:
+        conversations = conversations_here()
+        request = _request(conversations) if conversations else ""
+    except Exception:
+        logger.warning("What the person last wrote couldn't be read; it asks as usual", exc_info=True)
+        return None
+    return ((conversations[-1], sandbox_id), request) if request else None  # A helper's is its parent's too.
+
+
+def hold_no(sandbox_id: str, card: Mapping[str, Any]) -> None:
+    """The person didn't approve what this card asks: the same request there gets that answer, without a new card,
+    until they write again."""
+    from row_bot.tools.approval_gate import asks_nobody
+
+    if asks_nobody() or (here := _for_message(sandbox_id)) is None:
+        return
+    key, request = here
+    said = _TOLD_NO.get(key)
+    _TOLD_NO[key] = (request, (said[1] if said and said[0] == request else set()) | {_asks(card)})
+
+
+def told_no(sandbox_id: str, card: Mapping[str, Any]) -> bool:
+    """Whether the person already didn't approve exactly this since they last wrote."""
+    if not _TOLD_NO or (here := _for_message(sandbox_id)) is None:
+        return False
+    key, request = here
+    said = _TOLD_NO.get(key)
+    return said is not None and said[0] == request and _asks(card) in said[1]
+
+
 _ANSWER = re.compile(r"\s+")
 
 
