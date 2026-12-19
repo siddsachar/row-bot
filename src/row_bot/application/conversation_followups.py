@@ -547,6 +547,7 @@ def after_platform_turn(conversation_id: str, *, generation_id: str, status: str
                       last_reply=last_reply, depth=followup_depth, used_tools=used_tools)
         return
     if status == "completed" and answered_later:
+        discard(conversation_id, "goal")  # A step that was due waits for them too: the person's message came first.
         return
     try:
         if status == "completed":
