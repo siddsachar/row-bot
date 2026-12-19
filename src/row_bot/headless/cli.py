@@ -212,7 +212,8 @@ def prepare_process(options: RunOptions) -> tuple[Path, bool]:
             data_dir.mkdir(parents=True)
             (data_dir / LEARNING_SETTINGS_FILE).write_bytes(b'{"enabled": false}\n')
     else:
-        data_dir, throwaway = Path(tempfile.mkdtemp(prefix="row-bot-run-")), True
+        # By its real path: macOS's temporary folder is behind a link (/var), and settings are never read through one.
+        data_dir, throwaway = Path(tempfile.mkdtemp(prefix="row-bot-run-")).resolve(), True
         (data_dir / LEARNING_SETTINGS_FILE).write_bytes(b'{"enabled": false}\n')
     os.environ["ROW_BOT_DATA_DIR"] = str(data_dir)
     os.environ["ROW_BOT_WORKSPACE"] = str(options.workspace)

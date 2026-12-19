@@ -1602,3 +1602,22 @@ def test_copy_diagnostics_gives_its_logs_and_settings_without_a_key_and_says_wha
     assert "line 499" in text and "line 299" not in text, "the end of a long log only"
     assert '"context_size": 65536' in text and '"port": 11434' in text
 
+
+def test_a_headless_run_stops_the_sandbox_it_started(home, fake_process, monkeypatch):
+    """Nothing else could: a run's data folder is usually gone with it, so no later start finds the sandbox."""
+    from row_bot.headless import run as headless
+
+    def uses_a_sandbox(*_args):
+        sandboxes.start(sandboxes.create("Shop", "shop").sandbox_id)
+
+    monkeypatch.setattr(headless, "_setup", lambda *_args: "test-model")
+    monkeypatch.setattr(headless, "_new_conversation", lambda *_args: "thread")
+    monkeypatch.setattr(headless, "drive", uses_a_sandbox)
+    (home / "data").mkdir(exist_ok=True)
+
+    headless.run(headless.RunOptions(task="Try it", workspace=home, model="test-model"),
+                 data_dir=home / "data", throwaway=False)
+
+    [box] = sandboxes.list_sandboxes()
+    assert len(fake_process) == 1 and box.status == "stopped"
+    assert not sandboxes.running_ports()
