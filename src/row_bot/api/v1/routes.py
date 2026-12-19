@@ -3825,11 +3825,12 @@ def create_router(
         # Its card is in the chat the person is looking at: a view read, never behind background reads.
         await session(request, lane="view")
         await call(service._metadata, conversation_id)
-        from row_bot.linked_conversations import links
+        from row_bot.linked_conversations import links, unread
 
         cards = await call(links, conversation_id)
         items = [{key: value for key, value in card.items() if key != "kind"} for card in cards]
-        return await respond(request, dto.ConversationLinkPage, {"schema_version": 1, "items": items})
+        waiting = await call(unread, conversation_id)
+        return await respond(request, dto.ConversationLinkPage, {"schema_version": 1, "items": items, **waiting})
 
     @router.get("/conversations/{conversation_id}/steering")
     async def steering_view(

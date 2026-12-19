@@ -276,10 +276,16 @@ test('the Chats list says what each chat this one runs is doing (5.5.2)', async 
       chat('Book a table', 'stopped'),
       chat('Draw the map', 'failed'),
     ],
+    // After a normal start: results that came as Row-Bot closed wait for the person.
+    'results-waiting': [
+      chat('Write the introduction', 'done', { last: 'It is written.' }),
+      chat('Check every price', 'failed'),
+    ],
   };
+  let results = 0;
   let items: ReturnType<typeof chat>[] = [];
   await page.route('**/api/v1/conversations/*/links', (route) =>
-    route.fulfill({ json: { schema_version: 1, items } }),
+    route.fulfill({ json: { schema_version: 1, items, results } }),
   );
   await newConversation(page);
   const chats = page
@@ -292,17 +298,23 @@ test('the Chats list says what each chat this one runs is doing (5.5.2)', async 
     await page.setViewportSize(size);
     for (const [name, list] of Object.entries(lists)) {
       items = list;
+      results = name === 'results-waiting' ? 2 : 0;
       await page.reload();
       await details(page);
-      await expect(chats.getByRole('listitem')).toHaveCount(list.length);
+      await expect(chats.getByRole('listitem')).toHaveCount(
+        list.length + (results ? 1 : 0),
+      );
       if (list.length) await chats.scrollIntoViewIfNeeded();
       await views(page, info, `chats-${name}${suffix}`);
+      if (name !== 'mixed') continue;
+      // What still goes on comes first, each with its Stop.
+      await expect(chats.getByRole('button', { name: /^Stop / })).toHaveCount(
+        2,
+      );
+      await expect(chats.getByRole('listitem').first()).toContainText(
+        'Check every price',
+      );
     }
-    // What still goes on comes first, each with its Stop.
-    await expect(chats.getByRole('button', { name: /^Stop / })).toHaveCount(2);
-    await expect(chats.getByRole('listitem').first()).toContainText(
-      'Check every price',
-    );
   }
 });
 

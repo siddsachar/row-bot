@@ -100,10 +100,12 @@ function setup({
   category = 'chat',
   startedFrom,
   chats = [],
+  results = 0,
 }: {
   category?: string;
   startedFrom?: string;
   chats?: ConversationLinkView[];
+  results?: number;
 } = {}) {
   const snapshot = {
     conversations: [
@@ -121,7 +123,12 @@ function setup({
     subscribe: () => () => undefined,
     waits: vi.fn(async () => ({ schema_version: 1, items: [WAIT] })),
     stopWait: vi.fn(async () => ({ schema_version: 1, items: [] })),
-    conversationLinks: vi.fn(async () => ({ schema_version: 1, items: chats })),
+    conversationLinks: vi.fn(async () => ({
+      schema_version: 1,
+      items: chats,
+      results,
+    })),
+    intent: vi.fn(async () => ({})),
     stopOther: vi.fn(async () => ({})),
     savedTasks: vi.fn(async () => ({ items: [TASK], next_cursor: null })),
   } as unknown as ClientController;
@@ -160,6 +167,22 @@ function setup({
   );
   return { controller, processes };
 }
+
+it('says what waits since Row-Bot closed, and reads it on Continue (5.5.2)', async () => {
+  const { controller } = setup({ results: 2 });
+
+  const chats = await screen.findByRole('region', { name: 'Chats' });
+  expect(chats).toHaveTextContent('2 results waiting');
+  await userEvent.click(
+    within(chats).getByRole('button', { name: 'Continue now' }),
+  );
+  expect(controller.intent).toHaveBeenCalledWith(
+    'here',
+    'conversation.link.continue',
+    {},
+    '0',
+  );
+});
 
 it('lists what the conversation waits for and what runs for it, each with its Stop (5.3.1)', async () => {
   const { controller, processes } = setup();

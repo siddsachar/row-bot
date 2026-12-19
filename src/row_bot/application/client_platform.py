@@ -1454,6 +1454,11 @@ class ClientPlatformService:
             else:
                 delegated_activity.start_run(self, target, str(payload["text"]))
             return {"conversation_id": target, "revision": str(row["client_revision"]), "status": "completed"}
+        if kind == "conversation.link.continue":
+            # The person's Continue: this conversation reads what waits for it since before Row-Bot closed.
+            from row_bot.linked_conversations import go_on
+            go_on(target)
+            return {"conversation_id": target, "revision": str(row["client_revision"]), "status": "accepted"}
         if kind in {"conversation.link.start", "conversation.link.dismiss"}:
             # The person's Start or Not now on a proposed conversation (5.3.1 C).
             from row_bot import linked_conversations as linked
@@ -1710,6 +1715,9 @@ class ClientPlatformService:
                 self.registry.stop(conversation_id)
                 from row_bot.application.client_queue import pause_pending
                 pause_pending(self, conversation_id)
+                if not self.registry.active(conversation_id):
+                    from row_bot.application.conversation_followups import stop_between_steps
+                    stop_between_steps(conversation_id)
             # The helpers the chat's turns started stop with it (B202), the stopped turn's only for a
             # Buddy click on that turn.
             from row_bot.agent_orchestrator import stop_thread_work
@@ -2024,6 +2032,9 @@ class ClientPlatformService:
         elif followup is not None and followup.goes_on_from:
             from row_bot import linked_conversations
             linked_conversations.goes_on(conversation_id, generation_id=generation_id, paused=followup.goes_on_from)
+        elif followup is not None and followup.kind == "goal":
+            from row_bot import linked_conversations
+            linked_conversations.goal_goes_on(conversation_id, generation_id)
         if not resume and frozen_context is None and queue_record is None and followup is None and command_id:
             from row_bot.application.conversation_drafts import consume_admitted_draft
             try:

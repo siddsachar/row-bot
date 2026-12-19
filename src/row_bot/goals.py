@@ -708,6 +708,9 @@ def set_goal_status(
     goal = get_goal(goal_id)
     if goal:
         _sync_goal_run(goal, finish_run_status=finish_run_status)
+        if status not in GOAL_ACTIVE_STATUSES:
+            from row_bot.linked_conversations import goal_ended
+            goal_ended(str(goal["thread_id"]), status, str(reason or ""))
     return goal
 
 

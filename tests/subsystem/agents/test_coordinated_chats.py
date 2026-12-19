@@ -54,6 +54,8 @@ def chats(platform, monkeypatch):  # noqa: F811
     conversation_followups._PENDING.clear()
     linked._STARTS.clear()
     linked._HELD.clear()
+    linked._KEPT.clear()
+    linked._FOR_GOAL.clear()
     working, go_on = threading.Event(), threading.Event()
 
     @tool
@@ -156,6 +158,21 @@ def test_a_chat_the_person_stops_says_so(chats):
     chats.go_on.set()
 
     assert chats.came(HERE) == ["It was stopped before it answered."]
+
+
+def test_a_chat_the_person_deletes_while_it_works_says_it_was_stopped(chats):
+    from row_bot.thread_cleanup import delete_thread
+
+    chats.model.replies = {HERE: [asks(start("Part 1")), says("Started."), says("Part 1 was stopped.")],
+                           "Part 1": [asks(call("work", "w1")), says("Never said.")]}
+    chats.person(HERE, "Coordinate this")
+    assert chats.working.wait(10)
+    part = chats.linked.links(HERE)[0]["conversation_id"]
+    threading.Timer(0.5, chats.go_on.set).start()
+    delete_thread(part)
+
+    assert chats.came(HERE) == ["It was stopped before it answered."]
+    assert not chats.linked.awaits_answer(HERE)
 
 
 def test_a_busy_chat_reads_a_message_at_its_next_step_and_its_reply_goes_back(chats):
@@ -270,17 +287,85 @@ def test_a_chat_whose_agents_still_work_answers_when_they_end(chats, monkeypatch
     assert chats.came(HERE) == ["The music is piano."]
 
 
-def test_after_a_restart_the_coordinator_hears_of_results_that_were_due(chats):
-    chats.model.replies = {HERE: [says("Part 1 has to run again."), says("Noted.")]}
+def cut_off(chats) -> None:
+    """Row-Bot closed while conversation-b worked on a message from conversation-a, which had one answer unread."""
     chats.linked._insert(source_id=HERE, target_id=OTHER, kind="message", status="running", message="Write Part 1.",
                          hops=1, reply_expected=1, generation_id="the-turn-that-was-lost")
+    chats.linked._insert(source_id=OTHER, target_id=HERE, kind="reply", status="queued", message="Part 2 is in.")
+
+
+CUT_OFF = "It didn't finish, so there is no answer: Row-Bot closed while it worked."
+
+
+def test_after_a_restart_row_bot_caused_the_coordinator_goes_on_with_what_was_due(chats, monkeypatch):
+    from row_bot.application import startup_state
+
+    monkeypatch.setattr(startup_state, "last_exit_was_app_initiated", lambda: True)
+    chats.model.replies = {HERE: [says("Part 1 has to run again."), says("Noted.")]}
+    cut_off(chats)
     chats.linked.recover(chats.platform)
 
-    assert chats.came(HERE) == ["It didn't finish, so there is no answer: Row-Bot closed while it worked."]
+    assert sorted(chats.came(HERE, 2)) == [CUT_OFF, "Part 2 is in."]
     settle(chats.platform, HERE, OTHER)
     chats.linked.recover(chats.platform)
     settle(chats.platform, HERE, OTHER)
-    assert len(chats.model.asked[HERE]) == 1, "once"
+    assert len(chats.came(HERE)) == 2, "once"
+
+
+@pytest.mark.parametrize("how", ["writes", "continues"])
+def test_after_a_normal_start_what_was_due_waits_for_the_person(chats, how):
+    from row_bot import threads
+
+    chats.model.replies = {HERE: [says("Part 1 has to run again."), says("Nothing more.")]}
+    cut_off(chats)
+    chats.linked.recover(chats.platform)
+    time.sleep(0.5)
+    assert chats.model.asked == {} and chats.linked.unread(HERE) == {"results": 2, "messages": 0}
+
+    if how == "writes":
+        chats.person(HERE, "Where are we?")
+    else:
+        chats.platform.execute(owner_id="owner", idempotency_key="go-on", target=HERE, command=command(
+            "conversation.link.continue", "go-on", {},
+            str(threads.get_thread_composer_context(HERE)["client_revision"])))
+    assert sorted(chats.came(HERE, 2)) == [CUT_OFF, "Part 2 is in."]
+    settle(chats.platform, HERE, OTHER)
+    assert len(chats.model.asked[HERE]) == 1, "one turn read them all"
+    assert chats.linked.unread(HERE) == {"results": 0, "messages": 0}
+
+
+@pytest.mark.parametrize("ends", ["done", "paused"])
+def test_a_chat_that_works_on_a_goal_answers_once_when_the_goal_ends(chats, monkeypatch, ends):
+    from row_bot import goals
+    from row_bot.application import conversation_followups
+
+    verdicts = ["continue", "complete"]
+    monkeypatch.setattr(goals, "_verify_goal", lambda *_args, **_kwargs: {"verdict": verdicts.pop(0), "reason": "So."})
+    if ends == "paused":  # The next step can't start yet (a provider limit): the person pauses the goal meanwhile.
+        monkeypatch.setattr(conversation_followups, "start", lambda service, chat, followup, start=(
+            conversation_followups.start), **kwargs: start(service, chat, followup, **kwargs)
+            if followup.kind != "goal" else None)
+        monkeypatch.setattr(conversation_followups, "schedule", lambda *_args: None)
+    chats.model.replies = {HERE: [asks(start("Part 1")), says("Started."), says("Part 1 is in.")],
+                           "Part 1": [asks(call("work", "w1")), says("The outline is there."), says("All written.")]}
+    chats.person(HERE, "Coordinate this")
+    assert chats.working.wait(10)
+    part = chats.linked.links(HERE)[0]["conversation_id"]
+    goal = goals.start_goal(part, "Write part 1", max_turns=5)
+    chats.go_on.set()
+
+    if ends == "paused":
+        for _ in range(400):
+            if not chats.platform.registry.active(part) and chats.linked._FOR_GOAL:
+                break
+            time.sleep(0.025)
+        assert chats.linked.links(HERE)[0]["state"] == "working"
+        goals.set_goal_status(goal["id"], "paused", reason="You paused it.")
+    [said] = chats.came(HERE)
+    settle(chats.platform, HERE, part)
+    assert said == ("All written." if ends == "done" else
+                    "The outline is there.\n\nIts goal isn't finished (paused): You paused it.")
+    assert len(chats.came(HERE)) == 1, "once"
 
 
 def test_a_chat_another_one_started_starts_none_until_the_person_writes_there(chats):
@@ -446,6 +531,7 @@ def test_a_started_chat_works_in_the_same_code_folder_or_in_its_own_copy(chats, 
 
     from row_bot.conversation_resources import bind, list_bindings
     from row_bot.developer.storage import add_or_update_local_workspace, get_workspace
+    from row_bot.thread_cleanup import delete_thread
 
     folder = tmp_path_factory.mktemp("s") / "site"  # Short: Git limits a worktree's path on Windows.
     folder.mkdir()
@@ -466,3 +552,8 @@ def test_a_started_chat_works_in_the_same_code_folder_or_in_its_own_copy(chats, 
     assert shared.resource_id == workspace.id
     copy = get_workspace(copied.resource_id)
     assert copy.path != workspace.path and (Path(copy.path) / "index.html").is_file()
+
+    # Deleting the chat never takes work with it: its folder stays while something in it isn't committed.
+    deleted = delete_thread(own)
+    assert deleted.retained_worktree_path == copy.path and (Path(copy.path) / "index.html").is_file()
+    assert deleted.warnings == ("A Developer worktree with changes was kept.",)

@@ -845,6 +845,19 @@ def after_goal_change(service: Any, conversation_id: str, operation: str,
         discard(conversation_id, "goal")
 
 
+def stop_between_steps(conversation_id: str) -> None:
+    """The person's Stop while no turn runs: a goal between two steps (a provider limit, its check) pauses."""
+    from row_bot import goal_checks, goals
+
+    goal = live_goal(conversation_id)
+    if goal is None or goal["status"] != "active":
+        return
+    goal_checks.stop_conversation(conversation_id)
+    discard(conversation_id, "goal")
+    goals.set_goal_status(str(goal["id"]), "paused", reason="You stopped it.", verdict="paused",
+                          expected_revision=int(goal.get("revision") or 0))
+
+
 def after_approval(conversation_id: str, *, approved: bool) -> None:
     """A decided approval lets a waiting goal go on, or ends it when denied."""
     from row_bot import goals

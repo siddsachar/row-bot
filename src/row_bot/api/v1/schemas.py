@@ -9651,6 +9651,7 @@ class Command(WireModel):
         "conversation.queue.dispatch",
         "conversation.link.start",
         "conversation.link.dismiss",
+        "conversation.link.continue",
         "artifact.edit",
         "task.create",
         "task.update",
@@ -9833,6 +9834,7 @@ COMMAND_PAYLOADS = {
     "agent.dismiss": EmptyPayload,
     "conversation.link.start": ConversationLinkPayload,
     "conversation.link.dismiss": ConversationLinkPayload,
+    "conversation.link.continue": EmptyPayload,
     "media.save": MediaSavePayload,
     "conversation.queue.edit": QueueEditPayload,
     "conversation.queue.remove": QueueItemCommand,
@@ -11142,11 +11144,17 @@ class ConversationLinkView(WireModel):
     step: DelegatedStep | None = None
     waits_on: str = Field(default="", max_length=240)
     last: str = Field(default="", max_length=240)
+    # Messages it hasn't read since before Row-Bot closed.
+    waiting: int = Field(default=0, ge=0)
 
 
 class ConversationLinkPage(WireModel):
     schema_version: Literal[1] = 1
     items: list[ConversationLinkView] = Field(max_length=50)
+    # What waits for this conversation since before Row-Bot closed: it reads it with the person's next message or
+    # their Continue.
+    results: int = Field(default=0, ge=0)
+    messages: int = Field(default=0, ge=0)
 
 
 class KeptOut(WireModel):

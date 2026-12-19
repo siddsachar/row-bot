@@ -82,6 +82,12 @@
           "title": "Title",
           "type": "string"
         },
+        "waiting": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Waiting",
+          "type": "integer"
+        },
         "waits_on": {
           "default": "",
           "maxLength": 240,
@@ -133,6 +139,18 @@
       "maxItems": 50,
       "title": "Items",
       "type": "array"
+    },
+    "messages": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Messages",
+      "type": "integer"
+    },
+    "results": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Results",
+      "type": "integer"
     },
     "schema_version": {
       "const": 1,

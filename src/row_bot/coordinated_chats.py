@@ -35,6 +35,11 @@ def status(service: Any, conversation_id: str) -> dict[str, Any]:
     group = get_active_orchestration(conversation_id)
     if group is not None and group["status"] in ACTIVE_ORCHESTRATION_STATUSES:  # Its agents go on after its reply.
         return {"state": "working", "since": _iso(group["created_at"]), "step": None, "waits_on": ""}
+    from row_bot.application.conversation_followups import live_goal
+
+    goal = live_goal(conversation_id)
+    if goal is not None and goal["status"] == "active":  # Between two of its goal's steps.
+        return {"state": "working", "since": _iso(goal["created_at"]), "step": None, "waits_on": ""}
     return {"state": _ended(conversation_id), "since": _iso(service._metadata(conversation_id).get("updated_at")),
             "step": None, "waits_on": ""}
 
@@ -138,6 +143,11 @@ def last_line(conversation_id: str) -> str:
     return kept[1]
 
 
+def last_reply(conversation_id: str) -> str:
+    """What Row-Bot said last in a chat, whole, for the chat it answers."""
+    return next((text for who, text in reversed(_messages(conversation_id, own=True)) if who == "Row-Bot"), "")
+
+
 def state_words(found: dict[str, Any]) -> str:
     """A status in words, for the model: "working since 2026-12-19 14:02, using web_search"."""
     said = {"working": "working", "waiting": "waiting for the person", "done": "done", "stopped": "stopped",
@@ -156,7 +166,8 @@ def read(service: Any, conversation_id: str, name: str, messages: int, *, privat
     from row_bot.tools.conversation_search_tool import _FENCE_TAG, _others_may_have_written
 
     if private:
-        return f"“{name}” is an incognito chat: nothing in it can be read from another one."
+        return (f"“{name}” is incognito. What's in an incognito chat stays in it, so other chats can't read it or "
+                "write to it: only the person does.")
     head = f"“{name}” (id {conversation_id}): {state_words(status(service, conversation_id))}."
     said = _messages(conversation_id, own=own)
     shown: list[str] = []

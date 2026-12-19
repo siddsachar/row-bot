@@ -7,6 +7,7 @@ import {
   Hourglass,
   MessageSquare,
   MessageSquareShare,
+  Play,
   Square,
   Workflow,
   X,
@@ -274,8 +275,16 @@ function WorkflowSection({ conversationId }: { conversationId: string }) {
   );
 }
 
+/** "2 results waiting": what came before Row-Bot closed and isn't read yet. */
+function waitingWords(results: number, messages: number) {
+  const count = results + messages;
+  const noun = messages ? 'message' : 'result';
+  return count ? `${count} ${noun}${count === 1 ? '' : 's'} waiting` : '';
+}
+
 /** What a chat is doing, in one line after its state. */
 function chatLine(link: ConversationLinkView) {
+  if (link.waiting) return waitingWords(0, link.waiting);
   if (link.state === 'working') return link.step ? stepLine(link.step) : '';
   return link.state === 'waiting' ? link.waits_on : link.last;
 }
@@ -289,19 +298,24 @@ function ChatsSection({ conversationId }: { conversationId: string }) {
   const [links, setLinks] = useState<ConversationLinkView[]>([]);
   const [readAt, setReadAt] = useState(0);
   const [all, setAll] = useState(false);
+  const [unread, setUnread] = useState('');
+  const [busy, setBusy] = useState(false);
   useLiveUpdate(['links', 'conversations', 'approvals'], () =>
     setReadAt(Date.now()),
   );
   useEffect(() => {
     setLinks([]);
     setAll(false);
+    setUnread('');
   }, [conversationId]);
   useEffect(() => {
     const abort = new AbortController();
     // A read that fails keeps what is shown; the next change reads again.
     controller.conversationLinks(conversationId, abort.signal).then(
       (page) => {
-        if (page && !abort.signal.aborted) setLinks(page.items);
+        if (!page || abort.signal.aborted) return;
+        setLinks(page.items);
+        setUnread(waitingWords(page.results ?? 0, page.messages ?? 0));
       },
       () => undefined,
     );
@@ -319,7 +333,7 @@ function ChatsSection({ conversationId }: { conversationId: string }) {
     )
     .map((link) => ({ link, state: link.state as AgentState }))
     .sort((a, b) => Number(agentLive(b.state)) - Number(agentLive(a.state)));
-  if (!from && !chats.length) return null;
+  if (!from && !chats.length && !unread) return null;
   const live = chats.filter((chat) => agentLive(chat.state)).length;
   const shown = all ? chats : chats.slice(0, Math.max(live, SHOWN_CHATS));
 
@@ -330,6 +344,21 @@ function ChatsSection({ conversationId }: { conversationId: string }) {
       notify(clientError(cause).message, 'warning');
     }
   }
+  async function readWaiting() {
+    setBusy(true);
+    try {
+      await controller.intent(
+        conversationId,
+        'conversation.link.continue',
+        {},
+        controller.getSnapshot().conversation?.revision ?? '0',
+      );
+    } catch (cause) {
+      notify(clientError(cause).message, 'warning');
+    } finally {
+      setBusy(false);
+    }
+  }
   return (
     <section
       className="context-rail-section context-live"
@@ -337,6 +366,25 @@ function ChatsSection({ conversationId }: { conversationId: string }) {
     >
       <h3 id="context-chats">Chats</h3>
       <ul className="context-live-list">
+        {unread && (
+          <li className="context-live-item">
+            <Hourglass size={14} aria-hidden />
+            <span className="context-live-text">
+              <span className="context-live-name">{unread}</span>
+              <span className="context-live-meta">
+                Since Row-Bot closed. Read with your next message.
+              </span>
+            </span>
+            <IconButton
+              size="sm"
+              label="Continue now"
+              disabled={busy}
+              onClick={() => void readWaiting()}
+            >
+              <Play size={14} aria-hidden />
+            </IconButton>
+          </li>
+        )}
         {from && (
           <li className="context-live-item">
             <MessageSquareShare size={14} aria-hidden />

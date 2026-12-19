@@ -32,6 +32,7 @@ import time
 import uuid
 from contextlib import closing
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any, Literal
 
 _LOG = logging.getLogger(__name__)
@@ -52,6 +53,10 @@ _DELIVERY = threading.RLock()
 _STARTS: dict[str, int] = {}
 # Turns that may go on by themselves, while that is decided: generation id -> how the turn ended, once it has.
 _HELD: dict[str, dict[str, str] | None] = {}
+# Turns that ended while their conversation's goal goes on: their messages are answered when it ends.
+_FOR_GOAL: set[str] = set()
+# Conversations with something waiting since before Row-Bot was started: the person says when they read it.
+_KEPT: set[str] = set()
 
 Mode = Literal["fresh", "fork"]
 State = Literal["proposed", "working", "waiting", "done", "stopped", "failed", "dismissed", "expired"]
@@ -402,7 +407,8 @@ def send(target: str, message: str, *, reply: bool = True, when: Literal["now", 
     message = _clean(message, _MESSAGE_CHARS, "a message")
     target_id = resolve(target, exclude=source.conversation_id)
     if _private(source.conversation_id, target_id):
-        raise LinkError(f"“{_name(target_id)}” is an incognito chat: only the person writes there.")
+        raise LinkError(f"“{_name(target_id)}” is incognito. What's in an incognito chat stays in it, so other "
+                        "chats can't read it or write to it: only the person writes there.")
     if when == "next_run":
         if _workflow_of(target_id) is None:
             raise LinkError("Only a workflow has a next run: send it now instead.")
@@ -567,6 +573,7 @@ def _deliver_next(service: Any, conversation_id: str, shown: dict[str, str] | No
     from row_bot import waits
 
     waits.heard_from(conversation_id, sender)
+    _KEPT.discard(conversation_id)
     generation_id = str(receipt.get("generation_id") or "")
     _update(record["id"], status="running", generation_id=generation_id)
     return True
@@ -595,7 +602,8 @@ def waiting_for(handle: Any) -> list[tuple[str, Any]]:
         waiting.append((record["id"], HumanMessage(
             content=_fenced(title, record["message"], record["kind"], sender,
                             answers=bool(record["reply_expected"])), id=record["id"],
-            additional_kwargs=shown_as(sender, title, record["message"], reply=record["kind"] == "reply"))))
+            additional_kwargs={**shown_as(sender, title, record["message"], reply=record["kind"] == "reply"),
+                               "mid_turn": True})))
     return waiting
 
 
@@ -612,6 +620,7 @@ def take(handle: Any, waiting: list[tuple[str, Any]]) -> list[Any]:
 
         for message in taken:
             waits.heard_from(handle.conversation_id, message.additional_kwargs["row_bot_ui"]["linked_from"]["id"])
+        _KEPT.discard(handle.conversation_id)
         _publish()
     return taken
 
@@ -645,6 +654,46 @@ def goes_on(conversation_id: str, *, paused: str, generation_id: str) -> None:
                      (generation_id, conversation_id, paused))
 
 
+def _goal_began(conversation_id: str) -> float | None:
+    """When the goal a conversation works on by itself was set, or None."""
+    from row_bot.application.conversation_followups import live_goal
+
+    goal = live_goal(conversation_id)
+    return datetime.fromisoformat(goal["created_at"]).timestamp() if goal and goal["status"] == "active" else None
+
+
+def goal_goes_on(conversation_id: str, generation_id: str) -> None:
+    """A step of the conversation's goal starts: the messages that led to the goal are answered when it ends."""
+    began = _goal_began(conversation_id)
+    if began is None:
+        return
+    with closing(_conn()) as conn, conn:
+        conn.execute("UPDATE conversation_links SET generation_id = ? WHERE target_id = ? AND status = 'running' "
+                     "AND created_at < ?", (generation_id, conversation_id, began))
+
+
+def goal_ended(conversation_id: str, status: str, reason: str) -> None:
+    """The conversation's goal ended or paused. A running turn answers when it ends; between two steps (its check
+    passed, the person paused it) the messages that waited for the goal are answered here."""
+    with closing(_conn()) as conn, conn:
+        found = {str(row[0]) for row in conn.execute("SELECT generation_id FROM conversation_links WHERE "
+                                                     "target_id = ? AND status = 'running'", (conversation_id,))}
+    with _LOCK:
+        left = found & _FOR_GOAL
+        _FOR_GOAL.difference_update(left)
+
+    def run() -> None:  # On its own: the caller can hold the platform's command lock, taken after _DELIVERY.
+        from row_bot.coordinated_chats import last_reply
+
+        reply = last_reply(conversation_id)
+        if status != "completed":
+            reply += f"\n\nIts goal isn't finished ({status}): {reason or 'no reason given'}"
+        for generation_id in left:
+            after_turn(conversation_id, generation_id=generation_id, status="completed", reply=reply)
+    if left:
+        threading.Thread(target=run, name="linked-goal-ended", daemon=True).start()
+
+
 def never_goes_on(conversation_id: str, paused: set[str]) -> None:
     """These turns waited for the person and end unanswered (Stop, a day without an answer, a new message): so do
     the messages they answered, and the next waiting message is delivered."""
@@ -669,9 +718,11 @@ def ends_here(conversation_id: str, generation_id: str) -> None:
         after_turn(conversation_id, generation_id=generation_id, **ended)
 
 
-def after_turn(conversation_id: str, *, generation_id: str, status: str, reply: str, reason: str = "") -> None:
-    """A turn ended: answer the messages it read, and deliver the next waiting one. A turn that ended without a reply
-    answers with one line saying so, and why (*reason*)."""
+def after_turn(conversation_id: str, *, generation_id: str, status: str, reply: str, reason: str = "",
+               deliver: bool = True) -> None:
+    """A turn ended: answer the messages it read, and deliver the next waiting one (not without *deliver*). A turn
+    that ended without a reply answers with one line saying so, and why (*reason*). The messages that led to a goal
+    the conversation still works on are answered when the goal ends."""
     if status == "waiting_approval":
         return  # It goes on once the person answers (goes_on), and only then answers the message.
     with _LOCK:
@@ -686,6 +737,11 @@ def after_turn(conversation_id: str, *, generation_id: str, status: str, reply: 
                 found = conn.execute(f"{_SELECT} WHERE target_id = ? AND generation_id = ? AND status = 'running' "
                                      "ORDER BY hops", (conversation_id, generation_id)).fetchall()
             records = [dict(zip(_COLUMNS, row)) for row in found]
+            if status == "completed" and (began := _goal_began(conversation_id)) is not None:
+                if any(record["created_at"] < began for record in records):
+                    with _LOCK:
+                        _FOR_GOAL.add(generation_id)
+                records = [record for record in records if record["created_at"] >= began]
             # One reply to each conversation that asked, queued before its messages are marked done, so it's never
             # in neither state.
             asked = {record["source_id"]: int(record["hops"]) for record in records if record["reply_expected"]}
@@ -694,9 +750,11 @@ def after_turn(conversation_id: str, *, generation_id: str, status: str, reply: 
                         hops=hops + 1)
             for record in records:
                 _update(record["id"], status="done" if status == "completed" else status)
-        for sender in asked:
-            _later(sender)
-    _later(conversation_id)
+        if deliver:
+            for sender in asked:
+                _later(sender)
+    if deliver:
+        _later(conversation_id)
 
 
 def _no_answer(status: str, reason: str) -> str:
@@ -718,19 +776,58 @@ def _agents_at_work(conversation_id: str, generation_id: str, status: str) -> bo
 
 
 def recover(service: Any) -> None:
-    """Row-Bot started: a turn that was answering a message when it closed ended without an answer, and what waits
-    is delivered. A turn waiting for the person, or for its agents, still goes on."""
+    """Row-Bot started: a turn that was answering a message when it closed ended without an answer. A turn waiting
+    for the person, or for its agents, still goes on. What waits is delivered only after a restart Row-Bot caused, as
+    goals go on (decision D4); after a normal start it stays until the person writes there or presses Continue."""
+    from row_bot.application.startup_state import last_exit_was_app_initiated
+
+    deliver = last_exit_was_app_initiated()
     with closing(_conn()) as conn, conn:
-        running = conn.execute("SELECT DISTINCT target_id, generation_id FROM conversation_links "
-                               "WHERE status = 'running'").fetchall()
-        queued = conn.execute("SELECT DISTINCT target_id FROM conversation_links WHERE status = 'queued'").fetchall()
-    for conversation_id, generation_id in running:
-        if not (service.registry.active(conversation_id) or service._approval_waiting(conversation_id)
+        running = conn.execute("SELECT target_id, generation_id, MIN(created_at) FROM conversation_links "
+                               "WHERE status = 'running' GROUP BY target_id, generation_id").fetchall()
+    for conversation_id, generation_id, asked_at in running:
+        if (service.registry.active(conversation_id) or service._approval_waiting(conversation_id)
                 or _agents_at_work(conversation_id, generation_id, "completed")):
-            after_turn(conversation_id, generation_id=generation_id, status="interrupted", reply="",
-                       reason="Row-Bot closed while it worked.")
+            continue
+        if (began := _goal_began(conversation_id)) is not None and asked_at < began:
+            continue  # Its goal goes on by itself: only after a restart Row-Bot caused is it still active.
+        after_turn(conversation_id, generation_id=generation_id, status="interrupted", reply="",
+                   reason="Row-Bot closed while it worked.", deliver=deliver)
+    with closing(_conn()) as conn, conn:
+        queued = conn.execute("SELECT DISTINCT target_id FROM conversation_links WHERE status = 'queued'").fetchall()
     for (conversation_id,) in queued:
-        _later(conversation_id)
+        if deliver:
+            _later(conversation_id)
+        else:
+            _KEPT.add(conversation_id)
+    if _KEPT:
+        _publish()
+        _say_what_waits()
+
+
+def _say_what_waits() -> None:
+    """One notice for what waits after a normal start, as for paused goals."""
+    from row_bot.application.app_notices import app_notices
+
+    where = f"“{_name(next(iter(_KEPT)))}”" if len(_KEPT) == 1 else f"{len(_KEPT)} chats"
+    app_notices.post(title="Chats waiting to continue", source="linked_conversations", requested=True,
+                     message=f"Row-Bot closed before {where} read what came from other chats. "
+                             "Write there, or press Continue in its Chats list.")
+
+
+def unread(conversation_id: str) -> dict[str, int]:
+    """What came for a conversation before Row-Bot closed and still waits: results, and messages to answer."""
+    if conversation_id not in _KEPT:
+        return {"results": 0, "messages": 0}
+    with closing(_conn()) as conn, conn:
+        kinds = [row[0] for row in conn.execute("SELECT kind FROM conversation_links WHERE target_id = ? AND "
+                                                "status = 'queued'", (conversation_id,))]
+    return {"results": kinds.count("reply"), "messages": kinds.count("message")}
+
+
+def go_on(conversation_id: str) -> None:
+    """The person's Continue: the conversation reads what waits for it."""
+    _later(conversation_id)
 
 
 def _later(conversation_id: str) -> None:
@@ -782,7 +879,7 @@ def links(conversation_id: str) -> list[dict[str, Any]]:
             if not _meta(target):
                 continue  # Deleted since.
             card["title"] = _name(target)[:160]
-            card |= _details(target)
+            card |= {**_details(target), "waiting": sum(unread(target).values())}
         cards.append(card)
     return cards
 

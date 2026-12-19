@@ -31,6 +31,25 @@ def test_a_conversations_proposals_are_read_with_their_state(service, monkeypatc
     assert missing.status_code == 404
 
 
+def test_what_waits_since_before_row_bot_closed_is_counted(service, monkeypatch):  # noqa: F811
+    from row_bot import linked_conversations, threads
+    from row_bot.application import client_platform
+
+    monkeypatch.setattr(client_platform, "client_platform_service", service)
+    monkeypatch.setattr(linked_conversations, "_SCHEMA_READY", None)
+    monkeypatch.setattr(linked_conversations, "_KEPT", set())
+    chat, part = (threads.create_thread(name, seed_default_skills=False) for name in ("Launch", "Part 1"))
+    linked_conversations._insert(source_id=chat, target_id=part, kind="message", status="queued", message="Use blue.")
+    linked_conversations._insert(source_id=part, target_id=chat, kind="reply", status="queued", message="It's in.")
+    linked_conversations.recover(service)
+    with _client(service) as client:
+        _, headers = bootstrap(client)
+        page = client.get(f"/api/v1/conversations/{chat}/links", headers=headers).json()
+
+    assert (page["results"], page.get("messages", 0)) == (1, 0)
+    assert page["items"][0]["waiting"] == 1
+
+
 def test_a_proposed_conversations_card_reads_its_state_after_background_reads_use_up_their_budget(
         service, monkeypatch):  # noqa: F811
     """A reply sets off many reads at once; the card still learns it may offer Start (5.3.1 C)."""
