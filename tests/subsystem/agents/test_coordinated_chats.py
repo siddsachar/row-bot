@@ -108,6 +108,14 @@ def chats(platform, monkeypatch):  # noqa: F811
                 time.sleep(0.025)
             raise AssertionError(f"{count} messages never waited for {chat}")
 
+        def idle(self, chat: str, steps: int) -> None:
+            """Until *chat*'s model was asked *steps* times and its turn is over, whatever others still owe it."""
+            for _ in range(400):
+                if len(model.asked.get(chat, [])) == steps and not platform.registry.active(chat):
+                    return
+                time.sleep(0.025)
+            raise AssertionError(f"{chat} never came to rest after {steps} steps")
+
         def as_tool_of(self, chat: str) -> None:
             """What follows runs as a tool in a turn of *chat* would."""
             monkeypatch.setattr(linked, "origin", lambda: linked.Origin(chat, "turn", chat))
@@ -228,10 +236,7 @@ def test_a_coordinator_waits_for_its_chats_and_is_not_told_to_carry_on(chats, mo
         goals.start_goal(HERE, "Get the guide written", max_turns=5)
     chats.person(HERE, "Coordinate this")
     assert chats.working.wait(10)
-    for _ in range(400):
-        if len(chats.model.asked[HERE]) == 2 and not chats.platform.registry.active(HERE):
-            break
-        time.sleep(0.025)
+    chats.idle(HERE, 2)
     time.sleep(0.5)
     assert len(chats.model.asked[HERE]) == 2, "nothing to do until the chat answers"
 
@@ -241,6 +246,43 @@ def test_a_coordinator_waits_for_its_chats_and_is_not_told_to_carry_on(chats, mo
     assert chats.came(HERE) == ["Part 1 is in part1.md."]
     settle(chats.platform, HERE)
     assert not goal or goals.get_current_goal(HERE, include_terminal=True)["status"] == "completed"
+
+
+@pytest.mark.parametrize("during", [True, False])
+def test_a_result_is_read_once_though_the_persons_message_and_a_due_goal_step_wait_too(chats, monkeypatch, during):
+    from row_bot import goals
+    from row_bot.application.conversation_followups import Followup, schedule
+
+    monkeypatch.setattr(goals, "_verify_goal", lambda *_args, **_kwargs: {"verdict": "complete", "reason": "Done."})
+    written = threading.Event()
+
+    def part() -> Any:
+        assert written.wait(20)
+        return says("Part 1 is in part1.md.")
+
+    chats.model.replies = {HERE: [asks(start("Part 1")), says("Started."), asks(call("work", "w1")),
+                                  says("The title is set."), says("Part 1 is in.")], "Part 1": [part]}
+    goal = goals.start_goal(HERE, "Get the guide written", max_turns=5)
+    chats.person(HERE, "Coordinate this")
+    chats.idle(HERE, 2)
+    chats.person(HERE, "Change the title")
+    assert chats.working.wait(10)
+    schedule(HERE, Followup(kind="goal", prompt="Take the step that was due", note="Goal", goal_id=goal["id"]))
+    if during:
+        written.set()
+        chats.queued(HERE, 1)
+    chats.go_on.set()
+    if not during:
+        chats.idle(HERE, 4)
+        assert goals.get_goal(goal["id"])["status"] == "active", "it waits for the chat"
+        written.set()
+
+    assert chats.came(HERE) == ["Part 1 is in part1.md."]
+    settle(chats.platform, HERE)
+    assert goals.get_goal(goal["id"])["status"] == "completed"
+    assert "Part 1 is in part1.md." in chats.read(HERE, 3 if during else 4)
+    assert "Take the step that was due" not in str(chats.model.asked[HERE])
+    assert len(chats.model.asked[HERE]) == (4 if during else 5)
 
 
 def test_results_that_arrive_while_the_coordinator_works_are_read_together(chats):
