@@ -1,17 +1,31 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import {
+  act,
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
-import { expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
+import {
+  getConversation,
+  getVideoEdits,
+} from '../../../../contracts/client-platform/v1/typescript/client';
 import type { ClientController } from '../../api/controller';
+import { FixtureTransport } from '../../api/fixtures';
 import type {
   BackgroundProcessView,
   TaskSummary,
+  VideoEditView,
   WaitView,
 } from '../../api/types';
 import type { ClientPlatform } from '../../platform';
 import { RuntimeContext } from '../../runtime';
 import { ProcessIoContext, type ProcessIo } from './background-processes';
 import { ContextLive } from './ContextLive';
+import { VideoEditIoContext, type VideoEditIo } from './video-edits';
 
 const WAIT: WaitView = {
   wait_id: 'a1b2c3d4e5f6',
@@ -173,4 +187,118 @@ it('links the conversation that started this one and the ones it started', async
     within(linked).getByRole('button', { name: /Draft the notes/ }),
   );
   expect(screen.getByTestId('at')).toHaveTextContent('/conversations/child');
+});
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+const EDIT: VideoEditView = {
+  edit_id: 'edit-1a2b3c4d',
+  conversation_id: 'stayed',
+  kind: 'video',
+  summary: 'Trimmed and captioned',
+  status: 'editing',
+  progress: 0.4,
+  download_received: null,
+  download_total: null,
+  started_at: '2026-10-28T14:00:00+00:00',
+  ended_at: null,
+  seconds: 12,
+  duration_seconds: 42,
+  output_name: 'demo-edited.mp4',
+  media_ref: null,
+  mime_type: null,
+  size_bytes: null,
+  frame_count: 0,
+  stopped_by: '',
+  problem: '',
+  detail: '',
+  ffmpeg: '',
+};
+
+/** The details panel beside the chat the person is in, reading through the real paced client. */
+async function panelWithVideoEdits() {
+  const conversation = await new FixtureTransport().getConversation(
+    'conversation-a',
+  );
+  vi.useFakeTimers();
+  const fetcher = vi.fn(async (url: string) => ({
+    ok: true,
+    json: async () =>
+      !url.includes('/video-edits')
+        ? conversation
+        : url.includes('stayed')
+          ? { items: [EDIT], running: 1 }
+          : { items: [], running: 0 },
+  }));
+  vi.stubGlobal('fetch', fetcher);
+  const proof = {
+    client_session_id: crypto.randomUUID(),
+    csrf_token: 'synthetic'.repeat(8),
+  };
+  const edits: VideoEditIo = {
+    load: (chat, signal) => getVideoEdits('', proof, chat, signal),
+    stop: vi.fn(),
+  };
+  const snapshot = { conversations: [] };
+  const controller = {
+    getSnapshot: () => snapshot,
+    subscribe: () => () => undefined,
+    waits: async () => ({ schema_version: 1, items: [] }),
+    savedTasks: async () => ({ items: [], next_cursor: null }),
+  } as unknown as ClientController;
+  const panel = (chat: string) => (
+    <RuntimeContext.Provider
+      value={{ controller, platform: {} as ClientPlatform }}
+    >
+      <VideoEditIoContext.Provider value={edits}>
+        <MemoryRouter>
+          <ContextLive conversationId={chat} />
+        </MemoryRouter>
+      </VideoEditIoContext.Provider>
+    </RuntimeContext.Provider>
+  );
+  const shown = render(panel('first'));
+  const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+  return {
+    fetcher,
+    pass,
+    show: (chat: string) => {
+      shown.rerender(panel(chat));
+      return getConversation('', proof, chat);
+    },
+    editReads: () =>
+      fetcher.mock.calls.filter(([url]) => url.includes('/video-edits')),
+  };
+}
+
+it('going quickly through chats spends one read a chat, so opening one never waits', async () => {
+  const { fetcher, pass, show, editReads } = await panelWithVideoEdits();
+  for (let index = 1; index <= 100; index++) {
+    const opened = show(`passed-${index}`);
+    await pass(0);
+    // The chat's own read went out at once.
+    expect(fetcher.mock.lastCall?.[0]).toContain(`passed-${index}`);
+    expect(fetcher).toHaveBeenCalledTimes(index);
+    await opened;
+    await pass(300);
+  }
+  expect(editReads()).toHaveLength(0);
+});
+
+it('a chat that stays open shows the video edit running in it, and keeps showing it', async () => {
+  const { pass, show, editReads } = await panelWithVideoEdits();
+  await show('stayed');
+  await pass(500);
+  expect(editReads()).toHaveLength(1);
+  for (let second = 0; second < 5; second++) {
+    expect(screen.getByRole('region', { name: 'Running' })).toHaveTextContent(
+      'Trimmed and captioned',
+    );
+    await pass(1000);
+  }
+  expect(editReads()).toHaveLength(6);
 });

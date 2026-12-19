@@ -8,7 +8,7 @@ import GeneratedNotice from '@site/src/components/GeneratedNotice';
 # Tools
 
 <!-- generated-from: scripts/docs/collect_inventory.py -->
-<!-- inventory-hash: 3d7299d50adc11ea -->
+<!-- inventory-hash: 7bed8a658ec13e30 -->
 
 <GeneratedNotice source="scripts/docs/collect_inventory.py" />
 
@@ -27,7 +27,7 @@ import GeneratedNotice from '@site/src/components/GeneratedNotice';
 | conversation_setup | Conversation Setup | Designs and code folders the assistant creates when the work needs one | Operation-dependent approval |  | `src/row_bot/tools/conversation_setup_tool.py` |
 | custom_tool_builder | custom_tool_builder_guide | Guidance for creating reusable Custom Tools from repos or folders. | Operation-dependent approval | `tool_guides/custom_tool_builder_guide/SKILL.md` | `src/row_bot/tools/custom_tool_builder_tool.py` |
 | developer | developer_guide | Guidance for using the Developer tools to inspect, edit, test, and review code folders safely. | Operation-dependent approval | `tool_guides/developer_guide/SKILL.md` | `src/row_bot/tools/developer_tool.py` |
-| documents | Documents | Document retrieval tool - searches the local FAISS vector store. | No tool-wide destructive classification |  | `src/row_bot/tools/documents_tool.py` |
+| documents | Documents | Document retrieval tool - searches the local document index. | No tool-wide destructive classification |  | `src/row_bot/tools/documents_tool.py` |
 | duckduckgo | Duckduckgo | DuckDuckGo web search tool - no API key required. | No tool-wide destructive classification |  | `src/row_bot/tools/duckduckgo_tool.py` |
 | file_delivery | file_delivery_guide | Show a finished file in this chat with present, once; send_file sends files to the person's devices or a chat app. | Operation-dependent approval | `tool_guides/file_delivery_guide/SKILL.md` | `src/row_bot/tools/file_delivery_tool.py` |
 | filesystem | filesystem_guide | Guidance for workspace file tools vs shell commands. | Approval-gated: workspace_delete_file, workspace_move_file | `tool_guides/filesystem_guide/SKILL.md` | `src/row_bot/tools/filesystem_tool.py` |

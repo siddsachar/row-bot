@@ -8211,6 +8211,16 @@ def _renamed_tool_targets(bound: list, on_demand: dict) -> dict[str, Any]:
     return {old: by_name[new] for old, new in RENAMED.items() if new in by_name}
 
 
+def tool_offered(name: str, *, parent: str) -> bool:
+    """Whether this run can call the built-in tool *name*: bound or on demand, and not left out of this turn.
+
+    True outside a run, where no tool list is recorded.
+    """
+    offered = {str(entry.get("function", {}).get("name") or "") for entry in _current_canonical_tools_var.get() or ()}
+    offered.update(_current_on_demand_tools_var.get())
+    return not offered or (name in offered and _turn_scope_refusal(name, source="core", parent=parent) is None)
+
+
 def _unknown_tool_message(call: dict) -> ToolMessage:
     from row_bot.tools.tool_names import unknown_tool_reply
 

@@ -24,6 +24,11 @@ export const VideoEditIoContext = createContext<VideoEditIo | null>(null);
 const LIVE_POLL_MS = 1000;
 /** A card whose edit isn't listed yet asks a few more times (it may be starting). */
 const WANTED_TRIES = 5;
+/**
+ * With no card asking for an edit, a chat's are read once it has stayed open
+ * this long: going quickly through chats leaves the reads to opening them.
+ */
+const SETTLED_MS = 500;
 
 export type VideoEditFeedState = {
   items: VideoEditView[];
@@ -82,7 +87,9 @@ class VideoEditFeed {
       // brings this feed back, so the next render finds it, not a new empty one.
       feeds.set(this.scope ?? '*', this);
       document.addEventListener('visibilitychange', this.onVisibility);
-      this.schedule(0);
+      this.schedule(
+        this.wanted.size || this.state.items.some(editLive) ? 0 : SETTLED_MS,
+      );
     }
     return () => {
       this.listeners.delete(listener);

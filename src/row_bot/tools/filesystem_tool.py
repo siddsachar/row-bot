@@ -691,11 +691,11 @@ def _make_pdf_aware_read_tool(root_dir: str):
                     size_str = f"{size_kb / 1024:.1f} MB"
                 else:
                     size_str = f"{size_kb:.0f} KB"
-                return (
-                    f"Image: {file_path} ({size_str}). "
-                    f"To look at it, use analyze_image with source='file' and file_path='{file_path}'; "
-                    f"to show it to the person, use present."
-                )
+                from row_bot.tools.vision_tool import pictures_unseen
+
+                look = pictures_unseen() or (
+                    f"To look at it, use analyze_image with source='file' and file_path='{file_path}'")
+                return f"Image: {file_path} ({size_str}). {look}; to show it to the person, use present."
             except Exception as exc:
                 return f"Error reading image '{file_path}': {exc}"
 
