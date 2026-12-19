@@ -7008,8 +7008,7 @@ class RowBotSandboxView(WireModel):
     saved_at: float | None = None
     # When the idle pass will delete it, unused for 30 days (S4); set a week before, and none once it's started.
     deletes_at: float | None = None
-    # Whether Row-Bot may use it by itself: "allowed" when the person said yes in some chat, "refused" when they said
-    # no, "" when they haven't been asked.
+    # Whether the person let Row-Bot use it for them in some chat: its menu then offers to stop that.
     row_bot_use: bool = False
 
 
