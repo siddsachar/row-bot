@@ -305,9 +305,9 @@ it.
   Workflows about IT and automation, such as a Microsoft 365 device inventory, are no longer mistaken for Row-Bot's own
   maintenance and dropped. (#1498)
 - **A tool turned on in the middle of a task** - where the running task can't use it yet, as in `row-bot run` or a
-  helper, Row-Bot says so and goes on without it instead of looking for it. (#PRNUM)
+  helper, Row-Bot says so and goes on without it instead of looking for it. (#1562)
 - **Showing a picture** - in chat apps and `row-bot run`, Row-Bot no longer tries to show a picture with a tool it
-  doesn't have there. (#PRNUM)
+  doesn't have there. (#1562)
 - **Links in bold** - a bold link in a reply shows its words, not asterisks. (#1518)
 - **Telegram and WhatsApp settings** - "Reply to voice notes with a voice note" shows before the channel has loaded.
   (#1518)
