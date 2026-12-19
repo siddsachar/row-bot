@@ -150,6 +150,8 @@ it.
   starts chats only when you ask for that. (#1584)
 - **Chats, beside the chat** - the details beside a chat list the chats it runs: what each is doing now, what it waits
   for and the last thing it said, with Stop beside each that is still going. (#1584)
+- **Closing Row-Bot isn't your Stop** - a goal at work when Row-Bot closes is no longer marked as stopped by you, so it
+  goes on after an update as it should. (#1584)
 - **Send feels instant** - a sent message leaves the composer at once with its bubble. Only a slow send says it's
   sending, and a failed send puts your text back. (#1434)
 - **Changing a few lines of a file** - Row-Bot now edits part of a text file in place. The rest of the file, its

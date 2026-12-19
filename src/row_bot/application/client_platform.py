@@ -2254,14 +2254,18 @@ class ClientPlatformService:
                         recheck_after_failed_turn(model_ref)
                     except Exception:
                         _LOG.warning("Monitor could not recheck the model after a failed turn", exc_info=True)
+                # Row-Bot closing isn't the person's Stop: the next start settles the goal and what other
+                # conversations asked, with that reason.
+                closing = handle.cancel_scope.reason == "shutdown"
                 with _turn_end_step(conversation_id, "the goal's step"):
-                    after_platform_turn(conversation_id, generation_id=generation_id, status=status,
-                                        assistant_text=final_text, last_reply=last_reply, model_ref=model_ref,
-                                        goal_id=str((started_goal or {}).get("id") or ""),
-                                        error_text=error_text,
-                                        followup_kind=followup.kind if followup is not None else "",
-                                        followup_depth=followup.depth if followup is not None else 0,
-                                        used_tools=used_tools, answered_later=answered_later, service=self)
+                    if not closing:
+                        after_platform_turn(conversation_id, generation_id=generation_id, status=status,
+                                            assistant_text=final_text, last_reply=last_reply, model_ref=model_ref,
+                                            goal_id=str((started_goal or {}).get("id") or ""),
+                                            error_text=error_text,
+                                            followup_kind=followup.kind if followup is not None else "",
+                                            followup_depth=followup.depth if followup is not None else 0,
+                                            used_tools=used_tools, answered_later=answered_later, service=self)
                 with _turn_end_step(conversation_id, "the workflow's run"):
                     # A workflow's run moves on when its turn ends: its next message, or its outcome (F31).
                     from row_bot.workflow_turns import after_turn as after_workflow_turn, run_answer as answer_of
@@ -2274,8 +2278,9 @@ class ClientPlatformService:
                     # The reply to a message from another conversation goes back to it, and the next waiting
                     # message starts here (5.3.1 C).
                     from row_bot.linked_conversations import after_turn as after_linked_turn
-                    after_linked_turn(conversation_id, generation_id=generation_id, status=status, reply=final_text,
-                                      reason=sign_in or error_text)
+                    if not closing:
+                        after_linked_turn(conversation_id, generation_id=generation_id, status=status,
+                                          reply=final_text, reason=sign_in or error_text)
                 from row_bot.application.conversation_naming import after_turn
                 after_turn(self, conversation_id, status=status, reply=final_text, model_ref=model_ref)
         def start_failed(_exc: BaseException) -> None:

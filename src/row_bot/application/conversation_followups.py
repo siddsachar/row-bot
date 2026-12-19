@@ -443,6 +443,8 @@ def after_finish(service: Any, handle: Any, status: str) -> None:
         if wait:
             _schedule(wait, lambda: _after_limit_reset(service, conversation_id))
             return
+        if handle.cancel_scope.reason == "shutdown":
+            return  # Row-Bot is closing: the next start pauses the goal or goes on with it.
         goal = live_goal(conversation_id)
         # Stop can land while the goal step was still deciding.
         if goal is not None and goal.get("status") == "active" and status != "waiting_approval":

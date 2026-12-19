@@ -9,6 +9,7 @@ from contextlib import closing
 from pathlib import Path
 import threading
 import time
+from types import SimpleNamespace
 from typing import Any
 
 from langchain_core.tools import tool
@@ -339,6 +340,37 @@ def test_after_a_normal_start_what_was_due_waits_for_the_person(chats, how):
     settle(chats.platform, HERE, OTHER)
     assert len(chats.model.asked[HERE]) == 1, "one turn read them all"
     assert chats.linked.unread(HERE) == {"results": 0, "messages": 0}
+
+
+def test_closing_row_bot_is_not_the_persons_stop(chats):
+    """Closing cancels every turn at work. The coordinator was told its chat was stopped, and a goal at work was
+    paused as if the person had stopped it, so it never went on after an update."""
+    from row_bot import goals
+
+    chats.model.replies = {HERE: [asks(start("Part 1")), says("Started.")],
+                           "Part 1": [asks(call("work", "w1")), says("Never said.")]}
+    chats.person(HERE, "Coordinate this")
+    assert chats.working.wait(10)
+    part = chats.linked.links(HERE)[0]["conversation_id"]
+    goal = goals.start_goal(OTHER, "Finish the film")
+    chats.model.replies[OTHER] = [asks(call("work", "w2")), says("Never said.")]
+    chats.working.clear()
+    chats.person(OTHER, "Work on the goal")
+    assert chats.working.wait(10)
+    at_work = [*chats.platform.registry.active(part), *chats.platform.registry.active(OTHER)]
+    assert len(at_work) == 2
+
+    chats.platform.registry.shutdown()
+    chats.go_on.set()
+    for handle in at_work:
+        assert handle.producer_done.wait(10)
+    time.sleep(0.5)
+    assert goals.get_goal(goal["id"])["status"] == "active", "the next start pauses it, or goes on with it"
+
+    chats.linked.recover(chats.platform)
+    assert chats.linked.unread(HERE) == {"results": 1, "messages": 0}
+    [(_, due)] = chats.linked.waiting_for(SimpleNamespace(domain="conversation", conversation_id=HERE))
+    assert CUT_OFF in due.content
 
 
 @pytest.mark.parametrize("ends", ["done", "paused"])
