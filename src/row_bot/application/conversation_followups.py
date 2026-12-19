@@ -326,8 +326,8 @@ def no_next_turn(tool: str) -> str:
         return (f"This turn keeps the tools it began with, without {tool}: don't look for that now. The person's next "
                 "message brings it, so say in one short line that any message from them goes on with this; they "
                 "needn't ask again.")
-    return (f"This run keeps the tools it began with, without {tool}: don't look for that here. Finish with the tools "
-            "you have, and say what couldn't be done without it.")
+    return (f"This run keeps the tools it began with to its end, without {tool}: don't look for that here, and no later "
+            "message in it brings it. Finish with the tools you have, and say what couldn't be done without it.")
 
 
 def schedule(conversation_id: str, followup: Followup) -> None:

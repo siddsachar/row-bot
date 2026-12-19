@@ -388,7 +388,7 @@ def switches(monkeypatch):
 
 
 NEXT_TURN = "It's ready in your next turn, which Row-Bot starts by itself: end this turn now"
-NOT_HERE = "This run keeps the tools it began with, without Web Search: don't look for that here"
+NOT_HERE = "keeps the tools it began with to its end, without Web Search: don't look for that here, and no later message"
 
 
 def _turn_on_mid_turn(service, conversation, monkeypatch, tool):  # noqa: F811
@@ -522,6 +522,23 @@ def test_outside_the_apps_chats_a_new_code_folder_goes_on_with_the_file_tools(cr
     write = next(item for item in tools.as_langchain_tools() if item.name == "workspace_write_file")
     write.invoke({"file_path": "Drafts/Tiny date app/app.py", "text": "print(1)\n"})
     assert (Path(get_workspace(made["resource_id"]).path) / "app.py").read_text(encoding="utf-8") == "print(1)\n"
+
+
+def test_the_standing_instruction_says_the_same_as_the_new_folders_answer(
+        creation, switches, monkeypatch):  # noqa: F811
+    """A run read "the work continues by itself in the next step" there, made the folder and stopped (19 Dec)."""
+    from row_bot import agent
+    from row_bot.tools import row_bot_status_tool
+
+    service, conversation, _ = creation
+    read = lambda *_args: agent._agent_runtime_guidance(["conversation_setup"])  # noqa: E731
+    outside = read()
+    monkeypatch.setattr(row_bot_status_tool, "_update_setting", read)
+
+    _, in_the_app, _ = _turn_on_mid_turn(service, conversation, monkeypatch, "web_search")
+
+    assert "carry on with the work in this same turn" in outside and "continues by itself" not in outside
+    assert "the work continues by itself in the next step" in in_the_app and "this same turn" not in in_the_app
 
 
 def test_a_folder_this_turn_has_no_tools_for_isnt_promised_in_it(creation, monkeypatch):  # noqa: F811

@@ -91,8 +91,8 @@ def test_a_unique_registered_name_binds_without_a_card(creation, monkeypatch, tm
     bindings = list_bindings(conversation).bindings
     assert [(item.kind, item.resource_id, item.binding_id) for item in bindings] == [
         ("workspace", "my-project", result["binding_id"])]
-    # Bound mid-turn, so the work continues in a follow-up turn.
-    assert "next reply" in result["next"] or "next step" in result["next"]
+    # Outside an app chat's own turn no follow-up starts, and the folder can be used at once.
+    assert "carry on in it in this turn" in result["next"]
     assert (folder / "keep.txt").read_text(encoding="utf-8") == "mine"
     assert {item.id for item in list_workspaces()} == {"my-project", "other"}
 
