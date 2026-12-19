@@ -29,6 +29,7 @@ import json
 import logging
 import re
 import uuid
+from pathlib import Path
 from typing import Any, Literal
 
 from langchain_core.tools import StructuredTool
@@ -163,6 +164,29 @@ def _continue_after(conversation_id: str, prompt: str, note: str) -> bool:
     return True
 
 
+def _go_on_here(kind: str, resource_id: str) -> str:
+    """How the work goes on in this turn where Row-Bot starts no next one itself (a chat app, a ``row-bot run``)."""
+    from row_bot.agent import tool_offered
+    from row_bot.application.conversation_creation import configured_workspace_root
+    from row_bot.application.conversation_followups import no_next_turn
+    from row_bot.developer.storage import get_workspace
+
+    if kind == "design":
+        if tool_offered("designer_get_project", parent="designer"):
+            return "It is open now: carry on in it in this turn, with the designer tools."
+        return no_next_turn("Designer")
+    if tool_offered("developer_write_file", parent="developer"):
+        return "It is ready now: carry on in it in this turn, with the Developer tools."
+    workspace = get_workspace(resource_id)
+    if workspace is not None and tool_offered("workspace_write_file", parent="filesystem"):
+        try:
+            inside = Path(workspace.path).resolve().relative_to(configured_workspace_root()).as_posix()
+        except (OSError, ValueError):  # The person's own folder, elsewhere: the file tools don't reach it.
+            return no_next_turn("the Developer tools")
+        return f"It is ready now: carry on in this turn with the workspace file tools, only inside “{inside}”."
+    return no_next_turn("the Developer tools")
+
+
 def _created(kind: str, result: dict[str, Any], name: str, continues: bool) -> str:
     noun = "design" if kind == "design" else "code folder"
     return _json({
@@ -177,7 +201,7 @@ def _created(kind: str, result: dict[str, Any], name: str, continues: bool) -> s
             "Stop here and end this reply with one short sentence. The work continues by itself in "
             f"the next step, where the {noun} is available."
             if continues
-            else f"The {noun} is ready. Continue in your next reply."
+            else _go_on_here(kind, str(result.get("resource_id") or ""))
         ),
     })
 
@@ -345,7 +369,7 @@ def _bound_folder(conversation_id: str, asked: str = "") -> str | None:
         step = ("Stop here and end this reply with one short sentence. The work continues by itself in "
                 "the next step, where the code folder is available.")
     else:
-        step = "It is ready. Continue in your next reply."
+        step = _go_on_here("code", binding.resource_id)
     return _json({
         "ok": True,
         "kind": "resource_bound",

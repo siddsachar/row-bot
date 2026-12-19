@@ -482,7 +482,7 @@ def test_a_tool_turned_on_in_a_run_isnt_promised_to_it(monkeypatch, tmp_path):
 
     [heard] = _tool_results(model)
     assert on == {"filesystem", "vision"}
-    assert "not in this run" in heard and "next turn" not in heard
+    assert "without Vision: don't look for that here" in heard and "next turn" not in heard
     assert (result.status, result.turns) == ("done", 1)
 
 

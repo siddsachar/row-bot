@@ -388,7 +388,7 @@ def switches(monkeypatch):
 
 
 NEXT_TURN = "It's ready in your next turn, which Row-Bot starts by itself: end this turn now"
-NOT_HERE = "but not in this run, which keeps the tools it began with: don't look for it here"
+NOT_HERE = "This run keeps the tools it began with, without Web Search: don't look for that here"
 
 
 def _turn_on_mid_turn(service, conversation, monkeypatch, tool):  # noqa: F811
@@ -471,3 +471,68 @@ def test_where_row_bot_starts_no_next_turn_the_tool_isnt_promised_here(switches,
     assert "web_search" in switches
     assert NOT_HERE in heard and "next turn" not in heard
     assert conversation_followups.pending("helper") is None  # Nothing left for a later turn to pick up.
+
+
+def test_in_a_chat_app_any_message_goes_on_with_the_tool_just_turned_on(switches, monkeypatch):
+    """The person has already asked: they needn't ask again."""
+    from row_bot import agent
+    from row_bot.tools.row_bot_status_tool import _update_setting
+
+    monkeypatch.setattr(agent, "get_active_runtime_context", lambda: {"runtime_surface": "channel"})
+
+    heard = _update_setting("tool_toggle", "web_search:on")
+
+    assert "any message from them goes on with this; they needn't ask again" in heard
+    assert "without Web Search: don't look for that now" in heard
+
+
+def test_outside_the_apps_chats_a_new_design_goes_on_in_the_same_turn(creation, monkeypatch):  # noqa: F811
+    """It said "Continue in your next reply", but no turn starts by itself there: a run ended with nothing made."""
+    from row_bot import agent
+    from row_bot.designer.tool import _require_project
+    from row_bot.tools.conversation_setup_tool import create_design
+
+    _, conversation, _ = creation
+    monkeypatch.setattr(agent, "get_current_thread_id", lambda: conversation)
+
+    result = json.loads(create_design("deck", "Tides deck"))
+
+    assert result["next"] == "It is open now: carry on in it in this turn, with the designer tools."
+    assert _require_project().name == "Tides deck"
+
+
+def test_outside_the_apps_chats_a_new_code_folder_goes_on_with_the_file_tools(creation, monkeypatch):  # noqa: F811
+    """The Developer tools come with a chat's code folder only from its next turn."""
+    from row_bot import agent
+    from row_bot.developer.storage import get_workspace
+    from row_bot.tools import conversation_setup_tool, filesystem_tool
+
+    _, conversation, root = creation
+    monkeypatch.setattr(agent, "get_current_thread_id", lambda: conversation)
+    monkeypatch.setattr(agent, "tool_offered", lambda name, *, parent: parent == "filesystem")
+
+    made = json.loads(conversation_setup_tool.create_code_folder("Tiny date app"))
+    again = json.loads(conversation_setup_tool.use_code_folder("Tiny date app"))
+
+    assert made["next"] == ("It is ready now: carry on in this turn with the workspace file tools, only inside "
+                            "“Drafts/Tiny date app”.")
+    assert again["next"].endswith(made["next"])
+    tools = filesystem_tool.FileSystemTool()
+    monkeypatch.setattr(tools, "_get_workspace_root", lambda: str(root))
+    write = next(item for item in tools.as_langchain_tools() if item.name == "workspace_write_file")
+    write.invoke({"file_path": "Drafts/Tiny date app/app.py", "text": "print(1)\n"})
+    assert (Path(get_workspace(made["resource_id"]).path) / "app.py").read_text(encoding="utf-8") == "print(1)\n"
+
+
+def test_a_folder_this_turn_has_no_tools_for_isnt_promised_in_it(creation, monkeypatch):  # noqa: F811
+    from row_bot import agent
+    from row_bot.tools.conversation_setup_tool import create_code_folder, create_design
+
+    _, conversation, _ = creation
+    monkeypatch.setattr(agent, "get_current_thread_id", lambda: conversation)
+    monkeypatch.setattr(agent, "tool_offered", lambda name, *, parent: False)
+
+    folder, design = json.loads(create_code_folder("Tiny date app")), json.loads(create_design("deck", "Tides deck"))
+
+    assert "without the Developer tools: don't look for that here" in folder["next"]
+    assert "without Designer: don't look for that here" in design["next"]

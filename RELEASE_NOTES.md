@@ -306,6 +306,8 @@ it.
   maintenance and dropped. (#1498)
 - **A tool turned on in the middle of a task** - where the running task can't use it yet, as in `row-bot run` or a
   helper, Row-Bot says so and goes on without it instead of looking for it. (#1562)
+- **A new design or code folder outside Row-Bot's own chats** - asked for in a chat app or with `row-bot run`, Row-Bot
+  goes on working in it at once instead of stopping after making it. (#1562)
 - **Showing a picture** - in chat apps and `row-bot run`, Row-Bot no longer tries to show a picture with a tool it
   doesn't have there. (#1562)
 - **Links in bold** - a bold link in a reply shows its words, not asterisks. (#1518)

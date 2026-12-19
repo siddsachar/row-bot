@@ -318,6 +318,18 @@ def after_tool_turned_on(conversation_id: str, label: str) -> bool:
     return True
 
 
+def no_next_turn(tool: str) -> str:
+    """What the model hears about *tool*, which this turn doesn't have, where Row-Bot starts no next turn itself."""
+    from row_bot.agent import get_active_runtime_context
+
+    if get_active_runtime_context().get("runtime_surface") == "channel":
+        return (f"This turn keeps the tools it began with, without {tool}: don't look for that now. The person's next "
+                "message brings it, so say in one short line that any message from them goes on with this; they "
+                "needn't ask again.")
+    return (f"This run keeps the tools it began with, without {tool}: don't look for that here. Finish with the tools "
+            "you have, and say what couldn't be done without it.")
+
+
 def schedule(conversation_id: str, followup: Followup) -> None:
     """Remember the next follow-up; resource work goes before a goal step."""
     with _LOCK:

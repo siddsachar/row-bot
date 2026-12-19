@@ -1264,7 +1264,7 @@ def _computer_use_ready() -> None:
 def _turned_on(name: str, label: str) -> str:
     """What the model hears once a tool is on. This turn's tools were fixed when it began, so this says when the
     tool can be called: next turn only where Row-Bot starts one and that turn gets it."""
-    from row_bot.application.conversation_followups import after_tool_turned_on
+    from row_bot.application.conversation_followups import after_tool_turned_on, no_next_turn
     from row_bot.conversation_resources import current_execution_context
     from row_bot.tool_outputs import current_thread_id
 
@@ -1276,8 +1276,7 @@ def _turned_on(name: str, label: str) -> str:
     if after_tool_turned_on(current_thread_id(), label):
         return (f"{label} is on. It's ready in your next turn, which Row-Bot starts by itself: end this turn "
                 "now with one short line saying you'll do it, without asking the person to send anything.")
-    return (f"{label} is on, but not in this run, which keeps the tools it began with: don't look for it here. Finish "
-            f"with the tools you have, and say that {label} is there from the next message or in a new chat.")
+    return f"{label} is on. {no_next_turn(label)}"
 
 
 def tool_change(name: str, label: str, on: bool, *, why: str = "") -> Change:
