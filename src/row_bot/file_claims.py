@@ -7,7 +7,8 @@ more turn to make them or correct the reply.
 It is deliberately conservative: a wrong hit costs the person a turn, a miss costs nothing new. A claim is a
 past-tense verb right before the name ("saved it to `report.md`", "created notes.md") or a statement right
 after it ("`report.md` is ready"). Hedged, negated, future or question sentences, code blocks, URLs and
-names outside the given folders are ignored, and a name found anywhere under a folder counts as there.
+names outside the given folders are ignored, and a name found anywhere under a folder counts as there. So is a
+name the reply also says is deleted, removed or gone ("wrote `a.txt`, then deleted it").
 
 Pure: it reads the disk under the given folders only and imports nothing from the app.
 """
@@ -59,6 +60,17 @@ _HEDGE = re.compile(
 _CLAUSE_END = re.compile(r"[.!?;](?=\s|$)|\n")
 # Where a sub-clause starts: "I couldn't read a.csv, so I created b.md" judges only "I created b.md".
 _SUBCLAUSE = re.compile(r",|;|—|–|\b(?:and|but|so|then|while)\b", re.IGNORECASE)
+# The file is said to be gone: "`a.md` is gone", "wrote a.md, then deleted it", "a.md. It's gone", "deleted a.md".
+_DELETED = r"(?:deleted|removed|erased)"
+_IS = r"(?:(?:'|’)(?:s|re)|\s+(?:is|are|was|were|has\s+been|have\s+been))"
+_IS_GONE = rf"{_IS}[\s*_]+(?:[\w-]+\s+){{0,2}}?(?:gone|no\s+longer|{_DELETED})\b"
+_IN_SENTENCE = r"(?:[^.!?;\n]|\.(?=\S))"
+_THAT = r"(?:it|(?:the|that|this)\s+file)"
+_GONE_AFTER = re.compile(
+    rf"[\"'`*_)\]]*(?:{_IS_GONE}|{_IN_SENTENCE}{{0,80}}?\b{_DELETED}[\s*_]+{_THAT}\b(?!\s+from\b)"
+    rf"|{_IN_SENTENCE}{{0,80}}[.!?;]\s+{_THAT}{_IS_GONE})", re.IGNORECASE)
+_GONE_BEFORE = re.compile(rf"\b{_DELETED}{_FILLER}{_OPEN}$", re.IGNORECASE)
+_EARLIER_ONE = re.compile(r"\b(?:old|older|previous|earlier|existing|outdated)\b", re.IGNORECASE)
 # The person's other places: a bare name said to be there can't be checked under the given folders.
 _ELSEWHERE = re.compile(r"\b(?:desktop|downloads|onedrive|dropbox|icloud|drive|server|repo|repository|bucket)\b",
                         re.IGNORECASE)
@@ -90,8 +102,9 @@ def claimed_missing(reply: str, roots: list[Path], *, known_names: frozenset[str
     text = _URL.sub(" ", _CODE_BLOCK.sub(" ", str(reply or "")))
     known = {name.casefold() for name in known_names}
     found: list[str] = []
-    seen: set[str] = set()
-    for token, start, end in _mentions(text):
+    mentions = _mentions(text)
+    seen = _said_gone(text, mentions)
+    for token, start, end in mentions:
         if token.casefold() in seen or not _claimed(text, start, end, token):
             continue
         seen.add(token.casefold())
@@ -115,6 +128,23 @@ def _mentions(text: str) -> list[tuple[str, int, int]]:
             continue
         mentions.append((token, start, end))
     return sorted(mentions, key=lambda mention: mention[1])
+
+
+def _said_gone(text: str, mentions: list[tuple[str, int, int]]) -> set[str]:
+    """The names the reply says are deleted, removed or gone, wherever it says so; an earlier file of the same
+    name ("deleted the old report.md") is not the one it claims."""
+    gone: set[str] = set()
+    for index, (token, start, end) in enumerate(mentions):
+        key = token.casefold()
+        # What is said up to the next other file's name is about this one.
+        stop = next((begin for other, begin, _end in mentions[index + 1:] if other.casefold() != key), len(text))
+        before = _SUBCLAUSE.split(text[max(0, start - _WINDOW):start])[-1]
+        said = (_GONE_AFTER.match(text[end:stop]), _GONE_BEFORE.search(before))
+        if (said[0] and not _HEDGE.search(re.sub(r"no\s+longer", "", said[0].group(), flags=re.IGNORECASE))
+                or said[1] and not _HEDGE.search(_CLAUSE_END.split(before)[-1])
+                and not _EARLIER_ONE.search(said[1].group())):
+            gone.add(key)
+    return gone
 
 
 def _claimed(text: str, start: int, end: int, token: str) -> bool:

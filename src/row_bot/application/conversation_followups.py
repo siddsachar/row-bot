@@ -184,14 +184,42 @@ def _carry_on(conversation_id: str, *, status: str, assistant_text: str, followu
 
 
 def _missing_files(conversation_id: str, reply: str) -> list[str]:
-    """Files the reply says it saved that are in none of the chat's folders or its own files; [] on doubt."""
+    """Files the reply says it saved that are in none of the chat's folders or its own files; [] on doubt. One this
+    turn deleted, or that a sandbox's step names (its files are its own), isn't missing."""
     from row_bot.file_claims import claimed_missing
 
     try:
-        return claimed_missing(reply, _file_roots(conversation_id), known_names=_chat_file_names(conversation_id))
+        missing = claimed_missing(reply, _file_roots(conversation_id), known_names=_chat_file_names(conversation_id))
+        steps = _delete_and_sandbox_steps(conversation_id) if missing else ""
+        return [name for name in missing if not re.search(
+            rf"(?<![\w.-]){re.escape(re.split(r'[\\/]', name)[-1])}(?![\w-])", steps, re.IGNORECASE)]
     except Exception:
         _LOG.warning("The file check after a reply was skipped for %s", conversation_id, exc_info=True)
         return []
+
+
+def _delete_and_sandbox_steps(conversation_id: str) -> str:
+    """What the latest turn's deleting steps were given, and what its sandbox steps were given and answered."""
+    from row_bot import threads
+    from row_bot.application.conversation_traces import classify_tool_result
+    from row_bot.developer.runtime import classify_command_action
+    from row_bot.turn_context import is_person_message
+
+    results: dict[str, Any] = {}
+    steps: list[str] = []
+    for message in reversed(threads.get_latest_checkpoint_messages(conversation_id)):
+        if is_person_message(message):
+            break
+        if getattr(message, "type", "") == "tool":
+            results[message.tool_call_id] = message.content
+        for call in getattr(message, "tool_calls", None) or []:
+            args = call["args"]
+            if call["name"] == "sandbox":
+                steps += [*map(str, args.values()), str(results.get(call["id"], ""))]
+            elif (call["name"] == "workspace_delete_file" or classify_command_action(args.get("command", "")) == "delete"
+                  ) and classify_tool_result(results.get(call["id"], "")) == "succeeded":
+                steps += map(str, args.values())
+    return "\n".join(steps)
 
 
 def _file_roots(conversation_id: str) -> list:
@@ -218,6 +246,9 @@ def _file_roots(conversation_id: str) -> list:
         folder = get_workspace(workspace_id) if workspace_id else None
         if folder is not None and folder.path and Path(folder.path).is_dir():
             roots.append(Path(folder.path).resolve())
+            if folder.execution_mode == "docker":  # Until they are imported, changes are in the sandbox's copy.
+                from row_bot.developer.sandbox_runtime import prepared_shadow_workspace
+                roots.append(prepared_shadow_workspace(folder))
     except Exception:
         _LOG.debug("No code folder for the file check of %s", conversation_id, exc_info=True)
     return roots
