@@ -192,6 +192,9 @@ it.
 - **Updating while a chat waits for you** - on a Claude plan, a chat that waited for an approval kept a helper running
   after you quit Row-Bot, so the Windows installer stopped and Row-Bot didn't open again. The helper now ends with
   Row-Bot, and an installer that has to stop leaves your Row-Bot as it was. (#1573)
+- **Deleting a memory** - the question before Row-Bot deletes a memory now says which memory it is. It only gave a number.
+  (#1573)
+- **Buddy after a restart** - Buddy no longer turns into Row-Bot's logo when Row-Bot restarts under an open page. (#1573)
 - **Needs you** - an app package that won't load no longer empties Needs you on Home. It's listed there, beside
   everything else that needs you, and the update notice shows again. (#1497)
 - **GitHub** - a new Row-Bot lists GitHub as an app to connect, not as Ready, until you sign in. Public repositories
