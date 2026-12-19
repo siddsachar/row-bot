@@ -289,7 +289,7 @@ it.
   nobody has seen it, instead of telling Row-Bot to look. (#1561)
 - **What you send while Row-Bot works** - once Row-Bot has read it, it's an ordinary message in the chat, with what
   Row-Bot does next below it. It used to stay above the message box until the reply ended. A follow-up to agents at
-  work shows in the chat the same way. (#PRNUM)
+  work shows in the chat the same way. (#1582)
 - **Quick chat switching** - going back and forth between chats stays fast for much longer. (#1520, #1559)
 - **Outputs right away** - a picture or file Row-Bot just made shows in the chat's Outputs at once. It could take over
   ten seconds. (#1520)
