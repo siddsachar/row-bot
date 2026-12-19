@@ -133,6 +133,8 @@ def _git_top_level(path: pathlib.Path) -> pathlib.Path:
 
 
 def _require_git_root(path: pathlib.Path, *, label: str) -> None:
+    if shutil.which("git") is None:
+        raise ValueError("Git isn't installed on this computer.")
     status = get_git_status(str(path))
     if status.error:
         raise ValueError(f"Cannot create Worktree: {status.error}")
