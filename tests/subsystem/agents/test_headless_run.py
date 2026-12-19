@@ -462,6 +462,30 @@ def test_a_run_does_not_offer_present_as_it_has_no_chat_to_show_finals_in(monkey
     assert "presentation" not in offered[0] and "filesystem" in offered[0]
 
 
+def test_a_tool_turned_on_in_a_run_isnt_promised_to_it(monkeypatch, tmp_path):
+    """The run was told "ready in your next turn", got one without the tool and spent it looking (19 Dec)."""
+    from row_bot.tools import registry
+    from row_bot.tools.row_bot_status_tool import _update_setting
+
+    on = {"filesystem"}
+    monkeypatch.setattr(registry, "is_enabled", lambda name: name in on)
+    monkeypatch.setattr(registry, "set_enabled", lambda name, value: on.add(name))
+
+    @tool
+    def row_bot_update_setting(setting: str, value: str) -> str:
+        """Change one of Row-Bot's settings."""
+        return _update_setting(setting, value)
+
+    monkeypatch.setitem(globals(), "TOOLS", [row_bot_update_setting])
+    result, model, _ = _run(monkeypatch, tmp_path, asks(call("row_bot_update_setting", "s1", setting="tool_toggle",
+                            value="vision:on")), says("I couldn't look at the picture here."), approval="hands-off")
+
+    [heard] = _tool_results(model)
+    assert on == {"filesystem", "vision"}
+    assert "not in this run" in heard and "next turn" not in heard
+    assert (result.status, result.turns) == ("done", 1)
+
+
 def test_a_run_with_a_timeout_ends_a_commands_wait_before_the_run_does(monkeypatch, tmp_path):
     """T4 follow-up (7 Dec): run_command's ten-minute waits outlasted the benchmark's time budget."""
     from row_bot.tools import shell_tool

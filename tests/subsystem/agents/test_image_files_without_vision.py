@@ -16,7 +16,7 @@ from tests.subsystem.agents.test_agent_tool_filtering import (  # noqa: F401 -- 
 
 pytestmark = pytest.mark.subsystem
 
-LOOK = "To look at it, use analyze_image with source='file' and file_path='sign.png'; to show it to the person, use present."
+LOOK = "To look at it, use analyze_image with source='file' and file_path='sign.png'"
 UNSEEN = "Nobody has seen what they show, so say that wasn't checked and claim nothing about how it looks"
 
 
@@ -45,7 +45,7 @@ def read_sign(tmp_path, monkeypatch):
 def test_with_vision_the_answer_says_how_to_look(read_sign):
     reply = read_sign(["filesystem", "vision"])
 
-    assert reply.startswith("Image: sign.png (") and reply.endswith(LOOK)
+    assert reply.startswith("Image: sign.png (") and reply.endswith(f"{LOOK}.")
 
 
 @pytest.mark.parametrize(
@@ -64,3 +64,19 @@ def test_where_it_cant_be_looked_at_the_answer_says_nobody_saw_it(read_sign, run
     assert UNSEEN in reply
     assert "use analyze_image" not in reply
     assert ("The chat model can't see images" in reply) == ("why" in run)
+
+
+@pytest.mark.parametrize(
+    ("groups", "ending"),
+    [
+        (["presentation", "file_delivery"], "; to show it to the person, use present."),
+        (["file_delivery"], "; to show it to the person, use send_file."),  # A chat app, a row-bot run.
+        ([], f"{LOOK}."),
+    ],
+    ids=["chat", "no present", "neither"],
+)
+def test_the_answer_names_only_a_way_to_show_the_picture_that_this_run_has(read_sign, groups, ending):
+    reply = read_sign(["filesystem", "vision", *groups])
+
+    assert reply.endswith(ending)
+    assert ("to show it" in reply) == bool(groups)

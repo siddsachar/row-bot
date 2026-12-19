@@ -371,26 +371,103 @@ def test_the_turn_on_card_names_the_page_where_the_tool_is_switched_off(monkeypa
     assert requests[0]["description"].endswith(f"turn it off again in {page}.")
 
 
-def test_a_tool_turned_on_mid_turn_carries_on_by_itself_in_the_next_turn(monkeypatch):
-    """The turn's tools were fixed when it began; the person shouldn't have to say "Create it now" (T7)."""
+@pytest.fixture
+def switches(monkeypatch):
+    """The tools that are on, changed in memory; the person approves every card."""
+    from types import SimpleNamespace
+
     import langgraph.types
-    from row_bot.application import conversation_followups
     from row_bot.tools import registry
-    from row_bot import self_settings
+
+    on = {"developer", "designer"}
+    monkeypatch.setattr(registry, "get_enabled_tools", lambda: [SimpleNamespace(name=name) for name in sorted(on)])
+    monkeypatch.setattr(registry, "is_enabled", lambda name: name in on)
+    monkeypatch.setattr(registry, "set_enabled", lambda name, value: (on.add if value else on.discard)(name))
+    monkeypatch.setattr(langgraph.types, "interrupt", lambda payload: True)
+    return on
+
+
+NEXT_TURN = "It's ready in your next turn, which Row-Bot starts by itself: end this turn now"
+NOT_HERE = "but not in this run, which keeps the tools it began with: don't look for it here"
+
+
+def _turn_on_mid_turn(service, conversation, monkeypatch, tool):  # noqa: F811
+    """A chat's turn turns *tool* on: every turn's message and tools, what the model heard, and whether a next turn
+    was set to start."""
+    from row_bot import threads
+    from row_bot.application import conversation_followups, workspace_setup
     from row_bot.tools.row_bot_status_tool import _update_setting
 
-    state = {"on": False}
-    monkeypatch.setattr(self_settings, "resolve_tool_name", lambda name: ("image_gen", "Image Generation", []))
-    monkeypatch.setattr(registry, "is_enabled", lambda name: state["on"])
-    monkeypatch.setattr(registry, "set_enabled", lambda name, on: state.update(on=on))
-    monkeypatch.setattr(langgraph.types, "interrupt", lambda payload: True)
-    monkeypatch.setattr("row_bot.tool_outputs.current_thread_id", lambda: "conversation-t7")
-    conversation_followups.discard("conversation-t7")
+    monkeypatch.setattr(workspace_setup, "generation_readiness", lambda *_: True)
+    turns: list[tuple[str, list[str]]] = []
+    heard: list = []
+    monkeypatch.setattr("row_bot.tool_outputs.current_thread_id", lambda: conversation)
 
-    answer = _update_setting("tool_toggle", "image_gen:on")
+    def stream(text, enabled, _config, *, stop_event):
+        turns.append((text, list(enabled)))
+        if len(turns) == 1:
+            heard.append(_update_setting("tool_toggle", f"{tool}:on"))
+            heard.append(conversation_followups.pending(conversation) is not None)
+        identity = str(uuid4())
+        threads.append_checkpoint_messages(conversation, [AIMessage(id=identity, content="Done.")])
+        yield "output_binding", {"native_message_id": identity,
+                                 "checkpoint_revision": threads.get_latest_checkpoint_revision(conversation)}
+        yield "done", "Done."
 
-    assert state["on"] is True
-    assert "next turn, which Row-Bot starts by itself" in answer and "end this turn now" in answer
-    followup = conversation_followups.take("conversation-t7")
-    assert followup is not None and followup.kind == "carry_on"
-    assert "Image Generation is now on" in followup.prompt
+    service.stream_factory = stream
+    receipt = service._start(conversation, {
+        "submission_id": str(uuid4()), "text": "What is new today?", "attachment_refs": [],
+        "model_selection": {"provider_id": "fixture", "model_ref": "fixture::model"},
+    }, resume=False, command_id=str(uuid4()))
+    assert service.registry.get(receipt["execution_id"]).producer_done.wait(10)
+    for _ in range(100):
+        if len(turns) == 1 + heard[1] and not service.registry.active(conversation):
+            break
+        __import__("time").sleep(0.05)
+    return turns, *heard
+
+
+def test_a_tool_turned_on_mid_turn_is_there_in_the_next_turn_which_starts_by_itself(
+        creation, switches, monkeypatch):  # noqa: F811
+    """The turn's tools were fixed when it began; the person shouldn't have to say "Create it now" (T7)."""
+    service, conversation, _ = creation
+
+    turns, heard, continues = _turn_on_mid_turn(service, conversation, monkeypatch, "web_search")
+
+    assert NEXT_TURN in heard and continues
+    [(_, before), (prompt, after)] = turns
+    assert "web_search" not in before and "web_search" in after
+    assert "is now on and ready" in prompt
+
+
+def test_the_shell_turned_on_in_a_code_chat_isnt_promised_there(creation, switches, monkeypatch):  # noqa: F811
+    from row_bot.tools.conversation_setup_tool import create_code_folder
+
+    service, conversation, _ = creation
+    with _in(conversation):
+        create_code_folder("Tiny date app")
+
+    turns, heard, continues = _turn_on_mid_turn(service, conversation, monkeypatch, "shell")
+
+    assert "for chats without a code folder" in heard and "with the Developer tools instead" in heard
+    assert "next turn" not in heard and not continues and len(turns) == 1
+
+
+@pytest.mark.parametrize("turn", [None, ("chat", True), ("helper", False)],
+                         ids=["chat app or background check", "helper started by a chat", "no next turn"])
+def test_where_row_bot_starts_no_next_turn_the_tool_isnt_promised_here(switches, monkeypatch, turn):
+    from types import SimpleNamespace
+
+    from row_bot.application import conversation_followups
+    from row_bot.runtime import executions
+    from row_bot.tools.row_bot_status_tool import _update_setting
+
+    running = turn and SimpleNamespace(conversation_id=turn[0], followups=turn[1])
+    monkeypatch.setattr(executions, "current_execution", lambda: running)
+    monkeypatch.setattr("row_bot.tool_outputs.current_thread_id", lambda: "helper")
+
+    heard = _update_setting("tool_toggle", "web_search:on")
+
+    assert "web_search" in switches
+    assert NOT_HERE in heard and "next turn" not in heard
+    assert conversation_followups.pending("helper") is None  # Nothing left for a later turn to pick up.

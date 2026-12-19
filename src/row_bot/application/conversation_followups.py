@@ -299,15 +299,23 @@ def followup_after(conversation_id: str, reply: str, model_ref: str, *, headless
 _PENDING: dict[str, Followup] = {}
 
 
-def after_tool_turned_on(conversation_id: str, label: str) -> None:
-    """A tool turned on mid-turn reaches the model only in its next turn: Row-Bot starts that turn itself."""
-    if not conversation_id:
-        return
+def after_tool_turned_on(conversation_id: str, label: str) -> bool:
+    """A tool turned on mid-turn reaches the model only in its next turn: Row-Bot starts that turn itself.
+
+    False, and nothing is scheduled, where it starts none with that tool: a helper, a check in the background and a
+    ``row-bot run`` keep the tools they began with, and a chat app's next turn is the person's next message.
+    """
+    from row_bot.runtime.executions import current_execution
+
+    turn = current_execution()
+    if turn is None or not turn.followups or turn.conversation_id != conversation_id:
+        return False
     schedule(conversation_id, Followup(
         kind="carry_on",
         prompt=(f"This is Row-Bot, not the person: {label} is now on and ready. Carry on with what the "
                 "person asked, using it."),
         note=f"Carrying on with {label}"))
+    return True
 
 
 def schedule(conversation_id: str, followup: Followup) -> None:
