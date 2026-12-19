@@ -1,8 +1,8 @@
 """Where the paths in a shell command lead, read as the shell that runs it reads them.
 
 ``shell_tool`` finds a private folder that a command names in so many words. This finds the rest: a pattern that
-matches the folder, a link to it, and a name put together from quotes, escapes or braces. A search of everything
-beneath a folder above it counts as "can't say", so it asks.
+matches the folder, a link to it, and a name put together from quotes, escapes or braces. A pattern that takes it in
+along with everything beside it, and a search of everything beneath a folder above it, count as "can't say": it asks.
 
 Only the names in the folders a pattern reads are looked at, up to a limit, and no file is opened. When the limit is
 reached or a folder can't be listed, the answer is "can't say" too, never "no".
@@ -28,7 +28,6 @@ MAX_NAMES = 50_000
 MAX_STEPS = 4_000
 _MAX_BRACES = 64
 _MAX_PLACES = 16
-_SAME_PLACE_CHECKS = 16
 
 _HOME = re.compile(r"(\$env:userprofile|\$env:home|%userprofile%|\$\{home\}|\$home|~)(?=/|$)", re.IGNORECASE)
 _DRIVE = re.compile(r"^([A-Za-z]:)(/?)")
@@ -216,8 +215,10 @@ class CommandPaths:
         places: list[str] = []
         if cwd is not None:
             start = os.path.abspath(os.path.expanduser(str(cwd)))
-            places = list(dict.fromkeys((start, os.path.realpath(start))))
-        listed: list[str] = []  # What a PowerShell listing earlier in this pipeline goes through.
+            places = list(dict.fromkeys(self._place(Path(path)) for path in (start, os.path.realpath(start))))
+        # PowerShell: what a listing earlier in this pipeline lists, and whether also what lies within its folders.
+        listed: list[str] = []
+        within = False
         for before, words in command_words(command, powershell=self.powershell):
             name = words[0].replace("\\", "/").rsplit("/", 1)[-1].lower().removesuffix(".exe")
             options = [word for word in words[1:] if word.startswith("-")]
@@ -226,35 +227,49 @@ class CommandPaths:
                 targets = [word for word in named if word.lower() != "/d"] or ["~"]
                 for path in self._paths(targets[0]):
                     reached, ends = self._follow(path, places)
-                    if reached:
+                    if reached is Reach.YES:
                         return True
+                    self.unsure = self.unsure or reached is Reach.UNSURE
                     places = list(dict.fromkeys(places + ends))
                 if len(places) > _MAX_PLACES:
                     raise _TooMuch
                 continue
             ends = []
+            beside = False  # A pattern takes a private folder in along with what is beside it.
             for index, word in enumerate(words):
                 for path in self._paths(word):
                     if index == 0 and "/" not in path:
                         continue  # The program's name, found on PATH.
                     reached, found = self._follow(path, places)
-                    if reached:
+                    if reached is Reach.YES:
                         return True
+                    beside = beside or reached is Reach.UNSURE
                     if index:
                         ends += found
+            lists = self.powershell and name in _LISTINGS
+            recursive = lists and any(re.match(r"-(r|s$|s:|d)", option.lower())  # -Recurse, its -s, -Depth
+                                      and not option.lower().startswith("-di") for option in options)
+            if beside and (recursive if lists else not self._only_names(name, options)):
+                self.unsure = True
             if not before:
-                listed = []
-            if name in _CONTENT_READERS:
+                listed, within = [], False
+            if name in _CONTENT_READERS and within:
                 self._reads_beneath(listed, hidden=True)
             if self._searches_beneath(name, options, named):
                 hidden = name not in {"rg", "ag"} or any(
                     option in {"--hidden", "--unrestricted"} or re.match(r"-[a-zA-Z]*[u.]", option)
                     for option in options)
                 self._reads_beneath(ends + (places if len(named) < 2 else []), hidden=hidden)
-            if self.powershell and name in _LISTINGS and any(
-                    re.match(r"-(r|s$|s:|d)", option.lower()) for option in options):  # -Recurse, its -s, -Depth
-                listed = ends if named else places
+            if lists:
+                within = recursive or bool(listed)  # A second listing goes into the folders the first one found.
+                listed = ends if named else listed or places
         return False
+
+    def _only_names(self, name: str, options: list[str]) -> bool:
+        """sh's ``ls -d`` shows the names a pattern matches, and nothing within the folders among them."""
+        return not self.powershell and name == "ls" and any(
+            option == "--directory" or re.match(r"-[a-zA-Z]*d", option) for option in options) and not any(
+            option == "--recursive" or re.match(r"-[a-zA-Z]*R", option) for option in options)
 
     @staticmethod
     def _searches_beneath(name: str, options: list[str], named: list[str]) -> bool:
@@ -269,9 +284,9 @@ class CommandPaths:
             self.unsure = True
 
     def _holds_private(self, folder: str, *, hidden: bool) -> bool:
-        """Whether a private folder lies beneath *folder*, with *hidden* also within hidden folders."""
+        """Whether *folder* is private or a private folder lies beneath it, with *hidden* also within hidden folders."""
         above = _text(folder).rstrip("/") + "/"
-        return any(private.startswith(above) and (hidden or "/." not in "/" + private[len(above):])
+        return self.is_private(folder) or any(private.startswith(above) and (hidden or "/." not in "/" + private[len(above):])
                    for private in self.folders)
 
     def _paths(self, word: str) -> Iterator[str]:
@@ -288,15 +303,16 @@ class CommandPaths:
                 if path and "\0" not in path:
                     yield path
 
-    def _follow(self, path: str, places: list[str]) -> tuple[bool, list[str]]:
-        """Whether *path* leads to a private folder from one of *places*, and else the folders it leads to."""
+    def _follow(self, path: str, places: list[str]) -> tuple[Reach, list[str]]:
+        """Whether *path* leads to a private folder from one of *places*, and the folders it leads to. ``UNSURE``: it
+        ends in a pattern that takes the folder in along with what is beside it."""
         home = _HOME.match(path)
         if home:
             path = str(Path.home()).replace("\\", "/") + path[home.end():]
         elif path.startswith("~") and not self.powershell:
             path = os.path.expanduser(path)  # ~name
         if _on_another_computer(path) and not any(_text(path)[:2] == folder[:2] for folder in self.folders):
-            return False, []
+            return Reach.NO, []
         drive = _DRIVE.match(path)
         rest = path[drive.end():] if drive else path
         if path.startswith("/") or (drive and drive[2]):
@@ -315,16 +331,19 @@ class CommandPaths:
             else:
                 kept.append(part)
         ends: list[str] = []
+        most = Reach.NO
         for start in starts:
             for reading in [parts] if kept == parts else [parts, kept]:
                 reached, found = self._walk(start, reading)
-                if reached:
-                    return True, []
+                if reached is Reach.YES:
+                    return reached, []
+                most = max(most, reached)
                 ends += found
-        return False, list(dict.fromkeys(ends))
+        return most, list(dict.fromkeys(ends))
 
-    def _walk(self, start: str, parts: list[str]) -> tuple[bool, list[str]]:
+    def _walk(self, start: str, parts: list[str]) -> tuple[Reach, list[str]]:
         reached = [start]
+        beside = False
         for index, part in enumerate(parts):
             last = index == len(parts) - 1
             pattern = _pattern(part) if _WILDCARD.search(part) else None
@@ -337,24 +356,31 @@ class CommandPaths:
                     if child is not None:
                         following[child] = None
                 elif self.is_private(folder):
-                    return True, []  # A pattern in a private folder: some of what it matches is private.
+                    return Reach.YES, []  # A pattern in a private folder: some of what it matches is private.
                 else:
+                    deep = part == "**" and self._holds_private(folder, hidden=self.powershell)
+                    if deep and not last:
+                        return Reach.YES, []
+                    matches = list(self._matching(folder, part, pattern))
+                    if last:
+                        private = [path for path in matches if path and self.is_private(path)]
+                        if private and len(private) == len(matches):
+                            return Reach.YES, []
+                        beside = beside or deep or bool(private)
+                    following.update((path, None) for path in matches if path)
                     if part == "**":
-                        if self._holds_private(folder, hidden=self.powershell):
-                            return True, []
                         following[folder] = None
-                    following.update(dict.fromkeys(self._matching(folder, part, pattern, last)))
+                    if part.startswith(".") and not self.powershell and pattern.fullmatch(".."):
+                        following[os.path.dirname(folder)] = None  # An older sh's ".*" is ".." too.
             reached = list(following)
-        if any(self.is_private(path) for path in reached):
-            return True, []
-        return any(self._is_same_place(path) for path in reached[:_SAME_PLACE_CHECKS]), reached
+        if parts and _WILDCARD.search(parts[-1]):
+            return Reach.UNSURE if beside else Reach.NO, reached
+        return Reach.YES if any(self.is_private(path) for path in reached) else Reach.NO, reached
 
-    def _matching(self, folder: str, part: str, pattern: re.Pattern[str], last: bool) -> Iterator[str]:
-        """The folders and links *part* matches in *folder*, links followed. A plain file leads nowhere."""
+    def _matching(self, folder: str, part: str, pattern: re.Pattern[str]) -> Iterator[str | None]:
+        """What *part* matches in *folder*: a folder, or where a link leads; None for anything else."""
         self._step()
         dotted = part.startswith(".")
-        if dotted and not last and not self.powershell and pattern.fullmatch(".."):
-            yield os.path.dirname(folder)  # An older sh's ".*" is ".." too.
         try:
             with os.scandir(folder) as entries:
                 for entry in entries:
@@ -366,11 +392,9 @@ class CommandPaths:
                     if entry.name.startswith(".") and not (dotted or self.powershell):
                         continue  # sh's "*" leaves out hidden names.
                     if entry.is_symlink() or entry.is_junction():
-                        child = self._entered(entry.path)
-                        if child is not None:
-                            yield child
-                    elif entry.is_dir(follow_symlinks=False):
-                        yield entry.path
+                        yield self._entered(entry.path)
+                    else:
+                        yield self._own_name(entry.path) if entry.is_dir(follow_symlinks=False) else None
         except (FileNotFoundError, NotADirectoryError):
             return
         except OSError:
@@ -386,13 +410,20 @@ class CommandPaths:
                 if _on_another_computer(os.readlink(path)):
                     return None
             elif os.name != "nt" or not ("~" in name or name.endswith((".", " "))):
-                return path
-            return os.path.realpath(path)
+                return self._own_name(path)
+            return self._own_name(os.path.realpath(path))
         except (OSError, ValueError):
             return path
 
-    def _is_same_place(self, path: str) -> bool:
-        """Another real path to a private folder: macOS's /System/Volumes/Data, or a folder mounted twice."""
+    def _place(self, path: Path) -> str:
+        place = path.anchor
+        for part in path.parts[1:]:
+            place = self._own_name(os.path.join(place, part))
+        return place
+
+    def _own_name(self, path: str) -> str:
+        """A private folder by its own path, when *path* is another real path to it: macOS's /System/Volumes/Data, or a
+        folder mounted twice."""
         if self._identities is None:
             self._identities = {}
             for folder in self.folders:
@@ -401,15 +432,11 @@ class CommandPaths:
                 except OSError:
                     continue
                 self._identities[info.st_dev, info.st_ino] = folder
-        for parent in (Path(path), *Path(path).parents):
-            try:
-                info = os.stat(parent)
-            except (OSError, ValueError):
-                continue
-            folder = self._identities.get((info.st_dev, info.st_ino))
-            if folder is not None:
-                return self.is_private(os.path.join(folder, str(Path(path).relative_to(parent))))
-        return False
+        try:
+            info = os.stat(path)
+        except (OSError, ValueError):
+            return path
+        return self._identities.get((info.st_dev, info.st_ino), path)
 
     def _step(self) -> None:
         self.steps += 1

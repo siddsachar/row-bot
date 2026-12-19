@@ -60,9 +60,11 @@ def test_with_the_setting_on_it_asks(developer):
 
 
 def test_a_search_above_it_asks(developer):
-    result = developer.run("grep -r value ..", "approve")
+    (developer.home / ".profile").write_text("", encoding="utf-8")
+    for command in ("grep -r value ..", "cat ../.*"):  # The pattern takes in everything beside it too.
+        result = developer.run(command, "approve")
 
-    assert not result.ran and result.decision.requires_approval
+        assert not result.ran and result.decision.requires_approval, command
 
 
 def test_an_ordinary_command_still_runs_without_asking(developer):
