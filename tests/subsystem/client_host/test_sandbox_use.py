@@ -72,7 +72,7 @@ def test_one_yes_lets_row_bot_answer_what_the_sandbox_waits_on_from_then_on(pers
     said = _answer(person)
 
     [card] = person.asked
-    assert card["question"] == 'Let Row-Bot use the "Demo" sandbox for you?' and card["person_only"] is True
+    assert card["question"] == 'Let Row-Bot use the “Demo” sandbox for you?' and card["person_only"] is True
     assert "click and approve things there by itself" in card["description"]
     assert "run on this computer" in card["description"]
     assert "“Claude (your plan)” and “CRM”" in card["description"]
@@ -102,7 +102,7 @@ def test_after_a_no_each_thing_it_waits_on_is_the_persons_own_card(person):
     person.says = lambda card: "Let Row-Bot use" not in card["question"]
 
     said = _answer(person, "deny")
-    assert [card["question"] for card in person.asked] == ['Let Row-Bot use the "Demo" sandbox for you?',
+    assert [card["question"] for card in person.asked] == ['Let Row-Bot use the “Demo” sandbox for you?',
                                                            "Demo sandbox asks: Send an email"]
     assert person.talk.resolved == [("appr-1", True, None)], "what the person said, never Row-Bot's own decision"
     assert said.startswith("Approval: the person approved it.")
@@ -121,14 +121,14 @@ def test_a_yes_covers_one_sandbox_in_one_conversation(person, monkeypatch):
     sandboxes.start(other)
     assert sandboxes.wait_running(other, 5).status == "running"
     browser_tool.sandbox("answer", sandbox=other, approval="appr-1", decision="approve")
-    assert person.asked[-1]["question"] == 'Let Row-Bot use the "Other" sandbox for you?'
+    assert person.asked[-1]["question"] == 'Let Row-Bot use the “Other” sandbox for you?'
 
     token = _current_thread_id_var.set("another-chat")
     try:
         _answer(person)
     finally:
         _current_thread_id_var.reset(token)
-    assert [card["question"] for card in person.asked].count('Let Row-Bot use the "Demo" sandbox for you?') == 2
+    assert [card["question"] for card in person.asked].count('Let Row-Bot use the “Demo” sandbox for you?') == 2
 
 
 @pytest.mark.parametrize("step", ["answer", "send"])
@@ -144,7 +144,7 @@ def test_a_connection_it_gained_since_is_asked_about_by_name(person, step):
         browser_tool.sandbox("send", sandbox=person.box, message="Go on")
 
     card = person.asked[1]
-    assert card["question"] == 'Let Row-Bot go on using the "Demo" sandbox for you?'
+    assert card["question"] == 'Let Row-Bot go on using the “Demo” sandbox for you?'
     assert "now also connected to “Bank”" in card["description"] and "Ollama" not in card["description"]
     assert sandbox_use.state(person.box) == "refused", "a no to the new connection ends it"
     assert person.talk.resolved.count(("appr-1", True, None)) == 1

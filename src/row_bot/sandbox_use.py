@@ -1,6 +1,6 @@
 """The person lets Row-Bot use one of their sandboxes for them, approvals there included (5.5.2).
 
-Once per sandbox and conversation, Row-Bot asks: "Let Row-Bot use the "Trial run" sandbox for you?". With the
+Once per sandbox and conversation, Row-Bot asks: "Let Row-Bot use the “Trial run” sandbox for you?". With the
 person's yes, it clicks anything on that sandbox's own pages and answers what its chats wait on, with no card here.
 Without it, everything a sandbox waits on is the person's own card, as before.
 
@@ -102,6 +102,7 @@ def _digest(value: Any) -> str:
 def connections_here() -> list[dict[str, str]]:
     """What this Row-Bot can reach as someone: sign-ins, MCP servers, channels, accounts, key tools and plugins that
     are on. An MCP server whose address or command changed is another connection."""
+    from row_bot import sandbox_outbox
     from row_bot.integrations import builtin, facts
     from row_bot.mcp_client import config
 
@@ -111,7 +112,8 @@ def connections_here() -> list[dict[str, str]]:
             at = {key: server.get(key) for key in ("transport", "command", "args", "url", "cwd")}
             found.append((f"mcp:{name}:{_digest(at)}", str(server.get("label") or name)))
     for row in builtin.rows():
-        if row["lifecycle"] == "installed" and not row["blockers"]:
+        made_up = str(row["id"]).startswith(f"builtin:channel:{sandbox_outbox.PREFIX}")  # Reaches nobody.
+        if row["lifecycle"] == "installed" and not row["blockers"] and not made_up:
             found.append((str(row["id"]), str(row["name"])))
     rows, _errors = facts.inventory(lambda: None)
     found += [(str(row["id"]), str(row["name"])) for row in rows
@@ -237,7 +239,7 @@ def card(item: Any, now: Standing, new: list[str]) -> dict[str, Any]:
     """The one question, as the person's card: what it would do there, and what the sandbox is connected to."""
     from row_bot.sandboxes import called
 
-    where = f'the "{_clean(item.name, 60)}" sandbox'
+    where = f"the “{_clean(item.name, 60)}” sandbox"
     if new:
         question = f"Let Row-Bot go on using {where} for you?"
         lines = [f"It's now also connected to {_listed([now.connections[key] for key in new])}, and Row-Bot would use "
@@ -249,8 +251,8 @@ def card(item: Any, now: Standing, new: list[str]) -> dict[str, Any]:
                  "on this computer.")
     if not new:
         names = list(now.connections.values())
-        lines.append(f"Connected to {_listed(names)}: what it does there can use them for real." if names
-                     else "It isn't connected to anything.")
+        lines.append(f"Connected to {_listed(names)}: what it does with {'it' if len(names) == 1 else 'them'} there is "
+                     "real." if names else "It isn't connected to anything.")
     return {"tool": "sandbox", "label": f"Let Row-Bot use the {called(item.name)}"[:120], "question": question,
             "description": "\n".join(lines), "args": {}, "risk_class": "medium",
             "sandbox": {"name": item.name, "action": "", "hint": HINT}}

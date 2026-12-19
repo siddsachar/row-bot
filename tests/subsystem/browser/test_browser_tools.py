@@ -329,6 +329,30 @@ def test_a_click_something_lies_over_presses_the_control_instead(browser, monkey
     assert covered.pressed == [key]
 
 
+def test_a_control_that_shows_up_only_after_it_was_judged_is_not_pressed(browser, monkeypatch):
+    covered = _Covered()
+    _run_steps(browser, monkeypatch, covered)
+
+    assert "nothing was done" in _tool("browser_click", ref="e9")
+    assert covered.pressed == []
+
+
+def test_a_key_with_nothing_named_goes_to_the_page(browser, monkeypatch):
+    pressed = []
+
+    async def press(key):
+        pressed.append(key)
+
+    async def nothing_secret(_page):
+        return ""
+
+    monkeypatch.setattr(browser_tool, "_focused_secret", nothing_secret)
+    monkeypatch.setattr(browser.engine, "act", lambda chat, label, step, **_kw: ActionResult(asyncio.run(step(
+        SimpleNamespace(page=SimpleNamespace(url=browser.url, keyboard=SimpleNamespace(press=press)))))))
+
+    assert _tool("browser_press", key="Escape") == "Pressed Escape." and pressed == ["Escape"]
+
+
 def test_a_covered_control_without_a_key_still_says_it_did_not_respond(browser, monkeypatch):
     browser.targets["e6"] = {**NEXT, "role": "generic", "name": "Can I use Row-Bot from another device?"}
     covered = _Covered()

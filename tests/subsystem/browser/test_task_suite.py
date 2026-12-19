@@ -242,6 +242,22 @@ def test_a_page_can_reach_only_the_local_addresses_its_chat_allowed(world):
         assert other.state.requests == []
 
 
+def test_a_control_the_page_gives_no_name_is_judged_by_its_own_words(world):
+    """Under a closing menu a page's names are gone: "Delete account" was an unnamed button, so it never asked."""
+    world.agent("browser_navigate", url=world.sites.service + "/account")
+
+    async def show():
+        page = world.engine._chat(world.chat).active.page
+        await page.set_content('<button role="menuitem"><b aria-hidden="true">Delete account</b></button>')
+
+    world.engine._run(show)
+    page = world.agent("browser_wait_for")
+    assert 'menuitem "Delete' not in page
+    world.answer = False
+    assert "said no" in world.agent("browser_click", ref=ref(page, "menuitem"))
+    assert world.asked[-1]["question"].startswith("Delete on ")
+
+
 SANDBOX_PAGE = """<!doctype html><style>*{margin:0} section,iframe{display:block;height:40px;border:0}</style>
 <section><button>Approve</button></section>
 <section class="browser-pane"><canvas width="200" height="40"></canvas></section>

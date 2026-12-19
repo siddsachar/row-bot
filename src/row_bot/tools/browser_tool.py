@@ -540,7 +540,8 @@ def _in_sandbox(session: BrowserSession, thread_id: str, info: dict[str, Any], c
     return None
 
 
-def _same_page(session: BrowserSession, thread_id: str, info: dict[str, Any] | None, step: Any) -> Any:
+def _same_page(session: BrowserSession, thread_id: str, ref: str | None, info: dict[str, Any] | None,
+               step: Any) -> Any:
     """*step* for the page it was decided on: one that has moved into, out of or to another sandbox since, or a
     sandbox's that shows a payment by now, isn't touched."""
     from row_bot import sandboxes
@@ -553,9 +554,10 @@ def _same_page(session: BrowserSession, thread_id: str, info: dict[str, Any] | N
         now = sandboxes.at(str(tab.page.url or ""))
         if (began.sandbox_id if began else "") != (now.sandbox_id if now else ""):
             return "The page moved on, so nothing was done. Here is the page as it is:"
+        if info is None and ref:  # It couldn't be judged, so it isn't pressed.
+            await session.locate(tab, ref)  # Gone for good says what it was.
+            return "That wasn't on the page a moment ago, so nothing was done. Here is the page as it is:"
         if now is not None:
-            if info is None:
-                return "That isn't on the page now, so nothing was done. Here is the page as it is:"
             try:
                 paying = await tab.page.evaluate(PAYMENT_SHOWN_JS)
             except Exception:
@@ -877,7 +879,7 @@ def browser_click(ref: str, double: bool = False, right: bool = False) -> str:
             return _plain_error("click", _what(info, ref), exc)
         return f"Clicked {_what(info, ref)}."
 
-    step = _same_page(session, thread_id, info, step)
+    step = _same_page(session, thread_id, ref, info, step)
     _history(thread_id, "click")
     if paying and consequence is not None:
         return _pay_on_page(session, thread_id, "browser_click", consequence, str(info.get("url") or ""), "click",
@@ -932,7 +934,7 @@ def browser_type(ref: str, text: str, submit: bool = False) -> str:
             return _plain_error("type into", _what(info, ref), exc)
         return f"Typed into {_what(info, ref)}" + (" and pressed Enter." if submit else ".")
 
-    step = _same_page(session, thread_id, info, step)
+    step = _same_page(session, thread_id, ref, info, step)
     _history(thread_id, "type", text_length=len(text), submit=submit)
     if paying and consequence is not None:
         return _pay_on_page(session, thread_id, "browser_type", consequence, str(info.get("url") or ""), "submit",
@@ -975,7 +977,7 @@ def browser_select(ref: str, options: list[str]) -> str:
             return _plain_error("choose", ", ".join(wanted), exc)
         return f"Chose {', '.join(wanted)}."
 
-    step = _same_page(session, thread_id, info, step)
+    step = _same_page(session, thread_id, ref, info, step)
     _history(thread_id, "select")
     return _run(session, thread_id, f"Choosing {', '.join(wanted)}"[:160], step)
 
@@ -1032,7 +1034,7 @@ def browser_press(key: str, ref: str | None = None) -> str:
             return _plain_error("press", chosen, exc)
         return f"Pressed {chosen}."
 
-    step = _same_page(session, thread_id, info, step)
+    step = _same_page(session, thread_id, ref, info, step)
     _history(thread_id, "press")
     if paying and consequence is not None:
         return _pay_on_page(session, thread_id, "browser_press", consequence, facts.url, "submit",
@@ -1103,7 +1105,7 @@ def browser_mouse(at: str, action: str = "click", to: str = "") -> str:
 
     _history(thread_id, "mouse")
     words = {"drag": "Dragging", "move": "Pointing"}.get(action, "Clicking")
-    return _run(session, thread_id, words, _same_page(session, thread_id, found[0], step))
+    return _run(session, thread_id, words, _same_page(session, thread_id, at, found[0], step))
 
 
 def browser_scroll(direction: str = "down", amount: int = 3, ref: str | None = None) -> str:
@@ -1256,7 +1258,7 @@ def browser_upload(ref: str, files: list[str]) -> str:
             return _plain_error("upload through", f"ref {ref}", exc)
         return "Uploaded " + ", ".join(source.name for source in sources) + "."
 
-    step = _same_page(session, thread_id, info, step)
+    step = _same_page(session, thread_id, ref, info, step)
     _history(thread_id, "upload", files=len(sources))
     return _run(session, thread_id, "Uploading " + ", ".join(s.name for s in sources)[:120], step)
 
@@ -1264,7 +1266,7 @@ def browser_upload(ref: str, files: list[str]) -> str:
 def _payload(source: Any) -> dict[str, Any]:
     from row_bot.media_sources import SourceError
 
-    limit = 500 * 1024 * 1024
+    limit = 50 * 1024 * 1024  # What the browser library takes from memory.
     if source.size_bytes > limit:
         raise SourceError(f"{source.name} is over 50 MB, too large to upload from here.")
     if source.ref:
@@ -1307,7 +1309,7 @@ def browser_download(ref: str) -> str:
             return _plain_error("download from", f"ref {ref}", exc)
         return ""
 
-    step = _same_page(session, thread_id, info, step)
+    step = _same_page(session, thread_id, ref, info, step)
     _history(thread_id, "download")
     return _run(session, thread_id, "Downloading", step)
 
@@ -1754,8 +1756,10 @@ def _sandbox_use_decision(item: Any, approval_id: str, view: dict[str, Any], dec
     if yes is None:
         return f"The person lets you use {where}: answer {approval_id} again with decision approve or deny."
     card = _sandbox_approval(item, view)
-    detail = "" if card["description"] == card["label"] else f": {card['description']}"
-    return yes, None, f"{'Approved' if yes else 'Denied'} in {where}: {card['label']}{detail}"
+    label, detail = card["label"], card["description"]
+    # "Run shell command: dir", never "Run command: Run shell command: dir".
+    what = detail if detail.split(" ")[0] == label.split(" ")[0] else f"{label}: {detail}"
+    return yes, None, f"{'Approved' if yes else 'Denied'} in {where}: {what}"
 
 
 def _sandbox_ask_and_answer(item: Any, approval_id: str, decision: str = "") -> str:

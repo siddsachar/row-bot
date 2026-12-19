@@ -188,7 +188,9 @@ _TARGET_JS = r"""
   const surface = el.closest('.browser-pane, .browser-window') ? 'browser' : el.closest('.native-terminal') ? 'terminal' : '';
   const group = el.closest('[role=radiogroup], [role=menu], [role=listbox], [role=group], [role=dialog], [role=alertdialog], select, fieldset');
   const near = [el, group].map((node) => String((node && node.textContent) || '')).filter((words) => words.length < 1200);
-  return {secret, card, search, submit, price, file: type === 'file', where, surface, levels: near.some((words) => /hands-off/i.test(words))};
+  // What it says on itself, never what is typed in it: judged when the page gives it no name.
+  const said = el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) ? '' : String(el.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 160);
+  return {secret, card, search, submit, price, said, file: type === 'file', where, surface, levels: near.some((words) => /hands-off/i.test(words))};
 }
 """
 # The control at a point of the page, or the focused one (null): its role and words with the same facts.
@@ -1599,7 +1601,9 @@ class BrowserEngine:
             except Exception:
                 return None
             known = tab.refs.describe(ref) or ("", "")
-            return {"role": known[0], "name": known[1], "url": str(tab.page.url or ""), **dict(facts or {})}
+            facts = dict(facts or {})
+            name = known[1] or str(facts.get("said") or "")
+            return {"role": known[0], "name": name, "url": str(tab.page.url or ""), **facts}
 
         return self._run(run, timeout=30.0)
 
