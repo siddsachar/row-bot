@@ -290,6 +290,7 @@ it.
 - **Paths you type after `row-bot`** - `--output-dir out` or `--workspace sub` counts from the folder you're in. An
   installed Row-Bot counted from its own folder. `row-bot access --data-dir` is used, not ignored. (#1522)
 - **A failed `row-bot run` right after an update** - is no longer run a second time, and no longer undoes the update.
+- **A sandbox started by `row-bot run`** - stops when the run ends. It used to keep running, and nothing stopped it.
   (#1522)
 - **Stopping Row-Bot while it starts or closes** - Ctrl+C then, or pressed twice, no longer leaves its server running
   on a Mac or Linux. (#1522)
