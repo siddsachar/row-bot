@@ -298,9 +298,30 @@ def create_code_folder(name: str = "") -> str:
     return _created("code", result, title, continues)
 
 
+def _own_tool_off(need: str) -> tuple[str, str] | None:
+    """Row-Bot's own switched-off tool the need names ("Charts", "the Chart tool"), as (name, label). One that
+    comes with an app (Gmail) is that app's card instead."""
+    from row_bot.integrations import builtin
+    from row_bot.self_settings import resolve_tool_name
+
+    asked = re.sub(r"\brow-bot(?:['’]s)?\b|\b(?:the|an?|own|tools?)\b", " ", str(need or ""), flags=re.IGNORECASE).strip()
+    for wanted in (asked, asked[:-1] if asked.casefold().endswith("s") else ""):
+        name, label, _others = resolve_tool_name(wanted)
+        if name and label and not registry.is_enabled(name) and builtin.tool_app(name) is None:
+            return name, label
+    return None
+
+
 def suggest_apps(need: str, changes: bool = False) -> str:
     """Suggest apps from Row-Bot's local catalogs that could do the work; a card offers to connect them."""
     from row_bot.integrations.scope import out_of_turn, suggestions
+    own = _own_tool_off(need)
+    if own:
+        name, label = own
+        return _json({"ok": True, "kind": "tool_off", "display_summary": f"{label} is Row-Bot's own tool, switched off",
+                      "next": f"{label} is a tool of Row-Bot's own ({name}), not an app, and it is switched off. "
+                              f"row_bot_update_setting with setting 'tool_toggle' and value '{name}:on' shows the "
+                              "person a card to turn it on."})
     try:
         found = suggestions(need)
         conversation_id = _conversation_id() if any(app.get("ready") for app in found) else ""

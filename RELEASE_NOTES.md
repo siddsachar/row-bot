@@ -177,6 +177,10 @@ it.
 - **A data folder behind a link** - if you moved Row-Bot's data folder to another drive and left a link in its place,
   every tool stayed off. Row-Bot now uses the folder the link leads to. (#1568)
 - **Commands and Row-Bot's private folder** - a command that reaches it by a pattern now asks too. (#1568)
+- **The morning brief after a late night** - open Row-Bot between midnight and 01:30 and that day's brief still comes,
+  once your quiet hours are over. It used to be made in the night and ran out before it could show. (#1570)
+- **A file that was meant to be deleted** - after a reply that says a file was made and then deleted, or that a sandbox
+  made it, Row-Bot no longer takes an extra turn to look for it. (#1570)
 - **Whisper beside a cloud search model** - on a Mac, Row-Bot could close when you used Whisper and searched your
   memories or documents with a cloud search model. It no longer does. Nothing is indexed again. (#1533)
 - **Needs you** - an app package that won't load no longer empties Needs you on Home. It's listed there, beside
