@@ -1832,9 +1832,10 @@ def _show_steering(orchestration: Mapping[str, Any], events: Sequence[ThreadEven
     if not unseen:
         return
     ids = [event.source_event_id.removeprefix("steering:") for event in unseen]
-    threads.append_checkpoint_messages(
-        str(orchestration["parent_thread_id"]),
-        [HumanMessage(content=event.content, id=message_id) for event, message_id in zip(unseen, ids)])
+    if not threads.append_checkpoint_messages(
+            str(orchestration["parent_thread_id"]),
+            [HumanMessage(content=event.content, id=message_id) for event, message_id in zip(unseen, ids)]):
+        return  # Not in the chat, so they stay listed until the pass ends.
     conn = _conn()
     try:
         for event, message_id in zip(unseen, ids):

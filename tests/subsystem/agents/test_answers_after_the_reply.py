@@ -103,6 +103,34 @@ def test_a_message_sent_while_the_agent_works_is_shown_once_and_answered(chat):
     assert [text for role, text in chat.shown() if role == "user"] == ["Finish the film", "Please use a piano"]
 
 
+def test_a_follow_up_to_the_agents_joins_the_chat_when_it_is_read(chat, monkeypatch):
+    from row_bot import agent_orchestrator as orchestrator, threads
+
+    read, go_on = threading.Event(), threading.Event()
+    generate = ScriptedModel._generate
+
+    def slow(self, *args, **kwargs):
+        read.set()
+        assert go_on.wait(10)
+        return generate(self, *args, **kwargs)
+
+    monkeypatch.setattr(ScriptedModel, "_generate", slow)
+    chat.platform.execute(owner_id="owner", idempotency_key="follow", target=CHAT, command=command(
+        "conversation.steer", "follow", {"text": "Please use a piano", "steering_id": "follow"},
+        str(threads.get_thread_composer_context(CHAT)["client_revision"])))
+    assert read.wait(10)
+    until = time.monotonic() + 10
+    while ("user", "Please use a piano") not in chat.shown() and time.monotonic() < until:
+        time.sleep(0.02)
+    assert chat.shown()[-1] == ("user", "Please use a piano")  # Read, so it's in the chat before the answer is.
+    assert [item.state for item in orchestrator.read_parent_steering(CHAT).items] == ["consumed"]
+    go_on.set()
+    assert chat.shows("First late answer.")
+    assert chat.shown()[-2:] == [("user", "Please use a piano"), ("assistant", "First late answer.")]
+    assert [text for role, text in chat.shown() if role == "user"] == ["Finish the film", "Please use a piano"]
+    assert "Please use a piano" in str(chat.model.seen[-1][-1].content)
+
+
 def test_a_message_sent_while_the_late_answer_is_written_follows_that_answer(chat, monkeypatch):
     from row_bot.application.attachments import register_attachment
 
