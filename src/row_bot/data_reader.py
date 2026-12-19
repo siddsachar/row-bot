@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 from itertools import chain, islice
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 # ── Tunables ─────────────────────────────────────────────────────────────────
 def _preview_rows() -> int:
@@ -36,6 +36,8 @@ _DATA_EXTENSIONS = {".csv", ".xlsx", ".xls", ".json", ".jsonl", ".tsv"}
 _CHUNK = 4_096
 # How many uneven rows are named and shown, and how much of each.
 _UNEVEN_SHOWN, _UNEVEN_CHARS = 5, 200
+# Excel on Windows still saves a plain CSV this way.
+_NOT_UTF8 = "The file isn't UTF-8. It was read as Windows-1252, so some letters may be wrong."
 
 
 class NotATable(ValueError):
@@ -123,6 +125,11 @@ class _Page:
     size: int = 0
     full: bool = False
 
+    def restart(self) -> None:
+        self.count = self.size = 0
+        self.shown.clear()
+        self.full = False
+
     def needs(self, rows: int) -> bool:
         """Whether one of the next *rows* may be shown; counts them if none is."""
         if self.full or self.count + rows < self.first:
@@ -201,16 +208,29 @@ def _read_csv(source: str | Path | io.BytesIO, delimiter: str, page: _Page) -> _
     else:
         raw, close = open(source, "rb"), True
     utf16 = raw.read(2) in (b"\xff\xfe", b"\xfe\xff")
-    raw.seek(0)
-    stream = io.TextIOWrapper(raw, encoding="utf-16" if utf16 else "utf-8-sig", errors="replace")
     try:
-        return _CsvRows(stream, delimiter, page).table()
+        try:
+            codec, errors = ("utf-16", "replace") if utf16 else ("utf-8-sig", "strict")
+            return _csv_table(raw, codec, errors, delimiter, page)
+        except UnicodeDecodeError:  # met only where the first such letter is: from the top again
+            page.restart()
+            table = _csv_table(raw, "cp1252", "replace", delimiter, page)
+            table.notes.insert(0, _NOT_UTF8)
+            return table
     except csv.Error as exc:
         raise NotATable(f"It couldn't be read as a table ({exc}), so this is its text.") from None
     finally:
-        stream.detach()
         if close:
             raw.close()
+
+
+def _csv_table(raw: BinaryIO, codec: str, errors: str, delimiter: str, page: _Page) -> _Table:
+    raw.seek(0)
+    stream = io.TextIOWrapper(raw, encoding=codec, errors=errors)
+    try:
+        return _CsvRows(stream, delimiter, page).table()
+    finally:
+        stream.detach()
 
 
 class _CsvRows:
@@ -363,8 +383,14 @@ def _csv_line(values: Iterable[Any]) -> str:
 def _read_json(source: str | Path | io.BytesIO, by_lines: bool, page: _Page) -> _Table:
     from row_bot.text_files import decode
 
-    text = decode(source.getvalue() if isinstance(source, io.BytesIO) else Path(source).read_bytes(), "replace")[0]
+    data = source.getvalue() if isinstance(source, io.BytesIO) else Path(source).read_bytes()
     notes: list[str] = []
+    try:
+        text = decode(data, "strict")[0]
+    except UnicodeDecodeError:
+        text = data.decode("cp1252", "replace")
+        notes.append(_NOT_UTF8)
+    del data
     try:
         rows = _json_lines(text, notes) if by_lines else _json_rows(text, notes)
         return _json_table(rows, page, notes)

@@ -140,6 +140,35 @@ def test_csv_cells_are_shown_as_they_stand_in_the_file(workspace, read):
     assert "gap (text, 2 empty)" in page
 
 
+@pytest.mark.parametrize("rows", [1, 20_000])  # the letter in the first block read, and far down the file
+def test_a_csv_in_the_windows_code_page_keeps_its_letters_and_says_so(workspace, read, rows):
+    plain = "".join(f"{i:05d},Schmidt,1\n" for i in range(1, rows))
+    (workspace / "excel.csv").write_bytes(f"code,name,n\n{plain}{rows:05d},Müller €,5\n".encode("cp1252"))
+
+    page = read("excel.csv")
+    last = read("excel.csv", offset=rows)
+
+    assert f"{rows:,} row" in page and "isn't UTF-8" in page and "Windows-1252" in page
+    assert f"{rows:05d},Müller €,5" in last and "isn't UTF-8" in last and "Rows" in last
+    assert "max=5" in page
+
+
+@pytest.mark.parametrize("codec", ["utf-8", "utf-8-sig", "utf-16"])
+def test_a_unicode_csv_needs_no_note(workspace, read, codec):
+    (workspace / "a.csv").write_bytes("näme,n\nMüller €,5\n".encode(codec))
+
+    page = read("a.csv")
+
+    assert "1 row × 2 columns" in page and "näme (text)" in page and "Müller €,5" in page
+    assert "UTF-8" not in page
+
+
+def test_json_rows_in_the_windows_code_page_keep_their_letters_too(workspace, read):
+    (workspace / "a.json").write_bytes('[{"name": "Müller"}]'.encode("cp1252"))
+
+    assert '{"name": "Müller"}' in read("a.json") and "isn't UTF-8" in read("a.json")
+
+
 def test_one_code_among_numbers_makes_the_column_text(workspace, read):
     (workspace / "a.csv").write_text("n\n" + "7\n" * 6_000 + "007\n", encoding="utf-8")
 
