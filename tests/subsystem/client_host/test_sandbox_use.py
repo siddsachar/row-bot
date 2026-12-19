@@ -18,7 +18,7 @@ from row_bot.tools import approval_gate, browser_tool
 from tests.subsystem.client_host.test_sandboxes import fake_process, home, talking  # noqa: F401
 from tests.subsystem.client_protocol.test_protocol_application import _client, bootstrap, service  # noqa: F401
 
-pytestmark = pytest.mark.subsystem
+pytestmark = [pytest.mark.subsystem, pytest.mark.platform]
 
 CHAT = "host-chat"
 
