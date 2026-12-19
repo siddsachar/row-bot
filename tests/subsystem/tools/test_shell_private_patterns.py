@@ -18,7 +18,7 @@ SH, POWERSHELL = False, True
 @pytest.fixture
 def classify(tmp_path, monkeypatch, reload_for_data_dir):
     """A computer with ~/.row-bot, a link to it and an ordinary workspace; commands run in the workspace."""
-    home = tmp_path / "home"
+    home = tmp_path / "Home"  # Capitals count where the disk tells them apart.
     workspace = home / "Documents" / "Row-Bot"
     for folder in (workspace / "src" / "app" / "[id]", home / ".row-bot" / "exports", home / "Pictures"):
         folder.mkdir(parents=True)
@@ -136,6 +136,12 @@ def test_ordinary_patterns_stay_safe(classify, powershell, command):
     assert classify(powershell, command) == "safe"
 
 
+def test_sh_goes_up_from_where_a_link_leads(classify):
+    _link(classify.home / "Pictures" / "moved", classify.home / ".row-bot")
+
+    assert classify(SH, "cat ../../Pictures/moved/../.row-b*/threads.db") == "private_data"
+
+
 def test_a_pattern_sh_leaves_as_it_is_written_matches_nothing(classify):
     assert classify(SH, 'cat "../../.row-b*/threads.db"') == "safe"
     assert classify(SH, "cat ../../*/threads.db") == "safe", "sh's * leaves out names that begin with a dot"
@@ -144,7 +150,7 @@ def test_a_pattern_sh_leaves_as_it_is_written_matches_nothing(classify):
 @pytest.mark.parametrize(("powershell", "command", "expected"), [
     (SH, "grep -rn token ~", "needs_approval"),
     (SH, "grep -Rn token ../..", "needs_approval"),
-    (SH, "grep --recursive token ../../../home", "needs_approval"),
+    (SH, "grep --recursive token ../../../Home", "needs_approval"),
     (SH, "cd ~ && grep -r token", "needs_approval"),
     (SH, "rg --hidden token ~", "needs_approval"),
     (SH, "rg -uu token ~", "needs_approval"),

@@ -16,6 +16,8 @@ from collections.abc import Callable, Iterator
 from enum import IntEnum
 from pathlib import Path
 
+from row_bot.data_paths import private_data_dirs
+
 
 class Reach(IntEnum):
     NO = 0
@@ -286,8 +288,9 @@ class CommandPaths:
     def _holds_private(self, folder: str, *, hidden: bool) -> bool:
         """Whether *folder* is private or a private folder lies beneath it, with *hidden* also within hidden folders."""
         above = _text(folder).rstrip("/") + "/"
-        return self.is_private(folder) or any(private.startswith(above) and (hidden or "/." not in "/" + private[len(above):])
-                   for private in self.folders)
+        return self.is_private(folder) or any(
+            private.startswith(above) and (hidden or "/." not in "/" + private[len(above):])
+            for private in self.folders)
 
     def _paths(self, word: str) -> Iterator[str]:
         """The paths a word may give: itself, or an option's value."""
@@ -426,12 +429,13 @@ class CommandPaths:
         folder mounted twice."""
         if self._identities is None:
             self._identities = {}
-            for folder in self.folders:
+            for folder in private_data_dirs():
+                real = os.path.realpath(folder.expanduser())
                 try:
-                    info = os.stat(folder)
+                    info = os.stat(real)
                 except OSError:
                     continue
-                self._identities[info.st_dev, info.st_ino] = folder
+                self._identities[info.st_dev, info.st_ino] = real
         try:
             info = os.stat(path)
         except (OSError, ValueError):
