@@ -9,8 +9,8 @@ import type { LiveFrame } from './types';
  * every open window the revisions (names and numbers only, never content) on
  * one authenticated stream: its open conversation's, or one of its own while
  * it shows none. A browser allows six connections to one address, all its
- * windows together, and a seventh request waits for ever. When a topic moves on, whatever shows it reads it
- * again at once through its normal API.
+ * windows together, and a seventh request waits for ever. When a topic moves
+ * on, whatever shows it reads it again at once through its normal API.
  *
  * Topics (the server's `row_bot.application.live_updates` lists who publishes):
  * - `conversations`: the conversation list, only for what its rows show
@@ -148,6 +148,7 @@ export class LiveUpdates {
       return;
     const run = new AbortController();
     this.run = run;
+    this.receiving = false;
     void this.loop(run.signal, after);
   }
 
@@ -156,6 +157,13 @@ export class LiveUpdates {
     this.run?.abort();
     this.run = null;
     this.receive(frame);
+  }
+
+  /** The conversation's stream dropped: the next frame reads every topic again. */
+  lost(): void {
+    if (this.run) return;
+    this.receiving = false;
+    this.resync = true;
   }
 
   /** Stop listening; the next frame reads every topic again. */

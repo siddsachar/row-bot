@@ -1940,6 +1940,8 @@ export class ClientController {
     };
     const alive = () =>
       !signal.aborted && !this.disposed && ticket === this.selectionNumber;
+    // Until this conversation's stream brings the app-wide updates.
+    this.startLive();
     try {
       while (alive()) {
         try {
@@ -2030,8 +2032,8 @@ export class ClientController {
               failures = 0;
             }
             if (!alive()) return;
-            this.startLive();
             if (subscription) throw networkFailure('stream disconnected');
+            this.startLive();
           } else {
             this.update({ connection: 'poll', status: 'ready', error: null });
             const page = validateWire<import('./types').EventPage>(
@@ -2098,6 +2100,7 @@ export class ClientController {
           }
         } catch (error) {
           if (!alive() || aborted(error)) return;
+          this.live.lost();
           this.startLive();
           const safe = clientError(error);
           if (safe.recovery === 'authenticate' || safe.recovery === 'update') {
@@ -2137,7 +2140,8 @@ export class ClientController {
     } catch (error) {
       if (alive()) this.failed(error);
     } finally {
-      this.startLive();
+      // Another conversation's stream may have taken over by now.
+      if (!this.observer || this.observer.signal === signal) this.startLive();
       acknowledgements?.close();
       if (
         subscription &&
