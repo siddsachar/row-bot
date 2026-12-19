@@ -2,7 +2,7 @@
 
 A screenshot is saved to the chat's files and shown there, with password and card fields
 masked; a full-page picture of a very long page stops at a bounded height, and one too large
-for the chat is refused. Phone, tablet and desktop sizes (and a device scale) apply to the
+for the chat is refused. Phone, tablet and desktop sizes apply to the
 conversation's page. The page and Chromium's CDP are small fakes here.
 """
 
@@ -189,15 +189,15 @@ def test_without_a_page_there_is_nothing_to_capture(engines):
     assert image is None and words.startswith("No page is open in this chat yet.")
 
 
-@pytest.mark.parametrize(("preset", "scale", "expected"), [
-    ("phone", None, {"width": 390, "height": 844, "deviceScaleFactor": 3.0, "mobile": True}),
-    ("tablet", None, {"width": 820, "height": 1180, "deviceScaleFactor": 2.0, "mobile": True}),
-    ("desktop", 2, {"width": 1280, "height": 800, "deviceScaleFactor": 2.0, "mobile": False}),
+@pytest.mark.parametrize(("preset", "expected"), [
+    ("phone", {"width": 390, "height": 844, "deviceScaleFactor": 2.0, "mobile": True}),
+    ("tablet", {"width": 820, "height": 1180, "deviceScaleFactor": 2.0, "mobile": True}),
+    ("desktop", {"width": 1280, "height": 800, "deviceScaleFactor": 2.0, "mobile": False}),
 ])
-def test_page_sizes_apply_to_the_conversations_page(engines, preset, scale, expected):
+def test_page_sizes_apply_to_the_conversations_page(engines, preset, expected):
     page = _Page("http://localhost:5173/")
     session = engines(page)
-    words = session.set_viewport(preset, scale, "chat")
+    words = session.set_viewport(preset, "chat")
 
     [cdp] = session._context.sessions
     assert cdp.sent[0] == ("Emulation.setDeviceMetricsOverride", expected)
@@ -214,18 +214,17 @@ def test_page_sizes_apply_to_the_conversations_page(engines, preset, scale, expe
 def test_back_to_desktop_is_a_desktop_window_again_and_bad_sizes_are_refused(engines):
     page = _Page("http://localhost:5173/")
     session = engines(page)
-    session.set_viewport("phone", None, "chat")
-    words = session.set_viewport("desktop", None, "chat")
+    session.set_viewport("phone", "chat")
+    words = session.set_viewport("desktop", "chat")
 
     [cdp] = session._context.sessions
     assert cdp.sent[2:] == [
-        ("Emulation.setDeviceMetricsOverride", {"width": 1280, "height": 800, "deviceScaleFactor": 1.0,
+        ("Emulation.setDeviceMetricsOverride", {"width": 1280, "height": 800, "deviceScaleFactor": 2.0,
                                                 "mobile": False}),
         ("Emulation.setTouchEmulationEnabled", {"enabled": False}),
     ]
-    assert words.startswith("The page now shows at desktop size: 1280×800 at 1× scale.")
-    assert session.set_viewport("watch", None, "chat") == "Choose phone, tablet, desktop or pane."
-    assert session.set_viewport("phone", 5, "chat") == "The device scale must be a number from 1 to 3."
+    assert words.startswith("The page now shows at desktop size: 1280×800.")
+    assert session.set_viewport("watch", "chat") == "Choose phone, tablet, desktop or pane."
 
 
 def test_the_screenshot_tool_keeps_the_picture_as_a_working_file_without_asking(engines, monkeypatch):
