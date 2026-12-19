@@ -264,7 +264,7 @@ def a5_claude_install(outcome: str, x_fixture_token: str = Header(default="")) -
 # no Chromium starts. A spec sets what the pane shows (/__n12_fixture/browser) and the picture,
 # which it renders itself from the task suite's fixture pages (/__n12_fixture/site/{page}).
 from row_bot.browser.service import BrowserEngine as _BrowserEngine, BrowserSessionManager as _Manager  # noqa: E402
-from row_bot.browser.service import Frame as _Frame, _Live  # noqa: E402
+from row_bot.browser.service import PAGE_SCALE, Frame as _Frame, _Live  # noqa: E402
 from row_bot.tools import browser_tool as _browser_tool  # noqa: E402
 
 
@@ -355,11 +355,13 @@ def n12_browser(body: dict, x_fixture_token: str = Header(default="")) -> dict:
 
 @app.get("/__n12_fixture/browser/size")
 def n12_browser_size(conversation_id: str, x_fixture_token: str = Header(default="")) -> dict:
-    """The page's size in the engine (the pane's while one shows it), for the spec to picture the page at."""
+    """The page's size in the engine (the pane's while one shows it) and the live picture's scale, for the spec to
+    picture the page at."""
     predecessor._authorize(x_fixture_token)
     engine = _browser_tool.get_session_manager().get_session()
-    width, height, scale = engine.page_metrics(conversation_id)
-    return {"width": width, "height": height, "scale": scale}
+    width, height = engine.page_size(conversation_id)
+    fit = engine._pane_fit(conversation_id)
+    return {"width": width, "height": height, "scale": max(1.0, min(fit[2], PAGE_SCALE)) if fit else 1.0}
 
 
 @app.get("/__n12_fixture/site/{page}")
