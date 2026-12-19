@@ -4,6 +4,7 @@ import type {
   ClientQueueView,
   ParentSteeringView,
 } from '../../api/types';
+import { ComposerAttachments } from './ComposerAttachments';
 import { useOverlay } from '../../ui/overlays';
 import { Button } from '../../ui/primitives';
 
@@ -21,6 +22,8 @@ export type WaitingMessage = {
   revision: string;
   state: ClientQueueItem['state'];
   editable: boolean;
+  /** The files sent with it, read with it. */
+  attachments?: ClientQueueItem['attachments'];
   /** Guidance already handed to running agents: listed, never changed. */
   forAgents?: boolean;
 };
@@ -43,6 +46,7 @@ export function waitingFrom(
       revision: item.revision,
       state: item.state,
       editable: item.editable,
+      attachments: item.attachments,
     }));
   const agents: WaitingMessage[] = (steering?.items ?? [])
     .filter((item) => item.state === 'queued')
@@ -320,6 +324,10 @@ export default function WaitingMessages({
                   )}
                 </>
               )}
+              <ComposerAttachments
+                label="Files sent with this message"
+                attachments={item.attachments ?? []}
+              />
             </li>
           );
         })}

@@ -10,6 +10,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
   ApprovalView,
+  AttachmentView,
   CommandReceipt,
   ConversationView as ConversationRow,
   ConversationWorkspace,
@@ -87,7 +88,7 @@ const mock = vi.hoisted(() => ({
   writeClipboard: vi.fn(),
   openExternal: vi.fn(),
   platformDiscover: vi.fn(),
-  drafts: new Map<string, { text: string; attachments: [] }>(),
+  drafts: new Map<string, { text: string; attachments: AttachmentView[] }>(),
   setDraft: vi.fn(),
   upload: vi.fn(),
   attachmentThumbnail: vi.fn(() => new Promise<Blob>(() => undefined)),
@@ -1702,6 +1703,64 @@ it('drops a send the server refused because a message waits, and offers Send now
     { submission_id: 'submission-waiting', expected_queue_revision: '2' },
     '7',
   );
+});
+
+it('queues a file with the message it was sent with, and leaves the composer empty', async () => {
+  activeConversation();
+  const notes = {
+    attachment_ref: 'conversation-a:00000000-0000-4000-8000-000000000001',
+    name: 'notes.txt',
+    mime_type: 'text/plain',
+    size_bytes: 12,
+    revision: '1',
+  } as AttachmentView;
+  mock.drafts.set('conversation-a', {
+    text: 'Use these notes',
+    attachments: [notes],
+  });
+  mock.intent.mockImplementation(
+    async (target, _type, payload, _revision, commandId) => ({
+      command_id: commandId,
+      conversation_id: target,
+      submission_id: payload.steering_id,
+      status: 'accepted',
+    }),
+  );
+  mock.waitingMessages.mockResolvedValue({
+    conversation_id: 'conversation-a',
+    generation_id: '',
+    items: [
+      {
+        ...waitingItem('Use these notes'),
+        state: 'queued',
+        attachments: [notes],
+      },
+    ],
+    has_more: false,
+  });
+  render(<Conversation onPanel={vi.fn()} />);
+  await act(async () =>
+    fireEvent.click(screen.getByRole('button', { name: 'Queue message' })),
+  );
+  expect(mock.intent.mock.calls.at(-1)!.slice(1, 3)).toEqual([
+    'conversation.steer',
+    expect.objectContaining({
+      text: 'Use these notes',
+      attachment_refs: [notes.attachment_ref],
+    }),
+  ]);
+  expect(mock.drafts.get('conversation-a')).toEqual({
+    text: '',
+    attachments: [],
+  });
+  // Its file waits with it, and nothing here takes it out.
+  const files = await screen.findByRole(
+    'list',
+    { name: 'Files sent with this message' },
+    { timeout: 2000 },
+  );
+  expect(files).toHaveTextContent('notes.txt');
+  expect(within(files).queryByRole('button', { name: /^Remove/ })).toBeNull();
 });
 
 it('shows a message in one place: waiting, or in the chat once Row-Bot read it', async () => {
@@ -3740,7 +3799,11 @@ it('checks the exact lost queue receipt after remount and run completion, preser
   expect(mock.intent).toHaveBeenCalledWith(
     'conversation-a',
     'conversation.steer',
-    { text: 'Original queued draft', steering_id: saved.steeringId },
+    {
+      text: 'Original queued draft',
+      steering_id: saved.steeringId,
+      attachment_refs: [],
+    },
     '1',
     saved.commandId,
   );

@@ -118,8 +118,13 @@ class Chat:
             "model_selection": {"provider_id": "fixture", "model_ref": "fixture/model"}})
         assert self.looking.wait(10)
 
-    def send_while_it_works(self, text: str = SENT[1], key: str = "meanwhile") -> None:
-        self.do("conversation.steer", key, {"steering_id": fixture_id(key), "text": text})
+    def send_while_it_works(self, text: str = SENT[1], key: str = "meanwhile", files: list[str] = []) -> None:
+        self.do("conversation.steer", key, {"steering_id": fixture_id(key), "text": text, "attachment_refs": files})
+
+    def files_shown(self) -> list[list[str]]:
+        """The file names under the sent message, in a page that follows the chat and in one opened now."""
+        return [[block["name"] for row in rows for block in row["blocks"] if block["type"] == "attachment"]
+                for rows in (self.platform.projection.snapshot(CHAT)["rows"], self.platform.snapshot(CHAT)["rows"])]
 
     def ends(self) -> None:
         for handle in self.platform.registry.active(CHAT):
@@ -244,3 +249,84 @@ def test_two_messages_are_read_together_in_the_order_they_were_sent(chat):
     assert chat.answering.wait(10)
     chat.until([ASKED, LOOKS, SENT, ("user", "And round")])
     assert chat.waiting() == []
+
+
+@pytest.fixture
+def notes(chat, monkeypatch):
+    from row_bot.application.attachments import register_attachment
+
+    monkeypatch.setattr("row_bot.file_context.file_budget", lambda *_: 10000)
+    return register_attachment(CHAT, "notes.txt", b"The brand blue is #2463EB")["attachment_ref"]
+
+
+def _waiting_files(chat) -> list[str]:
+    from row_bot.application import client_queue
+
+    return [item["name"] for waiting in client_queue.read_queue(chat.platform, CHAT, waiting=True).items
+            for item in waiting.attachments]
+
+
+def test_a_file_is_read_with_the_message_it_was_sent_with(chat, notes):
+    from row_bot.application import client_queue
+
+    chat.send_while_it_works(files=[notes])
+    assert _waiting_files(chat) == ["notes.txt"]
+    [item] = client_queue.read_queue(chat.platform, CHAT, waiting=True).items
+    chat.do("conversation.queue.edit", "edit", {
+        "submission_id": item.submission_id, "expected_queue_revision": item.revision, "text": SENT[1]})
+    assert _waiting_files(chat) == ["notes.txt"]  # Changing its words keeps its file.
+
+    chat.looked.set()
+    assert chat.answering.wait(10)
+    chat.until([ASKED, LOOKS, SENT])  # Its own words: what the model reads of the file is never shown.
+    assert chat.files_shown() == [["notes.txt"], ["notes.txt"]]
+    chat.answer.set()
+    chat.ends()
+    assert chat.files_shown() == [["notes.txt"], ["notes.txt"]]
+    read = next(message.content for message in chat.model.seen[1] if SENT[1] in str(message.content))
+    assert "The brand blue is #2463EB" in read
+    chat.was_steady()
+
+
+def test_a_message_sent_after_stop_takes_its_file_along(chat, notes):
+    from row_bot.application import client_queue
+
+    chat.send_while_it_works(files=[notes])
+    chat.do("conversation.stop", "stop", {})
+    chat.looked.set()
+    chat.ends()
+    [item] = client_queue.read_queue(chat.platform, CHAT, waiting=True).items
+    chat.answer.set()
+    chat.do("conversation.queue.dispatch", "go", {
+        "submission_id": item.submission_id, "expected_queue_revision": item.revision})
+    chat.ends()
+    assert chat.waiting() == []
+    assert chat.files_shown() == [["notes.txt"], ["notes.txt"]]
+    assert any("The brand blue is #2463EB" in str(message.content) for message in chat.model.seen[-1])
+
+
+def test_a_file_of_another_chat_is_refused(chat, notes):
+    from row_bot.application.client_platform import ClientPlatformError
+
+    with pytest.raises(ClientPlatformError, match="action_denied"):
+        chat.send_while_it_works(files=[notes.replace(CHAT, "conversation-b")])
+    assert chat.waiting() == []
+
+
+@pytest.mark.parametrize("extra", [
+    {"platform_public_content": "The build is green.", "platform_note": "linked",
+     "row_bot_ui": {"linked_from": {"id": "conversation-b", "title": "Release checks", "kind": "reply"}}},
+    {"row_bot_ui": {"kept_out": [{"provider_id": "openai", "name": "OpenAI"}]}},
+])
+def test_a_message_just_read_shows_as_it_does_once_it_is_saved(platform, extra):  # noqa: F811
+    from langchain_core.messages import HumanMessage
+
+    from row_bot import threads
+    from row_bot.application.transcript_blocks import canonical_transcript_blocks
+    from row_bot.projection.conversation import message_read
+
+    message = HumanMessage(content="What the model reads", id="m1", additional_kwargs={"mid_turn": True, **extra})
+    threads.append_checkpoint_messages(CHAT, [message])
+    saved = next(row for row in platform.snapshot(CHAT)["rows"] if row["message_id"] == "m1")
+    live = canonical_transcript_blocks(message_read(message))
+    assert {key: live.get(key) for key in saved} == saved

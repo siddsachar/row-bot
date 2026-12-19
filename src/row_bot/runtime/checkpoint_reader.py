@@ -709,17 +709,7 @@ class BlobReader:
                "tool_call_id": record["tool_call_id"], "blocks": []}
         if record["tool_ids_lazy"]:
             row["tool_calls_ref"] = identity + ":tool_calls"
-        attachments = [
-            {
-                "id": "attachment:"
-                + hashlib.sha256(
-                    f"{identity}\0{index}\0{item['attachment_ref']}\0{item['revision']}".encode()
-                ).hexdigest()[:24],
-                "type": "attachment",
-                **item,
-            }
-            for index, item in enumerate(record.get("attachments") or [])
-        ]
+        attachments = attachment_blocks(identity, record.get("attachments") or [])
         if record.get("media"):
             row["media"] = record["media"]
         if record.get("media_error"):
@@ -755,6 +745,15 @@ class BlobReader:
         chart = self._chart_text(record, maximum - len(content))
         row["blocks"] = [*([{"type": "text", "text": chart}] if chart else []), *json.loads(content), *attachments]
         return row
+
+
+def attachment_blocks(message_id: str, attachments: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The file chips of a message, each with the same id however often it is read."""
+    return [{
+        "id": "attachment:" + hashlib.sha256(
+            f"{message_id}\0{index}\0{item['attachment_ref']}\0{item['revision']}".encode()).hexdigest()[:24],
+        "type": "attachment", **item,
+    } for index, item in enumerate(attachments)]
 
 
 @contextmanager

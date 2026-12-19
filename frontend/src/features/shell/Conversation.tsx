@@ -2359,6 +2359,9 @@ export default function Conversation({
             {
               steering_id: claim.steeringId,
               text: captured!.value.text,
+              attachment_refs: captured!.value.attachments.map(
+                (item) => item.attachment_ref,
+              ),
             },
             state.conversation!.revision,
             claim.commandId,
@@ -2377,7 +2380,7 @@ export default function Conversation({
           controller.getSnapshot().handshake?.instance_id === instance &&
           controller.getDraft(target) === captured.value
         )
-          controller.setDraft(target, { ...captured.value, text: '' });
+          controller.setDraft(target, { text: '', attachments: [] });
         if (current()) {
           setSteeringClaim(null);
           setError('');
@@ -4926,13 +4929,7 @@ export default function Conversation({
                       className="composer-queue-button"
                       aria-label="Queue message"
                       title="Queue this message for the running response (Enter)"
-                      disabled={
-                        draft.text.length > 16000 ||
-                        busy ||
-                        Boolean(pendingSteering) ||
-                        Boolean(pendingSubmit) ||
-                        Boolean(pendingResume)
-                      }
+                      disabled={draft.text.length > 16000 || sendBlocked}
                       onClick={() => void action('conversation.steer')}
                     >
                       <ListPlus size={16} aria-hidden />

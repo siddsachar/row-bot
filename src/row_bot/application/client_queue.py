@@ -38,6 +38,7 @@ class ClientQueueItem:
     state: Literal["queued", "dispatching", "consumed", "cancelled", "paused", "steered"]
     editable: bool
     removable: bool
+    attachments: tuple[dict[str, Any], ...] = ()  # The files sent with it.
 
 
 @dataclass(frozen=True)
@@ -124,7 +125,13 @@ def _kept_out_ids(message: Any) -> tuple[str, ...]:
     return tuple(str(item.get("provider_id") or "") for item in items if isinstance(item, dict))
 
 
-def enqueue(service: Any, conversation_id: str, submission_id: str, text: str, *, command_id: str = "") -> dict:
+def _files(message: Any) -> list[dict[str, Any]]:
+    """The files sent with a queued message, as the chat shows them."""
+    return list(message.additional_kwargs.get("platform_attachments") or [])
+
+
+def enqueue(service: Any, conversation_id: str, submission_id: str, text: str, *, command_id: str = "",
+            files: Sequence[dict[str, Any]] = ()) -> dict:
     from langchain_core.messages import HumanMessage
     from row_bot import threads
     from row_bot.pasted_keys import kept_out, scrub
@@ -158,6 +165,7 @@ def enqueue(service: Any, conversation_id: str, submission_id: str, text: str, *
                          (pass_id, conversation_id, submission_id, generation_id, sequence, command_id, active.generation_id, service.server_epoch))
         messages.append(HumanMessage(content=text, id=submission_id, additional_kwargs={
             "client_queue": {"revision": 0, "context": context},
+            **({"platform_attachments": [dict(item) for item in files]} if files else {}),
             **({"row_bot_ui": {"kept_out": kept_out(cleaned.removed)}} if cleaned.removed else {})}))
         try:
             revision = _save(conversation_id, saved, {**values, "messages": messages})
@@ -210,6 +218,7 @@ def change(service: Any, conversation_id: str, submission_id: str, expected_revi
             removed = (*_kept_out_ids(match), *cleaned.removed)
             replacement = match.model_copy(update={"content": cleaned.text, "additional_kwargs": {
                 "client_queue": {**match.additional_kwargs["client_queue"], "revision": next_revision},
+                **({"platform_attachments": _files(match)} if _files(match) else {}),
                 **({"row_bot_ui": {"kept_out": kept_out(removed)}} if removed else {})}})
             messages = [replacement if message.id == submission_id else message for message in messages]
         checkpoint_revision = _save(conversation_id, saved, {**values, "messages": messages})
@@ -252,6 +261,7 @@ def read_queue(service: Any, conversation_id: str, *, generation_id: str = "", c
             (conversation_id, after, limit + 1))]
     _, values = _staged(conversation_id)
     messages = {str(message.id): str(message.content) for message in values.get("messages", [])}
+    files = {str(message.id): _files(message) for message in values.get("messages", [])}
     missing = {row["submission_id"] for row in rows[:limit] if row["submission_id"] not in messages and row["queue_state"] != "cancelled"}
     if missing:
         from row_bot.runtime.checkpoint_reader import open_checkpoint
@@ -270,7 +280,8 @@ def read_queue(service: Any, conversation_id: str, *, generation_id: str = "", c
             state = "paused"
         can_edit = _editable(row)
         item = ClientQueueItem(row["submission_id"], row["submission_id"], row["generation_id"],
-            messages.get(row["submission_id"], ""), str(row["queue_revision"]), state, can_edit, can_edit)
+            messages.get(row["submission_id"], ""), str(row["queue_revision"]), state, can_edit, can_edit,
+            tuple(files.get(row["submission_id"], ())))
         size = len(json.dumps(asdict(item), ensure_ascii=True).encode()) + 1
         if items and page_bytes + size > _PAGE_BYTES:
             break
@@ -318,7 +329,8 @@ def dispatch(service: Any, conversation_id: str, *, submission_id: str = "", exp
                 raise admissions.AdmissionError("approval_required")
             conn.execute("UPDATE generation_passes SET queue_state='dispatching',queue_revision=queue_revision+1,queue_epoch=? WHERE pass_id=? AND state='queued' AND queue_revision=?", (service.server_epoch, row["pass_id"], row["queue_revision"]))
         try:
-            result = service._start(conversation_id, {"submission_id": row["submission_id"], "text": str(message.content)},
+            result = service._start(conversation_id, {"submission_id": row["submission_id"], "text": str(message.content),
+                                                      "attachment_refs": [item["attachment_ref"] for item in _files(message)]},
                                     resume=False, command_id=row["command_id"], queue_record=row, frozen_context=context,
                                     kept_out=_kept_out_ids(message))
         except Exception:
@@ -336,6 +348,7 @@ def waiting_for(handle: Any) -> list[tuple[str, int, Any]]:
     to it as before. Nothing is taken here: ``take`` does that once the request is prepared.
     """
     from langchain_core.messages import HumanMessage
+    from row_bot.application.attachment_context import with_files
     if getattr(handle, "domain", "") != "conversation":
         return []
     with admissions.transaction() as conn:
@@ -347,13 +360,19 @@ def waiting_for(handle: Any) -> list[tuple[str, int, Any]]:
         return []
     _, values = _staged(handle.conversation_id)
     staged = {str(message.id): message for message in values.get("messages", [])}
-    # Marked as arrived mid-turn: Learning reads it as the next message for the steps before it.
-    return [(row["pass_id"], int(row["queue_revision"]),
-             HumanMessage(content=staged[row["submission_id"]].content, id=row["submission_id"],
-                          additional_kwargs={"mid_turn": True, **{
-                              key: value for key, value in staged[row["submission_id"]].additional_kwargs.items()
-                              if key == "row_bot_ui"}}))
-            for row in rows if row["submission_id"] in staged]
+    read = []
+    for row in rows:
+        if (message := staged.get(row["submission_id"])) is None:
+            continue
+        # Marked as arrived mid-turn: Learning reads it as the next message for the steps before it.
+        extra = {"mid_turn": True, **{key: value for key, value in message.additional_kwargs.items()
+                                      if key in ("row_bot_ui", "platform_attachments")}}
+        if files := _files(message):
+            extra["platform_public_content"] = message.content  # The model reads the files' words after it.
+        read.append((row["pass_id"], int(row["queue_revision"]), HumanMessage(
+            content=with_files(message.content, [item["attachment_ref"] for item in files], handle.model_ref or None),
+            id=row["submission_id"], additional_kwargs=extra)))
+    return read
 
 
 def take(handle: Any, waiting: list[tuple[str, int, Any]]) -> list:

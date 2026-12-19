@@ -8318,6 +8318,7 @@ class ModelCameraList(WireModel):
 class SteerPayload(WireModel):
     steering_id: UUID
     text: Annotated[str, StringConstraints(min_length=1, max_length=16000)]
+    attachment_refs: list[Reference] = Field(default_factory=list, max_length=32)
 
 
 class QueueItemCommand(WireModel):
@@ -10309,6 +10310,7 @@ class ClientQueueItem(WireModel):
     state: Literal["queued", "dispatching", "consumed", "cancelled", "paused", "steered"]
     editable: bool
     removable: bool
+    attachments: list[AttachmentView] = Field(default_factory=list, max_length=32)
 
 
 class ClientQueueView(WireModel):

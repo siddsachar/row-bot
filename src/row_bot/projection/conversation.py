@@ -50,6 +50,22 @@ def public_message(message: Any) -> dict | None:
             "tool_call_id": str(getattr(message, "tool_call_id", "") or "")}
 
 
+def message_read(message: Any) -> dict:
+    """The row of a message the running turn has just read, before it is saved: what the chat shows of it (its
+    public words, its files, the chat it came from), as ``BlobReader.public_row`` shows it once saved."""
+    from row_bot.runtime.checkpoint_reader import attachment_blocks
+
+    extra = message.additional_kwargs
+    ui = extra.get("row_bot_ui") or {}
+    row = {**public_message(message), "mid_turn": True}
+    if "platform_public_content" in extra:
+        row["blocks"] = [{"type": "text", "text": extra["platform_public_content"]}]
+    row["blocks"] = [*row["blocks"], *attachment_blocks(row["message_id"], extra.get("platform_attachments") or [])]
+    if extra.get("platform_note"):
+        row["note"] = extra["platform_note"]
+    return {**row, **{key: ui[key] for key in ("linked_from", "kept_out") if ui.get(key)}}
+
+
 def _row_text(row: dict) -> str | None:
     """A row's plain text, for matching a live row to its saved answer (None when it can't be compared).
     A saved row's blocks are rendered (markdown, with ids); a live row's are plain text."""
