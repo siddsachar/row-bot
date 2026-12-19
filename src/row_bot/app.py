@@ -52,6 +52,10 @@ if __name__ == "__main__":
     # Every way a server starts runs this (`python app.py`, the launcher's server for the app, `row-bot serve`
     # and the container, a sandbox's `-m row_bot.app`): it holds the data folder's lock while it runs, so chats
     # can't be compacted under it, and it doesn't start while they are (W6). First, before anything opens the folder.
+    # Before even that, the launcher's key leaves the environment: it opens no folder and starts nothing.
+    from row_bot.access.launcher_control import take_launch_secret
+
+    take_launch_secret()
     from row_bot.data_folder_lock import hold_for_server
     from row_bot.data_paths import use_real_data_folder
 
@@ -73,7 +77,7 @@ if __name__ == "__main__":
     python_for_children()
 from row_bot.brand import APP_DISPLAY_NAME, APP_PING_ID, APP_USER_AGENT
 from row_bot.data_paths import get_row_bot_data_dir
-from row_bot.access.launcher_control import LAUNCH_SECRET_ENV
+from row_bot.access.launcher_control import launch_secret
 from row_bot.docs_capture import (
     docs_capture_disable_autostart,
     is_docs_read_only_real_data_capture,
@@ -1280,7 +1284,7 @@ async def _run_startup_sequence():
 
 def _launcher_request_authorized(request: Request) -> bool:
     """Validate the ephemeral secret shared only with the owning launcher."""
-    expected = os.environ.get(LAUNCH_SECRET_ENV, "")
+    expected = launch_secret()
     authorization = str(request.headers.get("authorization") or "")
     return bool(
         len(expected) >= 32
