@@ -216,6 +216,8 @@ it.
   Windows' own error text. (#1586)
 - **Grok** - when your Grok plan's allowance is used up, Row-Bot now says so and links to where you see when it resets,
   in chats, for pictures and video, and in the runtime test. It used to say the account wasn't authorized. (#1581)
+- **Writing while a goal works** - when your message starts an agent, the goal's next step waits for that agent. It ran
+  beside it, which used up one of the goal's turns. (#1587)
 - **Goals with agents** - a goal whose agents finished after the reply did every step twice at once, which used up its
   turns and paid models twice as fast. It now takes one step at a time, and you see each one in the chat. (#1579)
 - **A no stays a no** - when you decline an action while an agent is still at work, Row-Bot now only tells you what the

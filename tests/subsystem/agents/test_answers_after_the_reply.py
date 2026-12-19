@@ -207,3 +207,31 @@ def test_a_goal_takes_one_step_at_a_time_when_its_helper_ends(chat, monkeypatch,
     assert [text for role, text in chat.shown() if role == "assistant" and text.startswith(("Step", "A step"))] == [
         "Step one.", "Step two.", "Step three."]
     assert len(chat.model.seen) == (4 if quick else 5)
+
+
+def test_the_goals_next_step_waits_for_the_helper_of_a_message_that_came_first(chat, monkeypatch):
+    """The step that was due ran beside the helper, whose answer then counted as a step of its own."""
+    from row_bot import goals
+    from row_bot.application.conversation_followups import Followup, schedule
+
+    chat.helper_ends()
+    assert chat.shows("First late answer.")
+    monkeypatch.setattr(goals, "_verify_goal", lambda *_args, **_kwargs: {"verdict": "continue", "reason": "More to do."})
+    chat.model.seen.clear()
+    chat.model.responses, chat.model.i = [
+        asks(call("start_helper", "c2")), says("Music is looking."), says("The music is here."),
+        says("The next step."), says("A step too many.")], 0
+    goal = goals.start_goal(CHAT, "Finish the film", max_turns=2)
+    schedule(CHAT, Followup(kind="goal", prompt="Take the step that was due", note="Goal", goal_id=goal["id"]))
+    chat.send("Find me some music too", "second")
+    chat.helper_ends()
+
+    assert chat.shows("The next step.")
+    until = time.monotonic() + 10
+    while goals.get_goal(goal["id"])["status"] == "active" and time.monotonic() < until:
+        time.sleep(0.02)
+    done = goals.get_goal(goal["id"])
+    assert (done["status"], done["turns_used"]) == ("paused", 2)
+    assert "Take the step that was due" not in str(chat.model.seen)
+    assert "Found the music." in str(chat.model.seen[2])  # The helper's result is what it read next.
+    assert len(chat.model.seen) == 4
