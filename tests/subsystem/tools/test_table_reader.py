@@ -175,6 +175,17 @@ def test_one_code_among_numbers_makes_the_column_text(workspace, read):
     assert "n (text)" in read("a.csv")
 
 
+def test_the_count_says_that_the_header_row_is_not_in_it(workspace, read):
+    rows = [["sku", "qty"], *([f"A{i}", i] for i in range(95))]
+    _save_excel(workspace / "stock.xlsx", *rows)
+    (workspace / "stock.csv").write_text("\n".join(f"{a},{b}" for a, b in rows) + "\n", encoding="utf-8")
+    (workspace / "stock.json").write_text(json.dumps([{"sku": a, "qty": b} for a, b in rows[1:]]), encoding="utf-8")
+
+    for name in ("stock.xlsx", "stock.csv"):
+        assert "95 rows × 2 columns (the header row isn't counted)" in read(name)
+    assert "95 rows × 2 columns]" in read("stock.json"), "its rows carry their own names: there is no header row"
+
+
 def test_excel_cells_keep_their_kind(workspace, read):
     _save_excel(workspace / "book.xlsx",
                 ["code", "country", "qty", "price", "day", "seen", "gap"],

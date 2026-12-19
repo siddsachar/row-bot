@@ -499,7 +499,8 @@ def _json_end(text: str, at: int, start: int) -> None:
 def _show(table: _Table, page: _Page, name: str, *, summary: bool, max_chars: int, read_on: str) -> str:
     rows = page.count
     width = f" × {_many(len(table.columns), 'column')}" if table.columns else ""
-    head = [f"[{_label(name)}: {name} | {_many(rows, 'row')}{width}]"]
+    header = " (the header row isn't counted)" if table.heading else ""
+    head = [f"[{_label(name)}: {name} | {_many(rows, 'row')}{width}{header}]"]
     if summary:
         head += table.notes
         head += _column_lines(table, max_chars // 4)
