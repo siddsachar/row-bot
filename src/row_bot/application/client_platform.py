@@ -2142,6 +2142,8 @@ class ClientPlatformService:
                     # waited beside it to ask again for itself (B412).
                     if (approval_context is not None and not approval_context.get("approved")
                             and not approval_context.get("resume_values")):
+                        from row_bot.agent_orchestrator import turn_declined
+                        turn_declined(conversation_id, generation_id)
                         events = _settled_denial(
                             events, conversation_id=conversation_id,
                             identity=str(uuid.uuid5(uuid.NAMESPACE_URL, f"row-bot:denied:{handle.pass_id}")),
