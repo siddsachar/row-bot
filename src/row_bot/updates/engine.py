@@ -89,6 +89,7 @@ _MESSAGES = {
     ),
     "disk": "There isn't enough free disk space to prepare the update.",
     "rolled_back": "The new version didn't start, so Row-Bot went back to the one that works.",
+    "not_gone_back": "That version didn't start, or is no longer on this computer. You're still on {running}.",
     "installed": "That version is already installed.",
     "busy": "Another Row-Bot on this computer is preparing the update.",
     "clone": "Preparing the update failed while copying the runtime.",
@@ -143,6 +144,8 @@ class EngineStatus:
     updated_at: str | None = None
     #: ``last_rollback.at`` of the rollback already reported (shown once).
     noted_rollback: str | None = None
+    #: While going back ("applying"): the version that is left.
+    leaving: str | None = None
     downloaded: int = 0
     total: int = 0
 
@@ -283,7 +286,7 @@ class UpdateEngine:
             status.phase = phase
         version = data.get("version")
         status.version = version if install_layout.is_valid_version_name(version) else None
-        for key in ("step", "message", "error", "updated_at", "full_installer_url", "noted_rollback"):
+        for key in ("step", "message", "error", "updated_at", "full_installer_url", "noted_rollback", "leaving"):
             value = data.get(key)
             setattr(status, key, str(value)[:512] if isinstance(value, str) else None)
         status.retryable = data.get("retryable") is True
@@ -373,6 +376,12 @@ class UpdateEngine:
                 retryable=False,
             )
             logger.warning("Row-Bot %s did not start and the launcher went back to %s", rollback["from"], running)
+        not_gone_back = saved.phase == "applying" and saved.leaving == running is not None and (
+            state is None or state.active != saved.version)
+        if not_gone_back:
+            status = EngineStatus("failed", saved.version, error="not_gone_back",
+                                  message=_MESSAGES["not_gone_back"].format(running=running))
+            logger.warning("Row-Bot did not go back to %s; it still runs %s", saved.version, running)
         if ready and status.phase not in {"applying", "verified"} and status.error != "rolled_back":
             status = replace(
                 status,
@@ -387,6 +396,7 @@ class UpdateEngine:
             status = EngineStatus()
         if (
             status.phase in {"failed", "ready"}
+            and not not_gone_back
             and status.version
             and status.version != ready
             and status.error != "rolled_back"
@@ -434,10 +444,10 @@ class UpdateEngine:
             return preparing or self._status.phase == "applying"
 
     def acknowledge(self) -> None:
-        """A new check makes "verified" and a reported rollback history."""
+        """A new check makes "verified", a reported rollback and a failed going back history."""
         with self._lock:
             if self._status.phase == "verified" or (
-                self._status.phase == "failed" and self._status.error == "rolled_back"
+                self._status.phase == "failed" and self._status.error in {"rolled_back", "not_gone_back"}
             ):
                 self._set(phase="idle", message=None, error=None)
 
@@ -700,7 +710,7 @@ class UpdateEngine:
             raise EngineError("update_not_ready") from None
         finally:
             self._install_lock.release()
-        status = self._set(phase="applying", version=version, apply_when="now", message="Restarting…")
+        status = self._set(phase="applying", version=version, apply_when="now", message="Restarting…", leaving=None)
         try:
             restarting = bool(self._relaunch())
         except Exception:  # noqa: BLE001
@@ -749,7 +759,8 @@ class UpdateEngine:
             raise EngineError("update_no_previous") from None
         finally:
             self._install_lock.release()
-        self._set(phase="applying", version=target, apply_when="now", message="Going back…", error=None)
+        self._set(phase="applying", version=target, apply_when="now", message="Going back…", error=None,
+                  leaving=self.layout.version)
         try:
             restarting = bool(self._relaunch())
         except Exception:  # noqa: BLE001

@@ -184,6 +184,8 @@ it.
   older one. (#1497)
 - **An open Updates page** - it follows an update that downloads in the background, and it no longer stays on loading
   bars after the restart. A page that can't read Row-Bot's newer answer reloads itself. (#1508)
+- **Going back to an older version** - Settings › Updates offers it only while that version is on your computer, and
+  says so if going back didn't work. (#PRNUM)
 - **Going back a version** - Settings › Updates says which version you're back on, and that the newer one is still
   here to switch to. (#1508)
 - **Setup without Ollama** - the row for models on this computer names the model Row-Bot can download, instead of

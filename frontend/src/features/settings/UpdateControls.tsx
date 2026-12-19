@@ -497,9 +497,11 @@ export function UpdateControls({
                 ? `Version ${version} needs the full installer`
                 : engine.error === 'rolled_back'
                   ? `Version ${version} didn’t start`
-                  : engine.error === 'installed'
-                    ? `Version ${version} is already installed`
-                    : `Version ${version} could not be prepared`
+                  : engine.error === 'not_gone_back'
+                    ? `Row-Bot couldn’t go back to ${version}`
+                    : engine.error === 'installed'
+                      ? `Version ${version} is already installed`
+                      : `Version ${version} could not be prepared`
             }
             icon={<TriangleAlert size={16} aria-hidden />}
             tone="2"
