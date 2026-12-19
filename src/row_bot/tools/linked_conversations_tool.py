@@ -165,7 +165,8 @@ class LinkedConversationsTool(BaseTool):
                 func=_start, name="conversation_start", args_schema=_StartInput,
                 description=("Only when the person asks for a separate conversation, or to coordinate or run work in "
                              "several: start one that runs now, which they can open and stop. Its result comes back "
-                             "here. Otherwise do the work here (a helper for a sub-task).")),
+                             "here. Otherwise do the work here (a helper for a sub-task). For several, "
+                             "skill_load('coordinate_chats') first.")),
             StructuredTool.from_function(
                 func=_send, name="conversation_send", args_schema=_SendInput,
                 description=("Message another conversation (a workflow's too) by name or id. It starts a turn "

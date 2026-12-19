@@ -407,6 +407,7 @@ def test_bundled_real_world_suggestion_matrix(tmp_path, reload_for_data_dir):
         "knowledge_base",
         "data_analyst",
         "design_creator",
+        "coordinate_chats",
     ]
     for name in enabled_names:
         skills.set_enabled(name, True)
@@ -434,6 +435,7 @@ def test_bundled_real_world_suggestion_matrix(tmp_path, reload_for_data_dir):
         ),
         ("Analyze this CSV and chart trends", "data_analyst", set()),
         ("Create a one-page product concept", "design_creator", set()),
+        ("Coordinate this: three chats, each writes a section", "coordinate_chats", set()),
     ]
     for index, (prompt, expected, not_expected) in enumerate(cases):
         thread_id = f"matrix-{index}"

@@ -58,7 +58,8 @@ export type LiveTopic =
   | 'proactive'
   | 'skill_offers'
   | 'waits'
-  | 'appearance';
+  | 'appearance'
+  | 'links';
 
 /** How often a screen re-reads anyway, for when the live stream is unavailable. */
 export const LIVE_FALLBACK_MS = 60_000;

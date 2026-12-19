@@ -31,7 +31,8 @@
               "proactive",
               "skill_offers",
               "waits",
-              "appearance"
+              "appearance",
+              "links"
             ]
           },
           "title": "Topics",
@@ -94,7 +95,8 @@
           "proactive",
           "skill_offers",
           "waits",
-          "appearance"
+          "appearance",
+          "links"
         ]
       },
       "title": "Topics",

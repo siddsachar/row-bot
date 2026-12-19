@@ -137,7 +137,7 @@ def last_line(conversation_id: str) -> str:
 
 
 def state_words(found: dict[str, Any]) -> str:
-    """A status in words, for the model: "working since 14:02, using web_search (Oslo weather)"."""
+    """A status in words, for the model: "working since 2026-12-19 14:02, using web_search"."""
     said = {"working": "working", "waiting": "waiting for the person", "done": "done", "stopped": "stopped",
             "failed": "its last turn didn't finish"}[found["state"]]
     words = said + (f" since {found['since'][:16].replace('T', ' ')}" if found["since"] else "")

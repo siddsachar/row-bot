@@ -768,7 +768,7 @@ def links(conversation_id: str) -> list[dict[str, Any]]:
         if target := record["target_id"]:
             if not _meta(target):
                 continue  # Deleted since.
-            card["title"] = _name(target)
+            card["title"] = _name(target)[:160]
             card |= _details(target)
         cards.append(card)
     return cards

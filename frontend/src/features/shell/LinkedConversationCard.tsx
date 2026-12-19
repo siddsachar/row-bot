@@ -10,6 +10,8 @@ const STATE_WORDS: Record<ConversationLinkView['state'], string> = {
   working: 'working',
   waiting: 'waiting for you',
   done: 'done',
+  stopped: 'stopped',
+  failed: "didn't finish",
   dismissed: 'not started',
   expired: 'proposal expired',
 };

@@ -27,9 +27,11 @@ browser_wait_for: 512
 calculate: 727
 check_process: 467
 clone_repository: 608
-conversation_links: 205
-conversation_send: 858
-conversation_start: 904
+conversation_links: 215
+conversation_read: 432
+conversation_send: 887
+conversation_start: 1325
+conversation_stop: 386
 create_chart: 1950
 create_code_folder: 424
 create_design: 636
@@ -135,4 +137,4 @@ workspace_read_file: 644
 workspace_write_file: 716
 youtube_search: 660
 youtube_transcript: 725
-TOTAL (137 tools): 100351
+TOTAL (139 tools): 101629

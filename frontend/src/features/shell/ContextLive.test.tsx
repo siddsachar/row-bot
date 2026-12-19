@@ -17,11 +17,13 @@ import type { ClientController } from '../../api/controller';
 import { FixtureTransport } from '../../api/fixtures';
 import type {
   BackgroundProcessView,
+  ConversationLinkView,
   TaskSummary,
   VideoEditView,
   WaitView,
 } from '../../api/types';
 import type { ClientPlatform } from '../../platform';
+import { OverlayProvider } from '../../ui/overlays';
 import { RuntimeContext } from '../../runtime';
 import { ProcessIoContext, type ProcessIo } from './background-processes';
 import { ContextLive } from './ContextLive';
@@ -75,10 +77,34 @@ function Where() {
   return <p data-testid="at">{location.pathname + location.search}</p>;
 }
 
+const chat = (
+  title: string,
+  state: ConversationLinkView['state'],
+  more: Partial<ConversationLinkView> = {},
+): ConversationLinkView => ({
+  link_id: title,
+  title,
+  conversation_id: title.toLowerCase().replaceAll(' ', '-'),
+  state,
+  proposed: false,
+  started: true,
+  mode: 'fresh',
+  since: '2026-12-19T14:00:00+00:00',
+  step: null,
+  waits_on: '',
+  last: '',
+  ...more,
+});
+
 function setup({
   category = 'chat',
   startedFrom,
-}: { category?: string; startedFrom?: string } = {}) {
+  chats = [],
+}: {
+  category?: string;
+  startedFrom?: string;
+  chats?: ConversationLinkView[];
+} = {}) {
   const snapshot = {
     conversations: [
       {
@@ -88,12 +114,6 @@ function setup({
         started_from: startedFrom ?? null,
       },
       { id: 'parent', title: 'Planning', category: 'chat' },
-      {
-        id: 'child',
-        title: 'Draft the notes',
-        category: 'chat',
-        started_from: 'here',
-      },
     ],
   };
   const controller = {
@@ -101,6 +121,8 @@ function setup({
     subscribe: () => () => undefined,
     waits: vi.fn(async () => ({ schema_version: 1, items: [WAIT] })),
     stopWait: vi.fn(async () => ({ schema_version: 1, items: [] })),
+    conversationLinks: vi.fn(async () => ({ schema_version: 1, items: chats })),
+    stopOther: vi.fn(async () => ({})),
     savedTasks: vi.fn(async () => ({ items: [TASK], next_cursor: null })),
   } as unknown as ClientController;
   const processes: ProcessIo = {
@@ -119,17 +141,19 @@ function setup({
     >
       <ProcessIoContext.Provider value={processes}>
         <MemoryRouter initialEntries={['/conversations/here']}>
-          <Routes>
-            <Route
-              path="*"
-              element={
-                <>
-                  <ContextLive conversationId="here" />
-                  <Where />
-                </>
-              }
-            />
-          </Routes>
+          <OverlayProvider>
+            <Routes>
+              <Route
+                path="*"
+                element={
+                  <>
+                    <ContextLive conversationId="here" />
+                    <Where />
+                  </>
+                }
+              />
+            </Routes>
+          </OverlayProvider>
         </MemoryRouter>
       </ProcessIoContext.Provider>
     </RuntimeContext.Provider>,
@@ -175,18 +199,70 @@ it("shows a workflow's chat its workflow, and opens its runs", async () => {
   );
 });
 
-it('links the conversation that started this one and the ones it started', async () => {
-  setup({ startedFrom: 'parent' });
-
-  const linked = await screen.findByRole('region', {
-    name: 'Linked conversations',
+it('lists the chats this one runs, what each is doing, working ones first, and opens one', async () => {
+  setup({
+    startedFrom: 'parent',
+    chats: [
+      chat('Write the intro', 'done', { last: 'The intro is in intro.md.' }),
+      chat('Check the links', 'working', {
+        step: { tool: 'web_search', detail: '{"query":"broken links"}' },
+      }),
+      chat('Order the part', 'waiting', { waits_on: 'Run “npm install”?' }),
+      chat('Not started yet', 'proposed', { conversation_id: null }),
+    ],
   });
-  expect(linked).toHaveTextContent('PlanningStarted this one');
-  expect(linked).toHaveTextContent('Draft the notesStarted from here');
+
+  const chats = await screen.findByRole('region', { name: 'Chats' });
+  const rows = within(chats)
+    .getAllByRole('listitem')
+    .map((row) => row.textContent);
+  expect(rows).toEqual([
+    'PlanningStarted this one',
+    expect.stringMatching(/^Check the linksWorking.*broken links/),
+    'Order the partWaiting for youRun “npm install”?',
+    'Write the introDoneThe intro is in intro.md.',
+  ]);
   await userEvent.click(
-    within(linked).getByRole('button', { name: /Draft the notes/ }),
+    within(chats).getByRole('button', { name: /^Write the intro, Done/ }),
   );
-  expect(screen.getByTestId('at')).toHaveTextContent('/conversations/child');
+  expect(screen.getByTestId('at')).toHaveTextContent(
+    '/conversations/write-the-intro',
+  );
+});
+
+it('stops a chat that is still going, and offers no Stop on one that has ended', async () => {
+  const { controller } = setup({
+    chats: [
+      chat('Check the links', 'working'),
+      chat('Write the intro', 'stopped'),
+    ],
+  });
+
+  const chats = await screen.findByRole('region', { name: 'Chats' });
+  expect(
+    within(chats).queryByRole('button', { name: 'Stop Write the intro' }),
+  ).toBeNull();
+  await userEvent.click(
+    within(chats).getByRole('button', { name: 'Stop Check the links' }),
+  );
+  expect(controller.stopOther).toHaveBeenCalledWith('check-the-links');
+});
+
+it('keeps a long list of ended chats short until asked, and shows nothing without chats', async () => {
+  setup({
+    chats: Array.from({ length: 9 }, (_, n) => chat(`Part ${n}`, 'done')),
+  });
+  const chats = await screen.findByRole('region', { name: 'Chats' });
+  expect(within(chats).getAllByRole('listitem')).toHaveLength(6);
+  await userEvent.click(
+    within(chats).getByRole('button', { name: 'Show all 9' }),
+  );
+  expect(within(chats).getAllByRole('listitem')).toHaveLength(9);
+
+  cleanup();
+  setup();
+  await screen.findByRole('region', { name: 'Waiting' });
+  expect(screen.queryByRole('region', { name: 'Chats' })).toBeNull();
 });
 
 afterEach(() => {
@@ -249,6 +325,7 @@ async function panelWithVideoEdits() {
     subscribe: () => () => undefined,
     waits: async () => ({ schema_version: 1, items: [] }),
     savedTasks: async () => ({ items: [], next_cursor: null }),
+    conversationLinks: async () => ({ schema_version: 1, items: [] }),
   } as unknown as ClientController;
   const panel = (chat: string) => (
     <RuntimeContext.Provider
@@ -256,7 +333,9 @@ async function panelWithVideoEdits() {
     >
       <VideoEditIoContext.Provider value={edits}>
         <MemoryRouter>
-          <ContextLive conversationId={chat} />
+          <OverlayProvider>
+            <ContextLive conversationId={chat} />
+          </OverlayProvider>
         </MemoryRouter>
       </VideoEditIoContext.Provider>
     </RuntimeContext.Provider>

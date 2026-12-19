@@ -2,7 +2,7 @@
   "$defs": {
     "ConversationLinkView": {
       "additionalProperties": false,
-      "description": "A conversation another one started or proposed, as its card shows it (5.3.1 C).",
+      "description": "A conversation another one started, proposed or messaged, as its card and the Chats list show it.",
       "properties": {
         "conversation_id": {
           "anyOf": [
@@ -17,6 +17,12 @@
             }
           ],
           "title": "Conversation Id"
+        },
+        "last": {
+          "default": "",
+          "maxLength": 240,
+          "title": "Last",
+          "type": "string"
         },
         "link_id": {
           "pattern": "^[0-9a-f]{32}$",
@@ -35,22 +41,51 @@
           "title": "Proposed",
           "type": "boolean"
         },
+        "since": {
+          "default": "",
+          "maxLength": 40,
+          "title": "Since",
+          "type": "string"
+        },
+        "started": {
+          "title": "Started",
+          "type": "boolean"
+        },
         "state": {
           "enum": [
             "proposed",
             "working",
             "waiting",
             "done",
+            "stopped",
+            "failed",
             "dismissed",
             "expired"
           ],
           "title": "State",
           "type": "string"
         },
+        "step": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DelegatedStep"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "title": {
           "maxLength": 160,
           "minLength": 1,
           "title": "Title",
+          "type": "string"
+        },
+        "waits_on": {
+          "default": "",
+          "maxLength": 240,
+          "title": "Waits On",
           "type": "string"
         }
       },
@@ -60,9 +95,32 @@
         "conversation_id",
         "state",
         "proposed",
+        "started",
         "mode"
       ],
       "title": "ConversationLinkView",
+      "type": "object"
+    },
+    "DelegatedStep": {
+      "additionalProperties": false,
+      "properties": {
+        "detail": {
+          "default": "",
+          "maxLength": 240,
+          "title": "Detail",
+          "type": "string"
+        },
+        "tool": {
+          "maxLength": 180,
+          "minLength": 1,
+          "title": "Tool",
+          "type": "string"
+        }
+      },
+      "required": [
+        "tool"
+      ],
+      "title": "DelegatedStep",
       "type": "object"
     }
   },

@@ -3020,11 +3020,18 @@ export class ClientController {
     this.query(() => this.transport.pages?.(conversationId, signal));
   page = (pageId: string, signal?: AbortSignal) =>
     this.query(() => this.transport.page?.(pageId, signal));
-  /** The conversations one started or proposed, with their state (5.3.1 C). */
+  /** The conversations one started, proposed or messaged, with what each is doing. */
   conversationLinks = (conversationId: string, signal?: AbortSignal) =>
     this.query(() =>
       this.transport.conversationLinks?.(conversationId, signal),
     );
+  /** Stop a chat that isn't the open one: read first, as its revision moves while it works. */
+  stopOther = async (conversationId: string) => {
+    const { revision } = await this.query(() =>
+      this.transport.getConversation(conversationId),
+    );
+    return this.intent(conversationId, 'conversation.stop', {}, revision);
+  };
   /** The person's ticks and sent choices on this chat's answer components (F3). */
   answerState = (conversationId: string, signal?: AbortSignal) =>
     this.query(() => this.transport.answerState?.(conversationId, signal));

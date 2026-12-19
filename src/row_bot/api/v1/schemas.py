@@ -11121,15 +11121,27 @@ class HeldMessage(WireModel):
     text: str = Field(min_length=1, max_length=4_000)
 
 
+class DelegatedStep(WireModel):
+    tool: str = Field(min_length=1, max_length=180)
+    detail: str = Field(default="", max_length=240)
+
+
 class ConversationLinkView(WireModel):
-    """A conversation another one started or proposed, as its card shows it (5.3.1 C)."""
+    """A conversation another one started, proposed or messaged, as its card and the Chats list show it."""
 
     link_id: str = Field(pattern=r"^[0-9a-f]{32}$")
     title: str = Field(min_length=1, max_length=160)
     conversation_id: OpaqueId | None
-    state: Literal["proposed", "working", "waiting", "done", "dismissed", "expired"]
+    state: Literal["proposed", "working", "waiting", "done", "stopped", "failed", "dismissed", "expired"]
     proposed: bool
+    # Started by this one; a conversation it only messaged is listed too.
+    started: bool
     mode: Literal["fresh", "fork"]
+    since: str = Field(default="", max_length=40)
+    # The tool it runs now, what it asks the person, and the last thing said there.
+    step: DelegatedStep | None = None
+    waits_on: str = Field(default="", max_length=240)
+    last: str = Field(default="", max_length=240)
 
 
 class ConversationLinkPage(WireModel):
@@ -11851,11 +11863,6 @@ class ConversationWorkspace(WireModel):
     reasoning: ReasoningView | None = None
     composer: ConversationComposer | None = None
     approval: ConversationApprovalView | None = None
-
-
-class DelegatedStep(WireModel):
-    tool: str = Field(min_length=1, max_length=180)
-    detail: str = Field(default="", max_length=240)
 
 
 class DelegatedRun(WireModel):
