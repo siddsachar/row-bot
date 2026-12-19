@@ -1041,6 +1041,23 @@ it('opens the Browser pane by itself once when a turn starts using the browser',
   rendered.rerender(<Conversation onPanel={onPanel} />);
   await act(async () => {});
   expect(opened()).toHaveLength(1);
+  // Nor when Row-Bot reads a message the person sent meanwhile: it is the same turn.
+  mock.state.projection = {
+    ...mock.state.projection,
+    rows: [
+      ...mock.state.projection!.rows,
+      {
+        id: 'u2',
+        message_id: 'u2',
+        role: 'user',
+        mid_turn: true,
+        blocks: [{ type: 'text', text: 'Then star it.' }],
+      },
+    ],
+  } as unknown as Snapshot;
+  rendered.rerender(<Conversation onPanel={onPanel} />);
+  await act(async () => {});
+  expect(opened()).toHaveLength(1);
   // On a narrow window the pane would cover the chat: the step's Open stays.
   rendered.unmount();
   onPanel.mockClear();
@@ -1685,6 +1702,41 @@ it('drops a send the server refused because a message waits, and offers Send now
     { submission_id: 'submission-waiting', expected_queue_revision: '2' },
     '7',
   );
+});
+
+it('shows a message in one place: waiting, or in the chat once Row-Bot read it', async () => {
+  activeConversation();
+  // The list as it was read before Row-Bot took the message.
+  mock.waitingMessages.mockResolvedValue({
+    conversation_id: 'conversation-a',
+    generation_id: '',
+    items: [{ ...waitingItem('Make it blue'), state: 'queued' }],
+    has_more: false,
+  });
+  const rendered = render(<Conversation onPanel={vi.fn()} />);
+  expect(
+    await screen.findByRole(
+      'region',
+      { name: 'Waiting messages' },
+      { timeout: 2000 },
+    ),
+  ).toHaveTextContent('Make it blue');
+  mock.state.projection = {
+    ...mock.state.projection,
+    rows: [
+      ...mock.state.projection!.rows,
+      {
+        id: 'user:submission:submission-waiting',
+        message_id: 'submission-waiting',
+        role: 'user',
+        mid_turn: true,
+        blocks: [{ type: 'text', text: 'Make it blue' }],
+      },
+    ],
+  } as unknown as Snapshot;
+  rendered.rerender(<Conversation onPanel={vi.fn()} />);
+  expect(screen.queryByRole('region', { name: 'Waiting messages' })).toBeNull();
+  expect(screen.getAllByText('Make it blue')).toHaveLength(1);
 });
 
 it('leaves no Check message once a send is accepted, though the chat was selected again meanwhile (B107)', async () => {

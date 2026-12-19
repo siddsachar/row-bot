@@ -244,16 +244,12 @@ def read_queue(service: Any, conversation_id: str, *, generation_id: str = "", c
                 raise ValueError
         except (ValueError, TypeError) as exc:
             raise admissions.AdmissionError("invalid_queue_cursor") from exc
-    # What the running turn has read stays listed until that turn ends; the transcript shows it from then.
-    running = [handle.generation_id for handle in service.registry.active(conversation_id)
-               if handle.domain == "conversation"][:1] or [""]
     with admissions.reading() as conn:
-        states = ("(queue_state IN ('preparing','queued','paused','dispatching') OR "
-                  "(queue_state='steered' AND queue_source_generation_id=?))") if waiting else "queue_state!=''"
+        states = "queue_state IN ('preparing','queued','paused','dispatching')" if waiting else "queue_state!=''"
         rows = [dict(row) for row in conn.execute(
             f"SELECT * FROM generation_passes WHERE conversation_id=? AND {states} AND admission_sequence>? "
             "ORDER BY admission_sequence LIMIT ?",
-            (conversation_id, *(running if waiting else []), after, limit + 1))]
+            (conversation_id, after, limit + 1))]
     _, values = _staged(conversation_id)
     messages = {str(message.id): str(message.content) for message in values.get("messages", [])}
     missing = {row["submission_id"] for row in rows[:limit] if row["submission_id"] not in messages and row["queue_state"] != "cancelled"}
@@ -354,13 +350,16 @@ def waiting_for(handle: Any) -> list[tuple[str, int, Any]]:
     # Marked as arrived mid-turn: Learning reads it as the next message for the steps before it.
     return [(row["pass_id"], int(row["queue_revision"]),
              HumanMessage(content=staged[row["submission_id"]].content, id=row["submission_id"],
-                          additional_kwargs={"mid_turn": True}))
+                          additional_kwargs={"mid_turn": True, **{
+                              key: value for key, value in staged[row["submission_id"]].additional_kwargs.items()
+                              if key == "row_bot_ui"}}))
             for row in rows if row["submission_id"] in staged]
 
 
 def take(handle: Any, waiting: list[tuple[str, int, Any]]) -> list:
     """The messages of ``waiting`` this turn has now read, each taken once: its pass ends unsent, and one the
-    person edited or discarded meanwhile is left as it is (an edit is read at the next step)."""
+    person edited or discarded meanwhile is left as it is (an edit is read at the next step). The turn shows
+    them in the chat as it goes on (``messages_read``)."""
     from row_bot import threads
     if not waiting:
         return []
@@ -374,11 +373,10 @@ def take(handle: Any, waiting: list[tuple[str, int, Any]]) -> list:
         if not taken:
             return []
         ids = {str(message.id) for message in taken}
+        handle.read_messages = [*handle.read_messages, *taken]
         saved, values = _staged(conversation_id)
-        # From here the conversation holds it; the waiting list reads its text there.
         values["messages"] = [message for message in values.get("messages", []) if message.id not in ids]
         _save(conversation_id, saved, values)
-    _publish(conversation_id, handle.generation_id, sorted(ids))
     return taken
 
 

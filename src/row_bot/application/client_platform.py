@@ -717,6 +717,8 @@ class ClientPlatformService:
                 return
             conversation_id = handle.conversation_id
             status = "stopped" if handle.cancel_scope.is_cancelled() else status
+            with _turn_end_step(conversation_id, "keeping what the person sent meanwhile"):
+                self._keep_read_messages(handle)
             if status == "stopped":
                 self._keep_stopped_reply(handle)
             if status not in {"completed", "waiting_approval"}:
@@ -780,6 +782,19 @@ class ClientPlatformService:
                     self._resolve_approval_locked(approval_id, payload, runtime_surface=surface)
                 except ClientPlatformError as exc:  # Stopped or withdrawn meanwhile: the card says so.
                     _LOG.info("An approval answered while its turn ended did not go on: %s", exc.code)
+
+    @staticmethod
+    def _keep_read_messages(handle: Any) -> None:
+        """A turn that ends as it reads a waiting message never saves the step that held it: the chat keeps it."""
+        from row_bot import threads
+        if not handle.read_messages:
+            return
+        with threads.checkpoint_mutation(handle.conversation_id):
+            kept = {message.id for message in threads.get_latest_checkpoint_messages(handle.conversation_id)}
+            lost = [message for message in handle.read_messages if message.id not in kept]
+            if lost:
+                threads.append_checkpoint_messages(handle.conversation_id, lost)
+        handle.read_messages = []
 
     def _keep_stopped_reply(self, handle: Any) -> None:
         """Stop keeps the reply streamed so far (B149).
@@ -1058,8 +1073,12 @@ class ClientPlatformService:
                     records = list(reader.records(start=-100))
                     rows = with_run_failures(conversation_id,
                                              [row for _, row in project_checkpoint_records(reader, records)])
+                    live = self.projection.live_messages(conversation_id)
+                    saved = live & {row["id"] for row in rows}
+                    if live - saved:  # Not saved yet, or further up the chat than these rows.
+                        saved = live & {f"user:submission:{record['message_id']}" for _, record in reader.records()}
                     self.projection.install_rows(conversation_id, reader.revision, rows, settle=settle,
-                                                 replace=reread)
+                                                 replace=reread, saved=saved)
                     return
         if settle is not None:
             self.projection.settle_live(conversation_id, settle[0], adopted=settle[1])
@@ -2281,6 +2300,17 @@ class ClientPlatformService:
         if kind == "platform_segment":
             handle.segment_id = str(payload["segment_id"])
             handle.segment_committed = False
+        elif kind == "messages_read":
+            # From here they are ordinary messages at this point of the turn, no longer waiting ones.
+            from row_bot.application.transcript_blocks import canonical_transcript_blocks
+            from row_bot.projection.conversation import public_message
+            for message in payload["messages"]:
+                kept_out = (message.additional_kwargs.get("row_bot_ui") or {}).get("kept_out")
+                self.projection.add_message(conversation_id, {
+                    **canonical_transcript_blocks(public_message(message)), "mid_turn": True,
+                    **({"kept_out": kept_out} if kept_out else {})})
+            self.projection.publish(conversation_id, "queue.changed", {
+                "generation_id": handle.generation_id, "submission_ids": [message.id for message in payload["messages"]]})
         elif kind == "token":
             if handle.segment_committed:
                 handle.segment_id = admissions.start_segment(handle.pass_id)

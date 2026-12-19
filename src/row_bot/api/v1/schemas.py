@@ -11166,6 +11166,8 @@ class TranscriptRow(WireModel):
     # "watch": Row-Bot's own line that a watch ran out (B4), written without a model turn.
     note: Literal["continuation", "agent_task", "agent_guidance", "page", "surface", "personal_model_fallback",
                   "linked", "backup_model", "watch"] | None = None
+    # The person sent it while Row-Bot worked, and that turn read it: it began no turn of its own.
+    mid_turn: bool = False
     # A message from another conversation (5.3.1 C, note "linked"): where it came from.
     linked_from: LinkedFrom | None = None
     # A workflow run's line (note "continuation"): the messages other conversations left for that run.

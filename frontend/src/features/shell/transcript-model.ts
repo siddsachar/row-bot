@@ -230,6 +230,16 @@ export function finishedLiveSteps(
 
 const NO_BLOCKS: TranscriptRow['blocks'] = [];
 
+/**
+ * The message that began the newest turn. One sent while Row-Bot worked, which
+ * that turn read, began nothing: it stands among the turn's steps.
+ */
+export function turnBegins(rows: readonly TranscriptRow[]) {
+  return rows
+    .map((row) => row.role === 'user' && !row.mid_turn)
+    .lastIndexOf(true);
+}
+
 /** The model step a live row streams: `assistant:live:<pass>:<segment>`. */
 function liveSegment(row: TranscriptRow) {
   return row.id.startsWith('assistant:live:')
@@ -474,7 +484,7 @@ export function liveTurn(
   // A step saved while it ran whose live event the chat no longer holds
   // still runs too: it stays on the live line, not under its words with
   // "Thinking…" below (R15).
-  const turnStart = saved.map((row) => row.role).lastIndexOf('user');
+  const turnStart = turnBegins(saved);
   const savedRunning = turnRunning
     ? saved.slice(turnStart + 1).flatMap((row) =>
         (row.traces ?? []).flatMap((group) => {
@@ -522,7 +532,8 @@ export function liveTurn(
   let first = -1;
   rows.forEach((row) => {
     const segment = liveSegment(row);
-    if (!segment) {
+    // So is a message the turn has just read, until its step is saved.
+    if (!segment && !(row.mid_turn && row.render_revision)) {
       others.push(row);
       return;
     }
@@ -552,6 +563,7 @@ export function liveTurn(
     const traces = last.row.traces ?? [];
     if (
       liveSegment(last.row) ||
+      last.row.role === 'user' ||
       tracedMedia(traces).length ||
       tracedCards(traces).length
     )

@@ -188,6 +188,7 @@ import {
   liveTurn,
   settleFinishedSteps,
   withoutSavedAbove,
+  turnBegins,
   turnStarts,
   type TranscriptItem,
 } from './transcript-model';
@@ -1079,7 +1080,7 @@ export default function Conversation({
   // signed-in device; tapping it opens the Browser pane (N12-A).
   // The turn's tool steps settle into the transcript as they're saved, so this
   // follows the turn's own steps (settled or live), not only steps in flight.
-  const turnStart = rows.map((row) => row.role).lastIndexOf('user');
+  const turnStart = turnBegins(rows);
   const browserLive =
     Boolean(
       generation &&
@@ -3166,7 +3167,7 @@ export default function Conversation({
       texts,
       tools,
       browser: browserOffers(items),
-      lastUser: items.map((item) => item.row.role).lastIndexOf('user'),
+      began: turnBegins(items.map((item) => item.row)),
     };
   }, [items]);
   const newChatRef = useRef(onNewChat);
@@ -3197,6 +3198,10 @@ export default function Conversation({
       String(Boolean(generation?.quiesced)),
       state.projection?.server_epoch ?? '',
       pendingSteering?.commandId ?? '',
+      // One that Row-Bot has just read waits no more.
+      (state.projection?.rows ?? EMPTY_ROWS)
+        .filter((row) => row.mid_turn)
+        .at(-1)?.id ?? '',
     ].join(':'),
     steeringGeneration:
       turnInFlight &&
@@ -3240,6 +3245,7 @@ export default function Conversation({
           if (!fresh?.editable || fresh.text !== item.text) throw cause;
           await run(fresh.revision);
         }
+        if (action === 'remove') waiting.forget(item.id);
       } catch (cause) {
         setError(clientError(cause), () => waiting.reload());
         throw cause;
@@ -3249,7 +3255,11 @@ export default function Conversation({
     },
     [controller, id, setError, waiting],
   );
-  const nextWaiting = sendable(waiting.items, turnInFlight);
+  // One that Row-Bot has read is in the transcript: it waits no more.
+  const waitingItems = waiting.items.filter(
+    (item) => !rows.some((row) => row.message_id === item.id),
+  );
+  const nextWaiting = sendable(waitingItems, turnInFlight);
   const sendWaitingNow = () => {
     if (nextWaiting)
       void waitingAction('dispatch', nextWaiting).catch(() => undefined);
@@ -4020,11 +4030,11 @@ export default function Conversation({
                           latest={index === lastAssistant && !turnInFlight}
                           reasonBelow={item.row.id === signInRun}
                           computer={computerLine}
-                          held={index > turns.lastUser ? heldTurn : ''}
+                          held={index > turns.began ? heldTurn : ''}
                           // The live browser step stands in for it while this turn runs.
                           offerBrowser={
                             turns.browser[index] &&
-                            !(browserLive && index > turns.lastUser)
+                            !(browserLive && index > turns.began)
                           }
                           toolbar={turns.ends[index]}
                           pressOnly={pressOnly(index)}
@@ -4239,7 +4249,7 @@ export default function Conversation({
                         : "Your last message wasn't answered."}
                     </span>
                   </div>
-                  {!waiting.items.length && (
+                  {!waitingItems.length && (
                     <div className="turn-notice-actions">
                       <Button
                         variant="secondary"
@@ -4478,7 +4488,7 @@ export default function Conversation({
             }}
           >
             <WaitingMessages
-              items={waiting.items}
+              items={waitingItems}
               running={turnInFlight}
               busy={busy || state.status !== 'ready'}
               onAction={waitingAction}

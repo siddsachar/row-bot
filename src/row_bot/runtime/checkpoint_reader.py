@@ -434,6 +434,7 @@ class BlobReader:
         media: list[dict[str, Any]] = []
         media_error = ""
         note = ""
+        mid_turn = False
         linked_from: dict[str, str] | None = None
         held: list[dict[str, str]] = []
         kept_out: list[dict[str, str]] = []
@@ -452,6 +453,7 @@ class BlobReader:
                     "platform_note",
                     "row_bot_ui",
                     "row_bot_turn_context",
+                    "mid_turn",
                 },
             )
             if name == "HumanMessage" and "row_bot_turn_context" in metadata:
@@ -460,6 +462,7 @@ class BlobReader:
                 self._note_turn_context(metadata["row_bot_turn_context"])
                 return None
             if name == "HumanMessage":
+                mid_turn = "mid_turn" in metadata and self._public_scalar(metadata["mid_turn"], 0) is True
                 public_position = metadata.get("platform_public_content")
                 if public_position is not None and self.node(public_position).kind == "str":
                     content_position = public_position
@@ -523,6 +526,7 @@ class BlobReader:
                 "tool_calls_position": None if note else fields.get("tool_calls"), "tool_ids_lazy": tool_ids_lazy,
                 "tool_call_id": self.text(fields["tool_call_id"]) if "tool_call_id" in fields else "",
                 "attachments": attachments, "media": media, "media_error": media_error, "note": note,
+                "mid_turn": mid_turn,
                 "linked_from": linked_from, "held": held, "kept_out": kept_out,
                 "approval_id": approval_id, "chart_position": chart_position, "chart_label": chart_label,
                 "cut_short": cut_short, "answered_by": answered_by}
@@ -720,6 +724,8 @@ class BlobReader:
             row["media_error"] = record["media_error"]
         if record.get("note"):
             row["note"] = record["note"]
+        if record.get("mid_turn"):
+            row["mid_turn"] = True
         if record.get("linked_from"):
             row["linked_from"] = record["linked_from"]
         if record.get("held"):
