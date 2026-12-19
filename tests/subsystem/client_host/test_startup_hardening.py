@@ -178,6 +178,22 @@ def test_auto_start_channels_are_scheduled_in_background(monkeypatch):
     asyncio.run(run_check())
 
 
+def test_chats_hear_what_became_of_their_messages_though_the_agent_repair_failed(monkeypatch):
+    app_module = importlib.import_module("row_bot.app")
+    from row_bot import agent_orchestrator, linked_conversations
+
+    def fails(**_kwargs):
+        raise OSError("The database is locked")
+
+    recovered: list[object] = []
+    monkeypatch.setattr(agent_orchestrator, "repair_interrupted_orchestrations_batch", fails)
+    monkeypatch.setattr(linked_conversations, "recover", recovered.append)
+
+    asyncio.run(app_module._repair_orchestration_recovery_batch())
+
+    assert len(recovered) == 1
+
+
 def test_sms_webhook_registration_is_scheduled_in_background(monkeypatch):
     import row_bot.channels.sms as sms
 

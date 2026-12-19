@@ -676,6 +676,17 @@ def goal_goes_on(conversation_id: str, generation_id: str) -> None:
                      "AND created_at < ?", (generation_id, conversation_id, began))
 
 
+def _wait_for_goal(conversation_id: str, generation_id: str) -> None:
+    """The messages of this turn are answered when the conversation's goal ends, or now if it ended just before."""
+    from row_bot import goals
+
+    with _LOCK:
+        _FOR_GOAL.add(generation_id)
+    goal = goals.get_current_goal(conversation_id, include_terminal=True) or {"status": "cleared"}
+    if goal["status"] not in goals.GOAL_ACTIVE_STATUSES:
+        goal_ended(conversation_id, goal["status"], str(goal.get("last_reason") or ""))
+
+
 def goal_ended(conversation_id: str, status: str, reason: str) -> None:
     """The conversation's goal ended or paused. A running turn answers when it ends; between two steps (its check
     passed, the person paused it) the messages that waited for the goal are answered here."""
@@ -743,8 +754,7 @@ def after_turn(conversation_id: str, *, generation_id: str, status: str, reply: 
             records = [dict(zip(_COLUMNS, row)) for row in found]
             if status == "completed" and (began := _goal_began(conversation_id)) is not None:
                 if any(record["created_at"] < began for record in records):
-                    with _LOCK:
-                        _FOR_GOAL.add(generation_id)
+                    _wait_for_goal(conversation_id, generation_id)
                 records = [record for record in records if record["created_at"] >= began]
             # One reply to each conversation that asked, queued before its messages are marked done, so it's never
             # in neither state.
@@ -795,7 +805,9 @@ def recover(service: Any) -> None:
                 or _agents_at_work(conversation_id, generation_id, "completed")):
             continue
         if (began := _goal_began(conversation_id)) is not None and asked_at < began:
-            continue  # Its goal goes on by itself: only after a restart Row-Bot caused is it still active.
+            # Its goal goes on by itself: only after a restart Row-Bot caused is it still active.
+            _wait_for_goal(conversation_id, generation_id)
+            continue
         after_turn(conversation_id, generation_id=generation_id, status="interrupted", reply="",
                    reason="Row-Bot closed while it worked.", deliver=deliver)
     with closing(_conn()) as conn, conn:

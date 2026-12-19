@@ -372,6 +372,40 @@ def test_after_a_restart_row_bot_caused_the_coordinator_goes_on_with_what_was_du
     assert len(chats.came(HERE)) == 2, "once"
 
 
+@pytest.mark.parametrize("first", ["recovery", "goal"])
+def test_after_a_restart_a_goal_that_cannot_go_on_still_answers_who_asked(chats, monkeypatch, first):
+    """The message waited for the goal, which paused before its first new step: nobody answered."""
+    from row_bot import goals
+    from row_bot.application import conversation_followups, startup_state
+
+    monkeypatch.setattr(startup_state, "last_exit_was_app_initiated", lambda: True)
+    chats.model.replies = {OTHER: [says("An older answer, to the person.")], HERE: [says("Part 1 waits for you.")]}
+    chats.person(OTHER, "Something else")
+    settle(chats.platform, OTHER)
+    from langchain_core.messages import HumanMessage
+
+    from row_bot import threads
+
+    threads.append_checkpoint_messages(OTHER, [HumanMessage("Write Part 1.", id="m1")])
+    chats.linked._insert(source_id=HERE, target_id=OTHER, kind="message", status="running", message="Write Part 1.",
+                         hops=1, reply_expected=1, generation_id="the-turn-that-was-lost")
+    goal = goals.start_goal(OTHER, "Write part 1")
+    # No model is left for the goal's step.
+    monkeypatch.setattr(conversation_followups, "start", lambda service, chat, followup, start=(
+        conversation_followups.start), **kwargs: None if followup.kind == "goal" else start(
+        service, chat, followup, **kwargs))
+    steps = [lambda: chats.linked.recover(chats.platform),
+             lambda: conversation_followups.continue_goals_after_restart(chats.platform)]
+    for step in steps if first == "recovery" else reversed(steps):
+        step()
+
+    assert goals.get_goal(goal["id"])["status"] == "paused"
+    assert chats.came(HERE) == ["Its goal isn't finished (paused): The goal couldn't start. Choose a model, then "
+                                "resume it." if first == "recovery" else CUT_OFF]
+    settle(chats.platform, HERE, OTHER)
+    assert len(chats.came(HERE)) == 1, "once"
+
+
 @pytest.mark.parametrize("how", ["writes", "continues"])
 def test_after_a_normal_start_what_was_due_waits_for_the_person(chats, how):
     from row_bot import threads
@@ -425,14 +459,14 @@ def test_closing_row_bot_is_not_the_persons_stop(chats):
     assert CUT_OFF in due.content
 
 
-@pytest.mark.parametrize("ends", ["done", "paused"])
+@pytest.mark.parametrize("ends", ["done", "paused", "paused as the turn ends"])
 def test_a_chat_that_works_on_a_goal_answers_once_when_the_goal_ends(chats, monkeypatch, ends):
     from row_bot import goals
     from row_bot.application import conversation_followups
 
     verdicts = ["continue", "complete"]
     monkeypatch.setattr(goals, "_verify_goal", lambda *_args, **_kwargs: {"verdict": verdicts.pop(0), "reason": "So."})
-    if ends == "paused":  # The next step can't start yet (a provider limit): the person pauses the goal meanwhile.
+    if ends != "done":  # The next step can't start yet (a provider limit): the person pauses the goal meanwhile.
         monkeypatch.setattr(conversation_followups, "start", lambda service, chat, followup, start=(
             conversation_followups.start), **kwargs: start(service, chat, followup, **kwargs)
             if followup.kind != "goal" else None)
@@ -443,6 +477,17 @@ def test_a_chat_that_works_on_a_goal_answers_once_when_the_goal_ends(chats, monk
     assert chats.working.wait(10)
     part = chats.linked.links(HERE)[0]["conversation_id"]
     goal = goals.start_goal(part, "Write part 1", max_turns=5)
+    if ends == "paused as the turn ends":
+        began = chats.linked._goal_began
+
+        def paused_meanwhile(chat: str) -> float | None:
+            """The person pauses the goal just after the turn's end saw it at work."""
+            at = began(chat)
+            monkeypatch.setattr(chats.linked, "_goal_began", began)
+            goals.set_goal_status(goal["id"], "paused", reason="You paused it.")
+            return at
+
+        monkeypatch.setattr(chats.linked, "_goal_began", paused_meanwhile)
     chats.go_on.set()
 
     if ends == "paused":

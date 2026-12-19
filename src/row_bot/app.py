@@ -291,11 +291,15 @@ async def _repair_orchestration_recovery_batch(after_id: str = "") -> None:
 
     from row_bot.agent_orchestrator import repair_interrupted_orchestrations_batch
 
-    result = await asyncio.to_thread(
-        repair_interrupted_orchestrations_batch,
-        limit=20,
-        after_id=after_id,
-    )
+    result: dict = {}
+    try:
+        result = await asyncio.to_thread(
+            repair_interrupted_orchestrations_batch,
+            limit=20,
+            after_id=after_id,
+        )
+    except Exception:  # What conversations owe each other is still settled below.
+        logger.warning("Deferred orchestration recovery failed", exc_info=True)
     if int(result.get("processed") or 0):
         logger.info("Deferred orchestration recovery: %s", result)
     if not result.get("has_more"):

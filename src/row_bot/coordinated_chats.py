@@ -145,8 +145,11 @@ def last_line(conversation_id: str) -> str:
 
 
 def last_reply(conversation_id: str) -> str:
-    """What Row-Bot said last in a chat, whole, for the chat it answers."""
-    return next((text for who, text in reversed(_messages(conversation_id, own=True)) if who == "Row-Bot"), "")
+    """What Row-Bot said last in a chat, whole, for the chat it answers; "" when it said nothing since the last
+    message there."""
+    who, text = next((said for said in reversed(_messages(conversation_id, own=True))
+                      if said[0] != "Row-Bot's note"), ("", ""))
+    return text if who == "Row-Bot" else ""
 
 
 def state_words(found: dict[str, Any]) -> str:
