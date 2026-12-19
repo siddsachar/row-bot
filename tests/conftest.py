@@ -564,12 +564,16 @@ def _fresh_model_readiness():
     yield
 
 
-@pytest.fixture(autouse=True)
-def _no_title_model(monkeypatch):
+@pytest.fixture(autouse=True, scope="session")
+def _no_title_model():
     # A conversation's first finished turn asks its model for a title on a background
     # thread. Tests that run turns script the agent, not that model: unscripted, the thread
-    # built a real provider client after the test had ended. The naming tests script it.
-    monkeypatch.setattr("row_bot.application.conversation_naming._ask", lambda *_args: "")
+    # built a real provider client after the test had ended. For the whole session: a turn's
+    # last step can start that thread when its test's own patches are already undone. The
+    # naming tests script it.
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr("row_bot.application.conversation_naming._ask", lambda *_args: "")
+        yield
 
 
 @pytest.fixture(autouse=True)
