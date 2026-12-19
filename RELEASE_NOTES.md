@@ -207,6 +207,8 @@ it.
   answered it. (#1577)
 - **Grok** - when your Grok plan's allowance is used up, Row-Bot now says so and links to where you see when it resets,
   in chats, for pictures and video, and in the runtime test. It used to say the account wasn't authorized. (#1581)
+- **Goals with agents** - a goal whose agents finished after the reply did every step twice at once, which used up its
+  turns and paid models twice as fast. It now takes one step at a time, and you see each one in the chat. (#1579)
 - **Memory search** - without its search model, the notice now says to download it, instead of promising that it catches
   up by itself. (#1576)
 - **Needs you** - an app package that won't load no longer empties Needs you on Home. It's listed there, beside
