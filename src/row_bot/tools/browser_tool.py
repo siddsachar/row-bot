@@ -1765,6 +1765,11 @@ def _sandbox_use_decision(item: Any, approval_id: str, view: dict[str, Any], dec
     return yes, None, f"{'Approved' if yes else 'Denied'} in {where}: {what}"
 
 
+# Once is enough: a model took a bare no for a missing one, and asked the person again in its own words.
+_SANDBOX_TOLD_NO = ("Approval: not approved, so the sandbox's Row-Bot was told no.\n"
+                    "That settles it: don't ask about it again, here or with ask_person, unless the person brings it up.")
+
+
 def _sandbox_ask_and_answer(item: Any, approval_id: str, decision: str = "") -> str:
     from row_bot import questions, sandbox_chat
     from row_bot.approval_policy import decision_for_action, normalize_approval_mode
@@ -1800,7 +1805,7 @@ def _sandbox_ask_and_answer(item: Any, approval_id: str, decision: str = "") -> 
             return f"What it asks changed after the person answered, so it still waits: {approval_id}."
         approve = refusal is None
         done = ("Approval: the person approved the payment." if approve
-                else "Approval: not approved, so the sandbox's Row-Bot was told no.")
+                else _SANDBOX_TOLD_NO)
     elif view.get("questions"):
         card = _sandbox_question(item, view)
         value = approval_gate.person_answer(card, binding=binding)
@@ -1823,7 +1828,7 @@ def _sandbox_ask_and_answer(item: Any, approval_id: str, decision: str = "") -> 
             return f"What it asks changed after the person answered, so it still waits: {approval_id}."
         # A no is the person's Deny, or a helper's card left a day: never said to be the person's own.
         done = ("Approval: the person approved it." if approve
-                else "Approval: not approved, so the sandbox's Row-Bot was told no.")
+                else _SANDBOX_TOLD_NO)
     try:
         sandbox_chat.signed_in(item.sandbox_id, lambda client: client.resolve(approval_id, view, approve=approve,
                                                                                answers=answers))

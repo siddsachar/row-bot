@@ -110,6 +110,10 @@ def test_after_a_no_each_thing_it_waits_on_is_the_persons_own_card(person):
     assert person.talk.resolved == [("appr-1", True, None)], "what the person said, never Row-Bot's own decision"
     assert said.startswith("Approval: the person approved it.")
 
+    person.says = False
+    assert "don't ask about it again" in _answer(person), "a no is the answer, not a missing one"
+    person.asked.pop()
+    person.says = lambda card: "Let Row-Bot use" not in card["question"]
     _answer(person, "deny")
     assert [card["question"] for card in person.asked[2:]] == ["Demo sandbox asks: Send an email"], "the no holds"
     assert not sandbox_use.in_use(person.box)
