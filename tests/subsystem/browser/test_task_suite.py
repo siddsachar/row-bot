@@ -240,3 +240,50 @@ def test_a_page_can_reach_only_the_local_addresses_its_chat_allowed(world):
 
         assert "ERR_BLOCKED_BY_CLIENT" in world.engine._run(go_other)
         assert other.state.requests == []
+
+
+def test_a_control_the_page_gives_no_name_is_judged_by_its_own_words(world):
+    """Under a closing menu a page's names are gone: "Delete account" was an unnamed button, so it never asked."""
+    world.agent("browser_navigate", url=world.sites.service + "/account")
+
+    async def show():
+        page = world.engine._chat(world.chat).active.page
+        await page.set_content('<button role="menuitem"><b aria-hidden="true">Delete account</b></button>')
+
+    world.engine._run(show)
+    page = world.agent("browser_wait_for")
+    assert 'menuitem "Delete' not in page
+    world.answer = False
+    assert "said no" in world.agent("browser_click", ref=ref(page, "menuitem"))
+    assert world.asked[-1]["question"].startswith("Delete on ")
+
+
+SANDBOX_PAGE = """<!doctype html><style>*{margin:0} section,iframe{display:block;height:40px;border:0}</style>
+<section><button>Approve</button></section>
+<section class="browser-pane"><canvas width="200" height="40"></canvas></section>
+<section class="native-terminal"><textarea aria-label="Terminal"></textarea></section>
+<section role="radiogroup"><label><input type="radio" name="l">Hands-off</label><span>Ask</span></section>
+<iframe srcdoc="<button>Inside</button>"></iframe>
+<iframe src="%s/account"></iframe>"""
+
+
+def test_what_is_under_a_point_is_told_apart_on_a_real_page(world):
+    """What the mouse on a sandbox's page is judged by: the control there, its frame's address, and the parts that
+    stay the person's (its own browser and terminal, the choice of approval level)."""
+    engine, chat = world.engine, world.chat
+    world.agent("browser_navigate", url=world.sites.service + "/account")
+
+    async def show():
+        page = engine._chat(chat).active.page
+        await page.set_content(SANDBOX_PAGE % world.sites.auth, wait_until="domcontentloaded")
+        await page.wait_for_timeout(300)
+
+    engine._run(show)
+    rows = [engine.inspect_at(chat, (12.0, 10.0 + 40 * number)) for number in range(6)]
+
+    assert [(row["role"], row["name"], row["surface"], row["levels"]) for row in rows[:4]] == [
+        ("button", "Approve", "", False), ("generic", "", "browser", False),
+        ("textbox", "Terminal", "terminal", False), ("radio", "Hands-off", "", True)]
+    assert (rows[4]["role"], rows[4]["name"]) == ("button", "Inside")
+    assert rows[5]["role"] == "iframe" and rows[5]["where"].startswith(world.sites.auth)
+    assert engine.inspect_at(chat, (5_000.0, 5_000.0)) is None

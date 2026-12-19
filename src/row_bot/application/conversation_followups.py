@@ -199,8 +199,9 @@ def _missing_files(conversation_id: str, reply: str) -> list[str]:
 
 
 def _delete_and_sandbox_steps(conversation_id: str) -> str:
-    """What the latest turn's deleting steps were given, and what its sandbox steps were given and answered."""
-    from row_bot import threads
+    """What the latest turn's deleting steps were given, and what its sandbox steps were given and answered, those
+    on a sandbox's pages in the browser too."""
+    from row_bot import sandboxes, threads
     from row_bot.application.conversation_traces import classify_tool_result
     from row_bot.developer.runtime import classify_command_action
     from row_bot.turn_context import is_person_message
@@ -214,8 +215,10 @@ def _delete_and_sandbox_steps(conversation_id: str) -> str:
             results[message.tool_call_id] = message.content
         for call in getattr(message, "tool_calls", None) or []:
             args = call["args"]
-            if call["name"] == "sandbox":
-                steps += [*map(str, args.values()), str(results.get(call["id"], ""))]
+            result = str(results.get(call["id"], ""))
+            if call["name"] == "sandbox" or call["name"].startswith("browser_") and any(
+                    sandboxes.at(page) for page in set(re.findall(r"http://127\.0\.0\.1:\d{1,5}", result))):
+                steps += [*map(str, args.values()), result]
             elif (call["name"] == "workspace_delete_file" or classify_command_action(args.get("command", "")) == "delete"
                   ) and classify_tool_result(results.get(call["id"], "")) == "succeeded":
                 steps += map(str, args.values())

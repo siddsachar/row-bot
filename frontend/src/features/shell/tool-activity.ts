@@ -89,6 +89,7 @@ const EXACT: Record<string, Verb> = {
     MousePointerClick,
   ),
   browser_press: verb('Pressed a key', 'Pressing a key', MousePointerClick),
+  browser_mouse: verb('Used the mouse', 'Using the mouse', MousePointerClick),
   browser_scroll: verb('Scrolled the page', 'Scrolling', MousePointerClick),
   browser_wait_for: verb('Read the page', 'Reading the page', Globe),
   browser_extract: verb('Read the page', 'Reading the page', Globe),
@@ -483,6 +484,9 @@ export function approvedWithoutYou(approval: string): string | null {
   if (/^allowed by your rule\b/i.test(approval)) return 'Your rule';
   if (/^allowed by you for this chat\b/i.test(approval))
     return 'Allowed in this chat';
+  // The person lets Row-Bot use one of their sandboxes by itself (5.5.2).
+  if (/^allowed by you for this sandbox\b/i.test(approval))
+    return 'Allowed in this sandbox';
   return null;
 }
 

@@ -1358,7 +1358,13 @@ export interface ClientTransport {
   actOnRowBotSandbox?(
     sandboxId: string,
     action:
-      'start' | 'stop' | 'reset' | 'reset-to-pack' | 'save' | 'save-restart',
+      | 'start'
+      | 'stop'
+      | 'reset'
+      | 'reset-to-pack'
+      | 'save'
+      | 'save-restart'
+      | 'stop-use',
   ): Promise<Wire.RowBotSandboxView>;
   rowBotSandboxLink?(sandboxId: string): Promise<Wire.RowBotSandboxLink>;
   deleteRowBotSandbox?(sandboxId: string): Promise<Wire.RowBotSandboxPage>;

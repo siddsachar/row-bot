@@ -152,6 +152,11 @@ it.
   for and the last thing it said, with Stop beside each that is still going. (#1584)
 - **Closing Row-Bot isn't your Stop** - a goal at work when Row-Bot closes is no longer marked as stopped by you, so it
   goes on after an update as it should. (#1584)
+- **Row-Bot can use a sandbox for you** - ask it to do something in a sandbox, and it clicks, types and approves there
+  itself. It asks you once per sandbox and chat, naming what the sandbox is connected to. After your yes there are no
+  more cards for that sandbox, so commands it approves there run on this computer without asking. Real payments still
+  ask you. Say no and each request comes to you, as before. To take a yes back, choose **Stop Row-Bot using it** in the
+  sandbox's menu. (#1583)
 - **Send feels instant** - a sent message leaves the composer at once with its bubble. Only a slow send says it's
   sending, and a failed send puts your text back. (#1434)
 - **Changing a few lines of a file** - Row-Bot now edits part of a text file in place. The rest of the file, its
@@ -253,6 +258,9 @@ it.
 - **Installs in Settings** - while a voice, Cua Driver or Row-Bot's browser installs, its button says what it's
   doing instead of "Checking…". (#1505)
 - **Buddy's Stop button** - the red Stop on Buddy's pill has the same shape as the buttons beside it. (#1501)
+- **Buttons with a colon in their name** - Row-Bot's browser can now click them, such as "Approvals: Ask". (#1583)
+- **Downloads and menus on websites** - a download or a dropdown that would delete, buy or send something now asks you
+  first, as any click does. (#1583)
 - **Embedded parts of a website** - in Row-Bot's browser, a payment form, map, video or sign-in box from another site
   shows at its right size. It could be laid out up to twice as wide, with part of it cut off. Designs open in a sandbox
   take clicks there too. (#1585)
@@ -401,6 +409,7 @@ it.
   has a character such as "→". The answer is printed as UTF-8. (#1496)
 - **Charts** - charts are written with Python's own JSON: orjson has open advisories without a fixed release. (#1537)
 - **WhatsApp** - the libraries behind the WhatsApp bridge are up to date. (#1536)
+- **Start-up** - the server no longer keeps its launch key in its environment. (#1589)
 
 ### Downloads You Can Check
 

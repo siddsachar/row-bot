@@ -3,6 +3,7 @@ import {
   ClipboardList,
   ExternalLink,
   Flag,
+  Hand,
   Import,
   MoreHorizontal,
   PackagePlus,
@@ -150,6 +151,7 @@ export function SandboxRow({
           </small>
         )}
         {saved > 0 && <small>Starting point saved {savedWhen(saved)}</small>}
+        {sandbox.row_bot_use && <small>Row-Bot may use it for you</small>}
         {sandbox.deletes_at ? (
           <small className="sandbox-row-notice">
             Unused for weeks: deleted {deleteWhen(sandbox.deletes_at)} unless
@@ -303,6 +305,20 @@ export function SandboxRow({
                       description: 'See what changes before it’s kept',
                       icon: <Import size={16} />,
                       onSelect: () => setItems('use'),
+                    },
+                  ]
+                : []),
+              // The person's yes to "Let Row-Bot use it for you?", taken back in every chat.
+              ...(sandbox.row_bot_use
+                ? [
+                    {
+                      label: 'Stop Row-Bot using it',
+                      description: 'It asks you again when it next needs to',
+                      icon: <Hand size={16} />,
+                      onSelect: () =>
+                        void run(() =>
+                          controller.actOnRowBotSandbox(id, 'stop-use'),
+                        ),
                     },
                   ]
                 : []),

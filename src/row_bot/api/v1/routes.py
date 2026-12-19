@@ -6781,6 +6781,16 @@ def create_router(
         url = await _sandbox_call(sandboxes.sign_in_url, _row_bot_sandbox_id(sandbox_id))
         return await respond(request, dto.RowBotSandboxLink, {"url": url})
 
+    @router.get("/sandbox-standing")
+    async def sandbox_standing(request: Request) -> JSONResponse:
+        """In a sandbox: what it's connected to and waits on, for the Row-Bot that made it (``sandbox_use``)."""
+        await session(request, lane="view")
+        from row_bot import sandbox_use, sandboxes
+
+        if not sandboxes.is_sandbox():
+            raise ProtocolError("not_found", 404)
+        return await respond(request, dto.SandboxStanding, await call(sandbox_use.standing_here))
+
     @router.get("/row-bot-sandboxes/{sandbox_id}/diagnostics")
     async def row_bot_sandbox_diagnostics(request: Request, sandbox_id: str) -> JSONResponse:
         """What Copy diagnostics copies (X8): its logs and settings, never a key."""
@@ -6879,7 +6889,17 @@ def create_router(
                 raise ProtocolError("row_bot_sandbox_busy", 409)
             return sandboxes.save_starting_point(sandbox_id)
 
-        run = {"start": sandboxes.start, "stop": sandboxes.stop, "reset": sandboxes.reset,
+        def stop_use(sandbox_id: str) -> Any:
+            """The person's yes to Row-Bot using it, taken back in every chat: it asks when it's next needed."""
+            from row_bot import sandbox_use
+
+            item = sandboxes.get(sandbox_id)
+            if item is None:
+                raise sandboxes.SandboxError("That sandbox is no longer here.")
+            sandbox_use.forget(sandbox_id=sandbox_id)
+            return item
+
+        run = {"start": sandboxes.start, "stop": sandboxes.stop, "reset": sandboxes.reset, "stop-use": stop_use,
                "reset-to-pack": lambda sandbox_id: sandboxes.reset(sandbox_id, to_pack=True),
                "save": save_unless_busy, "save-restart": sandboxes.save_starting_point}.get(action)
         if run is None:
@@ -12780,6 +12800,7 @@ def create_router(
                 "setting_change",
                 "price",
                 "payment",
+                "app_only",
                 "sandbox",
                 "sandbox_keep",
                 "policy_revision",

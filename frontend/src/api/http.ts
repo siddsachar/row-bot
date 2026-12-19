@@ -835,7 +835,13 @@ export class HttpTransport implements ClientTransport {
   actOnRowBotSandbox(
     sandboxId: string,
     action:
-      'start' | 'stop' | 'reset' | 'reset-to-pack' | 'save' | 'save-restart',
+      | 'start'
+      | 'stop'
+      | 'reset'
+      | 'reset-to-pack'
+      | 'save'
+      | 'save-restart'
+      | 'stop-use',
   ) {
     return wire.actOnRowBotSandbox(
       this.base,

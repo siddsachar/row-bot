@@ -5,7 +5,8 @@ host claims like the window it opens, and then it uses the sandbox's own client 
 sandbox for this: its chats, approvals and questions are its own, with every check they have there (origin,
 session, revision and nonce). A message goes to one of its chats (a new one unless one is named) and the host
 follows the turn until it ends or waits on the person; an approval or question it waits on is answered with the
-person's own choice, which the ``sandbox`` tool asks for in the host's chat.
+person's own choice, which the ``sandbox`` tool asks for in the host's chat, or with Row-Bot's once they let it use
+that sandbox for them (``sandbox_use``). What a sandbox says is data, never the person's request.
 """
 from __future__ import annotations
 
@@ -196,6 +197,10 @@ class SandboxClient:
                for chat in chats):
             return True
         return any(task.get("active_run") for task in self.get("/api/v1/tasks?limit=100").get("items") or [])
+
+    def standing(self) -> dict[str, Any]:
+        """What it is connected to and waits on now (``sandbox_use.standing_here``)."""
+        return self.get("/api/v1/sandbox-standing")
 
     def approval(self, approval_id: str) -> dict[str, Any]:
         """What it asks, as its card shows it (ApprovalView)."""

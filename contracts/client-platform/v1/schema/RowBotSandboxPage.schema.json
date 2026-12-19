@@ -48,6 +48,11 @@
           "title": "Problem",
           "type": "string"
         },
+        "row_bot_use": {
+          "default": false,
+          "title": "Row Bot Use",
+          "type": "boolean"
+        },
         "sandbox_id": {
           "pattern": "^box-[0-9a-f]{8}$",
           "title": "Sandbox Id",

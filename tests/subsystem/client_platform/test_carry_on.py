@@ -253,13 +253,16 @@ SANDBOX_RESULT = '"Trial" sandbox replied: I wrote launch-notes.md.'
     ("workspace_delete_file", {"file_path": "launch-notes.md"}, "File deleted successfully: launch-notes.md.", 1),
     ("run_command", {"command": "del notes\\launch-notes.md"}, "", 1),
     ("sandbox", {"action": "send", "message": "Write the launch notes"}, SANDBOX_RESULT, 1),
+    ("browser_wait", {"seconds": 6}, "Page: Row-Bot (http://127.0.0.1:62293/app-v2/)\n- I wrote launch-notes.md.", 1),
+    ("browser_wait", {"seconds": 6}, "Page: Docs (http://127.0.0.1:62294/)\n- Write launch-notes.md.", 2),
     # A really missing file is still noticed: nothing was deleted, or the step was about another file.
     ("workspace_delete_file", {"file_path": "launch-notes.md"}, "Error: no such file: launch-notes.md", 2),
     ("workspace_delete_file", {"file_path": "old-launch-notes.md"}, "File deleted successfully.", 2),
     ("run_command", {"command": "dir launch-notes.md"}, "File Not Found", 2),
     ("sandbox", {"action": "list"}, '"Trial" sandbox is running.', 2),
 ])
-def test_a_file_this_turn_deleted_or_a_sandbox_wrote_does_not_check(chat, tool, args, result, turns):
+def test_a_file_this_turn_deleted_or_a_sandbox_wrote_does_not_check(chat, monkeypatch, tool, args, result, turns):
+    monkeypatch.setattr("row_bot.sandboxes.at", lambda url: "Trial" if ":62293" in url else None)
     fake = Recording(stepped(MISSING, tool, args, result), replied("It isn't there.", "second"),
                      replied("unused", "third"))
     send(chat, fake, "Write up the launch notes", "notes")

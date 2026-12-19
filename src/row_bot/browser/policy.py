@@ -5,7 +5,9 @@ account settings ask first: under Ask the person decides; under Auto the
 reviewer may approve what clearly matches the person's request; Hands-off
 runs it. Everything else on a page just runs, as a person would click it.
 Sending on one of Row-Bot's own sandboxes runs too: it stays in that sandbox
-on this computer, and the sandbox's own Row-Bot asks before anything real. Paying, deleting, account changes and uploads there still ask.
+on this computer, and the sandbox's own Row-Bot asks before anything real. Paying,
+deleting, account changes and uploads there ask, until the person lets Row-Bot use
+that sandbox for them (``sandbox_use``, checked by ``tools/browser_tool.py``).
 
 An action is classified by the control's own words (its accessible name and
 role), the form around it (card fields, a search form) and the page (its

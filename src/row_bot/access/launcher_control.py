@@ -18,12 +18,27 @@ from typing import Callable, Mapping
 import urllib.error
 import urllib.request
 
+from row_bot.environment_secrets import take_secret
+
 LAUNCH_SECRET_ENV = "ROW_BOT_LAUNCH_SECRET"
 LAUNCHER_CONTROL_PORT_ENV = "ROW_BOT_LAUNCHER_CONTROL_PORT"
 LAUNCHER_CONTROL_NONCE_HEADER = "X-Row-Bot-Control-Nonce"
 _NONCE_RE = re.compile(r"^[A-Za-z0-9_-]{22,128}$")
 _MAX_REPLAY_NONCES = 256
 _NONCE_TTL_SECONDS = 300.0
+_launch_secret = ""
+
+
+def take_launch_secret() -> None:
+    """The server's first step: the key its launcher (or ``sandboxes``) started it with leaves its environment, so
+    no program it starts inherits it, and stays in this process's memory."""
+    global _launch_secret
+    _launch_secret = take_secret(LAUNCH_SECRET_ENV) or ""
+
+
+def launch_secret() -> str:
+    """The key this server shares with its launcher; "" for a server started without one."""
+    return _launch_secret
 
 
 class LauncherControlStatus(StrEnum):
@@ -281,7 +296,7 @@ def _request_launcher(
     timeout: float,
 ) -> LauncherControlResult:
     env = os.environ if environ is None else environ
-    secret = str(env.get(LAUNCH_SECRET_ENV) or "")
+    secret = launch_secret() if environ is None else str(env.get(LAUNCH_SECRET_ENV) or "")
     raw_port = str(env.get(LAUNCHER_CONTROL_PORT_ENV) or "")
     if len(secret) < 32:
         return LauncherControlResult(LauncherControlStatus.UNAVAILABLE, True)
@@ -383,4 +398,6 @@ __all__ = [
     "request_open_window",
     "request_quit",
     "request_stage",
+    "launch_secret",
+    "take_launch_secret",
 ]

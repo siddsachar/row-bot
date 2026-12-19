@@ -447,6 +447,12 @@ def _purge_owned_state(thread_id: str) -> tuple[int, tuple[str, ...]]:
     except Exception:
         logger.debug("Activity log cleanup failed for %s", thread_id, exc_info=True)
     try:
+        from row_bot import sandbox_use
+
+        sandbox_use.forget(conversation_id=thread_id)
+    except Exception:
+        logger.warning("Sandbox permissions could not be removed for %s", thread_id, exc_info=True)
+    try:
         changed += _purge_learning_state(thread_id)
     except Exception:
         # Every purge pass retries it; idle maintenance sweeps what is left.

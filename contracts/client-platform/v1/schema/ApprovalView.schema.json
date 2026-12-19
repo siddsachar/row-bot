@@ -645,6 +645,11 @@
       ],
       "default": null
     },
+    "app_only": {
+      "default": false,
+      "title": "App Only",
+      "type": "boolean"
+    },
     "changed": {
       "default": false,
       "title": "Changed",
