@@ -3112,6 +3112,7 @@ export default function Conversation({
     }
   // A phone shows message icons only under the newest answer and the
   // person's last message; the others open theirs with a long-press (D14).
+  // Once the person has sent another, the answer to it is the newest.
   let lastOwn = -1;
   for (let index = items.length - 1; index >= 0; index -= 1)
     if (
@@ -3122,7 +3123,9 @@ export default function Conversation({
       break;
     }
   const pressOnly = (index: number) =>
-    Boolean(headerMenu) && index !== lastAssistant && index !== lastOwn;
+    Boolean(headerMenu) &&
+    index !== lastOwn &&
+    (index !== lastAssistant || (turnInFlight && index < lastOwn));
   // Actions show once per assistant turn (its last row) and copy the turn.
   const turns = useMemo(() => {
     const starts = turnStarts(items);

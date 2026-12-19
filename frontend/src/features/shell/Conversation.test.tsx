@@ -5372,6 +5372,27 @@ it('on a phone the header switches the model and starts a new chat, and only the
   ).toEqual(['u2', 'a2']);
 });
 
+it('keeps a phone steady when Row-Bot has read a message and not answered it yet', async () => {
+  activeConversation();
+  mock.state.projection = {
+    ...mock.state.projection,
+    rows: [
+      row('u1', 'user', 'Plan the launch.'),
+      row('a1', 'assistant', 'I am reading the plan.'),
+      { ...row('u2', 'user', 'Add a timeline.'), mid_turn: true },
+    ],
+  } as unknown as Snapshot;
+  await act(async () => {
+    render(<ConversationView onPanel={vi.fn()} headerMenu={[]} />);
+  });
+  // The step before it is no longer the newest: no icons that go again.
+  expect(
+    screen
+      .getAllByRole('toolbar')
+      .map((bar) => bar.closest('article')?.getAttribute('data-message-id')),
+  ).toEqual(['u2']);
+});
+
 function forkable() {
   idleConversation();
   settledRows([
