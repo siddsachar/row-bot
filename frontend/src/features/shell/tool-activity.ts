@@ -22,6 +22,7 @@ import {
   LayoutTemplate,
   Mail,
   MessageCircleQuestion,
+  MessageSquareShare,
   MessagesSquare,
   Monitor,
   MousePointerClick,
@@ -260,6 +261,11 @@ const EXACT: Record<string, Verb> = {
     Calendar,
   ),
   delegate_work: verb('Delegated work', 'Delegating work', Bot),
+  conversation_send: verb(
+    'Messaged another chat',
+    'Messaging another chat',
+    MessageSquareShare,
+  ),
   run_command: verb('Ran a command', 'Running a command', Terminal),
   shell: verb('Ran a command', 'Running a command', Terminal),
   read_terminal: verb('Read the terminal', 'Reading the terminal', Terminal),
@@ -613,6 +619,11 @@ export function keyArgument(safeInput: string | undefined): string {
   const record = parsed as Record<string, unknown>;
   if (typeof record.setting === 'string' && record.setting)
     return SETTING_NAMES[record.setting] ?? record.setting.replace(/_/g, ' ');
+  // A message to another chat names the chat, not its words; an id says nothing.
+  if (typeof record.conversation === 'string' && 'message' in record)
+    return /^[\da-f-]{8,}$/i.test(record.conversation.trim())
+      ? ''
+      : clip(record.conversation);
   for (const key of KEY_ARGUMENTS) {
     const value = record[key];
     if (typeof value === 'string' && value.trim())
