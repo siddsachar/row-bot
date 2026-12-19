@@ -102,3 +102,8 @@ def test_runtime_icon_runs_the_explicit_provider_probe(monkeypatch):
         assert failed.json()["ok"] is False
         assert "PRIVATE_SENTINEL" not in failed.text
         assert calls == ["xai"]
+        # A used-up allowance is no fault to look for: the reason is shown.
+        monkeypatch.setattr(xai_oauth, "run_xai_oauth_runtime_probe",
+                            lambda: {"ok": False, "errors": [xai_oauth.XAI_OAUTH_USED_UP]})
+        used_up = client.post("/api/v1/settings/providers/live/xai_oauth/runtime-test", headers=headers)
+        assert used_up.json()["detail"] == xai_oauth.XAI_OAUTH_USED_UP
