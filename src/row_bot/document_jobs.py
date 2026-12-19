@@ -1621,6 +1621,38 @@ class DocumentJobService:
         except Exception:
             logger.warning("Finalization failure could not be recorded; saved intent remains", exc_info=True)
 
+    def _is_finished(self, job: DocumentJob) -> bool:
+        """Its record is current and its file is in place, so nothing is left to do for it.
+
+        One that failed only with ``finalization_incomplete`` counts too: up to 5.5.1 every start marked the
+        documents added in the app that way, because it finished them again without the approval of their run.
+        """
+        completed = self.completed_root / job.id / job.stored_name
+        if (job.error_code != {"completed": "", "failed": "finalization_incomplete"}.get(job.status)
+                or not self._record_is_current(job, completed)):
+            return False
+        try:
+            self._owned_source_locations(job)
+            if job.status == "failed":
+                self._validate_source_bytes(job, completed)
+            return completed.is_file() and completed.stat().st_size == job.size_bytes
+        except (OSError, DocumentJobError):
+            return False
+
+    def _restore_completed(self, job_id: str) -> None:
+        """A finished document marked as failed is completed again, as it was, and so is its upload."""
+        with contextlib.closing(self._connect()) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute(
+                """UPDATE document_jobs SET status='completed', error_code='', error_message='', updated_at=completed_at
+                    WHERE id=? AND status='failed' AND stage='finalize' AND error_code='finalization_incomplete'
+                    AND NOT EXISTS (SELECT 1 FROM document_removals WHERE target=document_jobs.id)""", (job_id,))
+            batch = conn.execute(
+                """SELECT id FROM document_batches WHERE status='completed_with_errors'
+                    AND id=(SELECT batch_id FROM document_jobs WHERE id=?)""", (job_id,)).fetchone()
+            if batch is not None:
+                self._finalize_batch_in_connection(conn, batch["id"])
+
     def _recover_finalizations(self) -> dict[str, int]:
         counts = {"finalization_recovered": 0, "finalization_incomplete": 0}
         after = ""
@@ -1644,7 +1676,11 @@ class DocumentJobService:
                         continue
                     is_finalizing = job.status == "completed" or job.stage == "finalize"
                     try:
-                        if is_finalizing:
+                        if self._is_finished(job):
+                            if job.status == "failed":
+                                self._restore_completed(job.id)
+                                counts["finalization_recovered"] += 1
+                        elif is_finalizing:
                             was_current = self._record_is_current(job, self.completed_root / job.id / job.stored_name)
                             self.mark_completed(job.id)
                             counts["finalization_recovered"] += not was_current
