@@ -33,6 +33,18 @@ def test_memory_tool_exposes_expected_subtools_and_delete_is_destructive(tmp_pat
     assert "save_memory" in tool.execute("anything")
 
 
+def test_the_question_before_a_memory_is_deleted_says_which_memory(tmp_path, monkeypatch, reload_for_data_dir) -> None:
+    stack = fresh_memory_stack(tmp_path, monkeypatch, reload_for_data_dir)
+    from row_bot import agent
+
+    saved = stack["memory"].save_memory("fact", "Blue teapot", "The blue teapot\nholds nine cups.")
+    question = agent._enrich_description("delete_memory", "Delete memory", repr(saved["id"]), {"memory_id": saved["id"]})
+    gone = agent._enrich_description("delete_memory", "Delete memory", "'gone'", {"memory_id": "gone"})
+
+    assert question == "Delete memory: Blue teapot: The blue teapot holds nine cups."
+    assert gone == "Delete memory: 'gone'"
+
+
 def test_optional_tool_import_failure_drops_only_what_it_left_broken(monkeypatch, request) -> None:
     """A failed optional tool drops its orphans, never a module another thread imported meanwhile (RM4)."""
     import row_bot.tools as tools_pkg

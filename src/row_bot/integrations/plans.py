@@ -402,7 +402,9 @@ def compute(row: dict, reference: dict, *, intent: str = "", cleanup: bool = Fal
     else:
         steps = [_step("consent", title="Turn on " + name), _step("enable", title="Turn on " + name)]
         if intent == "fix":
-            steps[1].update(state="unsupported", title="Fix " + name, message="Finish it in its advanced settings for now.")
+            unreadable = next((b["message"] for b in row["blockers"] if b["code"] == "package_unreadable"), "")
+            steps[1].update(state="unsupported", title="Fix " + name,
+                            message=unreadable or "Finish it in its advanced settings for now.")
     listed = next((b["message"] for b in row["blockers"] if b["code"] == "unsupported"), "")
     if available and listed and all(s["state"] != "unsupported" for s in steps):
         steps[-1].update(state="unsupported", message=listed[:512])

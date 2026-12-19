@@ -110,6 +110,7 @@ export default function Library({
   const [page, setPage] = useState<IntegrationEntryPage | null>(null);
   const [online, setOnline] = useState(false);
   const [error, setError] = useState('');
+  const [missing, setMissing] = useState('');
   const [busy, setBusy] = useState(false);
   const [adding, setAdding] = useState(false);
   const [retry, setRetry] = useState(0);
@@ -140,7 +141,7 @@ export default function Library({
   useEffect(() => {
     const abort = new AbortController();
     // Every installed item, page by page, so attention items are never cut off.
-    yourItems(controller, kind, abort.signal).then(
+    yourItems(controller, kind, abort.signal, setMissing).then(
       (items) => {
         // Items included in a package appear under it; skills from packages appear here too.
         const own = items.flatMap((item) =>
@@ -356,6 +357,14 @@ export default function Library({
           action={<Button onClick={() => setRetry((n) => n + 1)}>Retry</Button>}
         >
           {error}
+        </ErrorState>
+      )}
+      {missing && !error && (
+        <ErrorState
+          title={`Some of your ${many} are missing here`}
+          action={<Button onClick={() => setRetry((n) => n + 1)}>Retry</Button>}
+        >
+          {missing}
         </ErrorState>
       )}
       {/* Skills drafted from chats wait here for the person's review (C1). */}

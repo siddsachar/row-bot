@@ -5965,6 +5965,17 @@ def _enrich_description(tool_name: str, label: str, args_str: str, kwargs: dict)
                 return f"{label}: {task['icon']} {task['name']}"
         except Exception:
             pass
+    if tool_name == "delete_memory":
+        try:
+            from row_bot.memory import get_memory
+            memory = get_memory(kwargs.get("memory_id", ""))
+            if memory:
+                words = " ".join(str(memory["content"] or "").split())
+                if len(words) > 200:
+                    words = f"{words[:200].rstrip()}…"
+                return f"{label}: {memory['subject']}" + (f": {words}" if words else "")
+        except Exception:
+            pass
     if tool_name.startswith("designer_"):
         try:
             from row_bot.designer.tool import approval_summary

@@ -10,6 +10,7 @@ from row_bot.integrations import facts
 from row_bot.mcp_client import config
 from tests.subsystem.client_protocol.test_integrations_api import isolated  # noqa: F401
 from tests.subsystem.client_protocol.test_protocol_application import service  # noqa: F401
+from tests.subsystem.plugins.conftest import write_plugin
 
 pytestmark = pytest.mark.platform
 
@@ -153,3 +154,33 @@ def test_other_subsystems_unfinished_commands_never_mark_integrations(isolated):
         admissions.claim_command("owner", key, {"command_id": key, "type": "fixture.change"}, target)
     found = admissions.read_unfinished_commands(prefixes=("settings:mcp",), limit=1)
     assert [c["target"] for c in found["items"]] == ["settings:mcp"] and not found["overflow"]
+
+
+def test_a_package_whose_manifest_cannot_be_read_says_so_and_can_be_removed(service, isolated, monkeypatch):
+    """Home's "didn't load" opened nothing, Apps listed no package at all, and the notice came back at each start."""
+    from uuid import uuid4
+
+    from row_bot.integrations import plans
+    from row_bot.plugins import installer, state
+
+    monkeypatch.setattr(installer, "DATA_DIR", isolated)
+    monkeypatch.setattr(installer, "PLUGINS_DIR", isolated / "installed_plugins")
+    for name in ("good-kit", "broken-kit"):
+        write_plugin(isolated / "installed_plugins", name)
+        state.mark_plugin_installed(name, version="1.0.0")
+        state.set_plugin_enabled(name, True)
+    (isolated / "installed_plugins" / "broken-kit" / "plugin.json").write_text("{ not json", encoding="utf-8")
+
+    page = api.read_items(owner_id="owner")
+    assert {"plugin:good-kit", "plugin:broken-kit"} <= {row["id"] for row in page["items"]}
+    assert not any(error["source"] == "plugins" for error in facts.inventory()[1])
+    _, fix = api.read_item(owner_id="owner", item_id="plugin:broken-kit")
+    assert [b["code"] for b in facts.read("plugin:broken-kit")["blockers"]] == ["package_unreadable"]
+    assert not fix["supported"] and "Remove the package" in fix["unsupported_reason"]
+
+    _, remove = api.read_item(owner_id="owner", item_id="plugin:broken-kit", intent="remove")
+    ctx = plans.Context(owner_id="owner", mcp_owner_id="owner", validate=lambda: None)
+    removed = api.start_plan(ctx, plan_id=str(uuid4()), item_id="plugin:broken-kit", intent="remove", digest=remove["digest"])
+    assert removed["state"] == "completed", removed
+    assert not (isolated / "installed_plugins" / "broken-kit").exists()
+    assert (isolated / "installed_plugins" / "good-kit").is_dir()

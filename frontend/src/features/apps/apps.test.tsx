@@ -247,6 +247,22 @@ afterEach(() => {
   setPlace(null);
 });
 
+it('says when some of your apps could not be read, instead of leaving them out silently', async () => {
+  const message = "Row-Bot couldn't read your packages, so they aren't listed.";
+  show('/settings/apps', {
+    integrationItems: vi.fn(async (query: { scope: string }) =>
+      page(
+        [],
+        query.scope === 'installed'
+          ? [{ source: 'plugins', status: 'error', message, fetched_at: null }]
+          : [],
+      ),
+    ),
+  });
+  expect(await screen.findByText(message)).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Retry' })).toBeVisible();
+});
+
 it('says where a local app runs: this computer here, the Row-Bot server elsewhere (U7)', async () => {
   const files = entry({
     id: 'mcp:curated:filesystem',
