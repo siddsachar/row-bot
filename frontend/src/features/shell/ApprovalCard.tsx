@@ -956,6 +956,8 @@ export default function ApprovalCard({
           : `Approval required for ${app?.tool || (rawToolName(action) ? approvalAction(action) : action) || 'requested action'}${app ? ` in ${app.name}` : ''}`
       }
       data-risk={risk}
+      // Row-Bot never presses anything on a sandbox's page that shows one (browser/service.py).
+      data-payment={Boolean(payment || view?.app_only) || undefined}
     >
       <span className="approval-card-icon" aria-hidden>
         {app ? (

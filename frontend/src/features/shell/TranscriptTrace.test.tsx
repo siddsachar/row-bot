@@ -1197,6 +1197,11 @@ it.each([
     'Allowed in this chat',
     'Allowed by you for this chat',
   ],
+  [
+    'Approval: allowed by you for this sandbox\n$ New-Item notes.txt',
+    'Allowed in this sandbox',
+    'Allowed by you for this sandbox',
+  ],
 ])(
   'records who let a step run without asking you (A0): %#',
   (summary, tag, line) => {

@@ -31,6 +31,8 @@ _DIALOG_ROLES = frozenset({"dialog", "alertdialog"})
 _Box = tuple[float, float, float, float]  # left, top, width, height in the page's view
 _LINE = re.compile(r"^(?P<indent>\s*)- (?P<body>.*)$")
 _HEAD = re.compile(r'^(?P<role>[A-Za-z][\w-]*)(?: "(?P<name>(?:[^"\\]|\\.)*)")?(?P<rest>.*)$')
+# A node whose name holds a colon ("Approvals: Ask") or another mark YAML reads: its whole head in single quotes.
+_QUOTED = re.compile(r"^'(?P<head>(?:[^']|'')*)'(?P<after>:.*)?$")
 _REF = re.compile(r" \[ref=(?P<ref>(?:f\d+)?e\d+)\]")
 _POINTER = " [cursor=pointer]"
 _BOX = re.compile(r" \[box=(?P<box>[-\d.,]+)\]")
@@ -151,6 +153,8 @@ def compact(raw: str, refs: RefMap, *, max_chars: int = MAX_CHARS,
             continue
         indent = len(match["indent"])
         body = match["body"]
+        if quoted_head := _QUOTED.match(body):
+            body = quoted_head["head"].replace("''", "'") + (quoted_head["after"] or "")
         head_match = _HEAD.match(body)
         if not head_match or body.startswith(("text:", "/")):
             parsed.append((indent, "", "", body, "", None, inside.line(indent, "", None)[0]))

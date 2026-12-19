@@ -84,6 +84,28 @@ it('lists sandboxes with their state, opens a running one signed in, and confirm
   expect(controller.deleteRowBotSandbox).toHaveBeenCalledWith('box-0a0b0c0d');
 });
 
+it('takes back the person’s yes to Row-Bot using it', async () => {
+  const { controller } = setup({
+    items: [box({ row_bot_use: true })],
+    sign_ins: [],
+    available: true,
+  });
+  const row = within(
+    await screen.findByRole('list', { name: 'Sandboxes' }),
+  ).getByRole('listitem');
+  expect(row).toHaveTextContent('Row-Bot may use it for you');
+  await userEvent.click(
+    within(row).getByRole('button', { name: 'More actions for Demo shop' }),
+  );
+  await userEvent.click(
+    await screen.findByRole('menuitem', { name: /Stop Row-Bot using it/ }),
+  );
+  expect(controller.actOnRowBotSandbox).toHaveBeenCalledWith(
+    'box-0a0b0c0d',
+    'stop-use',
+  );
+});
+
 it('makes a new sandbox, empty: there is no pack to choose', async () => {
   const { controller } = setup({
     items: [],
