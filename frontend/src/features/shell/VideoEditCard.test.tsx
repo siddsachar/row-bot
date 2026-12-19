@@ -347,3 +347,17 @@ it('reads an edit_video step as its card, in words', () => {
   ).toEqual({ kind: 'video_edit', editId: 'edit-1a2b3c4d' });
   expect(stepVerb('edit_video', 'succeeded')).toBe('Edited a video');
 });
+
+it('reads at once for an edit’s card', async () => {
+  vi.useFakeTimers();
+  try {
+    const edits = io([view()]);
+    renderCard(edits);
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(edits.load).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('group')).toBeInTheDocument();
+  } finally {
+    cleanup();
+    vi.useRealTimers();
+  }
+});
