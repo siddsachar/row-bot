@@ -179,6 +179,26 @@ def test_a_goal_goes_on_after_a_message_handed_to_the_waiting_turn(chat, monkeyp
     assert goals.get_goal(goal["id"])["status"] == "active"
 
 
+def test_a_goal_set_as_a_late_answer_ends_does_not_count_that_answer(chat, monkeypatch):
+    from row_bot import goals
+
+    monkeypatch.setattr(goals, "_verify_goal", lambda *_args, **_kwargs: pytest.fail("The answer is no step of the goal"))
+    counted, set_goals, claim = threading.Event(), [], goals._claim_turn
+
+    def the_person_sets_a_goal_first(*args):
+        set_goals.append(goals.start_goal(CHAT, "Finish the film"))
+        try:
+            return claim(*args)
+        finally:
+            counted.set()
+
+    monkeypatch.setattr(goals, "_claim_turn", the_person_sets_a_goal_first)
+    chat.helper_ends()
+    assert chat.shows("First late answer.") and counted.wait(10)
+    goal = goals.get_goal(set_goals[0]["id"])
+    assert (goal["status"], goal["turns_used"]) == ("active", 0)
+
+
 @pytest.mark.parametrize("quick", [False, True], ids=["ends-after-the-reply", "ends-during-the-turn"])
 def test_a_goal_takes_one_step_at_a_time_when_its_helper_ends(chat, monkeypatch, quick):
     """Two things moved the goal on, its turn and its helper's end: every step was asked twice, at once."""
