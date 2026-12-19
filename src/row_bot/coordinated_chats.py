@@ -88,7 +88,9 @@ def _ended(conversation_id: str) -> ChatState:
     with admissions.reading() as conn:
         row = conn.execute("SELECT terminal_status FROM generation_passes WHERE conversation_id = ? AND "
                            "execution_id != '' ORDER BY admission_sequence DESC LIMIT 1", (conversation_id,)).fetchone()
-    return {"stopped": "stopped", "interrupted": "failed"}.get(str(row[0]) if row else "", "done")  # type: ignore[return-value]
+    # A turn still marked as waiting, with nothing left to answer, was stopped there.
+    ended = str(row[0]) if row else ""
+    return "failed" if ended == "interrupted" else "stopped" if ended in ("stopped", "waiting_approval") else "done"
 
 
 def _one_line(text: str) -> str:

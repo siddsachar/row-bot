@@ -356,6 +356,30 @@ def test_a_chat_stops_one_it_started_at_once_and_hears_nothing_more_of_it(chats,
     assert chats.linked.stop("Part 1") == "“Part 1” isn't working on anything."
 
 
+def test_a_chat_stopped_while_it_waits_for_the_person_reads_stopped(chats):
+    chats.model.replies = {HERE: [asks(start("Part 1")), says("Started.")],
+                           OTHER: [asks(call("work", "w1")), says("Drawn.")],
+                           "Part 1": [asks(call("conversation_stop", "s1", conversation=OTHER))]}
+    chats.person(OTHER, "Draw the chart")
+    assert chats.working.wait(10)
+    chats.person(HERE, "Coordinate this")
+
+    def part_1() -> str:
+        return next((link["state"] for link in chats.linked.links(HERE)), "")
+
+    for _ in range(400):  # It asks the person before it stops a chat it didn't start.
+        if part_1() == "waiting" and not chats.platform.registry.active(HERE):
+            break
+        time.sleep(0.025)
+    assert part_1() == "waiting"
+    chats.as_tool_of(HERE)
+    chats.linked.stop("Part 1")
+    assert part_1() == "stopped"
+    chats.go_on.set()
+    settle(chats.platform, OTHER)
+    assert len(chats.model.asked[OTHER]) == 2, "nothing was approved, so it worked on"
+
+
 @pytest.mark.parametrize("refusal", [None, "Action cancelled by user."])
 def test_stopping_a_chat_it_did_not_start_needs_an_approval(chats, monkeypatch, refusal):
     from row_bot.tools import approval_gate
