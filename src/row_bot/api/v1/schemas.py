@@ -7017,10 +7017,15 @@ class SandboxConnection(WireModel):
     name: str = Field(min_length=1, max_length=48)
 
 
+class SandboxWaiting(WireModel):
+    id: str = Field(min_length=1, max_length=256)
+    what: str = Field(min_length=1, max_length=160)
+
+
 class SandboxStanding(WireModel):
     """What a sandbox tells the Row-Bot that made it: what it's connected to, and what it waits on now."""
     connections: list[SandboxConnection] = Field(max_length=200)
-    waiting: list[Annotated[str, StringConstraints(max_length=160)]] = Field(max_length=50)
+    waiting: list[SandboxWaiting] = Field(max_length=50)
     # One of those is a real payment.
     payment: bool
 

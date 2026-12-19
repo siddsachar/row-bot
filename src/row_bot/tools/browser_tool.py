@@ -447,7 +447,11 @@ def _run(session: BrowserSession, thread_id: str, label: str, step: Any, *, sett
                 return refusal
     did = getattr(step, "did", None)
     if did:
-        line = note_sandbox_use(*did)
+        from row_bot import sandbox_use
+
+        where, done, sandbox_id, waiting = did
+        answered = sandbox_use.answered(sandbox_id, waiting) if waiting else []
+        line = note_sandbox_use(where, done + (f", which waited on: {'; '.join(answered[:3])}" if answered else ""))
     _keep_picture(session, thread_id)
     return with_approval(line, result.text) if line else result.text
 
@@ -528,12 +532,13 @@ def _in_sandbox(session: BrowserSession, thread_id: str, info: dict[str, Any], c
             named = str(info.get("name") or "").strip()[:80]
             did = {"click": "Clicked", "submit": "Pressed Enter in", "press": "Pressed a key on",
                    "upload": "Uploaded to", "choose": "Chose in", "drag": "Dragged"}.get(verb, "Used")
-            waited = f", which waited on: {'; '.join(now.waiting[:3])}" if answers and now.waiting else ""
-            info["did"] = where, f"{did} {named or 'the page'} in {where}{waited}"  # Noted once it's done (_run).
+            # Noted once it's done, with what it answered (_run).
+            info["did"] = (where, f"{did} {named or 'the page'} in {where}", item.sandbox_id,
+                           now.waiting if answers else {})
         return ""
     if answers and now.waiting:
-        return (f"Nothing was done: {where} waits on the person ({'; '.join(now.waiting[:3])}), and they haven't let "
-                "Row-Bot use it for them. The sandbox tool's answer asks them here; don't look for another way.")
+        return (f"Nothing was done: {where} waits on the person ({'; '.join([*now.waiting.values()][:3])}), and they "
+                "haven't let Row-Bot use it for them. The sandbox tool's answer asks them here; don't look for another way.")
     if answers:
         return f"Nothing was done: only the person chooses the approval level in {where}."
     return None

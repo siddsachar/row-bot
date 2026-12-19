@@ -1059,7 +1059,7 @@ class _Talk:
 
     def standing(self):
         return {"connections": [{"id": key, "name": name} for key, name in self.connections.items()],
-                "waiting": [wait.what for wait in self.waits], "payment": self.payment}
+                "waiting": [{"id": wait.approval_id, "what": wait.what} for wait in self.waits], "payment": self.payment}
 
     def approval(self, approval_id):
         return {**self.view, "nonce": uuid.uuid4().hex}  # New on every read, as its real route gives it.

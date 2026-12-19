@@ -50,10 +50,10 @@ _NAMED = 8
 
 @dataclass(frozen=True)
 class Standing:
-    """What a running sandbox is connected to ({id: name}) and waits on now."""
+    """What a running sandbox is connected to ({id: name}) and waits on now ({id: what})."""
 
     connections: Mapping[str, str] = field(default_factory=dict)
-    waiting: tuple[str, ...] = ()
+    waiting: Mapping[str, str] = field(default_factory=dict)
     # One of those is a real payment: the person's alone.
     payment: bool = False
 
@@ -133,7 +133,7 @@ def standing_here() -> dict[str, Any]:
     page = read_pending_approvals()
     now = datetime.now().isoformat()
     return {"connections": connections_here(),
-            "waiting": [_clean(item.get("what") or item.get("title"), 160) or "Something"
+            "waiting": [{"id": item["id"], "what": _clean(item.get("what") or item.get("title"), 160) or "Something"}
                         for item in page["items"]][:50],
             "payment": any(app_only_card(row.get("approval_payload_json")) for row in get_pending_approvals()
                            if not row.get("timeout_at") or row["timeout_at"] >= now)}
@@ -219,7 +219,23 @@ def standing(sandbox_id: str) -> Standing:
 
     found = sandbox_chat.signed_in(sandbox_id, lambda client: client.standing())
     return Standing({str(item["id"]): _clean(item["name"]) for item in found["connections"]},
-                    tuple(_clean(what, 160) for what in found["waiting"]), found["payment"] is True)
+                    {str(item["id"]): _clean(item["what"], 160) for item in found["waiting"]}, found["payment"] is True)
+
+
+def answered(sandbox_id: str, before: Mapping[str, str]) -> list[str]:
+    """What an action there just answered: of what the sandbox waited on before it, what it no longer does. All of
+    it when the sandbox doesn't say."""
+    from row_bot import sandbox_chat, sandboxes
+
+    for wait in (0.0, 0.5):  # An answer still on its way gets a moment.
+        time.sleep(wait)
+        try:
+            now = standing(sandbox_id).waiting
+        except (sandbox_chat.SandboxChatError, sandboxes.SandboxError):
+            return list(before.values())
+        if gone := [what for key, what in before.items() if key not in now]:
+            return gone
+    return []
 
 
 def _usable_here() -> bool:

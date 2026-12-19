@@ -28,7 +28,7 @@ class _Sandbox:
     def standing(self) -> dict:
         if not self.asks_first:
             raise SandboxChatError("The sandbox didn't answer.")  # So each thing it waits on is the person's card.
-        return {"connections": [], "waiting": ["Send an email"], "payment": False}
+        return {"connections": [], "waiting": [{"id": "appr-1", "what": "Send an email"}], "payment": False}
 
     def waiting(self, chat: str = "") -> list[Waiting]:
         return [] if self.resolved else [Waiting("appr-1", "approval", "Send an email", "To a customer", "chat-1")]

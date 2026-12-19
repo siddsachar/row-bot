@@ -15,6 +15,7 @@ from langchain_core.messages import AIMessage, HumanMessage
 
 from row_bot import sandbox_use, sandboxes
 from row_bot.browser.service import ActionResult, BrowserEngine, BrowserSessionManager
+from row_bot.sandbox_chat import SandboxChatError
 from row_bot.tools import approval_gate, browser_tool
 from tests.subsystem.client_host.test_sandboxes import fake_process, home, talking  # noqa: F401
 from tests.subsystem.client_protocol.test_protocol_application import _client, bootstrap, service  # noqa: F401
@@ -340,7 +341,7 @@ class _Page:
 class _Engine(BrowserEngine):
     def __init__(self, page) -> None:
         super().__init__()
-        self.page, self.controls, self.pressed, self.moves_to = page, {}, [], ""
+        self.page, self.controls, self.pressed, self.moves_to, self.answers = page, {}, [], "", lambda: None
 
     def inspect(self, _chat, ref):
         found = self.controls.get(ref)
@@ -361,6 +362,7 @@ class _Engine(BrowserEngine):
         class _Control:
             async def click(self, **_kwargs):
                 engine.pressed.append(ref)
+                engine.answers()
 
             async def press(self, key, **_kwargs):
                 engine.pressed.append(key)
@@ -391,9 +393,26 @@ def test_one_yes_lets_row_bot_click_anything_there_approve_included(person, page
     person.talk.waits = []
     browser_tool.browser_click("e2")
     assert len(person.asked) == 1 and page.pressed == ["e1", "e2"]
-    person.talk.waits = person.talk.waits or [SimpleNamespace(what="Run a command")]
+
+
+def test_activity_names_what_a_press_answered_and_nothing_for_any_other_press(person, page):
+    """Two requests that read the same are still told apart; a sandbox that doesn't say keeps all it waited on."""
+    one, two = (SimpleNamespace(approval_id=key, what="Run a command") for key in ("appr-1", "appr-2"))
+    other = SimpleNamespace(approval_id="appr-3", what="Send an email")
+    person.talk.waits = [one, two, other]
+    browser_tool.browser_click("e3")  # The person's one yes.
+    row = _logged(lambda: browser_tool.browser_click("e3"))
+    assert row["summary"] == "Clicked Chats in the Demo sandbox"
+    page.answers = lambda: person.talk.waits.remove(one)
     row = _logged(lambda: browser_tool.browser_click("e1"))
     assert row["summary"] == "Clicked Approve in the Demo sandbox, which waited on: Run a command"
+
+    def silent():
+        raise SandboxChatError("The sandbox didn't answer.")
+
+    page.answers = lambda: setattr(person.talk, "standing", silent)
+    row = _logged(lambda: browser_tool.browser_click("e1"))
+    assert row["summary"].endswith("which waited on: Run a command; Send an email")
 
 
 def test_after_a_no_row_bot_cant_press_approve_there_and_deleting_asks_as_anywhere(person, page):
