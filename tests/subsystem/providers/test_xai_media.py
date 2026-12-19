@@ -246,6 +246,23 @@ def test_xai_media_oauth_403_is_actionable_without_token_leak(oauth_store):
     assert "Bearer [redacted]" in message
 
 
+@pytest.mark.parametrize("status", [402, 403])
+def test_a_used_up_grok_allowance_is_not_called_a_missing_right(oauth_store, status):
+    """xAI's own answer (19 Dec 2026): it read as "this account is not authorized for the selected model"."""
+    from row_bot.providers.xai_media import XAIMediaError, xai_media_json_request
+
+    save_xai_oauth_tokens(XAIOAuthTokenSet(access_token=_valid_token(), refresh_token="refresh-secret"))
+    client = _Client([_Response(status, {"code": "personal-team-blocked:spending-limit", "error": (
+    "You have run out of credits or need a Grok subscription. Add credits at https://grok.com/?_s=usage or upgrade "
+    "at https://grok.com/supergrok.")})])
+    with pytest.raises(XAIMediaError) as refused:
+        xai_media_json_request("xai_oauth", "POST", "/videos/generations", json={"model": "grok-imagine-video-1.5"},
+                               http_client=client)
+    message = str(refused.value)
+    assert "used up its allowance" in message and "https://grok.com/?_s=usage" in message
+    assert "not authorized" not in message
+
+
 @pytest.mark.parametrize(
     ("requested_quality", "expected_quality", "expected_resolution"),
     [

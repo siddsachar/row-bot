@@ -311,6 +311,27 @@ def test_xai_oauth_refreshes_once_after_401(tmp_path, monkeypatch):
     assert client.calls[1][1]["headers"]["Authorization"] == f"Bearer {new_token}"
 
 
+def test_a_used_up_grok_allowance_says_so_in_the_chat_and_the_runtime_test(tmp_path, monkeypatch):
+    from row_bot.agent import _friendly_api_error
+    from row_bot.providers.transports.xai_oauth_responses import ChatXAIOAuthResponses
+    from row_bot.providers.xai_oauth import XAI_OAUTH_USED_UP, run_xai_oauth_runtime_probe
+
+    monkeypatch.setattr(provider_config, "CONFIG_PATH", tmp_path / "providers.json")
+    _set_backend_for_tests(_MemoryKeyring())
+    refusal = {"code": "personal-team-blocked:spending-limit", "error": (
+    "You have run out of credits or need a Grok subscription. Add credits at https://grok.com/?_s=usage or upgrade "
+    "at https://grok.com/supergrok.")}
+    try:
+        save_xai_oauth_tokens(XAIOAuthTokenSet(access_token=_valid_token(), refresh_token="refresh-token"))
+        model = ChatXAIOAuthResponses(model_name="grok-4", http_client=_HttpClient([
+            _SSETextResponse(status_code=403, payload=refusal, text=json.dumps(refusal))]))
+        result = run_xai_oauth_runtime_probe("grok-4", chat_model=model)
+    finally:
+        _set_backend_for_tests(None)
+    assert (result["ok"], result["errors"]) == (False, [XAI_OAUTH_USED_UP])
+    assert _friendly_api_error(XAI_OAUTH_USED_UP) == f"⚠️ {XAI_OAUTH_USED_UP}"
+
+
 def test_xai_oauth_403_is_actionable_without_runtime_fallback(tmp_path, monkeypatch):
     from langchain_core.messages import HumanMessage
     from row_bot.providers.transports.xai_oauth_responses import ChatXAIOAuthResponses
