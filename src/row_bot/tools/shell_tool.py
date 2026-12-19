@@ -416,7 +416,7 @@ def _is_read_only(words: list[str]) -> bool:
 
 
 # Ways a command can name the home folder, so "~/.row-bot" and "$env:USERPROFILE\.row-bot" both match.
-_HOME_REFERENCES = re.compile(r"(\$env:userprofile|\$env:home|%userprofile%|\$\{home\}|\$home|~)(?=/|$)")
+_HOME_REFERENCES = re.compile(r"(\$env:userprofile|\$env:home|%userprofile%|\$\{home\}|\$home|~)(?=/|$)", re.I)
 # A relative ".row-bot" (the data folder named from the home folder). A project's own ".row-bot"
 # folder further down a path is not the data folder.
 _DATA_DIR_SEGMENT = re.compile(r"(^|[\s\"'=:])" + re.escape(DEFAULT_DATA_DIR_NAME.lower()) + r"($|[/\s\"'*])")
@@ -514,7 +514,8 @@ def _reaches_private_data(command: str, cwd: str | os.PathLike[str]) -> bool:
 
     A word with a separator, ".", "..", "~" or a wildcard is a path; any other word counts when a file or
     folder of that name is there (``cat threads.db`` run inside the data folder). A "cd", "pushd" or
-    "Set-Location" moves what follows it on the line, and where it leads counts too.
+    "Set-Location" moves what follows it on the line, and where it leads counts too. So does a link that leads
+    there, such as the one left behind when the data folder was moved.
     """
     home_real = str(Path.home())
     home = _slashes(home_real)
@@ -524,8 +525,17 @@ def _reaches_private_data(command: str, cwd: str | os.PathLike[str]) -> bool:
     start = os.path.abspath(os.path.expanduser(str(cwd)))
     places = [(_slashes(start), start)]
 
-    def private(word: str, folder: str) -> bool:
-        return _private_place(_absolute_path(_slashes(word), folder, home), folders, data_dir, owns)
+    def private(word: str, folder: str, real: str) -> bool:
+        if _private_place(_absolute_path(_slashes(word), folder, home), folders, data_dir, owns):
+            return True
+        named = _HOME_REFERENCES.sub(lambda _match: home_real, word.replace("\\", "/"))
+        if named.startswith("//"):
+            return False  # Another computer's folder: looking would connect to it.
+        try:
+            found = os.path.realpath(os.path.join(real, named))
+        except (OSError, ValueError):
+            return False
+        return _private_place(_slashes(found), folders, data_dir, owns)
 
     for segment in _COMMAND_BREAKS.split(command):
         words = [next(group for group in match.groups() if group is not None).strip("(){},")
@@ -539,7 +549,7 @@ def _reaches_private_data(command: str, cwd: str | os.PathLike[str]) -> bool:
             target = targets[0] if targets else "~"
             moved = []
             for folder, real in places:
-                if targets and private(target, folder):
+                if targets and private(target, folder, real):
                     return True
                 expanded = home_real + target[1:] if target.startswith("~") else target
                 moved_real = os.path.normpath(os.path.join(real, expanded))
@@ -558,7 +568,7 @@ def _reaches_private_data(command: str, cwd: str | os.PathLike[str]) -> bool:
                 for folder, real in places:
                     if not pathlike and not os.path.lexists(os.path.join(real, part)):
                         continue
-                    if private(part, folder):
+                    if private(part, folder, real):
                         return True
     return False
 

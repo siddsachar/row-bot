@@ -8,6 +8,7 @@ the shell session's own folder, and from wherever a "cd" earlier on the line mov
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 import pytest
@@ -152,3 +153,31 @@ def test_the_file_tools_refuse_a_relative_path_into_the_data_folder_on_a_compute
 
     for path in ("../../.row-bot/threads.db", r"..\..\.row-bot\threads.db"):
         assert tools["workspace_read_file"].invoke({"file_path": path}).startswith("Error: ")
+
+
+def _link(link: Path, target: Path) -> None:
+    if sys.platform == "win32":
+        import _winapi
+
+        _winapi.CreateJunction(str(target), str(link))
+    else:
+        link.symlink_to(target, target_is_directory=True)
+
+
+@pytest.mark.parametrize(("command", "expected"), [
+    ('cat "{home}/moved/threads.db"', "private_data"),
+    ("cat ../../moved/threads.db", "private_data"),
+    ("cat ~/moved/threads.db", "private_data"),
+    ("cd ../../moved && cat threads.db", "private_data"),
+    # The data folder's shared parts, and a link to somewhere else, stay ordinary.
+    ("cat ../../moved/exports/report.txt", "safe"),
+    ("cat ../../photos/list.txt", "safe"),
+])
+def test_the_data_folder_by_the_name_of_a_link_to_it_is_private_too(desktop, command, expected):
+    """The link left behind when the data folder was moved: Row-Bot itself uses the real folder."""
+    shell_tool, home, workspace = desktop
+    (home / "Pictures").mkdir()
+    _link(home / "moved", home / ".row-bot")
+    _link(home / "photos", home / "Pictures")
+
+    assert shell_tool.classify_command(command.format(home=home.as_posix()), cwd=workspace) == expected
