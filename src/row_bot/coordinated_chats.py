@@ -121,14 +121,14 @@ def _messages(conversation_id: str, *, own: bool = False) -> list[tuple[str, str
 
 
 def last_line(conversation_id: str) -> str:
-    """The newest thing said in a chat, as one line; "" for an incognito one."""
+    """What Row-Bot said last in a chat, as one line; "" for an incognito one."""
     from row_bot import threads
 
     revision = f"{threads.get_latest_checkpoint_revision(conversation_id)}:{threads.incognito_state(conversation_id)}"
     kept = _LAST.get(conversation_id)
     if kept is None or kept[0] != revision:
-        said = _messages(conversation_id)
-        kept = (revision, _one_line(said[-1][1]) if said else "")
+        said = [text for who, text in _messages(conversation_id) if who == "Row-Bot"]
+        kept = (revision, _one_line(said[-1]) if said else "")
         _LAST.pop(conversation_id, None)
         _LAST[conversation_id] = kept
         while len(_LAST) > _LAST_KEPT:

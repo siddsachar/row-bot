@@ -181,13 +181,14 @@ When the best answer depends on a choice only you can make, such as your budget,
 
 ## Conversations Row-Bot Starts
 
-For longer work that deserves its own chat, Row-Bot can start a conversation of its own, propose one, or message another conversation and hear back.
+For longer work that deserves its own chat, Row-Bot can start a conversation of its own, propose one, or message another conversation and hear back. Ask it to coordinate ("Coordinate this: three chats, each writes a section") and it plans the pieces, starts a chat for each, checks what comes back and reports to you. It starts chats only when you ask for that.
 
-- **Started**: the new conversation runs its first turn at once and shows in the sidebar with a shared-message icon. Its first message reads **From** and the conversation that started it, with a link. The chat that started it shows a card with its state (working, waiting for you, done) and **Open**. A turn starts at most three.
+- **Started**: the new conversation runs its first turn at once and shows in the sidebar with a shared-message icon. Its first message reads **From** and the conversation that started it, with a link. The chat that started it shows a card with its state (working, waiting for you, done) and **Open**. Its result comes back by itself when it ends, and so does a line saying why if it fails or is stopped. It works in the same code folder, or in a Git worktree of its own if you ask for separate copies. A turn starts at most five.
 - **Proposed**: a card with **Start** and **Not now**. Nothing runs until you tap **Start**. A proposal expires after a week.
-- **Messages between conversations**: a message to another conversation, a workflow's included (by its name), starts a turn there and shows as **From** the conversation that sent it. When that turn ends, its reply comes back as **Reply from**. A conversation that's busy gets the message after its current turn. An update that needs no answer brings nothing back, and a note for a workflow can wait for its next run.
+- **Messages between conversations**: a message to another conversation, a workflow's included (by its name), starts a turn there and shows as **From** the conversation that sent it. When that turn ends, its reply comes back as **Reply from**. A conversation that's busy reads the message at its next step. An update that needs no answer brings nothing back, and a note for a workflow can wait for its next run.
 - **Never you**: a message from another conversation is never your request. It can't approve anything, and under **Auto** the reviewer never reads it as yours. A started conversation keeps the approval level of the chat that started it, or a stricter one, and never **Hands-off**, which only you turn on.
-- **Keep going?**: conversations that message each other ten times without you stop and ask you, whatever the approval level.
+- **Look in and stop**: Row-Bot can read what another conversation is doing and its last messages, but never an incognito one's. It can stop a conversation it started; stopping any other asks you first.
+- **Keep going?**: conversations that message each other ten times without you stop and ask you, whatever the approval level. A conversation and the ones it started have forty.
 
 Helpers stay as they are: quick sub-tasks whose results come back in the same turn.
 

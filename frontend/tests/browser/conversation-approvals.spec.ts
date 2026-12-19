@@ -1,7 +1,7 @@
 import type { Page, TestInfo } from '@playwright/test';
 import { assertNoOverflow, expect, screenshot, test } from './evidence';
 import { fixtureHeaders } from './surface-helpers';
-import { composer, newConversation } from './unified-helpers';
+import { composer, headerAction, newConversation } from './unified-helpers';
 
 // A desktop spec: the approvals shield is a desktop control, and its phone
 // test sets the phone's size itself. Touch is covered by the phone specs.
@@ -209,6 +209,94 @@ test('a proposed conversation starts with one tap and reads as from this chat (5
   await views(page, info, 'linked-conversation-from');
   await page.setViewportSize(PHONE);
   await views(page, info, 'linked-conversation-from-phone');
+});
+
+/** Conversation details: the rail on a desktop, its sheet on a phone. */
+async function details(page: Page) {
+  const panel = page
+    .getByRole('complementary', { name: 'Conversation details' })
+    .or(page.getByRole('dialog', { name: 'Conversation details' }))
+    .filter({ visible: true })
+    .first();
+  await expect(async () => {
+    if (!(await panel.isVisible()))
+      await headerAction(page, 'Conversation details');
+    await expect(panel).toBeVisible({ timeout: 5_000 });
+  }).toPass({ timeout: 30_000 });
+  return panel;
+}
+
+test('the Chats list says what each chat this one runs is doing (5.5.2)', async ({
+  page,
+}, info) => {
+  const chat = (
+    title: string,
+    state: string,
+    more: Record<string, unknown> = {},
+  ) => ({
+    link_id: String(title.length).padStart(32, '0'),
+    title,
+    conversation_id: `chat-${title.length}`,
+    state,
+    proposed: false,
+    started: true,
+    mode: 'fresh',
+    ...more,
+  });
+  const step = { tool: 'web_search', detail: '' };
+  const lists = {
+    none: [],
+    'three-working': [
+      chat('Write the introduction', 'working', { step }),
+      chat('Check every price', 'working', {
+        step: { tool: 'workspace_read_file', detail: '' },
+      }),
+      chat('Draw the map', 'working'),
+    ],
+    mixed: [
+      chat('Write the introduction', 'done', {
+        last: 'The introduction is in guide/01-introduction.md, 412 words, with the two sources it uses.',
+      }),
+      chat('Check every price', 'working', { step }),
+      chat(
+        'Compare the three cheapest ways to get from the airport to the old town after midnight',
+        'waiting',
+        {
+          waits_on:
+            'Run “npm install --save-dev @playwright/test” in the guide’s folder?',
+        },
+      ),
+      chat('Book a table', 'stopped'),
+      chat('Draw the map', 'failed'),
+    ],
+  };
+  let items: ReturnType<typeof chat>[] = [];
+  await page.route('**/api/v1/conversations/*/links', (route) =>
+    route.fulfill({ json: { schema_version: 1, items } }),
+  );
+  await newConversation(page);
+  const chats = page
+    .getByRole('region', { name: 'Chats' })
+    .filter({ visible: true });
+  for (const [size, suffix] of [
+    [{ width: 1440, height: 900 }, ''],
+    [PHONE, '-phone'],
+  ] as const) {
+    await page.setViewportSize(size);
+    for (const [name, list] of Object.entries(lists)) {
+      items = list;
+      await page.reload();
+      await details(page);
+      await expect(chats.getByRole('listitem')).toHaveCount(list.length);
+      if (list.length) await chats.scrollIntoViewIfNeeded();
+      await views(page, info, `chats-${name}${suffix}`);
+    }
+    // What still goes on comes first, each with its Stop.
+    await expect(chats.getByRole('button', { name: /^Stop / })).toHaveCount(2);
+    await expect(chats.getByRole('listitem').first()).toContainText(
+      'Check every price',
+    );
+  }
 });
 
 test('applying a skill proposal asks in words, never with its data', async ({

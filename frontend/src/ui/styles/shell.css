@@ -1519,7 +1519,7 @@
 }
 .context-live-name {
   overflow: hidden;
-  color: var(--text);
+  color: var(--text-primary);
   font-size: var(--text-13);
   line-height: var(--leading-13);
   text-overflow: ellipsis;
