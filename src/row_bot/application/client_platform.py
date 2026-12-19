@@ -485,6 +485,8 @@ def _withdraw_turn_approvals(conversation_id: str, generation_id: str = "", *,
         conn.commit()
     from row_bot import linked_conversations
     linked_conversations.never_goes_on(conversation_id, paused)
+    from row_bot.agent_orchestrator import turn_never_goes_on
+    turn_never_goes_on(conversation_id, paused)
     return withdrawn
 
 
@@ -2018,8 +2020,10 @@ class ClientPlatformService:
         handle.followups = True
         if resume:
             from row_bot import linked_conversations
-            linked_conversations.goes_on(conversation_id, generation_id=generation_id, paused=str(
-                (approval_context or {}).get("paused_generation_id") or ""))
+            from row_bot.agent_orchestrator import turn_goes_on
+            paused_generation = str((approval_context or {}).get("paused_generation_id") or "")
+            linked_conversations.goes_on(conversation_id, generation_id=generation_id, paused=paused_generation)
+            turn_goes_on(conversation_id, generation_id=generation_id, paused=paused_generation)
         if not resume and frozen_context is None and queue_record is None and followup is None and command_id:
             from row_bot.application.conversation_drafts import consume_admitted_draft
             try:

@@ -195,6 +195,8 @@ it.
 - **Deleting a memory** - the question before Row-Bot deletes a memory now says which memory it is. It only gave a number.
   (#1573)
 - **Buddy after a restart** - Buddy no longer turns into Row-Bot's logo when Row-Bot restarts under an open page. (#1573)
+- **Finished chats that looked busy** - A chat that started agents and then waited for your answer no longer keeps
+  saying "Preparing agent work" after it has finished. (#1574)
 - **Needs you** - an app package that won't load no longer empties Needs you on Home. It's listed there, beside
   everything else that needs you, and the update notice shows again. (#1497)
 - **GitHub** - a new Row-Bot lists GitHub as an app to connect, not as Ready, until you sign in. Public repositories

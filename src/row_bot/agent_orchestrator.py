@@ -2045,7 +2045,8 @@ def release_parent_pass(
     The turn failed or its runner did, so nothing would ever finish the pass
     and the chat kept showing its agents at work. Agents still working wake the
     parent when they finish; once all have finished, a result the parent never
-    read asks for Resume, as after a restart (B220), and anything else is done.
+    read asks for Resume, unless the chat already moved on, as after a restart
+    (B220), and anything else is done.
     Returns the new status, or "" when the pass was not open.
     """
 
@@ -2074,7 +2075,12 @@ def release_parent_pass(
         ]
         if any(status not in TERMINAL_MEMBER_STATUSES | {"interrupted"} for status in statuses):
             status, parent_state = "waiting_children", "waiting"
-        elif "interrupted" in statuses or _parent_work_pending(conn, row):
+        elif "interrupted" in statuses or (
+            _parent_work_pending(conn, row)
+            and not _conversation_moved_on(
+                conn, str(row["parent_thread_id"]), str(row["parent_generation_id"])
+            )
+        ):
             status = parent_state = "interrupted"
         else:
             status, parent_state = _completion_status(statuses), "completed"
@@ -2105,6 +2111,33 @@ def release_parent_pass(
             terminal=True,
         )
     return status
+
+
+def turn_goes_on(parent_thread_id: str, *, paused: str, generation_id: str) -> None:
+    """The turn that paused for the person's answer goes on as another run: the agents it started are still its
+    own, or nothing would close their group when the turn ends and the chat kept showing them at work."""
+
+    if not paused or paused == generation_id:
+        return
+    _ensure_schema()
+    statuses = sorted(ACTIVE_ORCHESTRATION_STATUSES | {"interrupted"})
+    with contextlib.closing(_conn()) as conn, conn:
+        conn.execute(
+            "UPDATE agent_orchestrations SET parent_generation_id = ? "
+            "WHERE parent_thread_id = ? AND parent_generation_id = ? "
+            f"AND status IN ({', '.join('?' for _ in statuses)})",
+            (generation_id, parent_thread_id, paused, *statuses),
+        )
+
+
+def turn_never_goes_on(parent_thread_id: str, paused: set[str]) -> None:
+    """These turns waited for the person and end unanswered (Stop, a day without an answer, a new message): so
+    does their hold on the agents they started."""
+
+    for generation_id in paused:
+        orchestration = get_generation_orchestration(parent_thread_id, generation_id) if generation_id else None
+        if orchestration:
+            release_parent_pass(str(orchestration["id"]), reason="The turn waited for an answer and ended without it")
 
 
 def arm_parent_wait(
