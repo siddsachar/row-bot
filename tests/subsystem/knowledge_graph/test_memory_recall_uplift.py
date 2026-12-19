@@ -4,6 +4,7 @@ import json
 import sys
 from types import SimpleNamespace
 
+import pytest
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
 from row_bot.agent_budget import new_execution_budget
@@ -247,15 +248,18 @@ def test_memory_policy_publishes_clear_fallback_warning_with_next_action(tmp_pat
     assert notifications[0][1]["sound"] == "none"
 
 
-def test_a_recall_fallback_is_shown_once_with_the_cause_to_fix_first(tmp_path, monkeypatch, reload_for_data_dir):
+@pytest.mark.parametrize("cause", ["memory_index_missing", "memory_index_pending"])
+def test_a_recall_fallback_is_shown_once_with_the_cause_to_fix_first(
+    tmp_path, monkeypatch, reload_for_data_dir, cause,
+):
     """Found live (a laptop without the search model): every reply showed the notice again, and it advised
-    rebuilding the memory index, which can't work until the model is downloaded."""
+    rebuilding the memory index, or waiting for it, which can't work until the model is downloaded."""
     kg, _mem, policy, _extraction = _fresh_memory_modules(tmp_path, monkeypatch, reload_for_data_dir)
     kg.save_entity("fact", "Atlas", "The user is building Atlas.", source="test")
     notifications, status = [], {"semantic": "fallback"}
 
     def _candidates(*_args, diagnostics=None, **_kwargs):
-        diagnostics.update({"semantic_status": status["semantic"], "semantic_fallback_code": "memory_index_missing",
+        diagnostics.update({"semantic_status": status["semantic"], "semantic_fallback_code": cause,
                             "semantic_fallback_detail": "Memory search needs its index built."})
         return []
 

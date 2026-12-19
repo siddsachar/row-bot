@@ -128,8 +128,9 @@ def fallback_next_action(code: str) -> str:
 
 
 def _fallback_cause(code: str, detail: str) -> tuple[str, str]:
-    """The cause to fix first: a memory index can't be rebuilt while its search model isn't downloaded."""
-    if code in {"memory_index_missing", "memory_index_stale"}:
+    """The cause to fix first: a memory index can't be built or catch up while its search model isn't
+    downloaded."""
+    if code in {"memory_index_missing", "memory_index_stale", "memory_index_pending"}:
         try:
             from row_bot.embedding_providers import get_local_embedding_status
             if get_local_embedding_status()["state"] == "missing":

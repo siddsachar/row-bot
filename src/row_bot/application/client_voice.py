@@ -311,7 +311,7 @@ class ClientVoiceAdmission:
     def front_context(self, owner: DictationOwner) -> str:
         """The Live voice front's context: the profile's name, the chat's recent turns and a few memories."""
         from row_bot import threads
-        from row_bot.turn_context import is_turn_context_message
+        from row_bot.turn_context import is_hidden_message
         from row_bot.voice.live_front import HISTORY_MESSAGES, context_block
         policy = self._context(owner).get("_policy") or {}
         snapshot = policy.get("agent_profile_snapshot") or {}
@@ -321,7 +321,7 @@ class ClientVoiceAdmission:
             kind = getattr(message, "type", "")
             extra = getattr(message, "additional_kwargs", None) or {}
             if kind not in {"human", "ai"} or getattr(message, "tool_calls", None) or extra.get("ephemeral") \
-                    or is_turn_context_message(message):
+                    or is_hidden_message(message):
                 continue
             text = _message_text(getattr(message, "content", ""))
             if text:

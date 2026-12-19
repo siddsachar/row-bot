@@ -111,6 +111,13 @@ def is_person_message(message: Any) -> bool:
     return _type_of(message) in {"human", "user"} and not is_turn_context_message(message)
 
 
+def is_hidden_message(message: Any) -> bool:
+    """What Row-Bot wrote into a conversation for the model only: a turn context, or the hand-over that wakes a
+    chat when its agent ends. The model reads it; nothing that shows or quotes the conversation may."""
+    ui = _kwargs_of(message).get("row_bot_ui")
+    return is_turn_context_message(message) or (isinstance(ui, Mapping) and ui.get("hidden") is True)
+
+
 def is_request_only(message: Any) -> bool:
     """A human-role message Row-Bot adds to one request only (a note to the model, a page picture), marked
     ``ephemeral`` in ``additional_kwargs``: never stored, and never where a turn starts."""

@@ -532,7 +532,7 @@ def finish(pass_id: str, status: str, *, boundary: dict | None = None, failure_r
                 "AND s.segment_id=? AND s.state='committed' AND s.native_message_id=? AND s.checkpoint_revision=?",
                 (pass_id, proof.get("execution_id", ""), proof.get("server_epoch", ""), proof.get("segment_id", ""),
                  proof.get("message_id", ""), proof.get("checkpoint_revision", ""))).fetchone()
-            if not matched:
+            if not matched and not proof.get("handed_over"):  # A message handed over is answered by another turn.
                 status = "interrupted"
         conn.execute("UPDATE generation_passes SET state=?,terminal_status=?,failure_reason=? "
                      "WHERE pass_id=? AND state='started'",
