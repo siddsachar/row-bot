@@ -128,6 +128,13 @@ def run(options: RunOptions, *, data_dir: Path, throwaway: bool) -> RunResult:
         processes = sys.modules.get("row_bot.background_processes")
         if processes is not None and (left := processes.release_running()):
             logger.info("%d background process(es) the run started keep running after it", left)
+        # A sandbox it started stops with it, as when Row-Bot quits: nobody else can use or stop it.
+        sandboxes = sys.modules.get("row_bot.sandboxes")
+        if sandboxes is not None:
+            try:
+                sandboxes.stop_all()
+            except Exception:  # noqa: BLE001 - the run's result stands
+                logger.warning("A sandbox the run started may still be running", exc_info=True)
         if log is not None:
             logging.getLogger().removeHandler(log)
             log.close()
