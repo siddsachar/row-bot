@@ -459,7 +459,7 @@ def test_closing_row_bot_is_not_the_persons_stop(chats):
     assert CUT_OFF in due.content
 
 
-@pytest.mark.parametrize("ends", ["done", "paused", "paused as the turn ends"])
+@pytest.mark.parametrize("ends", ["done", "paused", "paused as the turn ends", "paused while it replies"])
 def test_a_chat_that_works_on_a_goal_answers_once_when_the_goal_ends(chats, monkeypatch, ends):
     from row_bot import goals
     from row_bot.application import conversation_followups
@@ -483,11 +483,15 @@ def test_a_chat_that_works_on_a_goal_answers_once_when_the_goal_ends(chats, monk
         def paused_meanwhile(chat: str) -> float | None:
             """The person pauses the goal just after the turn's end saw it at work."""
             at = began(chat)
+            if chat != part:  # The other chat's turn can end first.
+                return at
             monkeypatch.setattr(chats.linked, "_goal_began", began)
             goals.set_goal_status(goal["id"], "paused", reason="You paused it.")
             return at
 
         monkeypatch.setattr(chats.linked, "_goal_began", paused_meanwhile)
+    if ends == "paused while it replies":
+        goals.set_goal_status(goal["id"], "paused", reason="You paused it.")
     chats.go_on.set()
 
     if ends == "paused":

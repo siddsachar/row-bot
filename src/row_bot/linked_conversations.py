@@ -678,16 +678,27 @@ def goal_goes_on(conversation_id: str, generation_id: str) -> None:
 
 def _wait_for_goal(conversation_id: str, generation_id: str) -> None:
     """The messages of this turn are answered when the conversation's goal ends, or now if it ended just before."""
-    from row_bot import goals
+    from row_bot.application.conversation_followups import live_goal
 
     with _LOCK:
         _FOR_GOAL.add(generation_id)
-    goal = goals.get_current_goal(conversation_id, include_terminal=True) or {"status": "cleared"}
-    if goal["status"] not in goals.GOAL_ACTIVE_STATUSES:
-        goal_ended(conversation_id, goal["status"], str(goal.get("last_reason") or ""))
+    if live_goal(conversation_id) is None:
+        goal_ended(conversation_id)
 
 
-def goal_ended(conversation_id: str, status: str, reason: str) -> None:
+def _unfinished_goal(conversation_id: str, records: list[dict[str, Any]]) -> str:
+    """What the answer to these messages adds when the goal set after one of them stopped unfinished, else ""."""
+    from row_bot import goals
+
+    goal = goals._get_current_goal_for_statuses(conversation_id, goals._GOAL_STATUS_ORDER)
+    if goal is None or goal["status"] in goals.GOAL_ACTIVE_STATUSES | {"completed"}:
+        return ""
+    began = datetime.fromisoformat(goal["created_at"]).timestamp()
+    return (f"Its goal isn't finished ({goal['status']}): {goal.get('last_reason') or 'no reason given'}"
+            if any(record["created_at"] < began for record in records) else "")
+
+
+def goal_ended(conversation_id: str) -> None:
     """The conversation's goal ended or paused. A running turn answers when it ends; between two steps (its check
     passed, the person paused it) the messages that waited for the goal are answered here."""
     with closing(_conn()) as conn, conn:
@@ -701,8 +712,6 @@ def goal_ended(conversation_id: str, status: str, reason: str) -> None:
         from row_bot.coordinated_chats import last_reply
 
         reply = last_reply(conversation_id)
-        if status != "completed":
-            reply += f"\n\nIts goal isn't finished ({status}): {reason or 'no reason given'}"
         for generation_id in left:
             after_turn(conversation_id, generation_id=generation_id, status="completed", reply=reply)
     if left:
@@ -756,6 +765,8 @@ def after_turn(conversation_id: str, *, generation_id: str, status: str, reply: 
                 if any(record["created_at"] < began for record in records):
                     _wait_for_goal(conversation_id, generation_id)
                 records = [record for record in records if record["created_at"] >= began]
+            elif status == "completed" and (line := _unfinished_goal(conversation_id, records)):
+                answer = f"{answer}\n\n{line}" if reply.strip() else line
             # One reply to each conversation that asked, queued before its messages are marked done, so it's never
             # in neither state.
             asked = {record["source_id"]: int(record["hops"]) for record in records if record["reply_expected"]}
