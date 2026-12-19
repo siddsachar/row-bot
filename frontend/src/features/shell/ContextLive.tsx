@@ -372,7 +372,7 @@ function ChatsSection({ conversationId }: { conversationId: string }) {
             <span className="context-live-text">
               <span className="context-live-name">{unread}</span>
               <span className="context-live-meta">
-                Since Row-Bot closed. Read with your next message.
+                Read with your next message
               </span>
             </span>
             <IconButton
