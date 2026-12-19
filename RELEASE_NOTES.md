@@ -393,6 +393,8 @@ it.
   has a character such as "→". The answer is printed as UTF-8. (#1496)
 - **Charts** - charts are written with Python's own JSON: orjson has open advisories without a fixed release. (#1537)
 - **WhatsApp** - the libraries behind the WhatsApp bridge are up to date. (#1536)
+- **Workflow runs that end at once** - a run always lists what it posted or sent, and one that failed after that never
+  tries again by itself. (#1590)
 
 ### Downloads You Can Check
 
