@@ -5,6 +5,7 @@ checkpoints, projection and turns; the model is scripted.
 """
 from __future__ import annotations
 
+import threading
 import time
 
 from langchain_core.runnables import RunnableConfig
@@ -45,11 +46,11 @@ def chat(platform, monkeypatch):  # noqa: F811
     platform.stream_factory, platform.resume_factory = agent.stream_agent, agent.resume_stream_agent
 
     class Chat:
-        def send(self, text: str, key: str) -> None:
+        def send(self, text: str, key: str, files: list[str] = []) -> None:
             revision = str(threads.get_thread_composer_context(CHAT)["client_revision"])
             platform.execute(owner_id="owner", idempotency_key=key, target=CHAT,
                              command=command("conversation.submit", key, {
-                                 "text": text,
+                                 "text": text, "attachment_refs": files,
                                  "model_selection": {"provider_id": "fixture", "model_ref": "fixture/model"}}, revision))
             for handle in platform.registry.active(CHAT):
                 assert handle.producer_done.wait(10)
@@ -78,6 +79,7 @@ def chat(platform, monkeypatch):  # noqa: F811
                                     "ORDER BY rowid DESC LIMIT 1", (CHAT,)).fetchone()["terminal_status"]
 
     chat = Chat()
+    chat.model, chat.platform = model, platform
     chat.send("Finish the film", "first")
     assert chat.shows("I asked Music to look.")
     yield chat
@@ -99,6 +101,38 @@ def test_a_message_sent_while_the_agent_works_is_shown_once_and_answered(chat):
     chat.helper_ends()
     assert chat.shows("Second late answer.")
     assert [text for role, text in chat.shown() if role == "user"] == ["Finish the film", "Please use a piano"]
+
+
+def test_a_message_sent_while_the_late_answer_is_written_follows_that_answer(chat, monkeypatch):
+    from row_bot.application.attachments import register_attachment
+
+    monkeypatch.setattr("row_bot.file_context.file_budget", lambda *_: 10000)
+    notes = register_attachment(CHAT, "notes.txt", b"Under two minutes")["attachment_ref"]
+    writing, go_on = threading.Event(), threading.Event()
+    while_answering = []
+    generate = ScriptedModel._generate
+
+    def slow(self, *args, **kwargs):
+        if not writing.is_set():
+            writing.set()
+            assert go_on.wait(10)
+        else:
+            while_answering.extend(chat.shown()[3:])
+        return generate(self, *args, **kwargs)
+
+    monkeypatch.setattr(ScriptedModel, "_generate", slow)
+    chat.send("Please use a piano", "second")
+    assert writing.wait(10)
+    chat.send("And keep it short", "third", [notes])
+    go_on.set()
+    assert chat.shows("Second late answer.")
+    assert chat.shown()[3:] == [("user", "Please use a piano"), ("assistant", "First late answer."),
+                                ("user", "And keep it short"), ("assistant", "Second late answer.")]
+    assert while_answering[-1] == ("user", "And keep it short")  # It never leaves the chat meanwhile.
+    asked = chat.model.seen[-1][-1].content  # The newest thing the model reads, its file included.
+    assert "And keep it short" in asked and "Under two minutes" in asked
+    rows = chat.platform.projection.snapshot(CHAT)["rows"]
+    assert [block["name"] for row in rows for block in row["blocks"] if block["type"] == "attachment"] == ["notes.txt"]
 
 
 def test_a_goal_goes_on_after_a_message_handed_to_the_waiting_turn(chat, monkeypatch):

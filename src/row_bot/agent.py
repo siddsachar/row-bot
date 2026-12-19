@@ -769,11 +769,8 @@ def _new_agent_graph_input(user_input: str, config: dict, *, agent=None) -> tupl
                 message_id = str(item.get("message_id") or "")
                 if message_id:
                     # The person's message is in the chat already: the same one, never a second copy.
-                    from row_bot.threads import admitted_human_metadata
-
-                    event_messages.append(HumanMessage(
-                        content=content, id=message_id,
-                        additional_kwargs=admitted_human_metadata(str(configurable.get("thread_id") or ""), message_id)))
+                    event_messages.append(HumanMessage(content=content, id=message_id,
+                                                       additional_kwargs=dict(item.get("message_extra") or {})))
                 elif str(item.get("role") or "") == "human":
                     ui: dict[str, Any] = {
                         "thread_event": True,

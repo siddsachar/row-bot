@@ -2016,6 +2016,7 @@ def complete_parent_pass(
     except Exception:
         logger.debug("Could not touch parent thread after checkpoint pass", exc_info=True)
     if not foreground:
+        _keep_waiting_messages(final_row)
         _tell_open_pages(final_row)
         _deliver_once(
             final_row,
@@ -2308,10 +2309,14 @@ def route_parent_steering(
             ).fetchone()
         finally:
             conn.close()
+        from row_bot.threads import admitted_human_metadata
+
+        # Read now: a pass that is running saves the chat as it read it, without this message.
         record_thread_event(
             str(orchestration["id"]), kind="parent_steering", content=text,
             source_event_id=source_event_id,
-            payload={"incoming_generation_id": str(incoming_generation_id), "message_id": str(message_id)},
+            payload={"incoming_generation_id": str(incoming_generation_id), "message_id": str(message_id),
+                     "message_extra": admitted_human_metadata(parent_thread_id, message_id)},
             request_wake=False,
         )
         if existing is None:
@@ -2807,7 +2812,8 @@ def _run_parent_thread(orchestration_id: str) -> None:
                     else _format_thread_events(orchestration, [event])
                 ),
                 "source_event_id": event.source_event_id,
-                "message_id": str(event.payload.get("message_id") or "") if event.kind == "parent_steering" else "",
+                **({key: event.payload[key] for key in ("message_id", "message_extra") if event.payload.get(key)}
+                   if event.kind == "parent_steering" else {}),
             }
             for event in events
         ]
@@ -3826,6 +3832,26 @@ def _run_synthesis(orchestration_id: str) -> None:
     finally:
         with _SERVICE_LOCK:
             _SYNTHESIS_THREADS.pop(orchestration_id, None)
+
+
+def _keep_waiting_messages(orchestration: Mapping[str, Any]) -> None:
+    """Put back what the person sent while the pass ran: it saved the chat as it read it, without them."""
+    from langchain_core.messages import HumanMessage
+
+    from row_bot import threads
+
+    thread_id = str(orchestration.get("parent_thread_id") or "")
+    waiting = [event for event in pending_thread_events(str(orchestration.get("id") or ""))
+               if event.kind == "parent_steering" and event.payload.get("message_id")]
+    if not waiting:
+        return
+    with threads.checkpoint_mutation(thread_id):
+        kept = {str(getattr(message, "id", "")) for message in threads.get_latest_checkpoint_messages(thread_id)}
+        lost = [HumanMessage(content=event.content, id=event.payload["message_id"],
+                             additional_kwargs=dict(event.payload.get("message_extra") or {}))
+                for event in waiting if event.payload["message_id"] not in kept]
+        if lost:
+            threads.append_checkpoint_messages(thread_id, lost)
 
 
 def _tell_open_pages(orchestration: Mapping[str, Any]) -> None:
