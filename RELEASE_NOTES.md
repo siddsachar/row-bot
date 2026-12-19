@@ -211,6 +211,10 @@ it.
   reload. (#1577)
 - **Writing while an agent works** - your message is no longer shown twice, or marked as interrupted although Row-Bot
   answered it. (#1577)
+- **Goals with agents** - a goal whose agents finished after the reply did every step twice at once, which used up its
+  turns and paid models twice as fast. It now takes one step at a time, and you see each one in the chat. (#1579)
+- **A no stays a no** - when you decline an action while an agent is still at work, Row-Bot now only tells you what the
+  agent found when it ends, and doesn't take the work up again. (#1580)
 - **Memory search** - without its search model, the notice now says to download it, instead of promising that it catches
   up by itself. (#1576)
 - **Needs you** - an app package that won't load no longer empties Needs you on Home. It's listed there, beside
@@ -363,6 +367,9 @@ it.
   by itself. If it can't be made, its row says why. (#1571)
 - **The sidebar in a narrow window** - in a window just over 1,024 pixels wide, its button opens it over the chat
   instead of doing nothing, and it's open again once the window is wide. (#1571)
+- **Messages from other chats take one line** - "Received a message from" or "Received a reply from" and the chat's
+  name. Open the line to read it all. A long task given to an agent folds the same way. (#1578)
+- **Chats answer each other once** - a chat asked something by another chat no longer sends its answer twice. (#1578)
 - **Line endings on Windows** - saving over a file keeps its line endings. Files with Unix line endings were turned into
   Windows ones. (#1496)
 - **Memory and document search** - faster on Windows, where each search also took about 250 MB of memory for a moment.

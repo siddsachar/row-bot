@@ -1750,12 +1750,17 @@ def _format_thread_events(
     events: Sequence[ThreadEvent],
     *,
     limit: int = 24000,
+    declined: bool = False,
 ) -> str:
     """Create bounded factual context, not user-facing narration."""
 
     blocks = [
         "Thread orchestration events for the same parent turn.",
         f"Original objective: {orchestration.get('root_objective', '')}",
+        "The person said no to an action in this turn, so it stopped there and no tools are available now. "
+        "Tell them in a line or two what the event facts below found. Don't go on with the work, and don't "
+        "suggest another way to do what they declined."
+        if declined else
         "Continue as the original parent. Use the event facts below, delegate "
         "later work if useful, and answer the user naturally.",
     ]
@@ -2029,7 +2034,7 @@ def complete_parent_pass(
             _answer_linked(final_row, "completed", reply=text)
     if waiting and _parent_wake_ready(orchestration_id):
         request_parent_wake(orchestration_id)
-    if not waiting:
+    if not waiting and not foreground:  # A turn the surface runs itself moves its goal on when it ends.
         _notify_surface_completion(final_row, text)
     return ParentPassResult(
         orchestration_id=orchestration_id,
@@ -2133,6 +2138,21 @@ def turn_goes_on(parent_thread_id: str, *, paused: str, generation_id: str) -> N
             "WHERE parent_thread_id = ? AND parent_generation_id = ? "
             f"AND status IN ({', '.join('?' for _ in statuses)})",
             (generation_id, parent_thread_id, paused, *statuses),
+        )
+
+
+def turn_declined(parent_thread_id: str, generation_id: str) -> None:
+    """The person said no and the turn ends there: agents still working are reported when they end, and the work
+    isn't taken up again (``_run_parent_thread``)."""
+
+    orchestration = get_generation_orchestration(parent_thread_id, generation_id)
+    if not orchestration:
+        return
+    with contextlib.closing(_conn()) as conn, conn:
+        conn.execute(
+            "UPDATE agent_orchestrations SET continuation_state_json = ? WHERE id = ?",
+            (_json_text({**(orchestration.get("continuation_state_json") or {}), "declined": True}),
+             str(orchestration["id"])),
         )
 
 
@@ -2770,6 +2790,9 @@ def _run_parent_thread(orchestration_id: str) -> None:
                 conn.close()
             return
         continuation = orchestration.get("continuation_state_json") or {}
+        if any(event.kind == "parent_steering" for event in events):
+            continuation.pop("declined", None)  # The person wrote since: their message goes on as any other.
+        declined = bool(continuation.get("declined"))
         saved_config = continuation.get("config")
         config = copy.deepcopy(saved_config) if isinstance(saved_config, dict) else {
             "configurable": {}
@@ -2811,7 +2834,7 @@ def _run_parent_thread(orchestration_id: str) -> None:
                 "content": (
                     event.content
                     if event.kind == "parent_steering"
-                    else _format_thread_events(orchestration, [event])
+                    else _format_thread_events(orchestration, [event], declined=declined)
                 ),
                 "source_event_id": event.source_event_id,
                 **({key: event.payload[key] for key in ("message_id", "message_extra") if event.payload.get(key)}
@@ -2824,9 +2847,11 @@ def _run_parent_thread(orchestration_id: str) -> None:
             for name in continuation.get("enabled_tool_names") or []
             if str(name or "").strip()
         ]
-        context = _format_thread_events(orchestration, events)
+        context = _format_thread_events(orchestration, events, declined=declined)
         executor = _PARENT_EXECUTOR or _default_parent_executor
-        output = executor(orchestration, context, enabled_tools, config)
+        # An empty list alone still leaves plugins and connected apps.
+        output = executor(orchestration, context, enabled_tools, config if not declined else {
+            **config, "configurable": {**(config.get("configurable") or {}), "tool_allowlist": []}})
         # Event-only Goal/workflow starts establish a fresh logical turn once.
         # Later waves must resume the budget checkpointed by that first pass.
         config.setdefault("configurable", {}).pop("thread_event_new_turn", None)

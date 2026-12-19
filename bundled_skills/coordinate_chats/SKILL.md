@@ -34,8 +34,8 @@ few lines, then start. Being asked to coordinate is the go-ahead: don't ask agai
 
 ## 2. One chat for each independent piece
 
-- `conversation_start` for a piece that is real work and needs nothing from the others. A small piece is done here, or
-  by a helper.
+- `conversation_start` (by that name, with a title and a message) for a piece that is real work and needs nothing from
+  the others. A small piece is done here, or by a helper.
 - Two chats never write the same file. For code, `own_copy=true` gives a chat its own Git worktree and branch.
 - A piece that needs another's result starts when that result is here.
 
