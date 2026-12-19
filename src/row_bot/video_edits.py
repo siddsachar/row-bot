@@ -1160,25 +1160,30 @@ def view(edit: VideoEdit) -> dict[str, Any]:
 def summary(edit: VideoEdit) -> str:
     """The tool result's first line: ``Video edit edit-…: …`` (the chat's card follows it by that id), and a saved
     video's output (``media_sources.identity``)."""
+    from row_bot.tools.vision_tool import pictures_unseen
+
     head = f"Video edit {edit.edit_id}: "
     if edit.status == "saved" and edit.moments:
         lines = [f"{index}. {clock(start)}–{clock(end)}" + (f" “{moment_words(text)}”" if text else "")
                  for index, (start, end, text) in enumerate(edit.moments, start=1)]
         said = any(text for _start, _end, text in edit.moments)
+        look = pictures_unseen() or ("Look at them with analyze_image, "
+                                     f"files=['{edit.edit_id}'], to find what's shown")
         return (head + f"found {len(edit.moments)} moments in {edit.summary.removeprefix('Moments in ')}, each a shot "
                 "or a stretch of what's said" + ("" if said else " (no speech was heard)") + ":\n" + "\n".join(lines)
-                + f"\nA frame of each is in this chat's files (working files): look at them with analyze_image, "
-                f"files=['{edit.edit_id}'], to find what's shown. Cut to a moment by its times: a video scene's start "
-                "and end, or edit_video trim.")
+                + f"\nA frame of each is in this chat's files (working files). {look}. Cut to a moment by its times: "
+                "a video scene's start and end, or edit_video trim.")
     if edit.status == "saved" and edit.kind == "frames":
         moments = ", ".join(clock(moment) for moment in edit.frame_times[:12])
         stem = Path(edit.output_name).stem or "frame"
         first, last = ((edit.frame_names[0], edit.frame_names[-1]) if edit.frame_names
                        else (f"{stem}-01.jpg", f"{stem}-{len(edit.frame_refs):02d}.jpg"))
+        unseen = pictures_unseen()
+        look = unseen or f"Look at them with analyze_image, files=['{edit.edit_id}']"
+        small = "." if unseen else ": name one to read small text."
         return (head + f"saved {len(edit.frame_refs)} frames (at {moments}) to this chat's files as working files "
-                "(the person doesn't see them). Look at them with analyze_image, files=['" + edit.edit_id + "']. "
-                f"Each is also a full-size still ({first} to {last}, or {edit.edit_id}/{first}): name one to read "
-                "small text.")
+                f"(the person doesn't see them). {look}. "
+                f"Each is also a full-size still ({first} to {last}, or {edit.edit_id}/{first}){small}")
     if edit.status == "saved":
         from row_bot.recordings import size_words
 

@@ -53,6 +53,7 @@ def studio(tmp_path, monkeypatch, reload_for_data_dir):
     from row_bot.developer import runtime
     from row_bot.tools import approval_gate, registry
     from row_bot.tools import video_editing_tool as video_tool
+    from row_bot.tools import vision_tool
     from row_bot.video_editing import VideoInfo
 
     chat = threads.create_thread("Demo", seed_default_skills=False)
@@ -110,6 +111,9 @@ def studio(tmp_path, monkeypatch, reload_for_data_dir):
     monkeypatch.setattr("row_bot.tool_outputs.current_thread_id", lambda: state.chat)
     monkeypatch.setattr(approval_gate, "current_approval_mode", lambda: state.mode)
     monkeypatch.setattr("langgraph.types.interrupt", lambda payload: state.asked.append(payload) or state.answer)
+    state.cannot_see = ""  # Why Vision can't look at pictures; empty when it can.
+    monkeypatch.setattr(vision_tool, "_get_vision_service",
+                        lambda: SimpleNamespace(cannot_see=lambda: state.cannot_see))
     state.finish = finish
     state.edit = lambda **kwargs: video_tool._edit_video(**kwargs)
     state.edits = video_edits
@@ -342,6 +346,16 @@ def test_a_second_edits_stills_are_named_as_saved_and_read_by_name_or_by_their_e
     assert frame.ref == theirs.frame_refs[2]
     with pytest.raises(media_sources.SourceError, match="has 3 frames"):
         media_sources.resolve(f"{second}/frame-09.jpg", studio.chat)
+
+
+def test_frames_nobody_can_look_at_are_not_offered_to_analyze_image(studio):
+    studio.cannot_see = "Vision is disabled. Enable it in Settings › Models."
+
+    result = studio.edit(action="frames", inputs=["demo.mp4"], count=3)
+
+    assert ": saved 3 frames (at 0:01, 0:03, 0:05)" in result and "frame-01.jpg to frame-03.jpg" in result
+    assert "analyze_image" not in result
+    assert "Nobody has seen what they show" in result
 
 
 def test_many_frames_are_picked_in_one_read_of_the_video(studio):
