@@ -1436,6 +1436,7 @@ def test_v2_user_steering_and_child_completion_share_ordered_parent_inbox(
             "role": "human",
             "content": "Prioritize the Windows behavior in the final answer.",
             "source_event_id": "steering:later-user-message",
+            "message_id": "later-user-message",  # The chat's own copy: the pass adds no second one.
         }
     ]
 
