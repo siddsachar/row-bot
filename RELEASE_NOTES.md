@@ -147,9 +147,9 @@ it.
 - **Row-Bot coordinates several chats** - ask for it ("Coordinate this: three chats, each writes a section") and Row-Bot
   plans the pieces, starts a chat for each, checks what comes back and reports to you. Results come back by themselves,
   and so does a line saying why when a chat fails or is stopped. A busy chat reads a new message at its next step. It
-  starts chats only when you ask for that.
+  starts chats only when you ask for that. (#1584)
 - **Chats, beside the chat** - the details beside a chat list the chats it runs: what each is doing now, what it waits
-  for and the last thing it said, with Stop beside each that is still going.
+  for and the last thing it said, with Stop beside each that is still going. (#1584)
 - **Send feels instant** - a sent message leaves the composer at once with its bubble. Only a slow send says it's
   sending, and a failed send puts your text back. (#1434)
 - **Changing a few lines of a file** - Row-Bot now edits part of a text file in place. The rest of the file, its
