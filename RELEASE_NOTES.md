@@ -241,7 +241,7 @@ it.
 - **Buddy's Stop button** - the red Stop on Buddy's pill has the same shape as the buttons beside it. (#1501)
 - **Embedded parts of a website** - in Row-Bot's browser, a payment form, map, video or sign-in box from another site
   shows at its right size. It could be laid out up to twice as wide, with part of it cut off. Designs open in a sandbox
-  take clicks there too.
+  take clicks there too. (#1585)
 - **A sandbox's approvals and questions** - Approve, Deny or a choice in your main chat reaches the sandbox the first
   time; the same card no longer comes back. The card now says what you approve: the file, the command or the address. A
   request that changed while its card was up is asked again, and the card says so. (#1503)
