@@ -2027,7 +2027,7 @@ def complete_parent_pass(
         _tell_voice(final_row, text)
     if waiting and _parent_wake_ready(orchestration_id):
         request_parent_wake(orchestration_id)
-    if not waiting:
+    if not waiting and not foreground:  # A turn the surface runs itself moves its goal on when it ends.
         _notify_surface_completion(final_row, text)
     return ParentPassResult(
         orchestration_id=orchestration_id,

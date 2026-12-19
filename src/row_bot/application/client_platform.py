@@ -2056,6 +2056,7 @@ class ClientPlatformService:
             notes_calls: set[str] = set()
             after_notes = False  # The words after its notes are a new step, a new paragraph.
             used_tools = False
+            answered_later = False  # By the turn that waits for its agents.
             error_text = ""  # A provider limit here makes a goal wait (B244).
             sign_in = ""  # Why, when its model isn't signed in: trying again can't help.
             started_goal = None
@@ -2173,8 +2174,10 @@ class ClientPlatformService:
                         if event[0] == "done":
                             status = "completed"
                             final_text = str(event[1] or "") if len(event) > 1 else ""
-                        elif event[0] == "orchestration_waiting" and event[1].get("output_kind") == "steering":
-                            status, handle.handed_over = "completed", True
+                        elif event[0] == "orchestration_waiting":
+                            answered_later = True
+                            if event[1].get("output_kind") == "steering":
+                                status, handle.handed_over = "completed", True
                         elif event[0] == "interrupt":
                             status = "waiting_approval"
                         elif event[0] == "provider_refusal":
@@ -2213,15 +2216,14 @@ class ClientPlatformService:
                         recheck_after_failed_turn(model_ref)
                     except Exception:
                         _LOG.warning("Monitor could not recheck the model after a failed turn", exc_info=True)
-                if status != "completed" or not handle.handed_over:  # The waiting turn's answer is the goal's step.
-                    with _turn_end_step(conversation_id, "the goal's step"):
-                        after_platform_turn(conversation_id, generation_id=generation_id, status=status,
-                                            assistant_text=final_text, last_reply=last_reply, model_ref=model_ref,
-                                            goal_id=str((started_goal or {}).get("id") or ""),
-                                            error_text=error_text,
-                                            followup_kind=followup.kind if followup is not None else "",
-                                            followup_depth=followup.depth if followup is not None else 0,
-                                            used_tools=used_tools, service=self)
+                with _turn_end_step(conversation_id, "the goal's step"):
+                    after_platform_turn(conversation_id, generation_id=generation_id, status=status,
+                                        assistant_text=final_text, last_reply=last_reply, model_ref=model_ref,
+                                        goal_id=str((started_goal or {}).get("id") or ""),
+                                        error_text=error_text,
+                                        followup_kind=followup.kind if followup is not None else "",
+                                        followup_depth=followup.depth if followup is not None else 0,
+                                        used_tools=used_tools, answered_later=answered_later, service=self)
                 with _turn_end_step(conversation_id, "the workflow's run"):
                     # A workflow's run moves on when its turn ends: its next message, or its outcome (F31).
                     from row_bot.workflow_turns import after_turn as after_workflow_turn, run_answer as answer_of
