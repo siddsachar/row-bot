@@ -1567,7 +1567,8 @@ def _exchange_text(item: Any, exchange: Any, *, went_on: bool) -> str:
                          "decision, by what they asked you for.")
         else:
             lines.append(f"It waits on the person, {waiting.kind} {waiting.approval_id}: {waiting.title}{what}. "
-                         f"answer with approval={waiting.approval_id} and your decision asks them first.")
+                         f"Call answer now with approval={waiting.approval_id} and your decision: it asks the person "
+                         "itself when it has to, so don't ask them separately.")
     reply = " / ".join(line.strip() for line in exchange.reply.splitlines() if line.strip())
     lines.append(f'"{item.name}" sandbox replied: «{reply}»' if reply else f'"{item.name}" sandbox has no reply yet.')
     return "\n".join(lines)

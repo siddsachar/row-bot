@@ -442,6 +442,39 @@ def private_data_refusal() -> str:
     return "" if registry.get_tool_config("shell", "allow_data_folder", False) is True else PRIVATE_DATA_REFUSAL
 
 
+# This computer's own names for itself, as a command writes them; from a container, the computer it runs on.
+_THIS_COMPUTER = re.compile(
+    r"(?<![\w.-])(?:127(?:\.\d{1,3}){1,3}|(?:[\w-]+\.)*localhost|0(?:\.0){1,3}|0(?=:\d)|\[::1?\]|::1)(?![\w-]|\.\w)"
+    r"|\[::ffff:127\.[\d.]+\]", re.IGNORECASE)
+_CONTAINERS_COMPUTER = re.compile(r"(?<![\w.-])host\.docker\.internal(?![\w-]|\.\w)", re.IGNORECASE)
+OUTSIDE_REFUSAL = (
+    "BLOCKED: this command reaches the Row-Bot this sandbox belongs to, or another of its sandboxes, which a "
+    "sandbox never does, whatever anyone approves. Work with what is in this sandbox."
+)
+
+
+def outside_refusal(command: str, *, container: bool = False) -> str:
+    """In a sandbox: why a command that names this computer with the port of the Row-Bot that made it, or of another
+    of its sandboxes, doesn't run, whatever anyone approves; "" for any other command, and outside a sandbox. Its own
+    port and other local servers stay open to it. A guard that reads the command as written: that Row-Bot's own
+    sign-in is what protects it."""
+    from row_bot.sandboxes import HOST_PORT_ENV, outside_ports
+
+    ports = outside_ports()
+    if not ports:
+        return ""
+    elsewhere = False
+    for found in (_CONTAINERS_COMPUTER if container else _THIS_COMPUTER).finditer(command):
+        own = re.match(r"\.?:(\d{1,5})(?!\d)", command[found.end():])
+        if own and int(own[1]) in ports:
+            return OUTSIDE_REFUSAL
+        elsewhere = elsewhere or own is None
+    # Named without a port of its own, that may stand anywhere else in the command.
+    named = HOST_PORT_ENV.lower() in command.lower() or any(
+        int(number) in ports for number in re.findall(r"(?<![\d.])\d{2,5}(?![\d.]*\d)", command))
+    return OUTSIDE_REFUSAL if elsewhere and named else ""
+
+
 def _slashes(text: str) -> str:
     return re.sub(r"/+", "/", text.lower().replace("\\", "/"))
 
@@ -467,8 +500,11 @@ def private_data_reach(command: str, cwd: str | os.PathLike[str] | None = None) 
 
 def _names_private_data(command: str) -> bool:
     """The data folder named in full, by its variable, or as a ".row-bot" word of its own."""
+    from row_bot.sandboxes import SANDBOX_OF_ENV, is_sandbox
+
     text = _slashes(command)
-    if APP_DATA_DIR_ENV.lower() in text or SERVER_SECRETS_DIR_ENV.lower() in text:
+    named = (APP_DATA_DIR_ENV, SERVER_SECRETS_DIR_ENV, *((SANDBOX_OF_ENV,) if is_sandbox() else ()))
+    if any(name.lower() in text for name in named):
         return True
     home = _slashes(str(Path.home()))
     text = _HOME_REFERENCES.sub(lambda _match: home, text)
@@ -614,6 +650,8 @@ def classify_command(
         ``'blocked'``.
     """
     cmd = command.strip()
+    if outside_refusal(cmd):
+        return "blocked"
 
     # Multi-line commands: classify each line, take the most severe.
     if '\n' in cmd:
@@ -1383,7 +1421,7 @@ class ShellTool(BaseTool):
         classification = classify_command(command, extra)
 
         if classification == "blocked":
-            return (
+            return outside_refusal(command) or (
                 f"🚫 BLOCKED: This command matches a blocked pattern and "
                 f"cannot be executed: {command}"
             )
@@ -1522,10 +1560,10 @@ class ShellTool(BaseTool):
             return f"Error: the folder {where} doesn't exist. Pass an existing folder, or leave it out to use {session.cwd}."
 
         # Classified exactly like run_command; the variables' values count as part of the command.
-        classification = classify_command(
-            "\n".join([command, *variables.values()]), self._get_extra_blocked(), cwd=where)
+        whole = "\n".join([command, *variables.values()])
+        classification = classify_command(whole, self._get_extra_blocked(), cwd=where)
         if classification == "blocked":
-            return (
+            return outside_refusal(whole) or (
                 f"🚫 BLOCKED: This command matches a blocked pattern and "
                 f"cannot be executed: {command}"
             )

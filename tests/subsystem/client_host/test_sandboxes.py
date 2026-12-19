@@ -1104,8 +1104,8 @@ def test_send_talks_to_its_row_bot_and_quotes_the_reply_with_its_name(talking):
     assert said.splitlines() == [
         f"In the \"Demo\" sandbox ({box}), a new chat chat-1: the next send goes on there unless chat is "
         "new.",
-        "It waits on the person, approval appr-1: Send an email: To customer@example.test. answer with "
-        "approval=appr-1 and your decision asks them first.",
+        "It waits on the person, approval appr-1: Send an email: To customer@example.test. Call answer now "
+        "with approval=appr-1 and your decision: it asks the person itself when it has to, so don't ask them separately.",
         '"Demo" sandbox replied: «Three orders came in; one reply is ready to send.»',
     ]
     assert "Sandbox box-" not in said, "a reply is no sandbox step: no card of its own"

@@ -1074,6 +1074,8 @@ def run_workspace_command(
                 root=root,
                 workspace_id=workspace_id,
             )
+    if refused := _outside_refusal(command, workspace, root):
+        return refused
     decision = decide_action(approval_mode, action)  # type: ignore[arg-type]
     if decision.requires_approval and detected_test and getattr(workspace, "execution_mode", "") == "docker":
         decision = ApprovalDecision("allow", "The project's detected commands run in the sandbox without asking.")
@@ -1145,6 +1147,15 @@ def run_workspace_command(
     )
 
 
+def _outside_refusal(command: str, workspace: object | None, root: pathlib.Path) -> CommandResult | None:
+    """In a sandbox, a command that reaches the Row-Bot that made it, as the shell tool refuses one."""
+    from row_bot.tools.shell_tool import outside_refusal
+
+    refused = outside_refusal(command, container=getattr(workspace, "execution_mode", "") == "docker")
+    return CommandResult(command=command, cwd=str(root), returncode=None, stderr=refused,
+                         decision=ApprovalDecision("block", refused)) if refused else None
+
+
 @_records_checks
 def run_workspace_shell_command(
     workspace_path: str,
@@ -1183,6 +1194,8 @@ def run_workspace_shell_command(
             root=root,
             workspace_id=workspace_id,
         )
+    if refused := _outside_refusal(command, workspace, root):
+        return refused
     if getattr(workspace, "execution_mode", "") != "docker":
         reach = Reach.NO if is_private_data_path(root) else private_data_reach(command, root)
         if reach is Reach.YES and (refused := private_data_refusal()):
@@ -1438,6 +1451,8 @@ def start_workspace_process(
         if workspace is not None and workspace.execution_mode == "docker":
             from row_bot.developer.sandbox_runtime import start_docker_sandbox_process
 
+            if refused := _outside_refusal(command, workspace, root):
+                return refused
             outcome = start_docker_sandbox_process(workspace, command, thread_id=thread_id)
             return CommandResult(
                 command=command,
@@ -1450,6 +1465,8 @@ def start_workspace_process(
                 sandbox_backend=outcome.sandbox_backend,
             )
 
+    if refused := _outside_refusal(command, None, root):
+        return refused
     state = launch_tracked_process(root, split_command(command), command)
     return CommandResult(command=command, cwd=str(root), returncode=0 if not state.code else None,
         stdout=f"Started PID {state.process.pid}" if not state.code else "", decision=decision,

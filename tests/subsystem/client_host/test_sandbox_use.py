@@ -7,6 +7,7 @@ after a no everything the sandbox waits on is their own card, as before.
 from __future__ import annotations
 
 import asyncio
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -497,6 +498,69 @@ def test_a_sandbox_never_reads_private_data_whatever_its_setting_says(home, monk
     assert shell_tool.private_data_refusal() == ""
     monkeypatch.setenv(sandboxes.SANDBOX_ENV, "1")
     assert "a sandbox never does" in shell_tool.private_data_refusal()
+
+
+@pytest.fixture
+def inside(home, monkeypatch, tmp_path):  # noqa: F811
+    """This Row-Bot is a sandbox on port 62500, made by one on 62001 that has another sandbox on 62002."""
+    for box, port in (("box-00000001", 62_500), ("box-00000002", 62_002)):
+        folder = tmp_path / "maker" / "sandboxes" / box
+        folder.mkdir(parents=True)
+        (folder / "sandbox.json").write_text(json.dumps({"port": port}), encoding="utf-8")
+    monkeypatch.setenv(sandboxes.SANDBOX_ENV, "1")
+    monkeypatch.setenv(sandboxes.SANDBOX_OF_ENV, str(tmp_path / "maker"))
+    monkeypatch.setenv(sandboxes.HOST_PORT_ENV, "62001")
+    monkeypatch.setattr("row_bot.app_port.get_app_port", lambda: 62_500)
+    return tmp_path
+
+
+REACHES_OUT = [
+    "curl http://127.0.0.1:62001/app-v2/", "curl localhost:62002", "curl http://[::1]:62001/", "curl 0.0.0.0:62001",
+    "curl http://127.1:62001", "curl http://0:62001", "curl http://app.localhost:62001/", "nc -z localhost 62001",
+    "Test-NetConnection -ComputerName 127.0.0.1 -Port 62002", "echo start\ncurl -s http://LOCALHOST:62001/api",
+    "python -c \"import http.client as h; h.HTTPConnection('localhost', 62001).request('GET', '/')\"",
+    "curl http://localhost:$env:ROW_BOT_SANDBOX_HOST_PORT/",
+]
+
+
+@pytest.mark.parametrize("command", REACHES_OUT)
+def test_a_sandboxs_commands_never_reach_the_row_bot_that_made_it(inside, monkeypatch, command):
+    """Whatever anyone approves: run or kept running, in the shell or a code folder."""
+    from row_bot import background_processes
+    from row_bot.developer import runtime
+    from row_bot.tools.shell_tool import ShellTool
+
+    monkeypatch.setattr(approval_gate, "current_approval_mode", lambda: "full")
+    monkeypatch.setattr("langgraph.types.interrupt", lambda _card: pytest.fail("nobody is asked"))
+    for module, name in ((background_processes, "start"), (background_processes, "run_command"),
+                         (runtime, "launch_tracked_process"), (runtime, "run_cancellable_subprocess")):
+        monkeypatch.setattr(module, name, lambda *_a, **_k: pytest.fail("it ran"))
+    shell, folder = ShellTool(), str(inside)
+
+    said = [shell.execute(command), shell.start_process(command, folder=folder)]
+    for run in (runtime.run_workspace_command, runtime.run_workspace_shell_command, runtime.start_workspace_process):
+        said.append(run(folder, command, "full", workspace_id="", thread_id="t", confirmed=True).stderr)
+    assert all("which a sandbox never does" in answer for answer in said), said
+
+
+def test_a_sandboxs_own_port_and_other_local_servers_stay_open_to_its_commands(inside, monkeypatch):
+    from row_bot.tools.shell_tool import classify_command, outside_refusal
+
+    for command in ("curl http://127.0.0.1:62500/app-v2/", "curl http://localhost:5173/", "npm run dev -- --port 62001",
+                    "curl https://example.com:62001/", "curl localhost:5173 --max-time 62001", "echo 62001",
+                    "curl http://127.0.0.1:620011/"):
+        assert outside_refusal(command) == "" and classify_command(command) != "blocked", command
+    # A container's own address is its own; the computer it runs on has a name there.
+    assert outside_refusal("curl http://localhost:62001/", container=True) == ""
+    assert "never does" in outside_refusal("curl http://host.docker.internal:62001/", container=True)
+    monkeypatch.delenv(sandboxes.SANDBOX_ENV)
+    assert all(outside_refusal(command) == "" for command in REACHES_OUT), "only a sandbox is held to this"
+
+
+def test_a_sandboxs_command_that_names_the_real_folder_by_its_variable_reads_private_data(inside):
+    from row_bot.tools.shell_tool import classify_command
+
+    assert classify_command("cat $ROW_BOT_SANDBOX_OF/threads.db") == "private_data"
 
 
 def test_the_person_takes_it_back_on_the_sandboxs_own_row(service, person):  # noqa: F811
