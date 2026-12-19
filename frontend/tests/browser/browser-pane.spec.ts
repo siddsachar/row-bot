@@ -1,4 +1,4 @@
-import type { Page, TestInfo } from '@playwright/test';
+import type { Page, Request, TestInfo } from '@playwright/test';
 import { assertNoOverflow, expect, screenshot, test } from './evidence';
 import { fixtureHeaders } from './surface-helpers';
 import { composer, newConversation, revealContext } from './unified-helpers';
@@ -510,6 +510,57 @@ test('a turn using the browser shows live in the chat, then asks before paying',
   await expect(
     transcript.getByText(/Booked: a plumber comes tomorrow/),
   ).toBeVisible();
+});
+
+test('a card approves with the pane popped out beside it', async ({
+  page,
+  context,
+}, info) => {
+  test.skip(info.project.name.endsWith('phone'), 'windows side by side');
+  // A browser allows six connections to one address, all its windows
+  // together. The pane, the step and the card each held one, so the pop-out
+  // took the last and no request of either window was answered.
+  const held = new Set<Request>();
+  context.on('request', (request) => {
+    if (/\/(events|live)$/.test(new URL(request.url()).pathname))
+      held.add(request);
+  });
+  context.on('requestfinished', (request) => held.delete(request));
+  context.on('requestfailed', (request) => held.delete(request));
+
+  await page.setViewportSize(DESKTOP);
+  const conversation = await newConversation(page);
+  await openPane(page);
+  await composer(page).fill('n12 claim fixture');
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  const waiting = { ...RUNNING, waiting: 'Waiting for your OK in the chat' };
+  await paint(page, conversation, waiting, 'checkout');
+  const released = await page.request.post('/__n12_fixture/release', {
+    headers: fixtureHeaders(),
+    data: { conversation_id: conversation },
+  });
+  expect(released.ok()).toBe(true);
+  const card = page.getByRole('complementary', {
+    name: 'Approval required: Pay on homecover.example?',
+  });
+  // The card's picture and the pane's, from one stream.
+  await expect(card.locator('.browser-thumb img')).toBeVisible();
+  const live = { name: 'Live page: Make a claim · 1 of 5' };
+  await expect(pane(page).getByRole('img', live)).toBeVisible();
+
+  const popped = await context.newPage();
+  await popped.setViewportSize(DESKTOP);
+  await popped.goto(`/app-v2/browser/${encodeURIComponent(conversation)}`);
+  await expect(pane(popped).getByRole('img', live)).toBeVisible();
+  await card.getByRole('button', { name: 'Approve', exact: true }).click();
+  await expect(
+    page
+      .getByRole('log', { name: 'Conversation' })
+      .getByText(/Booked: a plumber comes tomorrow/),
+  ).toBeVisible();
+  // Each window: its chat's events and one picture.
+  await expect.poll(() => held.size).toBe(4);
+  await popped.close();
 });
 
 test('Settings › Browser lists the signed-in sites with Sign out', async ({
