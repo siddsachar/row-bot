@@ -119,8 +119,14 @@ it('shows what other chats left for a workflow run under its line, and why it di
   const [line, held, failure] = screen.getAllByRole('note');
   expect(line).toHaveTextContent('Scheduled run · 6 Nov, 08:31');
   expect(held).toHaveTextContent(
-    'From ⚡ Growth | Daily results' + 'Downloads rose 8% this week.',
+    /^Received a message from ⚡ Growth \| Daily results$/,
   );
+  fireEvent.click(
+    within(held).getByRole('button', {
+      name: 'Message from ⚡ Growth | Daily results',
+    }),
+  );
+  expect(held).toHaveTextContent('Downloads rose 8% this week.');
   expect(
     within(held).getByRole('link', { name: '⚡ Growth | Daily results' }),
   ).toHaveAttribute('href', '/conversations/results-chat');
@@ -128,6 +134,73 @@ it('shows what other chats left for a workflow run under its line, and why it di
     "The run didn't finish" + 'The provider is busy.',
   );
   expect(screen.queryByRole('article')).toBeNull();
+});
+
+const noted = (note: string, text: string, more: object = {}) =>
+  ({
+    id: `user:submission:${note}`,
+    message_id: note,
+    role: 'user',
+    note,
+    blocks: [{ id: 'b', type: 'markdown', text }],
+    tool_call_ids: [],
+    tool_call_id: '',
+    ...more,
+  }) as unknown as TranscriptRow;
+
+it('shows a reply from another chat as one line that opens to the whole message', () => {
+  const row = noted(
+    'linked',
+    '## Findings\n\n- The build is **green**\n- Two tests were slow',
+    { linked_from: { id: 'b', title: 'Build watch', kind: 'reply' } },
+  );
+  render(
+    <MemoryRouter>
+      <TranscriptMessage row={row} conversationId="conversation-a" />
+    </MemoryRouter>,
+  );
+  const stub = screen.getByRole('note');
+  expect(stub).toHaveTextContent(/^Received a reply from Build watch$/);
+  expect(screen.getByRole('link', { name: 'Build watch' })).toHaveAttribute(
+    'href',
+    '/conversations/b',
+  );
+  const toggle = screen.getByRole('button', { name: 'Reply from Build watch' });
+  expect(toggle).toHaveAttribute('aria-expanded', 'false');
+
+  fireEvent.click(toggle);
+  expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  expect(screen.getByRole('heading', { name: 'Findings' })).toBeVisible();
+  expect(screen.getAllByRole('listitem')).toHaveLength(2);
+  expect(screen.getByText('green').tagName).toBe('STRONG');
+
+  fireEvent.click(toggle);
+  expect(stub).toHaveTextContent(/^Received a reply from Build watch$/);
+});
+
+it.each([
+  ['agent_task', 'Task from the parent conversation'],
+  ['agent_guidance', 'Message from the parent conversation'],
+])('folds a long %s away and keeps a short one in full', (note, title) => {
+  const long = `Read every file in the folder.\n${'Then compare them. '.repeat(40)}`;
+  const { unmount } = render(
+    <TranscriptMessage row={noted(note, long)} conversationId="agent-a" />,
+  );
+  expect(screen.getByRole('note')).toHaveTextContent(new RegExp(`^${title}$`));
+  fireEvent.click(screen.getByRole('button', { name: title }));
+  expect(screen.getByRole('note')).toHaveTextContent('Then compare them.');
+  unmount();
+
+  render(
+    <TranscriptMessage
+      row={noted(note, 'Check the totals.')}
+      conversationId="agent-a"
+    />,
+  );
+  expect(screen.getByRole('note')).toHaveTextContent(
+    `${title}Check the totals.`,
+  );
+  expect(screen.queryByRole('button', { name: title })).toBeNull();
 });
 
 /** Audio the test ends by hand, standing in for the browser's player. */

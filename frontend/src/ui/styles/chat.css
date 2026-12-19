@@ -960,6 +960,52 @@ button.conversation-waiting-chip:hover {
 .activity-disclosure[open] > .activity-summary .activity-chevron {
   transform: rotate(180deg);
 }
+/* A message from another chat: the same line, with a link in it. The button
+   covers the line, and the link sits above it. */
+.message-stub {
+  grid-template-columns: minmax(0, 1fr);
+  margin: 12px 0;
+}
+.message-stub .activity-summary {
+  position: relative;
+}
+.message-stub a {
+  position: relative;
+  z-index: 1;
+  color: var(--text-link);
+}
+.message-stub-toggle {
+  display: inline-grid;
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+.message-stub-toggle::after {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  content: '';
+}
+.message-stub-toggle:focus-visible {
+  outline: none;
+}
+.message-stub .activity-summary:has(> .message-stub-toggle:focus-visible) {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+.message-stub-toggle[aria-expanded='true'] .activity-chevron {
+  transform: rotate(180deg);
+}
+.message-stub-body {
+  width: 100%;
+  min-width: 0;
+  padding-inline-start: 12px;
+  border-inline-start: 2px solid var(--border-subtle);
+  color: var(--text-secondary);
+}
 .activity-spinner {
   animation: chat-spin 0.9s linear infinite;
 }
