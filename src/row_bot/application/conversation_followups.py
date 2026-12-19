@@ -515,7 +515,8 @@ def live_goal(conversation_id: str) -> dict[str, Any] | None:
 def after_platform_turn(conversation_id: str, *, generation_id: str, status: str,
                         assistant_text: str, model_ref: str, goal_id: str = "",
                         error_text: str = "", followup_kind: str = "", service: Any = None,
-                        last_reply: str = "", followup_depth: int = 0, used_tools: bool = False) -> None:
+                        last_reply: str = "", followup_depth: int = 0, used_tools: bool = False,
+                        answered_later: bool = False) -> None:
     """Advance the conversation's goal after one of its turns ended.
 
     Completed turns count toward the goal and may schedule the next step;
@@ -525,7 +526,8 @@ def after_platform_turn(conversation_id: str, *, generation_id: str, status: str
     still counts, so the card reads "Done · Turn 3 of 3". A provider limit
     with a reset time makes the goal wait instead (``error_text``). A goal
     that looks done and has a check runs its check now instead of a next
-    turn (B3).
+    turn (B3). With ``answered_later`` the turn waits for its agents: the
+    answer that comes when they end is the goal's step (``after_agents_ended``).
     """
     from row_bot import goals
     if goal_id:
@@ -543,9 +545,11 @@ def after_platform_turn(conversation_id: str, *, generation_id: str, status: str
                                  assistant_text=assistant_text, model_override=model_ref)
             except Exception:
                 _LOG.exception("Counting the goal's last turn failed for %s", conversation_id)
-        else:
+        elif not answered_later:
             _carry_on(conversation_id, status=status, assistant_text=assistant_text, followup_kind=followup_kind,
                       last_reply=last_reply, depth=followup_depth, used_tools=used_tools)
+        return
+    if status == "completed" and answered_later:
         return
     try:
         if status == "completed":
@@ -647,24 +651,36 @@ def start_goal_check(service: Any, conversation_id: str, goal: dict[str, Any]) -
 
 
 def _after_goal_check(service: Any, conversation_id: str, decision: Any) -> None:
-    if not decision.should_continue or not decision.goal:
-        return
+    if decision.should_continue and decision.goal:
+        _next_goal_turn(service, conversation_id, decision, after="its check",
+                        doing=f" · fixing what {decision.goal.get('check_command')} reported")
+
+
+def after_agents_ended(service: Any, conversation_id: str, decision: Any, *, model_ref: str) -> None:
+    """The answer that came when the turn's agents ended was the goal's step: run its check or its next turn."""
+    if decision.goal and decision.goal.get("check_state") == "pending":
+        start_goal_check(service, conversation_id, decision.goal)
+    elif decision.should_continue and decision.goal:
+        _next_goal_turn(service, conversation_id, decision, after="its agents ended", model_ref=model_ref)
+
+
+def _next_goal_turn(service: Any, conversation_id: str, decision: Any, *, after: str, doing: str = "",
+                    model_ref: str = "") -> None:
     from row_bot import goals
     from row_bot.application.client_platform import _COMMAND_LOCK
 
     goal = decision.goal
-    followup = Followup(kind="goal", prompt=decision.continuation_prompt,
-                        note=f"{goal_note(goal)} · fixing what {goal.get('check_command')} reported",
+    followup = Followup(kind="goal", prompt=decision.continuation_prompt, note=f"{goal_note(goal)}{doing}",
                         goal_id=str(goal.get("id") or ""))
-    # A turn that is still finishing (or one the person started) goes first: the fix turn follows it.
+    # A turn that is still finishing (or one the person started) goes first: this one follows it.
     with _COMMAND_LOCK:
         if service.registry.active(conversation_id):
             schedule(conversation_id, followup)
             return
-        started = start(service, conversation_id, followup)
+        started = start(service, conversation_id, followup, model_ref=model_ref)
     if started is None:
         goals.set_goal_status(str(goal["id"]), "paused",
-                              reason="The goal couldn't continue after its check. Choose a model, then resume it.",
+                              reason=f"The goal couldn't continue after {after}. Choose a model, then resume it.",
                               verdict="paused", expected_revision=int(goal.get("revision") or 0))
 
 

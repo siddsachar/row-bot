@@ -27,16 +27,22 @@ def chat(platform, monkeypatch):  # noqa: F811
 
     monkeypatch.setattr(client_platform, "client_platform_service", platform)
 
+    helpers: list[str] = []
+
     @tool
-    def start_helper(config: RunnableConfig) -> str:
-        """Start one helper."""
+    def start_helper(config: RunnableConfig, quick: bool = False) -> str:
+        """Start one helper; a quick one nobody waits for is done at once."""
+        helper = f"helper-{len(helpers) + 1}"
+        helpers.append(helper)
         group = orchestrator.create_or_get_orchestration(
             parent_thread_id=CHAT, parent_generation_id=config["configurable"]["generation_id"],
             root_objective="Finish the film.", model_ref="fixture/model", approval_mode="block",
             runtime_surface="normal_chat", orchestration_version=2)
-        agent_runs.create_agent_run(run_id="helper", status="running", parent_thread_id=CHAT,
-                                    thread_id="helper-thread", prompt="Find the music", model_override="fixture/model")
-        orchestrator.register_member(group["id"], "helper", required=True)
+        agent_runs.create_agent_run(run_id=helper, status="running", parent_thread_id=CHAT,
+                                    thread_id=f"{helper}-thread", prompt="Find the music", model_override="fixture/model")
+        orchestrator.register_member(group["id"], helper, required=not quick)
+        if quick:
+            agent_runs.finish_agent_run(helper, "completed", summary="Found the music.")
         return "Started."
 
     model = ScriptedModel(responses=[asks(call("start_helper", "c1")), says("I asked Music to look."),
@@ -56,7 +62,7 @@ def chat(platform, monkeypatch):  # noqa: F811
                 assert handle.producer_done.wait(10)
 
         def helper_ends(self) -> None:
-            agent_runs.finish_agent_run("helper", "completed", summary="Found the music.")
+            agent_runs.finish_agent_run(helpers[-1], "completed", summary="Found the music.")
 
         def shown(self) -> list[tuple[str, str]]:
             """What a page that is already open holds: nothing here reads the saved chat again."""
@@ -83,8 +89,8 @@ def chat(platform, monkeypatch):  # noqa: F811
     chat.send("Finish the film", "first")
     assert chat.shows("I asked Music to look.")
     yield chat
-    [group] = orchestrator.list_orchestrations(parent_thread_id=CHAT)
-    orchestrator.wait_for_parent(group["id"], timeout=10)
+    for group in orchestrator.list_orchestrations(parent_thread_id=CHAT):
+        orchestrator.wait_for_parent(group["id"], timeout=10)
 
 
 def test_an_open_chat_shows_the_answer_that_comes_when_the_agent_ends(chat):
@@ -143,3 +149,33 @@ def test_a_goal_goes_on_after_a_message_handed_to_the_waiting_turn(chat, monkeyp
     chat.send("Please use a piano", "second")
     assert chat.shows("First late answer.")
     assert goals.get_goal(goal["id"])["status"] == "active"
+
+
+@pytest.mark.parametrize("quick", [False, True], ids=["ends-after-the-reply", "ends-during-the-turn"])
+def test_a_goal_takes_one_step_at_a_time_when_its_helper_ends(chat, monkeypatch, quick):
+    """Two things moved the goal on, its turn and its helper's end: every step was asked twice, at once."""
+    from row_bot import goals
+
+    chat.helper_ends()
+    assert chat.shows("First late answer.")
+    monkeypatch.setattr(goals, "_verify_goal", lambda *_args, **_kwargs: {"verdict": "continue", "reason": "More to do."})
+    chat.model.seen.clear()
+    late = [] if quick else [says("Step one.")]
+    chat.model.responses, chat.model.i = [
+        asks(call("start_helper", "c2", quick=quick)), says("Step one." if quick else "Music is looking."), *late,
+        says("Step two."), says("Step three."), says("A step too many.")], 0
+    goal = goals.start_goal(CHAT, "Finish the film", max_turns=3)
+    chat.send("Work on the goal", "second")
+    if not quick:
+        assert goals.get_goal(goal["id"])["turns_used"] == 0  # The answer with the helper's result is the step.
+        chat.helper_ends()
+
+    assert chat.shows("Step three.")
+    until = time.monotonic() + 10
+    while goals.get_goal(goal["id"])["status"] == "active" and time.monotonic() < until:
+        time.sleep(0.02)
+    done = goals.get_goal(goal["id"])
+    assert (done["status"], done["turns_used"]) == ("paused", 3)  # At its limit of three turns.
+    assert [text for role, text in chat.shown() if role == "assistant" and text.startswith(("Step", "A step"))] == [
+        "Step one.", "Step two.", "Step three."]
+    assert len(chat.model.seen) == (4 if quick else 5)
