@@ -2,17 +2,22 @@ import { useContext, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Circle,
+  CircleStop,
   ExternalLink,
   Hourglass,
+  MessageSquare,
   MessageSquareShare,
+  Play,
   Square,
   Workflow,
   X,
 } from 'lucide-react';
-import type { TaskSummary } from '../../api/types';
+import { clientError } from '../../api/errors';
+import type { ConversationLinkView, TaskSummary } from '../../api/types';
 import { useLiveUpdate } from '../../live';
 import { useClientState, useRuntime } from '../../runtime';
-import { IconButton } from '../../ui/primitives';
+import { useOverlay } from '../../ui/overlays';
+import { Button, Hint, IconButton } from '../../ui/primitives';
 import { When } from '../../ui/When';
 import { runStatus, scheduleWords } from '../home/home-format';
 import {
@@ -33,12 +38,22 @@ import {
   editTitle,
   useVideoEdits,
 } from './video-edits';
+import {
+  AGENT_STATE_WORDS,
+  AgentStatus,
+  agentLive,
+  type AgentState,
+} from './agent-status';
+import { stepLine } from './DelegatedActivity';
 import { useWaits, waitHow, WatchCard } from './Waits';
+
+/** How many ended chats the list shows before "Show all". */
+const SHOWN_CHATS = 6;
 
 /**
  * What a conversation has going on beside its turns, in Conversation details
  * (5.3.1): what it waits for, what runs for it, its workflow, and the
- * conversations it is linked to. Each section shows only when it has
+ * other chats it runs. Each section shows only when it has
  * something; each line has its one action.
  */
 export function ContextLive({ conversationId }: { conversationId: string }) {
@@ -47,7 +62,7 @@ export function ContextLive({ conversationId }: { conversationId: string }) {
       <WaitingSection conversationId={conversationId} />
       <RunningSection conversationId={conversationId} />
       <WorkflowSection conversationId={conversationId} />
-      <LinkedSection conversationId={conversationId} />
+      <ChatsSection conversationId={conversationId} />
     </>
   );
 }
@@ -260,56 +275,193 @@ function WorkflowSection({ conversationId }: { conversationId: string }) {
   );
 }
 
-function LinkedSection({ conversationId }: { conversationId: string }) {
+/** "2 results waiting": what came before Row-Bot closed and isn't read yet. */
+function waitingWords(results: number, messages: number) {
+  const count = results + messages;
+  const noun = messages ? 'message' : 'result';
+  return count ? `${count} ${noun}${count === 1 ? '' : 's'} waiting` : '';
+}
+
+/** What a chat is doing, in one line after its state. */
+function chatLine(link: ConversationLinkView) {
+  if (link.waiting) return waitingWords(0, link.waiting);
+  if (link.state === 'working') return link.step ? stepLine(link.step) : '';
+  return link.state === 'waiting' ? link.waits_on : link.last;
+}
+
+/** The chats this one runs (started or messaged) and the one that started it, with what each is doing now. */
+function ChatsSection({ conversationId }: { conversationId: string }) {
+  const { controller } = useRuntime();
+  const { notify } = useOverlay();
   const state = useClientState();
   const navigate = useNavigate();
-  const row = state.conversations.find(({ id }) => id === conversationId);
-  const from = row?.started_from
-    ? state.conversations.find(({ id }) => id === row.started_from)
-    : undefined;
-  const started = state.conversations.filter(
-    (other) => other.started_from === conversationId,
+  const [links, setLinks] = useState<ConversationLinkView[]>([]);
+  const [readAt, setReadAt] = useState(0);
+  const [all, setAll] = useState(false);
+  const [unread, setUnread] = useState('');
+  const [busy, setBusy] = useState(false);
+  // The chats the person is stopping, until the server says so itself.
+  const [stopped, setStopped] = useState<readonly string[]>([]);
+  useLiveUpdate(['links', 'conversations', 'approvals'], () =>
+    setReadAt(Date.now()),
   );
-  if (!row?.started_from && !started.length) return null;
-  const links = [
-    ...(row?.started_from
-      ? [
-          {
-            id: row.started_from,
-            name: from?.title || 'The conversation that started this one',
-            meta: 'Started this one',
-          },
-        ]
-      : []),
-    ...started.map((other) => ({
-      id: other.id,
-      name: other.title || 'Untitled',
-      meta: 'Started from here',
-    })),
-  ];
+  useEffect(() => {
+    setLinks([]);
+    setAll(false);
+    setUnread('');
+  }, [conversationId]);
+  useEffect(() => {
+    const abort = new AbortController();
+    // A read that fails keeps what is shown; the next change reads again.
+    controller.conversationLinks(conversationId, abort.signal).then(
+      (page) => {
+        if (!page || abort.signal.aborted) return;
+        setLinks(page.items);
+        setUnread(waitingWords(page.results ?? 0, page.messages ?? 0));
+      },
+      () => undefined,
+    );
+    return () => abort.abort();
+  }, [controller, conversationId, readAt]);
+
+  const open = (id: string) =>
+    navigate(`/conversations/${encodeURIComponent(id)}`);
+  const row = state.conversations.find(({ id }) => id === conversationId);
+  const from = row?.started_from;
+  const chats = links
+    .filter(
+      (link) =>
+        link.conversation_id && Object.hasOwn(AGENT_STATE_WORDS, link.state),
+    )
+    .map((link) => ({ link, state: link.state as AgentState }))
+    .sort((a, b) => Number(agentLive(b.state)) - Number(agentLive(a.state)));
+  if (!from && !chats.length && !unread) return null;
+  const live = chats.filter((chat) => agentLive(chat.state)).length;
+  const shown = all ? chats : chats.slice(0, Math.max(live, SHOWN_CHATS));
+
+  async function stop(link: ConversationLinkView) {
+    const id = link.conversation_id!;
+    setStopped((ids) => [...ids, id]);
+    try {
+      await controller.stopOther(id);
+      setLinks((items) =>
+        items.map((item) =>
+          item.conversation_id === id ? { ...item, stopping: true } : item,
+        ),
+      );
+      setReadAt(Date.now());
+    } catch (cause) {
+      notify(clientError(cause).message, 'warning');
+    } finally {
+      setStopped((ids) => ids.filter((other) => other !== id));
+    }
+  }
+  async function readWaiting() {
+    setBusy(true);
+    try {
+      await controller.intent(
+        conversationId,
+        'conversation.link.continue',
+        {},
+        controller.getSnapshot().conversation?.revision ?? '0',
+      );
+    } catch (cause) {
+      notify(clientError(cause).message, 'warning');
+    } finally {
+      setBusy(false);
+    }
+  }
   return (
     <section
       className="context-rail-section context-live"
-      aria-labelledby="context-linked"
+      aria-labelledby="context-chats"
     >
-      <h3 id="context-linked">Linked conversations</h3>
+      <h3 id="context-chats">Chats</h3>
       <ul className="context-live-list">
-        {links.map((link) => (
-          <li key={link.id} className="context-live-item">
+        {unread && (
+          <li className="context-live-item">
+            <Hourglass size={14} aria-hidden />
+            <span className="context-live-text">
+              <span className="context-live-name">{unread}</span>
+              <span className="context-live-meta">
+                Read with your next message
+              </span>
+            </span>
+            <IconButton
+              size="sm"
+              label="Continue now"
+              disabled={busy}
+              onClick={() => void readWaiting()}
+            >
+              <Play size={14} aria-hidden />
+            </IconButton>
+          </li>
+        )}
+        {from && (
+          <li className="context-live-item">
             <MessageSquareShare size={14} aria-hidden />
             <button
               type="button"
               className="context-live-link"
-              onClick={() =>
-                navigate(`/conversations/${encodeURIComponent(link.id)}`)
-              }
+              onClick={() => open(from)}
             >
-              <span className="context-live-name">{link.name}</span>
-              <span className="context-live-meta">{link.meta}</span>
+              <span className="context-live-name">
+                {state.conversations.find(({ id }) => id === from)?.title ||
+                  'The conversation that started this one'}
+              </span>
+              <span className="context-live-meta">Started this one</span>
             </button>
           </li>
-        ))}
+        )}
+        {shown.map(({ link, state: now }) => {
+          const stopping =
+            agentLive(now) &&
+            (link.stopping || stopped.includes(link.conversation_id!));
+          const line = stopping ? '' : chatLine(link);
+          const word = stopping ? 'Stopping…' : AGENT_STATE_WORDS[now];
+          return (
+            <li
+              key={link.link_id}
+              className="context-live-item"
+              data-state={now}
+            >
+              <MessageSquare size={14} aria-hidden />
+              <Hint label={line ? `${link.title}: ${line}` : link.title}>
+                <button
+                  type="button"
+                  className="context-live-link"
+                  data-stop={agentLive(now) || undefined}
+                  aria-label={[link.title, word, line]
+                    .filter(Boolean)
+                    .join(', ')}
+                  onClick={() => open(link.conversation_id!)}
+                >
+                  <span className="context-chat-head">
+                    <span className="context-live-name">{link.title}</span>
+                    <AgentStatus state={now} label={word} />
+                  </span>
+                  {line && <span className="context-live-meta">{line}</span>}
+                </button>
+              </Hint>
+              {agentLive(now) && (
+                <IconButton
+                  size="sm"
+                  label={`Stop ${link.title}`}
+                  disabled={stopping}
+                  onClick={() => void stop(link)}
+                >
+                  <CircleStop size={15} aria-hidden />
+                </IconButton>
+              )}
+            </li>
+          );
+        })}
       </ul>
+      {shown.length < chats.length && (
+        <Button variant="ghost" onClick={() => setAll(true)}>
+          Show all {chats.length}
+        </Button>
+      )}
     </section>
   );
 }

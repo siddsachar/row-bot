@@ -3948,6 +3948,7 @@ export class HttpTransport implements ClientTransport {
     cursor: string,
     signal: AbortSignal,
     notices?: wire.NoticePosition,
+    live?: boolean,
   ) {
     return wire.observeEvents(
       this.base,
@@ -3956,6 +3957,7 @@ export class HttpTransport implements ClientTransport {
       cursor,
       signal,
       notices,
+      live,
     );
   }
   poll(

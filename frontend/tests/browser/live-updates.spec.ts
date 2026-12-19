@@ -1,4 +1,4 @@
-import type { Locator, Page, TestInfo } from '@playwright/test';
+import type { Locator, Page, Request, TestInfo } from '@playwright/test';
 import {
   assertNoOverflow,
   expect,
@@ -7,7 +7,12 @@ import {
   writeEvidence,
 } from './evidence';
 import { fixtureHeaders } from './surface-helpers';
-import { blockFixtureServiceWorkers, dismissNotices } from './unified-helpers';
+import {
+  blockFixtureServiceWorkers,
+  composer,
+  dismissNotices,
+  newConversation,
+} from './unified-helpers';
 
 /*
  * B407 · One push channel for background state. A workflow run the scheduler
@@ -197,4 +202,50 @@ test('a desktop window reloaded on a Home tab binds again without the reconnecti
   await page.setViewportSize(PHONE);
   await expect(status).toBeEmpty();
   await views(page, info, 'reload-no-pill-phone');
+});
+
+test('four windows showing a chat each still get an answer', async ({
+  page,
+  context,
+}, info) => {
+  test.skip(info.project.name.endsWith('phone'), 'windows side by side');
+  // A browser allows six connections to one address, all its windows
+  // together. A window held two, so a third one left none for any request.
+  const held = new Set<Request>();
+  context.on('request', (request) => {
+    if (/^\/api\/v1\/(events|live)$/.test(new URL(request.url()).pathname))
+      held.add(request);
+  });
+  context.on('requestfinished', (request) => held.delete(request));
+  context.on('requestfailed', (request) => held.delete(request));
+
+  await newConversation(page);
+  const windows = [page];
+  for (let opened = 1; opened < 4; opened++) {
+    const next = await context.newPage();
+    windows.push(next);
+    await next.goto(page.url());
+    await expect(composer(next)).toBeVisible();
+  }
+  await expect.poll(() => held.size).toBe(4);
+
+  await composer(windows[3]!).fill('Which window is this?');
+  await composer(windows[3]!).press('Enter');
+  // Answered there, and every other window shows it as it comes.
+  for (const open of windows)
+    await expect(
+      open.locator('article.message:not(.message-user)').first(),
+    ).toBeVisible();
+  // Each window's own next request is answered too.
+  for (const open of windows)
+    expect(
+      await open.evaluate(async () => {
+        const answer = await fetch('/app-v2/', {
+          cache: 'no-store',
+          signal: AbortSignal.timeout(5000),
+        });
+        return answer.status;
+      }),
+    ).toBe(200);
+  for (const open of windows.slice(1)) await open.close();
 });

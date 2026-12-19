@@ -28,14 +28,16 @@ browser_wait_for: 512
 calculate: 727
 check_process: 467
 clone_repository: 608
-conversation_links: 205
-conversation_send: 858
-conversation_start: 904
+conversation_links: 215
+conversation_read: 432
+conversation_send: 887
+conversation_start: 1325
+conversation_stop: 386
 create_chart: 1950
 create_code_folder: 424
 create_design: 636
 custom_tool_builder: 1823
-delegate_work: 1739
+delegate_work: 1744
 delete_memory: 304
 developer_apply_patch: 477
 developer_commit_changes: 476
@@ -119,8 +121,8 @@ transcribe: 447
 update_memory: 921
 use_code_folder: 413
 video: 13230
-wait_for: 1944
-wait_stop: 259
+wait_for: 1920
+wait_stop: 252
 waits: 160
 wiki_export_conversation: 344
 wiki_read: 397
@@ -136,4 +138,4 @@ workspace_read_file: 644
 workspace_write_file: 716
 youtube_search: 660
 youtube_transcript: 725
-TOTAL (138 tools): 100927
+TOTAL (140 tools): 102179

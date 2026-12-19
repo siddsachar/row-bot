@@ -27,8 +27,27 @@ def test_a_conversations_proposals_are_read_with_their_state(service, monkeypatc
     assert page.status_code == 200, page.text
     assert page.json()["items"] == [{"link_id": proposal["id"], "title": "Make the demo video",
                                      "conversation_id": None, "state": "proposed", "proposed": True,
-                                     "mode": "fresh"}]
+                                     "started": False, "mode": "fresh"}]
     assert missing.status_code == 404
+
+
+def test_what_waits_since_before_row_bot_closed_is_counted(service, monkeypatch):  # noqa: F811
+    from row_bot import linked_conversations, threads
+    from row_bot.application import client_platform
+
+    monkeypatch.setattr(client_platform, "client_platform_service", service)
+    monkeypatch.setattr(linked_conversations, "_SCHEMA_READY", None)
+    monkeypatch.setattr(linked_conversations, "_KEPT", set())
+    chat, part = (threads.create_thread(name, seed_default_skills=False) for name in ("Launch", "Part 1"))
+    linked_conversations._insert(source_id=chat, target_id=part, kind="message", status="queued", message="Use blue.")
+    linked_conversations._insert(source_id=part, target_id=chat, kind="reply", status="queued", message="It's in.")
+    linked_conversations.recover(service)
+    with _client(service) as client:
+        _, headers = bootstrap(client)
+        page = client.get(f"/api/v1/conversations/{chat}/links", headers=headers).json()
+
+    assert (page["results"], page.get("messages", 0)) == (1, 0)
+    assert page["items"][0]["waiting"] == 1
 
 
 def test_a_proposed_conversations_card_reads_its_state_after_background_reads_use_up_their_budget(
@@ -60,3 +79,53 @@ def test_a_proposed_conversations_card_reads_its_state_after_background_reads_us
 
     assert page.status_code == 200, page.text
     assert page.json()["items"][0]["state"] == "proposed"
+
+
+# The list shows one line of plain text, so none of these marks reach it; names written as code stay whole.
+SAID = """## Three shops so far:
+
+- **Cheapest:** 35.50 in `prices.md`
+
+| Shop | Price |
+|---|---:|
+| A_1 | **40** |
+
+See [the page](https://example.com/a) and `__init__.py`.
+
+```python
+def __init__(self): 2 * 3 * 4
+```
+"""
+
+
+def test_a_started_conversation_is_read_with_its_step_and_last_words_under_a_long_name(service, monkeypatch):  # noqa: F811
+    from types import SimpleNamespace
+
+    from langchain_core.messages import AIMessage, HumanMessage
+
+    from row_bot import linked_conversations, threads
+    from row_bot.application import client_platform
+    from row_bot.coordinated_chats import note_step
+
+    monkeypatch.setattr(client_platform, "client_platform_service", service)
+    monkeypatch.setattr(linked_conversations, "_SCHEMA_READY", None)
+    chat = threads.create_thread("Launch", seed_default_skills=False)
+    part = threads.create_thread("Research " * 40, seed_default_skills=False)
+    threads.append_checkpoint_messages(part, [HumanMessage("Find prices.", id="m1"),
+                                              AIMessage(SAID, id="m2")])
+    linked_conversations._insert(source_id=chat, target_id=part, kind="started", status="working", title="Research")
+    handle = SimpleNamespace(conversation_id=part, started_at=1_766_000_000.0, step=None, status="running")
+    note_step(handle, {"name": "web_search", "args": {"query": "keyboard prices", "limit": 5}})
+    with _client(service) as client:
+        _, headers = bootstrap(client)
+        with monkeypatch.context() as working:
+            working.setattr(service.registry, "active", lambda conversation_id=None: [handle])
+            page = client.get(f"/api/v1/conversations/{chat}/links", headers=headers)
+
+    assert page.status_code == 200, page.text
+    [item] = page.json()["items"]
+    assert (item["state"], item["started"], item["last"]) == (
+        "working", True, "Three shops so far: Cheapest: 35.50 in prices.md Shop · Price A_1 · 40 See the page and "
+                         "__init__.py. def __init__(self): 2 * 3 * 4")
+    assert item["step"]["tool"] == "web_search" and "keyboard" not in str(item["step"]), "a search's words stay there"
+    assert item["since"].startswith("2025-12-1") and len(item["title"]) <= 160

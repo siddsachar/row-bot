@@ -3821,15 +3821,16 @@ def create_router(
 
     @router.get("/conversations/{conversation_id}/links")
     async def conversation_links(conversation_id: str, request: Request) -> JSONResponse:
-        """The conversations this one started or proposed, with their state (5.3.1 C)."""
+        """The conversations this one started, proposed or messaged, with what each is doing."""
         # Its card is in the chat the person is looking at: a view read, never behind background reads.
         await session(request, lane="view")
         await call(service._metadata, conversation_id)
-        from row_bot.linked_conversations import links
+        from row_bot.linked_conversations import links, unread
 
         cards = await call(links, conversation_id)
         items = [{key: value for key, value in card.items() if key != "kind"} for card in cards]
-        return await respond(request, dto.ConversationLinkPage, {"schema_version": 1, "items": items})
+        waiting = await call(unread, conversation_id)
+        return await respond(request, dto.ConversationLinkPage, {"schema_version": 1, "items": items, **waiting})
 
     @router.get("/conversations/{conversation_id}/steering")
     async def steering_view(
@@ -12946,15 +12947,23 @@ def create_router(
         cursor: str,
         notices_after: int = 0,
         notices_epoch: str | None = None,
+        live: bool = False,
     ) -> StreamingResponse:
+        """A conversation's events and the background notices; with ``live``, the app-wide revisions too.
+
+        A browser allows six connections to one address, its windows counted together, so a window showing a
+        conversation hears everything on this one and opens no ``/live`` beside it.
+        """
         current = await session(request, lane="observation")
         sub = security.subscription(current, subscription_id)
         security.decode_cursor(sub, cursor)
         security.enter_stream(sub)
+        from row_bot.application import live_updates
         from row_bot.application.app_notices import app_notices
 
         async def stream() -> Any:
             position = cursor
+            live_sent: tuple[str, int] | None = None
             notice_position = (
                 _notices_after(notices_after, notices_epoch)
                 if notices_epoch is not None
@@ -12975,6 +12984,9 @@ def create_router(
                         if notice_position is not None
                         else []
                     )
+                    frame = live_updates.live_updates.frame() if live else None
+                    if frame and live_sent == (frame["epoch"], frame["revision"]):
+                        frame = None
                     # Access is checked before anything is sent, and every half second while nothing
                     # is: a revoked session's stream still ends well within a second, and an open page
                     # no longer reads the access store eight times a second (5.3.1).
@@ -12982,6 +12994,7 @@ def create_router(
                         result["snapshot_required"]
                         or result["events"]
                         or notices
+                        or frame
                         or security.clock() - checked >= 0.5
                     ):
                         security.session(
@@ -13011,11 +13024,14 @@ def create_router(
                     # Background notices ride the same stream as their own
                     # frames; they never move the conversation cursor.
                     for notice in notices:
-                        frame = dto.NoticeFrame(
+                        notice_frame = dto.NoticeFrame(
                             notices_epoch=app_notices.epoch, notice=notice.view()
                         )
-                        yield "event: notice\ndata: " + frame.model_dump_json() + "\n\n"
+                        yield "event: notice\ndata: " + notice_frame.model_dump_json() + "\n\n"
                         notice_position = notice.id
+                    if frame:
+                        yield _live_event(frame if live_sent else _with_baseline(frame, current))
+                        live_sent = (frame["epoch"], frame["revision"])
                     position = result["cursor"]
                     if security.clock() - heartbeat >= 15:
                         yield ": heartbeat\n\n"
@@ -13041,8 +13057,12 @@ def create_router(
 
     # App-wide live updates (B407): which background state changed, as topic
     # names and revisions only; clients read the state itself through the
-    # APIs above. One stream per window, a long poll where a proxy holds the
-    # stream back. Bursts within a tick reach a client as one frame.
+    # APIs above. One stream per window showing no conversation (a conversation's
+    # own stream carries them), a long poll where a proxy holds the stream back.
+    # Bursts within a tick reach a client as one frame.
+    def _live_event(frame: dict) -> str:
+        return "event: live\ndata: " + dto.LiveFrame.model_validate(frame).model_dump_json(exclude_unset=True) + "\n\n"
+
     def _with_baseline(frame: dict, current: Any) -> dict:
         """A window's first frame, with where things stood as it signed in (same server process only)."""
         baseline = current.live_baseline
@@ -13071,8 +13091,7 @@ def create_router(
                         if baseline and sent is None:
                             frame = _with_baseline(frame, current)
                         sent = (frame["epoch"], frame["revision"])
-                        yield ("event: live\ndata: "
-                               + dto.LiveFrame.model_validate(frame).model_dump_json(exclude_unset=True) + "\n\n")
+                        yield _live_event(frame)
                         heartbeat = security.clock()
                     elif security.clock() - heartbeat >= 15:
                         yield ": heartbeat\n\n"

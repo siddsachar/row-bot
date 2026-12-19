@@ -125,7 +125,7 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
             tool_id = fixture_id(identity + ":tool")
             append_checkpoint_messages(thread_id, [AIMessage(content="", id=fixture_id(identity + ":assistant-tool"),
                                       tool_calls=[{"id": tool_id, "name": "fixture_action", "args": {}}])])
-            yield "tool_call", "fixture_action"
+            yield "tool_call", {"id": tool_id, "name": "fixture_action", "args": {}}
             yield "interrupt", [{"__interrupt_id": fixture_id(identity + ":approval"), "tool": "fixture_action",
                                   "description": "Approve the synthetic fixture action", "args": {}}]
             return

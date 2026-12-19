@@ -1023,7 +1023,7 @@ export class ClientController {
       this.unsavedDrafts.clear();
       this.update({ handshake, status: 'ready' });
       this.firstScreenIn(FIRST_SCREEN_LONGEST_MS);
-      if (this.visible && this.liveUpdates) this.live.start();
+      this.startLive();
       await this.drainRetiredSubscriptions(authentication, signal);
       if (this.disposed || authentication !== this.authenticationNumber) return;
       // Library and selected history are independent authenticated reads. A
@@ -1626,6 +1626,17 @@ export class ClientController {
     }
   }
 
+  /** Hear app-wide updates on a stream of their own, unless the open conversation's brings them (a moment's grace). */
+  private startLive(): void {
+    if (
+      this.visible &&
+      this.online &&
+      this.liveUpdates &&
+      !this.disposed &&
+      this.state.handshake
+    )
+      this.live.start(this.state.selectedConversationId ? 1000 : 0);
+  }
   private stopObservation(terminal = false): void {
     this.observer?.abort();
     this.observer = null;
@@ -1929,6 +1940,8 @@ export class ClientController {
     };
     const alive = () =>
       !signal.aborted && !this.disposed && ticket === this.selectionNumber;
+    // Until this conversation's stream brings the app-wide updates.
+    this.startLive();
     try {
       while (alive()) {
         try {
@@ -1987,8 +2000,13 @@ export class ClientController {
               cursor,
               signal,
               this.noticePosition,
+              this.liveUpdates,
             )) {
               if (!alive()) return;
+              if ('live' in record) {
+                this.live.carry(record.live);
+                continue;
+              }
               if ('notice' in record) {
                 this.receiveNotices(record.notice.notices_epoch, [
                   record.notice.notice,
@@ -2015,6 +2033,7 @@ export class ClientController {
             }
             if (!alive()) return;
             if (subscription) throw networkFailure('stream disconnected');
+            this.startLive();
           } else {
             this.update({ connection: 'poll', status: 'ready', error: null });
             const page = validateWire<import('./types').EventPage>(
@@ -2081,6 +2100,8 @@ export class ClientController {
           }
         } catch (error) {
           if (!alive() || aborted(error)) return;
+          this.live.lost();
+          this.startLive();
           const safe = clientError(error);
           if (safe.recovery === 'authenticate' || safe.recovery === 'update') {
             this.failed(error);
@@ -2119,6 +2140,8 @@ export class ClientController {
     } catch (error) {
       if (alive()) this.failed(error);
     } finally {
+      // Another conversation's stream may have taken over by now.
+      if (!this.observer || this.observer.signal === signal) this.startLive();
       acknowledgements?.close();
       if (
         subscription &&
@@ -3063,11 +3086,18 @@ export class ClientController {
     this.query(() => this.transport.pages?.(conversationId, signal));
   page = (pageId: string, signal?: AbortSignal) =>
     this.query(() => this.transport.page?.(pageId, signal));
-  /** The conversations one started or proposed, with their state (5.3.1 C). */
+  /** The conversations one started, proposed or messaged, with what each is doing. */
   conversationLinks = (conversationId: string, signal?: AbortSignal) =>
     this.query(() =>
       this.transport.conversationLinks?.(conversationId, signal),
     );
+  /** Stop a chat that isn't the open one: read first, as its revision moves while it works. */
+  stopOther = async (conversationId: string) => {
+    const { revision } = await this.query(() =>
+      this.transport.getConversation(conversationId),
+    );
+    return this.intent(conversationId, 'conversation.stop', {}, revision);
+  };
   /** The person's ticks and sent choices on this chat's answer components (F3). */
   answerState = (conversationId: string, signal?: AbortSignal) =>
     this.query(() => this.transport.answerState?.(conversationId, signal));
@@ -6342,8 +6372,7 @@ export class ClientController {
     if (visible) this.scheduleRecovery();
     // A window shown again reads every topic it missed meanwhile.
     if (!visible) this.live.stop();
-    else if (this.state.handshake && this.online && this.liveUpdates)
-      this.live.start();
+    else this.startLive();
     if (!visible) {
       this.stopObservation();
       this.update({ connection: 'none' });

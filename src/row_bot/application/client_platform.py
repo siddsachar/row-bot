@@ -459,8 +459,9 @@ def _accepted_app_scope(conversation_id: str) -> dict | None:
 
 @_publishes_live("approvals", "conversations")
 def _withdraw_turn_approvals(conversation_id: str, generation_id: str = "", *,
-                             only: set[str] | None = None) -> list[str]:
-    """Withdraw the conversation's waiting approvals (only one turn's, with ``generation_id``; only these, with ``only``)."""
+                             only: set[str] | None = None, reason: str = "") -> list[str]:
+    """Withdraw the conversation's waiting approvals (only one turn's, with ``generation_id``; only these, with
+    ``only``). *reason*: why, for the conversations that asked this one."""
     from row_bot.tasks import _get_conn
     withdrawn, paused = [], set()
     with closing(_get_conn()) as conn:
@@ -484,7 +485,7 @@ def _withdraw_turn_approvals(conversation_id: str, generation_id: str = "", *,
                 paused.add(str(context.get("generation_id") or ""))
         conn.commit()
     from row_bot import linked_conversations
-    linked_conversations.never_goes_on(conversation_id, paused)
+    linked_conversations.never_goes_on(conversation_id, paused, reason)
     from row_bot.agent_orchestrator import turn_never_goes_on
     turn_never_goes_on(conversation_id, paused)
     return withdrawn
@@ -621,12 +622,8 @@ class ClientPlatformService:
                 else {}
             )
             if linked:
-                # A message from another conversation (5.3.1 C): the chat shows it with where it came from, the
-                # model reads it fenced. Its note keeps it from ever counting as the person's request.
-                public_metadata = {"platform_public_content": linked["text"], "platform_note": "linked",
-                                   "row_bot_ui": {"linked_from": {
-                                       "id": linked["id"], "title": linked["title"],
-                                       "kind": "reply" if linked.get("reply") else "message"}}}
+                from row_bot.linked_conversations import shown_as  # A message from another conversation (5.3.1 C).
+                public_metadata = shown_as(linked["id"], linked["title"], linked["text"], reply=bool(linked.get("reply")))
             elif note:
                 # A server-started follow-up: the transcript shows the note,
                 # the model reads the prompt.
@@ -1492,6 +1489,11 @@ class ClientPlatformService:
             else:
                 delegated_activity.start_run(self, target, str(payload["text"]))
             return {"conversation_id": target, "revision": str(row["client_revision"]), "status": "completed"}
+        if kind == "conversation.link.continue":
+            # The person's Continue: this conversation reads what waits for it since before Row-Bot closed.
+            from row_bot.linked_conversations import go_on
+            go_on(target)
+            return {"conversation_id": target, "revision": str(row["client_revision"]), "status": "accepted"}
         if kind in {"conversation.link.start", "conversation.link.dismiss"}:
             # The person's Start or Not now on a proposed conversation (5.3.1 C).
             from row_bot import linked_conversations as linked
@@ -1738,7 +1740,8 @@ class ClientPlatformService:
             waiting = (self.projection.snapshot(conversation_id).get("generation")
                        or self._paused_approval_generation(conversation_id))
             withdrawn = stop_computer_use(conversation_id, generation_id=generation_id)
-            withdrawn += _withdraw_turn_approvals(conversation_id, generation_id)
+            from row_bot.linked_conversations import PERSON_STOPPED, followed
+            withdrawn += _withdraw_turn_approvals(conversation_id, generation_id, reason=PERSON_STOPPED)
             if generation_id:
                 # A Buddy click owns the displayed run even if a replacement
                 # has started before dispatch. Never stop that replacement or
@@ -1750,12 +1753,18 @@ class ClientPlatformService:
                 self.registry.stop(conversation_id)
                 from row_bot.application.client_queue import pause_pending
                 pause_pending(self, conversation_id)
+                if not self.registry.active(conversation_id):
+                    from row_bot.application.conversation_followups import stop_between_steps
+                    stop_between_steps(conversation_id)
             # The helpers the chat's turns started stop with it (B202), the stopped turn's only for a
             # Buddy click on that turn.
             from row_bot.agent_orchestrator import stop_thread_work
             stop_thread_work(conversation_id, generation_id)
             for handle in self.registry.active(conversation_id):
                 self.projection.publish(conversation_id, "generation.state", handle.view())
+            if followed(conversation_id):  # The chats that follow it show it stopping.
+                from row_bot.application.live_updates import publish
+                publish("links")
             if (waiting and waiting.get("approval_id") in withdrawn
                     and not self.registry.active(conversation_id)):
                 # The paused call will never run: it gets its result, and
@@ -2048,6 +2057,12 @@ class ClientPlatformService:
             paused_generation = str((approval_context or {}).get("paused_generation_id") or "")
             linked_conversations.goes_on(conversation_id, generation_id=generation_id, paused=paused_generation)
             turn_goes_on(conversation_id, generation_id=generation_id, paused=paused_generation)
+        elif followup is not None and followup.goes_on_from:
+            from row_bot import linked_conversations
+            linked_conversations.goes_on(conversation_id, generation_id=generation_id, paused=followup.goes_on_from)
+        elif followup is not None and followup.kind == "goal":
+            from row_bot import linked_conversations
+            linked_conversations.goal_goes_on(conversation_id, generation_id)
         if not resume and frozen_context is None and queue_record is None and followup is None and command_id:
             from row_bot.application.conversation_drafts import consume_admitted_draft
             try:
@@ -2179,6 +2194,9 @@ class ClientPlatformService:
                             client_queue.acknowledge_consumed(handle)
                         self.observe_event(conversation_id, event, handle)
                         _buddy_follows(conversation_id, event, handle)
+                        if event[0] == "tool_call":
+                            from row_bot.coordinated_chats import note_step
+                            note_step(handle, event[1])
                         if event[0] == "token":
                             piece = str(event[1] or "") if len(event) > 1 else ""
                             last_reply += piece
@@ -2241,14 +2259,18 @@ class ClientPlatformService:
                         recheck_after_failed_turn(model_ref)
                     except Exception:
                         _LOG.warning("Monitor could not recheck the model after a failed turn", exc_info=True)
+                # Row-Bot closing isn't the person's Stop: the next start settles the goal and what other
+                # conversations asked, with that reason.
+                closing = handle.cancel_scope.reason == "shutdown"
                 with _turn_end_step(conversation_id, "the goal's step"):
-                    after_platform_turn(conversation_id, generation_id=generation_id, status=status,
-                                        assistant_text=final_text, last_reply=last_reply, model_ref=model_ref,
-                                        goal_id=str((started_goal or {}).get("id") or ""),
-                                        error_text=error_text,
-                                        followup_kind=followup.kind if followup is not None else "",
-                                        followup_depth=followup.depth if followup is not None else 0,
-                                        used_tools=used_tools, answered_later=answered_later, service=self)
+                    if not closing:
+                        after_platform_turn(conversation_id, generation_id=generation_id, status=status,
+                                            assistant_text=final_text, last_reply=last_reply, model_ref=model_ref,
+                                            goal_id=str((started_goal or {}).get("id") or ""),
+                                            error_text=error_text,
+                                            followup_kind=followup.kind if followup is not None else "",
+                                            followup_depth=followup.depth if followup is not None else 0,
+                                            used_tools=used_tools, answered_later=answered_later, service=self)
                 with _turn_end_step(conversation_id, "the workflow's run"):
                     # A workflow's run moves on when its turn ends: its next message, or its outcome (F31).
                     from row_bot.workflow_turns import after_turn as after_workflow_turn, run_answer as answer_of
@@ -2260,8 +2282,11 @@ class ClientPlatformService:
                 with _turn_end_step(conversation_id, "linked conversations"):
                     # The reply to a message from another conversation goes back to it, and the next waiting
                     # message starts here (5.3.1 C).
-                    from row_bot.linked_conversations import after_turn as after_linked_turn
-                    after_linked_turn(conversation_id, generation_id=generation_id, status=status, reply=final_text)
+                    from row_bot.linked_conversations import CANCELLED_WHY, after_turn as after_linked_turn
+                    if not closing:
+                        after_linked_turn(
+                            conversation_id, generation_id=generation_id, status=status, reply=final_text,
+                            reason=CANCELLED_WHY.get(handle.cancel_scope.reason) or sign_in or error_text)
                 from row_bot.application.conversation_naming import after_turn
                 after_turn(self, conversation_id, status=status, reply=final_text, model_ref=model_ref)
         def start_failed(_exc: BaseException) -> None:

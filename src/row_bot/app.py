@@ -291,14 +291,21 @@ async def _repair_orchestration_recovery_batch(after_id: str = "") -> None:
 
     from row_bot.agent_orchestrator import repair_interrupted_orchestrations_batch
 
-    result = await asyncio.to_thread(
-        repair_interrupted_orchestrations_batch,
-        limit=20,
-        after_id=after_id,
-    )
+    result: dict = {}
+    try:
+        result = await asyncio.to_thread(
+            repair_interrupted_orchestrations_batch,
+            limit=20,
+            after_id=after_id,
+        )
+    except Exception:  # What conversations owe each other is still settled below.
+        logger.warning("Deferred orchestration recovery failed", exc_info=True)
     if int(result.get("processed") or 0):
         logger.info("Deferred orchestration recovery: %s", result)
-    if result.get("has_more"):
+    if not result.get("has_more"):
+        # Which agents still work is known now: the conversations waiting for them can be told.
+        await _recover_linked_conversations()
+    else:
         await asyncio.sleep(0)
         _schedule_background_task(
             _repair_orchestration_recovery_batch(
@@ -320,6 +327,16 @@ async def _continue_goals_after_restart() -> None:
     continued = await asyncio.to_thread(continue_goals_after_restart, client_platform_service)
     if continued:
         logger.info("Continued %d goal(s) after the restart", continued)
+
+
+async def _recover_linked_conversations() -> None:
+    """What conversations still owed each other when Row-Bot closed: due results and waiting messages. They are
+    delivered only after a restart Row-Bot caused, like goals."""
+
+    from row_bot.application.client_platform import client_platform_service
+    from row_bot.linked_conversations import recover
+
+    await asyncio.to_thread(recover, client_platform_service)
 
 
 async def _continue_after_computer_use_setup() -> None:

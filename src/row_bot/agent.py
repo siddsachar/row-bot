@@ -5024,14 +5024,17 @@ def _pre_model_trim(state: dict, config: dict | None = None) -> dict:
             execution.invocation_started = True
             _emit_context_event("platform_segment", {"segment_id": segment_id})
     waiting: list = []
+    linked: list = []
     steered: list = []
     if execution is not None:
         # What the person sent while this turn works is read now, as their own words (5.3.1). It is taken
         # only once this request is prepared, so a failed preparation leaves it waiting.
+        # What other conversations sent meanwhile is read after it, as theirs.
+        from row_bot import linked_conversations
         from row_bot.application.client_queue import waiting_for
-        waiting = waiting_for(execution)
-        if waiting:
-            state = {**state, "messages": [*state["messages"], *(message for *_, message in waiting)]}
+        waiting, linked = waiting_for(execution), linked_conversations.waiting_for(execution)
+        if waiting or linked:
+            state = {**state, "messages": [*state["messages"], *(message for *_, message in [*waiting, *linked])]}
     llm_messages, created, inputs, prepared = _prepare_agent_request(state, config)
     _remember_request_estimate(config, getattr(prepared, "raw_estimated_input_tokens", 0))
     # A model that sees images gets the browser page's picture right after the action that took it.
@@ -5042,7 +5045,7 @@ def _pre_model_trim(state: dict, config: dict | None = None) -> dict:
         generation_registry.check_dispatch(execution)
         from row_bot.application.client_queue import acknowledge_consumed, take
         acknowledge_consumed(execution, [str(getattr(message, "id", "") or "") for message in prepared.messages])
-        steered = take(execution, waiting)
+        steered = [*take(execution, waiting), *linked_conversations.take(execution, linked)]
         if steered:
             _emit_context_event("messages_read", {"messages": steered})
         generation_registry.check_dispatch(execution)

@@ -708,6 +708,9 @@ def set_goal_status(
     goal = get_goal(goal_id)
     if goal:
         _sync_goal_run(goal, finish_run_status=finish_run_status)
+        if status not in GOAL_ACTIVE_STATUSES:
+            from row_bot.linked_conversations import goal_ended
+            goal_ended(str(goal["thread_id"]))
     return goal
 
 
@@ -1246,9 +1249,11 @@ def after_turn(
     model_override: str = "",
     pending_approval: bool = False,
     verifier: GoalVerifier | None = None,
+    ended_at: str = "",
 ) -> GoalContinuationDecision:
-    """Evaluate an active goal after an assistant turn and maybe continue."""
-    goal = _claim_turn(thread_id, turn_id)
+    """Evaluate an active goal after an assistant turn and maybe continue. A turn that had already ended
+    (*ended_at*) when the goal was set is no step of it."""
+    goal = _claim_turn(thread_id, turn_id, ended_at)
     if not goal:
         return GoalContinuationDecision(None, False, reason="no active or already processed goal")
     if pending_approval:
@@ -1432,6 +1437,7 @@ def after_orchestration_completion(
         turn_id=f"orchestration:{orchestration_id}",
         assistant_text=assistant_text,
         model_override=str((orchestration or {}).get("model_ref") or ""),
+        ended_at=str((orchestration or {}).get("completed_at") or ""),
     )
     platform = sys.modules.get("row_bot.application.client_platform")
     if platform is not None and (orchestration or {}).get("runtime_surface") in {"normal_chat", "live_voice"}:
@@ -1498,7 +1504,7 @@ def after_orchestration_completion(
     )
 
 
-def _claim_turn(thread_id: str, turn_id: str) -> dict[str, Any] | None:
+def _claim_turn(thread_id: str, turn_id: str, ended_at: str = "") -> dict[str, Any] | None:
     if not thread_id or not turn_id:
         return None
     _ensure_goal_schema()
@@ -1513,7 +1519,7 @@ def _claim_turn(thread_id: str, turn_id: str) -> dict[str, Any] | None:
             (str(thread_id),),
         ).fetchone()
         goal = _goal_from_row(row)
-        if not goal:
+        if not goal or (ended_at and str(goal["created_at"]) > ended_at):
             return None
         if conn.execute("INSERT OR IGNORE INTO goal_turn_claims(goal_id,turn_id) VALUES(?,?)",
                         (goal["id"], str(turn_id))).rowcount != 1:

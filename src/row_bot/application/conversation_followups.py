@@ -286,6 +286,8 @@ class Followup:
     # Which carry-on in a row this is (1 for the first). A repeat needs the check's clear YES (``strict``).
     depth: int = 0
     strict: bool = False
+    # The turn this one goes on from: what other conversations asked it is answered by this one's reply.
+    goes_on_from: str = ""
 
 
 def _still_working(conversation_id: str, reply: str, model_ref: str, *, unchecked: bool,
@@ -445,6 +447,8 @@ def after_finish(service: Any, handle: Any, status: str) -> None:
         if wait:
             _schedule(wait, lambda: _after_limit_reset(service, conversation_id))
             return
+        if handle.cancel_scope.reason == "shutdown":
+            return  # Row-Bot is closing: the next start pauses the goal or goes on with it.
         goal = live_goal(conversation_id)
         # Stop can land while the goal step was still deciding.
         if goal is not None and goal.get("status") == "active" and status != "waiting_approval":
@@ -467,7 +471,11 @@ def after_finish(service: Any, handle: Any, status: str) -> None:
         # waits and runs after their answer turn, once the goal is active again.
         schedule(conversation_id, followup)
         return
+    if followup.kind in {"carry_on", "resource"}:
+        followup = replace(followup, goes_on_from=handle.generation_id)
     if followup.check_reply:
+        from row_bot import linked_conversations
+        linked_conversations.hold(handle.generation_id)
         # The check asks a model, so it runs on its own thread: this one holds the command lock (S1).
         _schedule(0, lambda: _carry_on_if_still_working(service, handle, followup))
         return
@@ -477,17 +485,21 @@ def after_finish(service: Any, handle: Any, status: str) -> None:
 
 def _carry_on_if_still_working(service: Any, handle: Any, followup: Followup) -> None:
     """Start the carry-on turn the word rule found, if the chat's model agrees the reply stopped mid-work."""
-    conversation_id = handle.conversation_id
-    if not _still_working(conversation_id, followup.check_reply, handle.model_ref, unchecked=followup.unchecked,
-                          strict=followup.strict):
-        return  # Done, or handing over to the person: nothing to carry on.
+    from row_bot import linked_conversations
     from row_bot.application.client_platform import _COMMAND_LOCK
 
-    with _COMMAND_LOCK:
-        if service.registry.active(conversation_id) or pending(conversation_id) is not None:
-            return  # The person wrote in the meantime: their message goes first.
-        start(service, conversation_id, followup, model_ref=handle.model_ref,
-              runtime_surface=handle.runtime_surface)
+    conversation_id = handle.conversation_id
+    try:
+        if not _still_working(conversation_id, followup.check_reply, handle.model_ref, unchecked=followup.unchecked,
+                              strict=followup.strict):
+            return  # Done, or handing over to the person: nothing to carry on.
+        with _COMMAND_LOCK:
+            if service.registry.active(conversation_id) or pending(conversation_id) is not None:
+                return  # The person wrote in the meantime: their message goes first.
+            start(service, conversation_id, followup, model_ref=handle.model_ref,
+                  runtime_surface=handle.runtime_surface)
+    finally:  # Nothing when it goes on: the next turn answers then.
+        linked_conversations.ends_here(conversation_id, handle.generation_id)
 
 
 # ------------------------------------------------------------------ goals
@@ -529,8 +541,10 @@ def after_platform_turn(conversation_id: str, *, generation_id: str, status: str
     that looks done and has a check runs its check now instead of a next
     turn (B3). With ``answered_later`` the turn waits for its agents: the
     answer that comes when they end is the goal's step (``after_agents_ended``).
+    So it is while chats it started or messaged still owe it an answer (5.5.2).
     """
-    from row_bot import goals
+    from row_bot import goals, linked_conversations
+    answered_later = answered_later or linked_conversations.awaits_answer(conversation_id)
     if goal_id:
         try:
             _count_turn_tokens(conversation_id, goal_id)
@@ -836,6 +850,19 @@ def after_goal_change(service: Any, conversation_id: str, operation: str,
         start_goal_turn(service, conversation_id, goal, initial=operation == "start")
     elif operation in {"pause", "complete", "clear"}:
         discard(conversation_id, "goal")
+
+
+def stop_between_steps(conversation_id: str) -> None:
+    """The person's Stop while no turn runs: a goal between two steps (a provider limit, its check) pauses."""
+    from row_bot import goal_checks, goals
+
+    goal = live_goal(conversation_id)
+    if goal is None or goal["status"] != "active":
+        return
+    goal_checks.stop_conversation(conversation_id)
+    discard(conversation_id, "goal")
+    goals.set_goal_status(str(goal["id"]), "paused", reason="You stopped it.", verdict="paused",
+                          expected_revision=int(goal.get("revision") or 0))
 
 
 def after_approval(conversation_id: str, *, approved: bool) -> None:

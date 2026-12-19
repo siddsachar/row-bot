@@ -51,6 +51,9 @@ class ExecutionHandle:
     refusal: dict | None = None
     # Why the turn failed, shown with it and kept for a reload (the provider's words, secrets taken out).
     failure_reason: str = ""
+    started_at: float = field(default_factory=time.time)
+    # The tool it runs or ran last, and its redacted key argument: {"tool", "detail"}.
+    step: dict | None = None
     handed_over: bool = False  # To the turn that waits for its agents: that turn answers the message.
     # What the person sent while the turn worked, once it read them (``client_queue.take``).
     read_messages: list = field(default_factory=list)

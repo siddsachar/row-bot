@@ -9672,6 +9672,7 @@ class Command(WireModel):
         "conversation.queue.dispatch",
         "conversation.link.start",
         "conversation.link.dismiss",
+        "conversation.link.continue",
         "artifact.edit",
         "task.create",
         "task.update",
@@ -9854,6 +9855,7 @@ COMMAND_PAYLOADS = {
     "agent.dismiss": EmptyPayload,
     "conversation.link.start": ConversationLinkPayload,
     "conversation.link.dismiss": ConversationLinkPayload,
+    "conversation.link.continue": EmptyPayload,
     "media.save": MediaSavePayload,
     "conversation.queue.edit": QueueEditPayload,
     "conversation.queue.remove": QueueItemCommand,
@@ -11143,20 +11145,40 @@ class HeldMessage(WireModel):
     text: str = Field(min_length=1, max_length=4_000)
 
 
+class DelegatedStep(WireModel):
+    tool: str = Field(min_length=1, max_length=180)
+    detail: str = Field(default="", max_length=240)
+
+
 class ConversationLinkView(WireModel):
-    """A conversation another one started or proposed, as its card shows it (5.3.1 C)."""
+    """A conversation another one started, proposed or messaged, as its card and the Chats list show it."""
 
     link_id: str = Field(pattern=r"^[0-9a-f]{32}$")
     title: str = Field(min_length=1, max_length=160)
     conversation_id: OpaqueId | None
-    state: Literal["proposed", "working", "waiting", "done", "dismissed", "expired"]
+    state: Literal["proposed", "working", "waiting", "done", "stopped", "failed", "dismissed", "expired"]
     proposed: bool
+    # Started by this one; a conversation it only messaged is listed too.
+    started: bool
     mode: Literal["fresh", "fork"]
+    since: str = Field(default="", max_length=40)
+    # The tool it runs now, what it asks the person, and the last thing said there.
+    step: DelegatedStep | None = None
+    waits_on: str = Field(default="", max_length=240)
+    # Told to stop, and its turn hasn't ended yet.
+    stopping: bool = False
+    last: str = Field(default="", max_length=240)
+    # Messages it hasn't read since before Row-Bot closed.
+    waiting: int = Field(default=0, ge=0)
 
 
 class ConversationLinkPage(WireModel):
     schema_version: Literal[1] = 1
     items: list[ConversationLinkView] = Field(max_length=50)
+    # What waits for this conversation since before Row-Bot closed: it reads it with the person's next message or
+    # their Continue.
+    results: int = Field(default=0, ge=0)
+    messages: int = Field(default=0, ge=0)
 
 
 class KeptOut(WireModel):
@@ -11877,11 +11899,6 @@ class ConversationWorkspace(WireModel):
     reasoning: ReasoningView | None = None
     composer: ConversationComposer | None = None
     approval: ConversationApprovalView | None = None
-
-
-class DelegatedStep(WireModel):
-    tool: str = Field(min_length=1, max_length=180)
-    detail: str = Field(default="", max_length=240)
 
 
 class DelegatedRun(WireModel):

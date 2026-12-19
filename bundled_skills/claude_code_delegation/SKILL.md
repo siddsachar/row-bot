@@ -2,7 +2,7 @@
 name: claude_code_delegation
 display_name: Claude Code Delegation
 icon: "💻"
-description: Delegate coding, review, and refactor tasks to Claude Code CLI through Row-Bot's approval-gated shell workflow.
+description: Delegate coding, review and refactoring to Claude Code, with your approval.
 enabled_by_default: true
 version: "1.0"
 tags:

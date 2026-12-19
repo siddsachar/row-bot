@@ -7,8 +7,10 @@ import type { LiveFrame } from './types';
  * person asking: a workflow run starts, a helper finishes, an approval is
  * raised in another chat. The server keeps a revision per *topic* and sends
  * every open window the revisions (names and numbers only, never content) on
- * one authenticated stream. When a topic moves on, whatever shows it reads it
- * again at once through its normal API.
+ * one authenticated stream: its open conversation's, or one of its own while
+ * it shows none. A browser allows six connections to one address, all its
+ * windows together, and a seventh request waits for ever. When a topic moves
+ * on, whatever shows it reads it again at once through its normal API.
  *
  * Topics (the server's `row_bot.application.live_updates` lists who publishes):
  * - `conversations`: the conversation list, only for what its rows show
@@ -58,7 +60,8 @@ export type LiveTopic =
   | 'proactive'
   | 'skill_offers'
   | 'waits'
-  | 'appearance';
+  | 'appearance'
+  | 'links';
 
 /** How often a screen re-reads anyway, for when the live stream is unavailable. */
 export const LIVE_FALLBACK_MS = 60_000;
@@ -137,24 +140,44 @@ export class LiveUpdates {
     return this.receiving;
   }
 
-  /** Open the stream (once); a later connection resyncs every topic. */
-  start(): void {
+  /**
+   * Open a stream of its own (once), `after` a moment when the conversation's
+   * is expected to carry the updates instead.
+   */
+  start(after = 0): void {
     if (this.run || (!this.transport.observeLive && !this.transport.pollLive))
       return;
     const run = new AbortController();
     this.run = run;
-    this.resync = true;
-    void this.loop(run.signal);
+    this.receiving = false;
+    void this.loop(run.signal, after);
   }
 
+  /** The open conversation's stream brought this: no stream of its own beside it. */
+  carry(frame: LiveFrame): void {
+    this.run?.abort();
+    this.run = null;
+    this.receive(frame);
+  }
+
+  /** The conversation's stream dropped: the next frame reads every topic again. */
+  lost(): void {
+    if (this.run) return;
+    this.receiving = false;
+    this.resync = true;
+  }
+
+  /** Stop listening; the next frame reads every topic again. */
   stop(): void {
     this.run?.abort();
     this.run = null;
+    this.resync = true;
     this.receiving = false;
   }
 
-  private async loop(signal: AbortSignal): Promise<void> {
+  private async loop(signal: AbortSignal, after: number): Promise<void> {
     this.failures = 0;
+    if (after) await this.wait(after, signal);
     while (!signal.aborted) {
       const streaming = Boolean(
         this.transport.observeLive && this.streamFailures < 2,
