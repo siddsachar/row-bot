@@ -5039,6 +5039,8 @@ def _pre_model_trim(state: dict, config: dict | None = None) -> dict:
         from row_bot.application.client_queue import acknowledge_consumed, take
         acknowledge_consumed(execution, [str(getattr(message, "id", "") or "") for message in prepared.messages])
         steered = [*take(execution, waiting), *linked_conversations.take(execution, linked)]
+        if steered:
+            _emit_context_event("messages_read", {"messages": steered})
         generation_registry.check_dispatch(execution)
     update: dict[str, Any] = {
         "llm_input_messages": llm_messages,
@@ -10257,6 +10259,7 @@ def _stream_graph(agent, input_data, config: dict,
                     _platform_segment_id = str((data.get("payload") or {}).get("segment_id") or "")
                     yield ("platform_segment", data.get("payload") or {})
                 if event_type in {
+                    "messages_read",
                     "context_usage",
                     "compaction_started",
                     "compaction_succeeded",

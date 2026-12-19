@@ -8851,6 +8851,17 @@
     "SteerPayload": {
       "additionalProperties": false,
       "properties": {
+        "attachment_refs": {
+          "items": {
+            "maxLength": 256,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9:_-]+$",
+            "type": "string"
+          },
+          "maxItems": 32,
+          "title": "Attachment Refs",
+          "type": "array"
+        },
         "steering_id": {
           "format": "uuid",
           "title": "Steering Id",

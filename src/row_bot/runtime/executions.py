@@ -1,7 +1,8 @@
 """One process owner for producer cancellation and acknowledged quiescence.
 
 Domain records stay in their existing stores. Handles deliberately contain no
-prompt, transcript, tool arguments, page, or renderer objects.
+prompt, transcript, tool arguments, page, or renderer objects; only the waiting
+messages the turn has read, until the chat is sure to hold them.
 """
 
 from __future__ import annotations
@@ -54,6 +55,8 @@ class ExecutionHandle:
     # The tool it runs or ran last, and its redacted key argument: {"tool", "detail"}.
     step: dict | None = None
     handed_over: bool = False  # To the turn that waits for its agents: that turn answers the message.
+    # What the person sent while the turn worked, once it read them (``client_queue.take``).
+    read_messages: list = field(default_factory=list)
 
 
     def view(self) -> dict:

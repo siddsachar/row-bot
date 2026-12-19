@@ -248,7 +248,7 @@ def read_parent_steering(
     conn = _conn()
     try:
         rows = conn.execute(
-            "SELECT rowid AS sequence, id, source_event_id, content, consumed_at "
+            "SELECT rowid AS sequence, id, source_event_id, content, consumed_at, payload_json "
             "FROM agent_orchestration_messages WHERE orchestration_id = ? "
             "AND kind = 'event.parent_steering' AND rowid > ? ORDER BY rowid LIMIT ?",
             (orchestration_id, after, limit + 1),
@@ -265,7 +265,9 @@ def read_parent_steering(
         tuple(ParentSteeringItem(
             id=str(row["source_event_id"]).removeprefix("steering:"),
             event_id=str(row["id"]), text=str(row["content"]),
-            state="consumed" if row["consumed_at"] else "queued",
+            # One the chat shows waits no more, though the pass that reads it has not ended.
+            state="consumed" if row["consumed_at"] or _parse_object(row["payload_json"]).get("message_id")
+            else "queued",
         ) for row in page), next_cursor, has_more,
     )
 
@@ -1802,7 +1804,7 @@ def _mark_events_consumed(orchestration_id: str, event_ids: Sequence[str]) -> No
     try:
         conn.execute("BEGIN IMMEDIATE")
         receipts = conn.execute(
-            "SELECT source_event_id FROM agent_orchestration_messages "
+            "SELECT source_event_id, payload_json FROM agent_orchestration_messages "
             f"WHERE orchestration_id = ? AND id IN ({placeholders}) "
             "AND kind = 'event.parent_steering' AND consumed_at = '' ORDER BY rowid",
             (orchestration_id, *clean_ids),
@@ -1816,12 +1818,40 @@ def _mark_events_consumed(orchestration_id: str, event_ids: Sequence[str]) -> No
         conn.commit()
     finally:
         conn.close()
-    if receipts:
+    unsaid = [str(row["source_event_id"]).removeprefix("steering:") for row in receipts
+              if not _parse_object(row["payload_json"]).get("message_id")]
+    if unsaid:
         orchestration = get_orchestration(orchestration_id)
         if orchestration:
-            _publish_parent_steering(orchestration, "steering.consumed", [
-                str(row["source_event_id"]).removeprefix("steering:") for row in receipts
-            ])
+            _publish_parent_steering(orchestration, "steering.consumed", unsaid)
+
+
+def _show_steering(orchestration: Mapping[str, Any], events: Sequence[ThreadEvent]) -> None:
+    """The pass reads these now: a follow-up to the agents the chat does not hold yet joins it as the person's
+    message, so what the pass writes follows it."""
+    from langchain_core.messages import HumanMessage
+
+    from row_bot import threads
+
+    unseen = [event for event in events if event.kind == "parent_steering" and not event.payload.get("message_id")]
+    if not unseen:
+        return
+    ids = [event.source_event_id.removeprefix("steering:") for event in unseen]
+    if not threads.append_checkpoint_messages(
+            str(orchestration["parent_thread_id"]),
+            [HumanMessage(content=event.content, id=message_id) for event, message_id in zip(unseen, ids)]):
+        return  # Not in the chat, so they stay listed until the pass ends.
+    conn = _conn()
+    try:
+        for event, message_id in zip(unseen, ids):
+            event.payload["message_id"] = message_id
+            conn.execute("UPDATE agent_orchestration_messages SET payload_json = ? WHERE id = ?",
+                         (_json_text(event.payload), event.id))
+        conn.commit()
+    finally:
+        conn.close()
+    _tell_open_pages(orchestration)
+    _publish_parent_steering(orchestration, "steering.consumed", ids)
 
 
 def _joined_work_pending(orchestration_id: str) -> bool:
@@ -2828,6 +2858,7 @@ def _run_parent_thread(orchestration_id: str) -> None:
                 conn.commit()
             finally:
                 conn.close()
+        _show_steering(orchestration, events)
         config.setdefault("configurable", {})["thread_event_messages"] = [
             {
                 "role": "human" if event.kind == "parent_steering" else "assistant",

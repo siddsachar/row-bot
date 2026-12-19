@@ -616,6 +616,7 @@ def take(handle: Any, waiting: list[tuple[str, Any]]) -> list[Any]:
             "UPDATE conversation_links SET status = 'running', generation_id = ? WHERE id = ? AND status = 'queued'",
             (handle.generation_id, link_id)).rowcount == 1]
     if taken:
+        handle.read_messages = [*handle.read_messages, *taken]  # Kept if the turn ends before the step is saved.
         from row_bot import waits
 
         for message in taken:

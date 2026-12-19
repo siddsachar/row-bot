@@ -8318,6 +8318,7 @@ class ModelCameraList(WireModel):
 class SteerPayload(WireModel):
     steering_id: UUID
     text: Annotated[str, StringConstraints(min_length=1, max_length=16000)]
+    attachment_refs: list[Reference] = Field(default_factory=list, max_length=32)
 
 
 class QueueItemCommand(WireModel):
@@ -10311,6 +10312,7 @@ class ClientQueueItem(WireModel):
     state: Literal["queued", "dispatching", "consumed", "cancelled", "paused", "steered"]
     editable: bool
     removable: bool
+    attachments: list[AttachmentView] = Field(default_factory=list, max_length=32)
 
 
 class ClientQueueView(WireModel):
@@ -11186,6 +11188,8 @@ class TranscriptRow(WireModel):
     # "watch": Row-Bot's own line that a watch ran out (B4), written without a model turn.
     note: Literal["continuation", "agent_task", "agent_guidance", "page", "surface", "personal_model_fallback",
                   "linked", "backup_model", "watch"] | None = None
+    # The person sent it while Row-Bot worked, and that turn read it: it began no turn of its own.
+    mid_turn: bool = False
     # A message from another conversation (5.3.1 C, note "linked"): where it came from.
     linked_from: LinkedFrom | None = None
     # A workflow run's line (note "continuation"): the messages other conversations left for that run.

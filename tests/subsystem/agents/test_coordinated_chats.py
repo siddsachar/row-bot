@@ -23,7 +23,8 @@ HERE, OTHER = "conversation-a", "conversation-b"
 
 
 class ChatModels(ScriptedModel):
-    """Each chat's own replies in order, by its id or name; an exception is raised. Requests are kept by chat."""
+    """Each chat's own replies in order, by its id or name; an exception is raised, a function makes the reply.
+    Requests are kept by chat."""
 
     replies: dict[str, list[Any]] = {}
     asked: dict[str, list[list[Any]]] = {}
@@ -40,7 +41,7 @@ class ChatModels(ScriptedModel):
         reply = self.replies[name].pop(0)
         if isinstance(reply, Exception):
             raise reply
-        return ChatResult(generations=[ChatGeneration(message=reply)])
+        return ChatResult(generations=[ChatGeneration(message=reply() if callable(reply) else reply)])
 
 
 @pytest.fixture
@@ -179,7 +180,13 @@ def test_a_busy_chat_reads_a_message_at_its_next_step_and_its_reply_goes_back(ch
     from row_bot import threads
     from row_bot.approval_review import person_messages
 
-    chats.model.replies = {OTHER: [asks(call("work", "w1")), says("Done, in blue.")],
+    shown: list[list[str]] = []  # What the chat shows while the step that read the message still works.
+
+    def in_blue() -> Any:
+        shown.append(chats.came(OTHER))
+        return says("Done, in blue.")
+
+    chats.model.replies = {OTHER: [asks(call("work", "w1")), in_blue],
                            HERE: [asks(call("conversation_send", "s1", conversation=OTHER, message="Use blue.")),
                                   says("Told it."), says("It used blue.")]}
     chats.person(OTHER, "Draw the chart")
@@ -189,7 +196,7 @@ def test_a_busy_chat_reads_a_message_at_its_next_step_and_its_reply_goes_back(ch
     chats.go_on.set()
 
     assert chats.came(HERE) == ["Done, in blue."]
-    assert chats.came(OTHER) == ["Use blue."]
+    assert chats.came(OTHER) == ["Use blue."] and shown == [["Use blue."]]
     assert "Use blue." in chats.read(OTHER, 1) and "not from the person" in chats.read(OTHER, 1)
     assert len(chats.model.asked[OTHER]) == 2, "read in the turn under way, not in one of its own"
     assert person_messages(threads.get_latest_checkpoint_messages(OTHER)) == ("Draw the chart",)
