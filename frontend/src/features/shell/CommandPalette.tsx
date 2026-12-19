@@ -284,7 +284,7 @@ export default function CommandPalette({
       return;
     }
     const timer = window.setTimeout(
-      () => void controller.searchLibrary(trimmed).catch(() => undefined),
+      () => void controller.searchAllChats(trimmed).catch(() => undefined),
       220,
     );
     return () => window.clearTimeout(timer);
@@ -811,7 +811,9 @@ export default function CommandPalette({
               ? 'Searching history…'
               : readingSettings
                 ? 'Reading your settings…'
-                : `No results for “${trimmed}”.`}
+                : state.search?.has_more
+                  ? `Nothing in your newest chats for “${trimmed}”. Try the conversation library for older ones.`
+                  : `No results for “${trimmed}”.`}
           </p>
         )}
       </div>

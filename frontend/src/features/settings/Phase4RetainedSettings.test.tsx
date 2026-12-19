@@ -1378,7 +1378,7 @@ it('a voice download shows how far it is, then that it is finishing (N19)', asyn
   ).toBeVisible();
   await act(async () => finish());
   expect(
-    await screen.findByText('Install Kokoro TTS completed.'),
+    await screen.findByText('Install Kokoro TTS: done.'),
   ).toBeVisible();
   await waitFor(() => expect(screen.queryByRole('progressbar')).toBeNull());
 });
@@ -2606,7 +2606,7 @@ it('the search model says its size, then how far its download is (N28)', async (
   ).toBeVisible();
   await act(async () => finish());
   expect(
-    await screen.findByText('download search model completed.'),
+    await screen.findByText('download search model: done.'),
   ).toBeVisible();
 });
 

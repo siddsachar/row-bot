@@ -205,6 +205,10 @@ it.
   reload. (#1577)
 - **Writing while an agent works** - your message is no longer shown twice, or marked as interrupted although Row-Bot
   answered it. (#1577)
+- **Search everything (Ctrl+K)** - it now finds messages in older chats too. It read only the newest ones and then said
+  there were no results. (#1586)
+- **A model server that's off** - the chat says it couldn't reach the server and to start it, instead of showing
+  Windows' own error text. (#1586)
 - **Grok** - when your Grok plan's allowance is used up, Row-Bot now says so and links to where you see when it resets,
   in chats, for pictures and video, and in the runtime test. It used to say the account wasn't authorized. (#1581)
 - **Goals with agents** - a goal whose agents finished after the reply did every step twice at once, which used up its
