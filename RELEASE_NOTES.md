@@ -176,6 +176,7 @@ it.
   virus scanner, holds its file for a moment. Row-Bot waits up to half a second and tries again. (#1566)
 - **A data folder behind a link** - if you moved Row-Bot's data folder to another drive and left a link in its place,
   every tool stayed off. Row-Bot now uses the folder the link leads to. (#1568)
+- **Commands and Row-Bot's private folder** - a command that reaches it by a pattern now asks too. (#1568)
 - **Whisper beside a cloud search model** - on a Mac, Row-Bot could close when you used Whisper and searched your
   memories or documents with a cloud search model. It no longer does. Nothing is indexed again. (#1533)
 - **Needs you** - an app package that won't load no longer empties Needs you on Home. It's listed there, beside

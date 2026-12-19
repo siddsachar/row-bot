@@ -13,6 +13,7 @@ from langgraph.types import interrupt
 from pydantic import BaseModel, Field
 
 from row_bot import text_files
+from row_bot.data_paths import private_data_dirs
 from row_bot.developer import change_ledger
 from row_bot.developer import edits as developer_edits
 from row_bot.developer.git import (
@@ -85,7 +86,17 @@ def _inside(root: pathlib.Path, rel_path: str) -> pathlib.Path:
         target.relative_to(root)
     except ValueError as exc:
         raise ValueError(f"Path escapes workspace: {rel_path}") from exc
+    if any(target.is_relative_to(folder) for folder in _private_folders(root)):
+        from row_bot.tools.filesystem_tool import PRIVATE_DATA_PATH_REFUSAL
+
+        raise ValueError(PRIVATE_DATA_PATH_REFUSAL)
     return target
+
+
+def _private_folders(root: pathlib.Path) -> list[pathlib.Path]:
+    """Row-Bot's private folders beneath a code folder, such as one opened on the whole home folder."""
+    folders = [folder.expanduser().resolve() for folder in private_data_dirs()]
+    return [folder for folder in folders if root in folder.parents]
 
 
 def _workspace_rel(root: pathlib.Path, path: pathlib.Path) -> str:
@@ -215,7 +226,10 @@ def _search(query: str, glob: str = "", limit: int = 80) -> str:
         args.extend(["--glob", f"!{ignored}/**"])
     if glob:
         args.extend(["--glob", glob])
-    args.append(query)
+    private = _private_folders(root)
+    for folder in private:
+        args.extend(["--glob", f"!/{_workspace_rel(root, folder)}/**"])
+    args.extend(["--regexp", query])  # Text that begins with "-" is never an option.
     try:
         proc = subprocess.run(args, cwd=str(root), capture_output=True, text=True, timeout=30)
         output = proc.stdout.strip()
@@ -227,6 +241,8 @@ def _search(query: str, glob: str = "", limit: int = 80) -> str:
                 continue
             rel = _workspace_rel(root, file)
             if any(part in {".git", "node_modules", ".venv", "venv", "__pycache__"} for part in file.parts):
+                continue
+            if any(folder in file.resolve().parents for folder in private):
                 continue
             try:
                 for idx, line in enumerate(file.read_text(encoding="utf-8", errors="replace").splitlines(), 1):

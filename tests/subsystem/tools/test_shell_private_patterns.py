@@ -1,0 +1,196 @@
+"""A command that reaches Row-Bot's private folder by a pattern, or by a name put together from quotes and escapes,
+names it like any other; one that may read it is never safe. Each is read as the shell that runs it reads it."""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import pytest
+
+from row_bot.tools import command_paths
+
+pytestmark = pytest.mark.platform
+
+SH, POWERSHELL = False, True
+
+
+@pytest.fixture
+def classify(tmp_path, monkeypatch, reload_for_data_dir):
+    """A computer with ~/.row-bot, a link to it and an ordinary workspace; commands run in the workspace."""
+    home = tmp_path / "home"
+    workspace = home / "Documents" / "Row-Bot"
+    for folder in (workspace / "src" / "app" / "[id]", home / ".row-bot" / "exports", home / "Pictures"):
+        folder.mkdir(parents=True)
+    for file in (home / ".row-bot" / "threads.db", workspace / "notes.txt", workspace / "src" / "main.py"):
+        file.write_text("", encoding="utf-8")
+    monkeypatch.setattr(Path, "home", classmethod(lambda _cls: home))
+    monkeypatch.delenv("ROW_BOT_WORKSPACE", raising=False)
+    _approval_gate, shell_tool = reload_for_data_dir(
+        home / ".row-bot", "row_bot.tools.approval_gate", "row_bot.tools.shell_tool")
+
+    def as_read_by(powershell: bool, command: str) -> str:
+        monkeypatch.setattr(shell_tool, "_IS_WINDOWS", powershell)
+        return shell_tool.classify_command(command, cwd=workspace)
+
+    as_read_by.home, as_read_by.workspace, as_read_by.shell_tool = home, workspace, shell_tool
+    return as_read_by
+
+
+def _link(link: Path, target: Path) -> None:
+    if sys.platform == "win32":
+        import _winapi
+
+        _winapi.CreateJunction(str(target), str(link))
+    else:
+        link.symlink_to(target, target_is_directory=True)
+
+
+@pytest.mark.parametrize("powershell", [SH, POWERSHELL], ids=["sh", "powershell"])
+@pytest.mark.parametrize("command", [
+    "cat ../../.row-b*/threads.db",
+    "cat ../../.row-bo?/threads.db",
+    "cat ../../.row-b[n-p]t/threads.db",
+    "cat ../../.r*w-b?t/thr*",
+    "cat ~/.r*/threads.db",
+    "ls ../../.row-b*",
+    "cat ../../Doc*/../.row-b*/threads.db",
+    "cd ../../.row-b* && cat threads.db",
+    "cd ../../Pic*\ncat ../.row-b*/threads.db",
+    "grep -f ../../.row-b*/threads.db notes.txt",
+    "grep --file=../../.row-b*/threads.db notes.txt",
+    'cat ../../.row-"bot"/threads.db',
+    "cat ../../.ro'w-b'ot/threads.db",
+    'cat ../."."/.row-"bot"/threads.db',
+])
+def test_a_pattern_or_a_name_in_pieces_names_the_private_folder(classify, powershell, command):
+    assert classify(powershell, command) == "private_data"
+
+
+@pytest.mark.parametrize("command", [
+    r"cat ../../.row\-bot/threads.db",
+    "cat ../../.row\\\n-bot/threads.db",
+    "cat ../../.{row-bot,config}/threads.db",
+    "cat ../../.{config,r{ow,aw}-bot}/threads.db",
+    "cat ../../.ro{v..x}-bot/threads.db",
+    r"cat $'../../.row\x2dbot/threads.db'",
+    r"cat $'../../.row\055bot/threads.db'",
+    'echo "$(cat ../../.row-b*/threads.db)"',
+    "cat <../../.row-b*/threads.db",
+])
+def test_as_sh_reads_it(classify, command):
+    assert classify(SH, command) == "private_data"
+
+
+@pytest.mark.parametrize("command", [
+    "cat ../../*/threads.db",  # "*" matches a name that begins with a dot there.
+    "cat ../../**/threads.db",
+    r"cat ..\..\.row-b*\threads.db",
+    'cat "../../.row-b*/threads.db"',
+    "cat ../../.row`-bot/threads.db",
+    "cat ../../.row-\u201cbot\u201d/threads.db",
+    "cat notes.txt,../../.row-bot/threads.db",
+    r"Get-Content -Path:..\..\.row-bot\threads.db",
+    "if (1) {cat ../../.row-b*/threads.db}",
+])
+def test_as_powershell_reads_it(classify, command):
+    assert classify(POWERSHELL, command) == "private_data"
+
+
+@pytest.mark.parametrize("powershell", [SH, POWERSHELL], ids=["sh", "powershell"])
+@pytest.mark.parametrize(("command", "expected"), [
+    ("cat ../../moved/threads.db", "private_data"),
+    ('cat "{home}/moved/threads.db"', "private_data"),
+    ("cat ../../mov*/threads.db", "private_data"),
+    ("cat ../../*/threads.db", "private_data"),
+    ("cd ../../mo?ed && cat threads.db", "private_data"),
+    # Its shared parts, and a link to somewhere else, stay ordinary.
+    ("cat ../../moved/exports/report.txt", "safe"),
+    ("cat ../../mov*/exports/*.txt", "safe"),
+    ("cat ../../photo*/list.txt", "safe"),
+])
+def test_a_link_to_the_private_folder_names_it_too(classify, powershell, command, expected):
+    """Such as the one left behind when the data folder was moved: Row-Bot itself uses the real folder."""
+    _link(classify.home / "moved", classify.home / ".row-bot")
+    _link(classify.home / "photos", classify.home / "Pictures")
+
+    assert classify(powershell, command.format(home=classify.home.as_posix())) == expected
+
+
+@pytest.mark.parametrize("powershell", [SH, POWERSHELL], ids=["sh", "powershell"])
+@pytest.mark.parametrize("command", [
+    "ls *.txt",
+    "ls src/**/*.py",
+    "cat src/app/[id]/page.tsx",
+    "cat ./*/main.py",
+    "grep -rn 'a.*/b' src",
+    "grep -rn todo .",
+    "rg todo",
+    "rg 'row.*bot/[a-z]+' src",
+    "ls ../..",
+    "ls ~/Doc*",
+    "find . -name '*.py'",
+    "cat ../../.row-bot/exports/*.txt",
+])
+def test_ordinary_patterns_stay_safe(classify, powershell, command):
+    assert classify(powershell, command) == "safe"
+
+
+def test_a_pattern_sh_leaves_as_it_is_written_matches_nothing(classify):
+    assert classify(SH, 'cat "../../.row-b*/threads.db"') == "safe"
+    assert classify(SH, "cat ../../*/threads.db") == "safe", "sh's * leaves out names that begin with a dot"
+
+
+@pytest.mark.parametrize(("powershell", "command", "expected"), [
+    (SH, "grep -rn token ~", "needs_approval"),
+    (SH, "grep -Rn token ../..", "needs_approval"),
+    (SH, "grep --recursive token ../../../home", "needs_approval"),
+    (SH, "cd ~ && grep -r token", "needs_approval"),
+    (SH, "rg --hidden token ~", "needs_approval"),
+    (SH, "rg -uu token ~", "needs_approval"),
+    (SH, "rg token ~", "safe"),  # ripgrep leaves hidden folders out.
+    (SH, "git diff --no-index ../../Pictures ../..", "needs_approval"),
+    (POWERSHELL, "Get-ChildItem ~ -Recurse | Get-Content", "needs_approval"),
+    (POWERSHELL, "ls -r ../.. | Where-Object { $_.Length -gt 1 } | Select-String token", "needs_approval"),
+    (POWERSHELL, "Get-ChildItem ~ -Recurse", "safe"),  # Names only.
+    (POWERSHELL, "Get-ChildItem src -Recurse | Get-Content", "safe"),
+])
+def test_reading_everything_above_the_private_folder_asks(classify, powershell, command, expected):
+    assert classify(powershell, command) == expected
+
+
+def test_a_pattern_that_takes_too_long_to_follow_asks(classify, monkeypatch):
+    for number in range(5):
+        (classify.workspace / f"{number}.txt").write_text("", encoding="utf-8")
+    assert classify(SH, "ls *.txt") == "safe"
+
+    monkeypatch.setattr(command_paths, "MAX_NAMES", 3)
+
+    assert classify(SH, "ls *.txt") == "needs_approval"
+    assert classify(SH, "ls notes.{" + ",".join("abcdefghij" * 10) + "}") == "needs_approval"
+
+
+def test_a_folder_that_cant_be_listed_asks(classify, monkeypatch):
+    def refused(_folder):
+        raise PermissionError
+
+    monkeypatch.setattr(command_paths.os, "scandir", refused)
+
+    assert classify(SH, "cat ../../Pic*/list.txt") == "needs_approval"
+    assert classify(SH, "cat notes.txt") == "safe"
+
+
+def test_run_command_neither_runs_it_nor_lets_a_rule_allow_it(classify, monkeypatch):
+    from row_bot import approval_rules
+
+    shell_tool, command = classify.shell_tool, "cat ../../.row-b*/threads.db"
+    monkeypatch.setattr("langgraph.types.interrupt", lambda _payload: pytest.fail("must not ask"))
+    shell_tool._session_manager.kill_all()
+    session = shell_tool._session_manager.get_session("default", str(classify.workspace))
+    monkeypatch.setattr(type(session), "run_command", lambda *_a, **_k: pytest.fail("must not run"))
+
+    for mode in ("block", "approve", "auto", "full"):
+        monkeypatch.setattr(shell_tool.approval_gate, "current_approval_mode", lambda mode=mode: mode)
+        assert shell_tool.ShellTool().execute(command) == shell_tool.PRIVATE_DATA_REFUSAL
+    shell_tool._session_manager.kill_all()
+    assert not approval_rules.command_ok(command, str(classify.workspace))

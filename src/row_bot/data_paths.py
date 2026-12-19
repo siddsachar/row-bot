@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from functools import lru_cache
 from pathlib import Path
 
 from row_bot.brand import APP_DATA_DIR_ENV, default_data_dir
@@ -53,7 +54,16 @@ def under_present_name(saved: str | os.PathLike[str], folder: Path) -> Path:
     """A path in *folder* that was saved while the folder had another name (a link to it, or where it was before it
     was moved and a link left behind), by the folder's name now. Any other path comes back as it is."""
     path = Path(saved)
-    if folder not in path.parents:
+    elsewhere = path.drive.startswith("\\\\") and path.drive.lower() != folder.drive.lower()
+    if folder in path.parents or elsewhere:
+        return path  # Another computer's folder is never asked about: it may not be connected.
+    return _by_present_name(path, folder)
+
+
+@lru_cache(maxsize=256)
+def _by_present_name(path: Path, folder: Path) -> Path:
+    """Asked of the disk once for each path: a drive that isn't connected can take seconds to answer."""
+    if path.is_absolute():
         for parent in path.parents:
             try:
                 if os.path.samefile(parent, folder):

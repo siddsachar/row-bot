@@ -52,6 +52,7 @@ from row_bot.secret_store import SERVER_SECRETS_DIR_ENV
 from row_bot.tools.base import BaseTool
 from row_bot.tools import registry
 from row_bot.tools import approval_gate
+from row_bot.tools.command_paths import CommandPaths, Reach
 from row_bot.tools.approval_gate import (
     APPROVAL_DENIED,
     APPROVAL_NOT_NEEDED_SAFE,
@@ -209,8 +210,8 @@ def _shell_words(line: str) -> list[str] | None:
             word, in_word = [], False
             i = null.end()
             continue
-        if char in _OPERATOR_CHARACTERS or _VARIABLE.match(line, i):
-            return None
+        if char in _OPERATOR_CHARACTERS or _VARIABLE.match(line, i) or line[i:i + 2] in ("$'", '$"'):
+            return None  # sh reads escapes inside $'…'.
         if char in "'\"":
             close = line.find(char, i + 1)
             if close < 0:
@@ -416,7 +417,7 @@ def _is_read_only(words: list[str]) -> bool:
 
 
 # Ways a command can name the home folder, so "~/.row-bot" and "$env:USERPROFILE\.row-bot" both match.
-_HOME_REFERENCES = re.compile(r"(\$env:userprofile|\$env:home|%userprofile%|\$\{home\}|\$home|~)(?=/|$)", re.I)
+_HOME_REFERENCES = re.compile(r"(\$env:userprofile|\$env:home|%userprofile%|\$\{home\}|\$home|~)(?=/|$)")
 # A relative ".row-bot" (the data folder named from the home folder). A project's own ".row-bot"
 # folder further down a path is not the data folder.
 _DATA_DIR_SEGMENT = re.compile(r"(^|[\s\"'=:])" + re.escape(DEFAULT_DATA_DIR_NAME.lower()) + r"($|[/\s\"'*])")
@@ -431,17 +432,23 @@ def _slashes(text: str) -> str:
     return re.sub(r"/+", "/", text.lower().replace("\\", "/"))
 
 
-def names_private_data(command: str, cwd: str | os.PathLike[str] | None = None) -> bool:
-    """True when a command names a private part of Row-Bot's data folder or the server secrets folder: a
+def private_data_reach(command: str, cwd: str | os.PathLike[str] | None = None) -> Reach:
+    """``YES`` when a command names a private part of Row-Bot's data folder or the server secrets folder: a
     path in any common spelling, or its variable; with *cwd*, the folder the command runs in, a relative path
-    there too (F5).
+    there too (F5). A pattern that matches it, a link to it and a name put together from quotes or escapes name it
+    as well. ``UNSURE`` when that can't be said, or the command searches everything beneath a folder above it: such
+    a command is never safe.
 
     The data folder's shared parts (the managed ffmpeg, recordings, exports, logs) are not private: a
     command naming only them is classified like any other (5.3.1 A1).
     """
-    if _names_private_data(command):
-        return True
-    return cwd is not None and _reaches_private_data(command, cwd)
+    if _names_private_data(command) or (cwd is not None and _reaches_private_data(command, cwd)):
+        return Reach.YES
+    data_dir = _slashes(str(get_row_bot_data_dir(create=False).expanduser().resolve()))
+    owns = [_slashes(str(workspace)) for workspace in own_workspaces()]
+    folders = [_slashes(str(folder.expanduser().resolve())) for folder in private_data_dirs()]
+    return CommandPaths(folders, lambda path: _private_place(_slashes(path), folders, data_dir, owns),
+                        powershell=_IS_WINDOWS).reach(command, cwd)
 
 
 def _names_private_data(command: str) -> bool:
@@ -514,8 +521,7 @@ def _reaches_private_data(command: str, cwd: str | os.PathLike[str]) -> bool:
 
     A word with a separator, ".", "..", "~" or a wildcard is a path; any other word counts when a file or
     folder of that name is there (``cat threads.db`` run inside the data folder). A "cd", "pushd" or
-    "Set-Location" moves what follows it on the line, and where it leads counts too. So does a link that leads
-    there, such as the one left behind when the data folder was moved.
+    "Set-Location" moves what follows it on the line, and where it leads counts too.
     """
     home_real = str(Path.home())
     home = _slashes(home_real)
@@ -525,17 +531,8 @@ def _reaches_private_data(command: str, cwd: str | os.PathLike[str]) -> bool:
     start = os.path.abspath(os.path.expanduser(str(cwd)))
     places = [(_slashes(start), start)]
 
-    def private(word: str, folder: str, real: str) -> bool:
-        if _private_place(_absolute_path(_slashes(word), folder, home), folders, data_dir, owns):
-            return True
-        named = _HOME_REFERENCES.sub(lambda _match: home_real, word.replace("\\", "/"))
-        if named.startswith("//"):
-            return False  # Another computer's folder: looking would connect to it.
-        try:
-            found = os.path.realpath(os.path.join(real, named))
-        except (OSError, ValueError):
-            return False
-        return _private_place(_slashes(found), folders, data_dir, owns)
+    def private(word: str, folder: str) -> bool:
+        return _private_place(_absolute_path(_slashes(word), folder, home), folders, data_dir, owns)
 
     for segment in _COMMAND_BREAKS.split(command):
         words = [next(group for group in match.groups() if group is not None).strip("(){},")
@@ -549,7 +546,7 @@ def _reaches_private_data(command: str, cwd: str | os.PathLike[str]) -> bool:
             target = targets[0] if targets else "~"
             moved = []
             for folder, real in places:
-                if targets and private(target, folder, real):
+                if targets and private(target, folder):
                     return True
                 expanded = home_real + target[1:] if target.startswith("~") else target
                 moved_real = os.path.normpath(os.path.join(real, expanded))
@@ -568,7 +565,7 @@ def _reaches_private_data(command: str, cwd: str | os.PathLike[str]) -> bool:
                 for folder, real in places:
                     if not pathlike and not os.path.lexists(os.path.join(real, part)):
                         continue
-                    if private(part, folder, real):
+                    if private(part, folder):
                         return True
     return False
 
@@ -623,8 +620,12 @@ def classify_command(
             if worst == "blocked":
                 return "blocked"
         # A "cd" on one line moves the lines after it, which run in the same shell.
-        if cwd is not None and severities[worst] < severities["private_data"] and names_private_data(cmd, cwd):
-            return "private_data"
+        if severities[worst] < severities["private_data"]:
+            reach = private_data_reach(cmd, cwd)
+            if reach is Reach.YES:
+                return "private_data"
+            if reach is Reach.UNSURE:
+                return "needs_approval"
         return worst
 
     # Check built-in blocked patterns
@@ -638,8 +639,11 @@ def classify_command(
             if pattern.search(cmd):
                 return "blocked"
 
-    if names_private_data(cmd, cwd):
+    reach = private_data_reach(cmd, cwd)
+    if reach is Reach.YES:
         return "private_data"
+    if reach is Reach.UNSURE:
+        return "needs_approval"
 
     # Safe when the line runs one read-only program, or pipes one into read-only filters: no chaining,
     # backgrounding, redirects or substitution (operators inside quotes are plain text), and no option that
@@ -1370,8 +1374,12 @@ class ShellTool(BaseTool):
             )
         # From the folder this conversation's shell is in now: a relative path counts from there (F5).
         thread_id, session_key, session = self._session_for(runtime_config)
-        if classification != "private_data" and names_private_data(command, session.cwd):
-            classification = "private_data"
+        if classification != "private_data":
+            reach = private_data_reach(command, session.cwd)
+            if reach is Reach.YES:
+                classification = "private_data"
+            elif reach is Reach.UNSURE:
+                classification = "needs_approval"
 
         risks: tuple[str, ...] = (COMMAND_RISK,)
         if background:

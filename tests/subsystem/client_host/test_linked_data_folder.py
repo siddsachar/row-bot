@@ -203,3 +203,24 @@ def test_the_wiki_saved_under_the_links_name_is_still_found(tmp_path, real, relo
 
     assert str(wiki_vault.get_vault_path()) == str(real / "vault")
     assert wiki_vault.read_control_config()[0]["vault_path"] == str(real / "vault")
+
+
+def test_a_wiki_kept_elsewhere_asks_the_disk_once(tmp_path, real, reload_for_data_dir, monkeypatch):
+    """Every look at the wiki's settings passes here, and a drive that isn't connected can take seconds to answer."""
+    asked: list[Path] = []
+    samefile = os.path.samefile
+    monkeypatch.setattr(os.path, "samefile", lambda a, b: asked.append(a) or samefile(a, b))
+    wiki_vault, = reload_for_data_dir(real, "row_bot.wiki_vault")
+
+    def looks(vault: str) -> int:
+        (real / "wiki_config.json").write_text(json.dumps({"enabled": False, "vault_path": vault}), encoding="utf-8")
+        asked.clear()
+        for _ in range(5):
+            assert wiki_vault.is_enabled() is False
+            assert str(wiki_vault.get_vault_path()) == vault
+        return len(asked)
+
+    vault = tmp_path / "elsewhere" / "vault"
+    assert looks(str(vault)) == len(vault.parents)
+    if sys.platform == "win32":
+        assert looks(r"\\server\share\notes\vault") == 0, "another computer is never asked"

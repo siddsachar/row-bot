@@ -194,7 +194,8 @@ def test_a_sandbox_finds_row_bots_code_from_its_own_workspace(home):
 
 def test_inside_a_sandbox_the_real_data_folder_is_private_and_the_workspace_is_its_own(home, monkeypatch):
     from row_bot.data_paths import default_workspace_root, is_private_data_path
-    from row_bot.tools.shell_tool import names_private_data
+    from row_bot.tools.command_paths import Reach
+    from row_bot.tools.shell_tool import private_data_reach
 
     real = home / "data"
     (real / "memory").mkdir(parents=True)
@@ -211,10 +212,10 @@ def test_inside_a_sandbox_the_real_data_folder_is_private_and_the_workspace_is_i
     assert not is_private_data_path(workspace / "docs" / "orders-october.csv"), "its own made-up files are its own"
     assert is_private_data_path(Path(env["ROW_BOT_DATA_DIR"]) / "threads.db")
     assert is_private_data_path(other / "notes.md"), "another sandbox's files are not"
-    assert not names_private_data(f'python -c "print(1)" "{workspace / "docs" / "orders-october.csv"}"')
-    assert names_private_data(f'type "{real / "memory" / "graph.db"}"')
-    assert names_private_data(f'type "{workspace}/../../box-other/workspace/notes.md"'), "no climbing out"
-    assert names_private_data(f'type "{other / "notes.md"}"')
+    assert private_data_reach(f'python -c "print(1)" "{workspace / "docs" / "orders-october.csv"}"') is Reach.NO
+    assert private_data_reach(f'type "{real / "memory" / "graph.db"}"') is Reach.YES
+    assert private_data_reach(f'type "{workspace}/../../box-other/workspace/notes.md"') is Reach.YES, "no climbing out"
+    assert private_data_reach(f'type "{other / "notes.md"}"') is Reach.YES
 
 
 def test_a_sandbox_starts_from_its_pack_runs_stops_resets_and_goes(fake_process, home):
