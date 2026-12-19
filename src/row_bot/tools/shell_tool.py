@@ -426,6 +426,20 @@ PRIVATE_DATA_REFUSAL = (
     "can't read. The person can allow it, with approval each time, in Settings › System › Advanced. Connected "
     "MCP servers are used through their tools, never through their configuration files."
 )
+SANDBOX_PRIVATE_DATA_REFUSAL = (
+    "BLOCKED: this command reads Row-Bot's private data folder (conversations, settings, keys), which a sandbox "
+    "never does, whatever its settings say."
+)
+
+
+def private_data_refusal() -> str:
+    """Why a command may not read the private data folder, or "" when the person's setting lets it ask. A sandbox
+    never may: the folder there is the person's real one, and Row-Bot can use a sandbox's settings (``sandbox_use``)."""
+    from row_bot.sandboxes import is_sandbox
+
+    if is_sandbox():
+        return SANDBOX_PRIVATE_DATA_REFUSAL
+    return "" if registry.get_tool_config("shell", "allow_data_folder", False) is True else PRIVATE_DATA_REFUSAL
 
 
 def _slashes(text: str) -> str:
@@ -1303,8 +1317,9 @@ class ShellTool(BaseTool):
         """
         approval = APPROVAL_NOT_NEEDED_SAFE
         if classification == "private_data":
-            if self.get_config("allow_data_folder", False) is not True:
-                return PRIVATE_DATA_REFUSAL, ""
+            refused = private_data_refusal()
+            if refused:
+                return refused, ""
             mode = normalize_approval_mode(approval_gate.current_approval_mode())
             if mode == "block":
                 return f"BLOCKED: this command reads Row-Bot's private data folder: {command}", ""

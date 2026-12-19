@@ -7008,6 +7008,22 @@ class RowBotSandboxView(WireModel):
     saved_at: float | None = None
     # When the idle pass will delete it, unused for 30 days (S4); set a week before, and none once it's started.
     deletes_at: float | None = None
+    # Whether Row-Bot may use it by itself: "allowed" when the person said yes in some chat, "refused" when they said
+    # no, "" when they haven't been asked.
+    row_bot_use: Literal["", "allowed", "refused"] = ""
+
+
+class SandboxConnection(WireModel):
+    id: str = Field(min_length=1, max_length=256)
+    name: str = Field(min_length=1, max_length=48)
+
+
+class SandboxStanding(WireModel):
+    """What a sandbox tells the Row-Bot that made it: what it's connected to, and what it waits on now."""
+    connections: list[SandboxConnection] = Field(max_length=200)
+    waiting: list[Annotated[str, StringConstraints(max_length=160)]] = Field(max_length=50)
+    # One of those is a real payment.
+    payment: bool
 
 
 class RowBotSignInView(WireModel):
@@ -11657,6 +11673,8 @@ class ApprovalView(WireModel):
     price: ApprovalPrice | None = None
     # A payment (PAY0): its card shows the total first.
     payment: ApprovalPayment | None = None
+    # A real payment, with or without a total to show: only the person approves it, in the app.
+    app_only: bool = False
     # What one of the person's sandboxes waits on (SB5): its name and the card's hint line.
     sandbox: SandboxAsking | None = None
     sandbox_keep: SandboxKeep | None = None

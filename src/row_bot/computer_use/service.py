@@ -241,13 +241,16 @@ class _Taught:
 
 
 def _this_instance() -> tuple[int, frozenset[str]]:
-    """This Row-Bot's own port, and the remote addresses the person set up for it (host[:port])."""
+    """This Row-Bot's own port, and the remote addresses the person set up for it (host[:port]); in a sandbox, the
+    addresses of the Row-Bot that made it and of its other sandboxes too."""
 
     from urllib.parse import urlsplit
 
     from row_bot.app_port import get_app_port
 
-    hosts: set[str] = set()
+    from row_bot.sandboxes import outside_ports
+
+    hosts = {f"{host}:{port}" for port in outside_ports() for host in ("127.0.0.1", "localhost", "[::1]")}
     try:
         from row_bot.access.access_routes import AccessRouteConfigStore
 

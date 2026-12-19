@@ -1162,9 +1162,8 @@ def run_workspace_shell_command(
     Action-capable commands follow the shared thread approval mode.
     """
     from row_bot.data_paths import is_private_data_path
-    from row_bot.tools import registry
     from row_bot.tools.command_paths import Reach
-    from row_bot.tools.shell_tool import PRIVATE_DATA_REFUSAL, private_data_reach
+    from row_bot.tools.shell_tool import private_data_reach, private_data_refusal
 
     root = pathlib.Path(workspace_path).expanduser().resolve()
     if not root.exists() or not root.is_dir():
@@ -1186,9 +1185,9 @@ def run_workspace_shell_command(
         )
     if getattr(workspace, "execution_mode", "") != "docker":
         reach = Reach.NO if is_private_data_path(root) else private_data_reach(command, root)
-        if reach is Reach.YES and registry.get_tool_config("shell", "allow_data_folder", False) is not True:
-            return CommandResult(command=command, cwd=str(root), returncode=None, stderr=PRIVATE_DATA_REFUSAL,
-                                 decision=ApprovalDecision("block", PRIVATE_DATA_REFUSAL))
+        if reach is Reach.YES and (refused := private_data_refusal()):
+            return CommandResult(command=command, cwd=str(root), returncode=None, stderr=refused,
+                                 decision=ApprovalDecision("block", refused))
         if reach is not Reach.NO and action == "run_safe_command":
             action = "run_command"
     decision = decide_action(approval_mode, action)  # type: ignore[arg-type]

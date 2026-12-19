@@ -22,6 +22,11 @@ class _Sandbox:
     def waiting(self, _chat: str = "") -> list:
         return [SimpleNamespace(approval_id="appr-1", chat="chat-1")]
 
+    def standing(self) -> dict:
+        from row_bot.sandbox_chat import SandboxChatError
+
+        raise SandboxChatError("The sandbox didn't answer.")  # So it can't be used for the person: their own card.
+
     def approval(self, _approval_id: str) -> dict:
         self.reads += 1
         return {"id": "appr-1", "revision": "0", "nonce": f"nonce-{self.reads}", "action_digest": "digest",

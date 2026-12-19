@@ -68,7 +68,7 @@ def _action_words(item: Mapping[str, Any]) -> str:
 def streamed_context(projected: Mapping[str, Any]) -> dict[str, Any]:
     """The part of a card that is streamed with its turn, small enough for one event whatever the card says. The card
     itself, in full, is read with the approval (its nonce too): nothing is answered from this part."""
-    short = {key: value for key, value in projected.items() if key not in {"actions", "sandbox_keep", "x_post"}}
+    short = {key: value for key, value in projected.items() if key not in {"actions", "sandbox_keep", "x_post", "app_only"}}
     if len(short["reason"]) > STREAMED_CHARS:
         short["reason"] = short["reason"][:STREAMED_CHARS - 1].rstrip() + "…"
     return short
@@ -78,7 +78,7 @@ def project_approval_context(value: Any, *, fallback_reason: str = "") -> dict[s
     """Expose only reviewed, size-bounded interrupt metadata."""
 
     from row_bot.questions import question_item
-    from row_bot.tools.approval_gate import asked_alone
+    from row_bot.tools.approval_gate import app_only_card, asked_alone
 
     items = value if isinstance(value, list) else [value]
     alone = asked_alone(items) if question_item(value) is None else None
@@ -176,6 +176,8 @@ def project_approval_context(value: Any, *, fallback_reason: str = "") -> dict[s
     payment = _payment_card(item.get("payment")) if len(items) == 1 and item.get("person_only") else None
     if payment:  # The payment card (PAY0): its total, how Row-Bot pays, and a warning when one applies.
         projected["payment"] = payment
+    if app_only_card({"interrupts": items}):
+        projected["app_only"] = True  # A real payment, whatever its card shows: only the person approves it.
     setup = item.get("setup")
     if isinstance(setup, Mapping) and len(items) == 1:
         projected_setup = _setup_card(setup)

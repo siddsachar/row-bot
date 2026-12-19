@@ -42,6 +42,7 @@ import re
 import secrets
 import shutil
 import socket
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -69,6 +70,8 @@ _DAY = 86400.0
 SANDBOX_ENV = "ROW_BOT_SANDBOX"
 # The real data folder, private to the sandbox (its file tools never read or change it).
 SANDBOX_OF_ENV = "ROW_BOT_SANDBOX_OF"
+# That Row-Bot's own port, which a sandbox never opens (``outside_ports``).
+HOST_PORT_ENV = "ROW_BOT_SANDBOX_HOST_PORT"
 _FOLDER = "sandboxes"
 # An unnamed empty sandbox is just a sandbox; one made from a pack is named after it.
 _DEFAULT_NAME = {"empty": "Sandbox"}
@@ -530,6 +533,7 @@ def environment(sandbox: Sandbox, port: int, secret: str, base: dict[str, str] |
         "ROW_BOT_DISABLE_SPLASH": "1",
         SANDBOX_ENV: "1",
         SANDBOX_OF_ENV: str(get_row_bot_data_dir(create=False)),
+        HOST_PORT_ENV: str(get_app_port()),
         # This Row-Bot's models and runtimes (SB1): nothing is downloaded twice, and no download stops it.
         DOWNLOADS_DIR_ENV: str(downloads_dir().absolute()),
     })
@@ -753,6 +757,12 @@ def delete(sandbox_id: str) -> None:
         if left:
             logger.warning("%d of a deleted sandbox's keychain entries could not be removed", left)
         shutil.rmtree(_folder(sandbox_id), ignore_errors=True)
+    from row_bot import sandbox_use
+
+    try:
+        sandbox_use.forget(sandbox_id=sandbox_id)
+    except sqlite3.Error:  # Its id is never used again.
+        logger.warning("A deleted sandbox's permission couldn't be removed", exc_info=True)
 
 
 def _last_used(sandbox: Sandbox) -> float:
@@ -854,17 +864,47 @@ def end_left_overs() -> int:
     return ended
 
 
-def name_at(url: str) -> str:
-    """The name of the running sandbox serving *url* (its own port on this computer), or ""."""
-    from urllib.parse import urlparse
+def at(url: str) -> Sandbox | None:
+    """The running sandbox serving *url*, known by the port of the process this Row-Bot started, never by what the
+    page says. Only http://127.0.0.1, where it listens: ``localhost`` may reach another server on ::1."""
+    from urllib.parse import urlsplit
 
-    parsed = urlparse(str(url or ""))
-    if parsed.hostname not in {"127.0.0.1", "localhost", "::1"} or not parsed.port:
-        return ""
+    try:
+        parsed = urlsplit(str(url or ""))
+        port = parsed.port
+    except ValueError:
+        return None
+    if parsed.scheme != "http" or parsed.hostname != "127.0.0.1" or not port:
+        return None
     with _LOCK:
         ids = [sandbox_id for sandbox_id, process in _PROCESSES.items() if process.poll() is None]
-    return next((sandbox.name for sandbox_id in ids
-                 if (sandbox := get(sandbox_id)) is not None and sandbox.port == parsed.port), "")
+    return next((sandbox for sandbox_id in ids
+                 if (sandbox := get(sandbox_id)) is not None and sandbox.port == port), None)
+
+
+def name_at(url: str) -> str:
+    """The name of the running sandbox serving *url* (``at``), or ""."""
+    sandbox = at(url)
+    return sandbox.name if sandbox is not None else ""
+
+
+def outside_ports() -> set[int]:
+    """In a sandbox: the ports of the Row-Bot it was started from and of its other sandboxes, which it never opens or
+    controls, whatever anyone approves there. Empty outside one."""
+    from row_bot.app_port import get_app_port
+
+    root = str(os.environ.get(SANDBOX_OF_ENV) or "").strip()
+    if not is_sandbox() or not root:
+        return set()
+    ports = {int(value) for value in [str(os.environ.get(HOST_PORT_ENV) or "")] if value.isdigit()}
+    for record in (Path(root) / _FOLDER).glob("box-*/sandbox.json"):
+        try:
+            found = json.loads(record.read_text(encoding="utf-8")).get("port")
+        except (OSError, ValueError, AttributeError):
+            continue
+        if isinstance(found, int) and found > 0:
+            ports.add(found)
+    return ports - {get_app_port()}
 
 
 def wait_running(sandbox_id: str, seconds: float) -> Sandbox | None:
@@ -956,6 +996,7 @@ def diagnostics(sandbox_id: str) -> dict[str, Any]:
 
 
 def view(sandbox: Sandbox) -> dict[str, Any]:
+    from row_bot import sandbox_use
     from row_bot.providers.selection import provider_display_label
     from row_bot.sandbox_packs import PACKS
 
@@ -964,6 +1005,7 @@ def view(sandbox: Sandbox) -> dict[str, Any]:
             "url": sandbox.url if sandbox.status == "running" else "", "problem": sandbox.problem,
             "needs_model": not has_model(sandbox.sandbox_id),
             "saved_at": sandbox.saved_at or None, "deletes_at": deletes_at(sandbox),
+            "row_bot_use": sandbox_use.state(sandbox.sandbox_id),
             "sign_ins": ["Claude (your plan)" if item == CLAUDE_PLAN
                          else provider_display_label(item) + (" (lent)" if item in LENT else "")
                          for item in sandbox.sign_ins]}

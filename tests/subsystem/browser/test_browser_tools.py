@@ -293,12 +293,14 @@ def _run_steps(browser, monkeypatch, locator) -> None:
     """Run each page step against one fake control, as the real engine would."""
     import asyncio
 
+    page = SimpleNamespace(page=SimpleNamespace(url=browser.url))
+
     async def locate(_tab, _ref):
         return locator
 
     monkeypatch.setattr(browser.engine, "locate", locate)
     monkeypatch.setattr(browser.engine, "act",
-                        lambda chat, label, step, **_kw: ActionResult(asyncio.run(step(object()))))
+                        lambda chat, label, step, **_kw: ActionResult(asyncio.run(step(page))))
 
 
 class _Covered:

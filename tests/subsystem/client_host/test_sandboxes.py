@@ -1037,6 +1037,8 @@ class _Talk:
         self.resolved: list[tuple] = []
         self.reply = "Three orders came in; one reply is ready to send."
         self.waits = [Waiting("appr-1", "approval", "Send an email", "To customer@example.test", "chat-1")]
+        self.connections = {"model:ollama": "Ollama"}
+        self.payment = False
         self.view = view or {"revision": "4", "question": "", "action_label": "Send an email",
                              "reason": "To customer@example.test", "questions": []}
         self._exchange, self._waiting = Exchange, Waiting
@@ -1054,6 +1056,10 @@ class _Talk:
 
     def busy(self):
         return bool(self.waits)
+
+    def standing(self):
+        return {"connections": [{"id": key, "name": name} for key, name in self.connections.items()],
+                "waiting": [wait.what for wait in self.waits], "payment": self.payment}
 
     def approval(self, approval_id):
         return {**self.view, "nonce": uuid.uuid4().hex}  # New on every read, as its real route gives it.
@@ -1099,7 +1105,7 @@ def test_send_talks_to_its_row_bot_and_quotes_the_reply_with_its_name(talking):
         f"In the \"Demo\" sandbox ({box}), a new chat chat-1: the next send goes on there unless chat is "
         "new.",
         "It waits on the person, approval appr-1: Send an email: To customer@example.test. answer with "
-        "approval=appr-1 asks the person here; never decide it yourself.",
+        "approval=appr-1 and your decision asks them first.",
         '"Demo" sandbox replied: «Three orders came in; one reply is ready to send.»',
     ]
     assert "Sandbox box-" not in said, "a reply is no sandbox step: no card of its own"
