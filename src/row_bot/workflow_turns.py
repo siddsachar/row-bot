@@ -23,6 +23,7 @@ import json
 import logging
 import re
 import threading
+import uuid
 from datetime import datetime
 from typing import Any, Mapping, Sequence
 
@@ -178,9 +179,12 @@ def _send(task: Mapping[str, Any], thread_id: str, run_id: str, index: int, *, t
     # The run's line shows what other conversations left for it, under who sent each.
     followup = followups.Followup(kind=KIND, prompt=prompt, note=_note(task, index, len(sent), trigger),
                                   held=tuple(held))
+    message_id = str(uuid.uuid4())
+    if index == 0:  # Before the turn: one that ends at once already reads what it did from here (``actions``).
+        tasks.note_run_first_message(run_id, message_id)
     try:
         receipt = followups.start(_service(), thread_id, followup, model_ref=str(task.get("model_override") or ""),
-                                  runtime_surface=surface(task))
+                                  runtime_surface=surface(task), submission_id=message_id)
     except Exception:  # The turn's worker could not start (the app is closing, or no thread was free).
         logger.warning("Workflow run %s could not start its turn", run_id, exc_info=True)
         receipt = None
@@ -189,8 +193,6 @@ def _send(task: Mapping[str, Any], thread_id: str, run_id: str, index: int, *, t
         tasks.forget_active_run(thread_id)
         tasks.off_after_failures(task, "failed", thread_id)
         return False
-    if index == 0:
-        tasks.note_run_first_message(run_id, str(receipt.get("submission_id") or ""))
     return True
 
 
