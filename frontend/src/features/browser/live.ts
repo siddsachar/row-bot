@@ -10,6 +10,7 @@ import type {
   BrowserLiveSize,
   BrowserPaneState,
 } from '../../api/types';
+import type { ClientController } from '../../api/controller';
 import { useRuntime } from '../../runtime';
 
 /**
@@ -86,6 +87,131 @@ export function usePaneSize(
   return size;
 }
 
+type Heard = {
+  state: BrowserPaneState | null;
+  frame: LiveFrame | null;
+  connection: LiveConnection;
+};
+type Watcher = {
+  view: 'pane' | 'thumb';
+  size: BrowserLiveSize;
+  hear(heard: Partial<Heard>): void;
+};
+
+/**
+ * A conversation's one live stream in this window: its pane, the chat's step
+ * and an approval card all watch it. A browser allows six connections to one
+ * address, all its windows together, so each with its own froze them. The
+ * pane's picture serves everyone while one shows; without a pane it is the
+ * thumbnails' small, slow one. The last to stop watching closes it.
+ */
+class SharedLive {
+  private watchers = new Set<Watcher>();
+  private run: AbortController | null = null;
+  private wanted = '';
+  private last: Heard = { state: null, frame: null, connection: 'connecting' };
+
+  constructor(
+    private readonly controller: ClientController,
+    private readonly conversationId: string,
+    private readonly closed: () => void,
+  ) {}
+
+  watch(watcher: Watcher): () => void {
+    this.watchers.add(watcher);
+    watcher.hear(this.last);
+    this.settle();
+    return () => {
+      this.watchers.delete(watcher);
+      this.settle();
+    };
+  }
+
+  /** Once a render's watchers have all come and gone, stream what those left need. */
+  private settle(): void {
+    queueMicrotask(() => {
+      const watchers = [...this.watchers];
+      const next =
+        watchers.filter((watcher) => watcher.view === 'pane').at(-1) ??
+        watchers.at(-1);
+      const wanted = next ? JSON.stringify([next.view, next.size]) : '';
+      if (wanted === this.wanted) return;
+      this.wanted = wanted;
+      this.run?.abort();
+      if (!next) return this.closed();
+      this.run = new AbortController();
+      void this.follow(next, this.run.signal);
+    });
+  }
+
+  private tell(heard: Partial<Heard>): void {
+    this.last = { ...this.last, ...heard };
+    for (const watcher of [...this.watchers]) watcher.hear(heard);
+  }
+
+  private async follow(
+    { view, size }: Watcher,
+    signal: AbortSignal,
+  ): Promise<void> {
+    let attempt = 0;
+    while (!signal.aborted) {
+      this.tell({ connection: 'connecting' });
+      try {
+        for await (const item of this.controller.browserLive(
+          this.conversationId,
+          view,
+          size,
+          signal,
+        )) {
+          if (signal.aborted) return;
+          attempt = 0;
+          this.tell({
+            connection: 'live',
+            ...('state' in item
+              ? { state: item.state }
+              : {
+                  frame: {
+                    seq: item.frame.seq,
+                    src: `data:image/jpeg;base64,${item.frame.image_base64}`,
+                    cssWidth: item.frame.css_width,
+                    cssHeight: item.frame.css_height,
+                  },
+                }),
+          });
+        }
+      } catch {
+        // Tried again below.
+      }
+      if (signal.aborted) return;
+      this.tell({ connection: 'offline' });
+      // Back off while the server is away; a returning server picks up at once.
+      await new Promise((resolve) => {
+        const timer = setTimeout(resolve, Math.min(10_000, 500 * 2 ** attempt));
+        signal.addEventListener('abort', () => {
+          clearTimeout(timer);
+          resolve(undefined);
+        });
+      });
+      attempt += 1;
+    }
+  }
+}
+
+const streams = new WeakMap<ClientController, Map<string, SharedLive>>();
+
+function sharedLive(controller: ClientController, conversationId: string) {
+  let open = streams.get(controller);
+  if (!open) streams.set(controller, (open = new Map()));
+  let shared = open.get(conversationId);
+  if (!shared) {
+    shared = new SharedLive(controller, conversationId, () =>
+      open.delete(conversationId),
+    );
+    open.set(conversationId, shared);
+  }
+  return shared;
+}
+
 export function useBrowserLive({
   conversationId,
   view,
@@ -113,52 +239,6 @@ export function useBrowserLive({
     return () => document.removeEventListener('visibilitychange', update);
   }, []);
   const watching = enabled && visible && Boolean(conversationId);
-  useEffect(() => {
-    if (!watching) return;
-    const abort = new AbortController();
-    let attempt = 0;
-    void (async () => {
-      while (!abort.signal.aborted) {
-        setConnection('connecting');
-        try {
-          for await (const item of controller.browserLive(
-            conversationId,
-            view,
-            { width, height, scale },
-            abort.signal,
-          )) {
-            attempt = 0;
-            setConnection('live');
-            if ('state' in item) setState(item.state);
-            else
-              setFrame({
-                seq: item.frame.seq,
-                src: `data:image/jpeg;base64,${item.frame.image_base64}`,
-                cssWidth: item.frame.css_width,
-                cssHeight: item.frame.css_height,
-              });
-          }
-        } catch {
-          if (abort.signal.aborted) return;
-        }
-        if (abort.signal.aborted) return;
-        setConnection('offline');
-        // Back off while the server is away; a returning server picks up at once.
-        await new Promise((resolve) => {
-          const timer = setTimeout(
-            resolve,
-            Math.min(10_000, 500 * 2 ** attempt),
-          );
-          abort.signal.addEventListener('abort', () => {
-            clearTimeout(timer);
-            resolve(undefined);
-          });
-        });
-        attempt += 1;
-      }
-    })();
-    return () => abort.abort();
-  }, [controller, conversationId, view, width, height, scale, watching]);
   // A different conversation never shows the last one's page.
   const shown = useRef(conversationId);
   useEffect(() => {
@@ -167,6 +247,18 @@ export function useBrowserLive({
     setState(null);
     setFrame(null);
   }, [conversationId]);
+  useEffect(() => {
+    if (!watching) return;
+    return sharedLive(controller, conversationId).watch({
+      view,
+      size: { width, height, scale },
+      hear(heard) {
+        if (heard.state) setState(heard.state);
+        if (heard.frame) setFrame(heard.frame);
+        if (heard.connection) setConnection(heard.connection);
+      },
+    });
+  }, [controller, conversationId, view, width, height, scale, watching]);
   const current = state?.conversation_id === conversationId;
   return {
     state: current ? state : null,
