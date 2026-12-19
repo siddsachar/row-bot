@@ -201,6 +201,10 @@ it.
   time you dictated, while memory search or the speech model loaded on a busy computer. (#1575)
 - **Agents that finish later** - When an agent finished after Row-Bot's reply, the chat showed Row-Bot's internal note
   about it inside the next answer. It no longer does, in chats where it already happened too. (#1576)
+- **Answers after an agent finished** - the open chat now shows them as they come. Before, they only appeared after a
+  reload. (#1577)
+- **Writing while an agent works** - your message is no longer shown twice, or marked as interrupted although Row-Bot
+  answered it. (#1577)
 - **Memory search** - without its search model, the notice now says to download it, instead of promising that it catches
   up by itself. (#1576)
 - **Needs you** - an app package that won't load no longer empties Needs you on Home. It's listed there, beside

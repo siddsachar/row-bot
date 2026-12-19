@@ -1934,6 +1934,8 @@ def complete_parent_pass(
                 continuation_state=state,
                 delivery_context=delivery,
             )
+            if not foreground:
+                _tell_open_pages(orchestration)
             return ParentPassResult(
                 orchestration_id=orchestration_id,
                 parent_state="waiting_approval",
@@ -2014,6 +2016,7 @@ def complete_parent_pass(
     except Exception:
         logger.debug("Could not touch parent thread after checkpoint pass", exc_info=True)
     if not foreground:
+        _tell_open_pages(final_row)
         _deliver_once(
             final_row,
             kind=output_kind,
@@ -2277,8 +2280,10 @@ def route_parent_steering(
     parent_thread_id: str,
     incoming_generation_id: str,
     content: str,
+    message_id: str = "",
 ) -> dict[str, Any] | None:
-    """Route a later user message into the waiting original parent turn."""
+    """Route a later user message into the waiting original parent turn. *message_id* is its id in the chat
+    when the chat already holds it."""
 
     text = str(content or "").strip()
     if not parent_thread_id or not incoming_generation_id or not text:
@@ -2306,7 +2311,7 @@ def route_parent_steering(
         record_thread_event(
             str(orchestration["id"]), kind="parent_steering", content=text,
             source_event_id=source_event_id,
-            payload={"incoming_generation_id": str(incoming_generation_id)},
+            payload={"incoming_generation_id": str(incoming_generation_id), "message_id": str(message_id)},
             request_wake=False,
         )
         if existing is None:
@@ -2802,6 +2807,7 @@ def _run_parent_thread(orchestration_id: str) -> None:
                     else _format_thread_events(orchestration, [event])
                 ),
                 "source_event_id": event.source_event_id,
+                "message_id": str(event.payload.get("message_id") or "") if event.kind == "parent_steering" else "",
             }
             for event in events
         ]
@@ -3820,6 +3826,19 @@ def _run_synthesis(orchestration_id: str) -> None:
     finally:
         with _SERVICE_LOCK:
             _SYNTHESIS_THREADS.pop(orchestration_id, None)
+
+
+def _tell_open_pages(orchestration: Mapping[str, Any]) -> None:
+    """A background pass wrote into its chat: pages that show the chat read it in."""
+    import sys
+
+    platform = sys.modules.get("row_bot.application.client_platform")
+    if platform is None:
+        return  # No client is served by this process, so no page is open.
+    try:
+        platform.client_platform_service.conversation_changed(str(orchestration.get("parent_thread_id") or ""))
+    except Exception:
+        logger.debug("Open pages did not hear of a later answer", exc_info=True)
 
 
 def _tell_voice(orchestration: Mapping[str, Any], text: str) -> None:
