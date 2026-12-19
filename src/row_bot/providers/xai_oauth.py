@@ -853,7 +853,22 @@ def xai_oauth_reconnect_message(detail: str = "") -> str:
     )
 
 
+#: What a refused request says when the sign-in is fine and there is nothing left to use.
+XAI_OAUTH_USED_UP = (
+    "xAI says this Grok account has used up its allowance, or has no Grok plan. "
+    "Row-Bot's connection is fine. At https://grok.com/?_s=usage you can see when it resets, or add credits."
+)
+
+
+def xai_oauth_refused_for_usage(detail: str) -> bool:
+    """xAI answers a used-up allowance with 403 (sometimes 402), as it does a model the account may not use."""
+    lowered = str(detail or "").lower()
+    return "spending-limit" in lowered or "run out of credits" in lowered
+
+
 def xai_oauth_entitlement_message(detail: str = "") -> str:
+    if xai_oauth_refused_for_usage(detail):
+        return XAI_OAUTH_USED_UP
     suffix = f" {detail}" if detail else ""
     return (
         "xAI Grok is connected, but this account is not authorized for the selected xAI OAuth model. "

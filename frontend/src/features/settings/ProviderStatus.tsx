@@ -399,7 +399,7 @@ export default function ProviderStatus({
     setNotice(`Testing ${card.display_name} runtime...`);
     try {
       const result = await testRuntime(card.provider_id);
-      setNotice(`${card.display_name}: ${result.detail}.`);
+      setNotice(`${card.display_name}: ${result.detail.replace(/\.$/, '')}.`);
       setReload((value) => value + 1);
     } catch (cause) {
       setError(clientError(cause).message);
