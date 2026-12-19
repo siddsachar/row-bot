@@ -501,7 +501,9 @@ class BlobReader:
             elif name == "AIMessage" and "row_bot_ui" in metadata:
                 # A delegated agent's approval notice in its parent (B162):
                 # the row names the approval, so React answers it in place.
-                ui = self.fields(metadata["row_bot_ui"], {"approval_request_id", "watch_note"})
+                ui = self.fields(metadata["row_bot_ui"], {"approval_request_id", "watch_note", "hidden"})
+                if "hidden" in ui and self._public_scalar(ui["hidden"], 0) is True:
+                    return None  # The hand-over that wakes a chat for its agent, written for the model.
                 if "approval_request_id" in ui:
                     candidate = self.text(ui["approval_request_id"], 128)
                     if re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}", candidate):

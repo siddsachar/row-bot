@@ -68,7 +68,7 @@ def _get_thread_messages(thread_id: str, *, own: bool = False) -> list[dict]:
     said after incognito was turned off.
     """
     from row_bot.threads import checkpointer, incognito_state
-    from row_bot.turn_context import is_turn_context_message
+    from row_bot.turn_context import is_hidden_message
 
     config = {"configurable": {"thread_id": thread_id}}
     try:
@@ -83,8 +83,8 @@ def _get_thread_messages(thread_id: str, *, own: bool = False) -> list[dict]:
 
         result: list[dict] = []
         for m in messages:
-            if is_turn_context_message(m):
-                continue  # Row-Bot's per-turn context, not a message of the conversation
+            if is_hidden_message(m):
+                continue  # Row-Bot's note to the model, not a message of the conversation
             mtype = getattr(m, "type", None)
             content = getattr(m, "content", None)
             if not content or not isinstance(content, str):

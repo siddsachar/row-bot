@@ -766,7 +766,12 @@ def _new_agent_graph_input(user_input: str, config: dict, *, agent=None) -> tupl
                 content = str(item.get("content") or "")
                 if not content:
                     continue
-                if str(item.get("role") or "") == "human":
+                message_id = str(item.get("message_id") or "")
+                if message_id:
+                    # The person's message is in the chat already: the same one, never a second copy.
+                    event_messages.append(HumanMessage(content=content, id=message_id,
+                                                       additional_kwargs=dict(item.get("message_extra") or {})))
+                elif str(item.get("role") or "") == "human":
                     ui: dict[str, Any] = {
                         "thread_event": True,
                         "source_event_id": str(item.get("source_event_id") or ""),
@@ -7979,6 +7984,7 @@ def _route_waiting_parent_input(user_input: str, config: dict):
             parent_thread_id=thread_id,
             incoming_generation_id=generation_id,
             content=user_input,
+            message_id=str(configurable.get("platform_submission_id") or ""),
         )
     except Exception:
         logger.exception("Could not route user input to the waiting parent turn")

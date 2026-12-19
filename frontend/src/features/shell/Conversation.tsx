@@ -3257,7 +3257,12 @@ export default function Conversation({
   );
   // One that Row-Bot has read is in the transcript: it waits no more.
   const waitingItems = waiting.items.filter(
-    (item) => !rows.some((row) => row.message_id === item.id),
+    (item) =>
+      !rows.some(
+        (row) =>
+          row.message_id &&
+          item.id === (item.forAgents ? 'steering:' : '') + row.message_id,
+      ),
   );
   const nextWaiting = sendable(waitingItems, turnInFlight);
   const sendWaitingNow = () => {
