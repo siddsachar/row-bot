@@ -47,14 +47,14 @@ def test_a_card_number_is_hidden_in_the_log_file_whichever_logger_wrote_it(log_f
                logging.getLogger())
     for logger in loggers:
         logger.info("Card %s, grouped %s, at %s, after %s, not %s, order %s", CARD, GROUPED, *LEFT)
-        logger.info("Filled the card", extra={"card_number": CARD, "cvc": "123"})
+        logger.info("Filled the card", extra={"card_number": CARD, "cvc": "its CVC 123"})
         try:
             raise ValueError(f"The page rejected {CARD}")
         except ValueError:
             logger.exception("Checkout failed")
 
     text = log_file()
-    assert CARD not in text and GROUPED not in text and "123\"" not in text
+    assert CARD not in text and GROUPED not in text and "its CVC" not in text
     assert text.count("[card]") == 3 * len(loggers)  # The message's two and the exception's one.
     # Timestamps, an order number and a number that isn't a card are kept as they were.
     assert text.count("Card [card], grouped [card], at {}, after {}, not {}, order {}".format(*LEFT)) == len(loggers)

@@ -371,6 +371,28 @@ def test_an_outside_actions_link_keeps_the_brackets_in_its_address(workflows, pl
     assert json.loads(done["actions_json"])[0]["link"] == link
 
 
+@pytest.mark.parametrize("fails", [False, True])
+def test_a_turn_that_ends_at_once_still_says_what_the_run_did_and_is_never_tried_again(workflows, platform, monkeypatch,  # noqa: F811
+                                                                                       fails):
+    """The turn is over before the run's start has returned: what it posted is known, so a failure posts nothing twice."""
+    turn = posted()
+    fake = Recording((turn[0], ("error", "The provider closed the connection.")) if fails else turn)
+    start = platform._start
+
+    def ended_first(*args, **kwargs):
+        receipt = start(*args, **kwargs)
+        assert platform.registry.get(receipt["execution_id"]).producer_done.wait(10)
+        return receipt
+
+    monkeypatch.setattr(platform, "_start", ended_first)
+
+    done = run(workflows, platform, fake, create(workflows))
+
+    assert done["status"] == ("failed" if fails else "completed")
+    assert json.loads(done["actions_json"])[0]["link"] == POST_LINK
+    assert len(fake.prompts) == 1
+
+
 def test_a_post_asks_on_its_full_card_and_the_run_ends_with_the_posts_link(workflows, platform):  # noqa: F811
     fake = Recording((("interrupt", X_POST),), posted())
     task = create(workflows)
