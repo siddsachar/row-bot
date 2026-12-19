@@ -75,5 +75,5 @@ checked. It must survive a long chat and a restart. `conversation_links` lists e
 
 ## 10. Finish
 
-Join the pieces. Then say what is done, what you checked, what you did not check, and where things are. Leave the chats
-as they are, or stop the ones still going, as the person wants.
+Join the pieces. Then say what is done, what you checked, what you did not check, and where things are. A chat
+that is done needs nothing more. If one is still going, ask whether to stop it.
