@@ -39,6 +39,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Literal
 
+from row_bot import file_replace
 from row_bot.data_paths import get_row_bot_data_dir
 
 logger = logging.getLogger(__name__)
@@ -352,21 +353,7 @@ def _write_manifest(manifest: dict, *, validate: Callable[[], None] | None = Non
         os.fsync(handle.fileno())
     if validate is not None:
         validate()
-    _replace_with_retry(temporary, _manifest_path())
-
-
-def _replace_with_retry(source: pathlib.Path, target: pathlib.Path) -> None:
-    """Windows refuses a replace while another process (often an antivirus
-    scan of the file just written) holds it; a moment later it succeeds. The
-    tidy writes the manifest several times in a row (B256)."""
-    for attempt in range(5):
-        try:
-            os.replace(source, target)
-            return
-        except OSError as exc:
-            if getattr(exc, "winerror", None) not in {5, 32} or attempt == 4:
-                raise
-            time.sleep(0.05 * (attempt + 1))
+    file_replace.replace(temporary, _manifest_path())
 
 
 def _stage(content: str, entity: dict | None = None, *, existing: dict | None = None, validate: Callable[[], None] | None = None) -> dict:

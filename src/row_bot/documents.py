@@ -19,6 +19,7 @@ from typing import Any
 
 from langchain_core.documents import Document
 
+from row_bot import file_replace
 from row_bot.data_paths import get_row_bot_data_dir
 from row_bot.document_jobs import (
     DocumentCancelled,
@@ -89,7 +90,7 @@ def save_processed_file(file_path: str) -> None:
             json.dumps(sorted(processed), indent=2, ensure_ascii=False),
             encoding="utf-8",
         )
-        os.replace(temp, PROCESSED_FILES_PATH)
+        file_replace.replace(temp, PROCESSED_FILES_PATH)
 
 
 def is_file_processed(file_path: str) -> bool:
@@ -399,7 +400,7 @@ def _copy_existing_file_into_job(
                 size += len(data)
             writer.flush()
             os.fsync(writer.fileno())
-        os.replace(temp, final)
+        file_replace.replace(temp, final)
     except Exception:
         with contextlib.suppress(FileNotFoundError):
             temp.unlink()
@@ -485,7 +486,7 @@ def _recoverable_retire(path: pathlib.Path, label: str) -> pathlib.Path | None:
     retired = path.with_name(
         f"{path.name}.{label}-{datetime.now(UTC).strftime('%Y%m%dT%H%M%S')}"
     )
-    os.replace(path, retired)
+    file_replace.replace(path, retired)
     return retired
 
 
@@ -564,7 +565,7 @@ def _write_names(path: pathlib.Path, names: set[str], *, validate: Callable[[], 
         os.fsync(handle.fileno())
     if validate is not None:
         validate()
-    os.replace(temporary, path)
+    file_replace.replace(temporary, path)
 
 
 def _legacy_index_revision(path: pathlib.Path) -> dict | None:
@@ -1105,12 +1106,12 @@ def rebuild_vector_store_from_vault() -> int:
             backup = DOCUMENT_INDEX_DIR.with_name(
                 f"{DOCUMENT_INDEX_DIR.name}.rebuild-backup-{rebuild_id}"
             )
-            os.replace(DOCUMENT_INDEX_DIR, backup)
+            file_replace.replace(DOCUMENT_INDEX_DIR, backup)
         try:
-            os.replace(temp_root, DOCUMENT_INDEX_DIR)
+            file_replace.replace(temp_root, DOCUMENT_INDEX_DIR)
         except Exception:
             if backup is not None and backup.exists() and not DOCUMENT_INDEX_DIR.exists():
-                os.replace(backup, DOCUMENT_INDEX_DIR)
+                file_replace.replace(backup, DOCUMENT_INDEX_DIR)
             raise
         _recoverable_retire(VECTOR_STORE_DIR, "legacy-backup")
         clear_processed_files()

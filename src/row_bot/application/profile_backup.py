@@ -29,7 +29,7 @@ from datetime import datetime
 from pathlib import Path, PurePosixPath
 from typing import Iterable
 
-from row_bot import profile_restore
+from row_bot import file_replace, profile_restore
 from row_bot.profile_restore import SECRET_ENTRIES, SECRET_NAMES, is_outside, kept_in_place, outside_profile
 
 FORMAT = "row-bot-backup"
@@ -276,7 +276,7 @@ def create_backup(data_dir: Path, destination: Path, *, now: datetime | None = N
                 "skipped": skipped,
             }
             archive.writestr(MANIFEST, json.dumps(manifest, indent=2))
-        partial.replace(target)
+        file_replace.replace(partial, target)
     except BaseException:
         partial.unlink(missing_ok=True)
         raise

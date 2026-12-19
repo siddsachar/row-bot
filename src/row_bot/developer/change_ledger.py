@@ -12,6 +12,7 @@ from functools import wraps
 from dataclasses import asdict, dataclass
 from collections.abc import Callable
 
+from row_bot import file_replace
 from row_bot.developer.storage import DEVELOPER_DIR
 
 
@@ -107,7 +108,7 @@ def _save(data: dict) -> None:
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             json.dump(data, fh, indent=2)
-        os.replace(tmp_name, LEDGER_PATH)
+        file_replace.replace(tmp_name, LEDGER_PATH)
     finally:
         try:
             pathlib.Path(tmp_name).unlink(missing_ok=True)

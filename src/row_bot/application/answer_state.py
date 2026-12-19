@@ -15,6 +15,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from row_bot import file_replace
 from row_bot.application.client_platform import ClientPlatformError, _COMMAND_LOCK
 
 MAX_STATE_BYTES = 512 * 1024
@@ -106,7 +107,7 @@ def save_answer_state(service: Any, conversation_id: str, change: dict[str, Any]
         temporary = path.with_name(f"{path.name}.{uuid.uuid4().hex}.tmp")
         try:
             temporary.write_bytes(text.encode("utf-8"))
-            temporary.replace(path)
+            file_replace.replace(temporary, path)
         finally:
             temporary.unlink(missing_ok=True)
     return {"conversation_id": conversation_id, "revision": _revision(state), **state}

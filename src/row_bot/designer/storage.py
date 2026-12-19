@@ -15,6 +15,7 @@ import time
 from typing import Optional
 from collections.abc import Callable
 
+from row_bot import file_replace
 from row_bot.data_paths import get_row_bot_data_dir
 from row_bot.designer.state import DesignerProject
 
@@ -26,9 +27,6 @@ PROJECTS_DIR = DESIGNER_DIR / "projects"
 REFERENCES_DIR = DESIGNER_DIR / "references"
 ASSETS_DIR = DESIGNER_DIR / "assets"
 
-_REPLACE_RETRIES = 5
-_REPLACE_BACKOFF_SECONDS = 0.05
-_REPLACE_RETRY_WINERRORS = {5, 32}
 _READ_RETRIES = 5
 _READ_BACKOFF_SECONDS = 0.05
 _READ_RETRY_ERRNOS = {errno.EACCES, errno.EPERM}
@@ -102,17 +100,6 @@ def _reserve_temp_path(path: pathlib.Path) -> tuple[int, pathlib.Path]:
     return fd, pathlib.Path(tmp_name)
 
 
-def _replace_with_retry(tmp: pathlib.Path, dest: pathlib.Path) -> None:
-    for attempt in range(_REPLACE_RETRIES):
-        try:
-            tmp.replace(dest)
-            return
-        except OSError as exc:
-            if getattr(exc, "winerror", None) not in _REPLACE_RETRY_WINERRORS or attempt >= _REPLACE_RETRIES - 1:
-                raise
-            time.sleep(_REPLACE_BACKOFF_SECONDS * (attempt + 1))
-
-
 def _write_bytes_atomic(path: pathlib.Path, data: bytes) -> None:
     fd: int | None = None
     tmp: pathlib.Path | None = None
@@ -121,7 +108,7 @@ def _write_bytes_atomic(path: pathlib.Path, data: bytes) -> None:
         with os.fdopen(fd, "wb") as f:
             fd = None
             f.write(data)
-        _replace_with_retry(tmp, path)
+        file_replace.replace(tmp, path)
     except Exception:
         logger.exception("Failed to write designer asset file %s", path)
         if tmp is not None:
@@ -140,7 +127,7 @@ def _write_json_atomic(path: pathlib.Path, payload: dict) -> None:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             fd = None
             json.dump(payload, f, ensure_ascii=False, indent=2)
-        _replace_with_retry(tmp, path)
+        file_replace.replace(tmp, path)
     except Exception:
         logger.exception("Failed to write designer JSON file %s", path)
         if tmp is not None:

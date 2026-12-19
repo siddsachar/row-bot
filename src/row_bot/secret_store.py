@@ -27,6 +27,7 @@ import stat
 from collections.abc import Callable
 from typing import Any
 
+from row_bot import file_replace
 from row_bot.brand import APP_DATA_DIR_ENV, KEYRING_SERVICE_PREFIX, default_data_dir
 from row_bot.environment_secrets import keep_environment_private, take_secret
 from row_bot.runtime_paths import CONTAINERIZED_ENV
@@ -549,7 +550,7 @@ def _write_persistent_server_secret(service: str, account: str, value: str) -> b
             handle.write(payload)
             handle.flush()
             os.fsync(handle.fileno())
-        os.replace(temporary, path)
+        file_replace.replace(temporary, path)
         os.chmod(path, 0o600)
     except OSError as exc:
         if file_descriptor is not None:
@@ -684,7 +685,7 @@ def _write_windows_user_secret(service: str, account: str, value: str) -> bool:
             handle.write(payload)
             handle.flush()
             os.fsync(handle.fileno())
-        os.replace(temporary, path)
+        file_replace.replace(temporary, path)
         os.chmod(path, 0o600)
     except OSError as exc:
         if file_descriptor is not None:

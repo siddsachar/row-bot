@@ -30,6 +30,7 @@ import threading
 from typing import TYPE_CHECKING
 from urllib.parse import quote, urlsplit
 
+from row_bot import file_replace
 from row_bot.data_paths import get_row_bot_data_dir
 
 if TYPE_CHECKING:
@@ -155,7 +156,7 @@ class PushStore:
             temporary = self.settings_path.with_suffix(".tmp")
             temporary.write_text(json.dumps({"show_details": bool(on)}), encoding="utf-8")
             temporary.chmod(0o600)
-            temporary.replace(self.settings_path)
+            file_replace.replace(temporary, self.settings_path)
 
     def public_key(self) -> str:
         """The application server key a browser subscribes with (made once)."""
@@ -199,7 +200,7 @@ class PushStore:
         temporary = self.subscriptions_path.with_suffix(".tmp")
         temporary.write_text(json.dumps(rows, indent=2), encoding="utf-8")
         temporary.chmod(0o600)
-        temporary.replace(self.subscriptions_path)
+        file_replace.replace(temporary, self.subscriptions_path)
 
     def subscribed(self, device_id: str) -> bool:
         return any(item.device_id == device_id for item in self.subscriptions())

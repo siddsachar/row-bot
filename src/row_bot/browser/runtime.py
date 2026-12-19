@@ -14,6 +14,8 @@ import tempfile
 from typing import Any, Callable, Mapping
 from uuid import uuid4
 
+from row_bot import file_replace
+
 
 RUNTIME_ID = "playwright-chrome"
 MANIFEST_SCHEMA = 1
@@ -97,7 +99,7 @@ def _atomic_json(path: Path, value: Mapping[str, Any]) -> None:
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             json.dump(dict(value), handle, indent=2, sort_keys=True)
-        Path(temporary).replace(path)
+        file_replace.replace(Path(temporary), path)
     finally:
         Path(temporary).unlink(missing_ok=True)
 

@@ -6,7 +6,6 @@ import difflib
 import hashlib
 import json
 import logging
-import os
 import platform
 import re
 import sys
@@ -15,6 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from row_bot import file_replace
 from row_bot.data_paths import get_row_bot_data_dir
 from row_bot.tools.approval_gate import gate_action
 
@@ -211,7 +211,7 @@ def _save_store(store: dict[str, Any]) -> None:
     partial = path.with_name(f"{path.name}.{uuid.uuid4().hex[:6]}.part")
     try:
         partial.write_text(json.dumps(store, indent=2, ensure_ascii=False), encoding="utf-8")
-        os.replace(partial, path)
+        file_replace.replace(partial, path)
     finally:
         partial.unlink(missing_ok=True)
 

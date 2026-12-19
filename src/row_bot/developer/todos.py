@@ -7,6 +7,7 @@ import pathlib
 import tempfile
 import uuid
 
+from row_bot import file_replace
 from row_bot.developer.state import DeveloperTodo, TodoStatus
 from row_bot.developer.storage import DEVELOPER_DIR
 
@@ -34,7 +35,7 @@ def _write_json_atomic(path: pathlib.Path, payload: dict) -> None:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             fd = None
             json.dump(payload, handle, ensure_ascii=False, indent=2)
-        tmp_path.replace(path)
+        file_replace.replace(tmp_path, path)
     finally:
         if fd is not None:
             os.close(fd)

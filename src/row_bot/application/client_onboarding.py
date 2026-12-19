@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 from pathlib import Path
 import re
 import sqlite3
@@ -12,6 +11,7 @@ import threading
 from typing import Any
 from uuid import UUID, uuid4
 
+from row_bot import file_replace
 from row_bot.application.client_platform import ClientPlatformError
 from row_bot.data_paths import get_row_bot_data_dir, get_tasks_db_path
 from row_bot.onboarding_catalog import HOSTED_STEPS, INTENT_OPTIONS, ONBOARDING_VERSION, SETUP_STEPS
@@ -249,7 +249,7 @@ def _save(config: dict[str, Any]) -> None:
     temporary = path.with_name(f".{path.name}.{uuid4().hex}.tmp")
     try:
         temporary.write_text(json.dumps(config, indent=2, ensure_ascii=False), encoding="utf-8")
-        os.replace(temporary, path)
+        file_replace.replace(temporary, path)
     finally:
         temporary.unlink(missing_ok=True)
 

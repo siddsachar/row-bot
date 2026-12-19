@@ -54,6 +54,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Literal
 
+from row_bot import file_replace
 from row_bot.secret_store import SANDBOX_ENTRIES
 
 logger = logging.getLogger(__name__)
@@ -137,15 +138,11 @@ def _save(sandbox: Sandbox, folder: Path | None = None) -> None:
     partial.write_text(json.dumps(asdict(sandbox)), encoding="utf-8", newline="\n")
     # Windows refuses the replace while anyone has sandbox.json open (another thread reading it, such as
     # wait_running's poll, or an antivirus scan); a moment later it succeeds.
-    for attempt in range(5):
-        try:
-            os.replace(partial, path)
-            return
-        except OSError as exc:
-            if getattr(exc, "winerror", None) not in {5, 32} or attempt == 4:
-                partial.unlink(missing_ok=True)
-                raise
-            time.sleep(0.05 * (attempt + 1))
+    try:
+        file_replace.replace(partial, path)
+    except OSError:
+        partial.unlink(missing_ok=True)
+        raise
 
 
 def _read(path: Path) -> str:
@@ -270,14 +267,14 @@ def _seed(sandbox: Sandbox, *, keep_sign_in: bool = False) -> None:
         for name in _sign_ins():
             if (folder / "data" / name).exists():
                 kept.mkdir(exist_ok=True)
-                os.replace(folder / "data" / name, kept / name)
+                file_replace.replace(folder / "data" / name, kept / name)
     for name in ("data", "workspace"):
         shutil.rmtree(folder / name, ignore_errors=True)
         (folder / name).mkdir(parents=True, exist_ok=True)
     (folder / _BROUGHT).unlink(missing_ok=True)
     if kept.is_dir():
         for item in kept.iterdir():
-            os.replace(item, folder / "data" / item.name)
+            file_replace.replace(item, folder / "data" / item.name)
         kept.rmdir()
     if sandbox.saved_at and point.is_dir():
         for name in ("data", "workspace"):

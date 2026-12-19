@@ -27,6 +27,7 @@ from typing import Literal
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, Field
 
+from row_bot import file_replace
 from row_bot.tools import registry
 from row_bot.tools.base import BaseTool
 from row_bot.tools.video_project_tool import langchain_tool as video_project_tool
@@ -289,7 +290,7 @@ def _write_file(target: Path, data: bytes, *, replace: bool) -> None:
             output.write(data)
             output.flush()
             os.fsync(output.fileno())
-        os.replace(partial, target)
+        file_replace.replace(partial, target)
     finally:
         partial.unlink(missing_ok=True)
 

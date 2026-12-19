@@ -17,6 +17,8 @@ from uuid import uuid4
 
 import httpx
 
+from row_bot import file_replace
+
 _REDIRECTS = {301, 302, 303, 307, 308}
 _CREDENTIALS = {"authorization", "cookie", "proxy-authorization"}
 # IPv6 forms that carry an IPv4 address: NAT64 and the deprecated IPv4-compatible block.
@@ -368,16 +370,7 @@ def write_atomic(path: Path, data: bytes | str, *, cancelled: Callable[[], bool]
             os.fsync(stream.fileno())
         if cancelled():
             raise ValueError("integration_search_cancelled")
-        # Antivirus can hold a just-written file for a moment (WinError 5 or 32): try again briefly rather
-        # than lose the write (a plugin's saved state, a catalog).
-        for attempt in range(5):
-            try:
-                os.replace(temporary, path)
-                break
-            except OSError as exc:
-                if getattr(exc, "winerror", None) not in (5, 32) or attempt == 4:
-                    raise
-                time.sleep(0.05 * (attempt + 1))
+        file_replace.replace(temporary, path)
     finally:
         try:
             temporary.unlink(missing_ok=True)

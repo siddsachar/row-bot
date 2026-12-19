@@ -12,6 +12,7 @@ import threading
 import time
 from typing import Any, Callable
 
+from row_bot import file_replace
 from row_bot.data_paths import get_row_bot_data_dir
 import row_bot.secret_store as secret_store
 
@@ -134,13 +135,6 @@ def save_provider_config(config: dict[str, Any], path: pathlib.Path | str | None
     return normalized
 
 
-_REPLACE_RETRIES = 5
-_REPLACE_BACKOFF_SECONDS = 0.05
-# Windows refuses to replace a file that a concurrent reader holds open (5) or
-# that another process has locked (32); both clear within moments.
-_REPLACE_RETRY_WINERRORS = {5, 32}
-
-
 def write_provider_metadata(target: pathlib.Path, payload: dict[str, Any]) -> None:
     """Publish provider-owned JSON under the caller's canonical writer admission."""
     with tempfile.NamedTemporaryFile("w", delete=False, dir=target.parent, encoding="utf-8") as tmp:
@@ -150,14 +144,7 @@ def write_provider_metadata(target: pathlib.Path, payload: dict[str, Any]) -> No
         os.fsync(tmp.fileno())
         temp_name = tmp.name
     try:
-        for attempt in range(_REPLACE_RETRIES):
-            try:
-                pathlib.Path(temp_name).replace(target)
-                break
-            except OSError as exc:
-                if getattr(exc, "winerror", None) not in _REPLACE_RETRY_WINERRORS or attempt >= _REPLACE_RETRIES - 1:
-                    raise
-                time.sleep(_REPLACE_BACKOFF_SECONDS * (attempt + 1))
+        file_replace.replace(temp_name, target)
     finally:
         pathlib.Path(temp_name).unlink(missing_ok=True)
 

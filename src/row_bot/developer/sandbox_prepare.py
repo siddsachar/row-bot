@@ -45,6 +45,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Literal
 
+from row_bot import file_replace
+
 logger = logging.getLogger(__name__)
 
 JOB_ID = re.compile(r"prep-[0-9a-f]{8}")
@@ -359,7 +361,7 @@ def _save(job: SandboxJob) -> None:
         data = {name: getattr(job, name) for name in _SAVED}
         temporary = folder / f".{job.job_id}.{uuid.uuid4().hex[:6]}.tmp"
         temporary.write_text(json.dumps(data, sort_keys=True), encoding="utf-8", newline="\n")
-        temporary.replace(_path(job))
+        file_replace.replace(temporary, _path(job))
     except OSError:
         logger.warning("Couldn't save a sandbox job record", exc_info=True)
 

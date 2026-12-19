@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from uuid import uuid4
 
@@ -137,6 +138,32 @@ def test_failed_preparation_keeps_working_package(tmp_path, plugin_modules):
     (bad / "plugin.json").write_text("{}")
     assert not installer.update_plugin(identity, source_dir=bad, source_ref=SOURCE).success
     assert parse_manifest(installer.PLUGINS_DIR / identity).version == "preview-1"
+
+
+def test_a_plugin_is_added_and_updated_while_its_new_folder_is_held_for_a_moment(tmp_path, plugin_modules, monkeypatch):
+    """Found on Windows: adding a plugin failed when a virus scan still held a file that was just written."""
+    installer = plugin_modules["installer"]
+    identity = package_id(SOURCE, "example.notes")
+    rename, held = os.rename, {}
+
+    def busy_once(source, target):
+        if str(source) not in held:  # Each move is refused once.
+            held[str(source)] = Path(target).name
+            error = PermissionError(13, "Access is denied")
+            error.winerror = 5  # How Windows reports it, on every platform this test runs on.
+            raise error
+        return rename(source, target)
+
+    monkeypatch.setattr(os, "rename", busy_once)
+
+    added = installer.install_plugin(identity, source_dir=package(tmp_path / "first"), source_ref=SOURCE)
+    assert added.success, added.message
+    updated = installer.update_plugin(
+        identity, source_dir=package(tmp_path / "second", version="preview-2"), source_ref=SOURCE)
+    assert updated.success, updated.message
+
+    assert sorted(held.values()) == sorted([identity, "previous", identity])
+    assert parse_manifest(installer.PLUGINS_DIR / identity).version == "preview-2"
 
 
 def test_state_failure_after_publish_recovers_without_reacquisition(tmp_path, plugin_modules, monkeypatch):

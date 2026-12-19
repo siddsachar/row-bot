@@ -16,6 +16,7 @@ from importlib import resources
 from pathlib import Path
 from typing import Any, Callable
 
+from row_bot import file_replace
 from row_bot.data_paths import get_row_bot_data_dir
 
 NOTICE_VERSION = 2
@@ -86,7 +87,7 @@ def _write_settings(payload: dict[str, Any]) -> None:
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             json.dump(payload, handle, indent=2, ensure_ascii=False)
-        Path(name).replace(path)
+        file_replace.replace(Path(name), path)
     finally:
         Path(name).unlink(missing_ok=True)
 

@@ -52,6 +52,8 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from row_bot import file_replace
+
 logger = logging.getLogger(__name__)
 
 FOLDER = "memory_review"
@@ -233,7 +235,7 @@ def _write_json(path: Path, value: Any) -> None:
     try:
         with os.fdopen(handle, "w", encoding="utf-8") as sink:
             json.dump(value, sink, ensure_ascii=False)
-        os.replace(temporary, path)
+        file_replace.replace(temporary, path)
     except BaseException:
         Path(temporary).unlink(missing_ok=True)
         raise

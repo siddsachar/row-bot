@@ -52,6 +52,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Literal
 
+from row_bot import file_replace
+
 logger = logging.getLogger(__name__)
 
 PROJECT_ID = re.compile(r"vid-[0-9a-f]{8}")
@@ -240,7 +242,7 @@ def _save(project: Project) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     partial = path.with_name(f"{path.name}.{os.getpid()}.{uuid.uuid4().hex[:6]}.part")
     partial.write_text(json.dumps(asdict(project)), encoding="utf-8", newline="\n")
-    os.replace(partial, path)
+    file_replace.replace(partial, path)
 
 
 def _scene_from(data: dict[str, Any]) -> Scene:
@@ -1713,7 +1715,7 @@ def scene_frame(project: Project, scene_id: str, number: int | None = None) -> b
     kept.parent.mkdir(parents=True, exist_ok=True)
     partial = kept.with_name(f"{kept.name}.{uuid.uuid4().hex[:6]}.part")
     partial.write_bytes(frame)
-    os.replace(partial, kept)
+    file_replace.replace(partial, kept)
     return frame
 
 

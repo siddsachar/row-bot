@@ -9,10 +9,11 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import uuid
 from pathlib import Path
 from typing import Any
+
+from row_bot import file_replace
 
 logger = logging.getLogger(__name__)
 
@@ -54,7 +55,7 @@ def save(choice: dict[str, Any]) -> dict[str, Any]:
     path = _path()
     partial = path.with_name(f"{FILE}.{uuid.uuid4().hex[:6]}.part")
     partial.write_text(json.dumps(cleaned), encoding="utf-8", newline="\n")
-    os.replace(partial, path)
+    file_replace.replace(partial, path)
     from row_bot.application.live_updates import publish
 
     publish("appearance")  # Every open window shows it, not only the one that chose it.

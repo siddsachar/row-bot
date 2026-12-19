@@ -17,6 +17,7 @@ import stat
 import threading
 from uuid import uuid4
 
+from row_bot import file_replace
 from row_bot.data_paths import get_row_bot_data_dir
 from row_bot.file_ownership import directory_identity, guard_directory
 from row_bot.runtime import admissions
@@ -125,7 +126,7 @@ def set_aside_unreadable(path: Path | None = None) -> str | None:
         require_write_available()
         kept = path.with_name(f"{path.stem}.unreadable-{uuid4().hex[:8]}{path.suffix}")
         try:
-            os.rename(path, kept)
+            file_replace.rename(path, kept)
         except OSError:
             raise ToolConfigurationError("tool_configuration_unavailable") from None
         return kept.name

@@ -38,6 +38,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, BinaryIO, Literal
 
+from row_bot import file_replace
+
 logger = logging.getLogger(__name__)
 
 DELIVERY_ID = re.compile(r"send-[0-9a-f]{8}")
@@ -365,7 +367,7 @@ def _save(delivery: Delivery) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         partial = path.with_name(f"{path.name}.{os.getpid()}.part")
         partial.write_text(json.dumps(asdict(delivery)), encoding="utf-8", newline="\n")
-        os.replace(partial, path)
+        file_replace.replace(partial, path)
     except OSError:
         logger.warning("Could not save a delivery's record", exc_info=True)
 

@@ -20,11 +20,10 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
-import time
 from typing import Any
 from uuid import UUID
 
-from row_bot import learning
+from row_bot import file_replace, learning
 from row_bot.data_paths import get_row_bot_data_dir
 from row_bot.voice import cloud_speech
 from row_bot.runtime import admissions
@@ -659,14 +658,7 @@ def _write_document(path: Path, document: Mapping[str, Any]) -> None:
             os.fsync(handle.fileno())
         # Windows refuses to replace a file another program (antivirus, an indexer) is reading (5 or 32);
         # it lets go within moments (B408).
-        for attempt in range(5):
-            try:
-                os.replace(temporary, path)
-                break
-            except OSError as exc:
-                if getattr(exc, "winerror", None) not in (5, 32) or attempt == 4:
-                    raise
-                time.sleep(0.05 * (attempt + 1))
+        file_replace.replace(temporary, path)
     except (OSError, TypeError, ValueError, RecursionError):
         try:
             temporary.unlink(missing_ok=True)

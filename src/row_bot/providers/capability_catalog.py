@@ -23,6 +23,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from row_bot import file_replace
+
 logger = logging.getLogger(__name__)
 
 CATALOG_URL = "https://models.dev/api.json"
@@ -134,7 +136,7 @@ def refresh() -> bool:
     fetched_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
     temporary = path.with_suffix(".tmp")
     temporary.write_text(document(providers, fetched_at), encoding="utf-8")
-    temporary.replace(path)
+    file_replace.replace(temporary, path)
     with _lock:
         _loaded = providers
     return True
