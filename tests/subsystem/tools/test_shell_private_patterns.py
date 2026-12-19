@@ -3,6 +3,7 @@ names it like any other; one that may read it is never safe. Each is read as the
 
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
@@ -225,6 +226,58 @@ def test_a_visible_private_folder_is_taken_in_by_a_star_in_sh_too(classify):
 
     assert classify(SH, "ls -d ~/*") == "safe"
     assert classify(SH, "ls ~/*") == classify(SH, "cp -r ~/* /mnt/backup") == "needs_approval"
+
+
+@pytest.mark.parametrize("powershell", [SH, POWERSHELL], ids=["sh", "powershell"])
+def test_a_pattern_counts_only_what_is_there_in_the_private_folder(classify, powershell):
+    """"Find my PDFs" passes the private folder by; a PDF in a private part of it is private, one in exports isn't."""
+    if not powershell:  # sh's * leaves out hidden names: there the folder is seen by a link to it.
+        _link(classify.home / "moved", classify.home / ".row-bot")
+    private = classify.home / ".row-bot"
+    (private / "inbox").mkdir()
+    (classify.home / "Pictures" / "scan.pdf").write_text("", encoding="utf-8")
+    patterns = ("ls ~/*/*.pdf", "cat ~/*/*.pdf", "ls ~/*/*/*.pdf", "cat ~/*/*/r*.pdf", "cat ~/*/report.pdf",
+                "cat ~/*/inbox/report.pdf")
+
+    def classes() -> list[str]:
+        return [classify(powershell, command) for command in patterns]
+
+    assert set(classes()) == {"safe"}
+
+    (private / "exports" / "report.pdf").write_text("", encoding="utf-8")
+    assert set(classes()) == {"safe"}, "results it made are not private"
+
+    (private / "inbox" / "report.pdf").write_text("", encoding="utf-8")
+    assert classes() == ["safe", "safe", "private_data", "private_data", "safe", "private_data"]
+
+    (private / "report.pdf").write_text("", encoding="utf-8")
+    assert set(classes()) == {"private_data"}
+
+
+@pytest.mark.parametrize("powershell", [SH, POWERSHELL], ids=["sh", "powershell"])
+def test_a_private_folder_a_pattern_cant_look_into_asks(classify, monkeypatch, powershell):
+    _link(classify.home / "moved", classify.home / ".row-bot")
+    assert classify(powershell, "ls ~/*/*.pdf") == "safe"
+    scandir = os.scandir
+
+    def refused(folder):
+        if Path(folder).name == ".row-bot":
+            raise PermissionError
+        return scandir(folder)
+
+    monkeypatch.setattr(command_paths.os, "scandir", refused)
+    assert classify(powershell, "ls ~/*/*.pdf") == "needs_approval"
+
+
+def test_a_double_star_that_may_go_deeper_in_sh_asks(classify, monkeypatch):
+    keys = classify.home / "Pictures" / "server" / "keys"
+    keys.mkdir(parents=True)
+    (keys / "secret.txt").write_text("", encoding="utf-8")
+    monkeypatch.setenv("ROW_BOT_SECRETS_DIR", str(keys))
+
+    assert classify(SH, "cat ~/**/*.txt") == "needs_approval"
+    assert classify(SH, "cat ~/Documents/**/*.txt") == "safe"
+    assert classify(SH, "cat ~/Pictures/server/**/*.txt") == "private_data"
 
 
 @pytest.mark.parametrize("command", ["cp -r ~/* D:/backup", "cat ~/*", "ls ~/* -Recurse", "cat ../../.row-b*/threads.db"])
