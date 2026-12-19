@@ -150,8 +150,6 @@ def test_an_explicit_opt_in_passes_a_named_key_on(environment):
 
 
 def test_web_search_uses_the_saved_key_without_the_environment(api_keys, monkeypatch):
-    import types
-
     from row_bot.tools.web_search_tool import WebSearchTool
 
     sent: list[str] = []
@@ -163,7 +161,7 @@ def test_web_search_uses_the_saved_key_without_the_environment(api_keys, monkeyp
         def search(self, *_args, **_kwargs):
             return {"results": []}
 
-    monkeypatch.setitem(sys.modules, "tavily", types.SimpleNamespace(TavilyClient=Tavily))
+    monkeypatch.setattr("tavily.TavilyClient", Tavily)
     api_keys.set_key("TAVILY_API_KEY", "tvly-saved-synthetic")
 
     WebSearchTool().execute("rent")

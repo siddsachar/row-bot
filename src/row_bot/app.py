@@ -53,7 +53,9 @@ if __name__ == "__main__":
     # and the container, a sandbox's `-m row_bot.app`): it holds the data folder's lock while it runs, so chats
     # can't be compacted under it, and it doesn't start while they are (W6). First, before anything opens the folder.
     from row_bot.data_folder_lock import hold_for_server
+    from row_bot.data_paths import use_real_data_folder
 
+    use_real_data_folder()
     hold_for_server()
     # A confirmed restore from a backup applies here, before anything below opens
     # the profile's databases; the current profile is kept aside (decision 21).

@@ -52,6 +52,7 @@ from row_bot.secret_store import SERVER_SECRETS_DIR_ENV
 from row_bot.tools.base import BaseTool
 from row_bot.tools import registry
 from row_bot.tools import approval_gate
+from row_bot.tools.command_paths import CommandPaths, Reach
 from row_bot.tools.approval_gate import (
     APPROVAL_DENIED,
     APPROVAL_NOT_NEEDED_SAFE,
@@ -209,8 +210,8 @@ def _shell_words(line: str) -> list[str] | None:
             word, in_word = [], False
             i = null.end()
             continue
-        if char in _OPERATOR_CHARACTERS or _VARIABLE.match(line, i):
-            return None
+        if char in _OPERATOR_CHARACTERS or _VARIABLE.match(line, i) or line[i:i + 2] in ("$'", '$"'):
+            return None  # sh reads escapes inside $'…'.
         if char in "'\"":
             close = line.find(char, i + 1)
             if close < 0:
@@ -431,17 +432,23 @@ def _slashes(text: str) -> str:
     return re.sub(r"/+", "/", text.lower().replace("\\", "/"))
 
 
-def names_private_data(command: str, cwd: str | os.PathLike[str] | None = None) -> bool:
-    """True when a command names a private part of Row-Bot's data folder or the server secrets folder: a
+def private_data_reach(command: str, cwd: str | os.PathLike[str] | None = None) -> Reach:
+    """``YES`` when a command names a private part of Row-Bot's data folder or the server secrets folder: a
     path in any common spelling, or its variable; with *cwd*, the folder the command runs in, a relative path
-    there too (F5).
+    there too (F5). A pattern that matches it, a link to it and a name put together from quotes or escapes name it
+    as well. ``UNSURE`` when that can't be said, or the command searches everything beneath a folder above it: such
+    a command is never safe.
 
     The data folder's shared parts (the managed ffmpeg, recordings, exports, logs) are not private: a
     command naming only them is classified like any other (5.3.1 A1).
     """
-    if _names_private_data(command):
-        return True
-    return cwd is not None and _reaches_private_data(command, cwd)
+    if _names_private_data(command) or (cwd is not None and _reaches_private_data(command, cwd)):
+        return Reach.YES
+    data_dir = _slashes(str(get_row_bot_data_dir(create=False).expanduser().resolve()))
+    owns = [_slashes(str(workspace)) for workspace in own_workspaces()]
+    folders = [_slashes(str(folder.expanduser().resolve())) for folder in private_data_dirs()]
+    return CommandPaths(folders, lambda path: _private_place(_slashes(path), folders, data_dir, owns),
+                        powershell=_IS_WINDOWS).reach(command, cwd)
 
 
 def _names_private_data(command: str) -> bool:
@@ -613,8 +620,12 @@ def classify_command(
             if worst == "blocked":
                 return "blocked"
         # A "cd" on one line moves the lines after it, which run in the same shell.
-        if cwd is not None and severities[worst] < severities["private_data"] and names_private_data(cmd, cwd):
-            return "private_data"
+        if severities[worst] < severities["private_data"]:
+            reach = private_data_reach(cmd, cwd)
+            if reach is Reach.YES:
+                return "private_data"
+            if reach is Reach.UNSURE:
+                return "needs_approval"
         return worst
 
     # Check built-in blocked patterns
@@ -628,8 +639,11 @@ def classify_command(
             if pattern.search(cmd):
                 return "blocked"
 
-    if names_private_data(cmd, cwd):
+    reach = private_data_reach(cmd, cwd)
+    if reach is Reach.YES:
         return "private_data"
+    if reach is Reach.UNSURE:
+        return "needs_approval"
 
     # Safe when the line runs one read-only program, or pipes one into read-only filters: no chaining,
     # backgrounding, redirects or substitution (operators inside quotes are plain text), and no option that
@@ -1360,8 +1374,12 @@ class ShellTool(BaseTool):
             )
         # From the folder this conversation's shell is in now: a relative path counts from there (F5).
         thread_id, session_key, session = self._session_for(runtime_config)
-        if classification != "private_data" and names_private_data(command, session.cwd):
-            classification = "private_data"
+        if classification != "private_data":
+            reach = private_data_reach(command, session.cwd)
+            if reach is Reach.YES:
+                classification = "private_data"
+            elif reach is Reach.UNSURE:
+                classification = "needs_approval"
 
         risks: tuple[str, ...] = (COMMAND_RISK,)
         if background:

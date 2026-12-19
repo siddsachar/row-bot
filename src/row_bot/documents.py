@@ -872,7 +872,7 @@ def _remove_document_details(document_id: str, *, removal_id: str | None, retire
                 operation_copies = service.root / "retired" / result["removal_id"]
                 if operation_copies.is_dir():
                     _retained(result, "interrupted_source_copies", operation_copies)
-                for path in (pathlib.Path(str(record["staged_path"])),
+                for path in (service._saved_source(record["staged_path"]),
                              service.root / "retired" / result["removal_id"] / str(record["stored_name"])):
                     try:
                         service._validate_source_path(path)

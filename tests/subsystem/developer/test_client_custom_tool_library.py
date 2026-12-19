@@ -12,6 +12,7 @@ from row_bot.developer import client_custom_tool_library as library
 from row_bot.developer import tool_capsules as capsules
 from row_bot.developer.runtime import CommandResult
 from row_bot.developer.sandbox import ApprovalDecision
+from row_bot.plugins import registry as plugin_registry
 
 pytestmark = pytest.mark.subsystem
 
@@ -55,7 +56,9 @@ def store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         )
 
     monkeypatch.setattr(capsules, "propose_capsule_manifest", propose)
-    return folder, records, cache
+    yield folder, records, cache
+    for capsule in capsules.list_promoted_capsules():
+        plugin_registry.unregister_plugin(capsule.promoted_plugin_id)
 
 
 def run(snapshot, action, folder=None, **payload):

@@ -1161,6 +1161,11 @@ def run_workspace_shell_command(
     This is the Developer-native escape hatch for repo-specific commands.
     Action-capable commands follow the shared thread approval mode.
     """
+    from row_bot.data_paths import is_private_data_path
+    from row_bot.tools import registry
+    from row_bot.tools.command_paths import Reach
+    from row_bot.tools.shell_tool import PRIVATE_DATA_REFUSAL, private_data_reach
+
     root = pathlib.Path(workspace_path).expanduser().resolve()
     if not root.exists() or not root.is_dir():
         raise ValueError(f"Workspace folder does not exist: {workspace_path}")
@@ -1179,6 +1184,13 @@ def run_workspace_shell_command(
             root=root,
             workspace_id=workspace_id,
         )
+    if getattr(workspace, "execution_mode", "") != "docker":
+        reach = Reach.NO if is_private_data_path(root) else private_data_reach(command, root)
+        if reach is Reach.YES and registry.get_tool_config("shell", "allow_data_folder", False) is not True:
+            return CommandResult(command=command, cwd=str(root), returncode=None, stderr=PRIVATE_DATA_REFUSAL,
+                                 decision=ApprovalDecision("block", PRIVATE_DATA_REFUSAL))
+        if reach is not Reach.NO and action == "run_safe_command":
+            action = "run_command"
     decision = decide_action(approval_mode, action)  # type: ignore[arg-type]
     decision = _apply_docker_network_policy(workspace, action, decision)
     if decision.requires_approval and confirmed:
