@@ -495,7 +495,11 @@ function Detail({
   const blocking = entry.blockers.find(
     (b) => b.severity === 'blocking' && b.message,
   )?.message;
-  const reason = action.kind === 'fix' ? blocking : undefined;
+  // Its plan can say the same (a package that can't be read), below.
+  const reason =
+    action.kind === 'fix' && blocking !== detail.plan?.unsupported_reason
+      ? blocking
+      : undefined;
   const tryIt = () => {
     const prompt =
       entry.kind === 'skill'

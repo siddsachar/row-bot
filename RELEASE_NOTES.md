@@ -201,7 +201,8 @@ it.
 - **Whisper beside a cloud search model** - on a Mac, Row-Bot could close when you used Whisper and searched your
   memories or documents with a cloud search model. It no longer does. Nothing is indexed again. (#1533)
 - **A package that can't be read** - one with a damaged `plugin.json` no longer hides every other package in Apps. It's
-  listed, says what is wrong, and can be removed there. If a list can't be read, Apps says so. (#1573)
+  listed, says what is wrong, and can be removed there. Home names it once. If a list can't be read, Apps says so.
+  (#1573)
 - **Updating while a chat waits for you** - on a Claude plan, a chat that waited for an approval kept a helper running
   after you quit Row-Bot, so the Windows installer stopped and Row-Bot didn't open again. The helper now ends with
   Row-Bot, and an installer that has to stop leaves your Row-Bot as it was. (#1573)

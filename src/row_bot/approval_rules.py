@@ -427,6 +427,8 @@ def match(scope: Scope | None) -> Rule | None:
         if not path.is_file():
             return None
         with closing(sqlite3.connect(str(path), timeout=1)) as connection:
+            if not connection.execute("SELECT 1 FROM sqlite_master WHERE name = 'approval_rules'").fetchone():
+                return None  # The file is the activity log's; no rule was ever saved in it.
             connection.row_factory = sqlite3.Row
             rows = connection.execute("SELECT * FROM approval_rules WHERE enabled = 1 AND kind = ? AND tool = ?",
                                       (scope.kind, scope.tool)).fetchall()

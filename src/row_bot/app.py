@@ -981,7 +981,8 @@ async def _run_startup_sequence():
             )
         for r in results:
             if not r.success and r.error:
-                _startup_warning(f"The plugin '{r.plugin_id}' didn't load: {r.error}", source="plugins")
+                # Why is in the log (the loader wrote it) and, in words, on its page in Apps.
+                _startup_warning(f"{r.plugin_id} didn't load. Open it in Apps to see what it needs.", source="plugins")
             elif getattr(r, "stale", False):
                 _startup_warning(
                     f"The legacy plugin '{r.plugin_id}' moved to stale plugins.", source="plugins"
