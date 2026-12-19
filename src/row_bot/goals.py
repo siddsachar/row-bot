@@ -1417,7 +1417,8 @@ def after_orchestration_completion(
     orchestration_id: str,
     assistant_text: str,
 ) -> None:
-    """Continue Goal Mode after a durable child barrier completes."""
+    """The answer that came when a turn's agents ended was the goal's step: go on, or not."""
+    import sys
 
     orchestration = None
     try:
@@ -1432,6 +1433,14 @@ def after_orchestration_completion(
         assistant_text=assistant_text,
         model_override=str((orchestration or {}).get("model_ref") or ""),
     )
+    platform = sys.modules.get("row_bot.application.client_platform")
+    if platform is not None and (orchestration or {}).get("runtime_surface") in {"normal_chat", "live_voice"}:
+        # A chat in the app: its next step is a turn the person sees and can stop.
+        from row_bot.application.conversation_followups import after_agents_ended
+
+        after_agents_ended(platform.client_platform_service, thread_id, decision,
+                           model_ref=str((orchestration or {}).get("model_ref") or ""))
+        return
     if not decision.should_continue or not decision.continuation_prompt:
         return
     continuation = (orchestration or {}).get("continuation_state_json") or {}
