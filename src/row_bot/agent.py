@@ -1115,6 +1115,10 @@ PROVIDER_CUT_MESSAGE = (
 )
 
 
+# Nothing answers at the model's address: its server is off, or there is no connection (the system's own words).
+_NO_SERVER_MARKERS = ("connection refused", "actively refused", "all connection attempts failed",
+                      "failed to establish a new connection", "getaddrinfo failed", "name or service not known",
+                      "nodename nor servname provided", "network is unreachable")
 # 429 as a number of its own: a token count such as "actual":264429 in a too-long refusal is no rate limit.
 _HTTP_429 = re.compile(r"(?<!\d)(?<!\d\.)429(?!\.?\d)")
 
@@ -1168,6 +1172,9 @@ def _friendly_api_error(exc_str: str, model_name: str | None = None) -> str:
         return "⚠️ Request timed out — please try again."
     if _tool_support_error(s) or ("tool" in s and "status code: 400" in s):
         return f"⚠️ {_model_label_for_error(model_name)} does not support tool calling — switch to a compatible model in Settings › Models."
+    if any(marker in s for marker in _NO_SERVER_MARKERS):
+        return (f"⚠️ Couldn't reach the server of {_model_label_for_error(model_name)}. If it runs on your computer, "
+                "start it; otherwise check your connection. Then try again.")
     # Fallback — expose the raw error so nothing is silently swallowed
     return f"⚠️ API error: {exc_str}"
 
@@ -5036,6 +5043,8 @@ def _pre_model_trim(state: dict, config: dict | None = None) -> dict:
         from row_bot.application.client_queue import acknowledge_consumed, take
         acknowledge_consumed(execution, [str(getattr(message, "id", "") or "") for message in prepared.messages])
         steered = take(execution, waiting)
+        if steered:
+            _emit_context_event("messages_read", {"messages": steered})
         generation_registry.check_dispatch(execution)
     update: dict[str, Any] = {
         "llm_input_messages": llm_messages,
@@ -10254,6 +10263,7 @@ def _stream_graph(agent, input_data, config: dict,
                     _platform_segment_id = str((data.get("payload") or {}).get("segment_id") or "")
                     yield ("platform_segment", data.get("payload") or {})
                 if event_type in {
+                    "messages_read",
                     "context_usage",
                     "compaction_started",
                     "compaction_succeeded",

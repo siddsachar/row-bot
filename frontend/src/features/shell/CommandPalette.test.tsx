@@ -238,6 +238,46 @@ it('lists an older chat found by its title with the chats, beyond the loaded pag
   expect(onOpenSearchHit).toHaveBeenCalledWith(older);
 });
 
+it('reads on past the newest chats until it finds the message, and says so when it stops', async () => {
+  const { controller, transport, onOpenSearchHit } = await setup();
+  const older = {
+    conversation_id: 'conversation-older',
+    title: 'Garden party',
+    message_id: 'message-1',
+    excerpt: 'guest, nights and the menu',
+    checkpoint_revision: 'r1',
+  };
+  const page = (items: (typeof older)[], next_cursor?: string) => ({
+    items,
+    has_more: Boolean(next_cursor),
+    next_cursor,
+    scanned_messages: 500,
+    revision: 'r1',
+  });
+  const search = vi
+    .fn()
+    .mockResolvedValueOnce(page([], 'older'))
+    .mockResolvedValueOnce(page([older]))
+    .mockResolvedValueOnce(page([], 'older'))
+    .mockRejectedValueOnce({ code: 'cursor_expired' });
+  Object.assign(transport, { search });
+  vi.useFakeTimers();
+  fireEvent.change(field(), { target: { value: 'guest, nights' } });
+  await act(async () => vi.advanceTimersByTimeAsync(250));
+  expect(search.mock.calls.map((call) => call[2])).toEqual([
+    undefined,
+    'older',
+  ]);
+  fireEvent.click(screen.getByRole('option', { name: /Garden party/ }));
+  expect(onOpenSearchHit).toHaveBeenCalledWith(older);
+
+  fireEvent.change(field(), { target: { value: 'zzzz-no-match' } });
+  await act(async () => vi.advanceTimersByTimeAsync(250));
+  expect(controller.getSnapshot().searching).toBe(false);
+  expect(screen.getByText(/Nothing in your newest chats/)).toBeVisible();
+  expect(screen.queryByText(/No results for/)).toBeNull();
+});
+
 it('shows message snippets as one line of plain text', () => {
   expect(
     plainSnippet(

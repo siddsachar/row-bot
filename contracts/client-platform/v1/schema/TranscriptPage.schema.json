@@ -1535,6 +1535,11 @@
           "default": null,
           "title": "Message Id"
         },
+        "mid_turn": {
+          "default": false,
+          "title": "Mid Turn",
+          "type": "boolean"
+        },
         "note": {
           "anyOf": [
             {

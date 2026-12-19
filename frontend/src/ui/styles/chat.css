@@ -4937,6 +4937,17 @@ button.attachment-tile-face:hover {
   gap: 4px 8px;
   min-height: 32px;
 }
+/* Its files stand under its words, on the page's own colour so they read as cards here too. */
+.waiting-message .composer-attachments {
+  --tile-remove-overhang: 0px;
+  order: 1;
+  gap: 8px;
+  padding-bottom: 4px;
+}
+.waiting-message .attachment-tile-face {
+  height: 48px;
+  background: var(--surface);
+}
 .waiting-message-text {
   display: -webkit-box;
   flex: 1 1 16rem;

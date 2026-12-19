@@ -210,6 +210,10 @@ it.
   reload. (#1577)
 - **Writing while an agent works** - your message is no longer shown twice, or marked as interrupted although Row-Bot
   answered it. (#1577)
+- **Search everything (Ctrl+K)** - it now finds messages in older chats too. It read only the newest ones and then said
+  there were no results. (#1586)
+- **A model server that's off** - the chat says it couldn't reach the server and to start it, instead of showing
+  Windows' own error text. (#1586)
 - **Grok** - when your Grok plan's allowance is used up, Row-Bot now says so and links to where you see when it resets,
   in chats, for pictures and video, and in the runtime test. It used to say the account wasn't authorized. (#1581)
 - **Goals with agents** - a goal whose agents finished after the reply did every step twice at once, which used up its
@@ -247,6 +251,9 @@ it.
 - **Buttons with a colon in their name** - Row-Bot's browser can now click them, such as "Approvals: Ask". (#1583)
 - **Downloads and menus on websites** - a download or a dropdown that would delete, buy or send something now asks you
   first, as any click does. (#1583)
+- **Embedded parts of a website** - in Row-Bot's browser, a payment form, map, video or sign-in box from another site
+  shows at its right size. It could be laid out up to twice as wide, with part of it cut off. Designs open in a sandbox
+  take clicks there too. (#1585)
 - **A sandbox's approvals and questions** - Approve, Deny or a choice in your main chat reaches the sandbox the first
   time; the same card no longer comes back. The card now says what you approve: the file, the command or the address. A
   request that changed while its card was up is asked again, and the card says so. (#1503)
@@ -374,6 +381,11 @@ it.
 - **Messages from other chats take one line** - "Received a message from" or "Received a reply from" and the chat's
   name. Open the line to read it all. A long task given to an agent folds the same way. (#1578)
 - **Chats answer each other once** - a chat asked something by another chat no longer sends its answer twice. (#1578)
+- **What you send while Row-Bot works** - once Row-Bot has read it, it's an ordinary message in the chat, with what
+  Row-Bot does next below it. It used to stay above the message box until the reply ended. A follow-up to agents at
+  work shows in the chat the same way. (#1582)
+- **A file you send while Row-Bot works** - it waits and is read with its message. It used to stay behind in the
+  message box, and nothing said so. (#1582)
 - **Line endings on Windows** - saving over a file keeps its line endings. Files with Unix line endings were turned into
   Windows ones. (#1496)
 - **Memory and document search** - faster on Windows, where each search also took about 250 MB of memory for a moment.

@@ -50,6 +50,22 @@ def public_message(message: Any) -> dict | None:
             "tool_call_id": str(getattr(message, "tool_call_id", "") or "")}
 
 
+def message_read(message: Any) -> dict:
+    """The row of a message the running turn has just read, before it is saved: what the chat shows of it (its
+    public words, its files, the chat it came from), as ``BlobReader.public_row`` shows it once saved."""
+    from row_bot.runtime.checkpoint_reader import attachment_blocks
+
+    extra = message.additional_kwargs
+    ui = extra.get("row_bot_ui") or {}
+    row = {**public_message(message), "mid_turn": True}
+    if "platform_public_content" in extra:
+        row["blocks"] = [{"type": "text", "text": extra["platform_public_content"]}]
+    row["blocks"] = [*row["blocks"], *attachment_blocks(row["message_id"], extra.get("platform_attachments") or [])]
+    if extra.get("platform_note"):
+        row["note"] = extra["platform_note"]
+    return {**row, **{key: ui[key] for key in ("linked_from", "kept_out") if ui.get(key)}}
+
+
 def _row_text(row: dict) -> str | None:
     """A row's plain text, for matching a live row to its saved answer (None when it can't be compared).
     A saved row's blocks are rendered (markdown, with ids); a live row's are plain text."""
@@ -63,9 +79,9 @@ def without_saved_steps(rows: list[dict]) -> list[dict]:
     """A running turn's live rows stream its steps' text, and a read mid-turn also brings in the steps saved
     so far: the live rows keep only the text after them, so a chat opened mid-run shows each step once (U12).
     A live row holds one model step's words, or every step's in turn: the saved steps are matched in order
-    across the live rows, so a step saved with its own live row still streaming shows once (5.3.3)."""
-    last_person = max((index for index, row in enumerate(rows) if row.get("role") == "user"), default=-1)
-    steps = [text.strip() for row in rows[last_person + 1:]
+    across the live rows, so a step saved with its own live row still streaming shows once (5.3.3). A step
+    with no live row left (its turn paused for an approval, or is ending) is passed over."""
+    steps = [text.strip() for row in _turn_rows(rows)
              if row.get("role") == "assistant" and not str(row["id"]).startswith("assistant:live:")
              and (text := _row_text(row))]
     if not steps:
@@ -75,14 +91,22 @@ def without_saved_steps(rows: list[dict]) -> list[dict]:
     for row in rows:
         text = _row_text(row) if str(row["id"]).startswith("assistant:live:") else None
         rest = text or ""
-        while matched < len(steps) and rest.lstrip().startswith(steps[matched]):
-            rest = rest.lstrip()[len(steps[matched]):]
-            matched += 1
+        while rest.strip() and (found := next((index for index in range(matched, len(steps))
+                                               if rest.lstrip().startswith(steps[index])), None)) is not None:
+            rest = rest.lstrip()[len(steps[found]):]
+            matched = found + 1
         if text is None or rest == text:
             shown.append(row)
         elif rest.strip():
             shown.append({**row, "blocks": [{"type": "text", "text": rest.lstrip()}]})
     return shown
+
+
+def _turn_rows(rows: list[dict]) -> list[dict]:
+    """The rows after the person's message that began the turn: one read while it worked did not."""
+    begins = max((index for index, row in enumerate(rows)
+                  if row.get("role") == "user" and not row.get("mid_turn")), default=-1)
+    return rows[begins + 1:]
 
 
 @dataclass
@@ -208,7 +232,8 @@ class ConversationProjection:
                 state.rows = []
                 state.checkpoint_revision = ""
                 for row_id, row in state.live_rows.items():
-                    row.update({"blocks": [], "content_status": "lazy", "content_ref": row_id.removeprefix("assistant:")})
+                    row.update({"blocks": [], "content_status": "lazy",
+                                "content_ref": row.get("message_id") or row_id.removeprefix("assistant:")})
                 state.content_bytes = self._content_size(state.rows, state.live_rows)
                 content_size -= before - state.content_bytes
                 if before != state.content_bytes:
@@ -224,7 +249,8 @@ class ConversationProjection:
                     continue
                 content_size -= state.content_bytes
                 state.rows.clear()
-                state.evicted_live.update(state.live_rows)
+                # A message of the person's comes back from the saved chat.
+                state.evicted_live.update(row_id for row_id, row in state.live_rows.items() if row["role"] == "assistant")
                 state.live_rows.clear()
                 state.content_bytes = 0
                 state.checkpoint_revision = ""
@@ -337,12 +363,14 @@ class ConversationProjection:
         self.install_rows(conversation_id, checkpoint_revision, rows)
 
     def install_rows(self, conversation_id: str, checkpoint_revision: str, rows: list[dict], *,
-                     settle: tuple[str, bool] | None = None, replace: bool = False) -> None:
+                     settle: tuple[str, bool] | None = None, replace: bool = False,
+                     saved: set[str] | frozenset[str] = frozenset()) -> None:
         """Install a bounded result from the durable checkpoint reader.
 
         With *settle* (a live row, and whether its saved message adopted it), that live row is retired in
         the same step: no read ever sees a saved answer and its live row together (a reply shown twice).
-        *replace* installs the rows though the checkpoint is the one already installed.
+        *replace* installs the rows though the checkpoint is the one already installed. *saved* are live
+        messages of the person's the checkpoint holds (``live_messages``): they live on as saved ones.
         """
         size = 0
         bounded = []
@@ -367,6 +395,8 @@ class ConversationProjection:
                 while bounded and self._content_size(list(reversed(bounded)), remaining) > budget:
                     bounded.pop()
                 state.rows = list(reversed(bounded))
+                for row_id in saved:
+                    state.live_rows.pop(row_id, None)
                 state.content_bytes = self._content_size(state.rows, state.live_rows)
                 state.checkpoint_revision = checkpoint_revision
                 events.append(self.publish(conversation_id, "transcript.checkpoint",
@@ -388,6 +418,25 @@ class ConversationProjection:
                                   "checkpoint_revision": state.checkpoint_revision,
                                   "rows": [*state.rows, *state.live_rows.values()], "generation": state.generation})
 
+    def add_message(self, conversation_id: str, row: dict) -> None:
+        """Show a message of the person's that the running turn has just read, at this point of the turn.
+
+        It is live (not saved yet) until a checkpoint that holds it is installed."""
+        with self._lock:
+            state = self._states.setdefault(conversation_id, _Conversation())
+            if not any(known["id"] == row["id"] for known in state.rows):
+                state.live_rows = {**state.live_rows, row["id"]: {**row, "render_revision": str(state.revision + 1)}}
+                state.content_bytes = self._content_size(state.rows, state.live_rows)
+            event = self.publish(conversation_id, "transcript.checkpoint",
+                                 {"checkpoint_revision": state.checkpoint_revision}, _notify_observers=False)
+        self._notify(conversation_id, event["projection_revision"])
+
+    def live_messages(self, conversation_id: str) -> set[str]:
+        """The rows of the person's messages that are live (``add_message``)."""
+        with self._lock:
+            state = self._states.get(conversation_id)
+            return {row_id for row_id, row in state.live_rows.items() if row["role"] == "user"} if state else set()
+
     def evicted_live_rows(self, conversation_id: str) -> set[str]:
         """The live rows dropped to stay within the content bound that a read should recreate."""
         with self._lock:
@@ -403,22 +452,21 @@ class ConversationProjection:
 
     @staticmethod
     def _saved_answers_locked(state: _Conversation) -> set[str]:
-        """The text of each plain answer saved in this turn (after the person's last message)."""
-        last_person = max((index for index, row in enumerate(state.rows) if row.get("role") == "user"), default=-1)
-        saved = {_row_text(row) for row in state.rows[last_person + 1:]
+        """The text of each plain answer the turn at work has saved."""
+        saved = {_row_text(row) for row in _turn_rows(state.rows)
                  if row.get("role") == "assistant" and not row.get("tool_call_ids") and not row.get("tool_calls_ref")}
         saved.discard(None)
         return saved
 
     def _retire_saved_twins_locked(self, state: _Conversation, conversation_id: str) -> list[dict]:
-        """A live row whose exact answer is already saved in this turn (after the person's last message) is
-        that answer, saved a moment before Row-Bot binds the two: it goes now, so no read shows it twice."""
+        """A live row whose exact answer is already saved in this turn is that answer, saved a moment before
+        Row-Bot binds the two: it goes now, so no read shows it twice."""
         if not state.live_rows:
             return []
         saved = self._saved_answers_locked(state)
         events = []
         for row_id, live in list(state.live_rows.items()):
-            if _row_text(live) not in saved:
+            if live["role"] != "assistant" or _row_text(live) not in saved:
                 continue
             # Matched by text only, never adopted as exact (a saved answer may carry more than its text).
             event = self._settle_live_locked(state, conversation_id, row_id, False)

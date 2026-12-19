@@ -23,7 +23,7 @@ browser_select: 367
 browser_tabs: 443
 browser_type: 528
 browser_upload: 444
-browser_viewport: 559
+browser_viewport: 393
 browser_wait_for: 512
 calculate: 727
 check_process: 467
@@ -136,4 +136,4 @@ workspace_read_file: 644
 workspace_write_file: 716
 youtube_search: 660
 youtube_transcript: 725
-TOTAL (138 tools): 101093
+TOTAL (138 tools): 100927

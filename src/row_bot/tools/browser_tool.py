@@ -23,7 +23,7 @@ from collections.abc import Callable
 from datetime import datetime
 import re
 import time
-from typing import Any, Literal, Optional
+from typing import Any, Literal
 
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, Field
@@ -177,7 +177,6 @@ class _DownloadInput(BaseModel):
 class _ViewportInput(BaseModel):
     preset: Literal["phone", "tablet", "desktop", "pane"] = Field(
         description="Page size: phone, tablet, desktop, or pane (the Browser pane's)")
-    device_scale: Optional[float] = Field(default=None, ge=1, le=3, description="Optional device pixel ratio, 1 to 3")
 
 
 class _RecordInput(BaseModel):
@@ -1342,7 +1341,7 @@ def browser_screenshot(full_page: bool = False) -> str:
     return f"{words} Saved to this chat's files as {name}, a working file: present shows it to the person."
 
 
-def browser_viewport(preset: str, device_scale: float | None = None) -> str:
+def browser_viewport(preset: str) -> str:
     """Show this chat's page at a phone, tablet or desktop size."""
 
     thread_id = _get_thread_id()
@@ -1351,7 +1350,7 @@ def browser_viewport(preset: str, device_scale: float | None = None) -> str:
     if refusal:
         return refusal
     try:
-        return session.set_viewport(preset, device_scale, thread_id)
+        return session.set_viewport(preset, thread_id)
     except BaseException as exc:
         if isinstance(exc, (KeyboardInterrupt, SystemExit)):
             raise

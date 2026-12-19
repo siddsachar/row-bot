@@ -717,6 +717,8 @@ class ClientPlatformService:
                 return
             conversation_id = handle.conversation_id
             status = "stopped" if handle.cancel_scope.is_cancelled() else status
+            with _turn_end_step(conversation_id, "keeping what the person sent meanwhile"):
+                self._keep_read_messages(handle)
             if status == "stopped":
                 self._keep_stopped_reply(handle)
             if status not in {"completed", "waiting_approval"}:
@@ -781,6 +783,34 @@ class ClientPlatformService:
                     self._resolve_approval_locked(approval_id, payload, runtime_surface=surface)
                 except ClientPlatformError as exc:  # Stopped or withdrawn meanwhile: the card says so.
                     _LOG.info("An approval answered while its turn ended did not go on: %s", exc.code)
+
+    @staticmethod
+    def _sent_files(conversation_id: str, references: list[str]) -> list[dict[str, Any]]:
+        """The files sent with a message, checked: this chat's own, and within one upload's size."""
+        from row_bot.application.attachments import inspect_attachment, UPLOAD_BATCH_BYTES
+        if len(references) > 32:
+            raise ClientPlatformError("payload_too_large")
+        views: list[dict[str, Any]] = []
+        for reference in references:
+            if not str(reference).startswith(conversation_id + ":"):
+                raise ClientPlatformError("action_denied")
+            views.append(inspect_attachment(reference))
+            if sum(int(view["size_bytes"]) for view in views) > UPLOAD_BATCH_BYTES:
+                raise ClientPlatformError("payload_too_large")
+        return views
+
+    @staticmethod
+    def _keep_read_messages(handle: Any) -> None:
+        """A turn that ends as it reads a waiting message never saves the step that held it: the chat keeps it."""
+        from row_bot import threads
+        if not handle.read_messages:
+            return
+        with threads.checkpoint_mutation(handle.conversation_id):
+            kept = {message.id for message in threads.get_latest_checkpoint_messages(handle.conversation_id)}
+            lost = [message for message in handle.read_messages if message.id not in kept]
+            if lost:
+                threads.append_checkpoint_messages(handle.conversation_id, lost)
+        handle.read_messages = []
 
     def _keep_stopped_reply(self, handle: Any) -> None:
         """Stop keeps the reply streamed so far (B149).
@@ -1059,8 +1089,12 @@ class ClientPlatformService:
                     records = list(reader.records(start=-100))
                     rows = with_run_failures(conversation_id,
                                              [row for _, row in project_checkpoint_records(reader, records)])
+                    live = self.projection.live_messages(conversation_id)
+                    saved = live & {row["id"] for row in rows}
+                    if live - saved:  # Not saved yet, or further up the chat than these rows.
+                        saved = live & {f"user:submission:{record['message_id']}" for _, record in reader.records()}
                     self.projection.install_rows(conversation_id, reader.revision, rows, settle=settle,
-                                                 replace=reread)
+                                                 replace=reread, saved=saved)
                     return
         if settle is not None:
             self.projection.settle_live(conversation_id, settle[0], adopted=settle[1])
@@ -1627,14 +1661,16 @@ class ClientPlatformService:
             from row_bot.agent_orchestrator import get_active_orchestration, route_parent_steering
             from row_bot.pasted_keys import scrub
             steering = scrub(str(payload.get("text") or ""))  # V17, as a sent message
-            orchestration = get_active_orchestration(target)
+            files = self._sent_files(target, list(payload.get("attachment_refs") or ()))
+            # Agents' guidance is words alone: a message with files waits for this turn, or becomes the next one.
+            orchestration = get_active_orchestration(target) if not files else None
             routed = route_parent_steering(parent_thread_id=target,
                 incoming_generation_id=str(payload.get("steering_id") or command["command_id"]),
                 content=steering.text) if orchestration else None
             if not routed:
                 from row_bot.application.client_queue import enqueue
                 return enqueue(self, target, str(payload.get("steering_id") or command["command_id"]),
-                               str(payload.get("text") or ""), command_id=str(command["command_id"]))
+                               str(payload.get("text") or ""), command_id=str(command["command_id"]), files=files)
             return {"conversation_id": target, "status": "accepted"}
         if kind in {"conversation.queue.edit", "conversation.queue.remove", "conversation.queue.dispatch"}:
             from row_bot.application import client_queue
@@ -1880,20 +1916,7 @@ class ClientPlatformService:
                         and not page_id and not attachment_refs and payload.get("retry") is True else None)
         if retried_page is not None:
             text = retried_page[0]
-        if len(attachment_refs) > 32:
-            raise ClientPlatformError("payload_too_large")
-        attachment_views: list[dict[str, Any]] = []
-        if attachment_refs:
-            from row_bot.application.attachments import inspect_attachment, UPLOAD_BATCH_BYTES
-            total_size = 0
-            for reference in attachment_refs:
-                if not str(reference).startswith(conversation_id + ":"):
-                    raise ClientPlatformError("action_denied")
-                metadata = inspect_attachment(reference)
-                total_size += int(metadata["size_bytes"])
-                if total_size > UPLOAD_BATCH_BYTES:
-                    raise ClientPlatformError("payload_too_large")
-                attachment_views.append(metadata)
+        attachment_views = self._sent_files(conversation_id, attachment_refs)
         effective_surface = str(
             frozen_config.get("runtime_surface")
             if frozen_context is not None
@@ -2289,6 +2312,14 @@ class ClientPlatformService:
         if kind == "platform_segment":
             handle.segment_id = str(payload["segment_id"])
             handle.segment_committed = False
+        elif kind == "messages_read":
+            # From here they are ordinary messages at this point of the turn, no longer waiting ones.
+            from row_bot.application.transcript_blocks import canonical_transcript_blocks
+            from row_bot.projection.conversation import message_read
+            for message in payload["messages"]:
+                self.projection.add_message(conversation_id, canonical_transcript_blocks(message_read(message)))
+            self.projection.publish(conversation_id, "queue.changed", {
+                "generation_id": handle.generation_id, "submission_ids": [message.id for message in payload["messages"]]})
         elif kind == "token":
             if handle.segment_committed:
                 handle.segment_id = admissions.start_segment(handle.pass_id)
