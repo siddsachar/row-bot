@@ -388,8 +388,9 @@ def take(conversation_id: str) -> Followup | None:
 
 
 def start(service: Any, conversation_id: str, followup: Followup, *, model_ref: str = "",
-          runtime_surface: str = "normal_chat") -> dict | None:
-    """Start a follow-up turn now; returns the submit receipt or ``None``.
+          runtime_surface: str = "normal_chat", submission_id: str = "") -> dict | None:
+    """Start a follow-up turn now; returns the submit receipt or ``None``. ``submission_id``: the id its first
+    message gets, for a caller that must know it before the turn runs.
 
     The model is the one the last turn used, else the conversation's saved
     choice. Bindings are read fresh, so a resource created in the previous
@@ -404,7 +405,7 @@ def start(service: Any, conversation_id: str, followup: Followup, *, model_ref: 
         _LOG.info("Follow-up for %s skipped: no model", conversation_id)
         return None
     payload = {
-        "submission_id": str(uuid.uuid4()),
+        "submission_id": submission_id or str(uuid.uuid4()),
         "text": followup.prompt,
         "model_selection": {"provider_id": parsed[0], "model_ref": model},
     }

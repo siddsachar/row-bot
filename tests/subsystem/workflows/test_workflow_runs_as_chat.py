@@ -371,6 +371,23 @@ def test_an_outside_actions_link_keeps_the_brackets_in_its_address(workflows, pl
     assert json.loads(done["actions_json"])[0]["link"] == link
 
 
+def test_a_turn_that_ends_at_once_still_says_what_it_did(workflows, platform, monkeypatch):  # noqa: F811
+    from row_bot.application import conversation_followups
+
+    start = conversation_followups.start
+
+    def start_and_end(service, thread_id, *args, **kwargs):
+        receipt = start(service, thread_id, *args, **kwargs)
+        settle(platform, thread_id)
+        return receipt
+
+    monkeypatch.setattr(conversation_followups, "start", start_and_end)
+
+    done = run(workflows, platform, Recording(posted()), create(workflows))
+
+    assert json.loads(done["actions_json"])[0]["link"] == POST_LINK
+
+
 def test_a_post_asks_on_its_full_card_and_the_run_ends_with_the_posts_link(workflows, platform):  # noqa: F811
     fake = Recording((("interrupt", X_POST),), posted())
     task = create(workflows)
