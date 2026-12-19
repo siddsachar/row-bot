@@ -261,6 +261,29 @@ def test_one_claude_code_runs_a_whole_turn_and_gets_the_results_row_bot_ran(stor
     assert _ended(run["pid"]) and _ended(run["server_pid"])
 
 
+def test_quitting_row_bot_ends_a_claude_code_that_waits_for_the_next_step(store, tmp_path, monkeypatch):
+    """Quitting ends in os._exit, so atexit never runs: one left behind kept the installer from replacing the
+    app's files."""
+    import asyncio
+
+    import row_bot.app as app
+    from row_bot.application.lifecycle import application_lifecycle
+
+    fake = install_fake_claude(tmp_path, monkeypatch, replies=[tool_reply("read_calendar", {"day": "Friday"})])
+    _model().bind_tools([_calendar_tool([])]).invoke([HumanMessage(content="What's on Friday?")])
+    [run] = fake.model_runs()
+    assert psutil.pid_exists(run["pid"])  # it waits for the tool's result
+
+    async def still_running():
+        return {"status": "cancelling"}
+
+    monkeypatch.setattr(app, "_shutdown_cleanup_started", False)
+    monkeypatch.setattr(application_lifecycle, "shutdown", still_running)
+    asyncio.run(app._cleanup_runtime("test"))
+
+    assert _ended(run["pid"]) and _ended(run["server_pid"])
+
+
 def test_a_conversation_changed_between_calls_starts_a_new_claude_code(store, tmp_path, monkeypatch):
     fake = install_fake_claude(tmp_path, monkeypatch, replies=[
         tool_reply("read_calendar", {"day": "Friday"}), text_reply("Done.")])

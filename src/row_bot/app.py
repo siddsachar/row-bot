@@ -1409,6 +1409,14 @@ async def _cleanup_runtime(reason: str = "shutdown") -> bool:
         _install_count.stop()
     from row_bot.application.lifecycle import application_lifecycle
     runtime_shutdown = await application_lifecycle.shutdown()
+    # A Claude Code waiting for a chat's next step (an approval, say) would outlive Row-Bot and keep an update
+    # from replacing the app's files. The launcher's quit ends in os._exit, so its atexit never runs.
+    _claude_plan = sys.modules.get("row_bot.providers.transports.claude_plan_cli")
+    if _claude_plan is not None:
+        try:
+            await asyncio.to_thread(_claude_plan.stop_waiting_runs)
+        except Exception:
+            logger.debug("Stopping waiting Claude Code runs failed", exc_info=True)
     if runtime_shutdown["status"] != "quiesced":
         logger.warning("Execution cancellation is pending; owned tool resources remain available")
         _shutdown_cleanup_started = False
