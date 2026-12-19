@@ -22,8 +22,10 @@ UNSEEN = "Nobody has seen what they show, so say that wasn't checked and claim n
 
 @pytest.fixture
 def read_sign(tmp_path, monkeypatch):
+    from row_bot.agent_budget import reset_agent_budget_test_state
     from row_bot.tools import registry, vision_tool
 
+    reset_agent_budget_test_state()  # In an earlier test's turn, the fourth read would be blocked as a repeat.
     Image.new("RGB", (40, 20), "white").save(tmp_path / "sign.png")
     tools = registry.get_tool("filesystem")
     monkeypatch.setattr(tools, "_get_workspace_root", lambda: str(tmp_path))
