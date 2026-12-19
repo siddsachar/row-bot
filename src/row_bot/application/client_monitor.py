@@ -471,8 +471,8 @@ _APP_NEEDS = {"needs_sign_in": "Sign in to {}", "needs_key": "{} needs its key",
 
 
 def _app_problems() -> list[dict[str, Any]]:
-    """Your apps that are on but signed out, missing a key or broken. Channels
-    are left to their own reader."""
+    """Your apps that are on but signed out, missing a key or broken. Channels and
+    packages that didn't load are left to their own readers."""
     facts = _MODULE.get("row_bot.integrations.facts")
     builtin = _MODULE.get("row_bot.integrations.builtin")
     if facts is None:
@@ -482,9 +482,10 @@ def _app_problems() -> list[dict[str, Any]]:
         rows = rows + [row for row in builtin.rows(wait=False)
                        if not str(row.get("owner_ref") or "").startswith("channel:")]
     problems = []
+    listed = {problem["id"] for problem in _plugin_problems()}
     for item in (item for row in rows for item in (row, *row.get("children", ()))):
         words = _APP_NEEDS.get(item.get("readiness") or "")
-        if item.get("lifecycle") != "installed" or words is None:
+        if item.get("lifecycle") != "installed" or words is None or _bounded(str(item["id"]), 64) in listed:
             continue
         name = str((item.get("app") or {}).get("name") or item["name"])
         detail = next((str(b["message"]) for b in item.get("blockers", ()) if b.get("message")),

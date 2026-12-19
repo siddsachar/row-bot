@@ -208,7 +208,7 @@ def test_each_attention_problem_offers_its_one_fix(tmp_path, monkeypatch):
 
 def test_apps_that_wont_load_never_empty_the_attention_list(tmp_path, monkeypatch):
     """A package that won't load is listed with the rest, whatever it is called: one whose manifest can't be read
-    goes by its folder's name, and a package's channel by its own."""
+    goes by its folder's name, and a package's channel by its own. Each is listed once, though Apps says it too."""
     from types import SimpleNamespace
 
     monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path / "profile"))
@@ -219,6 +219,9 @@ def test_apps_that_wont_load_never_empty_the_attention_list(tmp_path, monkeypatc
                               is_running=lambda: False)
     monkeypatch.setattr(client_monitor, "_MODULE", {
         "row_bot.plugins.loader": SimpleNamespace(get_load_results=lambda: failed),
+        "row_bot.integrations.facts": SimpleNamespace(inventory=lambda: ([
+            {"id": f"plugin:{name}", "name": name, "readiness": "attention", "lifecycle": "installed"}
+            for name in ("weather-kit", "late-kit")], [])),
         "row_bot.channels.registry": SimpleNamespace(all_channels=lambda: [channel]),
         "row_bot.channels.config": SimpleNamespace(get=lambda _name, _key, _default=None: True),
         "row_bot.tunnel": SimpleNamespace(tunnel_manager=SimpleNamespace(status=lambda: ("error", "agent failed"))),
@@ -235,6 +238,7 @@ def test_apps_that_wont_load_never_empty_the_attention_list(tmp_path, monkeypatc
         ("a" * 40, f"/settings/apps/item?id=plugin:{longest}"),
         ("My plugin (copy) 100% didn't load", "/settings/apps"),
         ("b" * 40, "/settings/apps"),
+        ("late-kit needs attention", "/settings/apps/item?id=plugin:late-kit&fix=1"),
     ]
 
 

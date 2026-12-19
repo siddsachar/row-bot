@@ -1214,6 +1214,35 @@ it('an app that needs attention says why beside Fix (B349)', async () => {
   expect(screen.getByText(reason)).toBeVisible();
 });
 
+it('a package that cannot be read says so once, though its plan says it too', async () => {
+  const reason =
+    "Row-Bot can't read this package's plugin.json. Remove the package, then add it again.";
+  show('/settings/apps/item?id=plugin%3Abroken-kit', {
+    integrationDetail: vi.fn(async () =>
+      detail({
+        entry: entry({
+          id: 'plugin:broken-kit',
+          name: 'broken-kit',
+          installed: true,
+          lifecycle: 'installed',
+          readiness: 'attention',
+          blockers: [
+            {
+              code: 'package_unreadable',
+              severity: 'blocking',
+              message: reason,
+              subject: '',
+            },
+          ],
+          next_action: { kind: 'fix', label: 'Fix' },
+        }),
+        plan: plan({ supported: false, unsupported_reason: reason }),
+      }),
+    ),
+  });
+  expect(await screen.findAllByText(reason)).toHaveLength(1);
+});
+
 it('after an abandoned sign-in, Retry leads back to one clear way to finish connecting (B338)', async () => {
   const blocker = (code: string) => ({
     code,
