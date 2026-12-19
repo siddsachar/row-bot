@@ -2060,6 +2060,7 @@ class DocumentRemovalStage(WireModel):
         "record",
         "legacy_index",
         "bulk_removal",
+        "queue",
     ]
     status: Literal["complete", "pending", "partial"]
 

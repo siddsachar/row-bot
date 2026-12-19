@@ -14,7 +14,8 @@
             "markers",
             "record",
             "legacy_index",
-            "bulk_removal"
+            "bulk_removal",
+            "queue"
           ],
           "title": "Stage",
           "type": "string"

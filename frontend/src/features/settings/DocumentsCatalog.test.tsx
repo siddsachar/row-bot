@@ -116,6 +116,28 @@ it('lists a removed document as Removed, with its note and nothing left to remov
   expect(screen.getByRole('button', { name: 'Remove kept.md' })).toBeVisible();
 });
 
+it('never tells the person to try again with a removed document', async () => {
+  const failed = {
+    status: 'failed',
+    error_code: 'finalization_incomplete',
+  } as const;
+  render(
+    <DocumentsCatalog
+      load={async () =>
+        page(
+          { name: 'gone.md', record_state: 'removed', ...failed },
+          { name: 'kept.md', record_state: 'saved', ...failed },
+        )
+      }
+      onRemove={vi.fn()}
+    />,
+  );
+  const row = async (name: string) =>
+    within((await screen.findByText(name)).closest('li') as HTMLElement);
+  expect((await row('gone.md')).queryByText(/Try again/)).toBeNull();
+  expect((await row('kept.md')).getByText(/Try again/)).toBeVisible();
+});
+
 it('updates statuses by itself while documents are being added, then stops reading', async () => {
   vi.useFakeTimers();
   const load = vi

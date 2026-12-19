@@ -177,6 +177,10 @@ it.
 - **A data folder behind a link** - if you moved Row-Bot's data folder to another drive and left a link in its place,
   every tool stayed off. Row-Bot now uses the folder the link leads to. (#1568)
 - **Commands and Row-Bot's private folder** - a command that reaches it by a pattern now asks too. (#1568)
+- **Documents after a restart** - finished documents stay Completed. Each start of Row-Bot marked those added in the app
+  as failed, though search still found them. Documents marked that way are put right by themselves. (#1572)
+- **Removing a cancelled or failed document** - it leaves the list at once. Row-Bot said it couldn't confirm the removal,
+  though it had worked. (#1572)
 - **The morning brief after a late night** - open Row-Bot between midnight and 01:30 and that day's brief still comes,
   once your quiet hours are over. It used to be made in the night and ran out before it could show. (#1570)
 - **A file that was meant to be deleted** - after a reply that says a file was made and then deleted, or that a sandbox
