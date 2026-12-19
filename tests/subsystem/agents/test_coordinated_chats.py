@@ -533,13 +533,16 @@ def test_a_chat_and_the_ones_it_started_may_message_each_other_longer_before_the
     settle(chats.platform, OTHER)
 
 
-def test_a_started_chat_works_in_the_same_code_folder_or_in_its_own_copy(chats, tmp_path_factory):
+def test_a_started_chat_works_in_the_same_code_folder_or_in_its_own_copy(chats, tmp_path, tmp_path_factory, monkeypatch):
     import subprocess
 
     from row_bot.conversation_resources import bind, list_bindings
+    from row_bot.developer import storage
     from row_bot.developer.storage import add_or_update_local_workspace, get_workspace
     from row_bot.thread_cleanup import delete_thread
 
+    monkeypatch.setattr(storage, "DEVELOPER_DIR", tmp_path / "developer")
+    monkeypatch.setattr(storage, "WORKSPACES_PATH", tmp_path / "developer" / "workspaces.json")
     folder = tmp_path_factory.mktemp("s") / "site"  # Short: Git limits a worktree's path on Windows.
     folder.mkdir()
     for args in (["init", "-q"], ["config", "user.email", "a@example.com"], ["config", "user.name", "A"],
