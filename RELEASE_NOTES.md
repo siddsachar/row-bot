@@ -380,6 +380,8 @@ it.
   work shows in the chat the same way. (#1582)
 - **A file you send while Row-Bot works** - it waits and is read with its message. It used to stay behind in the
   message box, and nothing said so. (#1582)
+- **A message right after Deny** - it goes like any other. Sent within a moment of answering a card, it was refused
+  with "This approval expired". (#1588)
 - **Line endings on Windows** - saving over a file keeps its line endings. Files with Unix line endings were turned into
   Windows ones. (#1496)
 - **Memory and document search** - faster on Windows, where each search also took about 250 MB of memory for a moment.

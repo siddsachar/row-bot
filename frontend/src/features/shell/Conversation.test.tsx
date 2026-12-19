@@ -703,6 +703,96 @@ it('a message sent while Row-Bot waits on one question answers it in those words
   expect(mock.drafts.get('conversation-a')?.text).toBe('');
 });
 
+describe('a message sent just after its card was answered (N59)', () => {
+  const turn = (generation: object | null) => {
+    mock.state.projection = {
+      ...mock.state.projection!,
+      generation,
+    } as unknown as Snapshot;
+  };
+  const waiting = {
+    generation_id: 'run-a',
+    quiesced: true,
+    can_stop: true,
+    status: 'waiting_approval',
+    approval_id: 'approval-a',
+  };
+  async function sendAfterDeny() {
+    idleConversation();
+    turn(waiting);
+    // The card was read while it waited.
+    mock.approval.mockResolvedValue({
+      id: 'approval-a',
+      status: 'pending',
+      revision: '0',
+      policy_revision: '1',
+      nonce: 'n'.repeat(32),
+    } satisfies ApprovalView);
+    mock.intent.mockImplementation(
+      async (_conversation, _type, payload, _revision, commandId) => ({
+        command_id: commandId,
+        conversation_id: 'conversation-a',
+        submission_id: payload.submission_id ?? payload.steering_id,
+        status: 'accepted',
+      }),
+    );
+    let view!: ReturnType<typeof conversation>;
+    await act(async () => {
+      view = conversation();
+    });
+    mock.approval.mockRejectedValue({ code: 'approval_expired', status: 409 });
+    await act(async () => {
+      fireEvent.keyDown(screen.getByRole('textbox', { name: 'Message' }), {
+        key: 'Enter',
+      });
+    });
+    expect(mock.intent).not.toHaveBeenCalled();
+    expect(screen.queryByText(/approval expired/)).toBeNull();
+    expect(mock.drafts.get('conversation-a')?.text).toBe(
+      'Original queued draft',
+    );
+    return () =>
+      act(async () => view.rerender(<Conversation onPanel={vi.fn()} />));
+  }
+
+  it.each([
+    [
+      'waits for the turn that goes on',
+      { ...waiting, status: 'running', quiesced: false, approval_id: null },
+      'conversation.steer',
+    ],
+    [
+      'is sent once the turn has ended',
+      { ...waiting, status: 'completed', approval_id: null },
+      'conversation.submit',
+    ],
+  ])('%s', async (_name, next, type) => {
+    const update = await sendAfterDeny();
+    turn(next);
+    await update();
+    await update();
+    expect(mock.intent).toHaveBeenCalledTimes(1);
+    expect(mock.intent.mock.calls[0].slice(0, 3)).toEqual([
+      'conversation-a',
+      type,
+      expect.objectContaining({ text: 'Original queued draft' }),
+    ]);
+    expect(mock.drafts.get('conversation-a')?.text).toBe('');
+  });
+
+  it('is sent anyway when the turn never goes on, since its card ran out of time', async () => {
+    vi.useFakeTimers();
+    try {
+      await sendAfterDeny();
+      await act(async () => vi.advanceTimersByTimeAsync(5000));
+      expect(mock.intent).toHaveBeenCalledTimes(1);
+      expect(mock.intent.mock.calls[0][1]).toBe('conversation.submit');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 it('a waiting question card reads as a question in the step line and the status, never an approval (R7)', async () => {
   activeConversation();
   mock.state.projection = {

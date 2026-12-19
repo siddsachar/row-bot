@@ -583,6 +583,8 @@ export default function Conversation({
   const [openingPrompt, setOpeningPrompt] = useState<{
     conversationId: string;
     text: string;
+    /** An approval just answered: the message goes once the turn has moved on from it. */
+    answered?: string;
   } | null>(null);
   // Edit and resend (B5): the edited text, sent once the new conversation is open.
   const [forkPrompt, setForkPrompt] = useState<{
@@ -2074,7 +2076,15 @@ export default function Conversation({
         answered = true;
       }
     } catch (cause) {
-      setError(clientError(cause).message);
+      const problem = clientError(cause);
+      // Answered a moment ago, and the turn's news isn't here yet (N59).
+      if (problem.code === 'approval_expired')
+        setOpeningPrompt({
+          conversationId: target,
+          text: controller.getDraft(target).text,
+          answered: approvalId,
+        });
+      else setError(problem.message);
       answered = true;
     } finally {
       answeringQuestion.current = false;
@@ -2082,8 +2092,14 @@ export default function Conversation({
     if (!answered) send(undefined, keepTargets, [], retry, true);
   }
   // A message sent while the chat was opening goes once it has opened, unless
-  // it was changed meanwhile or the person left the chat (R2).
-  const sendOpeningPrompt = useEffectEvent(() => send());
+  // it was changed meanwhile or the person left the chat (R2). One sent just
+  // after its card was answered goes once the turn has moved on (N59).
+  const sendOpeningPrompt = useEffectEvent((questionChecked: boolean) => {
+    setOpeningPrompt(null);
+    if (running) void queueMessage();
+    else send(undefined, false, [], false, questionChecked);
+  });
+  const waitingId = waitingApproval(state);
   const workspaceOpen = Boolean(id) && state.workspace?.conversation_id === id;
   useEffect(() => {
     if (!openingPrompt) return;
@@ -2095,9 +2111,13 @@ export default function Conversation({
       return;
     }
     if (!historyReady || !workspaceOpen) return;
-    setOpeningPrompt(null);
-    sendOpeningPrompt();
-  }, [openingPrompt, id, draft.text, historyReady, workspaceOpen]);
+    if (openingPrompt.answered && openingPrompt.answered === waitingId) {
+      // A card that ran out of time leaves its turn waiting: the message takes its place.
+      const late = setTimeout(() => sendOpeningPrompt(true), 3000);
+      return () => clearTimeout(late);
+    }
+    sendOpeningPrompt(false);
+  }, [openingPrompt, id, draft.text, historyReady, workspaceOpen, waitingId]);
   const sendFirstPrompt = useEffectEvent(() => send());
   useEffect(() => {
     if (
