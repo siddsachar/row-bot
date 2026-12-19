@@ -405,6 +405,8 @@ def _redact_detail(value: str, *, limit: int = 300) -> str:
 def _normalized_error(status_code: int, detail: str) -> str:
     suffix = f": {detail}" if detail else ""
     lowered = str(detail or "").lower()
+    if status_code in {402, 403} and xai_auth.xai_oauth_refused_for_usage(detail):
+        return xai_auth.XAI_OAUTH_USED_UP
     if status_code == 401:
         return "xAI OAuth login expired. Reconnect xAI Grok in Settings › Models."
     if status_code == 403:

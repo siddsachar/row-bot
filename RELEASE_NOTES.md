@@ -210,6 +210,8 @@ it.
   reload. (#1577)
 - **Writing while an agent works** - your message is no longer shown twice, or marked as interrupted although Row-Bot
   answered it. (#1577)
+- **Grok** - when your Grok plan's allowance is used up, Row-Bot now says so and links to where you see when it resets,
+  in chats, for pictures and video, and in the runtime test. It used to say the account wasn't authorized. (#1581)
 - **Goals with agents** - a goal whose agents finished after the reply did every step twice at once, which used up its
   turns and paid models twice as fast. It now takes one step at a time, and you see each one in the chat. (#1579)
 - **A no stays a no** - when you decline an action while an agent is still at work, Row-Bot now only tells you what the
