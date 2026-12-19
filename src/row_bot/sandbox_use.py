@@ -190,7 +190,11 @@ def _keep(conversation_id: str, sandbox_id: str, allowed: bool, connections: Map
 
 def forget(*, sandbox_id: str = "", conversation_id: str = "") -> int:
     """Drop the answers for a sandbox (deleted, or taken back) or a conversation (deleted); how many."""
-    if bool(sandbox_id) == bool(conversation_id) or not _path().is_file():
+    if bool(sandbox_id) == bool(conversation_id):
+        return 0
+    for key in [key for key in list(_TOLD_NO) if (conversation_id or sandbox_id) in key]:
+        _TOLD_NO.pop(key, None)
+    if not _path().is_file():
         return 0
     column, value = ("sandbox_id", sandbox_id) if sandbox_id else ("conversation_id", conversation_id)
     with closing(_connect()) as connection, connection:
