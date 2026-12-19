@@ -6919,6 +6919,8 @@ class VideoProjectView(WireModel):
     # Its shape ("" keeps its first video's), and its exports in other shapes or as a GIF.
     aspect: Literal["", "16:9", "1:1", "9:16", "4:5"]
     exports: list[VideoExportView] = Field(max_length=5)
+    # Exports asked for that have no edit to show yet: being made all the same.
+    exports_starting: list[Literal["16:9", "1:1", "9:16", "4:5", "gif"]] = Field(default_factory=list, max_length=5)
     # Made with the brand kit.
     brand: bool
     # Its own voice and speed for its lines ("" and 0: the brand kit's).

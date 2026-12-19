@@ -760,6 +760,21 @@
       "title": "Exports",
       "type": "array"
     },
+    "exports_starting": {
+      "items": {
+        "enum": [
+          "16:9",
+          "1:1",
+          "9:16",
+          "4:5",
+          "gif"
+        ],
+        "type": "string"
+      },
+      "maxItems": 5,
+      "title": "Exports Starting",
+      "type": "array"
+    },
     "grade": {
       "default": "natural",
       "enum": [

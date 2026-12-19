@@ -76,6 +76,16 @@ import {
 const FRAME = 1 / 30;
 const POLL_MS = 1500;
 
+/** Its video, or another shape of it, is being made. */
+function beingMade(view: VideoProjectView): boolean {
+  return (
+    view.status === 'voicing' ||
+    view.status === 'rendering' ||
+    Boolean(view.exports_starting?.length) ||
+    view.exports.some((item) => editLive(item.edit))
+  );
+}
+
 type Draft = VideoDraft;
 /** Unsaved edits per project and version, so they outlive the panel moving between side and full screen. */
 const drafts = new Map<string, Draft>();
@@ -175,12 +185,7 @@ export default function VideoPanel({
           if (!next) return;
           setView(next);
           setFailed('');
-          if (
-            next.status === 'voicing' ||
-            next.status === 'rendering' ||
-            next.exports.some((item) => editLive(item.edit))
-          )
-            timer = window.setTimeout(read, POLL_MS);
+          if (beingMade(next)) timer = window.setTimeout(read, POLL_MS);
         },
         (cause) => {
           if (!abort.signal.aborted) setFailed(clientError(cause).message);
@@ -270,9 +275,8 @@ export default function VideoPanel({
         setView(next);
         setShown(undefined);
         setDraft(null);
-        // Being made now: read it again until it's made.
-        if (next.status === 'voicing' || next.status === 'rendering')
-          setAttempt((value) => value + 1);
+        // Being made now (the video, or another shape of it): read it again until it's made.
+        if (beingMade(next)) setAttempt((value) => value + 1);
       }
     } catch (cause) {
       setError(clientError(cause).message);
@@ -939,7 +943,8 @@ export default function VideoPanel({
                     <strong>{item.label}</strong>
                     <small>{hint}</small>
                   </span>
-                  {made && editLive(made) ? (
+                  {view.exports_starting?.includes(item.shape) ||
+                  (made && editLive(made)) ? (
                     <StatusDot tone="info" pulse label="Making" showLabel />
                   ) : made?.status === 'saved' ? (
                     <IconButton

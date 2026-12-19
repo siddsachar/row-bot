@@ -343,6 +343,42 @@ def test_a_made_version_exports_in_another_shape_and_as_a_gif(studio):
         video_projects.export(project, "4:3")
 
 
+def test_an_export_asked_for_is_in_the_answer_until_its_edit_is_there(studio, monkeypatch):
+    """The panel's Make showed nothing: the answer left out an export whose edit wasn't saved yet (19 Dec)."""
+    from row_bot import video_edits, video_projects
+    from row_bot.application.attachments import register_attachment
+
+    project = video_projects.create("conversation-a", "Launch demo", SCENES)
+    video_projects.make(project, 1)
+    made = video_edits.get(_wait(project.project_id, 1).edit_id)
+    saved = register_attachment("conversation-a", "Launch demo v1.mp4", MP4)
+    video_edits._set(made, status="saved", media_ref=saved["attachment_ref"], mime_type="video/mp4")
+
+    ready, start = threading.Event(), video_edits.start
+
+    def held(request):
+        assert ready.wait(10)
+        return start(request)
+
+    def now():
+        seen = video_projects.view(video_projects.get(project.project_id))
+        return seen["exports_starting"], [item["shape"] for item in seen["exports"]]
+
+    monkeypatch.setattr(video_edits, "start", held)
+    assert now() == ([], [])
+    video_projects.export(project, "9:16")
+    before = video_projects.get(project.project_id)
+    assert now() == (["9:16"], []), "asked for, its edit not there yet"
+    ready.set()
+    for thread in threading.enumerate():
+        if thread.name == f"row-bot-{project.project_id}-9:16":
+            thread.join(timeout=10)
+    assert now() == ([], ["9:16"])
+    moved_on = video_projects.view(before)
+    assert [item["shape"] for item in moved_on["exports"]] == ["9:16"], \
+        "an export that moved on since the project was read is never missing from both"
+
+
 def test_an_export_that_cannot_be_made_says_why_in_the_videos_summary(studio, monkeypatch):
     """R5 (12 Nov): a 9:16 export twice made no file and said nothing; the summary never listed exports."""
     import threading

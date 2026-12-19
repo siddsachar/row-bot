@@ -1609,6 +1609,10 @@ def view(project: Project, number: int | None = None) -> dict[str, Any]:
     from row_bot import video_edits
 
     version = project.version(number) or project.latest
+    # Exports asked for a moment ago, before their edit is saved. Read first, then what is saved: one that moved on
+    # in between is in the second.
+    starting = [shape for shape in EXPORTS if (project.project_id, version.number, shape) in _EXPORTS_STARTING]
+    exports = ((get(project.project_id, project.conversation_id) or project).version(version.number) or version).exports
     edit = video_edits.get(version.edit_id) if version.edit_id else None
     marks = list(edit.marks) if edit is not None and len(edit.marks) == len(version.scenes) + 1 else []
     makes = list(edit.scene_makes) if edit is not None and len(edit.scene_makes) == len(version.scenes) else []
@@ -1668,7 +1672,8 @@ def view(project: Project, number: int | None = None) -> dict[str, Any]:
                       if marks and edit is not None and edit.status == "saved" else [])],
         "review_sheet": edit.sheet if edit is not None and _status(version, edit) == "made" else "",
         "exports": [{"shape": shape, "edit": video_edits.view(found)} for shape in EXPORTS
-                    if (found := video_edits.get(version.exports.get(shape, ""))) is not None],
+                    if (found := video_edits.get(exports.get(shape, ""))) is not None],
+        "exports_starting": starting,
         # Its publish kit, when the person named a platform (C10); None none.
         "publish": {key: value for key, value in version.publish.items() if key != "thumbnail_from"} or None,
     }
