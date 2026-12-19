@@ -174,6 +174,10 @@ it.
   many was left out without a word, 00123 became 123, and rows far down an Excel sheet couldn't be read. (#1563)
 - **Saving on Windows** - a setting, note, chat or plugin no longer fails to save because another program, often the
   virus scanner, holds its file for a moment. Row-Bot waits up to half a second and tries again. (#1566)
+- **The morning brief after a late night** - open Row-Bot between midnight and 01:30 and that day's brief still comes,
+  once your quiet hours are over. It used to be made in the night and ran out before it could show. (#1567)
+- **A file that was meant to be deleted** - after a reply that says a file was made and then deleted, or that a sandbox
+  made it, Row-Bot no longer takes an extra turn to look for it. (#1567)
 - **Whisper beside a cloud search model** - on a Mac, Row-Bot could close when you used Whisper and searched your
   memories or documents with a cloud search model. It no longer does. Nothing is indexed again. (#1533)
 - **Needs you** - an app package that won't load no longer empties Needs you on Home. It's listed there, beside
