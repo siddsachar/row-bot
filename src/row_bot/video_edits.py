@@ -121,6 +121,8 @@ class Request:
     sounds: dict[str, tuple[Any, bytes, str]] = field(default_factory=dict)
     # Give the finished video the whole finished check (``video_check``) and its review sheet (a video project's).
     check: bool = False
+    # It was asked for with no voice, music or effects: having no sound is right, not something to fix.
+    silent: bool = False
     # A video project's scenes: what the check knows of each one's footage (``video_check.Footage``), in order.
     footage: list[Any] = field(default_factory=list)
     # Make a looping GIF of the one source video instead (a video project's export).
@@ -719,7 +721,7 @@ def _check_video(edit: VideoEdit, ffmpeg: Any, folder: Path, plan: Any, request:
             found += video_check.look(sheet, [scene.line or scene.card for scene in step.scenes]
                                       if step is not None and step.op == "scenes" else [])
     checks = video_check.checks(info, measures, found, narrated=plan.narrated, review=plan.review,
-                                target=request.loudness if plan.mix is not None else None)
+                                target=request.loudness if plan.mix is not None else None, silent=request.silent)
     _set(edit, checks=checks.lines, checks_passed=checks.passed, detail="")
 
 

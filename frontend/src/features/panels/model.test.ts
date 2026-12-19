@@ -5,6 +5,8 @@ import {
   createPanelLayout,
   focusPanel,
   movePanel,
+  navigationInDrawer,
+  navigationIsRail,
   openPanel,
   panelPresentation,
   panelStatus,
@@ -192,4 +194,30 @@ it('opens a new design with the side region at its widest, desktop only', () => 
   expect(widenSide(wide)).toBe(wide);
   const phone = createPanelLayout(390, 844);
   expect(widenSide(phone)).toBe(phone);
+});
+
+it('a window too narrow for the sidebar shows its rail and opens it as a drawer, and never saves that as closed', () => {
+  // 1024 to 1043 px: the button did nothing, and the chat kept a closed sidebar once the window was wide again.
+  for (const width of [1024, 1043]) {
+    const narrow = reconcileLayout(createPanelLayout(1440, 900), width, 800);
+    expect(navigationInDrawer(narrow)).toBe(true);
+    expect(navigationIsRail(narrow)).toBe(true);
+    const saved = restoreLayout(persistLayout(narrow), 1440, 900);
+    expect(navigationIsRail(saved)).toBe(false);
+    expect(saved.navigation).toEqual(createPanelLayout().navigation);
+    // A panel still opens at its side there, with the room the rail leaves.
+    const open = openPanel(narrow, samplePanels[0]);
+    expect(panelPresentation(open, open.panels[0])).toBe('side');
+  }
+  expect(navigationInDrawer(createPanelLayout(1044, 800))).toBe(false);
+  for (const compact of [1023, 390])
+    expect(navigationInDrawer(createPanelLayout(compact, 800))).toBe(false);
+  // Closed by the person, it stays closed at any width.
+  const closed = toggleRegion(createPanelLayout(1440, 900), 'navigation');
+  const back = reconcileLayout(reconcileLayout(closed, 1030, 800), 1440, 900);
+  expect(navigationIsRail(back)).toBe(true);
+  // Dragged wide where it only just fits, it stops where it still does.
+  const dragged = resizeRegion(createPanelLayout(1050, 800), 'navigation', 320);
+  expect(dragged.navigation.size).toBe(306);
+  expect(navigationIsRail(dragged)).toBe(false);
 });

@@ -57,7 +57,7 @@ import {
   useReadAloudReadiness,
   useReading,
 } from './read-aloud';
-import TranscriptTrace from './TranscriptTrace';
+import TranscriptTrace, { type HeldTurn } from './TranscriptTrace';
 import { publicBlockText, TranscriptBlocks } from './TranscriptBlocks';
 import { KEPT_OUT_TARGET } from './chat-parity-markdown';
 import {
@@ -447,6 +447,7 @@ export const TranscriptMessage = memo(function TranscriptMessage({
   latest = false,
   reasonBelow = false,
   computer,
+  held,
   offerBrowser = false,
   streaming = false,
   onRetry,
@@ -481,6 +482,8 @@ export const TranscriptMessage = memo(function TranscriptMessage({
   reasonBelow?: boolean;
   /** What computer use is doing now, for a computer step in progress. */
   computer?: string;
+  /** What holds this row's turn, for a step of it that still waits. */
+  held?: HeldTurn;
   /** This turn used Row-Bot's browser: its last activity row offers the pane (U16). */
   offerBrowser?: boolean;
   /** Text is still arriving for this row. */
@@ -1002,6 +1005,7 @@ export const TranscriptMessage = memo(function TranscriptMessage({
             conversation={conversationId!}
             groups={traces!}
             computer={computer}
+            held={held}
             offerBrowser={offerBrowser}
           />
         )}

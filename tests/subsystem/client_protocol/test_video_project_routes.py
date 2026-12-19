@@ -411,3 +411,65 @@ def test_a_track_from_another_chat_is_copied_in_as_the_videos_music_and_only_a_s
     assert "road trip.mp3" in [item["name"] for item in list_conversation_files(other)], "and kept in its own"
     [music] = [step for step in made[-1].steps if step.op == "sound" and step.role == "music"]
     assert music.source == "road trip.mp3"
+
+
+def test_an_export_that_cannot_start_says_why_in_plain_words_until_it_is_made_again(service, studio, monkeypatch):  # noqa: F811
+    """The panel went back to Make and said nothing. The reason stays when it's read again, names files without their
+    folders, and goes when the shape is asked for again."""
+    from row_bot import media_sources, threads, video_projects
+    from row_bot.application.attachments import register_attachment
+
+    chat = threads.create_thread("Desk", seed_default_skills=False)
+    register_attachment(chat, "desk.mp4", _MP4)
+    project = video_projects.create(chat, "Desk", [{"source": "desk.mp4", "end": 3}], voice_lines=False)
+    video_projects.make(project, 1)
+    path = f"/api/v1/video-projects/{project.project_id}"
+    start = video_edits.start
+
+    def ended(shape):
+        for thread in threading.enumerate():
+            if thread.name == f"row-bot-{project.project_id}-{shape}":
+                thread.join(timeout=10)
+        read = client.get(path, headers=headers).json()
+        return read["exports_starting"], read["export_problems"], [item["shape"] for item in read["exports"]]
+
+    def asked(shape):
+        answer = client.post(f"{path}/export", headers=headers, json={"shape": shape})
+        assert answer.status_code == 200, answer.text
+        return ended(shape)
+
+    def fails(error):
+        def failing(*_args, **_options):
+            raise error
+        return failing
+
+    with _client(service) as client:
+        _, headers = bootstrap(client)
+        made = _made(client, headers, project.project_id)
+        assert made["export_problems"] == []
+
+        with monkeypatch.context() as patch:
+            patch.setattr(video_projects, "footage", lambda *_args: (
+                {}, [(1, r"C:\Users\someone\Videos\desk.mp4"), (2, "rec-1a2b3c4d")], [(3, "/home/someone/private.mov")]))
+            starting, problems, exports = asked("9:16")
+        assert (starting, exports) == ([], [])
+        assert problems == [{"shape": "9:16", "reason": (
+            "Footage can't be found: scene 1 (desk.mp4), scene 2. Put it back and try again, or give it other footage. "
+            "Row-Bot isn't allowed to read the footage of scene 3 (private.mov). Ask it in the chat to use that file "
+            "again.")}]
+
+        raw = "ffmpeg: C:\\Users\\someone\\x.mp4: Invalid data found when processing input"
+        for error in (ValueError(raw), RuntimeError(raw)):
+            monkeypatch.setattr(video_edits, "start", fails(error))
+            problems = asked("1:1")[1]
+            assert {"shape": "1:1", "reason": "Something went wrong. Try again."} in problems and len(problems) == 2
+
+        monkeypatch.setattr(video_edits, "start", start)
+        with monkeypatch.context() as patch:  # A GIF is made from the version's own video.
+            patch.setattr(media_sources, "resolve", fails(media_sources.SourceError(raw)))
+            gif = [item["reason"] for item in asked("gif")[1] if item["shape"] == "gif"]
+        assert gif == ["The video it's made from can't be found. Make this version again first."]
+
+        starting, problems, exports = asked("9:16")
+        assert (starting, exports) == ([], ["9:16"]), "asked for again, it's made"
+        assert [item["shape"] for item in problems] == ["1:1", "gif"], "its own reason goes, the others' stay"

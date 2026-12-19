@@ -1308,3 +1308,27 @@ it('offers the browser only on the row the turn names, never beside the live ste
   );
   expect(screen.queryByRole('button', { name: /Open the browser/ })).toBeNull();
 });
+
+it('a saved step that still waits says what it waits for, as the live line does', () => {
+  // After a reload the step is in the saved turn: it said "Running a command" over its own card.
+  const pending = command({ call_id: 'call-held', status: 'pending' });
+  const view = (held?: 'approval' | 'question', items = pending) => (
+    <TranscriptTrace conversation="conversation-a" groups={items} held={held} />
+  );
+  const { rerender } = render(view('approval'));
+  expect(within(row()).getByText('Waiting for your approval')).toBeVisible();
+  const running = 'Running a command · New-Item notes.txt';
+  expect(within(row()).queryByText(running)).toBeNull();
+  rerender(view('question'));
+  expect(within(row()).getByText('Waiting for your answer')).toBeVisible();
+  // Nothing holds the turn, or the step is over: as ever.
+  rerender(view());
+  expect(within(row()).getByText(running)).toBeVisible();
+  rerender(
+    view(
+      'approval',
+      command({ call_id: 'call-held-done', status: 'succeeded' }),
+    ),
+  );
+  expect(screen.queryByText('Waiting for your approval')).toBeNull();
+});

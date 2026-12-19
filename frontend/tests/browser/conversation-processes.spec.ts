@@ -77,6 +77,15 @@ test('starting a process asks first, saying what runs where', async ({
   await everywhere(page, info, 'process-approval', () =>
     card.scrollIntoViewIfNeeded(),
   );
+  // After a reload the step, now a saved one, still says what it waits for.
+  await page.reload();
+  await expect(card).toContainText('python dev_server.py');
+  const transcript = page.getByRole('log', { name: 'Conversation' });
+  const steps = transcript.getByRole('group', { name: 'Tool activity' });
+  await expect(steps).toContainText('Waiting for your approval');
+  await everywhere(page, info, 'process-approval-reloaded', () =>
+    card.scrollIntoViewIfNeeded(),
+  );
   await card.getByRole('button', { name: 'Deny', exact: true }).click();
 });
 
