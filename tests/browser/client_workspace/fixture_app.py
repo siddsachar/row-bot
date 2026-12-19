@@ -6218,10 +6218,11 @@ def p4_document_processing(x_fixture_token: str = Header(default="")) -> dict:
             return [[1.0] + [0.0] * 1535 for _ in texts]
         def embed_query(self, text):
             return [1.0] + [0.0] * 1535
+    _processing_fixture['model'] = SyntheticEmbeddings()
     @contextmanager
     def embedding(capture, *, validate):
         validate()
-        yield embedding_providers._CapturedEmbeddings(SyntheticEmbeddings(), validate)
+        yield embedding_providers._CapturedEmbeddings(_processing_fixture['model'], validate)
     @contextmanager
     def chat(capture, *, validate, usage_purpose='', usage_thread_id=''):
         # The real owner's signature: the usage-ledger tags (B1) are accepted and unused.
@@ -6260,7 +6261,8 @@ def p4_document_processing(x_fixture_token: str = Header(default="")) -> dict:
         pending = 0 if readiness['ready'] else sum(len(batch) for batch in knowledge_graph._projection_source_batches(connection, 50))
     finally:
         connection.close()
-    return {'conversation_id': identifier, 'pending_knowledge_embeddings': pending}
+    return {'conversation_id': identifier, 'pending_knowledge_embeddings': pending,
+        'person_saved': knowledge_graph.find_by_subject(None, 'User') is not None}
 
 
 @app.get("/__p4_fixture/document-processing")
@@ -6284,7 +6286,19 @@ def p4_document_processing_run(batch_id: str, x_fixture_token: str = Header(defa
             break
         supervisor._process_job(job)
     supervisor._finalize_ready_batches()
+    # The index as the run left it (a search would rebuild one that isn't ready), read as memory search reads it:
+    # the memory specs leave a fake semantic_search in this server.
+    from row_bot import knowledge_graph
+    model = knowledge_graph._get_embedding_model
+    knowledge_graph._get_embedding_model = lambda **_kwargs: _processing_fixture['model']
+    try:
+        found = {entity['id'] for entity in knowledge_graph._search_vector_generation(
+            'Synthetic', 1000, 0.5, for_auto_recall=False)} if knowledge_graph.memory_vector_status()['ready'] else set()
+    finally:
+        knowledge_graph._get_embedding_model = model
     return {'status': owner.get_batch(batch_id).status,
+        'not_searchable': [entity['subject'] for entity in knowledge_graph.list_entities(limit=1000)
+                           if entity['id'] not in found],
         'embedding_inputs': _processing_fixture.get('embedding_inputs', []),
         'jobs': [job.status for job in owner.list_jobs(batch_id)],
         **p4_document_processing_state(x_fixture_token)}
@@ -9569,20 +9583,21 @@ def l2x_learning(action: str, name: str = "", x_fixture_token: str = Header(defa
     predecessor._authorize(x_fixture_token)
     from dataclasses import replace as _replace
 
-    from row_bot.learning.training import hardware, lockfile, releases, server_files
+    from row_bot.learning.training import hardware, lockfile, recipes, releases, server_files
 
     patched = (("hardware", "check", hardware), ("hardware", "peek", hardware),
                ("hardware", "gpu_memory", hardware), ("hardware", "memory_free_for_training", hardware),
+               ("hardware", "TIERS", hardware), ("recipes", "this_system", recipes),
                ("lockfile", "tools_platform", lockfile), ("server_files", "status", server_files))
     if action == "restore":
+        while _l2x_models:
+            owner, attribute, original = _l2x_models.pop()
+            setattr(owner, attribute, original)
         for module, attribute, owner in patched:
             original = _l2x.pop(f"{module}.{attribute}", None)
             if original is not None:
                 setattr(owner, attribute, original)
         _l2x.clear()
-        while _l2x_models:
-            owner, attribute, original = _l2x_models.pop()
-            setattr(owner, attribute, original)
         hardware.forget_memory_reading()
         from row_bot.learning import runner as runner_module
         from row_bot.learning import versions as learning_versions
@@ -9590,8 +9605,15 @@ def l2x_learning(action: str, name: str = "", x_fixture_token: str = Header(defa
         runner_module.forget_card_room()
         learning_versions._needs_path(None).unlink(missing_ok=True)  # O124's dismissed offer, among others
         return {"action": action}
-    for module, attribute, owner in patched:
-        _l2x.setdefault(f"{module}.{attribute}", getattr(owner, attribute))
+    if not _l2x:
+        # The fixture's computer runs Windows wherever the spec runs: only Windows has measured memory needs
+        # (O105), and a tier takes its need from the system the server started on.
+        for module, attribute, owner in patched:
+            _l2x[f"{module}.{attribute}"] = getattr(owner, attribute)
+        recipes.this_system = lambda platform=None: "windows"
+        hardware.TIERS = tuple(
+            _replace(tier, system_memory_mib=recipes.load(tier.id).system_memory_need()) if tier.certified else tier
+            for tier in hardware.TIERS)
     if action == "two-models":  # O112, O124: a stand-in smaller model beside the 9B (before "card")
         from row_bot.learning.training import weights
         from tests.fixtures.learning import stand_in_small_model
@@ -9609,7 +9631,6 @@ def l2x_learning(action: str, name: str = "", x_fixture_token: str = Header(defa
         # computer whose memory can't hold even its tier) or none (no NVIDIA card: not on this computer)
         needs = sorted(tier.system_memory_mib for tier in hardware.TIERS if tier.certified and tier.system_memory_mib)
         # 5090-short: room for the smallest tier only (the next one would offer a larger model).
-        # Looked up only for the cards that need it: an OS with fewer measured tiers has fewer needs.
         limit = needs[1] - 1024 if name == "5090-short" else needs[0] - 3072 if name == "4080-low" else 131_072
         memory = hardware.SystemMemory(limit_mib=limit, free_mib=min(limit, 90_000) // 2)
         gpus = ([] if name == "none" else [hardware.Gpu("NVIDIA GeForce RTX 4080", 16_376, "596.08", 300)]
@@ -11552,7 +11573,7 @@ def l31_downloads(state: str, x_fixture_token: str = Header(default="")) -> dict
                                                          "executable": "cpython-3.13.9/python.exe"}), encoding="utf-8")
     elif state != "restore":
         raise HTTPException(status_code=404, detail="Unknown state")
-    return {"state": state}
+    return {"state": state, "python_download": python_runtime.size_words()}
 
 
 if __name__ == "__main__":

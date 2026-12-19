@@ -694,7 +694,8 @@ test('Document processing reviews the selected conversation and runs the admitte
     headers,
   });
   expect(setup.ok()).toBe(true);
-  const { conversation_id, pending_knowledge_embeddings } = await setup.json();
+  const { conversation_id, pending_knowledge_embeddings, person_saved } =
+    await setup.json();
   expect(Number.isSafeInteger(pending_knowledge_embeddings)).toBe(true);
   expect(pending_knowledge_embeddings).toBeGreaterThanOrEqual(0);
   const opened = page.waitForResponse((response) =>
@@ -815,13 +816,13 @@ test('Document processing reviews the selected conversation and runs the admitte
   ).toHaveLength(1);
   // The canonical worker embeds the source body and media metadata, saves and
   // embeds the newly extracted knowledge, then drains the pending projections
-  // captured before admission. The person entity is new only to the first
-  // run in this server's data folder: a later project's run finds it saved.
-  const person = result.embedding_inputs.filter((value: string) =>
-    value.startsWith('person | User |'),
-  ).length;
-  expect(person).toBeLessThanOrEqual(1);
-  expect(result.embeddings).toBe(pending_knowledge_embeddings + 2 + person);
+  // captured before admission. The person entity is new unless an earlier run
+  // or spec in this server saved it: then it is one of those pending already.
+  expect(result.embeddings).toBe(
+    pending_knowledge_embeddings + 2 + (person_saved ? 0 : 1),
+  );
+  // Every saved memory is in the index afterwards.
+  expect(result.not_searchable).toEqual([]);
   await processing
     .getByRole('button', {
       name: 'Check processing',
