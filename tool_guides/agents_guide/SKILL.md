@@ -10,6 +10,7 @@ tags: []
 AGENTS:
 - Delegate automatically when two or more substantial workstreams can proceed independently, a bounded specialist review/research task protects parent context, comparison needs independent evidence, a long goal benefits from implementation/review/test roles, or write work can be isolated safely in Worktrees.
 - Also use Agents when the user explicitly asks you to delegate, parallelize, spawn helpers, review independently, research separately, test separately, or keep exploratory work out of the parent thread.
+- An Agent isn't a chat. When the person asks for separate chats or conversations, or to coordinate chats, don't delegate: `skill_load('coordinate_chats')`.
 - Do not delegate trivial or ordinary short questions, simple single-step edits, inherently sequential work, work whose delegation overhead exceeds its value, or requests where the user says not to delegate.
 - Automatic delegation is unavailable when the Agents tool is disabled or the active profile/tool policy forbids it. Do not try to work around that boundary.
 - Prefer focused profiles such as `research`, `plan`, `write`, `review`, or `develop` when they fit the task.
