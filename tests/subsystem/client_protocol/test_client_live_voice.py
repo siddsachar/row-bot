@@ -81,6 +81,14 @@ class FakeRelay:
             assert self.said.wait(5), "the relay was told nothing"
         raise AssertionError("no matching output")
 
+    def closes(self) -> bool:
+        """Closed within five seconds: a page that goes cuts its socket off, and the host closes this one after it."""
+        for _ in range(500):
+            if self.closed:
+                return True
+            time.sleep(0.01)
+        return False
+
 
 @pytest.fixture
 def live(service):
@@ -259,7 +267,7 @@ def test_a_relayed_front_hears_through_the_host_and_its_consult_gets_progress_th
         assert json.loads(answer.text) == {"status": "completed", "answer": "It is sunny."}
         assert relay.audio and relay.audio[0] == b"\x01\x00" * 160
         socket.send_text(json.dumps({"type": "end"}))
-    assert relay.closed
+    assert relay.closes()
 
 
 def test_a_live_voice_socket_cut_off_lets_go_of_voice_and_closes_the_providers_connection(live):
@@ -344,7 +352,7 @@ def test_a_consult_whose_run_ends_before_its_call_is_answered_still_gets_the_ans
         assert json.loads(answer.text) == {"status": "completed", "answer": "It is sunny."}
         assert barrier.exited.is_set()
         socket.send_text(json.dumps({"type": "end"}))
-    assert relay.closed
+    assert relay.closes()
 
 
 @pytest.mark.slow
@@ -578,7 +586,7 @@ def test_live_voice_stops_after_five_quiet_minutes_and_says_so_a_minute_before(l
         voice.at(8.95)
         # Its own kind of message: nothing failed.
         assert voice.told("ended") == QUIET
-    assert all(relay.closed and not relay.outputs for relay in live.relays)  # Nothing of it is said aloud.
+    assert all(relay.closes() and not relay.outputs for relay in live.relays)  # Nothing of it is said aloud.
 
 
 @pytest.mark.parametrize(("provider", "turns"), [
@@ -714,7 +722,7 @@ def test_a_providers_longest_session_is_named_a_minute_before_it_ends_it(live, t
 def test_a_page_that_is_gone_leaves_live_voice_no_longer_than_its_lease(live, talk):
     with talk() as voice:
         voice.hears("Back in a minute")
-    assert live.relays[0].closed
+    assert live.relays[0].closes()
     clock, coordinator = voice.clock, live.service.dictation.coordinator
     clock.now += 121
     assert voice.lease.revoked or clock() >= voice.lease.expires
