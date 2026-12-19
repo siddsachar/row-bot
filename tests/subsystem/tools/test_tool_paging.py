@@ -92,7 +92,7 @@ def test_workspace_read_file_budget_does_not_grow_with_the_context_window(worksp
     assert "Lines 1–1,219 of 20,000. Continue with offset=1220." in result
 
 
-def test_workspace_read_file_summarises_csv_at_the_start_and_pages_its_raw_lines(workspace_tools):
+def test_workspace_read_file_summarises_csv_at_the_start_and_pages_its_raw_rows(workspace_tools):
     workspace, tools = workspace_tools
     rows = "".join(f"{index},item {index}\n" for index in range(1, 5_001))
     (workspace / "items.csv").write_bytes(("id,name\n" + rows).encode("utf-8"))
@@ -101,8 +101,8 @@ def test_workspace_read_file_summarises_csv_at_the_start_and_pages_its_raw_lines
     tail = tools["workspace_read_file"].invoke({"file_path": "items.csv", "offset": 4_990})
 
     assert "id" in summary and "name" in summary
-    assert "5000,item 5000" in tail
-    assert "End of text." in tail
+    assert "4990,item 4990" in tail and "5000,item 5000" in tail and "4989,item" not in tail
+    assert "End of the table." in tail
 
 
 def test_the_data_reader_loads_without_pandas(monkeypatch):
@@ -115,6 +115,7 @@ def test_the_data_reader_loads_without_pandas(monkeypatch):
     monkeypatch.setitem(sys.modules, "pandas", None)  # import pandas now raises ImportError
     spec = importlib.util.spec_from_file_location("data_reader_without_pandas", installed.__file__)
     fresh = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, spec.name, fresh)  # as an import does
     spec.loader.exec_module(fresh)
 
     assert fresh.is_data_file("items.csv") and not fresh.can_read_data_files()
