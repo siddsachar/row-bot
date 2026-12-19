@@ -6924,6 +6924,15 @@ def _p10_install_fakes() -> None:
     model_catalog._provider_status_by_id = first_run_statuses
 
 
+def _swap_in(path: Path, text: str) -> None:
+    """Write a settings file in one step, as Row-Bot does: an open page may be reading it."""
+    from row_bot import file_replace
+
+    part = path.with_name(path.name + ".fixture")
+    part.write_text(text, encoding="utf-8")
+    file_replace.replace(part, path)
+
+
 @app.post("/__p10_fixture/first-run/{action}")
 def p10_first_run(action: str, runtime: str = "", models: str = "", test: str = "",
                   x_fixture_token: str = Header(default="")) -> dict:
@@ -6959,12 +6968,12 @@ def p10_first_run(action: str, runtime: str = "", models: str = "", test: str = 
         config = json.loads(app_config.read_text(encoding="utf-8")) if app_config.exists() else {}
         config.update({"setup_complete": False, "onboarding_version": 4,
                        "onboarding_completed_steps": [], "onboarding_skipped_steps": []})
-        app_config.write_text(json.dumps(config), encoding="utf-8")
+        _swap_in(app_config, json.dumps(config))
     elif action == "restore":
         backup = _p10_state["backup"] or {}
         for path, key in ((settings, "settings"), (app_config, "app_config"), *((p, k) for k, p in kept.items())):
             if backup.get(key) is not None:
-                path.write_text(backup[key], encoding="utf-8")
+                _swap_in(path, backup[key])
             elif key in kept and path.exists() and backup:
                 path.unlink()
         restored = json.loads(settings.read_text(encoding="utf-8")).get("model", "") if settings.exists() else ""
