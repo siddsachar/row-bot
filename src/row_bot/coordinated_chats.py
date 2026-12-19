@@ -7,6 +7,7 @@ have written comes fenced.
 from __future__ import annotations
 
 import logging
+import re
 from datetime import datetime
 from typing import Any, Literal
 
@@ -19,6 +20,10 @@ _LAST_CHARS = 240
 # A chat's last line by its saved revision, so a list read on every change doesn't read every chat again.
 _LAST: dict[str, tuple[str, str]] = {}
 _LAST_KEPT = 128
+_CODE = re.compile(r"(`+)(.+?)\1")
+_LINK = re.compile(r"!?\[([^\]]+)\]\([^)\s]+\)")
+# A rule, or the line under a table's head: marks without words.
+_ONLY_MARKS = re.compile(r"[|:\s*_-]*")
 
 
 def status(service: Any, conversation_id: str) -> dict[str, Any]:
@@ -104,6 +109,29 @@ def _one_line(text: str) -> str:
     return line if len(line) <= _LAST_CHARS else line[:_LAST_CHARS - 1].rstrip() + "…"
 
 
+def _plain(text: str) -> str:
+    """Markdown as the plain text one line shows; what is written as code (``__init__.py``) stays as it is."""
+    from row_bot.workflow_turns import _plain as plain_line
+
+    lines, block = [], False
+    for line in text.splitlines():
+        if line.strip().startswith(("```", "~~~")):
+            block = not block
+            continue
+        if block:
+            lines.append(line)
+            continue
+        if _ONLY_MARKS.fullmatch(line.strip()):
+            continue
+        code: list[str] = []
+        kept = _CODE.sub(lambda found: code.append(found[2].strip()) or f"\0{len(code) - 1}\0", line.strip())
+        line = plain_line(_LINK.sub(r"\1", kept))
+        if line.startswith("|"):
+            line = " · ".join(cell for part in line.split("|") if (cell := plain_line(part.strip())))
+        lines.append(re.sub(r"\0(\d+)\0", lambda found: code[int(found[1])], line))
+    return " ".join(lines)
+
+
 def _messages(conversation_id: str, *, own: bool = False) -> list[tuple[str, str]]:
     """(who, what the chat shows) for what another chat may read of this one, oldest first: all of it for the one
     that started it (*own*), as incognito as it is."""
@@ -129,14 +157,14 @@ def _messages(conversation_id: str, *, own: bool = False) -> list[tuple[str, str
 
 
 def last_line(conversation_id: str) -> str:
-    """What Row-Bot said last in a chat, as one line; "" for an incognito one."""
+    """What Row-Bot said last in a chat, as one line of plain text; "" for an incognito one."""
     from row_bot import threads
 
     revision = f"{threads.get_latest_checkpoint_revision(conversation_id)}:{threads.incognito_state(conversation_id)}"
     kept = _LAST.get(conversation_id)
     if kept is None or kept[0] != revision:
         said = [text for who, text in _messages(conversation_id) if who == "Row-Bot"]
-        kept = (revision, _one_line(said[-1]) if said else "")
+        kept = (revision, _one_line(_plain(said[-1])) if said else "")
         _LAST.pop(conversation_id, None)
         _LAST[conversation_id] = kept
         while len(_LAST) > _LAST_KEPT:

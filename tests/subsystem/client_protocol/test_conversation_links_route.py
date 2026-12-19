@@ -81,6 +81,23 @@ def test_a_proposed_conversations_card_reads_its_state_after_background_reads_us
     assert page.json()["items"][0]["state"] == "proposed"
 
 
+# The list shows one line of plain text, so none of these marks reach it; names written as code stay whole.
+SAID = """## Three shops so far:
+
+- **Cheapest:** 35.50 in `prices.md`
+
+| Shop | Price |
+|---|---:|
+| A_1 | **40** |
+
+See [the page](https://example.com/a) and `__init__.py`.
+
+```python
+def __init__(self): 2 * 3 * 4
+```
+"""
+
+
 def test_a_started_conversation_is_read_with_its_step_and_last_words_under_a_long_name(service, monkeypatch):  # noqa: F811
     from types import SimpleNamespace
 
@@ -95,7 +112,7 @@ def test_a_started_conversation_is_read_with_its_step_and_last_words_under_a_lon
     chat = threads.create_thread("Launch", seed_default_skills=False)
     part = threads.create_thread("Research " * 40, seed_default_skills=False)
     threads.append_checkpoint_messages(part, [HumanMessage("Find prices.", id="m1"),
-                                              AIMessage("Three shops\nso far.", id="m2")])
+                                              AIMessage(SAID, id="m2")])
     linked_conversations._insert(source_id=chat, target_id=part, kind="started", status="working", title="Research")
     handle = SimpleNamespace(conversation_id=part, started_at=1_766_000_000.0, step=None, status="running")
     note_step(handle, {"name": "web_search", "args": {"query": "keyboard prices", "limit": 5}})
@@ -107,6 +124,8 @@ def test_a_started_conversation_is_read_with_its_step_and_last_words_under_a_lon
 
     assert page.status_code == 200, page.text
     [item] = page.json()["items"]
-    assert (item["state"], item["started"], item["last"]) == ("working", True, "Three shops so far.")
+    assert (item["state"], item["started"], item["last"]) == (
+        "working", True, "Three shops so far: Cheapest: 35.50 in prices.md Shop · Price A_1 · 40 See the page and "
+                         "__init__.py. def __init__(self): 2 * 3 * 4")
     assert item["step"]["tool"] == "web_search" and "keyboard" not in str(item["step"]), "a search's words stay there"
     assert item["since"].startswith("2025-12-1") and len(item["title"]) <= 160
