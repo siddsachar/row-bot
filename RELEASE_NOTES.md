@@ -199,6 +199,10 @@ it.
   saying "Preparing agent work" after it has finished. (#1574)
 - **No more standing still on Windows** - Row-Bot could stop answering for seconds just after it started, or the first
   time you dictated, while memory search or the speech model loaded on a busy computer. (#1575)
+- **Agents that finish later** - When an agent finished after Row-Bot's reply, the chat showed Row-Bot's internal note
+  about it inside the next answer. It no longer does, in chats where it already happened too. (#1576)
+- **Memory search** - without its search model, the notice now says to download it, instead of promising that it catches
+  up by itself. (#1576)
 - **Needs you** - an app package that won't load no longer empties Needs you on Home. It's listed there, beside
   everything else that needs you, and the update notice shows again. (#1497)
 - **GitHub** - a new Row-Bot lists GitHub as an app to connect, not as Ready, until you sign in. Public repositories
