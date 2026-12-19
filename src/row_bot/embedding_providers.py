@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 from concurrent.futures import Future
 from typing import Any
 
+from row_bot import torch_threads
 from row_bot.api_keys import get_key
 from row_bot.embedding_config import CLOUD_MODELS, LOCAL_MODELS, active_embedding_metadata, get_embedding_config
 from langchain_core.embeddings import Embeddings
@@ -790,6 +791,7 @@ def _build_local_provider(cfg: dict[str, Any]) -> Any:
     old_stderr = _sys.stderr
     _sys.stderr = _io.StringIO()
     try:
+        torch_threads.start()
         from langchain_huggingface import HuggingFaceEmbeddings
 
         logger.info("Loading local embedding model %s", model_def["model"])

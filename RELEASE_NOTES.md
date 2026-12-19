@@ -197,6 +197,8 @@ it.
 - **Buddy after a restart** - Buddy no longer turns into Row-Bot's logo when Row-Bot restarts under an open page. (#1573)
 - **Finished chats that looked busy** - A chat that started agents and then waited for your answer no longer keeps
   saying "Preparing agent work" after it has finished. (#1574)
+- **No more standing still on Windows** - Row-Bot could stop answering for seconds just after it started, or the first
+  time you dictated, while memory search or the speech model loaded on a busy computer. (#1575)
 - **Needs you** - an app package that won't load no longer empties Needs you on Home. It's listed there, beside
   everything else that needs you, and the update notice shows again. (#1497)
 - **GitHub** - a new Row-Bot lists GitHub as an app to connect, not as Ready, until you sign in. Public repositories
