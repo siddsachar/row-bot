@@ -178,6 +178,36 @@ def test_a_busy_chat_reads_a_message_at_its_next_step_and_its_reply_goes_back(ch
     assert person_messages(threads.get_latest_checkpoint_messages(OTHER)) == ("Draw the chart",)
 
 
+@pytest.mark.parametrize("goal", [False, True])
+def test_a_coordinator_waits_for_its_chats_and_is_not_told_to_carry_on(chats, monkeypatch, goal):
+    from row_bot import goals
+    from row_bot.application import conversation_followups
+
+    monkeypatch.setattr(conversation_followups, "_still_working", lambda *_args, **_kwargs: True)
+    monkeypatch.setattr(goals, "_verify_goal", lambda *_args, **_kwargs: {"verdict": "complete", "reason": "Done."})
+    chats.model.replies = {
+        HERE: [asks(start("Part 1")), says("Part 1 is being written. Then I'll check the file."),
+               says("Part 1 is in.")],
+        "Part 1": [asks(call("work", "w1")), says("Part 1 is in part1.md.")]}
+    if goal:
+        goals.start_goal(HERE, "Get the guide written", max_turns=5)
+    chats.person(HERE, "Coordinate this")
+    assert chats.working.wait(10)
+    for _ in range(400):
+        if len(chats.model.asked[HERE]) == 2 and not chats.platform.registry.active(HERE):
+            break
+        time.sleep(0.025)
+    time.sleep(0.5)
+    assert len(chats.model.asked[HERE]) == 2, "nothing to do until the chat answers"
+
+    assert not goal or goals.get_current_goal(HERE)["status"] == "active"
+
+    chats.go_on.set()
+    assert chats.came(HERE) == ["Part 1 is in part1.md."]
+    settle(chats.platform, HERE)
+    assert not goal or goals.get_current_goal(HERE, include_terminal=True)["status"] == "completed"
+
+
 def test_results_that_arrive_while_the_coordinator_works_are_read_together(chats):
     parts = ["Part 1", "Part 2", "Part 3"]
     chats.model.replies = {

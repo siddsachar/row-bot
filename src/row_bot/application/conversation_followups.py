@@ -535,8 +535,10 @@ def after_platform_turn(conversation_id: str, *, generation_id: str, status: str
     that looks done and has a check runs its check now instead of a next
     turn (B3). With ``answered_later`` the turn waits for its agents: the
     answer that comes when they end is the goal's step (``after_agents_ended``).
+    So it is while chats it started or messaged still owe it an answer (5.5.2).
     """
-    from row_bot import goals
+    from row_bot import goals, linked_conversations
+    answered_later = answered_later or linked_conversations.awaits_answer(conversation_id)
     if goal_id:
         try:
             _count_turn_tokens(conversation_id, goal_id)

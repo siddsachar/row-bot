@@ -753,6 +753,14 @@ def _waiting(conversation_id: str) -> bool:
                             (conversation_id,)).fetchone() is not None
 
 
+def awaits_answer(conversation_id: str) -> bool:
+    """Whether another conversation still owes this one its answer, which starts its next turn."""
+    with closing(_conn()) as conn, conn:
+        return conn.execute("SELECT 1 FROM conversation_links WHERE source_id = ? AND kind = 'message' "
+                            "AND reply_expected = 1 AND status IN ('queued', 'running') LIMIT 1",
+                            (conversation_id,)).fetchone() is not None
+
+
 # --- What the person and the agent see ---------------------------------------------------------------
 
 def links(conversation_id: str) -> list[dict[str, Any]]:
