@@ -43,7 +43,7 @@ def test_an_unreadable_date_says_what_it_expected() -> None:
     assert "expected a date like 2026-10-18" in calculate("weekday('next Tuesday')")
 
 
-# Up to 5.5.2 a list was refused: "Sorry, List is not available in this evaluator".
+# Up to 5.5.1 a list was refused: "Sorry, List is not available in this evaluator".
 @pytest.mark.parametrize(
     ("expression", "answer"),
     [
@@ -65,6 +65,23 @@ def test_an_unreadable_date_says_what_it_expected() -> None:
 )
 def test_a_list_of_amounts_is_added_up_and_compared(expression: str, answer: str) -> None:
     assert calculate(expression) == f"{expression} = {answer}"
+
+
+@pytest.mark.parametrize("expression", ["x = 5; x * 2", "5 * 2; 7 * 3", "5 * 2\n7 * 3", "x = 5", "x += 5", ""])
+def test_anything_but_one_expression_is_refused_not_answered_by_its_first_part(expression: str) -> None:
+    assert calculate(expression) == (
+        "Invalid expression: nothing was calculated. Send one expression, with no assignments")
+
+
+@pytest.mark.parametrize("expression", ["sum([q * p for q, p in [(2, 9.5), (3, 4)]])", "max(n * 2 for n in (1, 2))"])
+def test_a_loop_over_rows_is_told_to_write_the_list_out(expression: str) -> None:
+    reply = calculate(expression)
+
+    assert reply.startswith("Invalid expression: nothing was calculated.") and "write the list out" in reply
+
+
+def test_one_expression_may_run_over_several_lines() -> None:
+    assert calculate("sum([\n  1.5,\n  2,\n])").endswith("= 3.5")
 
 
 @pytest.mark.parametrize(

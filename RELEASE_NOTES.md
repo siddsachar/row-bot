@@ -246,7 +246,8 @@ it.
 - **The chat you picked stays open** - renaming or pinning a chat and quickly opening another no longer brings the first
   one back. (#1520)
 - **Adding up a list** - the calculator adds up a list of amounts in one go, and finds the largest or smallest, where it
-  refused lists before. (#1561)
+  refused lists before. Given several steps at once, it used to answer only the first, a wrong number; now it says
+  that nothing was calculated. (#1561)
 - **Pictures nobody has looked at** - when Row-Bot can't look at pictures in a chat, opening an image file says that
   nobody has seen it, instead of telling Row-Bot to look. (#1561)
 - **Quick chat switching** - going back and forth between chats stays fast for much longer. (#1520, #1559)

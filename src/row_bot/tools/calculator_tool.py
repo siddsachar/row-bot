@@ -152,6 +152,9 @@ _MATH_NAMES = {
 }
 
 
+_LOOPS = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
+
+
 class _CalculateInput(BaseModel):
     # The date functions are listed in the tool description; every function is in math_guide.
     expression: str = Field(description="e.g. '2 ** 10', 'sum([1.5, 2])' or 'days_between(today(), \"2026-12-25\")'.")
@@ -191,6 +194,13 @@ def _calculate(expression: str, text: str = "") -> str:
     from simpleeval import InvalidExpression
 
     try:
+        parsed = ast.parse(expression.strip())
+        # simpleeval answers the first of several and only warns: "x = 5; x * 2" came back as 5.
+        if len(parsed.body) != 1 or not isinstance(parsed.body[0], ast.Expr):
+            raise InvalidExpression("nothing was calculated. Send one expression, with no assignments")
+        if any(isinstance(node, _LOOPS) for node in ast.walk(parsed)):
+            raise InvalidExpression("nothing was calculated. No loops here: write the list out, as in "
+                                    "sum([2 * 9.5, 3 * 4])")
         result = _evaluator({**_MATH_NAMES, "text": text}).eval(expression)
         return f"{expression} = {_format(result)}"
     except InvalidExpression as e:
