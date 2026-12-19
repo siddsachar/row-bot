@@ -276,7 +276,7 @@ def _raise_for_media_status(provider_id: str, response: Any) -> None:
                 status_code=status_code,
                 kind="oauth_reconnect_required",
             )
-        if status_code == 403:
+        if status_code == 403 or (status_code == 402 and xai_auth.xai_oauth_refused_for_usage(detail)):
             raise XAIMediaError(
                 xai_auth.xai_oauth_entitlement_message(detail),
                 provider_id=provider_id,

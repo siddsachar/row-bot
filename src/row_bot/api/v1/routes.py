@@ -8470,7 +8470,7 @@ def create_router(
         current = await session(request, lane="mutation")
         if provider_id != "xai_oauth":
             raise ProtocolError("not_found", 404)
-        from row_bot.providers.xai_oauth import run_xai_oauth_runtime_probe as probe
+        from row_bot.providers.xai_oauth import XAI_OAUTH_USED_UP, run_xai_oauth_runtime_probe as probe
         await call(dispatch_validation(request, current))
         try:
             result = await call(probe)
@@ -8486,6 +8486,8 @@ def create_router(
                 "ok": ok,
                 "detail": "Runtime and tool calls work"
                 if ok
+                else XAI_OAUTH_USED_UP
+                if XAI_OAUTH_USED_UP in (result.get("errors") or ())
                 else "Runtime test failed",
             },
         )
