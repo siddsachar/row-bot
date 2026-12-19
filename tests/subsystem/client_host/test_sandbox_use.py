@@ -10,6 +10,7 @@ import asyncio
 from types import SimpleNamespace
 
 import pytest
+from langchain_core.messages import AIMessage, HumanMessage
 
 from row_bot import sandbox_use, sandboxes
 from row_bot.browser.service import ActionResult, BrowserEngine, BrowserSessionManager
@@ -30,7 +31,8 @@ def person(talking, monkeypatch):  # noqa: F811
 
     box, talk = talking
     activity_log.clear()
-    state = SimpleNamespace(box=box, talk=talk, asked=[], says=True, mode="approve")
+    state = SimpleNamespace(box=box, talk=talk, asked=[], says=True, mode="approve",
+                            messages=(HumanMessage("Run it in my sandbox", id="m1"),))
 
     def interrupt(card):
         state.asked.append(card)
@@ -39,6 +41,7 @@ def person(talking, monkeypatch):  # noqa: F811
 
     token = _current_thread_id_var.set(CHAT)
     monkeypatch.setattr(approval_gate, "current_approval_mode", lambda: state.mode)
+    monkeypatch.setattr("row_bot.agent.current_turn_messages", lambda: state.messages)
     monkeypatch.setattr("langgraph.types.interrupt", interrupt)
     monkeypatch.setattr("row_bot.approval_review.review",
                         lambda *_a, **_k: pytest.fail("a reviewer never answers for a sandbox"))
@@ -94,7 +97,7 @@ def test_only_the_persons_yes_to_that_very_card_counts(person, mode, answer):
 
     _answer(person)
 
-    assert sandbox_use.state(person.box) != "allowed"
+    assert not sandbox_use.in_use(person.box)
     assert ("appr-1", True, None) not in person.talk.resolved
 
 
@@ -108,8 +111,60 @@ def test_after_a_no_each_thing_it_waits_on_is_the_persons_own_card(person):
     assert said.startswith("Approval: the person approved it.")
 
     _answer(person, "deny")
-    assert [card["question"] for card in person.asked[2:]] == ["Demo sandbox asks: Send an email"], "the no is kept"
-    assert sandbox_use.state(person.box) == "refused"
+    assert [card["question"] for card in person.asked[2:]] == ["Demo sandbox asks: Send an email"], "the no holds"
+    assert not sandbox_use.in_use(person.box)
+
+
+def test_a_no_holds_until_the_person_writes_again_and_a_yes_goes_on(person, monkeypatch):
+    use = 'Let Row-Bot use the “Demo” sandbox for you?'
+    person.says = False
+    _answer(person)
+    # What isn't the person writing: Row-Bot's own words, and a follow-up the server started.
+    person.messages += (AIMessage("They said no.", id="m2"),
+                        HumanMessage("An agent ended", id="m3", additional_kwargs={"platform_note": True}))
+    _answer(person)
+    assert [card["question"] for card in person.asked].count(use) == 1
+
+    person.messages += (HumanMessage("Go on then, use it", id="m4"),)
+    person.says = True
+    _answer(person)
+    assert person.asked[-1]["question"] == use and person.talk.resolved[-1] == ("appr-1", True, None)
+    person.messages += (HumanMessage("And again", id="m5"),)
+    asked = len(person.asked)
+    _answer(person)
+    assert len(person.asked) == asked, "a yes isn't asked about again"
+
+
+def test_in_a_workflows_run_a_no_holds_whatever_its_next_prompt_is(person, monkeypatch):
+    monkeypatch.setattr("row_bot.agent.is_background_workflow", lambda: True)
+    person.says = False
+    _answer(person)
+    asked = len(person.asked)
+    person.messages += (HumanMessage("Step 2", id="m2"),)
+    _answer(person)
+    assert [card["question"] for card in person.asked[asked:]] == ["Demo sandbox asks: Send an email"]
+
+
+def test_a_helpers_no_holds_until_the_person_writes_in_the_chat_behind_it(person, monkeypatch):
+    from row_bot.agent import _current_thread_id_var
+
+    chat = [HumanMessage("Run it in my sandbox", id="m1")]
+    monkeypatch.setattr("row_bot.agent_runs.get_agent_run_for_thread",
+                        lambda thread: {"parent_thread_id": CHAT} if thread == "helper" else None)
+    monkeypatch.setattr("row_bot.threads.get_latest_checkpoint_messages", lambda thread: chat if thread == CHAT else [])
+    token = _current_thread_id_var.set("helper")
+    try:
+        person.says = False
+        _answer(person)
+        person.messages += (HumanMessage("Its parent's words", id="h2"),)
+        _answer(person)
+        uses = lambda: sum("Let Row-Bot use" in card["question"] for card in person.asked)  # noqa: E731
+        assert uses() == 1
+        chat.append(HumanMessage("Try again", id="m2"))
+        _answer(person)
+        assert uses() == 2
+    finally:
+        _current_thread_id_var.reset(token)
 
 
 def test_a_yes_covers_one_sandbox_in_one_conversation(person, monkeypatch):
@@ -146,7 +201,7 @@ def test_a_connection_it_gained_since_is_asked_about_by_name(person, step):
     card = person.asked[1]
     assert card["question"] == 'Let Row-Bot go on using the “Demo” sandbox for you?'
     assert "now also connected to “Bank”" in card["description"] and "Ollama" not in card["description"]
-    assert sandbox_use.state(person.box) == "refused", "a no to the new connection ends it"
+    assert not sandbox_use.in_use(person.box), "a no to the new connection ends it"
     assert person.talk.resolved.count(("appr-1", True, None)) == 1
 
 
@@ -250,12 +305,12 @@ def test_it_goes_with_the_sandbox_and_the_conversation(person):
 
     _answer(person)
     _purge_owned_state(CHAT)
-    assert sandbox_use.state(person.box) == ""
+    assert not sandbox_use.in_use(person.box)
     _answer(person)
-    assert len(person.asked) == 2 and sandbox_use.state(person.box) == "allowed"
+    assert len(person.asked) == 2 and sandbox_use.in_use(person.box)
     sandboxes.stop(person.box)
     sandboxes.delete(person.box)
-    assert sandbox_use.state(person.box) == ""
+    assert not sandbox_use.in_use(person.box)
 
 
 # ── Clicking on its pages ────────────────────────────────────────────────────
@@ -272,6 +327,9 @@ class _Page:
 
     async def move(self, *_args, **_kwargs):
         pass
+
+    async def wheel(self, _across, down):
+        self.scrolled = down
 
 
 class _Engine(BrowserEngine):
@@ -402,6 +460,12 @@ def test_the_mouse_works_only_on_a_sandboxs_pages(person, page):
     assert person.asked == [] and page.pressed == []
 
 
+def test_scrolling_at_a_point_presses_nothing_so_it_needs_no_yes(person, page):
+    page.controls["at"] = {"name": "Approve"}
+    assert browser_tool.browser_mouse("10,10", "scroll", "up") == "Scrolled up at 10,10."
+    assert page.page.scrolled < 0 and person.asked == []
+
+
 # ── In the sandbox ───────────────────────────────────────────────────────────
 
 
@@ -436,9 +500,9 @@ def test_the_person_takes_it_back_on_the_sandboxs_own_row(service, person):  # n
     with _client(service) as client:
         _, headers = bootstrap(client)
         [row] = client.get("/api/v1/row-bot-sandboxes", headers=headers).json()["items"]
-        assert row["row_bot_use"] == "allowed"
-        back = client.post(f"/api/v1/row-bot-sandboxes/{person.box}/ask-again", headers=headers)
-        assert back.status_code == 200 and back.json()["row_bot_use"] == ""
+        assert row["row_bot_use"] is True
+        back = client.post(f"/api/v1/row-bot-sandboxes/{person.box}/stop-use", headers=headers)
+        assert back.status_code == 200 and back.json()["row_bot_use"] is False
     _answer(person)
     assert len(person.asked) == 2
 

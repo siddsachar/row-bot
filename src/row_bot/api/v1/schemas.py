@@ -7010,7 +7010,7 @@ class RowBotSandboxView(WireModel):
     deletes_at: float | None = None
     # Whether Row-Bot may use it by itself: "allowed" when the person said yes in some chat, "refused" when they said
     # no, "" when they haven't been asked.
-    row_bot_use: Literal["", "allowed", "refused"] = ""
+    row_bot_use: bool = False
 
 
 class SandboxConnection(WireModel):

@@ -15,8 +15,9 @@ What holds whatever anyone chose:
 - Real payments stay the person's (``Standing.payment``).
 - Neither asked for nor used under Block, in a chat app, or in a conversation other people share.
 
-A helper agent may use its parent conversation's yes; one given in a helper covers only that helper. A no is kept too,
-so the person isn't asked at every click; the sandbox's menu forgets either answer.
+A helper agent may use its parent conversation's yes; one given in a helper covers only that helper. A no holds until
+the person next writes in that chat, so they aren't asked at every click and can still change their mind there. A yes
+holds until they take it back in the sandbox's menu.
 
 ``standing_here`` is the other side: what a sandbox tells the Row-Bot that made it, read in the sandbox's own process.
 """
@@ -40,7 +41,8 @@ logger = logging.getLogger(__name__)
 PERSON_ONLY_REASON = "Only you can let Row-Bot use a sandbox for you."
 HINT = "Real payments still ask you. Take this back any time in the sandbox's menu."
 _SCHEMA = ("CREATE TABLE IF NOT EXISTS sandbox_use (conversation_id TEXT NOT NULL, sandbox_id TEXT NOT NULL, "
-           "allowed INTEGER NOT NULL, connections TEXT NOT NULL, answered_at REAL NOT NULL, "
+           "allowed INTEGER NOT NULL, connections TEXT NOT NULL, request TEXT NOT NULL, "
+           "answered_at REAL NOT NULL, "
            "PRIMARY KEY (conversation_id, sandbox_id))")
 _MAX_CONNECTIONS = 200
 _NAMED = 8
@@ -147,6 +149,7 @@ class Answer:
     conversation_id: str
     allowed: bool
     connections: frozenset[str]
+    request: str = ""  # The person's message it was asked for (``_request``).
 
 
 def _path() -> Path:
@@ -169,18 +172,20 @@ def answer_for(conversations: list[str], sandbox_id: str) -> Answer | None:
         return None
     with closing(_connect()) as connection:
         rows = {str(row[0]): row for row in connection.execute(
-            "SELECT conversation_id, allowed, connections FROM sandbox_use WHERE sandbox_id = ?", (sandbox_id,))}
+            "SELECT conversation_id, allowed, connections, request FROM sandbox_use WHERE sandbox_id = ?", (sandbox_id,))}
     for conversation in conversations:
         row = rows.get(conversation)
         if row is not None:
-            return Answer(conversation, row[1] == 1, frozenset(str(item) for item in json.loads(row[2])))
+            return Answer(conversation, row[1] == 1, frozenset(str(item) for item in json.loads(row[2])), str(row[3]))
     return None
 
 
-def _keep(conversation_id: str, sandbox_id: str, allowed: bool, connections: Mapping[str, str]) -> None:
+def _keep(conversation_id: str, sandbox_id: str, allowed: bool, connections: Mapping[str, str],
+          request: str) -> None:
     with closing(_connect()) as connection, connection:
-        connection.execute("INSERT OR REPLACE INTO sandbox_use VALUES (?, ?, ?, ?, ?)",
-                           (conversation_id, sandbox_id, int(allowed), json.dumps(sorted(connections)), time.time()))
+        connection.execute("INSERT OR REPLACE INTO sandbox_use VALUES (?, ?, ?, ?, ?, ?)",
+                           (conversation_id, sandbox_id, int(allowed), json.dumps(sorted(connections)), request,
+                            time.time()))
 
 
 def forget(*, sandbox_id: str = "", conversation_id: str = "") -> int:
@@ -192,18 +197,17 @@ def forget(*, sandbox_id: str = "", conversation_id: str = "") -> int:
         return int(connection.execute(f"DELETE FROM sandbox_use WHERE {column} = ?", (value,)).rowcount or 0)
 
 
-def state(sandbox_id: str) -> str:
-    """For its menu: "allowed" when some chat may use it, "refused" when one was told no, else ""."""
+def in_use(sandbox_id: str) -> bool:
+    """Whether the person let Row-Bot use it in some chat: its menu takes that back."""
     try:
         if not _path().is_file():
-            return ""
+            return False
         with closing(_connect()) as connection:
-            said = {row[0] for row in connection.execute(
-                "SELECT allowed FROM sandbox_use WHERE sandbox_id = ?", (sandbox_id,))}
+            return connection.execute("SELECT 1 FROM sandbox_use WHERE sandbox_id = ? AND allowed = 1",
+                                      (sandbox_id,)).fetchone() is not None
     except sqlite3.Error:
         logger.warning("Whether Row-Bot may use a sandbox couldn't be read", exc_info=True)
-        return ""
-    return "allowed" if 1 in said else "refused" if said else ""
+        return False
 
 
 # ── Here: may Row-Bot go ahead? ───────────────────────────────────────────────
@@ -226,6 +230,22 @@ def _usable_here() -> bool:
 
     level = normalize_approval_mode(approval_gate.current_approval_mode())
     return decision_for_action(level) != "block" and not approval_gate.in_chat_app() and not shared_here()
+
+
+def _request(conversations: list[str]) -> str:
+    """The person's latest message in the chat this is for (a helper's is its parent's), by its id; "" when there is
+    none to tell, as in a workflow's run, whose prompts are no one writing."""
+    from row_bot import agent
+    from row_bot.approval_review import is_persons_own
+    from row_bot.threads import get_latest_checkpoint_messages
+
+    if agent.is_background_workflow():
+        return ""
+    live = agent.current_turn_messages() if len(conversations) == 1 else ()
+    for message in reversed(live or get_latest_checkpoint_messages(conversations[-1])):
+        if is_persons_own(message):
+            return str(getattr(message, "id", "") or "")
+    return ""
 
 
 def _listed(names: list[str]) -> str:
@@ -262,7 +282,8 @@ def allowed(item: Any, now: Standing, *, needed: bool) -> bool:
     """Whether Row-Bot may use this sandbox by itself in this conversation.
 
     *needed*: this step can't go ahead without it, so the person is asked when they haven't been. A yes whose sandbox
-    gained a connection is always asked about again. Anything that can't be read is a no that isn't kept.
+    gained a connection is always asked about again, and a no may be once the person wrote again. Anything that can't
+    be read is a no that isn't kept.
     """
     from row_bot.approval_rules import conversations_here
     from row_bot.tools import approval_gate
@@ -272,9 +293,12 @@ def allowed(item: Any, now: Standing, *, needed: bool) -> bool:
             return False
         conversations = conversations_here()
         said = answer_for(conversations, item.sandbox_id)
+        request = _request(conversations) if said is None or not said.allowed else ""
     except Exception:
         logger.warning("Whether Row-Bot may use a sandbox couldn't be read; it asks as usual", exc_info=True)
         return False
+    if said is not None and not said.allowed and request and request != said.request:
+        said = None  # The person wrote since they said no.
     if not conversations or (said is not None and not said.allowed) or (said is None and not needed):
         return False
     new = [key for key in now.connections if key not in said.connections] if said is not None else []
@@ -287,7 +311,7 @@ def allowed(item: Any, now: Standing, *, needed: bool) -> bool:
     if line == approval_gate.APPROVAL_CHANGED or approval_gate.asks_nobody():
         return False  # Nobody answered this very question: asked again when it's next needed.
     _keep(conversations[0], item.sandbox_id, yes,
-          {**dict.fromkeys(said.connections if said else (), ""), **now.connections})
+          {**dict.fromkeys(said.connections if said else (), ""), **now.connections}, request)
     return yes
 
 

@@ -6888,8 +6888,8 @@ def create_router(
                 raise ProtocolError("row_bot_sandbox_busy", 409)
             return sandboxes.save_starting_point(sandbox_id)
 
-        def ask_again(sandbox_id: str) -> Any:
-            """The person's yes or no to Row-Bot using it, taken back in every chat: it asks when it's next needed."""
+        def stop_use(sandbox_id: str) -> Any:
+            """The person's yes to Row-Bot using it, taken back in every chat: it asks when it's next needed."""
             from row_bot import sandbox_use
 
             item = sandboxes.get(sandbox_id)
@@ -6898,7 +6898,7 @@ def create_router(
             sandbox_use.forget(sandbox_id=sandbox_id)
             return item
 
-        run = {"start": sandboxes.start, "stop": sandboxes.stop, "reset": sandboxes.reset, "ask-again": ask_again,
+        run = {"start": sandboxes.start, "stop": sandboxes.stop, "reset": sandboxes.reset, "stop-use": stop_use,
                "reset-to-pack": lambda sandbox_id: sandboxes.reset(sandbox_id, to_pack=True),
                "save": save_unless_busy, "save-restart": sandboxes.save_starting_point}.get(action)
         if run is None:

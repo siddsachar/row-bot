@@ -160,9 +160,9 @@ class _ExtractInput(NullMeansUnset):
 
 
 class _MouseInput(NullMeansUnset):
-    action: Literal["click", "double", "right", "move", "drag"] = Field(default="click", description="What to do")
-    at: str = Field(description="A ref, or x,y in pixels on the page's picture")
-    to: str = Field(default="", description="For drag: where to let go, a ref or x,y")
+    action: Literal["click", "double", "right", "drag", "scroll"] = Field(default="click", description="What to do")
+    at: str = Field(description="x,y in pixels on the page's picture, or a ref")
+    to: str = Field(default="", description="For drag: where to let go, x,y or a ref. For scroll: up or down")
 
 
 class _UploadInput(BaseModel):
@@ -1046,7 +1046,7 @@ _POINT = re.compile(r"^\s*\(?\s*(\d{1,5}(?:\.\d+)?)\s*[, ]\s*(\d{1,5}(?:\.\d+)?)
 
 
 def browser_mouse(at: str, action: str = "click", to: str = "") -> str:
-    """Use the mouse on a sandbox's page: click, double-click, right-click, move or drag, by ref or by point."""
+    """Use the mouse on a sandbox's page: click, double-click, right-click, drag or scroll, by point or by ref."""
     from row_bot import sandboxes
 
     thread_id = _get_thread_id()
@@ -1054,7 +1054,8 @@ def browser_mouse(at: str, action: str = "click", to: str = "") -> str:
     if sandboxes.at(session.current_url(thread_id)) is None:
         return "browser_mouse works only on a sandbox's pages: use browser_click with a ref here."
     if action == "drag" and not to.strip():
-        return "Say where to let go: to, a ref or x,y."
+        return "Say where to let go: to, x,y or a ref."
+    down = to.strip().casefold() != "up"
     found: list[dict[str, Any]] = []
     for end in ([at, to] if action == "drag" else [at]):
         point = _POINT.match(end)
@@ -1070,7 +1071,7 @@ def browser_mouse(at: str, action: str = "click", to: str = "") -> str:
         if info.get("role") == "iframe" and sandboxes.at(_page_url(info)) is None:
             return "Another site shows there: use browser_click with a ref from the page."
         found.append(info)
-    for info in found if action != "move" else ():
+    for info in found if action != "scroll" else ():
         refusal = _pressing(session, thread_id, "browser_mouse", info, "drag" if action == "drag" else "click")
         if refusal:
             return refusal
@@ -1096,15 +1097,17 @@ def browser_mouse(at: str, action: str = "click", to: str = "") -> str:
                 await mouse.move(x + (end_x - x) / 4, y + (end_y - y) / 4, steps=5)  # Past a drag's own threshold.
                 await mouse.move(end_x, end_y, steps=15)
                 await mouse.up()
-            elif action != "move":
+            elif action == "scroll":
+                await mouse.wheel(0, 400 if down else -400)
+            else:
                 await mouse.click(x, y, button="right" if action == "right" else "left",
                                   click_count=2 if action == "double" else 1)
         except Exception as exc:
             return _plain_error("use the mouse on", "the page", exc)
-        return {"drag": f"Dragged from {at} to {to}.", "move": f"Moved to {at}."}.get(action, f"Clicked at {at}.")
+        return {"drag": f"Dragged from {at} to {to}.", "scroll": f"Scrolled {'down' if down else 'up'} at {at}."}.get(action, f"Clicked at {at}.")
 
     _history(thread_id, "mouse")
-    words = {"drag": "Dragging", "move": "Pointing"}.get(action, "Clicking")
+    words = {"drag": "Dragging", "scroll": "Scrolling"}.get(action, "Clicking")
     return _run(session, thread_id, words, _same_page(session, thread_id, at, found[0], step))
 
 
@@ -1956,7 +1959,8 @@ _SANDBOX_HELP = (
     "decision: approve, deny, or your answer to its question, one line each). The first time, the person is asked "
     "whether you may use this sandbox for them. If they say yes, you decide there by what they asked for, and can "
     "click anything on its pages in this chat's browser, approvals included (open signs in; browser_mouse drags). If "
-    "they say no, answer asks them each time. Real payments always ask them, and the sandbox's own browser and "
+    "they say no, answer asks them each time. When what they asked for doesn't settle a question or a decision there, "
+    "ask them. Real payments always ask them, and the sandbox's own browser and "
     "terminal are theirs: ask its Row-Bot instead. "
     "bring (or create with bring) copies this Row-Bot's workflows, skills, agents, MCP servers or workspace files "
     "into it, never keys, chats or memory: workflow:<name>, skill:<name> (the person's own, a proposed one by name "
@@ -1983,8 +1987,9 @@ _TOOLS: tuple[tuple[Any, str, str, type[BaseModel] | None], ...] = (
     (browser_select, "browser_select", "Choose option(s) in a dropdown by ref.", _SelectInput),
     (browser_press, "browser_press", "Press a key or combination (Enter, Escape, Tab, ArrowDown).", _PressInput),
     (browser_mouse, "browser_mouse",
-     "Click, double-click, right-click, move or drag with the mouse on a sandbox's page, by ref or by point. Only on a "
-     "sandbox's pages.", _MouseInput),
+     "The mouse at a point of a sandbox's page: click, double-click, right-click, drag or scroll. Only for what has no "
+     "ref there (a drag, a canvas): use refs with the other browser tools first. Only on a sandbox's pages.",
+     _MouseInput),
     (browser_scroll, "browser_scroll", "Scroll the page, or bring a ref into view.", _ScrollInput),
     (browser_wait_for, "browser_wait_for",
      "Wait for text to show or go, or a few seconds; with nothing, returns the page as it is now.", _WaitInput),

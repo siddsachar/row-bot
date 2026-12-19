@@ -49,14 +49,9 @@
           "type": "string"
         },
         "row_bot_use": {
-          "default": "",
-          "enum": [
-            "",
-            "allowed",
-            "refused"
-          ],
+          "default": false,
           "title": "Row Bot Use",
-          "type": "string"
+          "type": "boolean"
         },
         "sandbox_id": {
           "pattern": "^box-[0-9a-f]{8}$",

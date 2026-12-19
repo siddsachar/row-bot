@@ -329,6 +329,21 @@ def test_a_click_something_lies_over_presses_the_control_instead(browser, monkey
     assert covered.pressed == [key]
 
 
+@pytest.mark.parametrize(("tool", "arguments"), [
+    ("browser_download", {}), ("browser_select", {"options": ["Now"]})])
+def test_a_download_or_a_custom_dropdown_is_still_a_click_that_asks(browser, tool, arguments):
+    """Both press what the ref names, so "Delete account" asks there as it does in browser_click."""
+    browser.targets["e8"] = {**NEXT, "name": "Delete account"}
+    browser.mode, browser.answer = "ask", False
+
+    assert "said no" in _tool(tool, ref="e8", **arguments)
+    assert len(browser.asked) == 1 and browser.acts == []
+
+    browser.targets["e8"] = {**NEXT, "name": "Download your statement"}
+    _tool(tool, ref="e8", **arguments)
+    assert len(browser.asked) == 1 and len(browser.acts) == 1
+
+
 def test_a_control_that_shows_up_only_after_it_was_judged_is_not_pressed(browser, monkeypatch):
     covered = _Covered()
     _run_steps(browser, monkeypatch, covered)

@@ -13,7 +13,7 @@ board_show: 415
 browser_click: 442
 browser_download: 307
 browser_extract: 273
-browser_mouse: 599
+browser_mouse: 710
 browser_navigate: 447
 browser_press: 419
 browser_record: 1167
@@ -136,4 +136,4 @@ workspace_read_file: 644
 workspace_write_file: 716
 youtube_search: 660
 youtube_transcript: 725
-TOTAL (138 tools): 100982
+TOTAL (138 tools): 101093

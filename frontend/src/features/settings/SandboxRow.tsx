@@ -151,9 +151,7 @@ export function SandboxRow({
           </small>
         )}
         {saved > 0 && <small>Starting point saved {savedWhen(saved)}</small>}
-        {sandbox.row_bot_use === 'allowed' && (
-          <small>Row-Bot may use it for you</small>
-        )}
+        {sandbox.row_bot_use && <small>Row-Bot may use it for you</small>}
         {sandbox.deletes_at ? (
           <small className="sandbox-row-notice">
             Unused for weeks: deleted {deleteWhen(sandbox.deletes_at)} unless
@@ -310,22 +308,16 @@ export function SandboxRow({
                     },
                   ]
                 : []),
-              // The person's answer to "Let Row-Bot use it for you?", taken back in every chat.
+              // The person's yes to "Let Row-Bot use it for you?", taken back in every chat.
               ...(sandbox.row_bot_use
                 ? [
                     {
-                      label:
-                        sandbox.row_bot_use === 'allowed'
-                          ? 'Stop Row-Bot using it'
-                          : 'Let Row-Bot ask again',
-                      description:
-                        sandbox.row_bot_use === 'allowed'
-                          ? 'It asks you again when it next needs to'
-                          : 'You said it can’t use this one for you',
+                      label: 'Stop Row-Bot using it',
+                      description: 'It asks you again when it next needs to',
                       icon: <Hand size={16} />,
                       onSelect: () =>
                         void run(() =>
-                          controller.actOnRowBotSandbox(id, 'ask-again'),
+                          controller.actOnRowBotSandbox(id, 'stop-use'),
                         ),
                     },
                   ]

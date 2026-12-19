@@ -1005,7 +1005,7 @@ def view(sandbox: Sandbox) -> dict[str, Any]:
             "url": sandbox.url if sandbox.status == "running" else "", "problem": sandbox.problem,
             "needs_model": not has_model(sandbox.sandbox_id),
             "saved_at": sandbox.saved_at or None, "deletes_at": deletes_at(sandbox),
-            "row_bot_use": sandbox_use.state(sandbox.sandbox_id),
+            "row_bot_use": sandbox_use.in_use(sandbox.sandbox_id),
             "sign_ins": ["Claude (your plan)" if item == CLAUDE_PLAN
                          else provider_display_label(item) + (" (lent)" if item in LENT else "")
                          for item in sandbox.sign_ins]}
