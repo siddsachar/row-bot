@@ -11,6 +11,7 @@ import asyncio
 import json
 import logging
 import threading
+from urllib.parse import urlencode
 
 import pytest
 from fastapi.testclient import TestClient
@@ -39,7 +40,7 @@ def live_client():
     return app, security
 
 
-def read_stream(app, headers, *, frames: int, during=None, query: bytes = b"") -> list[dict]:
+def read_stream(app, headers, *, frames: int, during=None, query: bytes = b"", path: str = "/api/v1/live") -> list[dict]:
     """Read `frames` live frames from the stream, running `during` after the first."""
 
     async def run() -> list[dict]:
@@ -68,8 +69,8 @@ def read_stream(app, headers, *, frames: int, during=None, query: bytes = b"") -
                         disconnected.set()
 
         scope = {"type": "http", "asgi": {"version": "3.0", "spec_version": "2.3"},
-                 "http_version": "1.1", "method": "GET", "scheme": "http", "path": "/api/v1/live",
-                 "raw_path": b"/api/v1/live", "root_path": "", "query_string": query,
+                 "http_version": "1.1", "method": "GET", "scheme": "http", "path": path,
+                 "raw_path": path.encode(), "root_path": "", "query_string": query,
                  "headers": [(b"host", b"localhost"), *((key.lower().encode(), value.encode())
                                                         for key, value in headers.items())],
                  "client": ("127.0.0.1", 1234), "server": ("localhost", 80)}
@@ -142,6 +143,30 @@ def test_a_window_s_first_frame_says_what_moved_on_since_it_signed_in_over_both_
         assert set(frame["baseline"]) == {"revision", "topics"}
     for frame in (plain, plain_poll):
         assert set(frame) == {"epoch", "revision", "topics"}
+
+
+def test_an_open_conversation_s_stream_carries_the_revisions_too_when_asked(live):
+    """One connection per window: a browser allows six to one address, all its windows together."""
+    service = Service()
+    service.snapshot = lambda conversation: {
+        "conversation_id": conversation, "server_epoch": service.server_epoch, "projection_revision": "0",
+        "cursor": "0", "checkpoint_revision": "", "rows": [], "generation": None}
+    service.events_since = lambda *_: {"server_epoch": service.server_epoch, "snapshot_required": False, "events": []}
+    app = create_client_platform_app(service, security=ClientSecurity("fixture", clock=lambda: 10.0),
+                                     choices=lambda: {"models": [], "capabilities": []},
+                                     session_authenticator=person_window)
+    with TestClient(app, base_url="http://localhost", client=("127.0.0.1", 1234)) as client:
+        _, headers = bootstrap(client)
+        live.publish("waits")
+        sub = client.post("/api/v1/conversations/idle/subscriptions", headers=headers).json()
+        query = urlencode({"subscription_id": sub["subscription_id"], "cursor": sub["cursor"], "live": 1}).encode()
+        first, second = read_stream(app, headers, frames=2, during=lambda: live.publish("approvals", "runs"),
+                                    query=query, path="/api/v1/events")
+    for frame in (first, second):
+        LiveFrame.model_validate(frame)
+    assert first["baseline"]["topics"]["waits"] == 0 < first["topics"]["waits"]
+    assert second["topics"]["approvals"] == first["topics"]["approvals"] + 1
+    assert "baseline" not in second
 
 
 def test_a_baseline_from_another_server_process_is_left_out(live, monkeypatch):

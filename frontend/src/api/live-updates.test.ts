@@ -204,6 +204,104 @@ describe('live updates (B407)', () => {
     expect(fallbackDue({ connected: true }, 0, LIVE_FALLBACK_MS)).toBe(true);
   });
 
+  describe('a window showing a conversation uses one connection', () => {
+    async function open() {
+      vi.useFakeTimers();
+      const own = stream();
+      const chat = stream();
+      const streams = { own: 0, chat: 0 };
+      const counted = async function* <T>(
+        kind: 'own' | 'chat',
+        frames: AsyncGenerator<T>,
+      ) {
+        streams[kind] += 1;
+        try {
+          yield* frames;
+        } finally {
+          streams[kind] -= 1;
+        }
+      };
+      class OneConnection extends FixtureTransport {
+        observeLive = (signal: AbortSignal) =>
+          counted('own', own.transport.observeLive(signal));
+        override observe(
+          _subscription: string,
+          _cursor: string,
+          signal: AbortSignal,
+        ) {
+          return counted(
+            'chat',
+            (async function* () {
+              for await (const live of chat.transport.observeLive(signal))
+                yield { live } as never; // The fixture streams carry events only.
+            })(),
+          );
+        }
+      }
+      const controller = new ClientController(
+        new OneConnection({ scenario: 'normal' }),
+      );
+      const approvals = vi.fn();
+      const runs = vi.fn();
+      controller.live.subscribe('approvals', approvals);
+      controller.live.subscribe('runs', runs);
+      await controller.start();
+      own.send(frame(1));
+      await vi.advanceTimersByTimeAsync(0);
+      const selecting = controller.selectConversation('conversation-a');
+      await vi.advanceTimersByTimeAsync(0);
+      await selecting;
+      chat.send(frame(1));
+      await vi.advanceTimersByTimeAsync(5000);
+      return { controller, own, chat, streams, approvals, runs };
+    }
+
+    it('hears app-wide updates on the conversation’s stream', async () => {
+      const { controller, chat, streams, approvals, runs } = await open();
+      expect(streams).toEqual({ own: 0, chat: 1 });
+      expect(approvals).not.toHaveBeenCalled();
+      chat.send(frame(2, { approvals: 1 }));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(approvals).toHaveBeenCalledTimes(1);
+      expect(runs).not.toHaveBeenCalled();
+      controller.dispose();
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(streams).toEqual({ own: 0, chat: 0 });
+    });
+
+    it('opens its own when the conversation’s ends, and misses nothing between', async () => {
+      const { controller, own, chat, streams, approvals } = await open();
+      vi.spyOn(
+        (controller as unknown as { transport: FixtureTransport }).transport,
+        'observe',
+      ).mockImplementation(() => {
+        throw new TypeError('Network unavailable');
+      });
+      chat.drop();
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(streams).toEqual({ own: 1, chat: 0 });
+      own.send(frame(2, { approvals: 1 }));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(approvals).toHaveBeenCalledTimes(1);
+      controller.dispose();
+    });
+
+    it('reads every topic again when the window is shown after being hidden', async () => {
+      const { controller, chat, streams, approvals, runs } = await open();
+      controller.setVisible(false);
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(streams).toEqual({ own: 0, chat: 0 });
+      controller.setVisible(true);
+      await vi.advanceTimersByTimeAsync(0);
+      chat.send(frame(1));
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(streams).toEqual({ own: 0, chat: 1 });
+      expect(approvals).toHaveBeenCalledTimes(1);
+      expect(runs).toHaveBeenCalledTimes(1);
+      controller.dispose();
+    });
+  });
+
   /** A started window with its live stream open, and the list's reads counted. */
   async function sidebar() {
     vi.useFakeTimers();

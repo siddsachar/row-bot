@@ -390,6 +390,8 @@ it.
   message box, and nothing said so. (#1582)
 - **A message right after Deny** - it goes like any other. Sent within a moment of answering a card, it was refused
   with "This approval expired". (#1588)
+- **Several windows at once** - Row-Bot no longer freezes with three windows or side-by-side tabs showing chats. Each
+  window now holds one connection to Row-Bot instead of two. (#PRNUM)
 - **Line endings on Windows** - saving over a file keeps its line endings. Files with Unix line endings were turned into
   Windows ones. (#1496)
 - **Memory and document search** - faster on Windows, where each search also took about 250 MB of memory for a moment.

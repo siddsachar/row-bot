@@ -2244,8 +2244,13 @@ export interface ClientTransport {
     cursor: string,
     signal: AbortSignal,
     notices?: Wire.NoticePosition,
+    /** Carry the app-wide live updates too, so the window needs no second stream. */
+    live?: boolean,
   ): AsyncIterable<
-    Wire.EventRecord | Wire.StreamReset | { notice: Wire.NoticeFrame }
+    | Wire.EventRecord
+    | Wire.StreamReset
+    | { notice: Wire.NoticeFrame }
+    | { live: Wire.LiveFrame }
   >;
   poll(
     subscription: string,

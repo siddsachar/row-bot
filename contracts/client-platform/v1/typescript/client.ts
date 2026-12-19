@@ -2883,9 +2883,9 @@ export const getArtifactExport = (base: string, proof: SessionProof, conversatio
 export const suggestArtifactBrand = (base: string, proof: SessionProof, conversation: string, binding: string, body: ArtifactBrandSuggestionRequest, signal?: AbortSignal): Promise<ArtifactBrandSuggestion> =>
   jsonRequest(base, `/conversations/${id(conversation)}/artifacts/${id(binding)}/brand-suggestion`, 'ArtifactBrandSuggestion', proof, 'POST', body, undefined, signal);
 export async function* observeEvents(base: string, proof: SessionProof, subscription_id: string,
-  cursor: string, signal?: AbortSignal, notices?: NoticePosition): AsyncGenerator<EventRecord | StreamReset | {notice: NoticeFrame}> {
+  cursor: string, signal?: AbortSignal, notices?: NoticePosition, live = false): AsyncGenerator<EventRecord | StreamReset | {notice: NoticeFrame} | {live: LiveFrame}> {
   signal?.throwIfAborted();
-  const response = await fetch(`${base}/api/v1/events` + query({subscription_id,cursor,notices_after:notices?.after,notices_epoch:notices?.epoch}), {
+  const response = await fetch(`${base}/api/v1/events` + query({subscription_id,cursor,notices_after:notices?.after,notices_epoch:notices?.epoch,live:live ? 1 : undefined}), {
     credentials: 'same-origin', cache: 'no-store', headers: proofHeaders(proof), signal,
   });
   if (!response.ok) throw validateWire<Problem>('Problem', await response.json());
@@ -2910,6 +2910,9 @@ export async function* observeEvents(base: string, proof: SessionProof, subscrip
         }
         if (fields.event === 'notice') {
           yield {notice: validateWire<NoticeFrame>('NoticeFrame', JSON.parse(fields.data))}; continue;
+        }
+        if (fields.event === 'live') {
+          yield {live: validateWire<LiveFrame>('LiveFrame', JSON.parse(fields.data))}; continue;
         }
         if (fields.event !== 'domain') throw new Error('protocol_incompatible');
         const event = JSON.parse(fields.data);
