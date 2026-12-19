@@ -985,7 +985,7 @@ function ReviewedSettingsAction({
         setMessage(
           receipt.action_result
             ? `${receipt.action_result.message} ${receipt.action_result.remediation}`.trim()
-            : `${label} completed.`,
+            : `${label}: done.`,
         );
       } else if (receipt.status === 'partial') {
         setMessage("Row-Bot couldn't confirm that. Check again.");
@@ -6621,7 +6621,7 @@ export function DocumentEmbeddingSnapshot({
               <ReviewedSettingsAction
                 mutation={mutation}
                 field="memory_index.rebuild"
-                label="rebuild memory index"
+                label="Rebuild memory index"
                 text="Rebuild"
                 description="Recreate the local memory vector index with the saved embedding configuration."
                 presentation="button"
