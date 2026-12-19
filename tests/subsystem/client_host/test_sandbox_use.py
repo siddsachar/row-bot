@@ -59,6 +59,7 @@ def _logged(act) -> dict:
     """What Settings › Activity lists for one tool call."""
     from row_bot import activity_log
 
+    activity_log.clear()
     with approval_gate.collect_activity() as decisions:
         act()
     activity_log.record(activity_log.ToolCall(call_id="c", tool="sandbox", thread_id=CHAT, decisions=tuple(decisions)))
@@ -400,9 +401,10 @@ def test_activity_names_what_a_press_answered_and_nothing_for_any_other_press(pe
     one, two = (SimpleNamespace(approval_id=key, what="Run a command") for key in ("appr-1", "appr-2"))
     other = SimpleNamespace(approval_id="appr-3", what="Send an email")
     person.talk.waits = [one, two, other]
-    browser_tool.browser_click("e3")  # The person's one yes.
-    row = _logged(lambda: browser_tool.browser_click("e3"))
-    assert row["summary"] == "Clicked Chats in the Demo sandbox"
+    page.controls["e4"] = {"name": "New chat"}
+    browser_tool.browser_click("e4")  # The person's one yes.
+    row = _logged(lambda: browser_tool.browser_click("e4"))
+    assert row["summary"] == "Clicked New chat in the Demo sandbox"
     page.answers = lambda: person.talk.waits.remove(one)
     row = _logged(lambda: browser_tool.browser_click("e1"))
     assert row["summary"] == "Clicked Approve in the Demo sandbox, which waited on: Run a command"
