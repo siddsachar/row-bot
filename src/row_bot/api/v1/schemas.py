@@ -6831,6 +6831,12 @@ class VideoExportView(WireModel):
     edit: VideoEditView
 
 
+class VideoExportProblemView(WireModel):
+    """An export that failed before it had an edit to show, and why in plain words."""
+    shape: Literal["16:9", "1:1", "9:16", "4:5", "gif"]
+    reason: str = Field(max_length=300)
+
+
 class VideoProjectExport(WireModel):
     shape: Literal["16:9", "1:1", "9:16", "4:5", "gif"]
 
@@ -6921,6 +6927,7 @@ class VideoProjectView(WireModel):
     exports: list[VideoExportView] = Field(max_length=5)
     # Exports asked for that have no edit to show yet: being made all the same.
     exports_starting: list[Literal["16:9", "1:1", "9:16", "4:5", "gif"]] = Field(default_factory=list, max_length=5)
+    export_problems: list[VideoExportProblemView] = Field(default_factory=list, max_length=5)
     # Made with the brand kit.
     brand: bool
     # Its own voice and speed for its lines ("" and 0: the brand kit's).

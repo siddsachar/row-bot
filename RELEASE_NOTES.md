@@ -320,7 +320,7 @@ it.
 - **Videos from pictures** - still pictures and screenshots in a video keep their own colours. Before, red could turn
   purple and white mint. (#1571)
 - **Other shapes in the Video panel** - Make shows "Making" at once, also after a reload, and the finished video appears
-  by itself. (#1571)
+  by itself. If it can't be made, its row says why. (#1571)
 - **The sidebar in a narrow window** - in a window just over 1,024 pixels wide, its button opens it over the chat
   instead of doing nothing, and it's open again once the window is wide. (#1571)
 - **Line endings on Windows** - saving over a file keeps its line endings. Files with Unix line endings were turned into

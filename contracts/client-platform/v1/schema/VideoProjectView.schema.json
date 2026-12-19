@@ -276,6 +276,34 @@
       "title": "VideoEditView",
       "type": "object"
     },
+    "VideoExportProblemView": {
+      "additionalProperties": false,
+      "description": "An export that failed before it had an edit to show, and why in plain words.",
+      "properties": {
+        "reason": {
+          "maxLength": 300,
+          "title": "Reason",
+          "type": "string"
+        },
+        "shape": {
+          "enum": [
+            "16:9",
+            "1:1",
+            "9:16",
+            "4:5",
+            "gif"
+          ],
+          "title": "Shape",
+          "type": "string"
+        }
+      },
+      "required": [
+        "shape",
+        "reason"
+      ],
+      "title": "VideoExportProblemView",
+      "type": "object"
+    },
     "VideoExportView": {
       "additionalProperties": false,
       "description": "The same version in another shape, or as a GIF: the edit that makes it.",
@@ -751,6 +779,14 @@
           "type": "null"
         }
       ]
+    },
+    "export_problems": {
+      "items": {
+        "$ref": "#/$defs/VideoExportProblemView"
+      },
+      "maxItems": 5,
+      "title": "Export Problems",
+      "type": "array"
     },
     "exports": {
       "items": {

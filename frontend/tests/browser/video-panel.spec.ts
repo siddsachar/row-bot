@@ -413,18 +413,21 @@ test('a new video is a storyboard first: cards to approve and comment on, made o
   await views(page, info, 'c1-storyboard-partial-make-phone', cards.nth(1));
 });
 
-test('another shape shows Making at once, also after a reload, and its file comes by itself', async ({
+test('another shape says why it couldn’t be made, shows Making at once, also after a reload, and its file comes by itself', async ({
   page,
 }, info) => {
   await page.setViewportSize(DESKTOP);
   await newConversation(page);
   await composer(page).fill('b3 video fixture');
   await page.getByRole('button', { name: 'Send', exact: true }).click();
-  // The render itself is scripted: asked for, then its edit isn't there yet, then it's saved.
-  let exported: 'no' | 'starting' | 'saved' = 'no';
+  // The render itself is scripted: it fails, then asked for again its edit isn't there yet, then it's saved.
+  const reason =
+    "Footage can't be found: scene 1 (signup.mp4). Put it back and try again, or give it other footage.";
+  let exported: 'no' | 'failed' | 'starting' | 'saved' = 'no';
   const answer = (view: Record<string, unknown>) => ({
     ...view,
     exports_starting: exported === 'starting' ? ['9:16'] : [],
+    export_problems: exported === 'failed' ? [{ shape: '9:16', reason }] : [],
     exports:
       exported === 'saved'
         ? [
@@ -447,7 +450,7 @@ test('another shape shows Making at once, also after a reload, and its file come
     await route.fulfill({ response, json: answer(project) });
   });
   await page.route(/\/video-projects\/vid-[^/]+\/export$/, async (route) => {
-    exported = 'starting';
+    exported = exported === 'no' ? 'failed' : 'starting';
     await route.fulfill({ json: answer(project) });
   });
   await page
@@ -461,7 +464,17 @@ test('another shape shows Making at once, also after a reload, and its file come
     .getByRole('listitem')
     .filter({ hasText: 'Tall 9:16' });
   await tall.getByRole('button', { name: 'Make' }).click();
+  await expect(tall.getByRole('alert')).toHaveText(reason);
+  await views(page, info, 'video-panel-not-made', tall);
+  await page.setViewportSize(PHONE);
+  await views(page, info, 'video-panel-not-made-phone', tall);
+  await page.setViewportSize(DESKTOP);
+  await page.reload();
+  await expect(tall.getByRole('alert')).toHaveText(reason);
+
+  await tall.getByRole('button', { name: 'Make' }).click();
   await expect(tall).toContainText('Making');
+  await expect(tall.getByRole('alert')).toHaveCount(0);
   await expect(tall.getByRole('button')).toHaveCount(0);
   await views(page, info, 'video-panel-making', tall);
   await page.setViewportSize(PHONE);

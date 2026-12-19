@@ -937,14 +937,24 @@ export default function VideoPanel({
                 (entry) => entry.shape === item.shape,
               )?.edit;
               const hint = shapeHint(item, view.edit?.duration_seconds ?? 0);
+              const making =
+                view.exports_starting?.includes(item.shape) ||
+                Boolean(made && editLive(made));
+              const problem = view.export_problems?.find(
+                (entry) => entry.shape === item.shape,
+              );
               return (
                 <li key={item.shape} className="video-export">
                   <span className="video-export-name">
                     <strong>{item.label}</strong>
                     <small>{hint}</small>
+                    {problem && !making && (
+                      <span role="alert" className="video-panel-problem">
+                        {problem.reason}
+                      </span>
+                    )}
                   </span>
-                  {view.exports_starting?.includes(item.shape) ||
-                  (made && editLive(made)) ? (
+                  {making ? (
                     <StatusDot tone="info" pulse label="Making" showLabel />
                   ) : made?.status === 'saved' ? (
                     <IconButton
