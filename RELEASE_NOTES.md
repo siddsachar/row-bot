@@ -349,6 +349,7 @@ it.
   instead of doing nothing, and it's open again once the window is wide. (#1571)
 - **Messages from other chats take one line** - "Received a message from" or "Received a reply from" and the chat's
   name. Open the line to read it all. A long task given to an agent folds the same way. (#PRNUM)
+- **Chats answer each other once** - a chat asked something by another chat no longer sends its answer twice. (#PRNUM)
 - **Line endings on Windows** - saving over a file keeps its line endings. Files with Unix line endings were turned into
   Windows ones. (#1496)
 - **Memory and document search** - faster on Windows, where each search also took about 250 MB of memory for a moment.
