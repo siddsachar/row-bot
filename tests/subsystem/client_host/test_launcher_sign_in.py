@@ -7,12 +7,17 @@ become a person on this computer; a program Row-Bot starts stays view-only.
 from __future__ import annotations
 
 import importlib
+import json
+import os
+import subprocess
+import sys
 
 import pytest
 from fastapi import FastAPI
 from starlette.testclient import TestClient
 
 from row_bot.access.config import AccessConfig
+from row_bot.access.launcher_control import LAUNCH_SECRET_ENV
 from row_bot.access.middleware import AccessMiddleware
 from row_bot.access.routes import register_access_routes
 from row_bot.access.service import AccessService
@@ -33,7 +38,7 @@ def desktop(tmp_path, monkeypatch):
     app.add_middleware(AccessMiddleware, config=config, session_authenticator=registration.authenticator)
     monkeypatch.setattr(app_module, "_access_registration", registration)
     secret = "s" * 43
-    monkeypatch.setenv(app_module.LAUNCH_SECRET_ENV, secret)
+    monkeypatch.setattr("row_bot.access.launcher_control._launch_secret", secret)
     return app, secret
 
 
@@ -71,3 +76,33 @@ def test_the_window_that_claims_it_may_act_and_another_program_may_not(desktop) 
     assert program.post("/api/access/invitations", json=INVITE, headers={"origin": ORIGIN}).status_code == 403
     # The window is this computer, not a device to manage in Settings › Devices.
     assert window.get("/api/access/devices").json()["devices"] == []
+
+
+# A server started the way the launcher starts it, up to its first step: it starts a program, then waits.
+SERVER = """
+import json, os, subprocess, sys
+from row_bot.access.launcher_control import LAUNCH_SECRET_ENV, launch_secret, take_launch_secret
+take_launch_secret()
+child = subprocess.run([sys.executable, "-c", "import os, sys; print(sys.argv[1] in os.environ)", LAUNCH_SECRET_ENV],
+                       capture_output=True, text=True, check=True).stdout.strip()
+print(json.dumps({"pid": os.getpid(), "own": LAUNCH_SECRET_ENV in os.environ, "child": child, "key": launch_secret()}),
+      flush=True)
+sys.stdin.readline()
+"""
+
+
+@pytest.mark.platform
+def test_the_server_keeps_its_launch_key_in_memory_and_out_of_its_environment() -> None:
+    """Neither its own environment nor that of a program it starts holds the key after the server's first step."""
+    secret = "k" * 43
+    with subprocess.Popen([sys.executable, "-c", SERVER], env={**os.environ, LAUNCH_SECRET_ENV: secret}, text=True,
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE) as server:
+        said = json.loads(server.stdout.readline())
+        if sys.platform == "win32":  # As another program sees it.
+            import psutil
+
+            environment = psutil.Process(said["pid"]).environ()
+            assert environment.get("PATH") and secret not in environment.values()
+        server.stdin.write("done\n")
+
+    assert (said["key"], said["own"], said["child"]) == (secret, False, "False")
