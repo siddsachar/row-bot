@@ -14,6 +14,7 @@ import {
   getVideoEdits,
 } from '../../../../contracts/client-platform/v1/typescript/client';
 import type { ClientController } from '../../api/controller';
+import { clientError } from '../../api/errors';
 import { FixtureTransport } from '../../api/fixtures';
 import type {
   BackgroundProcessView,
@@ -269,6 +270,39 @@ it('stops a chat that is still going, and offers no Stop on one that has ended',
     within(chats).getByRole('button', { name: 'Stop Check the links' }),
   );
   expect(controller.stopOther).toHaveBeenCalledWith('check-the-links');
+});
+
+it('says a chat is stopping at once, and takes it back when the stop fails', async () => {
+  const { controller } = setup({ chats: [chat('Check the links', 'working')] });
+  let fail = (_cause: Error) => {};
+  vi.mocked(controller.stopOther).mockReturnValueOnce(
+    new Promise((_resolve, reject) => (fail = reject)),
+  );
+  const chats = await screen.findByRole('region', { name: 'Chats' });
+  const stop = within(chats).getByRole('button', {
+    name: 'Stop Check the links',
+  });
+  await userEvent.click(stop);
+  expect(chats).toHaveTextContent('Stopping…');
+  expect(stop).toBeDisabled();
+
+  await act(async () => fail(new Error('offline')));
+  expect(
+    await screen.findByText(clientError(new Error('offline')).message),
+  ).toBeInTheDocument();
+  expect(chats).toHaveTextContent('Working');
+  expect(stop).toBeEnabled();
+});
+
+it('shows a chat someone stopped elsewhere as stopping until its turn has ended', async () => {
+  setup({
+    chats: [{ ...chat('Check the links', 'working'), stopping: true }],
+  });
+  const chats = await screen.findByRole('region', { name: 'Chats' });
+  expect(chats).toHaveTextContent('Stopping…');
+  expect(
+    within(chats).getByRole('button', { name: 'Stop Check the links' }),
+  ).toBeDisabled();
 });
 
 it('keeps a long list of ended chats short until asked, and shows nothing without chats', async () => {

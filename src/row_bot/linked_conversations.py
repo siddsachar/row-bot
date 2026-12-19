@@ -57,6 +57,9 @@ _HELD: dict[str, dict[str, str] | None] = {}
 _FOR_GOAL: set[str] = set()
 # Conversations with something waiting since before Row-Bot was started: the person says when they read it.
 _KEPT: set[str] = set()
+# Why a chat the person stopped has no answer: who asked must not take it for a fault and start it again.
+PERSON_STOPPED = "the person stopped it."
+CANCELLED_WHY = {"user": PERSON_STOPPED, "delete": "the person deleted that chat."}
 
 Mode = Literal["fresh", "fork"]
 State = Literal["proposed", "working", "waiting", "done", "stopped", "failed", "dismissed", "expired"]
@@ -695,12 +698,12 @@ def goal_ended(conversation_id: str, status: str, reason: str) -> None:
         threading.Thread(target=run, name="linked-goal-ended", daemon=True).start()
 
 
-def never_goes_on(conversation_id: str, paused: set[str]) -> None:
-    """These turns waited for the person and end unanswered (Stop, a day without an answer, a new message): so do
-    the messages they answered, and the next waiting message is delivered."""
+def never_goes_on(conversation_id: str, paused: set[str], reason: str = "") -> None:
+    """These turns waited for the person and end unanswered (Stop, a day without an answer, a new message), and why:
+    so do the messages they answered, and the next waiting message is delivered."""
     def run() -> None:  # On its own: the caller holds the platform's command lock, taken after _DELIVERY.
         for generation_id in paused:
-            after_turn(conversation_id, generation_id=generation_id, status="stopped", reply="")
+            after_turn(conversation_id, generation_id=generation_id, status="stopped", reply="", reason=reason)
     if paused := {generation_id for generation_id in paused if generation_id}:
         threading.Thread(target=run, name="linked-ended", daemon=True).start()
 
@@ -761,9 +764,10 @@ def after_turn(conversation_id: str, *, generation_id: str, status: str, reply: 
 def _no_answer(status: str, reason: str) -> str:
     """The line the sender gets in place of a reply."""
     why = re.sub(r"^\W+", "", " ".join(reason.split()))[:300]
-    return ("It was stopped before it answered." if status == "stopped" else
-            "It ended its turn without an answer." if status == "completed" else
-            "It didn't finish, so there is no answer" + (f": {why}" if why else "."))
+    if status == "completed":
+        return "It ended its turn without an answer."
+    return (("It was stopped before it answered" if status == "stopped" else "It didn't finish, so there is no answer")
+            + (f": {why}" if why else "."))
 
 
 def _agents_at_work(conversation_id: str, generation_id: str, status: str) -> bool:

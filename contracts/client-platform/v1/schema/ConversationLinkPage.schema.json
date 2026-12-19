@@ -76,6 +76,11 @@
           ],
           "default": null
         },
+        "stopping": {
+          "default": false,
+          "title": "Stopping",
+          "type": "boolean"
+        },
         "title": {
           "maxLength": 160,
           "minLength": 1,

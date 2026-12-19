@@ -300,6 +300,8 @@ function ChatsSection({ conversationId }: { conversationId: string }) {
   const [all, setAll] = useState(false);
   const [unread, setUnread] = useState('');
   const [busy, setBusy] = useState(false);
+  // The chats the person is stopping, until the server says so itself.
+  const [stopped, setStopped] = useState<readonly string[]>([]);
   useLiveUpdate(['links', 'conversations', 'approvals'], () =>
     setReadAt(Date.now()),
   );
@@ -338,10 +340,20 @@ function ChatsSection({ conversationId }: { conversationId: string }) {
   const shown = all ? chats : chats.slice(0, Math.max(live, SHOWN_CHATS));
 
   async function stop(link: ConversationLinkView) {
+    const id = link.conversation_id!;
+    setStopped((ids) => [...ids, id]);
     try {
-      await controller.stopOther(link.conversation_id!);
+      await controller.stopOther(id);
+      setLinks((items) =>
+        items.map((item) =>
+          item.conversation_id === id ? { ...item, stopping: true } : item,
+        ),
+      );
+      setReadAt(Date.now());
     } catch (cause) {
       notify(clientError(cause).message, 'warning');
+    } finally {
+      setStopped((ids) => ids.filter((other) => other !== id));
     }
   }
   async function readWaiting() {
@@ -402,7 +414,11 @@ function ChatsSection({ conversationId }: { conversationId: string }) {
           </li>
         )}
         {shown.map(({ link, state: now }) => {
-          const line = chatLine(link);
+          const stopping =
+            agentLive(now) &&
+            (link.stopping || stopped.includes(link.conversation_id!));
+          const line = stopping ? '' : chatLine(link);
+          const word = stopping ? 'Stopping…' : AGENT_STATE_WORDS[now];
           return (
             <li
               key={link.link_id}
@@ -415,14 +431,14 @@ function ChatsSection({ conversationId }: { conversationId: string }) {
                   type="button"
                   className="context-live-link"
                   data-stop={agentLive(now) || undefined}
-                  aria-label={[link.title, AGENT_STATE_WORDS[now], line]
+                  aria-label={[link.title, word, line]
                     .filter(Boolean)
                     .join(', ')}
                   onClick={() => open(link.conversation_id!)}
                 >
                   <span className="context-chat-head">
                     <span className="context-live-name">{link.title}</span>
-                    <AgentStatus state={now} />
+                    <AgentStatus state={now} label={word} />
                   </span>
                   {line && <span className="context-live-meta">{line}</span>}
                 </button>
@@ -431,6 +447,7 @@ function ChatsSection({ conversationId }: { conversationId: string }) {
                 <IconButton
                   size="sm"
                   label={`Stop ${link.title}`}
+                  disabled={stopping}
                   onClick={() => void stop(link)}
                 >
                   <CircleStop size={15} aria-hidden />

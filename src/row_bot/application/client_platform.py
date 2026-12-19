@@ -459,8 +459,9 @@ def _accepted_app_scope(conversation_id: str) -> dict | None:
 
 @_publishes_live("approvals", "conversations")
 def _withdraw_turn_approvals(conversation_id: str, generation_id: str = "", *,
-                             only: set[str] | None = None) -> list[str]:
-    """Withdraw the conversation's waiting approvals (only one turn's, with ``generation_id``; only these, with ``only``)."""
+                             only: set[str] | None = None, reason: str = "") -> list[str]:
+    """Withdraw the conversation's waiting approvals (only one turn's, with ``generation_id``; only these, with
+    ``only``). *reason*: why, for the conversations that asked this one."""
     from row_bot.tasks import _get_conn
     withdrawn, paused = [], set()
     with closing(_get_conn()) as conn:
@@ -484,7 +485,7 @@ def _withdraw_turn_approvals(conversation_id: str, generation_id: str = "", *,
                 paused.add(str(context.get("generation_id") or ""))
         conn.commit()
     from row_bot import linked_conversations
-    linked_conversations.never_goes_on(conversation_id, paused)
+    linked_conversations.never_goes_on(conversation_id, paused, reason)
     from row_bot.agent_orchestrator import turn_never_goes_on
     turn_never_goes_on(conversation_id, paused)
     return withdrawn
@@ -1739,7 +1740,8 @@ class ClientPlatformService:
             waiting = (self.projection.snapshot(conversation_id).get("generation")
                        or self._paused_approval_generation(conversation_id))
             withdrawn = stop_computer_use(conversation_id, generation_id=generation_id)
-            withdrawn += _withdraw_turn_approvals(conversation_id, generation_id)
+            from row_bot.linked_conversations import PERSON_STOPPED, followed
+            withdrawn += _withdraw_turn_approvals(conversation_id, generation_id, reason=PERSON_STOPPED)
             if generation_id:
                 # A Buddy click owns the displayed run even if a replacement
                 # has started before dispatch. Never stop that replacement or
@@ -1760,6 +1762,9 @@ class ClientPlatformService:
             stop_thread_work(conversation_id, generation_id)
             for handle in self.registry.active(conversation_id):
                 self.projection.publish(conversation_id, "generation.state", handle.view())
+            if followed(conversation_id):  # The chats that follow it show it stopping.
+                from row_bot.application.live_updates import publish
+                publish("links")
             if (waiting and waiting.get("approval_id") in withdrawn
                     and not self.registry.active(conversation_id)):
                 # The paused call will never run: it gets its result, and
@@ -2277,10 +2282,11 @@ class ClientPlatformService:
                 with _turn_end_step(conversation_id, "linked conversations"):
                     # The reply to a message from another conversation goes back to it, and the next waiting
                     # message starts here (5.3.1 C).
-                    from row_bot.linked_conversations import after_turn as after_linked_turn
+                    from row_bot.linked_conversations import CANCELLED_WHY, after_turn as after_linked_turn
                     if not closing:
-                        after_linked_turn(conversation_id, generation_id=generation_id, status=status,
-                                          reply=final_text, reason=sign_in or error_text)
+                        after_linked_turn(
+                            conversation_id, generation_id=generation_id, status=status, reply=final_text,
+                            reason=CANCELLED_WHY.get(handle.cancel_scope.reason) or sign_in or error_text)
                 from row_bot.application.conversation_naming import after_turn
                 after_turn(self, conversation_id, status=status, reply=final_text, model_ref=model_ref)
         def start_failed(_exc: BaseException) -> None:

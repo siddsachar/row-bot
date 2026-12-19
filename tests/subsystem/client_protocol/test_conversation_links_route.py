@@ -97,7 +97,7 @@ def test_a_started_conversation_is_read_with_its_step_and_last_words_under_a_lon
     threads.append_checkpoint_messages(part, [HumanMessage("Find prices.", id="m1"),
                                               AIMessage("Three shops\nso far.", id="m2")])
     linked_conversations._insert(source_id=chat, target_id=part, kind="started", status="working", title="Research")
-    handle = SimpleNamespace(conversation_id=part, started_at=1_766_000_000.0, step=None)
+    handle = SimpleNamespace(conversation_id=part, started_at=1_766_000_000.0, step=None, status="running")
     note_step(handle, {"name": "web_search", "args": {"query": "keyboard prices", "limit": 5}})
     with _client(service) as client:
         _, headers = bootstrap(client)

@@ -276,6 +276,11 @@ test('the Chats list says what each chat this one runs is doing (5.5.2)', async 
       chat('Book a table', 'stopped'),
       chat('Draw the map', 'failed'),
     ],
+    // The person pressed Stop and its step hasn't let go yet.
+    stopping: [
+      chat('Check every price', 'working', { stopping: true }),
+      chat('Write the introduction', 'done', { last: 'It is written.' }),
+    ],
     // After a normal start: results that came as Row-Bot closed wait for the person.
     'results-waiting': [
       chat('Write the introduction', 'done', { last: 'It is written.' }),

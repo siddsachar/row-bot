@@ -29,7 +29,8 @@ def status(service: Any, conversation_id: str) -> dict[str, Any]:
     handle = next(iter(service.registry.active(conversation_id)), None)
     if handle is not None:
         since = datetime.fromtimestamp(handle.started_at).astimezone().isoformat(timespec="seconds")
-        return {"state": "working", "since": since, "step": handle.step, "waits_on": ""}
+        return {"state": "working", "since": since, "step": handle.step, "waits_on": "",
+                "stopping": handle.status == "stopping"}
     from row_bot.agent_orchestrator import ACTIVE_ORCHESTRATION_STATUSES, get_active_orchestration
 
     group = get_active_orchestration(conversation_id)

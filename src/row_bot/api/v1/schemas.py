@@ -11145,6 +11145,8 @@ class ConversationLinkView(WireModel):
     # The tool it runs now, what it asks the person, and the last thing said there.
     step: DelegatedStep | None = None
     waits_on: str = Field(default="", max_length=240)
+    # Told to stop, and its turn hasn't ended yet.
+    stopping: bool = False
     last: str = Field(default="", max_length=240)
     # Messages it hasn't read since before Row-Bot closed.
     waiting: int = Field(default=0, ge=0)

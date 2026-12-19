@@ -4266,8 +4266,8 @@ def stop_thread_work(parent_thread_id: str, parent_generation_id: str = "") -> l
             _emit_orchestration_buddy_event(terminal_row, terminal=True)
             ended.add(str(terminal_row["parent_generation_id"]))
     if ended:
-        from row_bot.linked_conversations import never_goes_on
-        never_goes_on(str(parent_thread_id), ended)
+        from row_bot.linked_conversations import PERSON_STOPPED, never_goes_on
+        never_goes_on(str(parent_thread_id), ended, PERSON_STOPPED)
     return ids
 
 

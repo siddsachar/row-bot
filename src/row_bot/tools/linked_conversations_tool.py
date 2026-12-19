@@ -74,8 +74,14 @@ def _start(title: str, message: str, mode: str = "fresh", report: bool = True, p
         next_step = ("It's working now. " + ("Its result comes back here as a message: don't wait or check for it. "
                                              if report else "Nothing comes back from it. ")
                      + "Carry on here, or end your turn.")
+    copy = {}
+    if own_copy:  # Where the person finds the work.
+        from row_bot.developer.worktrees import get_worktree_for_thread
+
+        made = get_worktree_for_thread(card["conversation_id"]) or {}
+        copy = {"own_copy": {"folder": made.get("worktree_path"), "branch": made.get("branch_name")}}
     return _json({"ok": True, "kind": "linked_conversation", "link_id": card["link_id"], "title": card["title"],
-                  "conversation_id": card["conversation_id"], "state": card["state"], "proposed": card["proposed"],
+                  "conversation_id": card["conversation_id"], "state": card["state"], "proposed": card["proposed"], **copy,
                   "display_summary": ("Proposed: " if card["proposed"] else "Started: ") + card["title"],
                   "next": next_step})
 

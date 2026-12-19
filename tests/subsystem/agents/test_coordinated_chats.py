@@ -6,7 +6,9 @@ Real graph, checkpoints, projection and turns; each chat's model is scripted, so
 from __future__ import annotations
 
 from contextlib import closing
+import json
 from pathlib import Path
+import subprocess
 import threading
 import time
 from types import SimpleNamespace
@@ -120,6 +122,10 @@ def start(title: str, call_id: str = "c1", **args: Any) -> dict[str, Any]:
     return call("conversation_start", call_id, title=title, message=f"Write {title}.", **args)
 
 
+def git(folder: str | Path, *args: str) -> str:
+    return subprocess.run(["git", *args], cwd=folder, check=True, capture_output=True, text=True).stdout.strip()
+
+
 def test_a_started_chats_result_comes_back_by_itself(chats):
     chats.model.replies = {HERE: [asks(start("Part 1")), says("Started."), says("Part 1 is in.")],
                            "Part 1": [says("Part 1 is in part1.md.")]}
@@ -156,13 +162,17 @@ def test_a_chat_the_person_stops_says_so(chats):
                            "Part 1": [asks(call("work", "w1")), says("Never said.")]}
     chats.person(HERE, "Coordinate this")
     assert chats.working.wait(10)
-    chats.platform.stop_conversation(chats.linked.links(HERE)[0]["conversation_id"])
+    [card] = chats.linked.links(HERE)
+    assert not card["stopping"]
+    chats.platform.stop_conversation(card["conversation_id"])
+    assert [(card["state"], card["stopping"]) for card in chats.linked.links(HERE)] == [("working", True)], \
+        "its step hasn't let go yet"
     chats.go_on.set()
 
-    assert chats.came(HERE) == ["It was stopped before it answered."]
+    assert chats.came(HERE) == ["It was stopped before it answered: the person stopped it."]
 
 
-def test_a_chat_the_person_deletes_while_it_works_says_it_was_stopped(chats):
+def test_a_chat_the_person_deletes_while_it_works_says_so(chats):
     from row_bot.thread_cleanup import delete_thread
 
     chats.model.replies = {HERE: [asks(start("Part 1")), says("Started."), says("Part 1 was stopped.")],
@@ -173,7 +183,7 @@ def test_a_chat_the_person_deletes_while_it_works_says_it_was_stopped(chats):
     threading.Timer(0.5, chats.go_on.set).start()
     delete_thread(part)
 
-    assert chats.came(HERE) == ["It was stopped before it answered."]
+    assert chats.came(HERE) == ["It was stopped before it answered: the person deleted that chat."]
     assert not chats.linked.awaits_answer(HERE)
 
 
@@ -566,12 +576,11 @@ def test_a_chat_and_the_ones_it_started_may_message_each_other_longer_before_the
 
 
 def test_a_started_chat_works_in_the_same_code_folder_or_in_its_own_copy(chats, tmp_path, tmp_path_factory, monkeypatch):
-    import subprocess
-
     from row_bot.conversation_resources import bind, list_bindings
     from row_bot.developer import storage
     from row_bot.developer.storage import add_or_update_local_workspace, get_workspace
     from row_bot.thread_cleanup import delete_thread
+    from row_bot.tools.linked_conversations_tool import _start
 
     monkeypatch.setattr(storage, "DEVELOPER_DIR", tmp_path / "developer")
     monkeypatch.setattr(storage, "WORKSPACES_PATH", tmp_path / "developer" / "workspaces.json")
@@ -579,7 +588,7 @@ def test_a_started_chat_works_in_the_same_code_folder_or_in_its_own_copy(chats, 
     folder.mkdir()
     for args in (["init", "-q"], ["config", "user.email", "a@example.com"], ["config", "user.name", "A"],
                  ["commit", "-q", "--allow-empty", "-m", "Start"]):
-        subprocess.run(["git", *args], cwd=folder, check=True)
+        git(folder, *args)
     (folder / "index.html").write_text("Hello", encoding="utf-8")
     workspace = add_or_update_local_workspace(str(folder))
     bind(HERE, "workspace", workspace.id, role="primary", expected_revision=list_bindings(HERE).revision)
@@ -587,13 +596,16 @@ def test_a_started_chat_works_in_the_same_code_folder_or_in_its_own_copy(chats, 
     chats.as_tool_of(HERE)
 
     same = chats.linked.start("Menu", "Write the menu.", report=False)["conversation_id"]
-    own = chats.linked.start("Footer", "Write the footer.", report=False, own_copy=True)["conversation_id"]
+    answer = json.loads(_start("Footer", "Write the footer.", report=False, own_copy=True))
+    own = answer["conversation_id"]
     settle(chats.platform, same, own)
 
     [shared], [copied] = list_bindings(same).bindings, list_bindings(own).bindings
     assert shared.resource_id == workspace.id
     copy = get_workspace(copied.resource_id)
     assert copy.path != workspace.path and (Path(copy.path) / "index.html").is_file()
+    branch = git(copy.path, "branch", "--show-current")
+    assert branch and answer["own_copy"] == {"folder": copy.path, "branch": branch}
 
     # Deleting the chat never takes work with it: its folder stays while something in it isn't committed.
     deleted = delete_thread(own)
