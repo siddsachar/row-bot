@@ -317,6 +317,8 @@ it.
 - **Links in bold** - a bold link in a reply shows its words, not asterisks. (#1518)
 - **Telegram and WhatsApp settings** - "Reply to voice notes with a voice note" shows before the channel has loaded.
   (#1518)
+- **Videos from pictures** - still pictures and screenshots in a video keep their own colours. Before, red could turn
+  purple and white mint. (#1571)
 - **Line endings on Windows** - saving over a file keeps its line endings. Files with Unix line endings were turned into
   Windows ones. (#1496)
 - **Memory and document search** - faster on Windows, where each search also took about 250 MB of memory for a moment.

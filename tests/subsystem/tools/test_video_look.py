@@ -224,3 +224,29 @@ def test_the_studio_pass_matches_clips_from_two_sources_but_never_a_screen_recor
     again, *_rest = video_studio.prepare(inputs, step, tmp_path / "again", cache=cache)[1:]
     assert [scene.tone for scene in again.scenes] == tones and _rest[0] == ["reused"] * 3, \
         "made again, the same match from the colours kept with the project"
+
+
+def test_still_pictures_keep_their_colours_and_never_change_how_clips_are_matched(clips, tmp_path):
+    """A video made from two pictures turned their red purple and their white mint (19 Dec)."""
+    from row_bot.video_studio import still_info
+
+    def still(name, colour):
+        Image.new("RGB", (320, 180), colour).save(tmp_path / name)
+        return InputVideo(path=str(tmp_path / name), info=still_info(tmp_path / name), identity=name)
+
+    info = VideoInfo(duration=3.0, width=320, height=180, fps=10.0, has_audio=False)
+    red, blue = still("red.png", (180, 40, 40)), still("blue.png", (40, 60, 180))
+    warm, cool = (InputVideo(path=str(path), info=info, identity=path.name) for path in clips)
+
+    def tones(name, inputs):
+        (tmp_path / name).mkdir()
+        step = Step(op="scenes", aspect="16:9", scenes=[SceneCut(input=index, end=1.0, matched=True)
+                                                        for index in range(len(inputs))])
+        _inputs, drawn, _made = video_studio.prepare(inputs, step, tmp_path / name)
+        return [scene.tone for scene in drawn.scenes]
+
+    assert tones("pictures", [red, blue]) == [(), ()]
+    assert tones("a clip and a picture", [warm, red]) == [(), ()], "one clip: nothing to match it to"
+    alone = tones("clips", [warm, cool])
+    assert all(alone)
+    assert tones("clips and pictures", [warm, cool, red, blue]) == [*alone, (), ()]
