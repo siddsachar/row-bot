@@ -173,7 +173,7 @@ it.
 - **CSV, Excel and JSON tables** - every row is counted and shown as it is in the file. Before, a row with a comma too
   many was left out without a word, 00123 became 123, and rows far down an Excel sheet couldn't be read. (#1563)
 - **Saving on Windows** - a setting, note, chat or plugin no longer fails to save because another program, often the
-  virus scanner, holds its file for a moment. Row-Bot waits up to half a second and tries again. (#PRNUM)
+  virus scanner, holds its file for a moment. Row-Bot waits up to half a second and tries again. (#1566)
 - **Whisper beside a cloud search model** - on a Mac, Row-Bot could close when you used Whisper and searched your
   memories or documents with a cloud search model. It no longer does. Nothing is indexed again. (#1533)
 - **Needs you** - an app package that won't load no longer empties Needs you on Home. It's listed there, beside
