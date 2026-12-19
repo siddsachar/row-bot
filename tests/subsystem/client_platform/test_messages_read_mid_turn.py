@@ -305,6 +305,20 @@ def test_a_message_sent_after_stop_takes_its_file_along(chat, notes):
     assert any("The brand blue is #2463EB" in str(message.content) for message in chat.model.seen[-1])
 
 
+def test_a_file_that_cannot_be_read_keeps_its_message_waiting_and_the_work_goes_on(chat, notes):
+    from row_bot import threads
+
+    chat.send_while_it_works(files=[notes])
+    stored = threads._MEDIA_DIR / CHAT / f"attachment_{notes.rsplit(':', 1)[1]}.bin"
+    stored.write_bytes(b"something else")
+    chat.looked.set()
+    chat.answer.set()
+    chat.ends()
+    assert chat.opened() == [ASKED, LOOKS, DRAWS, DONE]
+    assert chat.waiting() == [SENT[1]]
+    assert _waiting_files(chat) == ["notes.txt"]
+
+
 def test_a_file_of_another_chat_is_refused(chat, notes):
     from row_bot.application.client_platform import ClientPlatformError
 

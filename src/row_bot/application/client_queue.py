@@ -349,6 +349,7 @@ def waiting_for(handle: Any) -> list[tuple[str, int, Any]]:
     """
     from langchain_core.messages import HumanMessage
     from row_bot.application.attachment_context import with_files
+    from row_bot.application.attachments import AttachmentError
     if getattr(handle, "domain", "") != "conversation":
         return []
     with admissions.transaction() as conn:
@@ -369,9 +370,14 @@ def waiting_for(handle: Any) -> list[tuple[str, int, Any]]:
                                       if key in ("row_bot_ui", "platform_attachments")}}
         if files := _files(message):
             extra["platform_public_content"] = message.content  # The model reads the files' words after it.
-        read.append((row["pass_id"], int(row["queue_revision"]), HumanMessage(
-            content=with_files(message.content, [item["attachment_ref"] for item in files], handle.model_ref or None),
-            id=row["submission_id"], additional_kwargs=extra)))
+        try:
+            content = with_files(message.content, [item["attachment_ref"] for item in files], handle.model_ref or None)
+        except (AttachmentError, OSError):
+            # The work goes on; the message keeps waiting, with those after it, for the person to see.
+            logger.warning("The files sent to %s could not be read", handle.conversation_id, exc_info=True)
+            break
+        read.append((row["pass_id"], int(row["queue_revision"]),
+                     HumanMessage(content=content, id=row["submission_id"], additional_kwargs=extra)))
     return read
 
 
