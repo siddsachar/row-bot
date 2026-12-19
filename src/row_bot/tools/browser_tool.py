@@ -1770,13 +1770,16 @@ def _sandbox_use_decision(item: Any, approval_id: str, view: dict[str, Any], dec
     return yes, None, f"{'Approved' if yes else 'Denied'} in {where}: {what}"
 
 
-# Once is enough: a model took a bare no for a missing one, and asked the person again in its own words.
-_SANDBOX_TOLD_NO = ("Approval: not approved, so the sandbox's Row-Bot was told no.\n"
-                    "That settles it: don't ask about it again, here or with ask_person, unless the person brings it up.")
+# Once is enough: a model took a bare no for a missing one, or for a slip of its own, and asked the person again.
+_SANDBOX_TOLD_NO = ("Approval: the person was asked and didn't approve it, so the sandbox's Row-Bot was told no.\n"
+                    "That's their decision and nothing went wrong, so don't try for it again, here, in the sandbox or "
+                    "with ask_person, until they write that they want it.")
+_SANDBOX_STILL_NO = _SANDBOX_TOLD_NO.replace("the person was asked and didn't approve it, so",
+                                             "the person already didn't approve this, so they weren't asked again and")
 
 
 def _sandbox_ask_and_answer(item: Any, approval_id: str, decision: str = "") -> str:
-    from row_bot import questions, sandbox_chat
+    from row_bot import questions, sandbox_chat, sandbox_use
     from row_bot.approval_policy import decision_for_action, normalize_approval_mode
     from row_bot.sandboxes import called
     from row_bot.tools import approval_gate
@@ -1805,12 +1808,17 @@ def _sandbox_ask_and_answer(item: Any, approval_id: str, decision: str = "") -> 
             return (f"Not answered, so it still waits: {approval_id} is a real payment. Tell the person to open Row-Bot "
                     "to answer it; don't look for another way to pay.")
         card = {**_sandbox_approval(item, view), **({"payment": view["payment"]} if view.get("payment") else {})}
-        refusal, line = approval_gate.payment_approval(card, binding=binding, blocked_message="", cancelled_message="")
-        if line == approval_gate.APPROVAL_CHANGED:
-            return f"What it asks changed after the person answered, so it still waits: {approval_id}."
-        approve = refusal is None
+        approve = False
+        if not (held := sandbox_use.told_no(item.sandbox_id, card)):
+            refusal, line = approval_gate.payment_approval(card, binding=binding, blocked_message="",
+                                                           cancelled_message="")
+            if line == approval_gate.APPROVAL_CHANGED:
+                return f"What it asks changed after the person answered, so it still waits: {approval_id}."
+            approve = refusal is None
+            if not approve:
+                sandbox_use.hold_no(item.sandbox_id, card)
         done = ("Approval: the person approved the payment." if approve
-                else _SANDBOX_TOLD_NO)
+                else _SANDBOX_STILL_NO if held else _SANDBOX_TOLD_NO)
     elif view.get("questions"):
         card = _sandbox_question(item, view)
         value = approval_gate.person_answer(card, binding=binding)
@@ -1827,13 +1835,17 @@ def _sandbox_ask_and_answer(item: Any, approval_id: str, decision: str = "") -> 
     else:
         # Only the person answers it, bound to exactly this card: no level, reviewer or allowance does.
         card = _sandbox_approval(item, view)
-        approve, line = approval_gate.person_approval(
-            card, binding=binding, reason="Only you answer what a sandbox waits on.")
-        if line == approval_gate.APPROVAL_CHANGED:  # Neither a yes nor a no to what it asks now.
-            return f"What it asks changed after the person answered, so it still waits: {approval_id}."
+        approve = False
+        if not (held := sandbox_use.told_no(item.sandbox_id, card)):
+            approve, line = approval_gate.person_approval(
+                card, binding=binding, reason="Only you answer what a sandbox waits on.")
+            if line == approval_gate.APPROVAL_CHANGED:  # Neither a yes nor a no to what it asks now.
+                return f"What it asks changed after the person answered, so it still waits: {approval_id}."
+            if not approve:
+                sandbox_use.hold_no(item.sandbox_id, card)
         # A no is the person's Deny, or a helper's card left a day: never said to be the person's own.
         done = ("Approval: the person approved it." if approve
-                else _SANDBOX_TOLD_NO)
+                else _SANDBOX_STILL_NO if held else _SANDBOX_TOLD_NO)
     try:
         sandbox_chat.signed_in(item.sandbox_id, lambda client: client.resolve(approval_id, view, approve=approve,
                                                                                answers=answers))

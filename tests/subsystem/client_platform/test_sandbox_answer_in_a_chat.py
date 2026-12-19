@@ -49,10 +49,11 @@ def asked(platform, monkeypatch):  # noqa: F811
     """(the sandbox, this chat's waiting cards as a function), once a turn here asked the person."""
     from langchain_core.tools import tool
 
-    from row_bot import agent, sandbox_chat, sandboxes
+    from row_bot import agent, sandbox_chat, sandbox_use, sandboxes
     from row_bot.tools import browser_tool
     from tests.helpers.learning_turns import AgentTurns, ScriptedModel, asks, call, says
 
+    monkeypatch.setattr(sandbox_use, "_TOLD_NO", {})  # Every test's message has the same id here.
     box = _Sandbox()
     monkeypatch.setattr(sandboxes, "get", lambda _id: SimpleNamespace(sandbox_id="box-1", name="Demo",
                                                                       status="running"))

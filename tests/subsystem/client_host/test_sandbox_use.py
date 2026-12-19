@@ -113,13 +113,32 @@ def test_after_a_no_each_thing_it_waits_on_is_the_persons_own_card(person):
     assert person.talk.resolved == [("appr-1", True, None)], "what the person said, never Row-Bot's own decision"
     assert said.startswith("Approval: the person approved it.")
 
-    person.says = False
-    assert "don't ask about it again" in _answer(person), "a no is the answer, not a missing one"
-    person.asked.pop()
-    person.says = lambda card: "Let Row-Bot use" not in card["question"]
     _answer(person, "deny")
     assert [card["question"] for card in person.asked[2:]] == ["Demo sandbox asks: Send an email"], "the no holds"
     assert not sandbox_use.in_use(person.box)
+
+
+def test_what_the_person_didnt_approve_isnt_asked_again_until_they_write(person, monkeypatch):
+    """T57: told no, a model asked its sandbox's chat for the same thing again and again, each a new card here."""
+    email = "Demo sandbox asks: Send an email"
+    person.says = False
+    assert "That's their decision and nothing went wrong" in _answer(person)
+    _answer(person)
+    assert "they weren't asked again" in _answer(person)
+    assert [card["question"] for card in person.asked].count(email) == 1
+    assert person.talk.resolved == [("appr-1", False, None)] * 3
+
+    asks = person.talk.approval
+    monkeypatch.setattr(person.talk, "approval", lambda approval: {
+        **asks(approval), "reason": "To someone-else@example.test"})
+    _answer(person)
+    assert person.asked[-1]["description"] == "To someone-else@example.test", "anything else is asked about"
+    monkeypatch.setattr(person.talk, "approval", asks)
+
+    person.messages += (HumanMessage("Yes, send it", id="m2"),)
+    person.says = lambda card: "Let Row-Bot use" not in card["question"]
+    _answer(person)
+    assert person.asked[-1]["question"] == email and person.talk.resolved[-1] == ("appr-1", True, None)
 
 
 def test_a_no_holds_until_the_person_writes_again_and_a_yes_goes_on(person, monkeypatch):
@@ -296,7 +315,7 @@ def test_a_real_payment_there_is_the_persons_at_every_level(person):
     said = _answer(person)
 
     assert person.asked[-1]["app_only"] is True and "Teapots" in person.asked[-1]["description"]
-    assert person.talk.resolved[-1] == ("appr-1", False, None) and "not approved" in said
+    assert person.talk.resolved[-1] == ("appr-1", False, None) and "didn't approve it" in said
 
     person.mode = "block"
     count = len(person.asked), len(person.talk.resolved)

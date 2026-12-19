@@ -155,8 +155,8 @@ it.
 - **Row-Bot can use a sandbox for you** - ask it to do something in a sandbox, and it clicks, types and approves there
   itself. It asks you once per sandbox and chat, naming what the sandbox is connected to. After your yes there are no
   more cards for that sandbox, so commands it approves there run on this computer without asking. Real payments still
-  ask you. Say no and each request comes to you, as before. To take a yes back, choose **Stop Row-Bot using it** in the
-  sandbox's menu. (#1583)
+  ask you. Say no and each request comes to you, as before. To take a yes back, choose **Stop Row-Bot using it** in
+  the sandbox's menu. What you say no to isn't asked again until you write in the chat. (#1583)
 - **Send feels instant** - a sent message leaves the composer at once with its bubble. Only a slow send says it's
   sending, and a failed send puts your text back. (#1434)
 - **Changing a few lines of a file** - Row-Bot now edits part of a text file in place. The rest of the file, its
