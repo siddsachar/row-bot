@@ -299,15 +299,35 @@ def followup_after(conversation_id: str, reply: str, model_ref: str, *, headless
 _PENDING: dict[str, Followup] = {}
 
 
-def after_tool_turned_on(conversation_id: str, label: str) -> None:
-    """A tool turned on mid-turn reaches the model only in its next turn: Row-Bot starts that turn itself."""
-    if not conversation_id:
-        return
+def after_tool_turned_on(conversation_id: str, label: str) -> bool:
+    """A tool turned on mid-turn reaches the model only in its next turn: Row-Bot starts that turn itself.
+
+    False, and nothing is scheduled, where it starts none with that tool: a helper, a check in the background and a
+    ``row-bot run`` keep the tools they began with, and a chat app's next turn is the person's next message.
+    """
+    from row_bot.runtime.executions import current_execution
+
+    turn = current_execution()
+    if turn is None or not turn.followups or turn.conversation_id != conversation_id:
+        return False
     schedule(conversation_id, Followup(
         kind="carry_on",
         prompt=(f"This is Row-Bot, not the person: {label} is now on and ready. Carry on with what the "
                 "person asked, using it."),
         note=f"Carrying on with {label}"))
+    return True
+
+
+def no_next_turn(tool: str) -> str:
+    """What the model hears about *tool*, which this turn doesn't have, where Row-Bot starts no next turn itself."""
+    from row_bot.agent import get_active_runtime_context
+
+    if get_active_runtime_context().get("runtime_surface") == "channel":
+        return (f"This turn keeps the tools it began with, without {tool}: don't look for that now. The person's next "
+                "message brings it, so say in one short line that any message from them goes on with this; they "
+                "needn't ask again.")
+    return (f"This run keeps the tools it began with to its end, without {tool}: don't look for that here, and no later "
+            "message in it brings it. Finish with the tools you have, and say what couldn't be done without it.")
 
 
 def schedule(conversation_id: str, followup: Followup) -> None:
