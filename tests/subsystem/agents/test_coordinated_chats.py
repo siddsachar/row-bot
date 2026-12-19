@@ -1,0 +1,414 @@
+"""A chat that coordinates others (5.5.2): their results and failures come back by themselves, and a busy chat reads
+what another one sends at its next step.
+
+Real graph, checkpoints, projection and turns; each chat's model is scripted, so nothing calls a provider.
+"""
+from __future__ import annotations
+
+from contextlib import closing
+from pathlib import Path
+import threading
+import time
+from typing import Any
+
+from langchain_core.tools import tool
+import pytest
+
+from tests.contracts.client_platform.test_headless_lifecycle import command, platform  # noqa: F401
+from tests.helpers.learning_turns import AgentTurns, ScriptedModel, asks, call, says
+from tests.subsystem.agents.test_linked_conversations import settle
+
+pytestmark = pytest.mark.subsystem
+HERE, OTHER = "conversation-a", "conversation-b"
+
+
+class ChatModels(ScriptedModel):
+    """Each chat's own replies in order, by its id or name; an exception is raised. Requests are kept by chat."""
+
+    replies: dict[str, list[Any]] = {}
+    asked: dict[str, list[list[Any]]] = {}
+
+    def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+        from langchain_core.outputs import ChatGeneration, ChatResult
+
+        from row_bot import linked_conversations
+        from row_bot.runtime.executions import current_execution
+
+        chat = current_execution().conversation_id
+        name = chat if chat in self.replies else linked_conversations._name(chat)
+        self.asked.setdefault(name, []).append(list(messages))
+        reply = self.replies[name].pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+        return ChatResult(generations=[ChatGeneration(message=reply)])
+
+
+@pytest.fixture
+def chats(platform, monkeypatch):  # noqa: F811
+    """conversation-a and conversation-b with the real conversation tools, and a ``work`` tool that waits."""
+    from row_bot import agent, linked_conversations as linked, threads
+    from row_bot.application import client_platform, conversation_followups
+    from row_bot.tools.linked_conversations_tool import LinkedConversationsTool
+
+    monkeypatch.setattr(client_platform, "client_platform_service", platform)
+    conversation_followups._PENDING.clear()
+    linked._STARTS.clear()
+    linked._HELD.clear()
+    working, go_on = threading.Event(), threading.Event()
+
+    @tool
+    def work() -> str:
+        """Work for a while."""
+        working.set()
+        assert go_on.wait(20)
+        return "Worked."
+
+    model = ChatModels(responses=[], seen=[], replies={}, asked={})
+    AgentTurns(monkeypatch, model, [work, *LinkedConversationsTool().as_langchain_tools()], thread_id=HERE)
+    for chat in (HERE, OTHER):
+        threads._set_thread_model_override(chat, "fixture/model")
+    platform.stream_factory, platform.resume_factory = agent.stream_agent, agent.resume_stream_agent
+
+    class Chats:
+        def person(self, chat: str, text: str) -> None:
+            key = f"{chat}-{time.monotonic_ns()}"
+            platform.execute(owner_id="owner", idempotency_key=key, target=chat,
+                             command=command("conversation.submit", key, {
+                                 "text": text, "model_selection": {"provider_id": "fixture",
+                                                                   "model_ref": "fixture/model"}},
+                                 str(threads.get_thread_composer_context(chat)["client_revision"])))
+
+        def read(self, chat: str, step: int) -> str:
+            """What the chat's model was sent at its *step*-th request."""
+            return "\n".join(str(message.content) for message in model.asked[chat][step])
+
+        def came(self, chat: str, count: int = 1) -> list[str]:
+            """The messages from other chats that *chat* shows, once there are *count*."""
+            found: list[str] = []
+            for _ in range(800):
+                found = [row["blocks"][0]["text"] for row in platform.snapshot(chat)["rows"]
+                         if row.get("note") == "linked"]
+                if len(found) >= count:
+                    break
+                time.sleep(0.025)
+            return found
+
+        def queued(self, chat: str, count: int) -> None:
+            for _ in range(800):
+                with closing(linked._conn()) as conn:
+                    if conn.execute("SELECT COUNT(*) FROM conversation_links WHERE target_id = ? AND status = 'queued'",
+                                    (chat,)).fetchone()[0] == count:
+                        return
+                time.sleep(0.025)
+            raise AssertionError(f"{count} messages never waited for {chat}")
+
+        def as_tool_of(self, chat: str) -> None:
+            """What follows runs as a tool in a turn of *chat* would."""
+            monkeypatch.setattr(linked, "origin", lambda: linked.Origin(chat, "turn", chat))
+
+    found = Chats()
+    found.model, found.platform, found.working, found.go_on, found.linked = model, platform, working, go_on, linked
+    yield found
+    go_on.set()
+
+
+def start(title: str, call_id: str = "c1", **args: Any) -> dict[str, Any]:
+    return call("conversation_start", call_id, title=title, message=f"Write {title}.", **args)
+
+
+def test_a_started_chats_result_comes_back_by_itself(chats):
+    chats.model.replies = {HERE: [asks(start("Part 1")), says("Started."), says("Part 1 is in.")],
+                           "Part 1": [says("Part 1 is in part1.md.")]}
+    chats.person(HERE, "Coordinate this")
+
+    assert chats.came(HERE) == ["Part 1 is in part1.md."]
+    settle(chats.platform, HERE)
+    assert "can't approve anything for the person" in chats.read(HERE, 2)
+    assert chats.came(chats.linked.links(HERE)[0]["conversation_id"]) == ["Write Part 1."], \
+        "the result asks for no answer"
+
+
+def test_a_chat_started_only_for_the_person_brings_nothing_back(chats):
+    chats.model.replies = {HERE: [asks(start("Diary", report=False)), says("Started.")], "Diary": [says("Hello.")]}
+    chats.person(HERE, "Start me a diary chat")
+    settle(chats.platform, HERE)
+    settle(chats.platform, chats.linked.links(HERE)[0]["conversation_id"], HERE)
+    assert len(chats.model.asked[HERE]) == 2
+
+
+def test_a_chat_that_fails_says_so_once(chats):
+    chats.model.replies = {HERE: [asks(start("Part 1")), says("Started."), says("Part 1 failed.")],
+                           "Part 1": [ValueError("The model isn't loaded")]}
+    chats.person(HERE, "Coordinate this")
+
+    [line] = chats.came(HERE)
+    settle(chats.platform, HERE)
+    assert line.startswith("It didn't finish, so there is no answer: ")
+    assert len(chats.model.asked[HERE]) == 3
+
+
+def test_a_chat_the_person_stops_says_so(chats):
+    chats.model.replies = {HERE: [asks(start("Part 1")), says("Started."), says("Part 1 was stopped.")],
+                           "Part 1": [asks(call("work", "w1")), says("Never said.")]}
+    chats.person(HERE, "Coordinate this")
+    assert chats.working.wait(10)
+    chats.platform.stop_conversation(chats.linked.links(HERE)[0]["conversation_id"])
+    chats.go_on.set()
+
+    assert chats.came(HERE) == ["It was stopped before it answered."]
+
+
+def test_a_busy_chat_reads_a_message_at_its_next_step_and_its_reply_goes_back(chats):
+    from row_bot import threads
+    from row_bot.approval_review import person_messages
+
+    chats.model.replies = {OTHER: [asks(call("work", "w1")), says("Done, in blue.")],
+                           HERE: [asks(call("conversation_send", "s1", conversation=OTHER, message="Use blue.")),
+                                  says("Told it."), says("It used blue.")]}
+    chats.person(OTHER, "Draw the chart")
+    assert chats.working.wait(10)
+    chats.person(HERE, "Tell the other chat to use blue")
+    chats.queued(OTHER, 1)
+    chats.go_on.set()
+
+    assert chats.came(HERE) == ["Done, in blue."]
+    assert chats.came(OTHER) == ["Use blue."]
+    assert "Use blue." in chats.read(OTHER, 1) and "not from the person" in chats.read(OTHER, 1)
+    assert len(chats.model.asked[OTHER]) == 2, "read in the turn under way, not in one of its own"
+    assert person_messages(threads.get_latest_checkpoint_messages(OTHER)) == ("Draw the chart",)
+
+
+def test_results_that_arrive_while_the_coordinator_works_are_read_together(chats):
+    parts = ["Part 1", "Part 2", "Part 3"]
+    chats.model.replies = {
+        HERE: [asks(*(start(part, f"c{n}") for n, part in enumerate(parts))), asks(call("work", "w1")),
+               says("All three are in.")],
+        **{part: [says(f"{part} is written.")] for part in parts}}
+    chats.person(HERE, "Coordinate this")
+    assert chats.working.wait(10)
+    chats.queued(HERE, 3)
+    chats.go_on.set()
+    settle(chats.platform, HERE)
+
+    assert sorted(chats.came(HERE, 3)) == [f"{part} is written." for part in parts]
+    assert all(f"{part} is written." in chats.read(HERE, 2) for part in parts)
+    assert len(chats.model.asked[HERE]) == 3, "one turn read them all"
+
+
+def test_the_result_is_what_the_chat_ends_with_not_the_step_it_announces(chats, monkeypatch):
+    from row_bot.application import conversation_followups
+
+    monkeypatch.setattr(conversation_followups, "_still_working", lambda *_args, **_kwargs: True)
+    chats.model.replies = {HERE: [asks(start("Part 1")), says("Started."), says("Part 1 is in.")],
+                           "Part 1": [says("I have the outline. Next I'll write the file."), says("It's in part1.md.")]}
+    chats.person(HERE, "Coordinate this")
+    assert chats.came(HERE) == ["It's in part1.md."]
+
+
+def test_a_chat_whose_agents_still_work_answers_when_they_end(chats, monkeypatch):
+    from row_bot import agent_orchestrator as orchestrator, agent_runs
+    from row_bot.runtime.executions import current_execution
+
+    def asks_an_agent(self, messages, **kwargs):  # The turn starts an agent before it replies.
+        turn = current_execution()
+        if turn is not None and turn.conversation_id == OTHER:
+            group = orchestrator.create_or_get_orchestration(
+                parent_thread_id=OTHER, parent_generation_id=turn.generation_id, root_objective="Find music.",
+                model_ref="fixture/model", approval_mode="block", runtime_surface="normal_chat",
+                orchestration_version=2)
+            agent_runs.create_agent_run(run_id="helper", status="running", parent_thread_id=OTHER,
+                                        thread_id="helper-thread", prompt="Find it", model_override="fixture/model")
+            orchestrator.register_member(group["id"], "helper", required=True)
+        return generate(self, messages, **kwargs) if turn is not None else late(messages)
+
+    def late(_messages):
+        from langchain_core.outputs import ChatGeneration, ChatResult
+        return ChatResult(generations=[ChatGeneration(message=says("The music is piano."))])
+
+    generate = ChatModels._generate
+    monkeypatch.setattr(ChatModels, "_generate", asks_an_agent)
+    chats.model.replies = {HERE: [asks(call("conversation_send", "s1", conversation=OTHER, message="Find music.")),
+                                  says("Asked."), says("Piano it is.")],
+                           OTHER: [says("I asked an agent to look.")]}
+    chats.person(HERE, "Ask the other chat for music")
+    for _ in range(400):
+        if chats.model.asked.get(OTHER) and not chats.platform.registry.active(OTHER):
+            break
+        time.sleep(0.025)
+    agent_runs.finish_agent_run("helper", "completed", summary="Piano.")
+
+    assert chats.came(HERE) == ["The music is piano."]
+
+
+def test_after_a_restart_the_coordinator_hears_of_results_that_were_due(chats):
+    chats.model.replies = {HERE: [says("Part 1 has to run again."), says("Noted.")]}
+    chats.linked._insert(source_id=HERE, target_id=OTHER, kind="message", status="running", message="Write Part 1.",
+                         hops=1, reply_expected=1, generation_id="the-turn-that-was-lost")
+    chats.linked.recover(chats.platform)
+
+    assert chats.came(HERE) == ["It didn't finish, so there is no answer: Row-Bot closed while it worked."]
+    settle(chats.platform, HERE, OTHER)
+    chats.linked.recover(chats.platform)
+    settle(chats.platform, HERE, OTHER)
+    assert len(chats.model.asked[HERE]) == 1, "once"
+
+
+def test_a_chat_another_one_started_starts_none_until_the_person_writes_there(chats):
+    chats.model.replies = {
+        HERE: [asks(start("Part 1")), says("Started."), says("Part 1 is in.")],
+        "Part 1": [asks(start("Part 1b")), says("I need another chat."), asks(start("Part 1b", "c2")), says("Started it.")],
+        "Part 1b": [says("Part 1b is in.")]}
+    chats.person(HERE, "Coordinate this")
+    chats.came(HERE)
+    part = chats.linked.links(HERE)[0]["conversation_id"]
+    settle(chats.platform, HERE, part)
+    assert chats.linked.links(part) == []
+
+    chats.person(part, "Yes, start it")
+    settle(chats.platform, part)
+    assert [link["title"] for link in chats.linked.links(part)] == ["Part 1b"]
+
+
+# --- Looking into another chat, stopping one, and the list ---------------------------------------------
+
+
+def test_a_working_chat_is_read_with_the_step_it_is_on_and_its_last_messages(chats):
+    chats.model.replies = {OTHER: [asks(call("work", "w1"), content="On it."), says("Drawn.")]}
+    chats.person(OTHER, "Draw the chart")
+    assert chats.working.wait(10)
+    chats.as_tool_of(HERE)
+
+    seen = chats.linked.read(OTHER)
+    chats.go_on.set()
+    settle(chats.platform, OTHER)
+
+    assert "working since" in seen and "using work" in seen
+    assert seen.endswith("Person: Draw the chart\n\nRow-Bot: On it.")
+    assert chats.linked.read(OTHER, 1).endswith("\n\nRow-Bot: Drawn.") and ": done since" in chats.linked.read(OTHER, 1)
+
+
+def test_nothing_of_an_incognito_chat_is_read_and_it_takes_no_message(chats):
+    from row_bot import threads
+
+    chats.model.replies = {OTHER: [says("It's the blue folder.")]}
+    chats.person(OTHER, "Where is the secret plan?")
+    settle(chats.platform, OTHER)
+    threads.set_thread_incognito(OTHER, True)
+    chats.as_tool_of(HERE)
+
+    seen = chats.linked.read(OTHER)
+    assert "incognito" in seen and "working" not in seen and "blue" not in seen
+    with pytest.raises(chats.linked.LinkError, match="incognito"):
+        chats.linked.send(OTHER, "What's the plan?")
+
+
+def test_a_chat_stops_one_it_started_at_once_and_hears_nothing_more_of_it(chats, monkeypatch):
+    from row_bot.tools import approval_gate
+
+    monkeypatch.setattr(approval_gate, "gate_action", lambda *_a, **_k: pytest.fail("Its own chat needs no approval"))
+    chats.model.replies = {HERE: [asks(start("Part 1")), says("Started.")],
+                           "Part 1": [asks(call("work", "w1")), says("Never said.")]}
+    chats.person(HERE, "Coordinate this")
+    assert chats.working.wait(10)
+    chats.as_tool_of(HERE)
+    part = chats.linked.links(HERE)[0]["conversation_id"]
+    for _ in range(400):
+        if not chats.platform.registry.active(HERE):
+            break
+        time.sleep(0.025)
+
+    assert chats.linked.stop("Part 1", "The plan changed").startswith("Stopped “Part 1”.")
+    chats.go_on.set()
+    settle(chats.platform, HERE, part)
+
+    assert chats.linked.links(HERE)[0]["state"] == "stopped"
+    assert len(chats.model.asked[HERE]) == 2, "it stopped the chat itself: no line about it comes back"
+    assert chats.linked.stop("Part 1") == "“Part 1” isn't working on anything."
+
+
+@pytest.mark.parametrize("refusal", [None, "Action cancelled by user."])
+def test_stopping_a_chat_it_did_not_start_needs_an_approval(chats, monkeypatch, refusal):
+    from row_bot.tools import approval_gate
+
+    asked: list[dict[str, Any]] = []
+    monkeypatch.setattr(approval_gate, "gate_action", lambda payload, **_: asked.append(payload) or refusal)
+    chats.model.replies = {OTHER: [asks(call("work", "w1")), says("Drawn.")]}
+    chats.person(OTHER, "Draw the chart")
+    assert chats.working.wait(10)
+    chats.as_tool_of(HERE)
+
+    said = chats.linked.stop(OTHER, "It's the wrong chart")
+    chats.go_on.set()
+    settle(chats.platform, OTHER)
+
+    assert asked[0]["question"] == "Stop “Draw the chart”?" and asked[0]["description"] == "It's the wrong chart"
+    stopped = chats.model.asked[OTHER][1:] == []
+    assert stopped is (refusal is None) and (said == refusal or said.startswith("Stopped"))
+
+
+def test_the_list_says_what_each_chat_does_what_it_waits_on_and_what_it_said_last(chats):
+    from row_bot.tasks import create_approval_request
+
+    chats.model.replies = {OTHER: [says("The total is 42.")]}
+    chats.as_tool_of(HERE)
+    chats.linked.send(OTHER, "Add these up.", reply=False)
+    settle(chats.platform, OTHER)
+    asks_for = chats.linked.start("Order", "Order the part.", propose=True)
+    assert [(link["title"], link["state"], link.get("last")) for link in chats.linked.links(HERE)] == [
+        ("Order", "proposed", None), (OTHER, "done", "The total is 42.")]
+    assert asks_for["proposed"]
+
+    create_approval_request("run", "", "conversation", "It runs npm install.", resume_kind="conversation",
+                            source_thread_id=OTHER, approval_payload_json={"interrupt": [
+                                {"tool": "run_command", "question": "Run “npm install”?", "description": "Runs it."}]})
+    [other] = [link for link in chats.linked.links(HERE) if link["title"] == OTHER]
+    assert (other["state"], other["waits_on"]) == ("waiting", "Run “npm install”?")
+
+
+def test_a_chat_and_the_ones_it_started_may_message_each_other_longer_before_the_person_is_asked(chats, monkeypatch):
+    from row_bot.tools import approval_gate
+
+    asked: list[str] = []
+    monkeypatch.setattr(approval_gate, "person_approval",
+                        lambda payload, **_: asked.append(payload["description"]) or (True, ""))
+    chats.model.replies = {OTHER: [says("Noted.")] * 4}
+    linked = chats.linked
+    linked._insert(source_id=HERE, target_id=OTHER, kind="started", status="working", title="Other")
+    came = linked._insert(source_id=OTHER, target_id=HERE, kind="reply", status="done", message="Part 1.",
+                          hops=linked.MAX_OWN_HOPS - 1, generation_id="turn")
+    chats.as_tool_of(HERE)
+
+    linked.send(OTHER, "One more.", reply=False)
+    assert asked == []
+    linked._update(came["id"], hops=linked.MAX_OWN_HOPS)
+    linked.send(OTHER, "And another.", reply=False)
+    linked.send(OTHER, "And the last.", reply=False)
+    assert len(asked) == 1 and "40 times" in asked[0], "their yes holds for the rest of the turn"
+    settle(chats.platform, OTHER)
+
+
+def test_a_started_chat_works_in_the_same_code_folder_or_in_its_own_copy(chats, tmp_path_factory):
+    import subprocess
+
+    from row_bot.conversation_resources import bind, list_bindings
+    from row_bot.developer.storage import add_or_update_local_workspace, get_workspace
+
+    folder = tmp_path_factory.mktemp("s") / "site"  # Short: Git limits a worktree's path on Windows.
+    folder.mkdir()
+    for args in (["init", "-q"], ["config", "user.email", "a@example.com"], ["config", "user.name", "A"],
+                 ["commit", "-q", "--allow-empty", "-m", "Start"]):
+        subprocess.run(["git", *args], cwd=folder, check=True)
+    (folder / "index.html").write_text("Hello", encoding="utf-8")
+    workspace = add_or_update_local_workspace(str(folder))
+    bind(HERE, "workspace", workspace.id, role="primary", expected_revision=list_bindings(HERE).revision)
+    chats.model.replies = {"Menu": [says("Done.")], "Footer": [says("Done.")]}
+    chats.as_tool_of(HERE)
+
+    same = chats.linked.start("Menu", "Write the menu.", report=False)["conversation_id"]
+    own = chats.linked.start("Footer", "Write the footer.", report=False, own_copy=True)["conversation_id"]
+    settle(chats.platform, same, own)
+
+    [shared], [copied] = list_bindings(same).bindings, list_bindings(own).bindings
+    assert shared.resource_id == workspace.id
+    copy = get_workspace(copied.resource_id)
+    assert copy.path != workspace.path and (Path(copy.path) / "index.html").is_file()

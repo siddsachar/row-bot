@@ -621,12 +621,8 @@ class ClientPlatformService:
                 else {}
             )
             if linked:
-                # A message from another conversation (5.3.1 C): the chat shows it with where it came from, the
-                # model reads it fenced. Its note keeps it from ever counting as the person's request.
-                public_metadata = {"platform_public_content": linked["text"], "platform_note": "linked",
-                                   "row_bot_ui": {"linked_from": {
-                                       "id": linked["id"], "title": linked["title"],
-                                       "kind": "reply" if linked.get("reply") else "message"}}}
+                from row_bot.linked_conversations import shown_as  # A message from another conversation (5.3.1 C).
+                public_metadata = shown_as(linked["id"], linked["title"], linked["text"], reply=bool(linked.get("reply")))
             elif note:
                 # A server-started follow-up: the transcript shows the note,
                 # the model reads the prompt.
@@ -2025,6 +2021,9 @@ class ClientPlatformService:
             paused_generation = str((approval_context or {}).get("paused_generation_id") or "")
             linked_conversations.goes_on(conversation_id, generation_id=generation_id, paused=paused_generation)
             turn_goes_on(conversation_id, generation_id=generation_id, paused=paused_generation)
+        elif followup is not None and followup.goes_on_from:
+            from row_bot import linked_conversations
+            linked_conversations.goes_on(conversation_id, generation_id=generation_id, paused=followup.goes_on_from)
         if not resume and frozen_context is None and queue_record is None and followup is None and command_id:
             from row_bot.application.conversation_drafts import consume_admitted_draft
             try:
@@ -2153,6 +2152,9 @@ class ClientPlatformService:
                             client_queue.acknowledge_consumed(handle)
                         self.observe_event(conversation_id, event, handle)
                         _buddy_follows(conversation_id, event, handle)
+                        if event[0] == "tool_call":
+                            from row_bot.coordinated_chats import note_step
+                            note_step(handle, event[1])
                         if event[0] == "token":
                             piece = str(event[1] or "") if len(event) > 1 else ""
                             last_reply += piece
@@ -2234,7 +2236,8 @@ class ClientPlatformService:
                     # The reply to a message from another conversation goes back to it, and the next waiting
                     # message starts here (5.3.1 C).
                     from row_bot.linked_conversations import after_turn as after_linked_turn
-                    after_linked_turn(conversation_id, generation_id=generation_id, status=status, reply=final_text)
+                    after_linked_turn(conversation_id, generation_id=generation_id, status=status, reply=final_text,
+                                      reason=sign_in or error_text)
                 from row_bot.application.conversation_naming import after_turn
                 after_turn(self, conversation_id, status=status, reply=final_text, model_ref=model_ref)
         def start_failed(_exc: BaseException) -> None:

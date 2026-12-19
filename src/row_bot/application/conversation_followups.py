@@ -283,6 +283,8 @@ class Followup:
     # Which carry-on in a row this is (1 for the first). A repeat needs the check's clear YES (``strict``).
     depth: int = 0
     strict: bool = False
+    # The turn this one goes on from: what other conversations asked it is answered by this one's reply.
+    goes_on_from: str = ""
 
 
 def _still_working(conversation_id: str, reply: str, model_ref: str, *, unchecked: bool,
@@ -463,7 +465,11 @@ def after_finish(service: Any, handle: Any, status: str) -> None:
         # waits and runs after their answer turn, once the goal is active again.
         schedule(conversation_id, followup)
         return
+    if followup.kind in {"carry_on", "resource"}:
+        followup = replace(followup, goes_on_from=handle.generation_id)
     if followup.check_reply:
+        from row_bot import linked_conversations
+        linked_conversations.hold(handle.generation_id)
         # The check asks a model, so it runs on its own thread: this one holds the command lock (S1).
         _schedule(0, lambda: _carry_on_if_still_working(service, handle, followup))
         return
@@ -473,17 +479,21 @@ def after_finish(service: Any, handle: Any, status: str) -> None:
 
 def _carry_on_if_still_working(service: Any, handle: Any, followup: Followup) -> None:
     """Start the carry-on turn the word rule found, if the chat's model agrees the reply stopped mid-work."""
-    conversation_id = handle.conversation_id
-    if not _still_working(conversation_id, followup.check_reply, handle.model_ref, unchecked=followup.unchecked,
-                          strict=followup.strict):
-        return  # Done, or handing over to the person: nothing to carry on.
+    from row_bot import linked_conversations
     from row_bot.application.client_platform import _COMMAND_LOCK
 
-    with _COMMAND_LOCK:
-        if service.registry.active(conversation_id) or pending(conversation_id) is not None:
-            return  # The person wrote in the meantime: their message goes first.
-        start(service, conversation_id, followup, model_ref=handle.model_ref,
-              runtime_surface=handle.runtime_surface)
+    conversation_id = handle.conversation_id
+    try:
+        if not _still_working(conversation_id, followup.check_reply, handle.model_ref, unchecked=followup.unchecked,
+                              strict=followup.strict):
+            return  # Done, or handing over to the person: nothing to carry on.
+        with _COMMAND_LOCK:
+            if service.registry.active(conversation_id) or pending(conversation_id) is not None:
+                return  # The person wrote in the meantime: their message goes first.
+            start(service, conversation_id, followup, model_ref=handle.model_ref,
+                  runtime_surface=handle.runtime_surface)
+    finally:  # Nothing when it goes on: the next turn answers then.
+        linked_conversations.ends_here(conversation_id, handle.generation_id)
 
 
 # ------------------------------------------------------------------ goals

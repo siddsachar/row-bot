@@ -318,6 +318,15 @@ async def _continue_goals_after_restart() -> None:
         logger.info("Continued %d goal(s) after the restart", continued)
 
 
+async def _recover_linked_conversations() -> None:
+    """What conversations still owed each other when Row-Bot closed: due results and waiting messages."""
+
+    from row_bot.application.client_platform import client_platform_service
+    from row_bot.linked_conversations import recover
+
+    await asyncio.to_thread(recover, client_platform_service)
+
+
 async def _continue_after_computer_use_setup() -> None:
     """After Row-Bot restarted for a macOS permission, the chat that waited for computer use carries on."""
 
@@ -1261,6 +1270,10 @@ async def _run_startup_sequence():
     _schedule_background_task(
         _continue_goals_after_restart(),
         name="row-bot-goal-continuation",
+    )
+    _schedule_background_task(
+        _recover_linked_conversations(),
+        name="row-bot-linked-conversations",
     )
     _schedule_background_task(
         _continue_after_computer_use_setup(),

@@ -180,7 +180,7 @@ def test_a_turn_that_ends_before_its_start_is_recorded_answers_once(linked, plat
     assert len(fake.prompts) == 2, "conversation-b answered once and its reply woke the sender once"
 
 
-def test_a_busy_conversation_gets_the_message_after_its_turn(linked, platform, monkeypatch):  # noqa: F811
+def test_a_busy_conversation_gets_a_message_its_turn_did_not_reach_after_it(linked, platform, monkeypatch):  # noqa: F811
     fake = Recording(reply("Done."), reply("Good."))
     platform.stream_factory = fake.stream
     busy = {"conversation-b"}
@@ -189,7 +189,7 @@ def test_a_busy_conversation_gets_the_message_after_its_turn(linked, platform, m
                         lambda *given: ["turn"] if given and given[0] in busy else real_active(*given))
 
     sent = linked.send("conversation-b", "When you're free: check the build.")
-    assert "it's busy, so it gets the message when its current turn ends" in sent and fake.prompts == []
+    assert "it's busy, so it reads the message at its next step" in sent and fake.prompts == []
 
     busy.clear()  # The person's turn there ended.
     linked.after_turn("conversation-b", generation_id="", status="completed", reply="")
@@ -306,14 +306,14 @@ def test_an_answer_whose_turn_could_not_start_can_be_given_again_and_the_chain_h
     assert any("That's where it stands." in text for text in said(platform, "conversation-b"))
 
 
-def test_a_turn_starts_at_most_three_conversations_and_proposes_the_rest(linked, platform):  # noqa: F811
-    platform.stream_factory = Recording(*(reply(f"Started {n}.") for n in range(3))).stream
-    started = [linked.start(f"Task {n}", f"Do task {n}.")["conversation_id"] for n in range(3)]
+def test_a_turn_starts_at_most_five_conversations_and_proposes_the_rest(linked, platform):  # noqa: F811
+    platform.stream_factory = Recording(*(reply(f"Started {n}.") for n in range(5))).stream
+    started = [linked.start(f"Task {n}", f"Do task {n}.", report=False)["conversation_id"] for n in range(5)]
     settle(platform, *started)
 
-    with pytest.raises(linked.LinkError, match="at most 3"):
-        linked.start("Task 4", "Do task 4.")
-    proposal = linked.start("Task 4", "Do task 4.", propose=True)
+    with pytest.raises(linked.LinkError, match="at most 5"):
+        linked.start("Task 6", "Do task 6.")
+    proposal = linked.start("Task 6", "Do task 6.", propose=True)
     assert (proposal["proposed"], proposal["state"], proposal["conversation_id"]) == (True, "proposed", None)
 
 
