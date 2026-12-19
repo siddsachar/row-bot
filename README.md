@@ -1,102 +1,84 @@
 <p align="center">
-  <img src="docs/row_bot_glyph_256.png" alt="Row-Bot" width="180">
+  <img src="docs/row_bot_glyph_256.png" alt="Row-Bot" width="110">
 </p>
 
 <h1 align="center">Row-Bot</h1>
 
-<p align="center"><sub>(formerly Thoth)</sub></p>
+<p align="center"><b>The local-first AI agent that gets real work done.</b></p>
+
+<p align="center"><sub>formerly Thoth</sub></p>
+
+<p align="center">
+  <a href="https://row-bot.ai/#install-desktop"><img src="https://img.shields.io/badge/Download-Windows-4F78A4?style=for-the-badge" alt="Download for Windows"></a>
+  <a href="https://row-bot.ai/#install-desktop"><img src="https://img.shields.io/badge/Download-macOS-4F78A4?style=for-the-badge" alt="Download for macOS"></a>
+  <a href="#install"><img src="https://img.shields.io/badge/Install-Linux-4F78A4?style=for-the-badge" alt="Install on Linux"></a>
+  <a href="https://row-bot.ai/docs/operations/docker"><img src="https://img.shields.io/badge/Run-Docker-4F78A4?style=for-the-badge" alt="Run with Docker"></a>
+</p>
 
 <p align="center">
    <a href="https://github.com/siddsachar/row-bot/releases"><img src="https://img.shields.io/github/v/release/siddsachar/row-bot?style=flat&label=release&color=4F78A4" alt="Release"></a>
    <a href="https://github.com/siddsachar/row-bot/actions/workflows/ci.yml"><img src="https://github.com/siddsachar/row-bot/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
    <a href="LICENSE"><img src="https://img.shields.io/github/license/siddsachar/row-bot?style=flat" alt="License"></a>
-   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-4F78A4?style=flat" alt="Platform">
 </p>
 
-Row-Bot is a local-first desktop AI assistant for doing real work with models,
-memory and tools. You talk to it in conversations; it remembers what matters in
-a local knowledge graph, works in the files, code folders, designs, workflows
-and channels you give it, delegates to focused agents, tells you at a good
-moment what needs you, and asks before anything risky. It thinks with your
-ChatGPT, Claude or Grok plan, a provider API key, OpenRouter's free models, or
-models on your own computer ([Ollama](https://ollama.com/), LM Studio, vLLM or
-llama.cpp, or one Row-Bot downloads for you), and keeps your data on your
-machine. One React app serves the desktop window, browsers, phones and server
-mode.
-
+<!-- VIDEO TBD: a 60-second demo (GIF or MP4) goes here. Until then the screenshot stands in. -->
 <p align="center">
   <img src="docs-site/static/img/screenshots/real-ui/app-shell-overview.png" alt="Row-Bot on Home › Overview" width="900">
 </p>
 
-## Features
+Row-Bot is a desktop AI assistant that does the work, not just the talking:
+it researches, writes, codes, builds decks and runs your workflows, with
+memory and tools, on your own computer.
 
-- **Conversations that do the work** - ask for a deck, an app or a report and
-  Row-Bot creates the design or code folder and keeps working in it; setup
-  cards turn on a missing tool or connect an app in place. Answers can hold
-  sortable tables, charts, checklists and reply buttons; edit and resend a
-  message, or fork a chat from any reply.
-- **Proactive Row-Bot** - notices what needs you (a reply you're waiting on, a
-  promise you made, a meeting in 10 minutes with a brief ready, a workflow
-  that failed) and tells you at a natural break, quiet by default and never
-  during quiet hours; an editable morning brief; `/watch` keeps an eye on a
-  command, a page or a question and speaks up only when it changes.
-- **Goals and agents** - goals that keep going until done, can name a check
-  that proves it, and pause when they stop making progress; delegated agents
-  with their own conversations, Stop and Message; reusable agent profiles.
-- **Approvals wherever you are** - risky actions wait for Approve or Deny in
-  the conversation, on Home, in the attention indicator, in Buddy, on your
-  phone or on a connected channel; Always allow saves a rule for a routine
-  action, and the Activity log lists every action and who allowed it.
-- **Learning** - Row-Bot learns from your corrections, stopped replies and
-  failed steps, on this computer. In quiet hours it drafts a lesson, a way of
-  working or a skill fix, tests it on work it hasn't seen, and offers only a
-  change that does better; it asks first by default, and Undo takes one back.
-  It never changes approvals, tools or spending. Optionally it trains a
-  personal model on your work, on an NVIDIA card or in your own Hugging Face
-  account, and asks before using it.
-- **Memory and knowledge** - a personal knowledge graph that brings up only
-  what your message is about and keeps facts current; import what ChatGPT,
-  Claude, Gemini and other assistants remember about you; Review memory
-  suggests what to keep, merge or remove, with undo; Dream Cycle refinement,
-  documents, and an Obsidian-compatible wiki vault.
-- **Design and code panels** - decks, documents and mockups with Present,
-  Review, export (PDF, HTML, PNG, PPTX) and publish; code folders with
-  changes, files, Git, pull requests, checks, an interactive terminal and an
-  optional Docker sandbox.
-- **Videos and media** - a video studio in the chat: a storyboard to approve
-  first, clips, photos, recordings and AI shots mixed in one film with one
-  look, music made to its length, captions timed to the words, a finished
-  check on every video and a kit ready to publish; finished pictures, videos
-  and files show large, named by their title, with working files folded away.
-- **Workflows** - scheduled, webhook and chained runs with approvals, delivery
+- **Your data stays on your computer.** Conversations, memory and settings
+  live in a local folder. There's no Row-Bot account, and your messages go only
+  to the model you choose.
+- **A local model with no account and no key.** Row-Bot downloads llama.cpp
+  and a Qwen model that fits your graphics card, or uses Ollama, LM Studio,
+  vLLM or your own llama.cpp server.
+- **Or the plan you already pay for.** Sign in with ChatGPT or Grok, use your
+  Claude plan through Claude Code, or bring an API key from OpenAI, Anthropic,
+  Google, OpenRouter and others.
+- **It keeps going.** Goals keep working until they're done (and can name the
+  check that proves it), agents take on pieces of the job, and workflows run
+  on a schedule or a webhook, with approvals that reach your phone.
+- **It brings your memory with it.** Import what ChatGPT, Claude, Gemini or
+  Grok know about you, then review what to keep.
+
+**Switching from OpenClaw or Hermes?** Row-Bot finds them on first launch and
+brings over their memories, persona, skills, MCP servers and main model.
+[How the import works](https://row-bot.ai/docs/operations/#import-from-another-assistant) ·
+[Coming from Hermes](https://row-bot.ai/docs/getting-started/coming-from-hermes)
+
+## What it does
+
+- **Conversations that do the work**: ask for a deck, an app or a report and
+  Row-Bot makes the design or code folder and keeps working in it. Answers can
+  hold tables, charts, checklists and reply buttons.
+- **Goals and agents**: goals keep going until done and pause when they stop
+  making progress; delegated agents run in their own conversations.
+- **Workflows**: scheduled, webhook and chained runs, with approvals, delivery
   to channels and run history.
-- **Apps and skills** - connect services such as GitHub, Notion, Linear or
-  Stripe from one catalog in about a minute (sign in, paste a key, or run a
-  program on this computer), choose what each may do, and switch apps per chat
-  with + › Apps or an @mention; add skills from featured catalogs and use them
-  with their /name, show Row-Bot a task in its browser and it drafts a skill
-  from your steps, or save a job it just did as one.
-- **Tools** - web search, files, shell, Row-Bot's own browser, opt-in Computer
-  Use on Windows and macOS, Gmail, Calendar, Outlook and X, image and video
-  generation and editing, and custom tools.
-- **Talk like a person** - one tap on Talk and Row-Bot listens hands-free,
-  answers as its first sentence is ready, stops when you talk over it and says
-  what it's doing while it works, with the same tools, memory and approvals as
-  typed chat. Share your camera or screen while you talk, say "Hey Row-Bot" to
-  start, and speak in your own language. It runs on this computer (Whisper, a
-  faster streaming speech model and Kokoro) or with cloud speech and Live voice
-  (OpenAI Realtime, Gemini Live, Grok Voice) on your own keys.
-- **Channels** - Telegram, WhatsApp, Discord, Slack and SMS, with voice notes
-  answered by voice notes.
-- **Help and health checks** - ask Row-Bot how to do something and it answers
-  from its own guides for your version, offline, with each setting linked;
-  Monitor runs health checks by itself, with one fix per problem, and
-  Insights suggest improvements.
-- **Devices and remote access** - connect a phone or another computer with a
-  QR code over Tailscale, your Wi-Fi or a public link; on a phone, a tab bar,
-  sheets and opt-in notifications when Row-Bot waits for you; a living
-  Buddy desktop pet on Windows and macOS, from 20 built-in Buddies or one
-  painted from your description; backup and restore of your profile.
+- **Proactive Row-Bot**: tells you at a good moment what needs you, quiet by
+  default; a morning brief; `/watch` a command, page or question.
+- **Approvals wherever you are**: risky actions wait for Approve or Deny in the
+  chat, on Home, on your phone or a channel; the Activity log lists who allowed
+  what.
+- **Memory and knowledge**: a local knowledge graph that brings up only what
+  your message is about, documents, Dream Cycle and an Obsidian-compatible wiki
+  vault.
+- **Learning**: learns from your corrections on this computer, tests a fix on
+  work it hasn't seen, and asks before using it.
+- **Design, code and video**: decks, documents and mockups with export and
+  publish; code folders with Git, pull requests and a terminal; a video studio
+  in the chat.
+- **Apps, skills and tools**: connect GitHub, Notion, Linear, Stripe and more;
+  skills by `/name`; web search, files, shell, its own browser, and opt-in
+  Computer Use on Windows and macOS.
+- **Talk like a person**: hands-free voice with the same tools and approvals,
+  on this computer or with cloud voices on your own keys.
+- **Channels and devices**: Telegram, WhatsApp, Discord, Slack and SMS; your
+  phone by QR code; a Buddy desktop pet on Windows and macOS.
 
 ## Platforms
 
