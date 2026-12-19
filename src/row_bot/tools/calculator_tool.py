@@ -2,15 +2,29 @@
 
 from __future__ import annotations
 
+import ast
 import calendar
 import math
 from datetime import date, datetime, timedelta
+from decimal import Decimal
 
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, Field
 
 from row_bot.tools.base import BaseTool
 from row_bot.tools import registry
+
+
+def _sum(first: object, *rest: object, start: object = 0) -> object:
+    """The total of a list, or of the numbers given one by one, as a person adds them up (0.1 three times is 0.3)."""
+    items = [*first, *rest] if isinstance(first, (list, tuple)) else [first, *rest]
+    if start != 0:
+        items.append(start)
+    if any(isinstance(item, float) for item in items) and all(
+            isinstance(item, (int, float)) and math.isfinite(item) for item in items):
+        return float(sum(Decimal(str(item)) for item in items))
+    return sum(items)
+
 
 # Functions exposed to the expression evaluator
 _MATH_FUNCTIONS = {
@@ -19,7 +33,7 @@ _MATH_FUNCTIONS = {
     "round": round,
     "min": min,
     "max": max,
-    "sum": sum,
+    "sum": _sum,
     "int": int,
     "float": float,
     # Powers & roots
@@ -121,6 +135,8 @@ def _format(result: object) -> str:
     if isinstance(result, timedelta):
         hours = result.seconds / 3600
         return f"{result.days} days" + (f" {hours:g} hours" if hours else "")
+    if isinstance(result, tuple):
+        return f"[{', '.join(_format(item) for item in result)}]"
     # Avoid a trailing .0 for integers
     if isinstance(result, float) and result.is_integer() and abs(result) < 1e15:
         return str(int(result))
@@ -136,22 +152,56 @@ _MATH_NAMES = {
 }
 
 
+_LOOPS = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
+
+
 class _CalculateInput(BaseModel):
     # The date functions are listed in the tool description; every function is in math_guide.
-    expression: str = Field(description="e.g. '2 ** 10' or 'days_between(today(), \"2026-12-25\")'.")
+    expression: str = Field(description="e.g. '2 ** 10', 'sum([1.5, 2])' or 'days_between(today(), \"2026-12-25\")'.")
     text: str = Field(default="", description="Text the expression reads as `text`, e.g. len(text).")
+
+
+def _evaluator(names: dict[str, object]):
+    """simpleeval's plain evaluator, which also takes a list or tuple of single values.
+
+    Its own class for compound types opens comprehensions, dicts, sets and the list() and tuple() functions too. A
+    list is held as a tuple, which has no method that changes it, and holds no other list: multiplied, a list of
+    lists or of long texts would grow past simpleeval's length limit, which counts only the outer one.
+    """
+    from simpleeval import DEFAULT_OPERATORS, MAX_STRING_LENGTH, IterableTooLong, SimpleEval, safe_mult
+
+    def items(node: ast.List | ast.Tuple) -> tuple:
+        values = tuple(evaluator._eval(item) for item in node.elts)
+        if any(isinstance(value, (list, tuple)) for value in values):
+            raise ValueError("a list can hold numbers, dates and text, not another list")
+        return values
+
+    def multiply(a: object, b: object) -> object:
+        for values, times in ((a, b), (b, a)):
+            if isinstance(values, (list, tuple)) and isinstance(times, int):
+                if times * sum(len(value) for value in values if isinstance(value, str)) > MAX_STRING_LENGTH:
+                    raise IterableTooLong("Sorry, I will not evaluate something that long.")
+        return safe_mult(a, b)
+
+    evaluator = SimpleEval(operators={**DEFAULT_OPERATORS, ast.Mult: multiply},
+                           functions={**_MATH_FUNCTIONS, **_DATE_FUNCTIONS}, names=names)
+    evaluator.nodes.update({ast.List: items, ast.Tuple: items})
+    return evaluator
 
 
 def _calculate(expression: str, text: str = "") -> str:
     """Evaluate a math, date or text-length expression safely."""
-    from simpleeval import simple_eval, InvalidExpression
+    from simpleeval import InvalidExpression
 
     try:
-        result = simple_eval(
-            expression,
-            functions={**_MATH_FUNCTIONS, **_DATE_FUNCTIONS},
-            names={**_MATH_NAMES, "text": text},
-        )
+        parsed = ast.parse(expression.strip())
+        # simpleeval answers the first of several and only warns: "x = 5; x * 2" came back as 5.
+        if len(parsed.body) != 1 or not isinstance(parsed.body[0], ast.Expr):
+            raise InvalidExpression("nothing was calculated. Send one expression, with no assignments")
+        if any(isinstance(node, _LOOPS) for node in ast.walk(parsed)):
+            raise InvalidExpression("nothing was calculated. No loops here: write the list out, as in "
+                                    "sum([2 * 9.5, 3 * 4])")
+        result = _evaluator({**_MATH_NAMES, "text": text}).eval(expression)
         return f"{expression} = {_format(result)}"
     except InvalidExpression as e:
         return f"Invalid expression: {e}"
