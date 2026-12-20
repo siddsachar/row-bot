@@ -16,10 +16,11 @@ def _failed_start(_worker):
 def test_headless_failed_start_settles_durable_admission_and_exact_retry(platform, monkeypatch):
     from row_bot.application.client_platform import ClientPlatformError
     fake = ScriptedAgentStream((("done", "Must not dispatch"),))
-    monkeypatch.setattr(threading.Thread, "start", _failed_start)
-    for _ in range(2):
-        with pytest.raises(ClientPlatformError, match="generation_failed"):
-            submit(platform, fake, "failed-start")
+    with monkeypatch.context() as patch:
+        patch.setattr(threading.Thread, "start", _failed_start)
+        for _ in range(2):
+            with pytest.raises(ClientPlatformError, match="generation_failed"):
+                submit(platform, fake, "failed-start")
     assert fake.calls == []
     assert not platform.registry.active()
     assert platform.snapshot("conversation-a")["generation"]["status"] == "interrupted"

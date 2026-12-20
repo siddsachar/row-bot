@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import threading
 
 import numpy as np
 import pytest
@@ -25,6 +26,21 @@ class CountingEmbeddings(FakeEmbeddings):
         if self.error is not None:
             raise self.error
         return self.vector if self.vector is not None else super().embed_query(text)
+
+
+def test_local_embedding_works_again_after_its_thread_could_not_start(monkeypatch):
+    from row_bot.embedding_providers import _LocalEmbeddingLane
+
+    def refused(_thread):
+        raise RuntimeError("can't start new thread")
+
+    lane = _LocalEmbeddingLane()
+    with monkeypatch.context() as patch:
+        patch.setattr(threading.Thread, "start", refused)
+        with pytest.raises(RuntimeError):
+            lane.submit(len, "ab")
+
+    assert lane.submit(len, "abc").result(5) == 3
 
 
 @pytest.fixture

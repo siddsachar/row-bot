@@ -228,6 +228,9 @@ once.
   or video's place while it loads, so what you're reading no longer jumps. Opening a picture or its Download button
   gives the original. In a browser, right-clicking one in the chat to save or copy it gives the lighter copy.
   (#1605, #1607)
+- **Memory search and Activity recover** - if the computer was too busy to start one of Row-Bot's helpers, memory search
+  on this computer could wait forever and Activity stopped recording until a restart. Now the next use starts it again.
+  (#1609)
 - **/skills opens the Skills list** - typed in a chat, it flashed the list and closed it again. (#1600)
 - **Enter while a file uploads** - the message no longer goes without the file. Row-Bot says it's still uploading and
   keeps what you typed. (#1600)

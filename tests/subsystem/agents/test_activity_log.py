@@ -9,6 +9,7 @@ they stay in the pull request lane.
 from __future__ import annotations
 
 import sqlite3
+import threading
 import time
 from collections import deque
 
@@ -283,6 +284,23 @@ def test_a_full_queue_drops_the_oldest_without_raising(data, monkeypatch):
 
     assert [payload.call_id for _kind, _path, payload in activity_log._queue] == ["c2", "c3", "c4"]
     monkeypatch.undo()  # The real queue and writer again, for the fixture's flush.
+
+
+def test_the_log_writes_again_after_its_writer_could_not_start(data, monkeypatch):
+    def refused(_thread):
+        raise RuntimeError("can't start new thread")
+
+    assert activity_log.flush()
+    while activity_log._writer is not None:  # Idle, the writer ends: the next note starts another.
+        time.sleep(0.01)
+    with monkeypatch.context() as patch:
+        patch.setattr(threading.Thread, "start", refused)
+        activity_log.record(activity_log.ToolCall(call_id="c1", tool="delete_file"))
+
+    activity_log.record(activity_log.ToolCall(call_id="c2", tool="delete_file"))
+
+    assert activity_log.flush()
+    assert [row["call_id"] for row in _rows()] == ["c2", "c1"]
 
 
 def test_a_failing_write_never_fails_the_tool_call(data, monkeypatch):
