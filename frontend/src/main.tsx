@@ -74,6 +74,7 @@ import {
   browserSessionStorage,
 } from './active-conversation-session';
 import './ui/styles/index.css';
+import './later-styles';
 
 // The component gallery is a design-system check for development and fixture
 // builds; a production build leaves it out and /primitives is an unknown view.

@@ -423,6 +423,36 @@ test.describe('what a window loads before Home shows', () => {
     expect(byteLength).toBeLessThan(1_600_000);
   });
 
+  test('the code that comes after it adds no stylesheet to the window', async ({
+    page,
+  }) => {
+    const html = await (await page.request.get('/app-v2/')).text();
+    const first = [
+      ...html.matchAll(/<link rel="stylesheet"[^>]*href="([^"]+)"/g),
+    ]
+      .map((link) => link[1])
+      .sort();
+    // The settings screen's code, which brought a stylesheet of its own,
+    // comes after the first screen.
+    const later = page.waitForResponse((response) =>
+      /\/assets\/SettingRoute-[^/]+\.js$/.test(response.url()),
+    );
+    await page.goto('/app-v2/');
+    await expect(
+      page.getByRole('heading', { name: 'Home', exact: true }),
+    ).toBeVisible();
+    const styles = await page.locator('style').count();
+    await later;
+    // A stylesheet added now lays the whole window out again.
+    const shown = await page.evaluate(() =>
+      [...document.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]')]
+        .map((link) => new URL(link.href).pathname)
+        .sort(),
+    );
+    expect(shown).toEqual(first);
+    expect(await page.locator('style').count()).toBe(styles);
+  });
+
   test('a tab pressed before its code has come keeps Home until it has', async ({
     page,
   }, testInfo) => {

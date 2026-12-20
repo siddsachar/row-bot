@@ -139,7 +139,9 @@ export default defineConfig({
             return undefined;
           if (SYNTAX_MODULES.test(id)) return 'syntax';
           if (GRAPH_MODULES.test(id)) return 'graph';
-          if (TERMINAL_MODULES.test(id)) return 'terminal';
+          // Its stylesheet comes with the first load (later-styles.ts).
+          if (TERMINAL_MODULES.test(id))
+            return id.endsWith('.css') ? undefined : 'terminal';
           if (MATH_MODULES.test(id)) return 'math';
           if (id.includes('/node_modules/')) return 'vendor';
           if (id.includes('/contracts/client-platform/')) return 'protocol';
