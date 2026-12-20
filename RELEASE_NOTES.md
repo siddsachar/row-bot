@@ -203,6 +203,11 @@ it.
 
 ### Fixes
 
+- **No more freezes** - on Windows, writing its own memory use to the log once a minute could stop the whole app for
+  seconds, at worst nearly a minute. (#PRNUM)
+- **Long chats on a ChatGPT plan** - each reply kept a list of what every earlier item used, which nothing reads. A long
+  chat saved it again at every step; without it, one fell from 56 MB to 12 MB and saves and opens several times
+  faster. Older chats shrink the next time you use them. (#PRNUM)
 - **CSV, Excel and JSON tables** - every row is counted and shown as it is in the file. Before, a row with a comma too
   many was left out without a word, 00123 became 123, and rows far down an Excel sheet couldn't be read. (#1563)
 - **Saving on Windows** - a setting, note, chat or plugin no longer fails to save because another program, often the

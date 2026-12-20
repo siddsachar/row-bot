@@ -244,6 +244,25 @@ def normalize_prompt_cache_usage(
     return normalized
 
 
+def token_usage_to_keep(usage: dict[str, Any]) -> dict[str, Any]:
+    """The counts of a provider's ``usage`` block, as a reply keeps them.
+
+    Numbers and one level of details. A block can hold far more: ChatGPT's lists what every item sent so far
+    took (``attribution``), and kept with each reply that grew with the square of the chat, to four fifths of
+    a long one.
+    """
+    kept: dict[str, Any] = {}
+    for key, value in usage.items():
+        if isinstance(value, dict):
+            value = {name: count for name, count in value.items() if not isinstance(count, (dict, list))}
+            if not value:
+                continue
+        elif isinstance(value, list):
+            continue
+        kept[key] = value
+    return kept
+
+
 def langchain_usage_metadata(usage: ModelUsage) -> dict[str, Any] | None:
     """LangChain ``usage_metadata`` for a transport's final stream chunk."""
     if usage.input_tokens is None and usage.output_tokens is None:

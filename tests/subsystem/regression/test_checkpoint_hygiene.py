@@ -202,3 +202,24 @@ def test_an_older_chart_result_reaches_the_model_as_its_summary(monkeypatch) -> 
     # The checkpoint, which the transcript reads the chart from, keeps the figure.
     kept = next(message for message in conversation.state["messages"] if getattr(message, "tool_call_id", "") == call)
     assert kept.content == stored
+
+
+def test_saving_a_chat_drops_the_per_item_usage_its_replies_kept():
+    """ChatGPT's usage lists what every item sent so far took: kept with each reply it was four fifths of a
+    long chat. Nothing reads it, so a chat saved with it loses it at its next save, and keeps its counts."""
+    from langgraph.checkpoint.base import empty_checkpoint
+
+    usage = {"input_tokens": 12, "output_tokens": 3, "input_tokens_details": {"cached_tokens": 8}}
+    bloated = {**usage, "attribution": {"items": {f"fc_{n}": {"content": 1} for n in range(500)}}}
+    checkpoint = empty_checkpoint()
+    checkpoint["channel_values"] = {"messages": [
+        HumanMessage(content="Hi", id="h1"),
+        AIMessage(content="Hello.", id="a1", response_metadata={"token_usage": bloated, "status": "completed"}),
+    ]}
+    config = {"configurable": {"thread_id": "thread-usage", "checkpoint_ns": ""}}
+
+    threads.checkpointer.put(config, checkpoint, {"source": "loop", "step": 1, "writes": {}}, {})
+
+    _question, reply = threads.get_latest_checkpoint_messages("thread-usage")
+    assert reply.content == "Hello."
+    assert reply.response_metadata == {"token_usage": usage, "status": "completed"}
