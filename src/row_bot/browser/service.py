@@ -130,6 +130,7 @@ _PASTE_SCRIPT = """(text) => {
   return !field.dispatchEvent(event);
 }"""
 _IDENTITY_FILE = "row-bot-identity.json"
+_UPLOADS_FOLDER = "row-bot-uploads"  # Chat files a page is sending (``upload_copy``).
 # Fields Row-Bot never types into; the person does, in the pane.
 # A shop's card fields (its own, or a payment provider's frame), by autocomplete first, then common names.
 _CARD_FIELDS: tuple[tuple[str, tuple[str, ...]], ...] = (
@@ -639,6 +640,7 @@ class BrowserEngine:
         from playwright.async_api import async_playwright
 
         ensure_profile_engine(PROFILE_DIR)
+        self._forget_uploads()
         if self._pw is None:
             self._pw = await async_playwright().start()
         last: BaseException | None = None
@@ -705,6 +707,21 @@ class BrowserEngine:
             live.session = None
             live.params = (0, 0, 0)
 
+    def upload_copy(self, name: str, data: bytes) -> Path:
+        """A copy of a chat's file under its own name, for the browser to read while it uploads (a chat keeps its
+        files under other names). It stays until the browser closes or starts again: until then a page may still
+        be sending it."""
+
+        folder = PROFILE_DIR / _UPLOADS_FOLDER / uuid.uuid4().hex
+        folder.mkdir(parents=True)
+        path = folder / name
+        path.write_bytes(data)
+        return path
+
+    @staticmethod
+    def _forget_uploads() -> None:
+        shutil.rmtree(PROFILE_DIR / _UPLOADS_FOLDER, ignore_errors=True)
+
     async def _shutdown_context(self) -> None:
         self._closing = True
         try:
@@ -715,6 +732,7 @@ class BrowserEngine:
                     pass
             self._context = None
             self._forget_pages()
+            self._forget_uploads()
         finally:
             self._closing = False
 

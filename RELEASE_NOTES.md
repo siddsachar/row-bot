@@ -61,6 +61,9 @@ it.
   and message fixes pass our tests but haven't been tried in a real app yet. (#1514)
 - **Known limit** - in Paint, Row-Bot usually doesn't see the dialog that Edit colours opens. (#1514)
 - **Ctrl+A and other shortcuts in newer Windows apps** - they now work in apps such as the new Notepad. (#1511)
+- **File windows of Edge and Chrome (Windows)** - when a page's upload button opens Windows' own Open window, Row-Bot
+  now sees it, types the file's path there and goes back to the page when it closes. Before, it looked for the window
+  in the wrong place and went on pressing the page behind it.
 - **Apps in full screen on a Mac** - Row-Bot switches to an app that is in full screen or on another desktop, and
   Buddy's pill and marks show there too. If macOS doesn't switch, Row-Bot says why and what to do. When the app also
   has a window on the desktop you're on, Row-Bot uses that one and says which. A Stop button always shows on the
@@ -70,6 +73,8 @@ it.
   may be asking for permission on the Mac's screen. (#1525)
 - **The right picture when Row-Bot asks** - "Let Row-Bot use Notepad" no longer shows a picture of the app used
   before. (#1511)
+- **One app at a time** - approving an app covers that app in the chat, and the card no longer offers "Allow in this
+  chat", which covered every other app too.
 - **Menus and dialogs** - computer use follows a menu or dialog that opens, such as Save As, and a window that closes
   is reported as closed, not as an error. (#1473)
 - **A dialog's buttons come first** - when an app asks something in its own window, such as Paint's "Do you want to
@@ -78,6 +83,9 @@ it.
 - **App names you know** - Buddy's pill, approvals and Row-Bot's replies say "Paint" and "Microsoft Edge", not
   "mspaint" and "msedge". When only the app itself says its name, the approval shows its program too: "Acme Notes
   (acme.exe)". (#1509)
+- **Uploading big files** - in its own browser, Row-Bot can now upload files of any size, several at once, such as
+  videos. It stopped at 50 MB before, and several files together failed without a reason. A page on this computer or
+  your own network still takes up to 50 MB at once, and Row-Bot says so.
 - **Long web pages** - in its own browser, Row-Bot now reads the part of a long page that's in view first, so scrolling
   down brings the links and buttons there. The buttons of a dialog or cookie banner over the page come first. (#1509)
 - **Easier permissions on a Mac** - setup has a new step, Allow on this Mac. Each missing permission has its own
@@ -93,6 +101,8 @@ it.
   and secret Google shows, and sign in. There's no unverified-app warning. If you allow only Gmail or only Calendar,
   Row-Bot keeps that, and you can allow the other later. A client made the older way says the date its sign-in ends.
   (#1470)
+- **Setup steps first** - a Google account that isn't connected shows only its setup steps; what Row-Bot may do with
+  Gmail and Calendar comes once you're signed in. An app you can also chat from, such as Slack, says which way is which.
 - **Outlook in one step** - Outlook signs in with Row-Bot's own Microsoft app, so there's nothing to register first.
   Your own Microsoft app is still an option, under the sign-in. Row-Bot talks to Microsoft directly. A work or school
   mailbox may need your Microsoft 365 admin to approve Row-Bot first. (#1472)
@@ -121,8 +131,9 @@ it.
   called damaged only when the file itself can't be read. Memory search and Rebuild give the same reasons. (#1534)
 - **A document search that can't run says so** - when the search model fails, or your documents need a new index,
   Row-Bot says why and how to fix it instead of "No results found". (#1539)
-- **Search model files** - Settings › Documents › Advanced offers Download, or Retry and Repair, only when it fits, and
-  shows only the progress while the model downloads. (#1534)
+- **The search model, in plain sight** - while the search model isn't downloaded or doesn't load, Settings › Documents
+  shows Download, or Retry and Repair, with its search settings instead of under Advanced. While it downloads you see
+  only the progress. (#1534)
 - **Process right after a start** - the first Process no longer fails with "Document settings couldn't be read".
   (#1534)
 - **Dates in the morning brief** - a birthday, deadline or renewal date you mention in a chat now reaches the morning
@@ -132,7 +143,8 @@ it.
 
 - **Download leads when nothing is running** - with no model server on this computer, setup opens on Row-Bot's own
   download, with the model that fits. It says how long the download takes and offers a quicker start with a smaller
-  model. (#1436, #1432)
+  model. Ollama, LM Studio, vLLM and your own llama.cpp server wait under "Other ways to run models". (#1436, #1432,
+  #1598)
 - **"Waiting for the model…"** - a local model's first answer can take a minute. The chat now says it's waiting for
   the model instead of "Thinking…". (#1433)
 - **A window that can only look says so** - setup says up front when the window can't download or sign in, and how to
@@ -157,6 +169,14 @@ it.
   more cards for that sandbox, so commands it approves there run on this computer without asking. Real payments still
   ask you. Say no and each request comes to you, as before. To take a yes back, choose **Stop Row-Bot using it** in
   the sandbox's menu. What you say no to isn't asked again until you write in the chat. (#1583)
+- **Simpler approval cards** - Deny and Approve stand alone, with Details beside them. Every other choice, such as
+  "Allow in this chat", is under More with a line that says what it does, and the card names the risk only when it's
+  high. (#1598)
+- **Return on phones** - in every message box, Home's too, the phone keyboard's Return key adds a new line and the Send
+  button sends. Phones with a stylus, and Home's box on any phone, still showed Send.
+- **Skills out of the way** - Row-Bot finds the right skill by itself, so the message box no longer suggests skills or
+  shows the ones in use. **+ › Skills…** and `/` still have them all: turn one on there to use it in every reply of the
+  chat. The list is simpler too, with the ones that are on first.
 - **Send feels instant** - a sent message leaves the composer at once with its bubble. Only a slow send says it's
   sending, and a failed send puts your text back. (#1434)
 - **Changing a few lines of a file** - Row-Bot now edits part of a text file in place. The rest of the file, its

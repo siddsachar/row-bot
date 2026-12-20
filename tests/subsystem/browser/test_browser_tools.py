@@ -389,12 +389,26 @@ def test_pressing_enter_in_a_message_box_asks_like_its_send_button(browser):
 def test_uploading_a_file_asks_and_names_it(browser, monkeypatch):
     source = SimpleNamespace(name="leak.jpg", size_bytes=5, mime_type="image/jpeg", ref="chat:1", path=None)
     monkeypatch.setattr("row_bot.file_deliveries.resolve", lambda files, conversation: [source])
-    monkeypatch.setattr(browser_tool, "_payload", lambda item: {"name": item.name, "mimeType": "image/jpeg",
-                                                                 "buffer": b"12345"})
+    monkeypatch.setattr(browser_tool, "_upload_path", lambda _session, item: f"C:/files/{item.name}")
     _tool("browser_upload", ref="e12", files=["leak.jpg"])
     assert browser.asked[-1]["question"] == "Upload to homeserve.co.uk?"
     assert "leak.jpg" in browser.asked[-1]["description"]
     assert browser.acts == [("conversation-a", "Uploading leak.jpg")]
+
+
+@pytest.mark.parametrize(("address", "sizes", "said"), [
+    ("https://studio.youtube.com/", [89, 87], "done"),
+    ("http://localhost:5173/", [20, 20], "done"),
+    ("http://localhost:5173/", [89], "clip-0.mp4 is over 50 MB: too large to upload to a page on this computer"),
+    ("http://192.168.1.20/", [30, 30], "These files are over 50 MB together: too large"),
+])
+def test_only_a_page_on_the_local_network_has_an_upload_limit(browser, monkeypatch, address, sizes, said):
+    browser.targets["e12"] = {**NEXT, "name": "Select files", "url": address}
+    monkeypatch.setattr("row_bot.file_deliveries.resolve", lambda files, conversation: [
+        SimpleNamespace(name=f"clip-{index}.mp4", size_bytes=size * 1024 * 1024, mime_type="video/mp4", ref="",
+                        path=f"C:/clips/clip-{index}.mp4") for index, size in enumerate(sizes)])
+    assert said in _tool("browser_upload", ref="e12", files=["clips"])
+    assert bool(browser.acts) is (said == "done")
 
 
 # ── The shared page: the person uses it whenever they like ─────────────────────

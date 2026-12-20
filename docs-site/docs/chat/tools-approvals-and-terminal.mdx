@@ -92,10 +92,10 @@ Before approving, check:
 
 Approving lets Row-Bot continue that action. Denying stops that action and returns control to the conversation.
 
-An approval card offers **Details**, **Deny** and **Approve** (⌘/Ctrl+Enter), and in a chat also:
+An approval card offers **Deny** and **Approve** (⌘/Ctrl+Enter), with **Details** beside them. A high or critical risk is named on the card; any other is in the details. In a chat, **More** holds the other choices, each with a line saying what it does:
 
 - **Allow in this chat**: approves this, and later actions of the same kind in this conversation, without asking again (commands count by what they do, so allowing `npm test` doesn't allow `git push`). It also covers the conversation's helper agents and, in a workflow's own chat, the workflow's later runs, and under **Auto** those actions skip the reviewer. It ends when the conversation is deleted or Row-Bot restarts. Sending, posting, sharing, deleting, paying, pushing or opening a pull request, reading Row-Bot's private data, high-risk app actions and anything only you can approve always ask.
-- **Always allow…** (the ∞ icon, or **More choices** on a phone): approves this now and from now on, in any of your chats, until you turn it off. Before you save it, the sheet shows what the rule would have covered in the last 30 days, with any action you said no to first.
+- **Always allow…**: approves this now and from now on, in any of your chats, until you turn it off. Before you save it, the sheet shows what the rule would have covered in the last 30 days, with any action you said no to first.
 - **Use Auto in this chat** (under **Ask**): approves this and switches the chat to reviewed **Auto**.
 
 ### Always Allow

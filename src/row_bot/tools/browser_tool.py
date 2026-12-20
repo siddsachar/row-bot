@@ -31,7 +31,7 @@ from pydantic import BaseModel, Field
 from row_bot.browser import BrowserSession, BrowserSessionManager
 from row_bot.browser import local_access as _local
 from row_bot.browser import model_view
-from row_bot.browser.addresses import has_scheme
+from row_bot.browser.addresses import has_scheme, url_host_kind
 from row_bot.browser.history import (
     HISTORY_PATH as _DEFAULT_HISTORY_PATH,
     append_browser_history as _append_history,
@@ -60,6 +60,9 @@ PERSON_WAIT_SECONDS = 120.0
 # How long a payment waits while the bank asks the person to confirm (3-D Secure).
 BANK_WAIT_SECONDS = 600.0
 BANK_POLL_SECONDS = 1.0
+# The most a page on this computer or the local network is sent at once: the guard (browser/guard.py) pauses those
+# requests, and Chromium hands it their whole body; more than this takes the browser down. Other sites have no limit.
+LOCAL_UPLOAD_BYTES = 50 * 1024 * 1024
 # The person does these on the shared page: ask_person with Done as the recommended option, which they can also
 # press above the page in the Browser pane; a message from them answers it too.
 _SECRET_REFUSAL = {
@@ -1236,31 +1239,36 @@ def browser_upload(ref: str, files: list[str]) -> str:
     if not sources:
         return "Name the file(s) to upload."
     try:
-        payloads = [_payload(source) for source in sources]
-    except SourceError as exc:
-        return str(exc)
-    try:
         info = session.inspect(thread_id, ref) or {"url": session.current_url(thread_id)}
     except BaseException as exc:
         if isinstance(exc, (KeyboardInterrupt, SystemExit)):
             raise
         return _failure(exc)
+    if (url_host_kind(_page_url(info)) in {"this_computer", "local_network"}
+            and sum(source.size_bytes for source in sources) > LOCAL_UPLOAD_BYTES):
+        return (f"{sources[0].name} is over 50 MB" if len(sources) == 1 else "These files are over 50 MB together") + (
+            ": too large to upload to a page on this computer or the local network.")
     names = ", ".join(source.name for source in sources)
     refusal = _check(session, thread_id, "browser_upload", {**info, "name": names}, upload_consequence(
         _page_url(info), [source.name for source in sources]), "upload", acts=info.get("role") != "link")
     if refusal:
         return refusal
 
+    try:
+        paths = [_upload_path(session, source) for source in sources]
+    except SourceError as exc:
+        return str(exc)
+
     async def step(tab: Any) -> str:
         locator = await session.locate(tab, ref)
         try:
             is_file = await locator.evaluate("e => e.tagName === 'INPUT' && e.type === 'file'")
             if is_file:
-                await locator.set_input_files(payloads, timeout=ACTION_TIMEOUT_MS)
+                await locator.set_input_files(paths, timeout=ACTION_TIMEOUT_MS)
             else:
                 async with tab.page.expect_file_chooser(timeout=ACTION_TIMEOUT_MS) as chooser:
                     await locator.click(timeout=ACTION_TIMEOUT_MS)
-                await (await chooser.value).set_files(payloads)
+                await (await chooser.value).set_files(paths)
         except Exception as exc:
             return _plain_error("upload through", f"ref {ref}", exc)
         return "Uploaded " + ", ".join(source.name for source in sources) + "."
@@ -1270,25 +1278,21 @@ def browser_upload(ref: str, files: list[str]) -> str:
     return _run(session, thread_id, "Uploading " + ", ".join(s.name for s in sources)[:120], step)
 
 
-def _payload(source: Any) -> dict[str, Any]:
+def _upload_path(session: BrowserSession, source: Any) -> str:
+    """Where the browser reads a file from: the workspace file itself, or a copy of a chat's. It is never given the
+    contents: the browser library takes no more than 50 MB that way."""
+
+    from row_bot.application.attachments import AttachmentError, read_attachment
     from row_bot.media_sources import SourceError
 
-    limit = 50 * 1024 * 1024  # What the browser library takes from memory.
-    if source.size_bytes > limit:
-        raise SourceError(f"{source.name} is over 50 MB, too large to upload from here.")
-    if source.ref:
-        from row_bot.application.attachments import AttachmentError, read_attachment
-
-        try:
-            _metadata, data = read_attachment(source.ref)
-        except AttachmentError:
-            raise SourceError(f"{source.name} can't be read.") from None
-    else:
-        try:
-            data = source.path.read_bytes()
-        except OSError:
-            raise SourceError(f"{source.name} can't be read.") from None
-    return {"name": source.name, "mimeType": source.mime_type or "application/octet-stream", "buffer": data}
+    if not source.ref:
+        return str(source.path)
+    try:
+        return str(session.upload_copy(source.name, read_attachment(source.ref)[1]))
+    except AttachmentError:
+        raise SourceError(f"{source.name} can't be read.") from None
+    except OSError:
+        raise SourceError(f"{source.name} couldn't be copied for the upload: the disk may be full.") from None
 
 
 def browser_download(ref: str) -> str:

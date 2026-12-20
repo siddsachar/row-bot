@@ -245,6 +245,21 @@ export const test = base.extend<{
             event.text().includes('InvalidStateError: Navigated away from page')
           )
             return;
+          // WebKit logs a microphone link closed while it was still opening.
+          if (
+            browserName === 'webkit' &&
+            /\/api\/v1\/voice\/stream' failed: WebSocket is closed before the connection is established\.$/.test(
+              event.text(),
+            )
+          )
+            return;
+          // WebKit logs a picture still loading when its page is left, without a
+          // reason; a failed request says why after a colon.
+          if (
+            browserName === 'webkit' &&
+            event.text() === 'Failed to load resource'
+          )
+            return;
           // WebKit looks up a page's made-up host before the runner can abort it.
           if (
             browserName === 'webkit' &&

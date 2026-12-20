@@ -190,15 +190,13 @@ it('says what keeps computer use from starting and opens its settings', () => {
       state: 'stopped',
       has_picture: false,
       problem: {
-        message: "Computer use isn't set up yet: Cua Driver isn't installed.",
+        message: "Computer use isn't set up yet.",
         fix: 'Open Settings › System › Browser and computer use › Set up… › Install.',
       },
     }),
   );
   const alert = screen.getByRole('alert');
-  expect(alert).toHaveTextContent(
-    "Computer use isn't set up yet: Cua Driver isn't installed.",
-  );
+  expect(alert).toHaveTextContent("Computer use isn't set up yet.");
   expect(alert).toHaveTextContent('Set up… › Install.');
   expect(
     within(alert).getByRole('link', { name: 'Open computer use settings' }),

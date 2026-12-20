@@ -1609,7 +1609,6 @@ class ClientPlatformService:
                 payload["action"],
                 composer_revision=payload["composer_revision"],
                 skill_id=payload.get("skill_id", ""),
-                draft=payload.get("draft", ""),
             )
             revision = str(changed["conversation_revision"])
             self.projection.publish(target, "resource.changed", {"revision": revision})

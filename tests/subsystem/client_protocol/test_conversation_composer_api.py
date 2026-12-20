@@ -89,7 +89,6 @@ def _skill_command(
             "action": "activate",
             "composer_revision": composer_revision,
             "skill_id": "deep_research",
-            "draft": "Research sources and summarize the evidence.",
         },
         target=conversation,
         revision=revision,
@@ -111,32 +110,32 @@ def test_composer_read_is_bounded_passive_and_authenticated(
             else b""
         )
 
-        denied = _query(client, {}, conversation, draft="review")
+        denied = _query(client, {}, conversation)
         assert denied.status_code in {401, 403}
         bad_origin = _query(
             client,
             {**headers, "Origin": "https://example.invalid"},
             conversation,
-            draft="review",
         )
         assert bad_origin.status_code == 403
-        oversized = _query(client, headers, conversation, draft="x" * 16001)
+        oversized = _query(client, headers, conversation, command_query="x" * 181)
         assert oversized.status_code == 422
 
         response = _query(
             client,
             headers,
             conversation,
-            draft="Research sources and summarize the evidence.",
             command_query="research",
             command_limit=256,
         )
         assert response.status_code == 200, response.text
         view = ConversationComposer.model_validate_json(response.text)
         assert view.library.revision == "library-api-1"
-        assert [item.skill_id for item in view.suggestions] == ["deep_research"]
         assert any(item.id == "skill:deep_research" for item in view.commands)
         assert len(response.content) < 256 * 1024
+        # A page left open over the update to 5.5.2 still sends its draft and reads the suggestions.
+        old = _query(client, headers, conversation, draft="Research sources")
+        assert old.status_code == 200 and old.json()["suggestions"] == []
         assert skills_activation.STATE_PATH.read_bytes() == activation_before
 
 
@@ -273,7 +272,6 @@ def test_removing_a_default_skill_changes_only_that_chat(
                 "action": "remove",
                 "composer_revision": composer["composer_revision"],
                 "skill_id": "meeting_notes",
-                "draft": "",
             },
             target=first["conversation_id"],
             revision=first["revision"],

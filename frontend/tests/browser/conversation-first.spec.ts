@@ -35,9 +35,9 @@ test('a tool the work needs asks to be turned on, in the chat', async ({
   });
   await expect(card).toContainText('Turn on Web Search?');
   await expect(card).toContainText('Row-Bot needs Web Search for this.');
-  await expect(
-    card.getByRole('button', { name: 'Use Auto in this chat' }),
-  ).toHaveCount(0);
+  await expect(card.getByRole('button', { name: 'More choices' })).toHaveCount(
+    0,
+  );
   await screenshot(page, testInfo, 'setup-card');
   await card.getByRole('button', { name: 'Turn on', exact: true }).click();
   await expect(
@@ -178,7 +178,7 @@ test('a welcome prompt fills the composer to edit first', async ({ page }) => {
     .getByRole('button', { name: 'Plan a weekly brief', exact: true })
     .click();
   await expect(composer(page)).toHaveValue(
-    'Create a disabled workflow for a weekly research briefing',
+    'Set up a weekly research briefing, switched off until I check it',
   );
   await expect(page.getByRole('article', { name: 'You message' })).toHaveCount(
     0,

@@ -1135,6 +1135,27 @@ it('starts a new chat from the Ask box on Enter with the text as its first messa
   });
 });
 
+it('adds a line on Return in the Ask box of a phone with a stylus', async () => {
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: ['(pointer: coarse)', '(any-pointer: fine)'].includes(query),
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  }));
+  try {
+    const user = userEvent.setup();
+    show();
+    const ask = screen.getByRole('textbox', { name: 'Ask Row-Bot' });
+    expect(ask).toHaveAttribute('enterkeyhint', 'enter');
+    await user.type(ask, 'Milk{Enter}Eggs');
+    expect(ask).toHaveValue('Milk\nEggs');
+    expect(handlers.onAsk).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Start chat' }));
+    expect(handlers.onAsk).toHaveBeenCalledWith('Milk\nEggs');
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 it('keeps the Ask box from starting a second chat while one is being made', async () => {
   const user = userEvent.setup();
   show({ asking: true });
@@ -1681,7 +1702,10 @@ it('Review shows each post or email waiting to go out in full, sets one aside, a
     name: 'Approval required: Send an email to Riverside Flour?',
   });
 
-  fireEvent.click(within(post).getByRole('button', { name: 'Not now' }));
+  await userEvent.click(
+    within(post).getByRole('button', { name: 'More choices' }),
+  );
+  await userEvent.click(screen.getByRole('menuitem', { name: 'Not now' }));
   expect(within(review).getAllByRole('complementary')).toHaveLength(1);
   expect(
     screen.getByRole('button', { name: /1 set aside · Show/ }),

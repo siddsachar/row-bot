@@ -1,81 +1,31 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import * as Popover from '@radix-ui/react-popover';
-import { X } from 'lucide-react';
+import { Check } from 'lucide-react';
 import type { ConversationComposer } from '../../api/types';
-import { Button, Field, Input } from '../../ui/primitives';
+import { Button, Input } from '../../ui/primitives';
+import { useTouchFirst } from '../../ui/use-media';
 
 export type ComposerSkillAction = (
-  action: 'activate' | 'remove' | 'dismiss' | 'reset',
+  action: 'activate' | 'remove' | 'reset',
   skillId?: string,
 ) => Promise<void>;
-
-export function ComposerSkillChips({
-  composer,
-  disabled,
-  action,
-}: {
-  composer: ConversationComposer;
-  disabled: boolean;
-  action: ComposerSkillAction;
-}) {
-  // Every active skill has a chip, defaults included (B236); × drops it from
-  // this chat only, and an agent profile's skill has no ×.
-  const skills = composer.active_skills;
-  if (!skills.length && !composer.suggestions.length) return null;
-  return (
-    <div className="composer-skill-chips" aria-label="Smart Skills">
-      {skills.map((skill) => (
-        <span
-          className="composer-skill-chip"
-          key={skill.id}
-          // An on skill, not a suggestion: say so, then what it does (U23).
-          title={`${skill.display_name} is on in this chat${skill.description ? `: ${skill.description}` : '.'}`}
-        >
-          <span aria-hidden>{skill.icon}</span> {skill.display_name}
-          {skill.removable && (
-            <Button
-              iconOnly
-              variant="ghost"
-              aria-label={`Remove ${skill.display_name} from this chat`}
-              disabled={disabled}
-              onClick={() => void action('remove', skill.id)}
-            >
-              <X size={14} aria-hidden />
-            </Button>
-          )}
-        </span>
-      ))}
-      {composer.suggestions.map((skill) => (
-        <span className="composer-skill-suggestion" key={skill.id}>
-          <Button
-            variant="ghost"
-            disabled={disabled}
-            // What the skill does: the match reason ("matched heading terms …") is Row-Bot's own bookkeeping.
-            title={skill.description || 'Suggested for this message'}
-            onClick={() => void action('activate', skill.skill_id)}
-          >
-            {skill.icon} Use {skill.display_name}
-          </Button>
-          <Button
-            iconOnly
-            variant="ghost"
-            aria-label={`Dismiss ${skill.display_name} suggestion`}
-            disabled={disabled}
-            onClick={() => void action('dismiss', skill.skill_id)}
-          >
-            <X size={14} aria-hidden />
-          </Button>
-        </span>
-      ))}
-    </div>
-  );
-}
 
 /** Wrap the element the Skills picker should open from. */
 export const SkillsAnchor = Popover.Anchor;
 
+interface Row {
+  id: string;
+  name: string;
+  icon: string;
+  description: string;
+  /** Can't be turned off here: the chat's agent brings it. */
+  kept: boolean;
+}
+
 /**
- * The Smart Skills picker. Its children must contain a `SkillsAnchor` (the
+ * The skills of this chat: the ones that are on, then the rest of the
+ * library. Row-Bot finds a fitting skill by itself, so this is the one place
+ * that lists them; the composer shows none. Its children must contain a `SkillsAnchor` (the
  * composer's + button); it opens from the + menu or the /skills command.
  */
 export default function ComposerSkills({
@@ -101,22 +51,61 @@ export default function ComposerSkills({
   const open = controlledOpen ?? localOpen;
   const setOpen = onOpenChange ?? setLocalOpen;
   const [query, setQuery] = useState('');
-  const activeIds = useMemo(
-    () => new Set(composer.active_skills.map((skill) => skill.id)),
-    [composer.active_skills],
+  const touch = useTouchFirst();
+  const matches = (row: Row) =>
+    `${row.name} ${row.description} ${row.id}`
+      .toLocaleLowerCase()
+      .includes(query.trim().toLocaleLowerCase());
+  const active = composer.active_skills.map((skill) => ({
+    id: skill.id,
+    name: skill.display_name,
+    icon: skill.icon,
+    description: skill.description,
+    kept: !skill.removable,
+  }));
+  const library = composer.commands.flatMap((command) =>
+    command.handler_kind === 'activate_skill' &&
+    command.skill_id &&
+    !active.some((row) => row.id === command.skill_id)
+      ? {
+          id: command.skill_id,
+          name: command.label,
+          icon: command.icon,
+          description: command.description,
+          kept: false,
+        }
+      : [],
   );
-  const available = composer.commands
-    .filter(
-      (command) =>
-        command.handler_kind === 'activate_skill' &&
-        command.skill_id &&
-        !activeIds.has(command.skill_id),
-    )
-    .filter((command) =>
-      `${command.label} ${command.description} ${command.skill_id}`
-        .toLocaleLowerCase()
-        .includes(query.trim().toLocaleLowerCase()),
+  const group = (title: string, rows: Row[], on: boolean) =>
+    rows.length > 0 && (
+      <div role="group" aria-label={title} className="skills-menu-list">
+        <small aria-hidden>{title}</small>
+        {rows.map((row) => (
+          <button
+            key={row.id}
+            type="button"
+            role="switch"
+            aria-checked={on}
+            aria-label={row.name}
+            className="menu-item skills-menu-row"
+            disabled={disabled || row.kept}
+            title={row.description}
+            onClick={() => void action(on ? 'remove' : 'activate', row.id)}
+          >
+            <span aria-hidden>{row.icon}</span>
+            <span className="menu-item-label">
+              {row.name}
+              <small>
+                {row.kept ? 'From this chat’s agent' : row.description}
+              </small>
+            </span>
+            {on && <Check size={16} aria-hidden />}
+          </button>
+        ))}
+      </div>
     );
+  const shownActive = active.filter(matches);
+  const shownLibrary = library.filter(matches);
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
       {children}
@@ -127,64 +116,59 @@ export default function ComposerSkills({
           align="start"
           sideOffset={8}
           collisionPadding={12}
-          aria-label="Smart Skills"
+          aria-label="Skills"
+          // On a phone the search field's keyboard would cover the list.
+          onOpenAutoFocus={(event) => {
+            if (!touch) return;
+            event.preventDefault();
+            (event.currentTarget as HTMLElement).focus();
+          }}
         >
-          <strong>Smart Skills</strong>
           <small>
-            {composer.active_skills.length} active. Changes apply to this
-            conversation; global library pins stay unchanged.
+            Row-Bot finds the right skill by itself. Turn one on to use it in
+            every reply of this chat.
           </small>
-          <Field label="Search available skills">
-            <Input
-              value={query}
-              placeholder="Search Skills"
-              onChange={(event) => setQuery(event.target.value)}
-            />
-          </Field>
+          <Input
+            type="search"
+            aria-label="Search skills"
+            value={query}
+            placeholder="Search skills"
+            onChange={(event) => setQuery(event.target.value)}
+          />
+          {group('On in this chat', shownActive, true)}
           {composer.library.availability === 'unavailable' ? (
             <small role="status">The Skills library is unavailable.</small>
-          ) : available.length ? (
-            <div className="skills-menu-list">
-              {available.map((command) => (
-                <Button
-                  key={command.id}
-                  variant="ghost"
-                  className="thinking-option"
-                  disabled={disabled || !command.skill_id}
-                  title={command.description}
-                  onClick={() => {
-                    void action('activate', command.skill_id ?? undefined);
-                    setOpen(false);
-                  }}
-                >
-                  {command.icon} {command.label}
-                </Button>
-              ))}
-            </div>
           ) : (
-            <small role="status">No available Skills match.</small>
+            group('All skills', shownLibrary, false)
           )}
-          <Button
-            variant="ghost"
-            disabled={disabled}
-            onClick={() => void action('reset')}
-          >
-            Reset Skills for this chat
-          </Button>
-          {onFindMore && (
+          {composer.library.availability === 'available' &&
+            !shownActive.length &&
+            !shownLibrary.length && (
+              <small role="status">
+                {query.trim() ? 'No skills match.' : 'No skills yet.'}
+              </small>
+            )}
+          <div className="skills-menu-actions">
+            {onFindMore && (
+              <Button
+                variant="ghost"
+                onClick={() => {
+                  setOpen(false);
+                  onFindMore();
+                }}
+              >
+                Find more skills
+              </Button>
+            )}
             <Button
               variant="ghost"
-              onClick={() => {
-                setOpen(false);
-                onFindMore();
-              }}
+              disabled={disabled}
+              title="Back to the skills new chats start with"
+              onClick={() => void action('reset')}
             >
-              Find more skills
+              Reset
             </Button>
-          )}
-          <Popover.Close asChild>
-            <Button variant="ghost">Close Skills</Button>
-          </Popover.Close>
+          </div>
         </Popover.Content>
       </Popover.Portal>
     </Popover.Root>

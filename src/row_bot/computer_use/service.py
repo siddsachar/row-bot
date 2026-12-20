@@ -149,6 +149,8 @@ class _Session:
     shot: Shot | None = None
     # The app's windows at the last picture: one that shows up after an action is new (a menu, a dialog).
     seen: frozenset[int] = frozenset()
+    # The window the chosen one belongs to (a dialog's), or 0.
+    owner: int = 0
     live: tuple[bytes, float] | None = None
     state: str = "working"  # working | waiting_approval | waiting_person | paused
     doing: str = ""
@@ -1199,10 +1201,12 @@ class ComputerUseService:
                         says=response.says if controls else "")
         if controls:
             timing.controls(len(response.elements))
+        owner = self._real_input.owner_of(current.window_id) if controls and keep else 0
         with self._lock:
             if controls and keep:
                 session.window, session.shot = current, shot
-                session.seen = frozenset(item.window_id for item in listed if item.pid == current.pid)
+                session.seen = frozenset(item.window_id for item in listed)
+                session.owner = owner
                 session.maybe_own = own is None and policy.row_bot_title(current.app, current.title)
                 if session.person_last < started:
                     session.moved = False  # Row-Bot's picture shows what the person did.
@@ -1288,6 +1292,12 @@ class ComputerUseService:
             note, after = self._after(session, window)
             self._think(session, True)
             return f"Waited {waited:g} seconds.{note}", after
+
+        if (dialog := self._waiting_dialog(session, window)) is not None:
+            # It opened after the last picture: Windows drops input to the window behind it, or gives it out later.
+            return (f'Nothing was done for this call: {window.shown}\'s "{_title_of(dialog)[:60]}" window is open and '
+                    "waits for an answer. The picture is of it, and your next actions go to it."), self._capture(
+                        session, window=dialog)
 
         point: tuple[float, float] | None = None
         if action in {"click", "double_click", "right_click", "drag"} or (action == "scroll" and x is not None):
@@ -1626,6 +1636,23 @@ class ComputerUseService:
                                         'or move it to your main desktop, then tell me to carry on."')
             self._pause(0.1, "stop_bar")
 
+    def _dialog_of(self, item: Window, window: Window) -> bool:
+        """Whether *item* is a dialog of *window* that another process of the same app shows: Edge and Chrome show
+        the file dialogs that way. Never another app's: that one the person hasn't allowed."""
+
+        return (item.pid != window.pid and not item.minimized and not item.hosted and item.app == window.app
+                and self._real_input.owner_of(item.window_id) == window.window_id)
+
+    def _waiting_dialog(self, session: _Session, window: Window) -> Window | None:
+        """The dialog that keeps *window* from taking input, when another process shows it."""
+
+        if self._real_input.takes_input(window.window_id):
+            return None
+        found = next((item for item in self.windows(session) if self._dialog_of(item, window)), None)
+        if found is None or policy.unusable_app(found.app, found.title, ours=found.pid not in self._other_instances()):
+            return None
+        return found
+
     def _after(self, session: _Session, window: Window) -> tuple[str, Shot | None]:
         """After an action: what changed among the app's windows, and the picture of the one to use next.
 
@@ -1638,7 +1665,7 @@ class ComputerUseService:
 
         listed = self.windows(session)
         same = [item for item in listed if item.pid == window.pid and not item.minimized
-                and (not window.hosted or item.window_id == window.window_id)]
+                and (not window.hosted or item.window_id == window.window_id) or self._dialog_of(item, window)]
         new = [item for item in same if item.window_id not in session.seen]
         if new:
             target = new[0]
@@ -1656,6 +1683,8 @@ class ComputerUseService:
         if any(item.window_id == window.window_id for item in listed):
             return "", self._capture(session, window=window, listed=listed)
         closed = f' The "{_title_of(window)[:60]}" window closed'
+        # A file dialog of Edge's has a process of its own: what's left is the window it belonged to.
+        same = same or [item for item in listed if item.window_id == session.owner and item.app == window.app]
         if same:
             shot = self._capture(session, window=same[0], listed=listed)
             return f'{closed}; this is "{_title_of(same[0])[:60]}" now.', shot

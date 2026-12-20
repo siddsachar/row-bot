@@ -5506,7 +5506,8 @@ function GoogleAccount({
         redirect
           ? {
               id: 'quick',
-              text: 'Open Google’s Quick setup for your own account. Keep the project Google suggests, choose Web application, add this address under Authorized redirect URIs, keep “Use this client for an AI-powered agent” ticked, agree to Google’s policy and choose Continue. It works only for your Google account, so Google doesn’t need to verify it.',
+              text: 'Open Google’s Quick setup and choose Web application. Add the address below under Authorized redirect URIs, keep “Use this client for an AI-powered agent” ticked, then agree and choose Continue.',
+              note: GOOGLE_YOURS,
               link: {
                 href: ACCOUNT_LINKS.googlePersonalWeb,
                 label: 'Open Quick setup',
@@ -5517,7 +5518,8 @@ function GoogleAccount({
             }
           : {
               id: 'quick',
-              text: 'Open Google’s Quick setup for your own account. Keep the project Google suggests, Desktop app and “Use this client for an AI-powered agent”, agree to Google’s policy and choose Continue. It works only for your Google account, so Google doesn’t need to verify it.',
+              text: 'Open Google’s Quick setup and keep what it suggests: Desktop app, and “Use this client for an AI-powered agent”. Then agree and choose Continue.',
+              note: GOOGLE_YOURS,
               link: {
                 href: ACCOUNT_LINKS.googlePersonalDesktop,
                 label: 'Open Quick setup',
@@ -5606,55 +5608,63 @@ function GoogleAccount({
         },
       ]}
     >
-      <AccessSwitch
-        mutation={mutation}
-        field="gmail.enabled"
-        label="Gmail access"
-        help="Search, read and draft email. Sending always asks first."
-        value={gmail.enabled}
-        unavailable={notAllowed('Gmail')}
-        lists={[
-          {
-            field: 'gmail.operations',
-            label: 'Gmail actions',
-            value: gmail.operations,
-            options: [
-              'search_gmail',
-              'get_gmail_message',
-              'get_gmail_thread',
-              'create_gmail_draft',
-              'send_gmail_message',
-            ],
-          },
-        ]}
-      />
-      <AccessSwitch
-        mutation={mutation}
-        field="calendar.enabled"
-        label="Calendar access"
-        help="See and add events. Moving or deleting asks first."
-        value={calendar.enabled}
-        unavailable={notAllowed('Calendar')}
-        lists={[
-          {
-            field: 'calendar.operations',
-            label: 'Calendar actions',
-            value: calendar.operations,
-            options: [
-              'get_current_datetime',
-              'search_events',
-              'create_calendar_event',
-              'create_calendar_events',
-              'update_calendar_event',
-              'move_calendar_event',
-              'delete_calendar_event',
-            ],
-          },
-        ]}
-      />
+      {/* What Row-Bot may do comes once there is an account: until then the guide is the one next step. */}
+      {state !== 'not_connected' && (
+        <>
+          <AccessSwitch
+            mutation={mutation}
+            field="gmail.enabled"
+            label="Gmail access"
+            help="Search, read and draft email. Sending always asks first."
+            value={gmail.enabled}
+            unavailable={notAllowed('Gmail')}
+            lists={[
+              {
+                field: 'gmail.operations',
+                label: 'Gmail actions',
+                value: gmail.operations,
+                options: [
+                  'search_gmail',
+                  'get_gmail_message',
+                  'get_gmail_thread',
+                  'create_gmail_draft',
+                  'send_gmail_message',
+                ],
+              },
+            ]}
+          />
+          <AccessSwitch
+            mutation={mutation}
+            field="calendar.enabled"
+            label="Calendar access"
+            help="See and add events. Moving or deleting asks first."
+            value={calendar.enabled}
+            unavailable={notAllowed('Calendar')}
+            lists={[
+              {
+                field: 'calendar.operations',
+                label: 'Calendar actions',
+                value: calendar.operations,
+                options: [
+                  'get_current_datetime',
+                  'search_events',
+                  'create_calendar_event',
+                  'create_calendar_events',
+                  'update_calendar_event',
+                  'move_calendar_event',
+                  'delete_calendar_event',
+                ],
+              },
+            ]}
+          />
+        </>
+      )}
     </AccountRow>
   );
 }
+
+const GOOGLE_YOURS =
+  'It’s for your Google account only, so Google doesn’t need to verify it.';
 
 type XAccountSummary = NonNullable<AccountItem['x_accounts']>[number];
 
@@ -6388,7 +6398,7 @@ function modelFilesHelp({ state, detail }: { state: string; detail: string }) {
   const use =
     'Row-Bot uses them to search your documents and memories by meaning.';
   return state === 'missing'
-    ? `${use} It only downloads them when you press Download.`
+    ? use
     : ['failed', 'unavailable'].includes(state)
       ? `${detail} Repair downloads the files again.`
       : state === 'loading'
@@ -6425,6 +6435,7 @@ export function DocumentEmbeddingSnapshot({
   }, [embedding.provider, mutation.drafts, mutation.page]);
   // Its files are on their way (Download or Repair).
   const [fetching, setFetching] = useState(false);
+  const [needsModel, setNeedsModel] = useState(false);
   // It loads in the background, after a download too: the page follows it.
   const loading = snapshot.local_runtime?.state === 'loading';
   const { refreshSnapshot, onSnapshot } = mutation;
@@ -6471,6 +6482,71 @@ export function DocumentEmbeddingSnapshot({
   // Searching needs the search model on this computer: until it is downloaded the header says so.
   const modelMissing = localRuntime.state === 'missing';
   const modelFailed = ['failed', 'unavailable'].includes(localRuntime.state);
+  // A model to download or mend comes first, in Search itself, and stays there while it loads; a healthy one is
+  // under Advanced.
+  if (local && (modelMissing || modelFailed) && !needsModel)
+    setNeedsModel(true);
+  const modelFiles = (
+    <SettingsItem
+      label="Search model files"
+      anchor="search-model-files"
+      help={modelFilesHelp(localRuntime)}
+      bind={false}
+      status={
+        fetching ? undefined : (
+          <StatusLine tone={healthTone(localRuntime.state)}>
+            {healthWords(localRuntime.state, true)}
+          </StatusLine>
+        )
+      }
+      control={
+        // What fits its state: it loads by itself, and while its files download there's only their progress.
+        modelMissing ? (
+          <ReviewedSettingsAction
+            mutation={mutation}
+            // Another model has another size.
+            key={`download ${embedding.local_model}`}
+            field="local_model.download"
+            label="download search model"
+            text="Download"
+            busyText="Downloading…"
+            showSize
+            description="Download the search model's files."
+            presentation="button"
+            onRunning={setFetching}
+          />
+        ) : localRuntime.state === 'loading' ? undefined : (
+          <>
+            {modelFailed && !fetching && (
+              <ReviewedSettingsAction
+                mutation={mutation}
+                field="local_model.retry"
+                label="retry loading the search model"
+                text="Retry"
+                busyText="Loading…"
+                icon={<RotateCw size={16} aria-hidden />}
+                description="Load the search model again from its files."
+                presentation="button"
+              />
+            )}
+            <ReviewedSettingsAction
+              mutation={mutation}
+              key={`repair ${embedding.local_model}`}
+              field="local_model.repair"
+              label="repair search model"
+              text="Repair"
+              busyText="Downloading…"
+              showSize
+              icon={<Wrench size={16} aria-hidden />}
+              description="Download the search model's files again."
+              presentation="button"
+              onRunning={setFetching}
+            />
+          </>
+        )
+      }
+    />
+  );
   return (
     <>
       <SettingsStatus
@@ -6487,7 +6563,7 @@ export function DocumentEmbeddingSnapshot({
         ]}
       >
         {local && modelMissing
-          ? 'Download the search model to search documents (Advanced › Search model files)'
+          ? 'Download the search model to search documents'
           : snapshot.indexed_documents == null
             ? 'Indexed count unavailable'
             : `${snapshot.indexed_documents.toLocaleString()} searchable`}
@@ -6536,13 +6612,17 @@ export function DocumentEmbeddingSnapshot({
             hint={`Turns text into something searchable. In use: ${activeEmbedding}.`}
             value={embedding.local_model}
             options={embedding.local_options}
-            row={{
-              status: (
-                <StatusLine tone={healthTone(localRuntime.state)}>
-                  {healthWords(localRuntime.state, true)}
-                </StatusLine>
-              ),
-            }}
+            row={
+              needsModel
+                ? undefined // The row below says it, with its button.
+                : {
+                    status: (
+                      <StatusLine tone={healthTone(localRuntime.state)}>
+                        {healthWords(localRuntime.state, true)}
+                      </StatusLine>
+                    ),
+                  }
+            }
           />
         ) : (
           <SelectSetting
@@ -6555,6 +6635,7 @@ export function DocumentEmbeddingSnapshot({
             options={embedding.cloud_options}
           />
         )}
+        {local && needsModel && modelFiles}
         <SwitchSetting
           mutation={mutation}
           field="embedding.auto_unload"
@@ -6628,67 +6709,7 @@ export function DocumentEmbeddingSnapshot({
               />
             }
           />
-          {local && (
-            <SettingsItem
-              label="Search model files"
-              anchor="search-model-files"
-              help={modelFilesHelp(localRuntime)}
-              bind={false}
-              status={
-                fetching ? undefined : (
-                  <StatusLine tone={healthTone(localRuntime.state)}>
-                    {healthWords(localRuntime.state, true)}
-                  </StatusLine>
-                )
-              }
-              control={
-                // What fits its state: it loads by itself, and while its files download there's only their progress.
-                modelMissing ? (
-                  <ReviewedSettingsAction
-                    mutation={mutation}
-                    // Another model has another size.
-                    key={`download ${embedding.local_model}`}
-                    field="local_model.download"
-                    label="download search model"
-                    text="Download"
-                    busyText="Downloading…"
-                    showSize
-                    description="Download the search model's files."
-                    presentation="button"
-                    onRunning={setFetching}
-                  />
-                ) : localRuntime.state === 'loading' ? undefined : (
-                  <>
-                    {modelFailed && !fetching && (
-                      <ReviewedSettingsAction
-                        mutation={mutation}
-                        field="local_model.retry"
-                        label="retry loading the search model"
-                        text="Retry"
-                        busyText="Loading…"
-                        icon={<RotateCw size={16} aria-hidden />}
-                        description="Load the search model again from its files."
-                        presentation="button"
-                      />
-                    )}
-                    <ReviewedSettingsAction
-                      mutation={mutation}
-                      key={`repair ${embedding.local_model}`}
-                      field="local_model.repair"
-                      label="repair search model"
-                      text="Repair"
-                      busyText="Downloading…"
-                      showSize
-                      icon={<Wrench size={16} aria-hidden />}
-                      description="Download the search model's files again."
-                      presentation="button"
-                      onRunning={setFetching}
-                    />
-                  </>
-                )
-              }
-            />
-          )}
+          {local && !needsModel && modelFiles}
         </SettingsGroup>
       </SettingsAdvanced>
     </>

@@ -16,12 +16,11 @@ from row_bot import skills, skills_activation, slash_commands
 from row_bot.application.client_platform import ClientPlatformError
 
 _LOCK = threading.RLock()
-_MAX_DRAFT = 16_384
 _MAX_COMMAND_QUERY = 256
 _MAX_COMMANDS = 256
 _MAX_ACTIVE = 64
 _MAX_DESCRIPTION = 180
-_ACTIONS = {"activate", "remove", "dismiss", "reset"}
+_ACTIONS = {"activate", "remove", "reset"}
 
 
 def _noop() -> None:
@@ -235,7 +234,6 @@ def _command_rows(manual_skills: list, query: str, limit: int) -> tuple[list[dic
 def _read_snapshot(
     conversation_id: str,
     *,
-    draft: str,
     command_query: str,
     command_limit: int,
     context: dict | None = None,
@@ -256,18 +254,6 @@ def _read_snapshot(
         activation=activation,
         context=context,
         profile=profile,
-    )
-    active_ids = [item["id"] for item in active]
-    suggestions = skills_activation.suggest_skills_from_snapshot(
-        conversation_id,
-        draft,
-        manual_skills,
-        active_skill_ids=active_ids,
-        extra_excluded=(
-            (profile.get("skill_policy_json") or {}).get("skills_override", [])
-            if profile else context["skills_override"] or []
-        ),
-        limit=3,
     )
     commands, command_total = _command_rows(manual_skills, command_query, command_limit)
     try:
@@ -304,17 +290,7 @@ def _read_snapshot(
         "library": library,
         "smart_skills_off": activation["smart_off"],
         "active_skills": active,
-        "suggestions": [
-            {
-                "id": f"skill:{item.name}",
-                "skill_id": item.name,
-                "display_name": item.display_name[:128],
-                "icon": str(item.icon or "✨")[:32],
-                "description": str(item.description or "")[:_MAX_DESCRIPTION],
-                "reason": item.reason[:256],
-            }
-            for item in suggestions
-        ],
+        "suggestions": [],  # For a page left open over the update to 5.5.2 (schemas.ConversationComposer).
         "commands": commands,
         "command_total": command_total,
         "commands_truncated": len(commands) < command_total,
@@ -325,7 +301,6 @@ def _read_snapshot(
 def read_conversation_composer(
     conversation_id: str,
     *,
-    draft: str = "",
     command_query: str = "",
     command_limit: int = 128,
     context: dict | None = None,
@@ -334,14 +309,12 @@ def read_conversation_composer(
     """Read one passive, bounded composer snapshot."""
 
     conversation_id = _text(conversation_id, 256, required=True)
-    draft = _text(draft, _MAX_DRAFT)
     command_query = _text(command_query, _MAX_COMMAND_QUERY)
     if type(command_limit) is not int or not 1 <= command_limit <= _MAX_COMMANDS:
         raise _error("invalid_composer_request")
     validate()
     result = _read_snapshot(
         conversation_id,
-        draft=draft,
         command_query=command_query,
         command_limit=command_limit,
         context=context,
@@ -356,7 +329,6 @@ def apply_conversation_skill_command(
     *,
     composer_revision: str,
     skill_id: str = "",
-    draft: str = "",
     validate: Callable[[], None] = _noop,
 ) -> dict:
     """Apply one conversation-local skill command against a composer revision."""
@@ -365,15 +337,13 @@ def apply_conversation_skill_command(
     action = _text(action, 32, required=True)
     composer_revision = _text(composer_revision, 128, required=True)
     skill_id = _text(skill_id, 384)
-    draft = _text(draft, _MAX_DRAFT)
     if action not in _ACTIONS or (action != "reset" and not skill_id):
         raise _error("invalid_composer_request")
     validate()
     with _LOCK, skills_activation.activation_state_lock():
         current = _read_snapshot(
             conversation_id,
-            draft=draft,
-            command_query="",
+                command_query="",
             command_limit=128,
         )
         if current["composer_revision"] != composer_revision:
@@ -423,11 +393,6 @@ def apply_conversation_skill_command(
             else:
                 skills_activation.disable_skill(conversation_id, skill_id)
                 changed = True
-        elif action == "dismiss":
-            if not any(item["skill_id"] == skill_id for item in current["suggestions"]):
-                raise _error("skill_missing")
-            skills_activation.dismiss_suggestion(conversation_id, skill_id)
-            changed = True
         else:
             defaults = [
                 name
@@ -443,8 +408,7 @@ def apply_conversation_skill_command(
         validate()
         result = _read_snapshot(
             conversation_id,
-            draft=draft,
-            command_query="",
+                command_query="",
             command_limit=128,
         )
     return {

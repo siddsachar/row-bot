@@ -393,3 +393,69 @@ def test_a_terminal_by_any_name_still_has_its_commands_checked(turn, desktop):
     turn.mode = "full"
     assert "\nCommand Prompt · " in turn.call("screenshot", app="Command Prompt")
     assert "doesn't search the person's whole user folder" in turn.call("type", text="dir /s C:\\Users")
+
+
+# ── A file dialog another process shows (Edge and Chrome; the YouTube uploads, 20 Dec) ─────────────────────────────
+
+
+def open_dialog(*, pid: int = 53792, process: str = "msedge.exe") -> FakeWindow:
+    """Windows' own Open dialog for a page in Edge: its own process, two drop-downs and the Open button after them."""
+
+    return FakeWindow(
+        pid=pid, window_id=5301, process=process, title="Open", bounds=(100, 100, 1000, 700), owner=501,
+        controls=[
+            FakeControl("ComboBox", "File name:", (200, 600, 500, 30)),
+            FakeControl("Edit", "File name:", (200, 600, 470, 30)),
+            FakeControl("Button", "Open", (672, 600, 28, 30)),
+            FakeControl("ComboBox", "Files of type:", (710, 600, 250, 30)),
+            FakeControl("Button", "Open", (932, 600, 28, 30)),
+            FakeControl("Button", "Open", (700, 650, 120, 34), on_click=lambda desk, _window: desk.close_window(5301)),
+            FakeControl("Button", "Cancel", (830, 650, 120, 34)),
+        ])
+
+
+@pytest.fixture
+def studio(turn, desktop) -> str:
+    """The person's Edge on a page with an upload button, pictured and chosen."""
+
+    turn.mode = "full"
+    desktop.apps[53792] = "Microsoft Edge"
+    desktop.window(501).controls = [
+        FakeControl("Button", "Select files", (900, 600, 200, 60), on_click=lambda desk, _w: desk.open_window(open_dialog())),
+        FakeControl("Button", "Later", (900, 800, 200, 60))]
+    return turn.call("screenshot", app="Microsoft Edge")
+
+
+def test_the_file_dialog_of_an_upload_button_is_followed_there_and_back(turn, desktop, studio):
+    asked = click(turn, studio, "Select files")
+    assert 'A new Microsoft Edge window opened: "Open".' in asked
+    assert "An Open dialog: click the File name box at " in asked
+
+    turn.call("type", text="C:\\clips\\film.mp4")
+    assert desktop.inputs[-1]["window_id"] == 5301
+
+    # The Open button, not the arrow of a drop-down that Windows names the same.
+    sent = click(turn, asked, "Open")
+    assert desktop.inputs[-1]["control"] == "Open" and 5301 not in [window.window_id for window in desktop.windows]
+    assert 'The "Open" window closed; this is "HomeServe' in sent
+    click(turn, sent, "Later")
+    assert desktop.inputs[-1]["window_id"] == 501
+
+
+def test_a_file_dialog_that_opens_after_the_picture_stops_input_to_the_page_behind(turn, desktop, studio):
+    desktop.open_window(open_dialog())
+    before = len(desktop.inputs)
+
+    told = turn.call("key", keys="enter")
+
+    assert told.startswith("Nothing was done for this call: Microsoft Edge's \"Open\" window is open")
+    assert '"Open" · screenshot' in told and len(desktop.inputs) == before
+
+
+def test_a_dialog_of_another_app_over_the_window_is_never_followed(turn, desktop, studio):
+    desktop.apps[6001] = "Credential Manager"
+    desktop.open_window(open_dialog(pid=6001, process="CredentialUIBroker.exe"))
+
+    waited = turn.call("wait", seconds=1)
+
+    assert "new" not in waited and '"HomeServe' in waited

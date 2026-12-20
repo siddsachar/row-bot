@@ -75,6 +75,40 @@ def ref(result: str, pattern: str) -> str:
     raise AssertionError(f"Nothing matches {pattern!r} in:\n{result}")
 
 
+def test_a_film_larger_than_the_library_takes_from_memory_uploads(world, tmp_path, monkeypatch):
+    """YouTube Studio's button opens the file chooser of a hidden field: two films, one a file of the chat (20 Dec)."""
+
+    film = tmp_path / "film.mp4"
+    with film.open("wb") as out:
+        out.truncate(60 * 1024 * 1024)
+        out.seek(-4, io.SEEK_END)
+        out.write(b"tail")
+    monkeypatch.setattr("row_bot.file_deliveries.resolve", lambda names, _chat: [
+        SimpleNamespace(name="film.mp4", path=film, ref="", size_bytes=film.stat().st_size, mime_type="video/mp4"),
+        SimpleNamespace(name="Cut 2.mp4", path=None, ref="chat:1", size_bytes=3, mime_type="video/mp4")])
+    monkeypatch.setattr("row_bot.application.attachments.read_attachment", lambda _ref: ({}, b"abc"))
+
+    async def studio():
+        tab = await world.engine._agent_tab(world.engine._chat(world.chat))
+        await tab.page.set_content("""<button onclick="f.click()">Select files</button>
+            <input type=file id=f multiple hidden><p id=out></p><script>f.onchange = async () => {
+            const said = [];
+            for (const file of f.files) said.push(`${file.name} ${file.size} ${await file.slice(-4).text()}`);
+            out.textContent = said.join(", ");
+            }</script>""")
+
+    world.engine.ensure_started()
+    world.engine._run(studio)
+    page = world.agent("browser_wait_for", text="Select files")
+    page = world.agent("browser_upload", ref=ref(page, r'button "Select files"'), files=["film.mp4", "Cut 2.mp4"])
+    assert page.startswith("Uploaded film.mp4, Cut 2.mp4.")
+    assert "film.mp4 62914560 tail, Cut 2.mp4 3 abc" in page
+    copies = list((tmp_path / "profile").glob("row-bot-uploads/*/Cut 2.mp4"))
+    assert len(copies) == 1
+    world.manager.kill_all()
+    assert not copies[0].exists()
+
+
 def person_types(world, selector: str, text: str, *, frame: str = "", enter: bool = True) -> None:
     """The person clicks a field in the Browser pane and types (the pane's own input path)."""
 

@@ -123,7 +123,6 @@ def test_snapshot_is_passive_bounded_and_uses_canonical_command_registry(
 
     result = conversation_composer.read_conversation_composer(
         "conversation-a",
-        draft="Research sources and summarize the evidence",
     )
     ConversationComposer.model_validate(result)
 
@@ -132,7 +131,6 @@ def test_snapshot_is_passive_bounded_and_uses_canonical_command_registry(
         ("alpha_skill", "default", True),
         (plugin.canonical_id, "auto", True),
     ]
-    assert result["suggestions"][0]["id"] == "skill:deep_research"
     assert skills_activation.STATE_PATH.read_bytes() == state_before
 
     commands = {item["id"]: item for item in result["commands"]}
@@ -153,36 +151,25 @@ def test_snapshot_is_passive_bounded_and_uses_canonical_command_registry(
 def test_revision_checked_commands_are_thread_local_and_advance_client_revision(composer_state):
     initial = conversation_composer.read_conversation_composer(
         "conversation-a",
-        draft="Research sources and summarize the evidence",
     )
     unchanged = conversation_composer.apply_conversation_skill_command(
         "conversation-a",
         "activate",
         composer_revision=initial["composer_revision"],
         skill_id="alpha_skill",
-        draft="Research sources and summarize the evidence",
     )
     assert unchanged["changed"] is False
     assert unchanged["conversation_revision"] == initial["conversation_revision"]
     assert unchanged["snapshot"]["composer_revision"] == initial["composer_revision"]
     assert unchanged["snapshot"]["active_skills"][0]["source"] == "default"
-    dismissed = conversation_composer.apply_conversation_skill_command(
-        "conversation-a",
-        "dismiss",
-        composer_revision=unchanged["snapshot"]["composer_revision"],
-        skill_id="deep_research",
-        draft="Research sources and summarize the evidence",
-    )
-    assert int(dismissed["conversation_revision"]) == int(initial["conversation_revision"]) + 1
-    assert dismissed["snapshot"]["suggestions"] == []
 
     activated = conversation_composer.apply_conversation_skill_command(
         "conversation-a",
         "activate",
-        composer_revision=dismissed["snapshot"]["composer_revision"],
+        composer_revision=unchanged["snapshot"]["composer_revision"],
         skill_id="beta_skill",
     )
-    assert int(activated["conversation_revision"]) == int(dismissed["conversation_revision"]) + 1
+    assert int(activated["conversation_revision"]) == int(initial["conversation_revision"]) + 1
     assert any(item["id"] == "beta_skill" for item in activated["snapshot"]["active_skills"])
     assert composer_state["pinned"] == ["alpha_skill"]
 

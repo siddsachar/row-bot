@@ -60,6 +60,7 @@ class FakeWindow:
     title: str
     bounds: tuple[int, int, int, int]  # the frame on screen: x, y, width, height
     controls: list[FakeControl] = field(default_factory=list)
+    owner: int = 0  # the window it is a modal dialog of, which takes no input meanwhile
     minimized: bool = False
     frozen: bool = False  # the app has stopped answering
     busy: int = 0  # how many more times it doesn't answer
@@ -202,6 +203,12 @@ class FakeDesktop:
         order = sorted(self.windows, key=lambda window: window.window_id != self.front)
         return next(((window.window_id, window.pid) for window in order
                      if not window.minimized and inside(window.bounds)), None)
+
+    def owner_of(self, window_id: int) -> int:
+        return next((window.owner for window in self.windows if window.window_id == window_id), 0)
+
+    def takes_input(self, window_id: int) -> bool:
+        return all(window.owner != window_id for window in self.windows)
 
     def app_name(self, pid: int) -> str:
         return self.file_names.get(pid, "")

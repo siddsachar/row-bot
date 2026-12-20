@@ -4,7 +4,7 @@ export const FIRST_MESSAGE = 'What can you do for me?';
 /** First-run suggestions for a new conversation. */
 export const EXAMPLE_PROMPTS = [
   'Summarize my latest documents and suggest next actions',
-  'Create a disabled workflow for a weekly research briefing',
+  'Set up a weekly research briefing, switched off until I check it',
   'Design a landing page for a new product',
   'What do you remember about my current projects?',
   'Research the latest AI agent trends and cite sources',

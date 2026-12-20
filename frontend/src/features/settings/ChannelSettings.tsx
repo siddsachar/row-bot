@@ -1120,13 +1120,11 @@ export default function ChannelSettings({
                           ? ' · Managed by the server operator'
                           : ''}
                       </span>
-                      <span>{field.storage}</span>
                     </li>
                   ))}
                 </ul>
                 <p className="settings-help">
-                  Configuration and lifecycle actions become available when the
-                  adapter is loaded.
+                  You can set it up here once Row-Bot has started it.
                 </p>
               </div>
             </details>

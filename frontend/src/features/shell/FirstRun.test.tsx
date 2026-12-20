@@ -853,7 +853,7 @@ it('looks for Ollama every 3 s only while Setup is open, and stops when it close
   expect(mock.controller.localRuntime).toHaveBeenCalledTimes(2);
 });
 
-it('with nothing running here, setup leads with Row-Bot’s download, open and recommended, the other ways below (P1-3)', async () => {
+it('with nothing running here, setup leads with Row-Bot’s download, open and recommended, the other ways folded below (P1-3)', async () => {
   mock.controller.localModelRuntime.mockResolvedValue(localModels());
   mock.controller.localServers.mockResolvedValue({
     schema_version: 1,
@@ -874,11 +874,15 @@ it('with nothing running here, setup leads with Row-Bot’s download, open and r
   const rows = within(ways).getAllByRole('listitem');
   expect(rows.map((row) => row.querySelector('strong')?.textContent)).toEqual([
     'Download with Row-Bot (llama.cpp)Recommended',
-    'Ollama',
-    'LM Studio',
-    'vLLM',
-    'llama.cpp server (your own)',
   ]);
+  // The others wait, folded, under it.
+  const others = screen.getByText('Other ways to run models');
+  expect(others.closest('details')).not.toHaveAttribute('open');
+  expect(
+    within(others.closest('details')!)
+      .getAllByRole('listitem', { hidden: true })
+      .map((row) => row.querySelector('strong')?.textContent),
+  ).toEqual(['Ollama', 'LM Studio', 'vLLM', 'llama.cpp server (your own)']);
   // Open, its Download is the action: no Set up beside it to repeat it.
   expect(
     within(rows[0]).queryByRole('button', {

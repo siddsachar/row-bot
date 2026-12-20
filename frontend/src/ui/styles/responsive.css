@@ -495,20 +495,6 @@
     min-height: 44px;
     padding-inline: 8px;
   }
-  /* Chips grow to the touch floor rather than hide a larger hit box that
-     the scrolling chip row would clip. */
-  .composer .composer-skill-chip,
-  .composer .composer-skill-suggestion {
-    height: auto;
-    min-height: 44px !important;
-  }
-  .composer .composer-skill-chip .icon-button,
-  .composer .composer-skill-suggestion .icon-button {
-    width: 44px !important;
-    min-width: 44px !important;
-  }
-  .composer .composer-skill-chip .button,
-  .composer .composer-skill-suggestion .button,
   .composer .composer-setup-model.button {
     min-height: 44px !important;
   }
@@ -522,8 +508,7 @@
   }
   /* Approval decisions and turn notices keep the touch floor too. */
   .approval-card-actions .button,
-  .turn-notice-actions .button,
-  .approval-card-allow.button {
+  .turn-notice-actions .button {
     min-height: 44px;
   }
 }

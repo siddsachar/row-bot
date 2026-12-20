@@ -303,7 +303,9 @@
 .phone-ask-input {
   min-width: 0;
   height: 36px;
-  padding: 0 8px;
+  max-height: 180px;
+  padding: 6px 8px;
+  resize: none;
   border: 0;
   outline: none;
   background: none;
@@ -311,6 +313,13 @@
   font: inherit;
   /* 16px: a phone never zooms into the field. */
   font-size: 16px;
+  line-height: 24px;
+}
+@supports (field-sizing: content) {
+  .phone-ask-input {
+    height: auto;
+    field-sizing: content;
+  }
 }
 .phone-ask-input:focus-visible {
   outline: none;

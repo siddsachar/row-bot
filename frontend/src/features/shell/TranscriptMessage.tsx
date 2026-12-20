@@ -7,6 +7,7 @@ import {
   type ReactNode,
 } from 'react';
 import { Link } from 'react-router-dom';
+import { useTouchFirst } from '../../ui/use-media';
 import {
   MessageSquareShare,
   BadgeCheck,
@@ -408,6 +409,7 @@ function MessageEditor({
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
   const field = useRef<HTMLTextAreaElement>(null);
+  const touchFirst = useTouchFirst();
   useEffect(() => {
     const node = field.current;
     if (!node) return;
@@ -450,6 +452,7 @@ function MessageEditor({
             onCancel();
           } else if (
             event.key === 'Enter' &&
+            !touchFirst &&
             !event.shiftKey &&
             !event.metaKey &&
             !event.ctrlKey &&

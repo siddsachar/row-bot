@@ -192,9 +192,7 @@ test('when computer use isn’t set up, the chat shows its setup steps right the
   // Setup is the person's to finish, so its own steps sit in the chat (CU-MAC-GRANTS), not a link away.
   const step = transcript(page).locator('.computer-step[data-setup]');
   const problem = step.getByRole('alert');
-  await expect(problem).toContainText(
-    "Computer use isn't set up yet: Cua Driver isn't installed.",
-  );
+  await expect(problem).toContainText("Computer use isn't set up yet.");
   await expect(problem).toContainText(
     'Only you can do these steps, here or in Settings › System.',
   );
@@ -250,12 +248,12 @@ test('a Mac permission asks on its own row, and what it says sits under the row'
     .locator('[data-setting-anchor="browser-computer-use"]')
     .getByRole('button', { name: 'Set up…' })
     .click();
-  await asksRowByRow(
-    page,
-    info,
-    page.getByRole('dialog', { name: 'Browser and computer use' }),
-    'computer-mac-permissions-settings',
-  );
+  const dialog = page.getByRole('dialog', { name: 'Browser and computer use' });
+  // The sites above load after the dialog opens and push the rows down.
+  await expect(
+    dialog.getByRole('button', { name: 'Sign out of all…' }),
+  ).toBeVisible();
+  await asksRowByRow(page, info, dialog, 'computer-mac-permissions-settings');
 });
 
 test('a Mac with both permissions on always shows the next step', async ({
