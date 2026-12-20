@@ -886,6 +886,7 @@ export function AttachmentThumbnail({
     url: string;
   } | null>(null);
   const [failed, setFailed] = useState('');
+  const [ready, setReady] = useState('');
   useEffect(() => {
     const abort = new AbortController();
     let owned = '';
@@ -914,7 +915,9 @@ export function AttachmentThumbnail({
       <Maximize2 size={15} aria-hidden />
     </IconButton>
   );
-  const shown = thumbnail?.reference === reference ? thumbnail.url : '';
+  const loaded = thumbnail?.reference === reference ? thumbnail.url : '';
+  // Read in full before it takes the waiting place: the message keeps its height.
+  const shown = loaded && ready === loaded ? loaded : '';
   if (failed === reference)
     return (
       <div
@@ -955,6 +958,15 @@ export function AttachmentThumbnail({
         }
       >
         Loading {name}…
+        {loaded && (
+          <img
+            src={loaded}
+            alt=""
+            hidden
+            onLoad={() => setReady(loaded)}
+            onError={() => setFailed(reference)}
+          />
+        )}
       </p>
     );
   return (
