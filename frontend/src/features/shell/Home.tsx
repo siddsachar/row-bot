@@ -82,7 +82,7 @@ export default function Home({
   /** Show a resource's panel: a new design or code folder opens there. */
   onPanel?: (panel: PanelDescriptor, options?: { wide?: boolean }) => void;
 } = {}) {
-  const state = useClientState();
+  const state = useClientState('conversations', 'status', 'handshake');
   const { controller, knowledgeOwner, platform, taskEditSessions } =
     useRuntime();
   // A chat started and never used has nothing to continue.

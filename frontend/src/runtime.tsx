@@ -1,7 +1,8 @@
 import type { createBuddySessions } from './features/buddy/buddy-sessions';
 import type { KnowledgeSessions } from './features/knowledge/knowledge-sessions';
-import { createContext, useContext, useSyncExternalStore } from 'react';
+import { createContext, useContext, useRef, useSyncExternalStore } from 'react';
 import type { ClientController } from './api';
+import type { ClientState } from './api/types';
 import type { ClientPlatform } from './platform';
 import type { createWorkspaceEditSessions } from './features/panels/workspace-edit-sessions';
 import type { createWorkspaceProcessSessions } from './features/panels/workspace-process-sessions';
@@ -115,9 +116,31 @@ export function useRuntime() {
 export function useOptionalRuntime() {
   return useContext(RuntimeContext);
 }
-export function useClientState() {
+/**
+ * The client's state. With field names, only those fields, and the component
+ * renders again only when one of them changes: every key typed and every piece
+ * of a streamed reply is a new state, so what stays on screen beside a chat
+ * (the sidebar, Buddy, the message box's controls) names what it reads.
+ */
+export function useClientState(): ClientState;
+export function useClientState<K extends keyof ClientState>(
+  ...fields: K[]
+): Pick<ClientState, K>;
+export function useClientState(...fields: (keyof ClientState)[]) {
   const { controller } = useRuntime();
-  return useSyncExternalStore(controller.subscribe, controller.getSnapshot);
+  const last = useRef<ClientState | null>(null);
+  return useSyncExternalStore(controller.subscribe, () => {
+    const next = controller.getSnapshot();
+    const kept = last.current;
+    if (
+      kept &&
+      fields.length &&
+      fields.every((field) => Object.is(kept[field], next[field]))
+    )
+      return kept;
+    last.current = next;
+    return next;
+  });
 }
 
 /**

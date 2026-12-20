@@ -8,6 +8,7 @@ import { aborted, clientError, failureStatus } from './errors';
 import { LiveUpdates } from './live-updates';
 import { networkFailure, reportNetworkFailures } from './network-failure';
 import { Acknowledgements } from './acknowledgements';
+import { projectionBytes } from './projection-size';
 import {
   applyVisibility,
   markModels,
@@ -289,6 +290,8 @@ export class ClientController {
   private typedCursor: string | undefined;
   private typedListNumber = 0;
   private transcriptCursor: string | undefined;
+  /** Where the server last saw the oldest row shown. */
+  private earlierCursor: string | undefined;
   private transcriptRequest = false;
   private searchNumber = 0;
   private historyNumber = 0;
@@ -386,7 +389,38 @@ export class ClientController {
       ),
     );
   }
-  async dictationCapability(signal?: AbortSignal) {
+  private asked = new Map<
+    string,
+    { session: string | undefined; at: number; value: Promise<unknown> }
+  >();
+  /** Reads, unless the same was asked within the last `recent` milliseconds: then that answer serves. */
+  private async readOrRecent<T>(
+    what: string,
+    read: () => Promise<T>,
+    recent: number,
+    signal?: AbortSignal,
+  ): Promise<T> {
+    const session = this.state.handshake?.client_session_id;
+    const last = this.asked.get(what);
+    if (last && last.session === session && Date.now() - last.at < recent) {
+      const value = await last.value.catch(() => null);
+      signal?.throwIfAborted();
+      if (value) return value as T;
+    }
+    const value = read();
+    this.asked.set(what, { session, at: Date.now(), value });
+    return value;
+  }
+  /** What voice can do here: several parts of the screen ask as it opens. */
+  dictationCapability(signal?: AbortSignal, recent = false) {
+    return this.readOrRecent(
+      'voice',
+      () => this.readDictationCapability(signal),
+      recent ? 10_000 : 0,
+      signal,
+    );
+  }
+  private async readDictationCapability(signal?: AbortSignal) {
     return (
       this.transport.dictationCapability?.(signal) ?? {
         schema_version: 1 as const,
@@ -399,6 +433,8 @@ export class ClientController {
         realtime_reason: 'host_unavailable',
         read_aloud_reason: 'host_unavailable',
         live_providers: [],
+        wake_reason: 'host_unavailable',
+        wake_on: false,
       }
     );
   }
@@ -683,8 +719,7 @@ export class ClientController {
     if (
       patch.projection &&
       (patch.projection.rows.length > 200 ||
-        new TextEncoder().encode(JSON.stringify(patch.projection)).byteLength >
-          2 * 1024 * 1024)
+        projectionBytes(patch.projection) > 2 * 1024 * 1024)
     ) {
       throw new Error('protocol_incompatible');
     }
@@ -1418,6 +1453,7 @@ export class ClientController {
     this.selection = new AbortController();
     this.stopObservation(true);
     this.transcriptCursor = undefined;
+    this.earlierCursor = undefined;
     this.transcriptRequest = false;
     this.drafts.delete(id);
     this.draftRevisions.delete(id);
@@ -1449,6 +1485,7 @@ export class ClientController {
     if (!this.online) {
       if (id !== this.state.selectedConversationId) {
         this.transcriptCursor = undefined;
+        this.earlierCursor = undefined;
         this.update({
           selectedConversationId: id,
           deletedConversationId: null,
@@ -1469,6 +1506,7 @@ export class ClientController {
     this.selection = new AbortController();
     this.stopObservation();
     this.transcriptCursor = undefined;
+    this.earlierCursor = undefined;
     this.transcriptRequest = false;
     this.update({
       selectedConversationId: id,
@@ -1556,6 +1594,7 @@ export class ClientController {
       }
       this.trimCleanDrafts();
       this.transcriptCursor = page.next_cursor ?? undefined;
+      this.earlierCursor = page.previous_cursor ?? undefined;
       this.update({
         conversation,
         workspace,
@@ -2558,8 +2597,9 @@ export class ClientController {
   }
   /**
    * Load the rows before the first loaded row and keep them above the live
-   * window. History cursors expire with every new checkpoint, so each read
-   * anchors on the stable message ID of the oldest row already shown.
+   * window. Each read anchors on the stable message ID of the oldest row
+   * already shown, which still holds when the chat has changed; the last
+   * page's cursor only tells the server where to look for it first.
    */
   async loadEarlier(): Promise<void> {
     const id = this.state.selectedConversationId,
@@ -2583,11 +2623,17 @@ export class ClientController {
     this.update({ loadingEarlier: true });
     try {
       const page = await this.query(() =>
-        this.transport.history?.(id, anchor, undefined, this.selection.signal),
+        this.transport.history?.(
+          id,
+          anchor,
+          this.earlierCursor,
+          this.selection.signal,
+        ),
       );
       if (selection !== this.selectionNumber || ticket !== this.historyNumber)
         return;
       if (page.conversation_id !== id) throw new Error('protocol_incompatible');
+      this.earlierCursor = page.previous_cursor ?? undefined;
       const at = page.rows.findIndex((row) => row.message_id === anchor);
       const known = new Set(
         [...this.state.earlier, ...(this.state.projection?.rows ?? [])].map(
@@ -2705,8 +2751,13 @@ export class ClientController {
     this.query(() => this.transport.deckSetup?.(signal));
   providerStatus = (signal?: AbortSignal) =>
     this.query(() => this.transport.providerStatus?.(signal));
-  liveProviderStatus = (signal?: AbortSignal) =>
-    this.query(() => this.transport.liveProviderStatus?.(signal));
+  liveProviderStatus = (signal?: AbortSignal, recent = false) =>
+    this.readOrRecent(
+      'providers',
+      () => this.query(() => this.transport.liveProviderStatus?.(signal)),
+      recent ? 1000 : 0,
+      signal,
+    );
   refreshLiveProvider = (provider: string) =>
     this.authenticatedResult((signal) => {
       if (!this.transport.refreshLiveProvider)
@@ -4641,12 +4692,22 @@ export class ClientController {
   };
   buddy = (conversation: string, signal?: AbortSignal) =>
     this.query(() => this.transport.buddy?.(conversation, signal));
-  globalBuddy = (signal?: AbortSignal) =>
-    this.query(() => this.transport.globalBuddy?.(signal));
+  globalBuddy = (signal?: AbortSignal, recent = false) =>
+    this.readOrRecent(
+      'buddy',
+      () => this.query(() => this.transport.globalBuddy?.(signal)),
+      recent ? 1000 : 0,
+      signal,
+    );
   globalBuddyPacks = (cursor?: string, signal?: AbortSignal) =>
     this.query(() => this.transport.globalBuddyPacks?.(cursor, signal));
-  globalBuddyPack = (pack: string, signal?: AbortSignal) =>
-    this.query(() => this.transport.globalBuddyPack?.(pack, signal));
+  globalBuddyPack = (pack: string, signal?: AbortSignal, recent = false) =>
+    this.readOrRecent(
+      `buddy:${pack}`,
+      () => this.query(() => this.transport.globalBuddyPack?.(pack, signal)),
+      recent ? 1000 : 0,
+      signal,
+    );
   globalBuddyMedia = (
     pack: string,
     asset: string,

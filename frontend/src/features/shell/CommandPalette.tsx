@@ -246,7 +246,12 @@ export default function CommandPalette({
   /** After an action done in place (an appearance change), and phone Search's back arrow. */
   onClose?: () => void;
 }) {
-  const state = useClientState();
+  const state = useClientState(
+    'conversations',
+    'handshake',
+    'search',
+    'searching',
+  );
   const { controller } = useRuntime();
   const theme = useOptionalTheme();
   const [query, setQuery] = useState('');

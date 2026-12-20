@@ -20,7 +20,7 @@ export function SearchResults({
   onContinue: (cursor: string) => void;
 }) {
   const { controller } = useRuntime();
-  const state = useClientState();
+  const state = useClientState('search', 'searching');
   const overlay = useOverlay();
   const navigate = useNavigate();
   const [error, setError] = useState('');
@@ -125,7 +125,7 @@ export default function SearchConversations({
   conversationId?: string;
 }) {
   const { controller } = useRuntime();
-  const state = useClientState();
+  const state = useClientState('searching');
   const [query, setQuery] = useState('');
   const [error, setError] = useState('');
   async function search(cursor?: string) {

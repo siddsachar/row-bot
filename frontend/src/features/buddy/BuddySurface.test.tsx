@@ -577,6 +577,7 @@ describe('BuddyPortrait: Buddy beside the Overview greeting (B269)', () => {
     expect(surface.globalBuddyPack).toHaveBeenCalledWith(
       'luminous',
       expect.any(AbortSignal),
+      true,
     );
     unmount();
 

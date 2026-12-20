@@ -148,7 +148,12 @@ export default function SettingRoute() {
     skillsOwner,
     knowledgeOwner,
   } = useRuntime();
-  const state = useClientState();
+  const state = useClientState(
+    'handshake',
+    'conversations',
+    'selectedConversationId',
+    'status',
+  );
   const learningIo = useLearning();
   const importIO = useMemo(() => memoryImportIO(controller), [controller]);
   // Data's Import memories (audit #9): the same dialog as Memory's.
@@ -177,6 +182,11 @@ export default function SettingRoute() {
     { providerId: string; token: number; session: string } | undefined
   >();
   const [providerReload, setProviderReload] = useState(0);
+  const loadProviders = useCallback(
+    (signal?: AbortSignal, recent?: boolean) =>
+      controller.liveProviderStatus(signal, recent && !providerReload),
+    [controller, providerReload],
+  );
   // Add a provider › Your server opens the custom endpoint dialog.
   const [addServer, setAddServer] = useState(0);
   // The server type Add a provider chose (LM Studio, vLLM, llama.cpp), if any.
@@ -561,7 +571,7 @@ export default function SettingRoute() {
                 <>
                   <ProviderStatus
                     key={`${session}:${providerReload}`}
-                    load={controller.liveProviderStatus}
+                    load={loadProviders}
                     refresh={controller.refreshLiveProvider}
                     refreshState={controller.liveProviderRefresh}
                     testRuntime={controller.testLiveProviderRuntime}

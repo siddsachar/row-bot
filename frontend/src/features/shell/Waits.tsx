@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   CalendarPlus,
@@ -15,11 +15,67 @@ import type {
   WaitView,
   WatchControl,
 } from '../../api/types';
+import type { ClientController } from '../../api/controller';
 import { clientError } from '../../api/errors';
-import { useLiveUpdate } from '../../live';
+import type { LiveUpdates } from '../../api/live-updates';
+import { useLive } from '../../live';
 import { useRuntime } from '../../runtime';
 import { clockTime } from '../../ui/format';
 import { IconButton } from '../../ui/primitives';
+
+/** One list for the window: the sidebar, Home and the open chat show the same. */
+class WaitStore {
+  items: WaitView[] = [];
+  private listeners = new Set<() => void>();
+  private reading = false;
+  private again = false;
+  private known = false;
+  private watching = 0;
+  private stop: (() => void) | undefined;
+  constructor(private controller: ClientController) {}
+  subscribe = (listener: () => void) => {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  };
+  show(items: WaitView[]) {
+    this.items = items;
+    this.listeners.forEach((listener) => listener());
+  }
+  /** Read once, then whenever the server says waits changed, while anything shows them. */
+  watch(live: LiveUpdates | undefined) {
+    if (!this.watching++) this.stop = live?.subscribe('waits', this.changed);
+    if (!this.known && !this.reading) void this.read();
+    return () => {
+      if (--this.watching) return;
+      this.stop?.();
+      this.known = false;
+    };
+  }
+  private changed = () => {
+    // A read already under way may be older than the change.
+    if (this.reading) this.again = true;
+    else void this.read();
+  };
+  private async read() {
+    this.reading = true;
+    const page = await this.controller.waits().catch(() => null);
+    this.reading = false;
+    if (page) {
+      this.known = true;
+      this.show(page.items);
+    }
+    if (this.again) {
+      this.again = false;
+      void this.read();
+    }
+  }
+}
+const stores = new WeakMap<ClientController, WaitStore>();
+function waitStore(controller: ClientController) {
+  let store = stores.get(controller);
+  if (!store) stores.set(controller, (store = new WaitStore(controller)));
+  return store;
+}
 
 /**
  * What conversations wait for (5.3.1): a process to end, a check to show
@@ -35,41 +91,34 @@ export function useWaits(): {
   control: (waitId: string, action: WatchControl['action']) => Promise<string>;
 } {
   const { controller } = useRuntime();
-  const [items, setItems] = useState<WaitView[]>([]);
-  const [readAt, setReadAt] = useState(0);
-  useLiveUpdate(['waits'], () => setReadAt(Date.now()));
-
-  useEffect(() => {
-    const abort = new AbortController();
-    controller.waits(abort.signal).then(
-      (page) => {
-        if (!abort.signal.aborted && page) setItems(page.items);
-      },
-      () => undefined,
-    );
-    return () => abort.abort();
-  }, [controller, readAt]);
+  const live = useLive();
+  const store = waitStore(controller);
+  const items = useSyncExternalStore(store.subscribe, () => store.items);
+  useEffect(() => store.watch(live), [live, store]);
 
   const stop = useCallback(
     async (waitId: string) => {
       const page = await controller.stopWait(waitId).catch(() => null);
-      if (page) setItems(page.items);
-      else setItems((current) => current.filter((w) => w.wait_id !== waitId));
+      store.show(
+        page
+          ? page.items
+          : store.items.filter((wait) => wait.wait_id !== waitId),
+      );
     },
-    [controller],
+    [controller, store],
   );
   /** Pause, Resume, Check now or Extend; the error code ('' when done). */
   const control = useCallback(
     async (waitId: string, action: WatchControl['action']) => {
       try {
         const page = await controller.controlWatch(waitId, { action });
-        if (page) setItems(page.items);
+        if (page) store.show(page.items);
         return '';
       } catch (cause) {
         return clientError(cause).code;
       }
     },
-    [controller],
+    [controller, store],
   );
   return {
     waits: items.filter((wait) => wait.status !== 'ended'),

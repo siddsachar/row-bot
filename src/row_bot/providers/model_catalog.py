@@ -9,7 +9,7 @@ from typing import Any, Collection, Iterable
 from row_bot.providers.capabilities import normalize_snapshot, snapshot_supports_surface
 from row_bot.providers.catalog import get_provider_definition, provider_billing
 from row_bot.providers.models import TransportMode
-from row_bot.providers.selection import format_model_choice_label, model_ref
+from row_bot.providers.selection import format_model_choice_label, model_ref, provider_display_label
 
 CATALOG_SURFACES = ("chat", "vision", "image", "video", "voice")
 MISSING_METADATA_REASON = "No saved details for this model yet. Refresh the catalog."
@@ -352,6 +352,8 @@ def picker_options(
 
     # A star keeps its provider's list to the starred ones.
     choosing = {row.provider_id for row in rows if starred_for_job(row)}
+    # Each provider is named once for the whole list, not once per model.
+    names: dict[str, str] = {}
     options = []
     for row in rows:
         known = bool(row.categories)
@@ -369,9 +371,12 @@ def picker_options(
             unavailable, reason = "unavailable", f"This model can't be used for {surface}."
         elif not (row.runtime_ready and row.installed):
             unavailable, reason = "unavailable", row.status_reason
+        if row.provider_id not in names:
+            names[row.provider_id] = provider_display_label(row.provider_id)
         options.append({
             "selection_ref": row.selection_ref, "provider_id": row.provider_id,
-            "label": format_model_choice_label(row.provider_id, row.model_id, row.display_name, include_icon=False)[:256],
+            "label": format_model_choice_label(row.provider_id, row.model_id, row.display_name, include_icon=False,
+                                               provider_label=names[row.provider_id])[:256],
             "source": row.source[:80], "available": unavailable is None,
             "unavailable_reason": unavailable, "reason": reason[:256],
             "context_window": row.context_window or None, "billing": provider_billing(row.provider_id),

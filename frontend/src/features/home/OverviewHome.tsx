@@ -60,6 +60,7 @@ import { writeClipboardText } from '../../platform/clipboard';
 import { useRuntime } from '../../runtime';
 import { Hint, IconButton } from '../../ui/primitives';
 import { usePhone } from '../../ui/on-your-computer';
+import { useRootMark } from '../../ui/root-mark';
 import { fitField, useTouchFirst } from '../../ui/use-media';
 import { updateReminderPending, UpdateLink } from '../shell/AttentionIndicator';
 import ApprovalCard from '../shell/ApprovalCard';
@@ -328,6 +329,8 @@ function AskBox({
   const [text, setText] = useState('');
   useEffect(() => () => setHomeDraft(''), []);
   const touchFirst = useTouchFirst();
+  const [focused, setFocused] = useState(false);
+  useRootMark('phone-asking', Boolean(docked) && focused);
   const fieldRef = useRef<HTMLTextAreaElement>(null);
   useLayoutEffect(() => fitField(fieldRef.current, 36, 180), [text]);
   function submit(event: SyntheticEvent) {
@@ -346,6 +349,8 @@ function AskBox({
       enterKeyHint={touchFirst ? 'enter' : 'send'}
       autoComplete="off"
       value={text}
+      onFocus={() => setFocused(true)}
+      onBlur={() => setFocused(false)}
       onChange={(event) => {
         setText(event.target.value);
         setHomeDraft(event.target.value);

@@ -2545,7 +2545,7 @@ describe('earlier history above the live window', () => {
     expect(transport.history).toHaveBeenLastCalledWith(
       'conversation-a',
       'message-6',
-      undefined,
+      'latest-previous',
       expect.any(AbortSignal),
     );
     expect(value.getSnapshot().earlier.map((row) => row.id)).toEqual([
@@ -2558,7 +2558,7 @@ describe('earlier history above the live window', () => {
     expect(transport.history).toHaveBeenLastCalledWith(
       'conversation-a',
       'message-3',
-      undefined,
+      'before-3',
       expect.any(AbortSignal),
     );
     expect(value.getSnapshot().earlier.map((row) => row.id)).toEqual([

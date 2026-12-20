@@ -11,6 +11,7 @@ import json
 import re
 import sqlite3
 from contextlib import closing
+from itertools import islice, takewhile
 from typing import Any
 
 from row_bot.application.client_platform import ClientPlatformError
@@ -197,42 +198,75 @@ def _excerpt(text: str, at: int, length: int) -> str:
     return ("…" if start > 0 else "") + _plain(text[start:end])[:398] + ("…" if end < len(text) else "")
 
 
+def _position(reader: Any, message_id: str, near: int | None, limit: int) -> int | None:
+    """Where a message is in the saved chat: looked for where it was last seen, then among the newest, then in all.
+
+    Its ID decides, so a chat that changed meanwhile never gives another message's place.
+    """
+    looks = [islice(reader.records(start=near), 2 * limit)] if near is not None else []
+    for look in (*looks, reader.records(start=-3 * limit), reader.records()):
+        for index, record in look:
+            if record["message_id"] == message_id:
+                return index
+    return None
+
+
 def history_window(service: Any, conversation_id: str, *, message_id: str | None = None,
                    cursor: str | None = None, limit: int = 100) -> dict:
-    """Latest/previous/next windows or an exact stable-ID jump, at most 100 rows."""
+    """Latest/previous/next windows or an exact stable-ID jump, at most 100 rows.
+
+    A message and a cursor together read what comes just before that message, up to and including it. The
+    cursor (the ``previous_cursor`` of the window that began with it) only says where to look first, so it
+    still serves after the chat has changed.
+    """
     from row_bot.runtime.checkpoint_reader import open_checkpoint
     _require_readable(service, conversation_id)
     snapshot = service.snapshot(conversation_id)
     limit = min(100, max(1, limit))
     revision = snapshot["checkpoint_revision"]
     start = -limit
-    if cursor:
+    before = bool(message_id and cursor)
+    near = None
+    if before:
+        values = _decode(cursor)
+        if len(values) == 3 and values[0] == conversation_id and isinstance(values[2], int):
+            near = max(0, values[2])
+    elif cursor:
         values = _decode(cursor)
         if len(values) != 3 or values[:2] != [conversation_id, revision] or not isinstance(values[2], int):
             raise ClientPlatformError("cursor_expired")
         start = max(0, values[2])
-    rows, indices, more = [], [], False
+    rows, indices, more, back, records, match = [], [], False, False, [], 0
     with open_checkpoint(conversation_id, revision) as reader:
         if reader:
             if message_id:
-                match = next((index for index, record in reader.records() if record["message_id"] == message_id), None)
+                match = _position(reader, message_id, near, limit)
                 if match is None:
                     raise ClientPlatformError("not_found")
                 start = max(0, match - limit // 2)
             from row_bot.application.client_platform import project_checkpoint_records
 
-            records = list(reader.records(start=max(0, start - 256) if start >= 0 else start))
+            # A reply's steps are told from the results around it, so some are read on either side.
+            records = list(takewhile(lambda item: start < 0 or item[0] < start + limit + 256,
+                                     reader.records(start=max(0, start - 256) if start >= 0 else start)))
             size = 0
-            for index, public in project_checkpoint_records(reader, records):
-                if start >= 0 and index < start:
-                    continue
+            shown = [item for item in project_checkpoint_records(reader, records)
+                     if (start < 0 or item[0] >= start) and (not before or item[0] <= match)]
+            # The newest messages, and those before one, are read back from their end: a size limit then
+            # leaves out the older ones, which scrolling up reads.
+            back = before or start < 0
+            for index, public in reversed(shown) if back else shown:
                 encoded = len(json.dumps(public, ensure_ascii=False).encode())
-                if len(rows) >= limit or (rows and size + encoded > 256 * 1024):
+                if len(rows) >= limit or (len(rows) > before and size + encoded > 256 * 1024):
                     more = True
                     break
                 rows.append(public)
                 indices.append(index)
-                size += encoded
+                size += 0 if before and index == match else encoded
+    if back:
+        rows.reverse()
+        indices.reverse()
+        more = before and any(index > match for index, _ in records)
     _require_readable(service, conversation_id)
     return {**snapshot, "rows": rows, "has_more": more,
             "previous_cursor": _cursor([conversation_id, revision, max(0, indices[0] - limit)]) if indices and indices[0] else None,

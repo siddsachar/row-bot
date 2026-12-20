@@ -80,6 +80,30 @@ export function relativeTime(
   return format.format(Math.round(delta), 'year');
 }
 
+const formats = new Map<string, Intl.DateTimeFormat>();
+
+/**
+ * A date format, made once for each set of options: making one costs far more
+ * than using it, and a chat shows hundreds of times. The device's UTC offset is
+ * part of the key, as a format keeps the timezone it was made in.
+ */
+export function dateFormat(
+  options: Intl.DateTimeFormatOptions,
+  locale?: string,
+): Intl.DateTimeFormat {
+  const key = JSON.stringify([
+    locale ?? '',
+    new Date().getTimezoneOffset(),
+    options,
+  ]);
+  let format = formats.get(key);
+  if (!format) {
+    format = new Intl.DateTimeFormat(locale, options);
+    formats.set(key, format);
+  }
+  return format;
+}
+
 /** Full local date and time for tooltips and `<time title>`. */
 export function absoluteTime(
   value: string | number | Date | null | undefined,
@@ -87,10 +111,9 @@ export function absoluteTime(
 ): string {
   const date = value instanceof Date ? value : parseTimestamp(value);
   if (!date) return '';
-  return new Intl.DateTimeFormat(locale, {
-    dateStyle: 'medium',
-    timeStyle: 'short',
-  }).format(date);
+  return dateFormat({ dateStyle: 'medium', timeStyle: 'short' }, locale).format(
+    date,
+  );
 }
 
 /** "4:25 PM" or "16:25", in this device's zone and clock style; '' for no time. */
@@ -100,7 +123,7 @@ export function clockTime(
 ): string {
   const date = value instanceof Date ? value : parseTimestamp(value);
   if (!date) return '';
-  return new Intl.DateTimeFormat(locale, { timeStyle: 'short' }).format(date);
+  return dateFormat({ timeStyle: 'short' }, locale).format(date);
 }
 
 const TOKEN_LABELS: Record<string, string> = {

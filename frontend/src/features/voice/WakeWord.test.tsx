@@ -48,9 +48,9 @@ function host({
   const sockets: FakeSocket[] = [];
   const controller = {
     firstScreenSettled: true,
-    dictationCapability: vi.fn(async () => ({ wake_reason: reason })),
-    settingsSnapshot: vi.fn(async () => ({
-      voice: { runtime: { wake_word: saved } },
+    dictationCapability: vi.fn(async () => ({
+      wake_reason: reason,
+      wake_on: saved,
     })),
     wakeTicket: vi.fn(async () => ({
       ticket: 'wake-ticket-long-enough-1234',
@@ -102,7 +102,6 @@ describe('the wake word in the workspace', () => {
   it('never listens where it cannot: another device', async () => {
     const test = host({ reason: 'not_this_computer' });
     await settle();
-    expect(test.controller.settingsSnapshot).not.toHaveBeenCalled();
     expect(test.controller.wakeTicket).not.toHaveBeenCalled();
   });
 
