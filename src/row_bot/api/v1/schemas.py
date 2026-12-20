@@ -17,6 +17,7 @@ from pydantic import (
 )
 
 from row_bot.application.attachments import MAX_ATTACHMENT_BYTES
+from row_bot.application.media_sizes import MAX_MEDIA_PIXELS
 from row_bot.application.live_updates import Topic as LiveTopic
 
 OpaqueId = Annotated[
@@ -10371,6 +10372,9 @@ class MediaAvailable(WireModel):
     role: Literal["", "final", "draft", "working"] = ""
     # A presented final's name in the chat's files.
     name: str = Field(default="", max_length=240)
+    # A picture's or video's size as shown, in pixels; left out when it isn't known.
+    width: int | None = Field(default=None, ge=1, le=MAX_MEDIA_PIXELS)
+    height: int | None = Field(default=None, ge=1, le=MAX_MEDIA_PIXELS)
     tool_call_id: str = Field(default="", max_length=256)
     message_id: str = Field(default="", max_length=256)
 
@@ -10911,6 +10915,9 @@ class AttachmentBlock(WireModel):
     mime_type: str = Field(min_length=1, max_length=128)
     size_bytes: int = Field(ge=1, le=MAX_ATTACHMENT_BYTES)
     revision: Revision
+    # A picture's or video's size as shown, in pixels; left out when it isn't known.
+    width: int | None = Field(default=None, ge=1, le=MAX_MEDIA_PIXELS)
+    height: int | None = Field(default=None, ge=1, le=MAX_MEDIA_PIXELS)
 
 
 TranscriptBlock = Annotated[
@@ -10949,6 +10956,9 @@ class TraceMediaReference(WireModel):
     role: Literal["", "final", "draft", "working"] = ""
     # A presented final's name in the chat's files.
     name: str = Field(default="", max_length=240)
+    # A picture's or video's size as shown, in pixels; left out when it isn't known.
+    width: int | None = Field(default=None, ge=1, le=MAX_MEDIA_PIXELS)
+    height: int | None = Field(default=None, ge=1, le=MAX_MEDIA_PIXELS)
 
 
 class TraceAppRef(WireModel):

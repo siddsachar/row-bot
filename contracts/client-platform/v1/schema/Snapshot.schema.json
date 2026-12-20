@@ -34,6 +34,20 @@
           "title": "Attachment Ref",
           "type": "string"
         },
+        "height": {
+          "anyOf": [
+            {
+              "maximum": 65535,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Height"
+        },
         "id": {
           "maxLength": 128,
           "minLength": 1,
@@ -68,6 +82,20 @@
           "const": "attachment",
           "title": "Type",
           "type": "string"
+        },
+        "width": {
+          "anyOf": [
+            {
+              "maximum": 65535,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Width"
         }
       },
       "required": [
@@ -1036,6 +1064,20 @@
     "TraceMediaReference": {
       "additionalProperties": false,
       "properties": {
+        "height": {
+          "anyOf": [
+            {
+              "maximum": 65535,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Height"
+        },
         "media_ref": {
           "maxLength": 256,
           "minLength": 1,
@@ -1070,6 +1112,20 @@
           ],
           "title": "Role",
           "type": "string"
+        },
+        "width": {
+          "anyOf": [
+            {
+              "maximum": 65535,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Width"
         }
       },
       "required": [
