@@ -101,6 +101,9 @@ export type GeneratedMedia = {
   presented?: boolean;
   /** Shown before and presented since: marked final where it already shows. */
   final?: boolean;
+  /** A picture's or video's own size, when the chat knows it. */
+  width?: number;
+  height?: number;
 };
 
 /**
@@ -203,6 +206,8 @@ export function MessageMedia({ media }: { media: GeneratedMedia[] }) {
                 caption={item.caption}
                 label={item.label}
                 downloadName={downloadName(item)}
+                width={item.width}
+                height={item.height}
               />
             );
             return item.final ? (
@@ -239,6 +244,8 @@ export function MessageMedia({ media }: { media: GeneratedMedia[] }) {
                   mime={item.mime}
                   label={title || item.label}
                   downloadName={downloadName(item)}
+                  width={item.width}
+                  height={item.height}
                 />
               </figure>
             );

@@ -181,6 +181,51 @@ function sharedDownload(
   );
   return current.result;
 }
+/** A file whole: kept from before, being read already, or read now. */
+function wholeFile(
+  controller: ReturnType<typeof useRuntime>['controller'],
+  reference: string,
+  mime: string,
+  signal: AbortSignal,
+): Promise<Blob> {
+  const key = `${mediaType(mime)} ${reference}`;
+  const cached = remembered(controller, key);
+  if (cached) return Promise.resolve(cached);
+  return sharedDownload(
+    controller,
+    key,
+    (stop) => controller.download(reference, stop),
+    signal,
+  ).then((blob) => {
+    remember(controller, key, blob);
+    return blob;
+  });
+}
+
+/** A picture as a chat shows it: a lighter copy, or the file when it's small. */
+function screenCopy(
+  controller: ReturnType<typeof useRuntime>['controller'],
+  reference: string,
+  signal: AbortSignal,
+): Promise<Blob> {
+  const key = `screen ${reference}`;
+  const cached = remembered(controller, key);
+  if (cached) return Promise.resolve(cached);
+  return sharedDownload(
+    controller,
+    key,
+    async (stop) => {
+      const blob = await controller.attachmentDisplay(reference, stop);
+      if (!blob) throw new Error('media_unavailable');
+      return blob;
+    },
+    signal,
+  ).then((blob) => {
+    remember(controller, key, blob);
+    return blob;
+  });
+}
+
 /** Tests and sign-out: drop remembered results for a controller. */
 export function forgetMediaPreviews(owner: object) {
   recent.delete(owner);
@@ -241,6 +286,8 @@ export const MediaPreview = memo(function MediaPreview({
   downloadName: givenName,
   caption,
   size,
+  width,
+  height,
   fill = false,
 }: {
   reference: string;
@@ -250,6 +297,9 @@ export const MediaPreview = memo(function MediaPreview({
   /** For generated images: the prompt, shown on hover and in the viewer. */
   caption?: string;
   size?: number;
+  /** A picture's or video's own size: its place is kept while it loads. */
+  width?: number;
+  height?: number;
   /** Shown in the media viewer: as large as it fits, with its download below. */
   fill?: boolean;
 }) {
@@ -267,6 +317,8 @@ export const MediaPreview = memo(function MediaPreview({
     /** A PDF's frame address: its own, which only Row-Bot's pages may frame. */
     frame?: string;
     bytes: number;
+    /** The screen copy of a picture: opening and saving use the file itself. */
+    copy?: boolean;
   } | null>(null);
   const [error, setError] = useState<{
     reference: string;
@@ -282,6 +334,7 @@ export const MediaPreview = memo(function MediaPreview({
   } | null>(null);
   const webmFetch = useRef<AbortController | null>(null);
   const player = useRef<HTMLMediaElement | null>(null);
+  const picture = useRef<HTMLImageElement | null>(null);
   // A file with no inline preview and a known size shows its card at once and
   // is fetched only when it is downloaded: a 150 MB CSV is never pulled in
   // just to draw its card.
@@ -303,31 +356,37 @@ export const MediaPreview = memo(function MediaPreview({
     setResult(null);
     setError(null);
     setFailedUrl('');
-    const key = `${mediaType(mime)} ${reference}`;
-    const cached = attempt === 0 ? remembered(controller, key) : undefined;
     const played = previewKind(mime, '');
     const whole = () =>
-      cached
-        ? Promise.resolve(cached)
-        : attempt === 0
-          ? sharedDownload(
-              controller,
-              key,
-              (signal) => controller.download(reference, signal),
-              abort.signal,
-            )
-          : controller.download(reference, abort.signal);
+      attempt === 0
+        ? wholeFile(controller, reference, mime, abort.signal)
+        : controller.download(reference, abort.signal).then((blob) => {
+            remember(controller, `${mediaType(mime)} ${reference}`, blob);
+            return blob;
+          });
+    let copy = false;
     void (
-      played === 'video' || played === 'audio'
-        ? // What has no address to play from (not really a video, or a post's
-          // own file) is read whole, and shows as what it is.
-          controller
-            .mediaAddress(reference, abort.signal)
-            .catch((cause: unknown) => {
+      played === 'image' && !fill && attempt === 0
+        ? screenCopy(controller, reference, abort.signal).then(
+            (blob) => {
+              copy = true;
+              return blob;
+            },
+            (cause: unknown) => {
               if (abort.signal.aborted) throw cause;
               return whole();
-            })
-        : whole()
+            },
+          )
+        : played === 'video' || played === 'audio'
+          ? // What has no address to play from (not really a video, or a post's
+            // own file) is read whole, and shows as what it is.
+            controller
+              .mediaAddress(reference, abort.signal)
+              .catch((cause: unknown) => {
+                if (abort.signal.aborted) throw cause;
+                return whole();
+              })
+          : whole()
     )
       .then(async (blob) => {
         if (abort.signal.aborted) return;
@@ -335,8 +394,7 @@ export const MediaPreview = memo(function MediaPreview({
           setResult({ reference, mime, url: blob, kind: played, bytes: 0 });
           return;
         }
-        if (!cached) remember(controller, key, blob);
-        let kind = previewKind(mime, blob.type);
+        let kind = copy ? played : previewKind(mime, blob.type);
         let body: Blob = blob;
         let text: string | undefined;
         let frame: string | undefined;
@@ -363,6 +421,7 @@ export const MediaPreview = memo(function MediaPreview({
           text,
           frame,
           bytes: blob.size,
+          copy,
         });
       })
       .catch((cause: unknown) => {
@@ -373,7 +432,7 @@ export const MediaPreview = memo(function MediaPreview({
       abort.abort();
       if (owned) URL.revokeObjectURL(owned);
     };
-  }, [controller, reference, mime, attempt, onDemand]);
+  }, [controller, reference, mime, attempt, onDemand, fill]);
   useEffect(() => () => webmFetch.current?.abort(), []);
 
   if (onDemand)
@@ -395,6 +454,7 @@ export const MediaPreview = memo(function MediaPreview({
       {label ? 'Retry preview' : 'Retry generated result'}
     </Button>
   );
+  const sized = !fill && Boolean(width && height);
   if (!current)
     return failure ? (
       <div
@@ -410,6 +470,8 @@ export const MediaPreview = memo(function MediaPreview({
         className="media-preview-status"
         data-kind={previewKind(mime, '')}
         data-media-ref={reference}
+        data-sized={sized ? 'true' : undefined}
+        style={sized ? { aspectRatio: `${width} / ${height}` } : undefined}
       >
         Loading {displayLabel}…
       </p>
@@ -457,13 +519,35 @@ export const MediaPreview = memo(function MediaPreview({
       else {
         // A player's address may be gone by now (Row-Bot started again): the
         // download gets its own, and the browser reads it straight to disk.
+        // A picture shown by its screen copy is saved as the file itself.
+        let file = '';
         if (isAddress)
           link.href = saveUrl(
             await controller.mediaAddress(reference).catch(() => current.url),
           );
+        else if (current.copy) {
+          try {
+            file = URL.createObjectURL(
+              await wholeFile(
+                controller,
+                reference,
+                mime,
+                new AbortController().signal,
+              ),
+            );
+          } catch {
+            overlay.notify(
+              'Row-Bot couldn’t save that picture. Try again.',
+              'warning',
+            );
+            return;
+          }
+          link.href = file;
+        }
         link.dataset.browser = 'true';
         link.click();
-        if (isAddress) delete link.dataset.browser;
+        if (isAddress || file) delete link.dataset.browser;
+        if (file) setTimeout(() => URL.revokeObjectURL(file), 60_000);
       }
     });
   };
@@ -480,14 +564,25 @@ export const MediaPreview = memo(function MediaPreview({
       <span className="media-preview-download-text">Download</span>
     </a>
   );
-  const openViewer = () =>
+  const openViewer = () => {
+    const shown = picture.current?.naturalWidth ?? 0;
     overlay.open({
       title: accessibleLabel,
       description: caption ?? '',
       className: 'media-lightbox',
       content: (
         <figure className="media-lightbox-figure">
-          <img src={current.url} alt={accessibleLabel} />
+          {current.copy ? (
+            <FullPicture
+              reference={reference}
+              mime={mime}
+              copy={current.url}
+              density={width && shown ? shown / width : 1}
+              alt={accessibleLabel}
+            />
+          ) : (
+            <img src={current.url} alt={accessibleLabel} />
+          )}
           <a
             className="button secondary"
             href={current.url}
@@ -499,6 +594,7 @@ export const MediaPreview = memo(function MediaPreview({
         </figure>
       ),
     });
+  };
   return (
     <div
       className="media-preview"
@@ -515,8 +611,11 @@ export const MediaPreview = memo(function MediaPreview({
       {!decodeFailed && current.kind === 'image' && !fill && (
         <div className="media-image-frame">
           <img
+            ref={picture}
             className="message-media"
             src={current.url}
+            width={width}
+            height={height}
             alt={accessibleLabel}
             onError={onError}
             onClick={openViewer}
@@ -566,6 +665,8 @@ export const MediaPreview = memo(function MediaPreview({
           ref={setPlayer}
           className="message-media"
           src={copy?.url ?? current.url}
+          width={width}
+          height={height}
           controls
           preload="metadata"
           playsInline
@@ -617,6 +718,59 @@ export const MediaPreview = memo(function MediaPreview({
     </div>
   );
 });
+
+/**
+ * A picture in the viewer: its screen copy at once, then the file itself in
+ * the same place. `density` is the copy's width by the file's, so the copy
+ * takes the file's size.
+ */
+function FullPicture({
+  reference,
+  mime,
+  copy,
+  density,
+  alt,
+}: {
+  reference: string;
+  mime: string;
+  copy: string;
+  density: number;
+  alt: string;
+}) {
+  const { controller } = useRuntime();
+  const [url, setUrl] = useState('');
+  useEffect(() => {
+    const abort = new AbortController();
+    let owned = '';
+    wholeFile(controller, reference, mime, abort.signal).then(
+      (blob) => {
+        if (abort.signal.aborted) return;
+        owned = URL.createObjectURL(blob);
+        setUrl(owned);
+      },
+      // The copy stays: the person still sees the picture.
+      () => undefined,
+    );
+    return () => {
+      abort.abort();
+      if (owned) URL.revokeObjectURL(owned);
+    };
+  }, [controller, reference, mime]);
+  const [ready, setReady] = useState('');
+  return (
+    <>
+      {ready !== url || !url ? (
+        <img src={copy} srcSet={`${copy} ${density}x`} alt={alt} />
+      ) : (
+        <img src={url} alt={alt} />
+      )}
+      {url && ready !== url && (
+        // Read in full before it takes the copy's place: nothing blinks.
+        <img src={url} alt="" hidden onLoad={() => setReady(url)} />
+      )}
+    </>
+  );
+}
 
 function FileOnDemand({
   reference,
@@ -693,6 +847,9 @@ export function showsAsThumbnail(mime: string): boolean {
   return previewKind(mime, '') === 'image';
 }
 
+/** The longest side of a server thumbnail, in pixels. */
+const THUMBNAIL = 160;
+
 /**
  * An attached picture in the transcript: its small server thumbnail inline.
  * The whole file is read only when it is opened in the media viewer (a
@@ -703,14 +860,20 @@ export function AttachmentThumbnail({
   mime,
   name,
   size,
+  width,
+  height,
 }: {
   reference: string;
   mime: string;
   name: string;
   size?: number;
+  width?: number;
+  height?: number;
 }) {
   const { controller } = useRuntime();
   const overlay = useOverlay();
+  const scale =
+    width && height ? Math.min(1, THUMBNAIL / Math.max(width, height)) : 0;
   const [thumbnail, setThumbnail] = useState<{
     reference: string;
     url: string;
@@ -774,6 +937,15 @@ export function AttachmentThumbnail({
         data-kind="image"
         data-thumbnail="true"
         data-media-ref={reference}
+        data-sized={scale ? 'true' : undefined}
+        style={
+          scale
+            ? {
+                width: Math.max(1, Math.round(width! * scale)),
+                aspectRatio: `${width} / ${height}`,
+              }
+            : undefined
+        }
       >
         Loading {name}…
       </p>

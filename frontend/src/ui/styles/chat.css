@@ -3105,6 +3105,7 @@ button.conversation-waiting-chip:hover {
   border-radius: 12px;
 }
 .media-preview video {
+  height: auto;
   background: #000;
 }
 .media-pdf {
@@ -3168,6 +3169,17 @@ button.conversation-waiting-chip:hover {
 .media-preview-status[data-thumbnail] {
   width: 160px;
   min-height: 120px;
+}
+/* Its size is known: it takes the place it will have, so nothing moves. */
+.media-preview-status[data-sized] {
+  width: 100%;
+  min-height: 0;
+  max-height: 520px;
+  padding: 0;
+  overflow: hidden;
+}
+.message-final .media-preview-status[data-sized] {
+  max-height: min(70vh, 720px);
 }
 .media-preview-error {
   display: flex;

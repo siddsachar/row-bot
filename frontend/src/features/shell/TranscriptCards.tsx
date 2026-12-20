@@ -894,6 +894,8 @@ export function WorkingFilesRow({
                       mime={item.mime}
                       caption={item.caption}
                       label={item.label}
+                      width={item.width}
+                      height={item.height}
                     />
                   ))}
                 </div>

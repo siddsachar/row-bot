@@ -254,6 +254,8 @@ function Attachment({
           mime={block.mime_type}
           name={block.name}
           size={block.size_bytes}
+          width={block.width ?? undefined}
+          height={block.height ?? undefined}
         />
       ) : (
         <MediaPreview
@@ -262,6 +264,8 @@ function Attachment({
           label={block.name}
           downloadName={block.name}
           size={block.size_bytes}
+          width={block.width ?? undefined}
+          height={block.height ?? undefined}
         />
       )}
     </figure>

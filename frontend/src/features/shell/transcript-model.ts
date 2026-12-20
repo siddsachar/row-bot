@@ -167,6 +167,13 @@ function addMedia(list: GeneratedMedia[], value: GeneratedMedia) {
     list[at] = { ...list[at], final: true };
 }
 
+/** A picture's or video's size, when the server knows it: its place is kept. */
+function mediaSize(media: { width?: number | null; height?: number | null }) {
+  return media.width && media.height
+    ? { width: media.width, height: media.height }
+    : {};
+}
+
 export function tracedMedia(groups: TranscriptTraceGroup[]): GeneratedMedia[] {
   const media: GeneratedMedia[] = [];
   for (const group of groups)
@@ -192,6 +199,7 @@ export function tracedMedia(groups: TranscriptTraceGroup[]): GeneratedMedia[] {
               : item.canonical_name === 'analyze_image'
                 ? { label: 'Contact sheet' }
                 : {}),
+          ...mediaSize(value),
         });
   return media;
 }
@@ -465,6 +473,7 @@ export function liveTurn(
             ...(event.payload.prompt ? { prompt: event.payload.prompt } : {}),
             ...(event.payload.role ? { role: event.payload.role } : {}),
             ...(event.payload.name ? { name: event.payload.name } : {}),
+            ...mediaSize(event.payload),
           },
         ]);
     }
@@ -901,6 +910,7 @@ export function liveMedia(
       ...(role ? { role } : {}),
       // A presented final carries its name in the chat's files.
       ...(name ? { presented: true, label: name } : {}),
+      ...mediaSize(record.event.payload),
     });
   }
   return media;

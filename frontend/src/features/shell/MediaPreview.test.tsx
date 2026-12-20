@@ -16,8 +16,10 @@ import {
 const mock = vi.hoisted(() => ({
   download: vi.fn(),
   mediaAddress: vi.fn(),
+  attachmentDisplay: vi.fn(),
   attachmentFrame: vi.fn(),
   notify: vi.fn(),
+  open: vi.fn(),
 }));
 const platform = vi.hoisted(() => ({ save: vi.fn(), discover: vi.fn() }));
 vi.mock('../../runtime', () => ({
@@ -27,10 +29,10 @@ vi.mock('../../runtime', () => ({
 vi.mock('../../ui/overlays', () => ({
   useNotify: () => mock.notify,
   useOverlay: () => ({
-    open: vi.fn(),
+    open: mock.open,
     close: vi.fn(),
     dismiss: vi.fn(),
-    notify: vi.fn(),
+    notify: mock.notify,
   }),
 }));
 function pending<T>() {
@@ -51,6 +53,9 @@ beforeEach(() => {
       `/media/${reference}${webm ? '-webm' : ''}`,
   );
   mock.attachmentFrame.mockReset();
+  // No screen copy, as for a file that isn't a chat's picture.
+  mock.attachmentDisplay.mockReset();
+  mock.attachmentDisplay.mockRejectedValue(new Error('media_unavailable'));
   let sequence = 0;
   vi.spyOn(URL, 'createObjectURL').mockImplementation(
     () => `blob:fixture-${++sequence}`,
@@ -335,7 +340,7 @@ it('a browser downloads a played file from a fresh address, never through the pa
 
 it('aborts an old reference and ignores its later success without allocating a URL', async () => {
   const old = pending<Blob>();
-  mock.download
+  mock.attachmentDisplay
     .mockReturnValueOnce(old.promise)
     .mockResolvedValueOnce(new Blob(['new'], { type: 'image/png' }));
   const { rerender } = render(
@@ -343,7 +348,7 @@ it('aborts an old reference and ignores its later success without allocating a U
   );
   rerender(<MediaPreview reference="new" mime="image/png" />);
   await screen.findByAltText('Generated result');
-  expect(mock.download.mock.calls[0][1].aborted).toBe(true);
+  expect(mock.attachmentDisplay.mock.calls[0][1].aborted).toBe(true);
   await act(async () => old.resolve(new Blob(['old'])));
   expect(URL.createObjectURL).toHaveBeenCalledTimes(1);
   expect(screen.getByAltText('Generated result')).toHaveAttribute(
@@ -370,7 +375,7 @@ it.each(['resolve', 'reject'])(
   'ignores pending %s after unmount',
   async (outcome) => {
     const request = pending<Blob>();
-    mock.download.mockReturnValue(request.promise);
+    mock.attachmentDisplay.mockReturnValue(request.promise);
     const { unmount } = render(
       <MediaPreview reference="pending" mime="image/png" />,
     );
@@ -385,7 +390,7 @@ it.each(['resolve', 'reject'])(
     );
     expect(URL.createObjectURL).not.toHaveBeenCalled();
     expect(URL.revokeObjectURL).not.toHaveBeenCalled();
-    expect(mock.download.mock.calls[0][1].aborted).toBe(true);
+    expect(mock.attachmentDisplay.mock.calls[0][1].aborted).toBe(true);
   },
 );
 
@@ -618,4 +623,89 @@ it('says a video cannot be previewed when its WebM copy is not to be had', async
   expect(await screen.findByRole('alert')).toHaveTextContent(
     'could not be previewed',
   );
+});
+
+it('shows a picture by its screen copy, keeping its place, and reads the file itself only to open or save it', async () => {
+  const copy = new Blob(['small'], { type: 'image/jpeg' });
+  const file = new Blob(['every pixel'], { type: 'image/png' });
+  const shown = pending<Blob>();
+  mock.attachmentDisplay.mockReturnValue(shown.promise);
+  mock.download.mockResolvedValue(file);
+  mock.open.mockReset();
+  render(
+    <MediaPreview
+      reference="photo"
+      mime="image/png"
+      label="Garden"
+      downloadName="garden.png"
+      width={4000}
+      height={3000}
+    />,
+  );
+  expect(screen.getByRole('status')).toHaveStyle({
+    aspectRatio: '4000 / 3000',
+  });
+  await act(async () => shown.resolve(copy));
+  const picture = screen.getByAltText('Garden');
+  expect(picture).toHaveAttribute('src', 'blob:fixture-1');
+  expect(picture).toHaveAttribute('width', '4000');
+  expect(picture).toHaveAttribute('height', '3000');
+  expect(mock.download).not.toHaveBeenCalled();
+
+  // Saved: the file's own bytes, under its name.
+  platform.discover.mockResolvedValue({
+    status: 'ok',
+    value: { kind: 'browser', platform: 'windows', capabilities: [] },
+  });
+  const saved: string[] = [];
+  const link = screen.getByRole<HTMLAnchorElement>('link', {
+    name: 'Download Garden',
+  });
+  link.addEventListener('click', (event) => {
+    if (link.dataset.browser) {
+      saved.push(link.getAttribute('href')!);
+      event.preventDefault();
+    }
+  });
+  await act(async () => fireEvent.click(link));
+  await vi.waitFor(() => expect(saved).toEqual(['blob:fixture-2']));
+  expect(vi.mocked(URL.createObjectURL).mock.calls[1][0]).toBe(file);
+
+  // Opened: the copy at once, then the file in its place.
+  fireEvent.click(
+    screen.getByRole('button', { name: 'View Garden full size' }),
+  );
+  const viewer = render(mock.open.mock.calls[0][0].content);
+  const large = () => viewer.container.querySelector('img:not([hidden])')!;
+  expect(large()).toHaveAttribute('src', 'blob:fixture-1');
+  await vi.waitFor(() =>
+    expect(viewer.container.querySelector('img[hidden]')).not.toBeNull(),
+  );
+  fireEvent.load(viewer.container.querySelector('img[hidden]')!);
+  expect(large()).toHaveAttribute('src', 'blob:fixture-3');
+  expect(vi.mocked(URL.createObjectURL).mock.calls[2][0]).toBe(file);
+  expect(mock.download).toHaveBeenCalledTimes(1);
+});
+
+it('says so when a picture’s file can’t be read to save it, and saves no copy instead', async () => {
+  mock.attachmentDisplay.mockResolvedValue(
+    new Blob(['small'], { type: 'image/jpeg' }),
+  );
+  mock.download.mockRejectedValue(new Error('offline'));
+  platform.discover.mockResolvedValue({
+    status: 'ok',
+    value: { kind: 'browser', platform: 'windows', capabilities: [] },
+  });
+  render(<MediaPreview reference="photo" mime="image/png" label="Garden" />);
+  const link = await screen.findByRole<HTMLAnchorElement>('link', {
+    name: 'Download Garden',
+  });
+  await act(async () => fireEvent.click(link));
+  await vi.waitFor(() =>
+    expect(mock.notify).toHaveBeenCalledWith(
+      'Row-Bot couldn’t save that picture. Try again.',
+      expect.anything(),
+    ),
+  );
+  expect(link.dataset.browser).toBeUndefined();
 });
