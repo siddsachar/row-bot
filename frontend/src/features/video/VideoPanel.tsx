@@ -223,6 +223,7 @@ export default function VideoPanel({
   const scenes = view?.scenes ?? [];
   const edited = draft ?? (view ? draftOf(view) : null);
   const dirty = view && draft ? isDirty(view, draft) : false;
+  const shape = `${view?.edit?.width ?? 16} / ${view?.edit?.height ?? 9}`;
   editing.current = dirty;
   const changed = useMemo(() => new Set(view?.changed ?? []), [view]);
   const latest = view ? view.number === view.latest : true;
@@ -536,9 +537,7 @@ export default function VideoPanel({
               ref={player}
               src={url}
               // Its space before the video says its own size: what's below never moves under the pointer.
-              style={{
-                aspectRatio: `auto ${view.edit?.width ?? 16} / ${view.edit?.height ?? 9}`,
-              }}
+              style={{ aspectRatio: `auto ${shape}` }}
               onError={(event) => {
                 if (
                   !resumed(event.currentTarget, () =>
@@ -556,7 +555,11 @@ export default function VideoPanel({
               aria-label={`${view.title}, version ${view.number}`}
             />
           ) : (
-            <div className="video-player-empty">
+            <div
+              className="video-player-empty"
+              // The shape the video will have, while it's made or its address comes.
+              style={{ aspectRatio: shape }}
+            >
               {working ? (
                 <>
                   <span>{words.detail}</span>
@@ -574,7 +577,8 @@ export default function VideoPanel({
               )}
             </div>
           )}
-          {url && !dirty && (
+          {/* Its row is kept while the video is made or comes: the cards below never move. */}
+          {!dirty && (url || working || reference) && (
             <div
               className="video-player-tools"
               role="toolbar"
@@ -583,6 +587,7 @@ export default function VideoPanel({
               <IconButton
                 size="sm"
                 label="Back one frame"
+                disabled={!url}
                 onClick={() => step(-FRAME)}
               >
                 <StepBack size={16} aria-hidden />
@@ -590,6 +595,7 @@ export default function VideoPanel({
               <IconButton
                 size="sm"
                 label="Forward one frame"
+                disabled={!url}
                 onClick={() => step(FRAME)}
               >
                 <StepForward size={16} aria-hidden />
@@ -598,6 +604,7 @@ export default function VideoPanel({
                 size="sm"
                 label="Loop"
                 pressed={loop}
+                disabled={!url}
                 onClick={() => setLoop((value) => !value)}
               >
                 <Repeat size={16} aria-hidden />
@@ -605,6 +612,7 @@ export default function VideoPanel({
               <IconButton
                 size="sm"
                 label="Download"
+                disabled={!url}
                 onClick={() => void download(view.edit)}
               >
                 <Download size={16} aria-hidden />
