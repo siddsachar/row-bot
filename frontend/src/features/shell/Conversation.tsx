@@ -1671,7 +1671,13 @@ export default function Conversation({
     };
   }
   useLayoutEffect(() => {
-    if (scrollOwner.current !== id || (wasHistory.current && !state.history)) {
+    // Another chat, the live chat after its history, or this one read anew:
+    // it opens at its newest.
+    if (
+      scrollOwner.current !== id ||
+      (wasHistory.current && !state.history) ||
+      state.loadingConversation
+    ) {
       followingLatest.current = true;
       setShowLatest(false);
     }

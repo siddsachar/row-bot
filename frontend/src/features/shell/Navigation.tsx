@@ -695,7 +695,7 @@ export default function Navigation({
                 : undefined
             }
             onClick={() => {
-              void controller.selectConversation(conversation.id);
+              void controller.showConversation(conversation.id);
               if (location.pathname !== `/conversations/${conversation.id}`)
                 navigate(`/conversations/${conversation.id}`);
               onOpenConversation?.();

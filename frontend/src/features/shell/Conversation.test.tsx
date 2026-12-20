@@ -5830,6 +5830,46 @@ describe('a long chat', () => {
     },
   );
 
+  it('opens at its newest again, with nothing counted as new, when it is read anew', async () => {
+    longChat();
+    vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(
+      function (this: HTMLElement) {
+        return this.classList.contains('transcript') ? 5000 : 0;
+      },
+    );
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(
+      function (this: HTMLElement) {
+        return this.classList.contains('transcript') ? 100 : 0;
+      },
+    );
+    let view!: ReturnType<typeof conversation>;
+    await act(async () => {
+      view = conversation();
+    });
+    await waitFor(() => expect(drawn()).toBe(100));
+    const log = screen.getByRole('log');
+    log.scrollTop = 250;
+    fireEvent.scroll(log);
+    expect(
+      screen.getByRole('button', { name: 'Latest messages' }),
+    ).not.toHaveAttribute('aria-description');
+
+    // Read anew (a change to it was saved): the same messages come back.
+    const rows = mock.state.projection!.rows;
+    mock.state.loadingConversation = true;
+    mock.state.projection = null;
+    await act(async () => view.rerender(<Conversation onPanel={vi.fn()} />));
+    mock.state.loadingConversation = false;
+    mock.state.projection = { rows, generation: null } as unknown as Snapshot;
+    await act(async () => view.rerender(<Conversation onPanel={vi.fn()} />));
+    await waitFor(() => expect(drawn()).toBe(100));
+    const latest = screen.getByRole('log');
+    expect(latest.scrollTop).toBe(4900);
+    expect(
+      screen.queryByRole('button', { name: 'Latest messages' }),
+    ).toBeNull();
+  });
+
   it('draws every message at once when the newest don’t fill the window', async () => {
     longChat();
     height(0);

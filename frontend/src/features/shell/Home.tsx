@@ -504,7 +504,7 @@ export default function Home({
   }
 
   const openConversation = (id: string) => {
-    void controller.selectConversation(id);
+    void controller.showConversation(id);
     navigate(`/conversations/${encodeURIComponent(id)}`);
   };
   /** Open the memory in the editor, then its relations and replacement. */
