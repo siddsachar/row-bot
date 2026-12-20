@@ -43,9 +43,10 @@ test('Phase 4 generated image and video use the shared authenticated preview wit
   await newConversation(page);
   let call: FixtureCall | undefined;
   let primaryFailure: { error: unknown } | undefined;
-  // Each generated result renders once, inline with the answer. The picture is
-  // downloaded once (B22): not again by a folded tool row or Context, whose
-  // Outputs grid reads only its small thumbnail. The video is never read whole:
+  // Each generated result renders once, inline with the answer. The picture's
+  // screen copy is read once (B22): not again by a folded tool row or Context,
+  // whose Outputs grid reads only its small thumbnail. The file itself is read
+  // only to save it. The video is never read whole:
   // its player asks for the parts it plays, at the video's own address.
   const mediaReads = new Map<string, number>();
   const players = new Set<string>();
@@ -138,8 +139,11 @@ test('Phase 4 generated image and video use the shared authenticated preview wit
         // still offer the download.
         browserName === 'chromium' ? /^playback$/ : /^(fallback|playback)$/,
       );
-    // The picture alone is read whole, once, before any explicit retry.
-    expect([...mediaReads.values()]).toEqual([1]);
+    // Before any explicit retry: the picture's copy once, to show it, and the
+    // picture once, to save it. The video never.
+    expect([...mediaReads.values()]).toEqual([1, 1]);
+    const [copy, file] = [...mediaReads.keys()];
+    expect(copy).toBe(`${file}/display`);
     // One address for the video, and in a browser without H.264 one more for
     // its WebM copy (G1).
     expect(players.size).toBeGreaterThanOrEqual(1);
