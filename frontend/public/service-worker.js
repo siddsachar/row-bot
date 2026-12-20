@@ -50,24 +50,29 @@ self.addEventListener('fetch', (event) => {
     return;
   }
   if (!IMMUTABLE_ASSET.test(url.pathname)) return;
-  event.respondWith(
-    caches.open(CACHE_NAME).then(async (cache) => {
-      const cached = await cache.match(request);
-      if (cached) return cached;
-      const response = await fetch(request);
-      const policy = response.headers.get('Cache-Control') ?? '';
-      if (
-        response.ok &&
-        response.type === 'basic' &&
-        /(?:^|,)\s*public\b/i.test(policy) &&
-        /(?:^|,)\s*immutable\b/i.test(policy)
-      ) {
-        await cache.put(request, response.clone());
-      }
-      return response;
-    }),
-  );
+  event.respondWith(asset(event, request));
 });
+
+// The cache only saves a download: one that can't be opened, read or written
+// leaves the asset to the network, and the answer never waits for its copy.
+async function asset(event, request) {
+  const cache = await caches.open(CACHE_NAME).catch(() => null);
+  const cached = await cache?.match(request).catch(() => undefined);
+  if (cached) return cached;
+  const response = await fetch(request);
+  const policy = response.headers.get('Cache-Control') ?? '';
+  if (
+    cache &&
+    response.ok &&
+    response.type === 'basic' &&
+    /(?:^|,)\s*public\b/i.test(policy) &&
+    /(?:^|,)\s*immutable\b/i.test(policy)
+  )
+    event.waitUntil(
+      cache.put(request, response.clone()).catch(() => undefined),
+    );
+  return response;
+}
 
 // Notifications on this device (D8): each push was encrypted for this browser,
 // which decrypts it before this runs. It carries a short title, one line and
