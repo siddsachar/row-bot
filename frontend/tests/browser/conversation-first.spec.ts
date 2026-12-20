@@ -138,6 +138,16 @@ test('slash commands run with their argument instead of reaching the model', asy
     0,
   );
   expect((await fixtureState(page)).calls).toHaveLength(before);
+  // /skills opens the Skills list and leaves the keyboard in it; Escape gives it back.
+  await send(page, '/skills');
+  const skills = page.getByRole('dialog', { name: 'Skills', exact: true });
+  const search = skills.getByRole('searchbox', { name: 'Search skills' });
+  await expect(search).toBeFocused();
+  await search.fill('zz');
+  await expect(skills.getByText('No skills match.')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(skills).toHaveCount(0);
+  await expect(composer(page)).toBeFocused();
   // A goal starts at once and continues until the verifier calls it done.
   await send(page, '/goal Two quick fixture steps');
   const goal = (await revealContext(page)).locator('.context-goal');

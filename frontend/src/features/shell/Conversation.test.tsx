@@ -4576,6 +4576,34 @@ it('shows each dropped file uploading on its own tile, a failure there, and Retr
   expect(within(list).queryByRole('alert')).toBeNull();
 });
 
+it('keeps a message sent with Enter while its file uploads, and says so (T60)', async () => {
+  idleConversation();
+  let finish!: (value: ReturnType<typeof uploaded>) => void;
+  mock.upload.mockImplementationOnce(
+    () => new Promise((resolve) => (finish = resolve)),
+  );
+  const notes = new File(['notes'], 'notes.txt', { type: 'text/plain' });
+  const { container } = conversation();
+  await act(async () => {
+    fireEvent.drop(container.querySelector('.composer-field')!, {
+      dataTransfer: { types: ['Files'], files: [notes] },
+    });
+  });
+  const box = screen.getByRole('textbox', { name: 'Message' });
+  const written = mock.drafts.get('conversation-a')!.text;
+  expect(written.trim()).not.toBe('');
+  await act(async () => fireEvent.keyDown(box, { key: 'Enter' }));
+  expect(mock.notify).toHaveBeenCalledWith(
+    expect.stringMatching(/^Still uploading notes\.txt\./),
+  );
+  expect(mock.intent).not.toHaveBeenCalled();
+  expect(mock.drafts.get('conversation-a')?.text).toBe(written);
+
+  await act(async () => finish(uploaded(notes)));
+  await act(async () => fireEvent.keyDown(box, { key: 'Enter' }));
+  expect(mock.intent.mock.calls[0]?.[1]).toBe('conversation.submit');
+});
+
 it('cancels an upload when its tile is removed (B232)', async () => {
   idleConversation();
   let signal!: AbortSignal;
