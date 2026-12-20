@@ -1208,6 +1208,7 @@ export default function Conversation({
   function replaceSlashToken(
     token: { start: number; end: number },
     replacement = '',
+    refocus = true,
   ) {
     if (!id) return;
     const current = controller.getDraft(id);
@@ -1218,6 +1219,7 @@ export default function Conversation({
     const cursor = token.start + replacement.length;
     controller.setDraft(id, { ...current, text: next });
     setComposerCursor(cursor);
+    if (!refocus) return;
     requestAnimationFrame(() => {
       composerRef.current?.focus({ preventScroll: true });
       composerRef.current?.setSelectionRange(cursor, cursor);
@@ -1508,7 +1510,8 @@ export default function Conversation({
   ) {
     if (!id) return;
     if (command.handler_kind === 'open_skills') {
-      replaceSlashToken(token);
+      // The list takes the keyboard, and closes when the message box takes it back.
+      replaceSlashToken(token, '', false);
       setSkillsOpen(true);
       return;
     }
@@ -1894,6 +1897,16 @@ export default function Conversation({
       );
     }
   }
+  /** Whether a file is still on its way, saying so: the message would go without it. */
+  function waitsForUpload() {
+    const uploading = pendingUploads.filter((item) => !item.error);
+    if (!uploading.length) return false;
+    overlay.notify(
+      `Still uploading ${uploading.length === 1 ? uploading[0].file.name : `${uploading.length} files`}. Your message is kept; send it when that’s done.`,
+    );
+    return true;
+  }
+
   function send(
     example?: string,
     keepTargets = false,
@@ -1905,6 +1918,7 @@ export default function Conversation({
     const outgoing = example ? { text: example, attachments } : draft;
     // New chat is opening: what was typed goes with it, not into this chat (F17).
     if (!example && newChatOpening) return;
+    if (!example && waitsForUpload()) return;
     // A message typed while Row-Bot's turn waits on one question answers it,
     // in the person's own words ("done, signed in"), and the turn goes on.
     const waiting = example || questionChecked ? null : waitingApproval(state);
@@ -4781,6 +4795,7 @@ export default function Conversation({
                     else if (
                       draft.text.trim() &&
                       draft.text.length <= 16000 &&
+                      !waitsForUpload() &&
                       !sendBlocked
                     )
                       void action('conversation.steer');
