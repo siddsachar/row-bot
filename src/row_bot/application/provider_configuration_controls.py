@@ -294,7 +294,10 @@ def _execute_probe(owner_id: str, key: str, command: dict, validate: Callable[[]
     authority()
     try:
         if operation.endswith(".probe"):
-            custom.probe_custom_endpoint(endpoint_id, validate=authority, strict=True)
+            # The models in use, each with its own check, the main model last so the server's status is its
+            # own; none in use, the server's first (T64).
+            for model in reversed(custom.models_in_use(endpoint_id) or [None]):
+                custom.probe_custom_endpoint(endpoint_id, model, validate=authority, strict=True)
         else:
             custom.refresh_custom_endpoint_models(endpoint_id, validate=authority, strict=True)
     except endpoint_addresses.EndpointAddressRefused as exc:

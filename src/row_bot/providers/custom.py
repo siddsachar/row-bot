@@ -4,6 +4,7 @@ import logging
 import json
 import re
 import hashlib
+import sqlite3
 import time
 import asyncio
 import uuid
@@ -318,6 +319,40 @@ def managed_connection(endpoint: dict[str, Any] | None, *, start: bool = True) -
 
 def list_custom_endpoints() -> list[dict]:
     return [normalize_custom_endpoint(item) for item in load_provider_config().get("custom_endpoints", []) if isinstance(item, dict)]
+
+
+MODELS_IN_USE_PROBED = 3
+
+
+def models_in_use(endpoint_or_provider_id: str) -> list[str]:
+    """The endpoint's models Row-Bot uses: the main model, then the chats' own, newest first. Probe checks
+    these rather than whichever the server happens to list first (T64)."""
+    import sys
+
+    endpoint = get_custom_endpoint(endpoint_or_provider_id)
+    if not endpoint:
+        return []
+    from row_bot.providers.selection import parse_model_ref
+
+    refs: list[str] = []
+    models = sys.modules.get("row_bot.models")  # Loaded in the app; never imported here.
+    if models is not None:
+        refs.append(str(models.get_current_model() or ""))
+    threads = sys.modules.get("row_bot.threads")
+    if threads is not None:
+        try:
+            with sqlite3.connect(threads.DB_PATH) as connection:
+                refs += [str(row[0]) for row in connection.execute(
+                    "SELECT model_override FROM thread_meta WHERE COALESCE(model_override, '') LIKE ? "
+                    "ORDER BY updated_at DESC LIMIT 50", (f"model:{endpoint['provider_id']}:%",))]
+        except sqlite3.Error:
+            logger.debug("Chats' models couldn't be read for a probe", exc_info=True)
+    found: list[str] = []
+    for ref in refs:
+        parsed = parse_model_ref(ref)
+        if parsed and parsed[0] == endpoint["provider_id"] and parsed[1] not in found:
+            found.append(parsed[1])
+    return found[:MODELS_IN_USE_PROBED]
 
 
 def get_custom_endpoint(endpoint_or_provider_id: str) -> dict[str, Any] | None:
