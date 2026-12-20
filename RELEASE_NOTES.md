@@ -220,9 +220,7 @@ it.
 - **A chat opens at its end** - one whose latest messages are very long could open some messages above its newest one.
   (#1604)
 - **Long chats open sooner** - the newest messages show first and the earlier ones fill in above them, with what you're
-  reading kept in place. (#PR2)
-- **Row-Bot starts lighter** - its window loads about a sixth less before Home shows, and gets the other screens ready
-  right after. (#PR2)
+  reading kept in place. (#1606)
 - **Chats with many pictures scroll up smoothly** - a chat shows each picture by a lighter copy and keeps its place
   while it loads, so what you're reading no longer jumps. Opening or saving one still gives the original.
   (#1605, #PR3)
