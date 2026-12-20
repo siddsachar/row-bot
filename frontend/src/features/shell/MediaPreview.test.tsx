@@ -280,6 +280,23 @@ it('goes on from where it was, at a new address, when Row-Bot started again unde
   }
 });
 
+it('says a file can’t be previewed when it is gone while it plays', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    render(<MediaPreview reference="deleted" mime="video/mp4" />);
+    const player = await screen.findByLabelText('Generated video result');
+    Object.defineProperty(player, 'error', { value: { code: 2 } });
+    mock.mediaAddress.mockRejectedValue({ code: 'resource_unavailable' });
+    fireEvent.error(player);
+    await act(() => vi.advanceTimersByTimeAsync(1100));
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'could not be previewed',
+    );
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it('a browser downloads a played file from a fresh address, never through the page’s memory', async () => {
   platform.discover.mockResolvedValue({
     status: 'ok',

@@ -1,11 +1,13 @@
 /**
  * A player whose file stopped coming part way (Row-Bot started again, so its
  * address is gone): once Row-Bot answers it goes on from where it was, at a
- * new address. False when that isn't why it failed.
+ * new address. False when that isn't why it failed; `gone` when the file can't
+ * be read any more, or Row-Bot didn't come back within a minute.
  */
 export function resumed(
   player: HTMLMediaElement,
   address: () => Promise<string>,
+  gone?: () => void,
 ): boolean {
   if (player.error?.code !== 2) return false; // MEDIA_ERR_NETWORK
   const [at, paused] = [player.currentTime, player.paused];
@@ -18,7 +20,11 @@ export function resumed(
           player.currentTime = at;
           if (!paused) void player.play().catch(() => undefined);
         },
-        () => left > 0 && again(left - 1),
+        (error: { code?: string }) => {
+          if (left > 0 && error?.code !== 'resource_unavailable')
+            again(left - 1);
+          else gone?.();
+        },
       );
     }, 1000);
   };

@@ -13467,13 +13467,12 @@ def create_router(
             file = await call(attachment_frames.read, token, (context.device_id, context.session_id))
         except attachment_frames.FrameError as error:
             raise ProtocolError(error.code, error.status) from None
-        from urllib.parse import quote
-
         media = attachment_frames.is_media(file)
         headers = dict(attachment_frames.MEDIA_HEADERS if media else attachment_frames.FRAME_HEADERS)
-        save = media and "save" in request.query_params  # The player's Download link: the browser's own download.
+        # The player's Download link: the browser's own download, under the name the link gives it.
+        save = media and "save" in request.query_params
         if save:
-            headers["Content-Disposition"] = "attachment; filename*=UTF-8''" + quote(file.metadata["name"], safe="")
+            headers["Content-Disposition"] = "attachment"
         # A PDF is sent whole: its viewer would come back for parts after the address has expired.
         return await send_file(
             request,

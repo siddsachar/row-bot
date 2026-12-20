@@ -208,6 +208,10 @@ it.
 - **Long chats on a ChatGPT plan** - each reply kept a list of what every earlier item used, which nothing reads. A long
   chat saved it again at every step; without it, one fell from 56 MB to 12 MB and saves and opens several times
   faster. Older chats shrink the next time you use them. (#1601)
+- **Videos and sound start at once** - a video plays while it loads, and moving in it reads only the part you go to.
+  Before, all of it was read first: 4 to 5 seconds for one of 96 MB. (#PRNUM)
+- **Pictures and long file lists** - small previews are made once and kept with the file, and deleted with it. A chat with
+  thousands of files lists them at once after a start. (#PRNUM)
 - **CSV, Excel and JSON tables** - every row is counted and shown as it is in the file. Before, a row with a comma too
   many was left out without a word, 00123 became 123, and rows far down an Excel sheet couldn't be read. (#1563)
 - **Saving on Windows** - a setting, note, chat or plugin no longer fails to save because another program, often the

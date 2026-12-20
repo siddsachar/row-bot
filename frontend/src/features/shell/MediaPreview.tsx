@@ -422,7 +422,7 @@ export const MediaPreview = memo(function MediaPreview({
   const onPlayerError = (event: SyntheticEvent<HTMLMediaElement>) => {
     const address = () =>
       controller.mediaAddress(reference, undefined, Boolean(copy));
-    if (resumed(event.currentTarget, address)) return;
+    if (resumed(event.currentTarget, address, onError)) return;
     if (copy || !WEBM_SOURCES.has(current.mime)) {
       onError();
       return;

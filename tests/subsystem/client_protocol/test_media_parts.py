@@ -148,7 +148,7 @@ def test_a_large_file_is_never_in_memory_whole_however_it_is_read(service, reads
 def test_a_player_gets_a_video_from_its_own_address_a_part_at_a_time(service):
     with _client(service) as client:
         _, headers = bootstrap(client)
-        reference = _film(_conversation(client, headers), "my clip.mp4")
+        reference = _film(_conversation(client, headers), "clip.mp4")
         address = _address(client, headers, reference)
 
         # A player sends no session headers. "From here on" is answered with the next part, so that one playing
@@ -168,10 +168,10 @@ def test_a_player_gets_a_video_from_its_own_address_a_part_at_a_time(service):
         assert part.headers["cross-origin-resource-policy"] == "same-origin"
         assert part.headers["content-security-policy"] == "default-src 'none'; sandbox; frame-ancestors 'none'"
         assert part.headers["content-disposition"] == "inline"
-        # Its Download link saves it under its name, and goes on where it stopped.
+        # Its Download link names the file itself, and goes on where it stopped.
         saved = client.get(address, params={"save": ""}, headers={"Range": "bytes=5-"})
         assert saved.content == VIDEO[5:]
-        assert saved.headers["content-disposition"] == "attachment; filename*=UTF-8''my%20clip.mp4"
+        assert saved.headers["content-disposition"] == "attachment"
 
 
 def test_a_players_address_lasts_while_it_is_played_and_no_longer(service, monkeypatch):
