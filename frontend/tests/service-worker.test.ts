@@ -10,7 +10,7 @@ type Listener = (event: Record<string, unknown>) => void;
 
 function worker(
   windows: Array<Record<string, unknown>> = [],
-  network: { caches?: unknown; fetch?: unknown } = {},
+  network: { caches?: unknown; fetch?: unknown; page?: unknown } = {},
 ) {
   const listeners = new Map<string, Listener>();
   const scope = {
@@ -21,6 +21,10 @@ function worker(
     clients: {
       matchAll: vi.fn().mockResolvedValue(windows),
       openWindow: vi.fn().mockResolvedValue(null),
+      // The page that asked, while it is open.
+      get: vi
+        .fn()
+        .mockResolvedValue('page' in network ? network.page : { id: 'page' }),
     },
   };
   new Function('self', 'caches', 'fetch', 'Response', 'URL', source)(
@@ -48,6 +52,7 @@ function worker(
       const waits: Promise<unknown>[] = [];
       listeners.get('fetch')!({
         request: new Request(`${ORIGIN}${path}`),
+        clientId: 'page',
         respondWith: (promise: Promise<Response>) => (answer = promise),
         waitUntil: (promise: Promise<unknown>) => waits.push(promise),
       });
@@ -205,4 +210,32 @@ it('keeps a copy of an immutable asset and answers from it next time', async () 
     'css',
   );
   expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+it('answers quietly for an asset the page stopped waiting for, and lets a network failure fail', async () => {
+  const font = '/app-v2/assets/geist-mono-latin-wght-normal-XN7g48iV.woff2';
+  const caches = { open: async () => ({ match: async () => undefined }) };
+  const failing = (error: Error) => vi.fn(() => Promise.reject(error));
+  // Firefox fails the fetch of a page being left as a network failure.
+  const left = worker([], {
+    caches,
+    fetch: failing(new TypeError('NetworkError when attempting to fetch')),
+    page: undefined,
+  });
+  await expect(left.answer(font).answer).resolves.toMatchObject({
+    status: 503,
+  });
+  const aborted = worker([], {
+    caches,
+    fetch: failing(new DOMException('The page was left', 'AbortError')),
+  });
+  await expect(aborted.answer(font).answer).resolves.toMatchObject({
+    status: 503,
+  });
+  // The page is still there: the network failed, and the page is told so.
+  const offline = worker([], {
+    caches,
+    fetch: failing(new TypeError('Failed to fetch')),
+  });
+  await expect(offline.answer(font).answer).rejects.toThrow('Failed to fetch');
 });
