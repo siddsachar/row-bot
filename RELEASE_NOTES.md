@@ -219,6 +219,10 @@ it.
   grows. Older messages come in about half the time, and Home opens with fewer requests. (#1604)
 - **A chat opens at its end** - one whose latest messages are very long could open some messages above its newest one.
   (#1604)
+- **Long chats open sooner** - the newest messages show first and the earlier ones fill in above them, with what you're
+  reading kept in place. (#PR2)
+- **Row-Bot starts lighter** - its window loads about a sixth less before Home shows, and gets the other screens ready
+  right after. (#PR2)
 - **/skills opens the Skills list** - typed in a chat, it flashed the list and closed it again. (#1600)
 - **Enter while a file uploads** - the message no longer goes without the file. Row-Bot says it's still uploading and
   keeps what you typed. (#1600)

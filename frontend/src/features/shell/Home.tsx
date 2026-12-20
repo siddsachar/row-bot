@@ -63,16 +63,37 @@ const MonitorHome = loadedPage(() => import('../home/MonitorHome'));
 const InsightsHome = loadedPage(() => import('../home/InsightsHome'));
 const LearningHome = loadedPage(() => import('../learning/LearningHome'));
 
-/** The code of the tab a link opens Home on, loaded while the window starts. */
-export async function loadHomeTab(tab: string | null): Promise<void> {
-  const parts: Record<string, { load: () => Promise<unknown> }> = {
+const TAB_PARTS: Record<string, { load(): Promise<unknown>; here(): boolean }> =
+  {
     workflows: TaskLibrary,
     knowledge: KnowledgeHome,
     monitor: MonitorHome,
     insights: InsightsHome,
     learning: LearningHome,
   };
-  await parts[tab?.toLowerCase() ?? '']?.load().catch(() => undefined);
+
+/** The code of the tab a link opens Home on, loaded while the window starts. */
+export async function loadHomeTab(tab: string | null): Promise<void> {
+  await TAB_PARTS[tab?.toLowerCase() ?? '']?.load().catch(() => undefined);
+}
+
+/** The tab to show: the one asked for once its code is here, till then the last. */
+function useLoadedTab(asked: string): string {
+  const [shown, setShown] = useState(asked);
+  const here = TAB_PARTS[asked]?.here() ?? true;
+  if (here && shown !== asked) setShown(asked);
+  useEffect(() => {
+    if (here) return;
+    let left = false;
+    // One that can't load says so in its place.
+    void loadHomeTab(asked).then(() => {
+      if (!left) setShown(asked);
+    });
+    return () => {
+      left = true;
+    };
+  }, [asked, here]);
+  return here ? asked : shown;
 }
 
 const homeTabs = [
@@ -140,7 +161,9 @@ export default function Home({
     ? homeTabs
     : homeTabs.filter((item) => item !== 'learning');
   const requestedTab = search.get('tab')?.toLowerCase() ?? '';
-  const tab = tabs.includes(requestedTab) ? requestedTab : 'overview';
+  const tab = useLoadedTab(
+    tabs.includes(requestedTab) ? requestedTab : 'overview',
+  );
   const requestedView = search.get('view') ?? '';
   const learningView: LearningView =
     LEARNING_VIEWS.find((item) => item.value === requestedView)?.value ??

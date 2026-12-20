@@ -64,7 +64,10 @@ export function loadedPage<Props extends object = object>(
   load: () => Promise<{ default: ComponentType<Props> }>,
   title = 'This page couldn’t load.',
   reload: () => void = () => window.location.reload(),
-): ComponentType<Props> & { load: () => Promise<unknown> } {
+): ComponentType<Props> & {
+  load: () => Promise<unknown>;
+  here: () => boolean;
+} {
   let failed = false;
   let Loaded: ComponentType<Props> | null = null;
   const loadNow = async () => {
@@ -108,5 +111,8 @@ export function loadedPage<Props extends object = object>(
       </PageBoundary>
     );
   }
-  return Object.assign(LoadedPage, { load: loadNow });
+  return Object.assign(LoadedPage, {
+    load: loadNow,
+    here: () => Loaded !== null,
+  });
 }
