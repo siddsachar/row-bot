@@ -197,3 +197,26 @@ def test_stream_completion_diagnostics_read_cache_counts_from_usage_metadata(mon
     )
     diagnostics = record.args[0] if isinstance(record.args, tuple) else record.args
     assert diagnostics["prompt_cache_read_tokens"] == 1920
+
+
+def test_a_responses_reply_keeps_its_counts_and_not_the_per_item_usage(monkeypatch):
+    """ChatGPT lists what every item sent so far took; kept with each reply, it outgrew the chat itself."""
+    from langchain_core.messages import HumanMessage
+
+    from row_bot.providers.transports.codex_responses import ChatCodexResponses
+
+    counts = {"input_tokens": 12, "output_tokens": 3, "total_tokens": 15, "input_tokens_details": {"cached_tokens": 8}}
+    events = [
+        {"type": "response.output_text.delta", "delta": "Hello"},
+        {"type": "response.completed", "response": {"id": "resp_fixture", "status": "completed", "usage": {
+            **counts, "attribution": {"items": {"fc_1": {"content": 4}}, "request_fields": {"tools": {"content": 8}}}}}},
+    ]
+    monkeypatch.setattr(ChatCodexResponses, "_iter_response_events", lambda self, body: iter(events))
+    model = ChatCodexResponses(model_name="fixture-model")
+
+    streamed = list(model._stream([HumanMessage(content="hi")]))[-1].message
+    [whole] = model._generate([HumanMessage(content="hi")]).generations
+
+    assert streamed.response_metadata["token_usage"] == counts
+    assert whole.message.response_metadata["token_usage"] == counts
+    assert streamed.usage_metadata["input_token_details"]["cache_read"] == 8
