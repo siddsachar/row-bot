@@ -183,6 +183,10 @@ test('a sandbox Row-Bot makes in a chat shows as its Settings row, with icon act
   await page.getByRole('button', { name: 'Send', exact: true }).click();
   const card = page.getByRole('group', { name: 'Sandbox Café demo' });
   await expect(card).toContainText('Café demo');
+  // The saved reply takes the live one's place, card and all, when the turn ends.
+  await expect(
+    page.getByRole('button', { name: 'Stop', exact: true }),
+  ).toHaveCount(0);
   await expect(card).toContainText('Small shop');
   await expect(card).toContainText('Uses your sign-in: OpenAI API');
   await expect(card).toContainText('Running');

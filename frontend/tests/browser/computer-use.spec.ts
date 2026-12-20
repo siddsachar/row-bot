@@ -248,12 +248,12 @@ test('a Mac permission asks on its own row, and what it says sits under the row'
     .locator('[data-setting-anchor="browser-computer-use"]')
     .getByRole('button', { name: 'Set up…' })
     .click();
-  await asksRowByRow(
-    page,
-    info,
-    page.getByRole('dialog', { name: 'Browser and computer use' }),
-    'computer-mac-permissions-settings',
-  );
+  const dialog = page.getByRole('dialog', { name: 'Browser and computer use' });
+  // The sites above load after the dialog opens and push the rows down.
+  await expect(
+    dialog.getByRole('button', { name: 'Sign out of all…' }),
+  ).toBeVisible();
+  await asksRowByRow(page, info, dialog, 'computer-mac-permissions-settings');
 });
 
 test('a Mac with both permissions on always shows the next step', async ({
