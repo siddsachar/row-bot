@@ -75,6 +75,7 @@ def private_environment(short: Path, port: int, token: str) -> dict[str, str]:
     env = {key: value for key, value in os.environ.items() if key.upper() in {
         "PATH", "SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "APPDATA", "LOCALAPPDATA",
         "USERPROFILE", "PROGRAMFILES", "PROGRAMFILES(X86)", "HOMEDRIVE", "HOMEPATH",
+        "PULSE_SERVER",  # the build machine's virtual sound device
     }}
     for name in ("system-temp", "data", "workspace", "hf-cache"):
         (short / name).mkdir(parents=True)

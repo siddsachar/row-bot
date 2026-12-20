@@ -239,6 +239,14 @@ export const test = base.extend<{
           const message = `${event.timestamp()} ${event.location().url} ${event.text()}`;
           if (event.location().url && heard.has(message)) return;
           heard.add(message);
+          // WebKit looks up a page's made-up host before the runner can abort it.
+          if (
+            browserName === 'webkit' &&
+            localSinks.some((sink) =>
+              event.text().includes(`“${new URL(sink).hostname}”`),
+            )
+          )
+            return;
           evidence.console.push({
             type: event.type(),
             text: safeText(event.text()),

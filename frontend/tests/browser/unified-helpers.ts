@@ -940,12 +940,13 @@ export async function headerAction(page: Page, name: string): Promise<Locator> {
     exact: true,
   });
   // The header re-renders after navigation; wait for it before choosing.
-  await expect(button.or(menu).first()).toBeVisible();
-  if (await button.isVisible()) {
-    await button.click();
-    return button;
-  }
-  await menu.click();
+  // Right after a change of width the other one may still show for a moment.
+  let used = button;
+  await expect(async () => {
+    used = (await button.isVisible()) ? button : menu;
+    await used.click({ timeout: 2000 });
+  }).toPass({ timeout: 15_000 });
+  if (used === button) return button;
   await page
     .getByRole('menuitem', {
       name: name === 'Find' ? 'Find in conversation' : name,

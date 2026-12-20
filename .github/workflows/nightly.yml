@@ -212,12 +212,13 @@ jobs:
           sudo apt-get install -y --no-install-recommends libgl1 libegl1 libgl1-mesa-dri libglib2.0-0 libxcb-cursor0
 
       - name: Start a virtual sound device
-        # Firefox and WebKit play and record nothing without one, so every voice spec waited on "connecting".
+        # Firefox starts no audio without one, so its voice specs waited on "connecting".
         run: |
           sudo apt-get install -y --no-install-recommends pulseaudio pulseaudio-utils
           pulseaudio --start --exit-idle-time=-1
           pactl load-module module-null-sink sink_name=virtual
           pactl set-default-sink virtual
+          echo "PULSE_SERVER=unix:$XDG_RUNTIME_DIR/pulse/native" >> "$GITHUB_ENV"
 
       - name: Install Python packages
         run: uv sync --locked --all-extras --group test
