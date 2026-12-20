@@ -2607,7 +2607,6 @@
           "enum": [
             "activate",
             "remove",
-            "dismiss",
             "reset"
           ],
           "title": "Action",
@@ -2617,12 +2616,6 @@
           "maxLength": 128,
           "minLength": 1,
           "title": "Composer Revision",
-          "type": "string"
-        },
-        "draft": {
-          "default": "",
-          "maxLength": 200000,
-          "title": "Draft",
           "type": "string"
         },
         "skill_id": {

@@ -362,7 +362,7 @@
 }
 .overview-ask {
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   gap: 4px;
   min-height: 52px;
   box-sizing: border-box;
@@ -383,17 +383,28 @@
   flex: 1;
   min-width: 0;
   height: 36px;
-  padding: 0;
+  max-height: 180px;
+  padding: 6px 0;
+  resize: none;
   border: 0;
   outline: none;
   background: none;
   color: var(--text-primary);
   font: inherit;
   font-size: var(--text-15);
-  text-overflow: ellipsis;
+  line-height: 24px;
+}
+/* Grows with its lines; the measured fallback is fitField. */
+@supports (field-sizing: content) {
+  .overview-ask-input {
+    height: auto;
+    field-sizing: content;
+  }
 }
 .overview-ask-input::placeholder {
   color: var(--text-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .overview-ask .icon-action {
   color: var(--text-muted);

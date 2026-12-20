@@ -4891,27 +4891,35 @@ it('asks before /goal … check: starts, saying where the check runs (B3)', asyn
   });
 });
 
-it('removes a default skill from this chat with Undo in the notice (B236)', async () => {
+it('says a skill turned on from an empty message is on, with Undo, and shows none of them (5.5.2)', async () => {
   withCommands();
-  const skill = {
-    id: 'proactive_agent',
-    display_name: 'Proactive Agent',
-    icon: '✨',
-    description: 'Plans ahead.',
-    library_source: 'bundled',
-    source: 'default',
-    removable: true,
-  };
-  const before = {
-    ...mock.state.workspace!.composer!,
-    active_skills: [skill],
-  };
+  const before = mock.state.workspace!.composer!;
+  before.commands = [
+    {
+      ...before.commands[0],
+      id: 'skill:research',
+      token: '/deep-research',
+      label: 'Deep research',
+      category: 'Skills',
+      handler_kind: 'activate_skill',
+      skill_id: 'deep_research',
+    },
+  ];
   const after = {
     ...before,
     composer_revision: 'composer-2',
-    active_skills: [],
+    active_skills: [
+      {
+        id: 'deep_research',
+        display_name: 'Deep research',
+        icon: '🔎',
+        description: 'Researches.',
+        library_source: 'bundled',
+        source: 'pinned',
+        removable: true,
+      },
+    ],
   };
-  mock.state.workspace!.composer = before as never;
   mock.composer.mockResolvedValue(before);
   mock.intent.mockImplementation(
     async (_id, _type, _payload, _revision, commandId: string) => {
@@ -4919,41 +4927,32 @@ it('removes a default skill from this chat with Undo in the notice (B236)', asyn
       return { status: 'completed', command_id: commandId };
     },
   );
-  conversation();
-  await act(async () =>
-    fireEvent.click(
-      screen.getByRole('button', {
-        name: 'Remove Proactive Agent from this chat',
-      }),
-    ),
-  );
-  expect(mock.intent).toHaveBeenCalledWith(
-    'conversation-a',
-    'conversation.skills',
-    expect.objectContaining({
-      action: 'remove',
-      composer_revision: 'composer-1',
-      skill_id: 'proactive_agent',
-    }),
-    '1',
-    expect.any(String),
-  );
+  mock.drafts.set('conversation-a', { text: '/deep', attachments: [] });
+  await act(async () => conversation());
+  const box = screen.getByRole<HTMLTextAreaElement>('textbox', {
+    name: 'Message',
+  });
+  box.setSelectionRange(5, 5);
+  fireEvent.select(box);
+  await act(async () => fireEvent.keyDown(box, { key: 'Enter' }));
+
   expect(mock.notify).toHaveBeenCalledWith(
-    'Removed from this chat.',
+    'Deep research is on in this chat.',
     undefined,
     expect.objectContaining({ label: 'Undo' }),
   );
-  // Undo brings the skill back against the chat's fresh composer revision.
+  expect(screen.queryByText(/Deep research/)).toBeNull();
+  // Undo turns it off against the chat's fresh composer revision.
   const undo = mock.notify.mock.calls.at(-1)![2] as { onAction(): void };
   await act(async () => undo.onAction());
   expect(mock.intent).toHaveBeenLastCalledWith(
     'conversation-a',
     'conversation.skills',
-    expect.objectContaining({
-      action: 'activate',
+    {
+      action: 'remove',
       composer_revision: 'composer-2',
-      skill_id: 'proactive_agent',
-    }),
+      skill_id: 'deep_research',
+    },
     '1',
     expect.any(String),
   );
@@ -5747,9 +5746,9 @@ describe('composer keys', () => {
     expect(lastDraft()).toBe('- **One**\n- Two');
   });
 
-  it('on a touch-first device, Return adds a line and Send sends', async () => {
+  it('on a phone, one with a stylus too, Return adds a line and Send sends', async () => {
     vi.stubGlobal('matchMedia', (query: string) => ({
-      matches: query === '(hover: none) and (pointer: coarse)',
+      matches: ['(pointer: coarse)', '(any-pointer: fine)'].includes(query),
       addEventListener: () => {},
       removeEventListener: () => {},
     }));

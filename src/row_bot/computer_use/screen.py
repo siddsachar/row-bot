@@ -249,11 +249,21 @@ class Shot:
 
     def controls(self, budget: int) -> str:
         """``button "Leak" 640,412; field "Postcode" 400,220`` within *budget* characters: an open dialog's
-        first and in their own order, as the rest of the window waits for it."""
+        first and in their own order, as the rest of the window waits for it. Of two controls with one name the first
+        is listed, never a drop-down's own arrow: Windows calls that "Open", and the Open dialog has two."""
+
+        drops = [self._box(element) for element in self.elements if role_of(element.role) == "combobox"]
+
+        def arrow(element: CuaElement) -> bool:
+            if not drops or role_of(element.role) != "button":
+                return False
+            left, top, right, bottom = self._box(element)
+            x, y = (left + right) // 2, (top + bottom) // 2
+            return any(box[0] <= x < box[2] and box[1] <= y < box[3] for box in drops)
 
         seen: set[tuple[str, str]] = set()
         rows: list[tuple[int, int, int, int, str]] = []
-        for element in sorted(self.elements, key=lambda item: not item.in_dialog):
+        for element in sorted(self.elements, key=lambda item: (not item.in_dialog, arrow(item))):
             words = _ROLE_WORDS.get(role_of(element.role))
             label = " ".join(str(element.label or "").split())[:60]
             if not words or not label or element.enabled is False:

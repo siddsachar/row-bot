@@ -135,14 +135,13 @@ class ConversationAppPayload(WireModel):
 
 
 class ConversationSkillPayload(WireModel):
-    action: Literal["activate", "remove", "dismiss", "reset"]
+    action: Literal["activate", "remove", "reset"]
     composer_revision: str = Field(min_length=1, max_length=128)
     skill_id: str = Field(default="", max_length=256)
-    draft: str = Field(default="", max_length=200000)
 
     @model_validator(mode="after")
     def valid_skill_action(self) -> ConversationSkillPayload:
-        if self.action in {"activate", "remove", "dismiss"} and not self.skill_id:
+        if self.action in {"activate", "remove"} and not self.skill_id:
             raise ValueError("A skill is required for this action")
         if self.action == "reset" and self.skill_id:
             raise ValueError("Reset does not accept a skill")
@@ -11758,15 +11757,6 @@ class ComposerSkill(WireModel):
     removable: bool
 
 
-class ComposerSuggestion(WireModel):
-    id: str = Field(min_length=1, max_length=256)
-    skill_id: str = Field(min_length=1, max_length=256)
-    display_name: str = Field(max_length=256)
-    icon: str = Field(max_length=64)
-    description: str = Field(max_length=1024)
-    reason: str = Field(max_length=512)
-
-
 class SlashCommandSpec(WireModel):
     id: str = Field(min_length=1, max_length=180)
     token: str = Field(min_length=1, max_length=180)
@@ -11820,7 +11810,8 @@ class ConversationComposer(WireModel):
     library: ComposerLibrary
     smart_skills_off: bool
     active_skills: list[ComposerSkill] = Field(max_length=64)
-    suggestions: list[ComposerSuggestion] = Field(max_length=12)
+    # Always empty: a page left open over the update to 5.5.2 still reads it. Remove in 5.6, with ``draft`` below.
+    suggestions: list[ComposerSkill] = Field(default_factory=list, max_length=0)
     commands: list[SlashCommandSpec] = Field(max_length=256)
     command_total: int = Field(ge=0, le=4096)
     commands_truncated: bool

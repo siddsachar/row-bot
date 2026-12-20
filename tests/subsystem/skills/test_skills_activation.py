@@ -110,100 +110,13 @@ def test_thread_scoped_state_off_and_reset(tmp_path, reload_for_data_dir):
     assert activation.resolve_active_skill_names("thread-a") == []
 
     activation.apply_channel_skill_command("thread-a", "/skill off")
-    assert activation.get_activation_snapshot("thread-a", current_text="research sources").smart_off is True
-    assert activation.suggest_skills("thread-a", "research sources") == []
+    assert activation.get_activation_snapshot("thread-a").smart_off is True
 
     activation.apply_channel_skill_command("thread-a", "/skill reset")
     assert activation.get_activation_snapshot("thread-a").smart_off is False
 
 
-def test_deterministic_suggestions_and_tool_guide_separation(tmp_path, reload_for_data_dir):
-    _write_skill(
-        tmp_path,
-        "meeting_notes",
-        description="Summarize meeting transcripts into decisions and action items",
-        tags=["meeting", "notes"],
-    )
-    _write_skill(
-        tmp_path,
-        "weather_guide_like",
-        description="Weather tool guide should not be suggested as a manual skill",
-        tools=["weather"],
-    )
-    skills, activation = _reload_skill_modules(tmp_path, reload_for_data_dir)
-    skills.load_skills()
-
-    suggestions = activation.suggest_skills(
-        "thread-a",
-        "Please summarize these meeting notes and action items",
-        enabled_tool_names=["weather"],
-    )
-    names = [item.name for item in suggestions]
-    assert "meeting_notes" in names
-    assert "weather_guide_like" not in names
-
-    activation.dismiss_suggestion("thread-a", "meeting_notes")
-    names_after_dismiss = [
-        item.name for item in activation.suggest_skills("thread-a", "meeting notes")
-    ]
-    assert "meeting_notes" not in names_after_dismiss
-
-
-def test_suggestions_do_not_use_enabled_tool_metadata(tmp_path, reload_for_data_dir):
-    _write_skill(
-        tmp_path,
-        "browser_advice",
-        description="General browsing workflow",
-        tools=["browser"],
-    )
-    _write_skill(
-        tmp_path,
-        "web_research",
-        description="Research websites and summarize findings",
-        tags=["research", "web"],
-    )
-    skills, activation = _reload_skill_modules(tmp_path, reload_for_data_dir)
-    skills.load_skills()
-
-    suggestions = activation.suggest_skills(
-        "thread-a",
-        "research websites and summarize findings",
-        enabled_tool_names=["browser"],
-    )
-    names = [item.name for item in suggestions]
-    assert "web_research" in names
-    assert "browser_advice" not in names
-    assert all("enabled tools match" not in item.reason for item in suggestions)
-
-
-def test_suggestions_ignore_common_stopwords(tmp_path, reload_for_data_dir):
-    _write_skill(
-        tmp_path,
-        "research_brief",
-        description="Research sources and summarize findings",
-        tags=["research"],
-    )
-    _write_skill(
-        tmp_path,
-        "meeting_notes",
-        description="Meeting decisions and action items",
-        tags=["meeting", "notes"],
-    )
-    skills, activation = _reload_skill_modules(tmp_path, reload_for_data_dir)
-    skills.load_skills()
-
-    assert activation.suggest_skills("thread-a", "and the this with for") == []
-    names = [
-        item.name
-        for item in activation.suggest_skills(
-            "thread-a",
-            "turn meeting notes into decisions and action items",
-        )
-    ]
-    assert names and names[0] == "meeting_notes"
-
-
-def test_suggestions_use_instruction_headings_and_body_for_sparse_skills(tmp_path, reload_for_data_dir):
+def test_search_uses_instruction_headings_and_body_for_sparse_skills(tmp_path, reload_for_data_dir):
     _write_skill(
         tmp_path,
         "office_docx",
@@ -225,14 +138,11 @@ def test_suggestions_use_instruction_headings_and_body_for_sparse_skills(tmp_pat
     skills, activation = _reload_skill_modules(tmp_path, reload_for_data_dir)
     skills.load_skills()
 
-    suggestions = activation.suggest_skills(
-        "thread-a",
-        "read tracked changes from this docx and convert pages to images",
-    )
+    found = activation.list_skill_choices(
+        "thread-a", query="read tracked changes from this docx and convert pages to images")
 
-    assert suggestions
-    assert suggestions[0].name == "office_docx"
-    assert "general_writer" not in {item.name for item in suggestions}
+    assert found[0].name == "office_docx"
+    assert "general_writer" not in {item.name for item in found}
 
 
 def test_sparse_imported_style_skill_matches_without_activation_metadata(tmp_path, reload_for_data_dir):
@@ -250,42 +160,8 @@ def test_sparse_imported_style_skill_matches_without_activation_metadata(tmp_pat
     skills, activation = _reload_skill_modules(tmp_path, reload_for_data_dir)
     skills.load_skills()
 
-    suggestions = activation.suggest_skills(
-        "thread-a",
-        "generate a cron expression for every monday morning",
-    )
-
-    assert suggestions
-    assert suggestions[0].name == "crontab_generate"
-
-
-def test_shared_instruction_terms_do_not_create_broad_suggestions(tmp_path, reload_for_data_dir):
-    for name in ("general_helper", "productivity_helper", "writing_helper"):
-        _write_skill(
-            tmp_path,
-            name,
-            description="Generic helper",
-            instructions=(
-                "## Workflow\n"
-                "Help create, review, improve, and organize content for routine work."
-            ),
-        )
-    skills, activation = _reload_skill_modules(tmp_path, reload_for_data_dir)
-    skills.load_skills()
-    _disable_bundled_manual_skills(skills)
-
-    assert activation.suggest_skills("thread-a", "help me review and improve this content") == []
-
-
-def test_a_bigger_or_smaller_thing_is_not_what_a_message_is_about(tmp_path, reload_for_data_dir):
-    """A drawing step was offered the page skill, whose description says "small tools" (N18)."""
-    skills, activation = _reload_skill_modules(tmp_path, reload_for_data_dir)
-    skills.load_skills()
-
-    assert activation.suggest_skills(
-        "thread-a", "Draw one more, smaller circle in the middle of the canvas, then save it as house.png") == []
-    offered = activation.suggest_skills("thread-a", "I need a small form to collect names")
-    assert offered[0].name == "making_pages"
+    found = activation.list_skill_choices("thread-a", query="generate a cron expression for every monday morning")
+    assert found[0].name == "crontab_generate"
 
 
 def test_skill_choice_search_uses_shared_weighted_matcher(tmp_path, reload_for_data_dir):
@@ -313,7 +189,7 @@ def test_skill_choice_search_uses_shared_weighted_matcher(tmp_path, reload_for_d
     assert choices[0].name == "meeting_notes"
 
 
-def test_activation_metadata_drives_suggestions_without_prompt_bloat(tmp_path, reload_for_data_dir):
+def test_activation_metadata_drives_search_without_prompt_bloat(tmp_path, reload_for_data_dir):
     _write_skill(
         tmp_path,
         "meeting_notes",
@@ -333,12 +209,9 @@ def test_activation_metadata_drives_suggestions_without_prompt_bloat(tmp_path, r
     skill = skills.get_skill("meeting_notes")
     assert skill.activation["phrases"] == ["meeting notes"]
 
-    suggestions = activation.suggest_skills(
-        "thread-a",
-        "Summarize these meeting notes and extract action items",
-    )
-    assert suggestions and suggestions[0].name == "meeting_notes"
-    assert activation.suggest_skills("thread-a", "competitor research report") == []
+    found = activation.list_skill_choices("thread-a", query="Summarize these meeting notes and extract action items")
+    assert found[0].name == "meeting_notes"
+    assert activation.list_skill_choices("thread-a", query="competitor research report") == []
 
     import row_bot.agent as agent
     from langchain_core.messages import HumanMessage
@@ -362,121 +235,7 @@ def test_activation_metadata_drives_suggestions_without_prompt_bloat(tmp_path, r
     assert "Summarize these meeting notes and extract action items" not in active_prompt
 
 
-def test_live_draft_suggestions_can_skip_trace_writes(tmp_path, reload_for_data_dir):
-    _write_skill(
-        tmp_path,
-        "meeting_notes",
-        description="Generic productivity helper",
-        activation={
-            "phrases": ["meeting notes"],
-            "keywords": ["action items"],
-        },
-    )
-    skills, activation = _reload_skill_modules(tmp_path, reload_for_data_dir)
-    skills.load_skills()
-
-    suggestions = activation.suggest_skills(
-        "thread-a",
-        "Summarize these meeting notes and extract action items",
-        trace=False,
-    )
-    assert suggestions and suggestions[0].name == "meeting_notes"
-    assert activation._load_store()["telemetry"]["traces"] == []
-
-    activation.suggest_skills(
-        "thread-a",
-        "Summarize these meeting notes and extract action items",
-    )
-    traces = activation._load_store()["telemetry"]["traces"]
-    assert len(traces) == 1
-    assert traces[0]["event"] == "suggest"
-
-
-def test_bundled_real_world_suggestion_matrix(tmp_path, reload_for_data_dir):
-    skills, activation = _reload_skill_modules(tmp_path, reload_for_data_dir)
-    skills.load_skills()
-
-    enabled_names = [
-        "meeting_notes",
-        "deep_research",
-        "brain_dump",
-        "humanizer",
-        "task_automation",
-        "web_navigator",
-        "self_reflection",
-        "knowledge_base",
-        "data_analyst",
-        "design_creator",
-        "coordinate_chats",
-    ]
-    for name in enabled_names:
-        skills.set_enabled(name, True)
-        assert skills.is_enabled(name)
-
-    cases = [
-        (
-            "Summarize these meeting notes and extract action items",
-            "meeting_notes",
-            {"deep_research"},
-        ),
-        (
-            "I need to research competitors and produce a structured report",
-            "deep_research",
-            {"meeting_notes"},
-        ),
-        ("I just need to dump a bunch of messy thoughts", "brain_dump", set()),
-        ("Make this sound more human and less corporate", "humanizer", set()),
-        ("Help me set up a recurring task every Monday", "task_automation", set()),
-        ("Browse this site and extract pricing info", "web_navigator", set()),
-        (
-            "Review what you know about me and clean stale memory",
-            "self_reflection",
-            set(),
-        ),
-        ("Analyze this CSV and chart trends", "data_analyst", set()),
-        ("Create a one-page product concept", "design_creator", set()),
-        ("Coordinate this: three chats, each writes a section", "coordinate_chats", set()),
-    ]
-    for index, (prompt, expected, not_expected) in enumerate(cases):
-        thread_id = f"matrix-{index}"
-        suggestions = activation.suggest_skills(thread_id, prompt, limit=3)
-        names = [item.name for item in suggestions]
-        assert names, prompt
-        assert names[0] == expected
-        assert not not_expected.intersection(names)
-
-    for index, prompt in enumerate(("hi", "what can you do?", "explain this concept")):
-        assert activation.suggest_skills(f"generic-{index}", prompt) == []
-
-    # A file the message names, how long to wait, or everyday words a skill's instructions happen to use are not
-    # its topic: a plain note suggests nothing (U22).
-    for index, prompt in enumerate((
-        "Create a short note file kettle-note.txt, then check back in 2 minutes",
-        "Make a note called kettle-note.txt that says descale on Friday",
-        "Remind me in a few minutes",
-        # G27: the Files app's "Try it" prompts name folders and times, not a knowledge base or an automation.
-        "Find every PDF in my Documents folder from last month",
-        "Move the screenshots on my Desktop into one folder",
-    )):
-        assert activation.suggest_skills(f"file-{index}", prompt) == [], prompt
-
-
-def test_after_a_dismissal_only_a_close_match_is_offered_next(tmp_path, reload_for_data_dir):
-    """G35: dismissing a suggestion offered the next weak one, then the next; none fitted."""
-    skills, activation = _reload_skill_modules(tmp_path, reload_for_data_dir)
-    skills.load_skills()
-    for name in ("deep_research", "web_navigator", "data_analyst"):
-        skills.set_enabled(name, True)
-    prompt = "I need to research competitors and produce a structured report"
-    assert [item.name for item in activation.suggest_skills("thread-a", prompt)][:1] == ["deep_research"]
-    activation.dismiss_suggestion("thread-a", "deep_research")
-    assert activation.suggest_skills("thread-a", prompt) == []  # Not Web Navigator for the word "research".
-    # A skill the message names by its own activation phrase is still offered in that chat.
-    assert [item.name for item in activation.suggest_skills("thread-a", "Analyze this CSV and chart trends")] == [
-        "data_analyst"]
-
-
-def test_library_off_skills_are_not_selectable_or_suggested(tmp_path, reload_for_data_dir):
+def test_library_off_skills_are_not_selectable_or_found(tmp_path, reload_for_data_dir):
     _write_skill(
         tmp_path,
         "meeting_notes",
@@ -490,7 +249,7 @@ def test_library_off_skills_are_not_selectable_or_suggested(tmp_path, reload_for
     response = activation.apply_channel_skill_command("thread-a", "/skill meeting_notes").text
     assert response and "off in the Skills library" in response
     assert activation.resolve_active_skill_names("thread-a") == []
-    assert activation.suggest_skills("thread-a", "meeting notes and decisions") == []
+    assert activation.list_skill_choices("thread-a", query="meeting notes and decisions") == []
 
     skills.set_enabled("meeting_notes", True)
     response = activation.apply_channel_skill_command("thread-a", "/skill meeting_notes").text
@@ -667,7 +426,7 @@ def test_bundled_manual_skills_default_enabled_without_tool_guides(tmp_path, rel
     assert "computer_use_guide" not in skills.get_pinned_skill_names()
 
 
-def test_computer_guide_is_not_manual_selectable_pinnable_or_suggested(tmp_path, reload_for_data_dir):
+def test_computer_guide_is_not_manual_selectable_pinnable_or_found(tmp_path, reload_for_data_dir):
     skills, activation = _reload_skill_modules(tmp_path, reload_for_data_dir)
     skills.load_skills()
 
@@ -675,14 +434,11 @@ def test_computer_guide_is_not_manual_selectable_pinnable_or_suggested(tmp_path,
         "computer-guide-thread",
         "/skill computer_use_guide",
     ).text
-    suggestions = activation.suggest_skills(
-        "computer-guide-thread",
-        "Control a native desktop app with computer use",
-        enabled_tool_names=["computer_use"],
-    )
+    found = activation.list_skill_choices(
+        "computer-guide-thread", query="Control a native desktop app with computer use")
 
     assert response and "not found" in response.casefold()
-    assert "computer_use_guide" not in {item.name for item in suggestions}
+    assert "computer_use_guide" not in {item.name for item in found}
     with pytest.raises(ValueError, match="cannot be pinned"):
         skills.set_pinned("computer_use_guide", True)
 

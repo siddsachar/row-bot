@@ -278,6 +278,42 @@ def is_known_name(name: str) -> bool:
     return plain in {known.casefold() for known in _KNOWN_NAMES.values()}
 
 
+def owner_of(window_id: int) -> int:
+    """Windows: the window another one belongs to (a dialog's own app window), whatever process shows it; 0 for
+    none, and on a Mac."""
+
+    if sys.platform != "win32":
+        return 0
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        user32 = ctypes.WinDLL("user32")
+        user32.GetWindow.restype = wintypes.HWND
+        user32.GetWindow.argtypes = [wintypes.HWND, ctypes.c_uint]
+        return int(user32.GetWindow(window_id, 4) or 0)  # GW_OWNER
+    except Exception:
+        logger.debug("Could not read a window's owner", exc_info=True)
+        return 0
+
+
+def takes_input(window_id: int) -> bool:
+    """Windows: whether a window takes the mouse and keyboard; it doesn't while a dialog of its own waits."""
+
+    if sys.platform != "win32":
+        return True
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        user32 = ctypes.WinDLL("user32")
+        user32.IsWindow.argtypes = user32.IsWindowEnabled.argtypes = [wintypes.HWND]
+        return bool(user32.IsWindowEnabled(window_id)) or not user32.IsWindow(window_id)
+    except Exception:
+        logger.debug("Could not read whether a window takes input", exc_info=True)
+        return True
+
+
 def app_name(pid: int) -> str:
     """The name a process's own file gives its app ("Microsoft Edge" for msedge.exe), or "" when it says none
     (and off Windows)."""

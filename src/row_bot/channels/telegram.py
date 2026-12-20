@@ -105,7 +105,7 @@ BOT_COMMANDS = [
     BotCommand("goal", "Start or control Goal Mode"),
     BotCommand("stop", "Stop the current generation"),
     BotCommand("skill", "Use a skill in this conversation"),
-    BotCommand("skills", "Show active and suggested skills"),
+    BotCommand("skills", "Show this conversation's skills"),
     BotCommand("noskill", "Disable a skill in this conversation"),
     BotCommand("skillreset", "Reset skills in this conversation"),
     BotCommand("status", "Check bot status"),

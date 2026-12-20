@@ -115,20 +115,26 @@ def _setup() -> None:
 # A Save or Save As dialog (Windows' own, macOS's sheet): browsing its folder list cost minutes (R24, K3).
 SAVE_DIALOG_LINE = ("A Save dialog: click the File name box{at}, type the full path, then press Enter; don't browse "
                     "the folder list.")
+# The Open dialog of a page's upload button: the person's browser shows it (the YouTube uploads, 20 Dec).
+OPEN_DIALOG_LINE = ("An Open dialog: click the File name box{at}, type the full path, then press Enter; don't browse "
+                    "the folder list.")
+_OPEN_TITLE = re.compile(r"^\s*(?:open|file upload|choose files?(?: to upload)?)\s*$", re.IGNORECASE)
 _SAVE_TITLE = re.compile(r"^\s*save(?:\s+as)?\s*$", re.IGNORECASE)
 _FILE_NAME_BOX = re.compile(r"^\s*(?:file\s*name|save\s+as)\s*:?\s*$", re.IGNORECASE)
 
 
-def _save_dialog(shot: Any) -> str:
-    """The Save dialog's line when *shot* is one, else empty: a window titled "Save As", or a file-name field
-    beside a Save button (macOS's sheet). A menu or a toolbar that says "Save as" isn't one (K3), nor is a message
-    of the dialog's own ("Path does not exist."), which has its title and no field."""
+def _file_dialog(shot: Any) -> str:
+    """The Open or Save dialog's line when *shot* is one, else empty. Open: its title and a file-name field. Save: a
+    window titled "Save As", or a file-name field beside a Save button (macOS's sheet). A menu or a toolbar that says
+    "Save as" isn't one (K3), nor is a message of the dialog's own ("Path does not exist."), which has its title and
+    no field."""
 
     titled = bool(_SAVE_TITLE.match(shot.window.title or "")) and (shot.has_field() or not shot.elements)
     box = shot.field_at(_FILE_NAME_BOX)
     sheet = box is not None and any(label.strip().casefold() == "save" for label in shot.labels())
     if not (titled or sheet):
-        return ""
+        opens = box is not None and _OPEN_TITLE.match(shot.window.title or "")
+        return OPEN_DIALOG_LINE.format(at=f" at {box[0]},{box[1]}") if opens else ""
     return SAVE_DIALOG_LINE.format(at=f" at {box[0]},{box[1]}" if box else "")
 
 
@@ -145,8 +151,8 @@ def _result(done: str, shot: Any, thread_id: str) -> str:
     window = shot.window
     head = (f'{done}\n{window.shown} · "{window.title[:90]}" · screenshot {shot.size[0]}×{shot.size[1]}'
             + ("" if sees else " (no picture: this model reads the controls below)"))
-    if save := _save_dialog(shot):
-        head += "\n" + save
+    if dialog := _file_dialog(shot):
+        head += "\n" + dialog
     if shot.says:
         head += f'\nIt says: "{shot.says}"'
     budget = (TEXT_BUDGET_WITH_PICTURE if sees else TEXT_BUDGET_WITHOUT_PICTURE) - len(head) - 12

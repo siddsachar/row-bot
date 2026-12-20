@@ -175,53 +175,6 @@
       "title": "ComposerSkill",
       "type": "object"
     },
-    "ComposerSuggestion": {
-      "additionalProperties": false,
-      "properties": {
-        "description": {
-          "maxLength": 1024,
-          "title": "Description",
-          "type": "string"
-        },
-        "display_name": {
-          "maxLength": 256,
-          "title": "Display Name",
-          "type": "string"
-        },
-        "icon": {
-          "maxLength": 64,
-          "title": "Icon",
-          "type": "string"
-        },
-        "id": {
-          "maxLength": 256,
-          "minLength": 1,
-          "title": "Id",
-          "type": "string"
-        },
-        "reason": {
-          "maxLength": 512,
-          "title": "Reason",
-          "type": "string"
-        },
-        "skill_id": {
-          "maxLength": 256,
-          "minLength": 1,
-          "title": "Skill Id",
-          "type": "string"
-        }
-      },
-      "required": [
-        "id",
-        "skill_id",
-        "display_name",
-        "icon",
-        "description",
-        "reason"
-      ],
-      "title": "ComposerSuggestion",
-      "type": "object"
-    },
     "ContextBreakdown": {
       "additionalProperties": false,
       "description": "What fills the context after the last reply, in estimated tokens: counts only, no names.",
@@ -552,9 +505,9 @@
         },
         "suggestions": {
           "items": {
-            "$ref": "#/$defs/ComposerSuggestion"
+            "$ref": "#/$defs/ComposerSkill"
           },
-          "maxItems": 12,
+          "maxItems": 0,
           "title": "Suggestions",
           "type": "array"
         }
@@ -567,7 +520,6 @@
         "library",
         "smart_skills_off",
         "active_skills",
-        "suggestions",
         "commands",
         "command_total",
         "commands_truncated"

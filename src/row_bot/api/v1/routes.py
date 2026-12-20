@@ -3603,7 +3603,6 @@ def create_router(
         result = await call(
             read_conversation_composer,
             conversation_id,
-            draft=body.draft,
             command_query=body.command_query,
             command_limit=body.command_limit,
             validate=validate,

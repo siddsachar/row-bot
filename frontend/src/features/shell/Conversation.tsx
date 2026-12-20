@@ -38,7 +38,7 @@ import {
   useShellSettled,
 } from '../../shell-settled';
 import { useOverlay } from '../../ui/overlays';
-import { useTouchFirst } from '../../ui/use-media';
+import { fitField, useTouchFirst } from '../../ui/use-media';
 import {
   applyComposerEdit,
   enterEdit,
@@ -130,7 +130,6 @@ import {
   profileChoices,
 } from './agent-profiles';
 import type { ProfileSummary } from '../settings/GoalProfileSettings';
-import { ComposerSkillChips } from './ComposerSkills';
 import {
   ComposerAttachments,
   useAttachmentUploads,
@@ -263,11 +262,6 @@ const QUEUE_EVENTS = new Set([
   'steering.queued',
   'steering.consumed',
 ]);
-
-const FIELD_SIZING =
-  typeof CSS !== 'undefined' &&
-  typeof CSS.supports === 'function' &&
-  CSS.supports('field-sizing', 'content');
 
 /** Below this composer width the composer is a single line. */
 const SINGLE_LINE_COMPOSER = 480;
@@ -869,18 +863,11 @@ export default function Conversation({
       publishComposerClearance();
     };
   }, [id]);
-  // The field grows from one line; an empty draft always rests at one line
-  // (a wrapped placeholder must not size it), and width changes re-measure.
-  const fitComposer = useCallback(() => {
-    const composer = composerRef.current;
-    // Engines with CSS field-sizing grow the field in their own layout pass;
-    // measuring here would force an extra layout on every resize frame.
-    if (!composer || FIELD_SIZING) return;
-    composer.style.height = '';
-    if (!composer.value) return;
-    composer.style.height = 'auto';
-    composer.style.height = `${Math.min(240, Math.max(24, composer.scrollHeight))}px`;
-  }, []);
+  // The field grows from one line; width changes re-measure.
+  const fitComposer = useCallback(
+    () => fitField(composerRef.current, 24, 240),
+    [],
+  );
   useLayoutEffect(fitComposer, [draft.text, id, fitComposer]);
   useEffect(() => {
     const composer = composerRef.current;
@@ -1192,18 +1179,12 @@ export default function Conversation({
     else setComposerSnapshot(null);
   }, [id, state.workspace?.composer]);
   useEffect(() => {
-    if (
-      !id ||
-      !state.workspace?.composer ||
-      state.status !== 'ready' ||
-      draft.text.length > 16000
-    )
-      return;
+    if (!id || !state.workspace?.composer || state.status !== 'ready') return;
     const selection = controller.getSelectionVersion();
     const abort = new AbortController();
     const timer = setTimeout(() => {
       void controller
-        .composer(id, { draft: draft.text, command_limit: 256 }, abort.signal)
+        .composer(id, { command_limit: 256 }, abort.signal)
         .then((value) => {
           if (
             !abort.signal.aborted &&
@@ -1220,14 +1201,7 @@ export default function Conversation({
       clearTimeout(timer);
       abort.abort();
     };
-  }, [
-    controller,
-    draft.text,
-    id,
-    setError,
-    state.status,
-    state.workspace?.composer,
-  ]);
+  }, [controller, id, setError, state.status, state.workspace?.composer]);
 
   function replaceSlashToken(
     token: { start: number; end: number },
@@ -1249,7 +1223,7 @@ export default function Conversation({
   }
 
   async function skillAction(
-    skillActionName: 'activate' | 'remove' | 'dismiss' | 'reset',
+    skillActionName: 'activate' | 'remove' | 'reset',
     skillId = '',
   ) {
     if (
@@ -1278,7 +1252,6 @@ export default function Conversation({
               action: skillActionName,
               composer_revision: composerSnapshot.composer_revision,
               skill_id: skillId,
-              draft: draft.text.slice(0, 16000),
             },
             state.conversation.revision,
             claim.commandId,
@@ -1295,20 +1268,22 @@ export default function Conversation({
       commandReceipts.clear(skillKey, claim.commandId);
       setSkillClaim(null);
       await controller.refreshWorkspace();
-      const fresh = await controller.composer(id, {
-        draft: controller.getDraft(id).text.slice(0, 16000),
-        command_limit: 256,
-      });
+      const fresh = await controller.composer(id, { command_limit: 256 });
       if (controller.getSnapshot().selectedConversationId === id)
         setComposerSnapshot(fresh);
       setError('');
-      // Settings' defaults stay as they are; Undo adds the skill back to
-      // this chat against its fresh composer revision (B236).
-      if (!checking && skillActionName === 'remove')
-        overlay.notify('Removed from this chat.', undefined, {
-          label: 'Undo',
-          onAction: () => void skillActionRef.current('activate', skillId),
-        });
+      // A skill named in an empty message turns on for the chat: nothing in
+      // the composer shows it, so say it. The picker's own list shows it there.
+      if (!checking && !skillsOpen && skillActionName === 'activate') {
+        const name = fresh.active_skills.find(
+          (skill) => skill.id === skillId,
+        )?.display_name;
+        if (name)
+          overlay.notify(`${name} is on in this chat.`, undefined, {
+            label: 'Undo',
+            onAction: () => void skillActionRef.current('remove', skillId),
+          });
+      }
     } catch (cause) {
       setError(clientError(cause).message);
       await controller.refreshWorkspace();
@@ -4573,12 +4548,7 @@ export default function Conversation({
                 !!draft.attachments.length ||
                 !!pendingUploads.length ||
                 (singleLine && needsModel) ||
-                !!answeringBackup ||
-                Boolean(
-                  composerSnapshot &&
-                  (composerSnapshot.active_skills.length ||
-                    composerSnapshot.suggestions.length),
-                )) && (
+                !!answeringBackup) && (
                 <div
                   className="composer-chips"
                   // One line on a phone: the row scrolls sideways, so it
@@ -4642,13 +4612,6 @@ export default function Conversation({
                         {answeringBackup} will answer.
                       </span>
                     </p>
-                  )}
-                  {composerSnapshot && (
-                    <ComposerSkillChips
-                      composer={composerSnapshot}
-                      disabled={isRunning || busy || composerBusy}
-                      action={skillAction}
-                    />
                   )}
                 </div>
               )}

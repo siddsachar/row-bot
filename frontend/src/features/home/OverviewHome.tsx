@@ -1,9 +1,11 @@
 import {
   useEffect,
+  useLayoutEffect,
+  useRef,
   useState,
   type CSSProperties,
-  type FormEvent,
   type ReactNode,
+  type SyntheticEvent,
 } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
@@ -58,6 +60,7 @@ import { writeClipboardText } from '../../platform/clipboard';
 import { useRuntime } from '../../runtime';
 import { Hint, IconButton } from '../../ui/primitives';
 import { usePhone } from '../../ui/on-your-computer';
+import { fitField, useTouchFirst } from '../../ui/use-media';
 import { updateReminderPending, UpdateLink } from '../shell/AttentionIndicator';
 import ApprovalCard from '../shell/ApprovalCard';
 import { openMediaViewer } from '../shell/MediaPreview';
@@ -323,29 +326,46 @@ function AskBox({
 }) {
   // Shared while Home shows: a New chat opening as the person types takes it along (M12).
   const [text, setText] = useState('');
-  const type = (value: string) => {
-    setText(value);
-    setHomeDraft(value);
-  };
   useEffect(() => () => setHomeDraft(''), []);
-  function submit(event: FormEvent) {
+  const touchFirst = useTouchFirst();
+  const fieldRef = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => fitField(fieldRef.current, 36, 180), [text]);
+  function submit(event: SyntheticEvent) {
     event.preventDefault();
     const value = text.trim();
     if (value && !asking) onAsk(value);
   }
+  // As in a chat: on a phone Return adds a line and the button sends.
+  const field = (
+    <textarea
+      ref={fieldRef}
+      className={docked ? 'phone-ask-input' : 'overview-ask-input'}
+      rows={1}
+      aria-label="Ask Row-Bot"
+      placeholder={docked ? 'Ask Row-Bot anything' : 'Ask Row-Bot anything…'}
+      enterKeyHint={touchFirst ? 'enter' : 'send'}
+      autoComplete="off"
+      value={text}
+      onChange={(event) => {
+        setText(event.target.value);
+        setHomeDraft(event.target.value);
+      }}
+      onKeyDown={(event) => {
+        if (
+          event.key !== 'Enter' ||
+          event.shiftKey ||
+          event.nativeEvent.isComposing ||
+          (touchFirst && !event.ctrlKey && !event.metaKey)
+        )
+          return;
+        submit(event);
+      }}
+    />
+  );
   if (docked)
     return (
       <form className="phone-ask" onSubmit={submit}>
-        <input
-          className="phone-ask-input"
-          type="text"
-          aria-label="Ask Row-Bot"
-          placeholder="Ask Row-Bot anything"
-          enterKeyHint="send"
-          autoComplete="off"
-          value={text}
-          onChange={(event) => type(event.target.value)}
-        />
+        {field}
         <div className="phone-ask-controls">
           <IconButton
             label="Add photos or files in a new chat"
@@ -394,16 +414,7 @@ function AskBox({
     );
   return (
     <form className="overview-ask" onSubmit={submit}>
-      <input
-        className="overview-ask-input"
-        type="text"
-        aria-label="Ask Row-Bot"
-        placeholder="Ask Row-Bot anything…"
-        enterKeyHint="send"
-        autoComplete="off"
-        value={text}
-        onChange={(event) => type(event.target.value)}
-      />
+      {field}
       <IconButton
         label="Add files in a new chat"
         disabled={asking}

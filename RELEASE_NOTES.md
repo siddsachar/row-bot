@@ -61,6 +61,9 @@ it.
   and message fixes pass our tests but haven't been tried in a real app yet. (#1514)
 - **Known limit** - in Paint, Row-Bot usually doesn't see the dialog that Edit colours opens. (#1514)
 - **Ctrl+A and other shortcuts in newer Windows apps** - they now work in apps such as the new Notepad. (#1511)
+- **File windows of Edge and Chrome (Windows)** - when a page's upload button opens Windows' own Open window, Row-Bot
+  now sees it, types the file's path there and goes back to the page when it closes. Before, it looked for the window
+  in the wrong place and went on pressing the page behind it.
 - **Apps in full screen on a Mac** - Row-Bot switches to an app that is in full screen or on another desktop, and
   Buddy's pill and marks show there too. If macOS doesn't switch, Row-Bot says why and what to do. When the app also
   has a window on the desktop you're on, Row-Bot uses that one and says which. A Stop button always shows on the
@@ -78,6 +81,9 @@ it.
 - **App names you know** - Buddy's pill, approvals and Row-Bot's replies say "Paint" and "Microsoft Edge", not
   "mspaint" and "msedge". When only the app itself says its name, the approval shows its program too: "Acme Notes
   (acme.exe)". (#1509)
+- **Uploading big files** - in its own browser, Row-Bot can now upload files of any size, several at once, such as
+  videos. It stopped at 50 MB before, and several files together failed without a reason. A page on this computer or
+  your own network still takes up to 50 MB at once, and Row-Bot says so.
 - **Long web pages** - in its own browser, Row-Bot now reads the part of a long page that's in view first, so scrolling
   down brings the links and buttons there. The buttons of a dialog or cookie banner over the page come first. (#1509)
 - **Easier permissions on a Mac** - setup has a new step, Allow on this Mac. Each missing permission has its own
@@ -157,6 +163,11 @@ it.
   more cards for that sandbox, so commands it approves there run on this computer without asking. Real payments still
   ask you. Say no and each request comes to you, as before. To take a yes back, choose **Stop Row-Bot using it** in
   the sandbox's menu. What you say no to isn't asked again until you write in the chat. (#1583)
+- **Return on phones** - in every message box, Home's too, the phone keyboard's Return key adds a new line and the Send
+  button sends. Phones with a stylus, and Home's box on any phone, still showed Send.
+- **Skills out of the way** - Row-Bot finds the right skill by itself, so the message box no longer suggests skills or
+  shows the ones in use. **+ › Skills…** and `/` still have them all: turn one on there to use it in every reply of the
+  chat. The list is simpler too, with the ones that are on first.
 - **Send feels instant** - a sent message leaves the composer at once with its bubble. Only a slow send says it's
   sending, and a failed send puts your text back. (#1434)
 - **Changing a few lines of a file** - Row-Bot now edits part of a text file in place. The rest of the file, its

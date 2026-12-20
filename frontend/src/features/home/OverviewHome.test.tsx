@@ -1135,6 +1135,27 @@ it('starts a new chat from the Ask box on Enter with the text as its first messa
   });
 });
 
+it('adds a line on Return in the Ask box of a phone with a stylus', async () => {
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: ['(pointer: coarse)', '(any-pointer: fine)'].includes(query),
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  }));
+  try {
+    const user = userEvent.setup();
+    show();
+    const ask = screen.getByRole('textbox', { name: 'Ask Row-Bot' });
+    expect(ask).toHaveAttribute('enterkeyhint', 'enter');
+    await user.type(ask, 'Milk{Enter}Eggs');
+    expect(ask).toHaveValue('Milk\nEggs');
+    expect(handlers.onAsk).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Start chat' }));
+    expect(handlers.onAsk).toHaveBeenCalledWith('Milk\nEggs');
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 it('keeps the Ask box from starting a second chat while one is being made', async () => {
   const user = userEvent.setup();
   show({ asking: true });
