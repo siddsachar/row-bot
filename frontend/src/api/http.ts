@@ -4090,6 +4090,14 @@ export class HttpTransport implements ClientTransport {
   download(reference: string, signal?: AbortSignal) {
     return wire.readAttachment(this.base, this.session(), reference, signal);
   }
+  attachmentDisplay(reference: string, signal?: AbortSignal) {
+    return wire.readAttachmentDisplay(
+      this.base,
+      this.session(),
+      reference,
+      signal,
+    );
+  }
   attachmentThumbnail(reference: string, signal?: AbortSignal) {
     return wire.readAttachmentThumbnail(
       this.base,

@@ -13,6 +13,7 @@ from row_bot.application.attachment_context import AttachmentExecutionCaches
 from row_bot.application.attachments import (
     AttachmentError, MAX_ATTACHMENT_BYTES, _conversation, _managed_root, _open, _safe_path, _write, register_attachment,
 )
+from row_bot.application.media_sizes import media_size
 
 logger = logging.getLogger(__name__)
 
@@ -137,6 +138,7 @@ def capture_generated_media(conversation_id: str, caches: AttachmentExecutionCac
                 caches.made.append(result["attachment_ref"])
             outcomes.append({"type": "media.available", "payload": {
                 "media_ref": result["attachment_ref"], "mime_type": result["mime_type"], "role": result["role"],
+                **media_size(result["attachment_ref"], result["mime_type"]),
             }})
         except (OSError, ValueError, TypeError) as error:
             # Only the transport-size failure is actionable in a public client;
@@ -146,6 +148,7 @@ def capture_generated_media(conversation_id: str, caches: AttachmentExecutionCac
     if caches.conversation_id == conversation_id:
         outcomes += [{"type": "media.available", "payload": {
             "media_ref": item["attachment_ref"], "mime_type": item["mime_type"], "role": "final",
+            **media_size(item["attachment_ref"], item["mime_type"]),
             "name": item["name"], **({"prompt": item["caption"]} if item.get("caption") else {}),
         }} for item in presented if str(item.get("attachment_ref") or "").startswith(conversation_id + ":")]
     return outcomes

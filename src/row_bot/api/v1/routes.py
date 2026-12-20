@@ -47,6 +47,7 @@ from row_bot.api.v1.security import (
     current_policy_snapshot,
 )
 from row_bot.api.v1 import schemas as dto
+from row_bot.application.media_sizes import add_media_sizes
 
 HEADERS = {
     "Cache-Control": "no-store",
@@ -3469,6 +3470,7 @@ def create_router(
         from row_bot.application.conversation_open import read_open
 
         result = await call(read_open, service, conversation_id)
+        await call(add_media_sizes, conversation_id, result["history"]["rows"])
         await readable_conversation(conversation_id)
         return await respond(request, dto.ConversationOpenView, result)
 
@@ -3482,11 +3484,9 @@ def create_router(
         await session(request)
         if not 1 <= limit <= 100 or (cursor and len(cursor) > 2048):
             raise ProtocolError("invalid_command", 422)
-        return await respond(
-            request,
-            dto.TranscriptPage,
-            await call(service.transcript, conversation_id, limit, cursor),
-        )
+        result = await call(service.transcript, conversation_id, limit, cursor)
+        await call(add_media_sizes, conversation_id, result["rows"])
+        return await respond(request, dto.TranscriptPage, result)
 
     @router.get("/conversations/{conversation_id}/content/{message_id}")
     async def lazy_content(
@@ -3589,6 +3589,7 @@ def create_router(
             cursor=cursor,
             limit=limit,
         )
+        await call(add_media_sizes, conversation_id, result["rows"])
         await readable_conversation(conversation_id)
         return await respond(request, dto.TranscriptPage, result)
 
@@ -12828,6 +12829,7 @@ def create_router(
     async def subscribe(conversation_id: str, request: Request) -> JSONResponse:
         current = await session(request, lane="observation")
         snap = await call(service.snapshot, conversation_id)
+        await call(add_media_sizes, conversation_id, snap["rows"])
         sub = security.subscribe(current, conversation_id, snap["server_epoch"])
         # The exact snapshot cut is signed. A later event remains in the suffix.
         cursor = security.cursor(sub, snap["cursor"])
@@ -12846,6 +12848,7 @@ def create_router(
         result = await call(service.events_since, sub.conversation_id, revision)
         if result["server_epoch"] != sub.epoch or result["snapshot_required"]:
             snap = await call(service.snapshot, sub.conversation_id)
+            await call(add_media_sizes, sub.conversation_id, snap["rows"])
             sub.epoch = snap["server_epoch"]
             sub.delivered = sub.acknowledged = 0
             cut = security.cursor(sub, snap["cursor"])
@@ -13310,6 +13313,10 @@ def create_router(
         from row_bot.application.attachments import attachment_thumbnail as thumbnail
 
         data, tag = await call(thumbnail, reference)
+        return await picture(request, current, data, "image/png", tag)
+
+    async def picture(request: Request, current: Any, data: Any, media_type: str, tag: str) -> Response:
+        """A copy of a picture, or the stored file itself where that is what a chat shows."""
         security.session(await _context(request), current.id, current.csrf)
         # This person's browser keeps the picture for a day (no shared cache does), and no longer uses it once
         # their sign-in changes; then it asks whether it is still the same.
@@ -13323,7 +13330,19 @@ def create_router(
         }
         if request.headers.get("if-none-match") == f'"{tag}"':
             return Response(status_code=304, headers=headers)
-        return Response(data, media_type="image/png", headers=headers)
+        if isinstance(data, bytes):
+            return Response(data, media_type=media_type, headers=headers)
+        from row_bot.api.v1.file_stream import send_file
+
+        return await send_file(request, data, check=still(request, current), media_type=media_type, headers=headers)
+
+    @router.get("/attachments/{reference}/display")
+    async def attachment_display(reference: str, request: Request) -> Response:
+        """A picture attachment at the size a chat shows it; the original has its own address, below."""
+        current = await session(request, lane="media")
+        from row_bot.application.attachments import attachment_display as display
+
+        return await picture(request, current, *await call(display, reference))
 
     @router.post("/saves")
     async def save_offer(request: Request) -> JSONResponse:
