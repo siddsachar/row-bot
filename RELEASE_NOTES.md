@@ -233,7 +233,7 @@ once.
   (#1609)
 - **Probe checks the model you use** - on a server of your own with several models, Probe in Settings › Models checked
   only the first one it listed, so the model you chose kept saying the server hadn't been checked. Now it checks the
-  models you use. (#NNNN)
+  models you use. (#1611)
 - **/skills opens the Skills list** - typed in a chat, it flashed the list and closed it again. (#1600)
 - **Enter while a file uploads** - the message no longer goes without the file. Row-Bot says it's still uploading and
   keeps what you typed. (#1600)
