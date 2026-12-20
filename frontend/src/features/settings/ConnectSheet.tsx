@@ -8,6 +8,8 @@ export type ConnectStep = {
   id: string;
   /** What to do, in one or two short sentences. */
   text: ReactNode;
+  /** Why, or what it means, in one quiet line. */
+  note?: string;
   /** Where to do it (opens in the browser). */
   link?: { href: string; label: string };
   /** A value to copy into another service (a callback address, a URL). */
@@ -79,21 +81,19 @@ export function ConnectSheet({
               <p>
                 {step.text}
                 {step.done && <span className="visually-hidden"> Done.</span>}
-                {step.link && (
-                  <>
-                    {' '}
-                    <a
-                      className="settings-inline-action"
-                      href={step.link.href}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                    >
-                      {step.link.label}
-                      <ExternalLink size={12} aria-hidden />
-                    </a>
-                  </>
-                )}
               </p>
+              {step.note && <p className="settings-help">{step.note}</p>}
+              {step.link && (
+                <a
+                  className="button small connect-step-link"
+                  href={step.link.href}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  {step.link.label}
+                  <ExternalLink size={12} aria-hidden />
+                </a>
+              )}
               {step.copy && (
                 <CopyValue value={step.copy.value} label={step.copy.label} />
               )}

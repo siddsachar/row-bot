@@ -1032,14 +1032,16 @@ export default function ApprovalCard({
             <ReviewerNote
               reason={view.reviewer_reason || hint?.reviewer_reason}
             />
-            {RISK[risk] && !payment && (
-              <small className="approval-card-meta">{RISK[risk]}</small>
-            )}
-            {view.requested_at && (
-              <small className="approval-card-meta">
-                <WaitingSince value={view.requested_at} />
-              </small>
-            )}
+            <div className="approval-card-facts">
+              {RISK[risk] && !payment && (
+                <small className="approval-card-meta">{RISK[risk]}</small>
+              )}
+              {view.requested_at && (
+                <small className="approval-card-meta">
+                  <WaitingSince value={view.requested_at} />
+                </small>
+              )}
+            </div>
           </div>
           {phone ? (
             <div

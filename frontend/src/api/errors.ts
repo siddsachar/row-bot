@@ -2926,7 +2926,7 @@ const CATALOG: Record<string, Entry> = {
   ],
   document_processing_search_model_missing: [
     (place) =>
-      `Documents need the search model ${place.on} first. In Documents › Advanced, under Search model files, choose Download.`,
+      `Documents need the search model ${place.on} first. In Settings › Documents, under Search model files, choose Download.`,
     'none',
     open('documents', 'Search model files', 'search-model-files'),
   ],

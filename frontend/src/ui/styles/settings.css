@@ -4060,6 +4060,9 @@ a.settings-row-open:hover {
 .connect-step-body > p {
   margin: 2px 0 0;
 }
+.connect-step-link {
+  justify-self: start;
+}
 .connect-step-body a svg {
   margin-inline-start: 3px;
   vertical-align: -1px;

@@ -2925,7 +2925,7 @@ it('shows welcome examples without a request and fills the composer with one ins
   expect(mock.open).not.toHaveBeenCalled();
   expect(mock.intent).not.toHaveBeenCalled();
   expect(mock.drafts.get('conversation-a')?.text).toBe(
-    'Create a disabled workflow for a weekly research briefing',
+    'Set up a weekly research briefing, switched off until I check it',
   );
 });
 

@@ -178,7 +178,7 @@ test('a welcome prompt fills the composer to edit first', async ({ page }) => {
     .getByRole('button', { name: 'Plan a weekly brief', exact: true })
     .click();
   await expect(composer(page)).toHaveValue(
-    'Create a disabled workflow for a weekly research briefing',
+    'Set up a weekly research briefing, switched off until I check it',
   );
   await expect(page.getByRole('article', { name: 'You message' })).toHaveCount(
     0,

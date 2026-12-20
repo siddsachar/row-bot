@@ -2439,8 +2439,8 @@ it('renders System, Tracker, Accounts, and Utilities controls from one snapshot'
     'type',
     'password',
   );
-  expect(screen.getByLabelText('Gmail access')).toBeChecked();
-  expect(screen.getByLabelText('Calendar access')).not.toBeChecked();
+  // What Row-Bot may do in Google comes once Google is connected.
+  expect(screen.queryByLabelText('Gmail access')).not.toBeInTheDocument();
   expect(accounts.container.textContent).not.toMatch(
     /[A-Z]:\\|\/Users\/|\/home\//,
   );
@@ -2710,9 +2710,7 @@ it('says to download the search model rather than show documents as searchable',
     />,
   );
   expect(
-    screen.getByText(
-      'Download the search model to search documents (Advanced › Search model files)',
-    ),
+    screen.getByText('Download the search model to search documents'),
   ).toBeVisible();
   expect(screen.queryByText('0 searchable')).toBeNull();
 });

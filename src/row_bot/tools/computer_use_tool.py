@@ -94,8 +94,8 @@ def _setup() -> None:
     if state.code in {ReadinessCode.READY, ReadinessCode.DEGRADED}:
         return
     message = {
-        ReadinessCode.DISCLOSURE_REQUIRED: "Computer use isn't set up yet: its notice about Cua Driver needs a look.",
-        ReadinessCode.NOT_INSTALLED: "Computer use isn't set up yet: Cua Driver isn't installed.",
+        ReadinessCode.DISCLOSURE_REQUIRED: "Computer use isn't set up yet.",
+        ReadinessCode.NOT_INSTALLED: "Computer use isn't set up yet.",
         ReadinessCode.UNSUPPORTED: "Computer use works on Windows and macOS only.",
         ReadinessCode.PERMISSION_MISSING: "Row-Bot doesn't have permission to see or control this computer.",
         ReadinessCode.HASH_MISMATCH: "Cua Driver doesn't match the reviewed version.",

@@ -192,9 +192,7 @@ test('when computer use isn’t set up, the chat shows its setup steps right the
   // Setup is the person's to finish, so its own steps sit in the chat (CU-MAC-GRANTS), not a link away.
   const step = transcript(page).locator('.computer-step[data-setup]');
   const problem = step.getByRole('alert');
-  await expect(problem).toContainText(
-    "Computer use isn't set up yet: Cua Driver isn't installed.",
-  );
+  await expect(problem).toContainText("Computer use isn't set up yet.");
   await expect(problem).toContainText(
     'Only you can do these steps, here or in Settings › System.',
   );

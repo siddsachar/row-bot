@@ -3,6 +3,7 @@ import * as Popover from '@radix-ui/react-popover';
 import { Check } from 'lucide-react';
 import type { ConversationComposer } from '../../api/types';
 import { Button, Input } from '../../ui/primitives';
+import { useTouchFirst } from '../../ui/use-media';
 
 export type ComposerSkillAction = (
   action: 'activate' | 'remove' | 'reset',
@@ -50,6 +51,7 @@ export default function ComposerSkills({
   const open = controlledOpen ?? localOpen;
   const setOpen = onOpenChange ?? setLocalOpen;
   const [query, setQuery] = useState('');
+  const touch = useTouchFirst();
   const matches = (row: Row) =>
     `${row.name} ${row.description} ${row.id}`
       .toLocaleLowerCase()
@@ -115,6 +117,12 @@ export default function ComposerSkills({
           sideOffset={8}
           collisionPadding={12}
           aria-label="Skills"
+          // On a phone the search field's keyboard would cover the list.
+          onOpenAutoFocus={(event) => {
+            if (!touch) return;
+            event.preventDefault();
+            (event.currentTarget as HTMLElement).focus();
+          }}
         >
           <small>
             Row-Bot finds the right skill by itself. Turn one on to use it in

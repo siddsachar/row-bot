@@ -203,6 +203,7 @@ def test_allow_in_this_chat_answers_that_kind_in_later_turns_too(platform, tools
     ({"tool": "workspace_file_delete", "label": "Delete file"}, False),
     ({"tool": "browser_click", "label": "Pay £12.00"}, False),
     ({"tool": "memory_save", "label": "Save to memory?", "person_only": True}, False),
+    ({"tool": "computer", "label": "Use an app on this computer", "action": "use_app"}, False),
     ({"tool": "mcp_github_create_release", "label": "Create a release", "risk_class": "high"}, False),
 ])
 def test_what_can_be_allowed_in_a_chat(item, repeatable):

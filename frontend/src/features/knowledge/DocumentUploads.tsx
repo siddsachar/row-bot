@@ -4,6 +4,7 @@ import { Check, FileUp, X } from 'lucide-react';
 import { Button, ErrorState, IconButton } from '../../ui/primitives';
 import { clientError } from '../../api/errors';
 import { plural } from '../home/home-format';
+import { useTouchFirst } from '../../ui/use-media';
 
 export type DocumentUploadFile = { name: string; size_bytes: number };
 export type DocumentUploadReview = {
@@ -291,6 +292,7 @@ export function DocumentUploads({
 }) {
   const state = useSyncExternalStore(session.subscribe, session.getSnapshot);
   const inputId = useId();
+  const touch = useTouchFirst();
   const [dragging, setDragging] = useState(false);
   const disabled = state.busy || state.pending || state.revoked;
   const invoke = (callback: () => Promise<unknown>) => {
@@ -352,10 +354,9 @@ export function DocumentUploads({
           <FileUp size={16} aria-hidden />
         </span>
         <div className="document-dropzone-text">
-          <strong>Drop files here</strong>
+          <strong>{touch ? 'Add files' : 'Drop files here'}</strong>
           <small>
             PDF, Word, text, Markdown, web pages or EPUB · up to 256 MB each.
-            They wait, paused, until you process them.
           </small>
         </div>
         <label htmlFor={inputId} className="button document-dropzone-choose">

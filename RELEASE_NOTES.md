@@ -73,6 +73,8 @@ it.
   may be asking for permission on the Mac's screen. (#1525)
 - **The right picture when Row-Bot asks** - "Let Row-Bot use Notepad" no longer shows a picture of the app used
   before. (#1511)
+- **One app at a time** - approving an app covers that app in the chat, and the card no longer offers "Allow in this
+  chat", which covered every other app too.
 - **Menus and dialogs** - computer use follows a menu or dialog that opens, such as Save As, and a window that closes
   is reported as closed, not as an error. (#1473)
 - **A dialog's buttons come first** - when an app asks something in its own window, such as Paint's "Do you want to
@@ -99,6 +101,8 @@ it.
   and secret Google shows, and sign in. There's no unverified-app warning. If you allow only Gmail or only Calendar,
   Row-Bot keeps that, and you can allow the other later. A client made the older way says the date its sign-in ends.
   (#1470)
+- **Setup steps first** - a Google account that isn't connected shows only its setup steps; what Row-Bot may do with
+  Gmail and Calendar comes once you're signed in. An app you can also chat from, such as Slack, says which way is which.
 - **Outlook in one step** - Outlook signs in with Row-Bot's own Microsoft app, so there's nothing to register first.
   Your own Microsoft app is still an option, under the sign-in. Row-Bot talks to Microsoft directly. A work or school
   mailbox may need your Microsoft 365 admin to approve Row-Bot first. (#1472)
@@ -127,8 +131,9 @@ it.
   called damaged only when the file itself can't be read. Memory search and Rebuild give the same reasons. (#1534)
 - **A document search that can't run says so** - when the search model fails, or your documents need a new index,
   Row-Bot says why and how to fix it instead of "No results found". (#1539)
-- **Search model files** - Settings › Documents › Advanced offers Download, or Retry and Repair, only when it fits, and
-  shows only the progress while the model downloads. (#1534)
+- **The search model, in plain sight** - while the search model isn't downloaded or doesn't load, Settings › Documents
+  shows Download, or Retry and Repair, with its search settings instead of under Advanced. While it downloads you see
+  only the progress. (#1534)
 - **Process right after a start** - the first Process no longer fails with "Document settings couldn't be read".
   (#1534)
 - **Dates in the morning brief** - a birthday, deadline or renewal date you mention in a chat now reaches the morning

@@ -77,13 +77,14 @@ function builtInLine(id: string, name: string) {
   return `Part of Row-Bot: it works through ${how}.`;
 }
 
-function WayText({ way }: { way: IntegrationWay }) {
+function WayText({ way, purpose }: { way: IntegrationWay; purpose?: string }) {
   const place = usePlace();
   return (
     <span className="app-way-text">
       <strong>{way.name}</strong>
       <small>
         {[
+          purpose ?? '',
           way.method === 'local'
             ? `Runs on ${place.name}`
             : (WAYS[way.method] ?? ''),
@@ -486,6 +487,15 @@ function Detail({
   if (!detail || !entry) return <Skeleton label="Opening details" />;
   const about = detail.about;
   const app = entry.app ? catalog.get(entry.app.id) : undefined;
+  // An app you can both chat through and let Row-Bot work in says which way is which.
+  const isChannel = (way: IntegrationWay) =>
+    way.id.startsWith('builtin:channel:');
+  const purposeOf = (way: IntegrationWay) =>
+    !entry.app || !(about.ways ?? []).some(isChannel)
+      ? undefined
+      : isChannel(way)
+        ? `Chat with Row-Bot from ${entry.app.name}`
+        : `Row-Bot works in ${entry.app.name} for you`;
   // The app its note points to ("For one mailbox, use Outlook").
   const seeAlso = app?.see_also ? catalog.get(app.see_also) : undefined;
   const status = statusOf(entry);
@@ -886,12 +896,12 @@ function Detail({
                 <li key={way.id}>
                   {way.id === entry.id ? (
                     <span className="app-way" aria-current="true">
-                      <WayText way={way} />
+                      <WayText way={way} purpose={purposeOf(way)} />
                       <span className="app-chip">This one</span>
                     </span>
                   ) : (
                     <Link className="app-way" to={idPath('app', way.id)}>
-                      <WayText way={way} />
+                      <WayText way={way} purpose={purposeOf(way)} />
                       {state && (
                         <StatusDot tone={state[0]} label={state[1]} showLabel />
                       )}

@@ -19,11 +19,12 @@ Open **Settings**, then choose **Documents** in the **Knowledge** group, or sear
 
 - **Search runs** chooses where search works: **This computer** (your documents never leave it) or **Cloud** (document text goes to the embedding provider). Switching to Cloud asks first.
 - **Search model** chooses the embedding model. Mixedbread Embed Large v1 is the recommended local one.
+- **Search model files** offers **Download** until the search model is on the computer, and **Retry** and **Repair** when it didn't load. While it downloads, the row shows how far it is. Once the model works, the row moves to **Index health and maintenance**. Download and Repair need network access.
 - **Free memory when idle** releases the local search model's memory after heavy document work.
 - **Index health and maintenance** shows the state of your document vectors and memory index:
   - **Index size** is for advanced search models that need a fixed number of dimensions.
   - **Document index** and **Memory index** each offer **Rebuild**, which recreates them with the current search settings.
-  - **Search model files** offers **Download** until the search model is on the computer, and then **Repair**, which downloads it again if it's damaged. When the model didn't load, **Retry** is there too. While it downloads, the row shows how far it is. Download and Repair need network access.
+  - **Search model files** offers **Repair**, which downloads the search model again if it's damaged.
 - **Upload documents** adds files to Row-Bot-managed storage for indexing.
 - **Your documents** lists what Row-Bot has processed, newest first, with each document's status and progress. Filter it by status, including **Removed**.
 - **Remove** (the bin on a document's row) asks once, then takes the document out of search and deletes the memories Row-Bot took from it. Row-Bot keeps a recovery copy. If a removal stops part way, **Finish removing** above the list carries it on. **Danger zone** removes all documents, after saying how many there are.

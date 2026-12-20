@@ -4630,8 +4630,8 @@ export default function Conversation({
                   // A one-line field keeps its hint to one line.
                   isRunning
                     ? singleLine
-                      ? 'Follow-up…'
-                      : 'Queue a follow-up…'
+                      ? 'Add to this…'
+                      : 'Add to this…'
                     : incognito
                       ? singleLine
                         ? 'Message (incognito)'

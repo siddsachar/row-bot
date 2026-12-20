@@ -257,8 +257,8 @@ export function SavedCatalog<P extends SavedPage>({
         <ErrorState title={`${title} could not be loaded`}>{error}</ErrorState>
       )}
       {page?.availability === 'missing' && (
-        <EmptyState title={`No saved ${noun} store`}>
-          A saved library has not been created yet.
+        <EmptyState title={`No ${noun} yet`}>
+          What you add is listed here, for Row-Bot to search and answer from.
         </EmptyState>
       )}
       {page?.availability === 'unavailable' && (

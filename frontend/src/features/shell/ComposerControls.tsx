@@ -1027,7 +1027,9 @@ export default function ComposerControls({
                     <Sparkles size={16} aria-hidden />
                     <span className="menu-item-label">Skills…</span>
                     <span className="menu-item-meta">
-                      {composer?.active_skills.length} active
+                      {composer?.active_skills.length
+                        ? `${composer.active_skills.length} on`
+                        : 'None on'}
                     </span>
                   </>,
                 )}

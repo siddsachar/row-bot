@@ -117,13 +117,13 @@ def fallback_next_action(code: str) -> str:
     if code == "local_runtime_import_failed":
         return ""  # Its reason says what to do: the files are fine.
     if code == "local_model_missing":
-        action = "under Search model files choose Download"
-    elif code in {"memory_index_missing", "memory_index_stale"}:
+        return "To fix it, open Settings › Documents, then under Search model files choose Download."
+    if code in {"memory_index_missing", "memory_index_stale"}:
         action = "under Memory index choose Rebuild"
     elif code in {"document_index_stale", "document_index_unreadable"}:
         action = "under Document index choose Rebuild"
     else:
-        action = "under Search model files choose Repair"
+        return "To fix it, open Settings › Documents, then under Search model files choose Repair."
     return f"To fix it, open Settings › Documents › Advanced, then {action}."
 
 

@@ -1364,6 +1364,14 @@ button.conversation-waiting-chip:hover {
   color: var(--text-muted);
   font-size: var(--text-12);
 }
+.approval-card-facts {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 12px;
+}
+.approval-card-facts:empty {
+  display: none;
+}
 .approval-card-long {
   color: var(--status-warning-text);
 }
@@ -5331,10 +5339,12 @@ button.attachment-tile-face:hover {
 }
 .skills-menu {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   width: min(360px, calc(100vw - 24px));
+  padding: 12px;
   max-height: min(520px, calc(100vh - 32px));
-  overflow: auto;
+  overflow: hidden auto;
 }
 .skills-menu > small,
 .skills-menu-list > small {
@@ -5343,6 +5353,7 @@ button.attachment-tile-face:hover {
 }
 .skills-menu-list {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 2px;
 }
 .skills-menu-row {
