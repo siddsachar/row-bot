@@ -10,6 +10,17 @@ import { Button, ErrorState } from '../../ui/primitives';
 
 class PageLoadError extends Error {}
 
+const parts: (() => Promise<unknown>)[] = [];
+
+/**
+ * Loads, one after another, the code of every screen not opened yet, so that
+ * each opens at once. Started when the first screen is up. One that can't load
+ * now is asked for again when it's opened.
+ */
+export async function loadTheRest(): Promise<void> {
+  for (const part of parts) await part().catch(() => undefined);
+}
+
 /** Only a page that couldn't load is said here; a page's own fault goes on up. */
 class PageBoundary extends Component<
   {
@@ -53,13 +64,20 @@ export function loadedPage<Props extends object = object>(
   load: () => Promise<{ default: ComponentType<Props> }>,
   title = 'This page couldn’t load.',
   reload: () => void = () => window.location.reload(),
-): ComponentType<Props> {
+): ComponentType<Props> & { load: () => Promise<unknown> } {
   let failed = false;
+  let Loaded: ComponentType<Props> | null = null;
+  const loadNow = async () => {
+    const page = await load();
+    Loaded = page.default;
+    return page;
+  };
+  parts.push(loadNow);
   const part = (again: boolean) => {
     failed = false;
     return lazy(async () => {
       try {
-        return await load();
+        return await loadNow();
       } catch (cause) {
         if (again && (await rowBotAnswers())) reload();
         failed = true;
@@ -68,8 +86,11 @@ export function loadedPage<Props extends object = object>(
     });
   };
   let Page = part(false);
-  return function LoadedPage(props: Props) {
+  function LoadedPage(props: Props) {
     const [attempt, setAttempt] = useState(0);
+    // Already here when it opens: shown at once, with nothing to wait for.
+    const [Here] = useState(() => Loaded);
+    if (Here) return <Here {...props} />;
     return (
       <PageBoundary
         key={attempt}
@@ -86,5 +107,6 @@ export function loadedPage<Props extends object = object>(
         <Page {...props} />
       </PageBoundary>
     );
-  };
+  }
+  return Object.assign(LoadedPage, { load: loadNow });
 }

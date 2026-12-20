@@ -3,7 +3,8 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { expect, it, vi } from 'vitest';
 import { OverlayProvider } from '../../ui/overlays';
-import LearningHome, { type LearningView } from './LearningHome';
+import LearningHome from './LearningHome';
+import type { LearningView } from './learning-views';
 import type { LearningIO } from './learning-state';
 import {
   draftedChange,

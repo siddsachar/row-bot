@@ -2,7 +2,7 @@ import { Globe, PanelRightOpen } from 'lucide-react';
 import { useEffect } from 'react';
 import type { BrowserPaneState, TranscriptTraceItem } from '../../api/types';
 import { Hint, StatusDot } from '../../ui/primitives';
-import { actingWords } from './BrowserPane';
+import { actingWords } from './acting-words';
 import { useBrowserLive, type LiveFrame } from './live';
 import { requestBrowserPane } from './open-pane';
 

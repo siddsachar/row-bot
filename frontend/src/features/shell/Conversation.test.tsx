@@ -5746,6 +5746,55 @@ it('leaves the messages alone while the person types below them', async () => {
   expect(looks.messages).toBe(0);
 });
 
+describe('a long chat', () => {
+  function longChat() {
+    idleConversation();
+    mock.state.earlierAvailable = false;
+    mock.state.projection = {
+      rows: Array.from({ length: 100 }, (_, index) => ({
+        id: `row-${index}`,
+        message_id: `message-${index}`,
+        role: index % 2 ? 'assistant' : 'user',
+        blocks: [{ type: 'text', text: `Message ${index}` }],
+      })),
+      generation: null,
+    } as unknown as Snapshot;
+  }
+  const drawn = () => screen.getAllByText(/^Message \d+$/).length;
+  const height = (pixels: number) =>
+    vi
+      .spyOn(HTMLElement.prototype, 'scrollHeight', 'get')
+      .mockReturnValue(pixels);
+
+  it('opens with its newest messages, then draws the ones above without announcing them', async () => {
+    longChat();
+    height(5000);
+    await act(async () => conversation());
+    expect(drawn()).toBe(30);
+    expect(screen.getByText('Message 99')).toBeInTheDocument();
+
+    expect(await screen.findByText('Message 0')).toBeInTheDocument();
+    expect(drawn()).toBe(100);
+    // In order, and apart from what a screen reader reads out as new.
+    expect(
+      screen.getAllByText(/^Message \d+$/).map((each) => each.textContent),
+    ).toEqual(Array.from({ length: 100 }, (_, index) => `Message ${index}`));
+    expect(
+      screen.getByText('Message 69').closest('[aria-live="off"]'),
+    ).not.toBeNull();
+    expect(
+      screen.getByText('Message 70').closest('[aria-live="off"]'),
+    ).toBeNull();
+  });
+
+  it('draws every message at once when the newest don’t fill the window', async () => {
+    longChat();
+    height(0);
+    await act(async () => conversation());
+    expect(drawn()).toBe(100);
+  });
+});
+
 describe('composer keys', () => {
   function typed(box: HTMLElement, text: string) {
     fireEvent.change(box, { target: { value: text } });

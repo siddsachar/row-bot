@@ -10,7 +10,7 @@ import {
 import { beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { learningSnapshot } from '../learning/test-data';
-import Home from './Home';
+import Home, { loadHomeTab } from './Home';
 
 const onboarding = (extra: Record<string, unknown> = {}) => ({
   schema_version: 1,
@@ -329,7 +329,8 @@ it('never offers to continue a chat that was started and left empty', async () =
   );
 });
 
-it('uses the explicit one-shot workflow deep-link intent without persistent last-tab state', () => {
+it('uses the explicit one-shot workflow deep-link intent without persistent last-tab state', async () => {
+  await loadHomeTab('workflows');
   const { unmount } = show('/?tab=workflows');
   expect(screen.getByRole('tab', { name: 'Workflows' })).toHaveAttribute(
     'aria-selected',
@@ -1115,6 +1116,7 @@ it('shows the Learning tab at once on a reload while the Learning read is slow, 
     instance_id: 'server-a',
     client_session_id: 'session-b',
   };
+  await loadHomeTab('learning');
   const reloaded = show('/?tab=learning');
   expect(screen.getByRole('tab', { name: 'Learning' })).toHaveAttribute(
     'aria-selected',

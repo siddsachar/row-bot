@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import type { AttentionProblem, PanelDescriptor } from '../../api/types';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { HomeBoard } from './surfaces/HomeBoard';
@@ -20,17 +27,14 @@ import type {
 } from '../../api/types';
 import { useClientState, useRuntime } from '../../runtime';
 import { useLiveUpdate } from '../../live';
-import { Tabs } from '../../ui/primitives';
+import { Skeleton, Tabs } from '../../ui/primitives';
 import { useOverlay } from '../../ui/overlays';
-import TaskLibrary from '../tasks/TaskLibrary';
-import KnowledgeHome, {
-  type KnowledgeDreamState,
-  type KnowledgeMemoryQuery,
+import type {
+  KnowledgeDreamState,
+  KnowledgeMemoryQuery,
 } from '../home/KnowledgeHome';
 import type { KnowledgeLifecycleAction } from '../home/KnowledgeReview';
-import MonitorHome from '../home/MonitorHome';
 import type { BackgroundProcessesIo } from '../home/BackgroundProcesses';
-import InsightsHome from '../home/InsightsHome';
 import OverviewHome from '../home/OverviewHome';
 import PhoneNotificationsOffer from '../home/PhoneNotificationsOffer';
 import { BuddyPortrait } from '../buddy/BuddySurface';
@@ -39,7 +43,8 @@ import { OnYourComputer, usePhone } from '../../ui/on-your-computer';
 import '../../ui/styles/phone-home.css';
 import ForYou from '../proactive/ForYou';
 import ResourceSetup from './ResourceSetup';
-import { setupDeferred } from './FirstRun';
+import { setupDeferred } from './setup-later';
+import { loadedPage } from './loaded-page';
 import KnowledgeEditorDialog from '../knowledge/KnowledgeEditorDialog';
 import MemoryImportDialog from '../knowledge/MemoryImportDialog';
 import { memoryImportIO } from '../knowledge/memory-import-io';
@@ -47,12 +52,28 @@ import MemoryReviewDialog from '../knowledge/MemoryReviewDialog';
 import { memoryReviewIO } from '../knowledge/memory-review-io';
 import { neverUsed, type HomeVoice } from './new-chat';
 import { useAttention } from './needs';
-import LearningHome, {
-  LEARNING_VIEWS,
-  type LearningView,
-} from '../learning/LearningHome';
+import { LEARNING_VIEWS, type LearningView } from '../learning/learning-views';
 import { learningTabShown, useLearning } from '../learning/learning-state';
 import { LearningIntro } from '../learning/LearningIntro';
+
+// Home opens on Overview; the code of its other tabs comes right after it.
+const TaskLibrary = loadedPage(() => import('../tasks/TaskLibrary'));
+const KnowledgeHome = loadedPage(() => import('../home/KnowledgeHome'));
+const MonitorHome = loadedPage(() => import('../home/MonitorHome'));
+const InsightsHome = loadedPage(() => import('../home/InsightsHome'));
+const LearningHome = loadedPage(() => import('../learning/LearningHome'));
+
+/** The code of the tab a link opens Home on, loaded while the window starts. */
+export async function loadHomeTab(tab: string | null): Promise<void> {
+  const parts: Record<string, { load: () => Promise<unknown> }> = {
+    workflows: TaskLibrary,
+    knowledge: KnowledgeHome,
+    monitor: MonitorHome,
+    insights: InsightsHome,
+    learning: LearningHome,
+  };
+  await parts[tab?.toLowerCase() ?? '']?.load().catch(() => undefined);
+}
 
 const homeTabs = [
   'overview',
@@ -615,231 +636,235 @@ export default function Home({
           </AppLink>
         </header>
       )}
-      <Tabs
-        className="home-tabs"
-        label="Home capabilities"
-        value={tab}
-        onChange={(next) => chooseTab(next)}
-        items={[
-          {
-            id: 'overview',
-            label: (
-              <>
-                <LayoutGrid size={16} aria-hidden />
-                Overview
-              </>
-            ),
-            content: (
-              <OverviewHome
-                board={<HomeBoard order={1} />}
-                conversations={usedConversations}
-                setup={setup}
-                monitor={monitor}
-                loadTasks={identity ? loadTasks : undefined}
-                loadHealth={identity ? loadHealth : undefined}
-                onRunDiagnosis={() => controller.systemDiagnosis()}
-                loadApprovals={
-                  identity ? controller.pendingApprovals : undefined
-                }
-                loadAttention={loadAttention}
-                loadScheduledPosts={
-                  identity ? controller.scheduledPosts : undefined
-                }
-                onCancelScheduledPost={controller.cancelScheduledPost}
-                onRetryScheduledPost={controller.retryScheduledPost}
-                onEditScheduledPost={controller.editScheduledPost}
-                buddy={<BuddyPortrait />}
-                notificationsOffer={
-                  identity
-                    ? (waiting) => <PhoneNotificationsOffer waiting={waiting} />
-                    : undefined
-                }
-                processes={identity ? processes : undefined}
-                voice={voice}
-                learningIntro={<LearningIntro io={learning} />}
-                forYou={({ rows, ahead, footer }) => (
-                  <ForYou
-                    today={rows}
-                    ahead={ahead}
-                    footer={footer}
-                    introWaits={learningIntroOpen}
-                  />
-                )}
-                onAsk={onAsk}
-                asking={asking}
-                onNewResource={onPanel && newResource}
-                onNewWorkflow={
-                  taskEditSessions
-                    ? () => {
-                        taskEditSessions.open('task');
-                        chooseTab('workflows');
-                      }
-                    : undefined
-                }
-                refreshKey={identity ?? ''}
-                onOpenConversation={openConversation}
-                onOpenWorkflows={(taskId) =>
-                  chooseTab('workflows', taskId ? { workflow: taskId } : {})
-                }
-                onOpenTab={(next) => chooseTab(next)}
-                refreshConversation={refreshConversation}
-                onResumeAgentWork={async (row) => {
-                  await controller.intent(
-                    row.id,
-                    'agent.resume',
-                    {},
-                    row.revision,
-                  );
-                }}
-                onDismissAgentWork={async (row) => {
-                  await controller.intent(
-                    row.id,
-                    'agent.dismiss',
-                    {},
-                    row.revision,
-                  );
-                }}
-                onHideSetup={() => void dismissSetupReminder()}
-                setupError={setupDismissError}
-              />
-            ),
-          },
-          {
-            id: 'workflows',
-            label: (
-              <>
-                <GitBranch size={16} aria-hidden />
-                Workflows
-              </>
-            ),
-            content: (
-              <div className="home-workflows">
-                <TaskLibrary />
-              </div>
-            ),
-          },
-          {
-            id: 'knowledge',
-            label: (
-              <>
-                <Brain size={16} aria-hidden />
-                Knowledge
-              </>
-            ),
-            content: (
-              <KnowledgeHome
-                snapshot={knowledge}
-                loading={knowledgeLoading}
-                error={knowledgeError}
-                reload={() => setKnowledgeReload((value) => value + 1)}
-                showingAll={graphLimit > GRAPH_DEFAULT_LIMIT}
-                onShowAll={() => setGraphLimit(GRAPH_ALL_LIMIT)}
-                loadDetail={loadKnowledgeDetail}
-                onEdit={(id) => knowledgeOwner?.get()?.open(id)}
-                onAdd={
-                  knowledgeOwner?.get()
-                    ? () => knowledgeOwner.get()?.open(null)
-                    : undefined
-                }
-                onImport={() => setImporting(true)}
-                onDocuments={() => navigate('/settings/documents')}
-                onReview={() => setReviewing({})}
-                onMerge={mergeMemory}
-                onDelete={(id, subject) => deleteMemories([{ id, subject }])}
-                onDeleteMany={deleteMemories}
-                onLifecycle={changeMemory}
-                listMemories={listMemories}
-                loadRecalls={controller.knowledgeRecalls}
-                loadChangeLog={controller.knowledgeChangeLog}
-                onOpenConversation={openConversation}
-                dream={dreamState}
-                dreamLastRun={monitor?.dream.last_run ?? null}
-                onDream={dream}
-              />
-            ),
-          },
-          {
-            id: 'monitor',
-            label: (
-              <>
-                <Activity size={16} aria-hidden />
-                Monitor
-              </>
-            ),
-            content: phone ? (
-              <OnYourComputer what="System Monitor" />
-            ) : (
-              <MonitorHome
-                writeClipboard={platform.writeClipboard}
-                snapshot={monitor}
-                loading={monitorLoading}
-                error={monitorError}
-                onRefresh={reloadMonitor}
-                loadHealth={identity ? loadHealth : undefined}
-                onRunDiagnosis={() => controller.systemDiagnosis()}
-                startupWarnings={startupWarnings}
-                attention={attention?.problems ?? NO_PROBLEMS}
-                onFixed={reloadMonitor}
-                loadLogs={loadLogs}
-                loadTasks={identity ? loadTasks : undefined}
-                processes={identity ? processes : undefined}
-                learning={learning}
-                loadActivitySummary={
-                  identity ? controller.activitySummary : undefined
-                }
-              />
-            ),
-          },
-          {
-            id: 'insights',
-            label: (
-              <>
-                <Lightbulb size={16} aria-hidden />
-                Insights
-              </>
-            ),
-            content: phone ? (
-              <OnYourComputer what="Insights" />
-            ) : (
-              <InsightsHome
-                controller={controller}
-                writeClipboard={platform.writeClipboard}
-                openConversation={openConversation}
-              />
-            ),
-          },
-          ...(learning && learningTab
-            ? [
-                {
-                  id: 'learning',
-                  label: (
-                    <>
-                      <GraduationCap size={16} aria-hidden />
-                      Learning
-                    </>
-                  ),
-                  content: (
-                    <LearningHome
-                      io={learning}
-                      view={learningView}
-                      onViewChange={(view) =>
-                        chooseTab(
-                          'learning',
-                          view === 'overview' ? {} : { view },
+      <Suspense fallback={<Skeleton label="Opening Home" />}>
+        <Tabs
+          className="home-tabs"
+          label="Home capabilities"
+          value={tab}
+          onChange={(next) => chooseTab(next)}
+          items={[
+            {
+              id: 'overview',
+              label: (
+                <>
+                  <LayoutGrid size={16} aria-hidden />
+                  Overview
+                </>
+              ),
+              content: (
+                <OverviewHome
+                  board={<HomeBoard order={1} />}
+                  conversations={usedConversations}
+                  setup={setup}
+                  monitor={monitor}
+                  loadTasks={identity ? loadTasks : undefined}
+                  loadHealth={identity ? loadHealth : undefined}
+                  onRunDiagnosis={() => controller.systemDiagnosis()}
+                  loadApprovals={
+                    identity ? controller.pendingApprovals : undefined
+                  }
+                  loadAttention={loadAttention}
+                  loadScheduledPosts={
+                    identity ? controller.scheduledPosts : undefined
+                  }
+                  onCancelScheduledPost={controller.cancelScheduledPost}
+                  onRetryScheduledPost={controller.retryScheduledPost}
+                  onEditScheduledPost={controller.editScheduledPost}
+                  buddy={<BuddyPortrait />}
+                  notificationsOffer={
+                    identity
+                      ? (waiting) => (
+                          <PhoneNotificationsOffer waiting={waiting} />
                         )
-                      }
-                      onOpenSettings={(anchor) =>
-                        navigate(
-                          `/settings/learning${anchor ? `#${anchor}` : ''}`,
-                        )
-                      }
+                      : undefined
+                  }
+                  processes={identity ? processes : undefined}
+                  voice={voice}
+                  learningIntro={<LearningIntro io={learning} />}
+                  forYou={({ rows, ahead, footer }) => (
+                    <ForYou
+                      today={rows}
+                      ahead={ahead}
+                      footer={footer}
+                      introWaits={learningIntroOpen}
                     />
-                  ),
-                },
-              ]
-            : []),
-        ]}
-      />
+                  )}
+                  onAsk={onAsk}
+                  asking={asking}
+                  onNewResource={onPanel && newResource}
+                  onNewWorkflow={
+                    taskEditSessions
+                      ? () => {
+                          taskEditSessions.open('task');
+                          chooseTab('workflows');
+                        }
+                      : undefined
+                  }
+                  refreshKey={identity ?? ''}
+                  onOpenConversation={openConversation}
+                  onOpenWorkflows={(taskId) =>
+                    chooseTab('workflows', taskId ? { workflow: taskId } : {})
+                  }
+                  onOpenTab={(next) => chooseTab(next)}
+                  refreshConversation={refreshConversation}
+                  onResumeAgentWork={async (row) => {
+                    await controller.intent(
+                      row.id,
+                      'agent.resume',
+                      {},
+                      row.revision,
+                    );
+                  }}
+                  onDismissAgentWork={async (row) => {
+                    await controller.intent(
+                      row.id,
+                      'agent.dismiss',
+                      {},
+                      row.revision,
+                    );
+                  }}
+                  onHideSetup={() => void dismissSetupReminder()}
+                  setupError={setupDismissError}
+                />
+              ),
+            },
+            {
+              id: 'workflows',
+              label: (
+                <>
+                  <GitBranch size={16} aria-hidden />
+                  Workflows
+                </>
+              ),
+              content: (
+                <div className="home-workflows">
+                  <TaskLibrary />
+                </div>
+              ),
+            },
+            {
+              id: 'knowledge',
+              label: (
+                <>
+                  <Brain size={16} aria-hidden />
+                  Knowledge
+                </>
+              ),
+              content: (
+                <KnowledgeHome
+                  snapshot={knowledge}
+                  loading={knowledgeLoading}
+                  error={knowledgeError}
+                  reload={() => setKnowledgeReload((value) => value + 1)}
+                  showingAll={graphLimit > GRAPH_DEFAULT_LIMIT}
+                  onShowAll={() => setGraphLimit(GRAPH_ALL_LIMIT)}
+                  loadDetail={loadKnowledgeDetail}
+                  onEdit={(id) => knowledgeOwner?.get()?.open(id)}
+                  onAdd={
+                    knowledgeOwner?.get()
+                      ? () => knowledgeOwner.get()?.open(null)
+                      : undefined
+                  }
+                  onImport={() => setImporting(true)}
+                  onDocuments={() => navigate('/settings/documents')}
+                  onReview={() => setReviewing({})}
+                  onMerge={mergeMemory}
+                  onDelete={(id, subject) => deleteMemories([{ id, subject }])}
+                  onDeleteMany={deleteMemories}
+                  onLifecycle={changeMemory}
+                  listMemories={listMemories}
+                  loadRecalls={controller.knowledgeRecalls}
+                  loadChangeLog={controller.knowledgeChangeLog}
+                  onOpenConversation={openConversation}
+                  dream={dreamState}
+                  dreamLastRun={monitor?.dream.last_run ?? null}
+                  onDream={dream}
+                />
+              ),
+            },
+            {
+              id: 'monitor',
+              label: (
+                <>
+                  <Activity size={16} aria-hidden />
+                  Monitor
+                </>
+              ),
+              content: phone ? (
+                <OnYourComputer what="System Monitor" />
+              ) : (
+                <MonitorHome
+                  writeClipboard={platform.writeClipboard}
+                  snapshot={monitor}
+                  loading={monitorLoading}
+                  error={monitorError}
+                  onRefresh={reloadMonitor}
+                  loadHealth={identity ? loadHealth : undefined}
+                  onRunDiagnosis={() => controller.systemDiagnosis()}
+                  startupWarnings={startupWarnings}
+                  attention={attention?.problems ?? NO_PROBLEMS}
+                  onFixed={reloadMonitor}
+                  loadLogs={loadLogs}
+                  loadTasks={identity ? loadTasks : undefined}
+                  processes={identity ? processes : undefined}
+                  learning={learning}
+                  loadActivitySummary={
+                    identity ? controller.activitySummary : undefined
+                  }
+                />
+              ),
+            },
+            {
+              id: 'insights',
+              label: (
+                <>
+                  <Lightbulb size={16} aria-hidden />
+                  Insights
+                </>
+              ),
+              content: phone ? (
+                <OnYourComputer what="Insights" />
+              ) : (
+                <InsightsHome
+                  controller={controller}
+                  writeClipboard={platform.writeClipboard}
+                  openConversation={openConversation}
+                />
+              ),
+            },
+            ...(learning && learningTab
+              ? [
+                  {
+                    id: 'learning',
+                    label: (
+                      <>
+                        <GraduationCap size={16} aria-hidden />
+                        Learning
+                      </>
+                    ),
+                    content: (
+                      <LearningHome
+                        io={learning}
+                        view={learningView}
+                        onViewChange={(view) =>
+                          chooseTab(
+                            'learning',
+                            view === 'overview' ? {} : { view },
+                          )
+                        }
+                        onOpenSettings={(anchor) =>
+                          navigate(
+                            `/settings/learning${anchor ? `#${anchor}` : ''}`,
+                          )
+                        }
+                      />
+                    ),
+                  },
+                ]
+              : []),
+          ]}
+        />
+      </Suspense>
       {knowledgeOwner?.get() && (
         <KnowledgeEditorDialog
           owner={knowledgeOwner.get()!}

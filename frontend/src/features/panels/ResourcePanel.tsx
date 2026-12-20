@@ -19,6 +19,7 @@ import ArtifactPreview from './ArtifactPreview';
 import { WorkspaceInspector } from './WorkspaceInspector';
 import { artifactEdits } from './artifact-edits';
 import { artifactExports } from './artifact-exports';
+import { resourcePanelMetrics } from './resource-panel-metrics';
 import { artifactSharing } from './artifact-sharing';
 import { workspaceEdits } from './workspace-edits';
 import type { ArtifactAuthoring, ResourceView } from '../../api/types';
@@ -37,7 +38,6 @@ import { draftingKey, draftingOf } from './design-drafting';
 import type { AskOutcome } from './DesignSelection';
 import type { WorkspaceEditScope } from './workspace-edit-sessions';
 
-export const resourcePanelMetrics = { mounted: 0, renders: 0 };
 const Preview = memo(ArtifactPreview);
 const Inspector = memo(WorkspaceInspector);
 const noSubscription = () => () => {};

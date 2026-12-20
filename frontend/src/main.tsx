@@ -1,4 +1,5 @@
 import './platform/random-uuid';
+import './ui/styles/parts';
 import { createBuddySessions } from './features/buddy/buddy-sessions';
 import {
   OpenConversationRequests,
@@ -34,10 +35,11 @@ import { setPlace } from './api/place';
 import { setMemoryLimit } from './api/server-memory';
 import { EmptyState, ErrorState, Skeleton } from './ui/primitives';
 import Workspace, { panelMetrics } from './features/shell/Workspace';
+import { loadHomeTab } from './features/shell/Home';
 import { EditMenu } from './features/shell/EditMenu';
 import DesktopReconnecting from './features/shell/DesktopReconnecting';
 import SignedInNotice from './features/shell/SignedInNotice';
-import { resourcePanelMetrics } from './features/panels/ResourcePanel';
+import { resourcePanelMetrics } from './features/panels/resource-panel-metrics';
 import { createWorkspaceEditSessions } from './features/panels/workspace-edit-sessions';
 import { createWorkspaceProcessSessions } from './features/panels/workspace-process-sessions';
 import { createWorkspaceImportSessions } from './features/panels/workspace-import-sessions';
@@ -66,7 +68,6 @@ import { createPluginSettingsSession } from './features/settings/PluginSettings'
 import { createSkillsSettingsSession } from './features/settings/SkillsSettings';
 import { createGoalProfileSettingsSession } from './features/settings/GoalProfileSettings';
 import { createConversationActionsSession } from './features/settings/ConversationActions';
-import BrowserWindow from './features/browser/BrowserWindow';
 import { loadedPage } from './features/shell/loaded-page';
 import {
   bindActiveConversationSession,
@@ -80,6 +81,9 @@ const Gallery =
   import.meta.env.DEV || import.meta.env.VITE_ENABLE_FIXTURES === '1'
     ? loadedPage(() => import('./features/shell/Gallery'))
     : null;
+const BrowserWindow = loadedPage(
+  () => import('./features/browser/BrowserWindow'),
+);
 const LibraryPage = loadedPage(() => import('./features/shell/LibraryPage'));
 const Onboarding = loadedPage(() => import('./features/shell/Onboarding'));
 const SettingRoute = loadedPage(
@@ -187,7 +191,9 @@ async function start() {
     location.pathname.replace(/^\/app-v2(?:\/|$)/, '/') || '/',
     browserSessionStorage(),
   );
+  const homeTab = loadHomeTab(new URLSearchParams(location.search).get('tab'));
   await controller.start();
+  await homeTab;
   opened();
   // Background state reaches the sidebar, Home and Monitor at once (B407).
   provideLive(controller.live);

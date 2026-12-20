@@ -504,12 +504,14 @@ button.conversation-waiting-chip:hover {
 .message-user + .message-assistant {
   margin-top: 16px;
 }
-.transcript-earlier + .message,
-.transcript-earlier .message + .message {
+.transcript-earlier + .message {
   margin-top: 20px;
 }
 .transcript-earlier + .message-assistant {
   margin-top: 8px;
+}
+.transcript-earlier:has(> .message-user:last-child) + .message-assistant {
+  margin-top: 16px;
 }
 .message > .transcript-content {
   min-width: 0;
