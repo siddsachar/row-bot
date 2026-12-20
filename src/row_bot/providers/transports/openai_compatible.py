@@ -241,10 +241,8 @@ class ChatOpenAICompatible(BaseChatModel):
         )
         content_parts: list[str] = []
         reasoning_parts: list[str] = []
-        atlas_endpoint = _is_atlascloud_endpoint(self.endpoint)
         atlas_anthropic_route = _is_atlascloud_anthropic_route(self.endpoint, self.model_name)
-        atlas_stream_visible_after_tool = atlas_endpoint and bool(tools) and _history_has_tool_result(messages)
-        buffered_content_for_tools = bool(tools) and not atlas_stream_visible_after_tool
+        shown = _ShownText(hold_tool_calls=bool(tools))
         anthropic_tool_assembler = _AnthropicStreamToolCallAssembler(
             provider=str(self.endpoint.get("provider_id") or "custom"),
             model=self.model_name,
@@ -274,8 +272,7 @@ class ChatOpenAICompatible(BaseChatModel):
                         if content:
                             content_seen = True
                             content_parts.append(content)
-                            suppress_marker = atlas_endpoint and bool(tools) and _contains_text_tool_call_marker(content)
-                            visible_content = "" if buffered_content_for_tools or suppress_marker else content
+                            visible_content = shown.add(content)
                             chunk = ChatGenerationChunk(message=AIMessageChunk(content=visible_content))
                             if visible_content and run_manager:
                                 run_manager.on_llm_new_token(visible_content, chunk=chunk)
@@ -295,9 +292,7 @@ class ChatOpenAICompatible(BaseChatModel):
                         if content:
                             content_seen = True
                             content_parts.append(content)
-                            raw_preview = "".join(content_parts)
-                            suppress_marker = atlas_endpoint and bool(tools) and _contains_text_tool_call_marker(raw_preview)
-                            visible_content = "" if buffered_content_for_tools or suppress_marker else content
+                            visible_content = shown.add(content)
                             chunk = ChatGenerationChunk(message=AIMessageChunk(content=visible_content))
                             if visible_content and run_manager:
                                 run_manager.on_llm_new_token(visible_content, chunk=chunk)
@@ -339,9 +334,7 @@ class ChatOpenAICompatible(BaseChatModel):
                 if reasoning:
                     reasoning_parts.append(reasoning)
                 additional_kwargs = {"reasoning_content": reasoning} if reasoning else {}
-                raw_preview = "".join(content_parts)
-                suppress_marker = atlas_endpoint and bool(tools) and _contains_text_tool_call_marker(raw_preview)
-                visible_content = "" if buffered_content_for_tools or suppress_marker else content
+                visible_content = shown.add(content)
                 chunk = ChatGenerationChunk(message=AIMessageChunk(content=visible_content, additional_kwargs=additional_kwargs))
                 if visible_content and run_manager:
                     run_manager.on_llm_new_token(visible_content, chunk=chunk)
@@ -362,8 +355,14 @@ class ChatOpenAICompatible(BaseChatModel):
             )
         else:
             cleaned_content, content_text_calls = raw_content, []
-        if buffered_content_for_tools and cleaned_content and not finalized_tool_calls and not content_text_calls:
-            yield ChatGenerationChunk(message=AIMessageChunk(content=cleaned_content))
+        # What was held back, once it turns out to be text. Beside a tool call, a blank rest is nothing to show;
+        # text around a call written as text is the model's guess at the result.
+        rest = cleaned_content[len(shown.text):]
+        if rest and not content_text_calls and (rest.strip() or not finalized_tool_calls):
+            chunk = ChatGenerationChunk(message=AIMessageChunk(content=rest))
+            if run_manager:
+                run_manager.on_llm_new_token(rest, chunk=chunk)
+            yield chunk
         for chunk_payload in finalized_tool_calls:
             tool_seen = True
             yield ChatGenerationChunk(message=AIMessageChunk(content="", tool_call_chunks=[chunk_payload]))
@@ -1034,13 +1033,35 @@ def _is_atlascloud_anthropic_route(endpoint: dict[str, Any], model_name: str) ->
     return _is_atlascloud_endpoint(endpoint) and str(model_name or "").strip().lower().startswith("anthropic/")
 
 
-def _history_has_tool_result(messages: Sequence[BaseMessage]) -> bool:
-    return any(isinstance(message, ToolMessage) for message in messages)
+class _ShownText:
+    """A streamed reply's text as the person sees it.
 
+    Some servers write a tool call into the text (``_TEXT_TOOL_CALL_RE``), and its markup is never shown. With
+    tools on, text goes out as it comes until such a call may be starting; from there it is held back, for the
+    end of the reply to read. Blank text before the first words is held too: many models write one before a
+    tool call.
+    """
 
-def _contains_text_tool_call_marker(text: str) -> bool:
-    raw = str(text or "")
-    return "<tool_call" in raw or "<function=" in raw
+    _START = "<tool_call>"
+
+    def __init__(self, *, hold_tool_calls: bool) -> None:
+        self._hold = hold_tool_calls
+        self._held = ""
+        self.text = ""  # What went out: always the start of the reply without its tool calls.
+
+    def add(self, content: str) -> str:
+        """The text to show now that *content* arrived."""
+        ready, self._held = self._held + content, ""
+        if self._hold:
+            at = ready.find(self._START)
+            if at < 0:  # The call's first characters may be the last ones so far.
+                at = next((len(ready) - size for size in range(min(len(ready), len(self._START) - 1), 0, -1)
+                           if self._START.startswith(ready[-size:])), len(ready))
+            if not self.text and not ready[:at].strip():
+                at = 0
+            ready, self._held = ready[:at], ready[at:]
+        self.text += ready
+        return ready
 
 
 def _anthropic_event_payload(payload: dict[str, Any]) -> dict[str, Any]:

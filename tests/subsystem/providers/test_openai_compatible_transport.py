@@ -981,7 +981,7 @@ def test_atlascloud_streams_visible_content_after_tool_result_with_tools_bound()
     assert len(client.calls) == 1
 
 
-def test_custom_openai_transport_still_buffers_content_after_tool_result_with_tools_bound():
+def test_a_custom_servers_answer_shows_as_it_is_written_with_tools_on():
     client = _TextStreamingClient("final ", "answer")
     model = ChatOpenAICompatible(
         model_name="qwen",
@@ -1003,9 +1003,42 @@ def test_custom_openai_transport_still_buffers_content_after_tool_result_with_to
     ))
 
     visible = [str(chunk.content or "") for chunk in chunks if chunk.content]
-    assert visible == ["final answer"]
+    assert visible == ["final ", "answer"]
     assert client.calls[0][1]["json"]["stream"] is True
     assert len(client.calls) == 1
+
+
+_CALL = "<tool_call><function=lookup><parameter=q>x</parameter></function></tool_call>"
+
+
+@pytest.mark.parametrize(
+    ("pieces", "visible", "calls"),
+    [
+        (["Let me look.\n", "<tool", "_call><function=lookup>", "<parameter=q>x</parameter></function></tool_call>",
+          " It says 5."], ["Let me look.\n"], 1),
+        (["It is 3 <", " 5, and ", "a <tool", "box>."], ["It is 3 ", "< 5, and ", "a ", "<toolbox>."], 0),
+        (["Write `<tool_call>` ", "around it."], ["Write `", "<tool_call>` around it."], 0),
+        (["It ends with <tool"], ["It ends with ", "<tool"], 0),
+        (["\n", "\n", _CALL], [], 1),
+        (["\n\n", "Hello."], ["\n\nHello."], 0),
+    ],
+)
+def test_text_shows_as_it_comes_and_a_tool_call_written_into_it_never_does(pieces, visible, calls):
+    model = ChatOpenAICompatible(
+        model_name="qwen",
+        base_url="http://127.0.0.1:1234/v1",
+        endpoint={"provider_id": "custom_openai_tools",
+                  "last_probe": {"streaming_ok": True, "tool_calling": True, "streaming_tool_calling": True}},
+        http_client=_TextStreamingClient(*pieces),
+    )
+
+    chunks = list(model.stream(
+        [HumanMessage(content="look it up")],
+        tools=[{"type": "function", "function": {"name": "lookup", "parameters": {"type": "object"}}}],
+    ))
+
+    assert [str(chunk.content) for chunk in chunks if chunk.content] == visible
+    assert [call["name"] for chunk in chunks for call in chunk.tool_call_chunks] == ["lookup"] * calls
 
 
 def test_atlascloud_anthropic_text_stream_is_parsed():
@@ -1592,7 +1625,7 @@ def test_openai_compatible_transport_dedupes_streamed_visible_text_tool_calls():
     visible = "".join(str(chunk.content or "") for chunk in chunks)
     tool_chunks = [chunk for chunk in chunks if chunk.tool_call_chunks]
     assert "<tool_call>" not in visible
-    assert visible == ""
+    assert visible == "Checking.\n"
     assert len(tool_chunks) == 1
     assert tool_chunks[0].tool_call_chunks[0]["name"] == "calculate"
     assert tool_chunks[0].tool_call_chunks[0]["args"] == '{"expression": "19 * 23"}'
