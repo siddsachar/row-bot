@@ -58,6 +58,7 @@ _CORE_TOOL_MODULES = (
     "row_bot.tools.arxiv_tool",
     "row_bot.tools.web_search_tool",
     "row_bot.tools.duckduckgo_tool",
+    "row_bot.tools.youcom_search_tool",
     "row_bot.tools.filesystem_tool",
     "row_bot.tools.gmail_tool",
     "row_bot.tools.calendar_tool",

@@ -6733,6 +6733,7 @@ export function ToolConfigurationSnapshot({
     web_search: Globe2,
     wikipedia: BookOpen,
     wolfram_alpha: Sigma,
+    youcom_search: Search,
     youtube: Play,
   };
   const toolPresentation: Record<
@@ -6767,9 +6768,16 @@ export function ToolConfigurationSnapshot({
       description: 'Run advanced computation and scientific queries.',
       setupUrl: 'https://developer.wolframalpha.com/',
     },
+    youcom_search: {
+      label: 'You.com search',
+      order: 5,
+      description:
+        'Search the live web with You.com. Works without a key; an API key is optional.',
+      setupUrl: 'https://you.com/platform',
+    },
     youtube: {
       label: 'YouTube',
-      order: 5,
+      order: 6,
       description: 'Search videos and retrieve available transcripts.',
     },
   };
@@ -6797,7 +6805,9 @@ export function ToolConfigurationSnapshot({
       {tools.map((tool) => {
         // A tool that needs a key says so before it is turned on (U50); its
         // key field opens on Add key rather than standing open (audit).
+        // You.com search works without a key, so its key is optional.
         const missingKey =
+          tool.tool_id !== 'youcom_search' &&
           tool.credentials.length > 0 &&
           tool.credentials.some((credential) => !credential.configured);
         const keysShown = expanded || keysOpen.has(tool.tool_id);
@@ -6883,7 +6893,8 @@ export function ToolConfigurationSnapshot({
                   )}
                   {tool.credentials.map((credential) =>
                     tool.tool_id === 'web_search' ||
-                    tool.tool_id === 'wolfram_alpha' ? (
+                    tool.tool_id === 'wolfram_alpha' ||
+                    tool.tool_id === 'youcom_search' ? (
                       <SecretSetting
                         key={credential.name}
                         mutation={mutation}

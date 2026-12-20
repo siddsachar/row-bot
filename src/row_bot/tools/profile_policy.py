@@ -50,6 +50,7 @@ _RETRIEVAL_PARENTS = {
     "web_search",
     "wikipedia",
     "wolfram_alpha",
+    "youcom_search",
 }
 _BRIDGE_READS = {"tool_search", "skill_search", "skill_load"}
 # The read halves of the mail and calendar tools: a proactive preparation (a meeting brief, a drafted
