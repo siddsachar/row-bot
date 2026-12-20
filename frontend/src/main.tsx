@@ -1,5 +1,5 @@
 import './platform/random-uuid';
-import './ui/styles/parts';
+import './feature-styles';
 import { createBuddySessions } from './features/buddy/buddy-sessions';
 import {
   OpenConversationRequests,
