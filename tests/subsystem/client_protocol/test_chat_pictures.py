@@ -29,7 +29,7 @@ def _detailed(size: tuple[int, int], mode: str = "RGB") -> Image.Image:
 
 def _saved(picture: Image.Image, kind: str, **options) -> bytes:
     output = io.BytesIO()
-    picture.save(output, format=kind, **options)
+    picture.save(output, format=kind, **{"compress_level": 1, **options} if kind == "PNG" else options)
     return output.getvalue()
 
 
