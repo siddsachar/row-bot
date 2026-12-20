@@ -223,7 +223,7 @@ it.
   reading kept in place. (#1606)
 - **Chats with many pictures scroll up smoothly** - a chat shows each picture by a lighter copy and keeps its place
   while it loads, so what you're reading no longer jumps. Opening or saving one still gives the original.
-  (#1605, #PR3)
+  (#1605, #1607)
 - **/skills opens the Skills list** - typed in a chat, it flashed the list and closed it again. (#1600)
 - **Enter while a file uploads** - the message no longer goes without the file. Row-Bot says it's still uploading and
   keeps what you typed. (#1600)
