@@ -164,13 +164,24 @@ test('a key typed restyles the message box, not the chat above it', async ({
   // the field and the messages makes the browser check them all again.
   const around = await box.evaluate((field) => {
     const subjects = new Set<string>();
+    // The element a `:has()` hangs on: what stands before it, up to a space,
+    // a combinator, a comma or the bracket it sits in.
+    const subject = (selector: string, at: number) => {
+      let depth = 0;
+      let from = at;
+      for (; from > 0; from--) {
+        const before = selector[from - 1];
+        if (before === ')') depth++;
+        else if (before === '(' && !depth--) break;
+        else if (!depth && /[\s>+~,]/.test(before)) break;
+      }
+      return selector.slice(from, at) || '*';
+    };
     const read = (rules: CSSRuleList) => {
       for (const rule of rules) {
         if (rule instanceof CSSStyleRule)
-          for (const found of rule.selectorText.matchAll(
-            /([^\s>+~,(]*):has\(/g,
-          ))
-            subjects.add(found[1] || '*');
+          for (const found of rule.selectorText.matchAll(/:has\(/g))
+            subjects.add(subject(rule.selectorText, found.index));
         if ('cssRules' in rule) read((rule as CSSGroupingRule).cssRules);
       }
     };
@@ -178,8 +189,7 @@ test('a key typed restyles the message box, not the chat above it', async ({
     const wide: string[] = [];
     const chat = field.closest('.chat-workspace');
     for (let at = chat; at; at = at.parentElement)
-      for (const subject of subjects)
-        if (at.matches(subject)) wide.push(subject);
+      for (const each of subjects) if (at.matches(each)) wide.push(each);
     return { chat: Boolean(chat), rules: subjects.size > 0, wide };
   });
   expect(around).toEqual({ chat: true, rules: true, wide: [] });

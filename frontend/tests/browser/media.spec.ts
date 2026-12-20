@@ -16,6 +16,7 @@ import {
 } from './unified-helpers';
 import { captureBrowserDownload } from './download-helpers';
 import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 
 const FIXTURE_IMAGE = {
   bytes: 538,
@@ -42,18 +43,25 @@ test('Phase 4 generated image and video use the shared authenticated preview wit
   await newConversation(page);
   let call: FixtureCall | undefined;
   let primaryFailure: { error: unknown } | undefined;
-  // Each generated result renders once, inline with the answer, and is
+  // Each generated result renders once, inline with the answer. The picture is
   // downloaded once (B22): not again by a folded tool row or Context, whose
-  // Outputs grid reads only the picture's small thumbnail.
+  // Outputs grid reads only its small thumbnail. The video is never read whole:
+  // its player asks for the parts it plays, at the video's own address.
   const mediaReads = new Map<string, number>();
-  let webmReads = 0;
+  const players = new Set<string>();
+  const parts: (string | undefined)[] = [];
   page.on('request', (request) => {
     const path = new URL(request.url()).pathname;
-    if (request.method() !== 'GET' || !path.startsWith('/api/v1/attachments/'))
-      return;
-    // A browser without H.264 reads the video's WebM copy once more (G1).
-    if (path.endsWith('/webm')) webmReads += 1;
-    else if (!path.endsWith('/thumbnail'))
+    if (request.method() !== 'GET') return;
+    if (path.startsWith('/api/v1/attachment-frames/')) {
+      if (request.resourceType() === 'media') {
+        players.add(path);
+        parts.push(request.headers().range);
+      }
+    } else if (
+      path.startsWith('/api/v1/attachments/') &&
+      !path.endsWith('/thumbnail')
+    )
       mediaReads.set(path, (mediaReads.get(path) ?? 0) + 1);
   });
   try {
@@ -130,9 +138,14 @@ test('Phase 4 generated image and video use the shared authenticated preview wit
         // still offer the download.
         browserName === 'chromium' ? /^playback$/ : /^(fallback|playback)$/,
       );
-    // Image and video, one read each, before any explicit retry.
-    expect([...mediaReads.values()]).toEqual([1, 1]);
-    expect(webmReads).toBeLessThanOrEqual(1);
+    // The picture alone is read whole, once, before any explicit retry.
+    expect([...mediaReads.values()]).toEqual([1]);
+    // One address for the video, and in a browser without H.264 one more for
+    // its WebM copy (G1).
+    expect(players.size).toBeGreaterThanOrEqual(1);
+    expect(players.size).toBeLessThanOrEqual(2);
+    if (browserName === 'chromium')
+      expect(parts.every((range) => range?.startsWith('bytes='))).toBe(true);
 
     let playback:
       | {
@@ -143,7 +156,7 @@ test('Phase 4 generated image and video use the shared authenticated preview wit
           currentTime: number;
           paused: boolean;
           readyState: number;
-          sourceIsBlob: boolean;
+          sourceIsAddress: boolean;
           errorCode: number | null;
         }
       | { mode: 'download-retry-fallback'; retryStatus: number };
@@ -161,11 +174,12 @@ test('Phase 4 generated image and video use the shared authenticated preview wit
         })
         .nth(1);
       const priorUrl = await videoDownloadLink.getAttribute('href');
-      expect(priorUrl).toMatch(/^blob:/);
+      expect(priorUrl).toMatch(/\/api\/v1\/attachment-frames\//);
       const retried = page.waitForResponse(
         (response) =>
           response.url().includes('/api/v1/attachments/') &&
-          response.request().method() === 'GET',
+          response.url().endsWith('/frame') &&
+          response.request().method() === 'POST',
       );
       await retry.click();
       const retryResponse = await retried;
@@ -213,14 +227,16 @@ test('Phase 4 generated image and video use the shared authenticated preview wit
         currentTime: element.currentTime,
         paused: element.paused,
         readyState: element.readyState,
-        sourceIsBlob: element.currentSrc.startsWith('blob:'),
+        sourceIsAddress: element.currentSrc.includes(
+          '/api/v1/attachment-frames/',
+        ),
         errorCode: element.error?.code ?? null,
       }));
       expect(metadata).toMatchObject({
         width: 160,
         height: 90,
         paused: true,
-        sourceIsBlob: true,
+        sourceIsAddress: true,
         errorCode: null,
       });
       playback = { mode: 'native-playback', ...metadata };
@@ -228,17 +244,18 @@ test('Phase 4 generated image and video use the shared authenticated preview wit
       await screenshot(page, info, 'generated-video-controls');
     }
 
-    const videoDownload = await captureBrowserDownload(page, () =>
-      page
-        .getByRole('link', {
-          name: 'Download generated result',
-          exact: true,
-        })
-        .nth(1)
-        .evaluate((element: HTMLAnchorElement) => element.click()),
-    );
+    // The browser saves it itself, straight from Row-Bot.
+    const saving = page.waitForEvent('download');
+    await page
+      .getByRole('link', { name: 'Download generated result', exact: true })
+      .nth(1)
+      .evaluate((element: HTMLAnchorElement) => element.click());
+    const saved = await saving;
+    const videoDownload = {
+      name: saved.suggestedFilename(),
+      bytes: await readFile(await saved.path()),
+    };
     expect(videoDownload.name).toBe('video.mp4');
-    expect(videoDownload.mimeType).toBe(FIXTURE_VIDEO.mime);
     expect(videoDownload.bytes).toHaveLength(FIXTURE_VIDEO.bytes);
     expect(digest(videoDownload.bytes)).toBe(FIXTURE_VIDEO.sha256);
     const containerText = videoDownload.bytes.toString('latin1');
@@ -263,7 +280,7 @@ test('Phase 4 generated image and video use the shared authenticated preview wit
       },
       video: {
         bytes: videoDownload.bytes.length,
-        mime: videoDownload.mimeType,
+        mime: FIXTURE_VIDEO.mime,
         name: videoDownload.name,
         sha256: digest(videoDownload.bytes),
         fixtureTracks,

@@ -9,12 +9,12 @@ and is readable by its owner only.
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterable
 import os
 from pathlib import Path
 import re
 import subprocess
 import sys
-from typing import Callable
 
 _UNSAFE = re.compile(r"[^\w .-]+")
 _RESERVED = frozenset({"CON", "PRN", "AUX", "NUL", *(f"COM{n}" for n in range(1, 10)),
@@ -51,8 +51,8 @@ def safe_export_name(name: str) -> str:
     return f"{stem}.{extension}" if extension else stem
 
 
-def save_export(name: str, data: bytes, *, validate: Callable[[], None]) -> dict[str, str]:
-    """Write one new file into Exports and say which, never where on disk."""
+def save_export(name: str, data: bytes | Iterable[bytes], *, validate: Callable[[], None]) -> dict[str, str]:
+    """Write one new file (its bytes, or its pieces in order) into Exports and say which, never where on disk."""
     folder = exports_folder()
     file_name = safe_export_name(name)
     stem, dot, extension = file_name.rpartition(".")
@@ -70,10 +70,13 @@ def save_export(name: str, data: bytes, *, validate: Callable[[], None]) -> dict
             raise ValueError("export_storage_unavailable") from None
         try:
             with os.fdopen(descriptor, "wb") as output:
-                output.write(data)
+                output.writelines([data] if isinstance(data, bytes) else data)
         except OSError:
             target.unlink(missing_ok=True)
             raise ValueError("export_storage_unavailable") from None
+        except BaseException:  # A file that stopped being readable part way: no half of it is left.
+            target.unlink(missing_ok=True)
+            raise
         return {"file_name": candidate, "folder": f"{folder.parent.name} › {folder.name}"}
     raise ValueError("export_capacity_reached")
 

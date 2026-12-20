@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import stat
 import threading
 import tempfile
@@ -14,12 +15,11 @@ import time
 from collections.abc import Callable
 from contextlib import closing
 from dataclasses import dataclass, field
-from functools import lru_cache
 from typing import BinaryIO
 from uuid import UUID, uuid4
 
-# A file in a chat, at most: a phone video or a screen recording fits (5.3.1 A4). Files are held in
-# memory while they are copied, so this stays well below the computer's memory.
+# A file in a chat, at most: a phone video or a screen recording fits (5.3.1 A4). Tools and copies hold a
+# file in memory, so this stays well below the computer's memory; showing or saving one reads it in pieces.
 MAX_ATTACHMENT_BYTES = 200 * 1024 * 1024
 UPLOAD_CHUNK_BYTES = 1024 * 1024
 UPLOAD_BATCH_BYTES = 1024 * 1024 * 1024
@@ -270,42 +270,22 @@ def list_conversation_files(conversation_id: str, *, limit: int = 200) -> list[d
 
     Each has its own name in the chat, the one tools find it by (see ``_named_files``).
     """
-    return _named_files(conversation_id)[:limit]
+    return [{key: value for key, value in item.items() if key != "sha256"}
+            for item in _named_files(conversation_id)[:limit]]
 
 
 def output_versions(conversation_id: str, output_id: str) -> list[dict]:
     """The chat's files that are versions of one output, newest first, each with its ``version`` and ``sha256``."""
-    from row_bot import threads
-
-    found = []
-    for item in _named_files(conversation_id):
-        if item["output_id"] != output_id:
-            continue
-        attachment_id = str(item["attachment_ref"]).rsplit(":", 1)[1]
-        metadata = _metadata(threads._MEDIA_DIR, threads._MEDIA_DIR / conversation_id, attachment_id,
-                             str(item["attachment_ref"]))
-        found.append({**item, "sha256": metadata["sha256"]})
-    return found
+    return [item for item in _named_files(conversation_id) if item["output_id"] == output_id]
 
 
 def file_with_digest(conversation_id: str, sha256: str) -> dict | None:
     """The chat's newest file whose bytes have this SHA-256 (name, type, size and reference), or None."""
-    from row_bot import threads
-
     try:
         files = _named_files(conversation_id)
     except AttachmentError:  # No files yet.
         return None
-    for item in files:
-        reference = str(item["attachment_ref"])
-        try:
-            metadata = _metadata(threads._MEDIA_DIR, threads._MEDIA_DIR / conversation_id,
-                                 reference.rsplit(":", 1)[1], reference)
-        except AttachmentError:
-            continue
-        if metadata["sha256"] == sha256:
-            return item
-    return None
+    return next((item for item in files if item["sha256"] == sha256), None)
 
 
 def _named_files(conversation_id: str) -> list[dict]:
@@ -334,15 +314,10 @@ def _named_files(conversation_id: str) -> list[dict]:
         candidates.append((info.st_mtime_ns, path, (info.st_ino, info.st_size, info.st_mtime_ns)))
     candidates.sort(reverse=True)
     files: list[dict] = []
-    for _, path, signature in candidates:
-        attachment_id = path.stem.removeprefix("attachment_")
-        try:
-            record = _listed_record(root, folder, str(UUID(attachment_id)), f"{conversation_id}:{UUID(attachment_id)}",
-                                    signature)
-        except (AttachmentError, ValueError):
-            continue
-        files.append(dict(zip(("attachment_ref", "name", "mime_type", "size_bytes", "role", "output_id", "version"),
-                              record)))
+    for metadata in _listed_records(root, folder, [(path, signature) for _, path, signature in candidates]):
+        files.append({**{key: metadata[key] for key in ("attachment_ref", "name", "mime_type", "size_bytes")},
+                      "role": metadata.get("role", ""), "output_id": metadata.get("output_id", ""),
+                      "version": metadata.get("version", 0), "sha256": metadata["sha256"]})
     taken = {str(item["name"]).casefold() for item in files}
     kept: dict[str, str] = {}
     for item in files:
@@ -357,19 +332,104 @@ def _named_files(conversation_id: str) -> list[dict]:
     return files
 
 
-@lru_cache(maxsize=16384)
-def _listed_record(root: Path, folder: Path, attachment_id: str, reference: str,
-                   signature: tuple[int, int, int]) -> tuple[str, str, str, int, str, str, int]:
-    """A file's checked record (reference, name, type, size, role, output, version), checked again only when its
-    record file changes.
+# What can be made again from a chat's files, kept in a folder beside them and deleted with the chat: the small
+# pictures of its images and videos, and its index. In a folder of their own, so keeping one never looks like a
+# file added to the chat (the media library reads a chat again when its folder changes).
+CACHE_FOLDER = "cache"
+_INDEX = "files.json"
+# The index is written again once this many records aren't in it, so a file added costs one record's check, never
+# an index, and a start opens at most about this many records.
+INDEX_SLACK = 50
+_Signature = tuple[int, int, int]
 
-    Records change only when a file's role does (``set_role``), so each new file costs one check rather than
-    every file on every listing (each new file reads the chat's names). Reading a file checks it in full every
-    time.
+
+@dataclass
+class _Listing:
+    """A chat's checked records, each with its record file's identity, and how many the kept index lacks."""
+
+    records: dict[str, tuple[_Signature, dict]]
+    unsaved: int = 0
+
+
+_LISTINGS: dict[str, _Listing] = {}
+_LISTED_CHATS = 512
+
+
+def _listed_records(root: Path, folder: Path, found: list[tuple[Path, _Signature]]) -> list[dict]:
+    """The checked records of a chat's files, in order; a record is opened only when its file is new or changed.
+
+    Records change only when a file's role does (``set_role``, which makes a new record file). What was checked is
+    kept in memory, and in the chat's index for the next start: a chat with thousands of files is listed from one
+    file. An index row counts only while its record file is the same one, and passes the record's own checks;
+    reading a file always checks its record in full.
     """
-    metadata = _metadata(root, folder, attachment_id, reference)
-    return (metadata["attachment_ref"], metadata["name"], metadata["mime_type"], metadata["size_bytes"],
-            metadata.get("role", ""), metadata.get("output_id", ""), metadata.get("version", 0))
+    listing = _LISTINGS.get(str(folder))
+    if listing is None:
+        listing = _Listing(_read_index(root, folder))
+        while len(_LISTINGS) >= _LISTED_CHATS:
+            _LISTINGS.pop(next(iter(_LISTINGS)), None)
+        _LISTINGS[str(folder)] = listing
+    records: dict[str, tuple[_Signature, dict]] = {}
+    for path, signature in found:
+        try:
+            attachment_id = str(UUID(path.stem.removeprefix("attachment_")))
+            kept = listing.records.get(attachment_id)
+            if kept is None or kept[0] != signature:
+                kept = (signature, _metadata(root, folder, attachment_id, f"{folder.name}:{attachment_id}"))
+                listing.unsaved += 1
+        except (AttachmentError, ValueError):
+            continue
+        records[attachment_id] = kept
+    listing.records = records
+    if listing.unsaved > INDEX_SLACK and _write_index(root, folder, records):
+        listing.unsaved = 0
+    return [metadata for _, metadata in records.values()]
+
+
+def _read_index(root: Path, folder: Path) -> dict[str, tuple[_Signature, dict]]:
+    """The records the chat's index holds; none when there's no index, or it can't be read."""
+    try:
+        with _open(root, folder / CACHE_FOLDER / _INDEX) as source:
+            rows = json.load(source)
+        return {name: ((int(inode), int(size), int(changed)), metadata) for name, inode, size, changed, metadata in rows
+                if _valid_record(metadata, f"{folder.name}:{name}")}
+    except (OSError, ValueError, TypeError):
+        return {}
+
+
+def _write_index(root: Path, folder: Path, records: dict[str, tuple[_Signature, dict]]) -> bool:
+    rows = [[name, *signature, metadata] for name, (signature, metadata) in records.items()]
+    return _keep(root, folder, _INDEX, json.dumps(rows, separators=(",", ":")).encode())
+
+
+def _keep(root: Path, folder: Path, name: str, data: bytes) -> bool:
+    """Keep something that can be made again in the chat's cache folder; whether it is kept."""
+    staged = folder / CACHE_FOLDER / f"{uuid4().hex}.part"
+    try:
+        _safe_path(root, staged.parent)
+        staged.parent.mkdir(exist_ok=True)  # Never the chat's own folder: a chat deleted meanwhile stays deleted.
+        _write(root, staged, data)
+        os.replace(staged, _safe_path(root, staged.parent / name))
+        return True
+    except (OSError, AttachmentError):
+        try:
+            staged.unlink(missing_ok=True)
+        except OSError:
+            pass
+        return False
+
+
+def _forget(root: Path, folder: Path, attachment_id: str) -> None:
+    """Delete what was kept of a deleted file: its small picture, its WebM copy and its row in the index."""
+    for pattern in (f"{CACHE_FOLDER}/{attachment_id}.*", f"attachment_{attachment_id}.*.webm"):
+        for copy in folder.glob(pattern):
+            try:
+                _safe_path(root, copy).unlink(missing_ok=True)
+            except OSError:
+                pass
+    records = _read_index(root, folder)
+    if records.pop(attachment_id, None) and not _write_index(root, folder, records):
+        (folder / CACHE_FOLDER / _INDEX).unlink(missing_ok=True)
 
 
 def read_native_selection(path: Path) -> tuple[str, bytes]:
@@ -420,6 +480,24 @@ def read_native_selection(path: Path) -> tuple[str, bytes]:
     return selected.name, data
 
 
+def _valid_record(metadata: object, reference: str) -> bool:
+    """Whether this is a whole record of the file *reference* names."""
+    return (isinstance(metadata, dict)
+            and _RECORD_KEYS <= set(metadata) and _valid_lineage(metadata)
+            and metadata["attachment_ref"] == reference
+            and type(metadata["size_bytes"]) is int
+            and 1 <= metadata["size_bytes"] <= MAX_ATTACHMENT_BYTES
+            and metadata["revision"] == "1"
+            and isinstance(metadata["name"], str)
+            and bool(metadata["name"]) and len(metadata["name"].encode("utf-8")) <= 240
+            and metadata["name"] not in {".", ".."}
+            and not any(c in metadata["name"] for c in '/\\:\x00\r\n')
+            and isinstance(metadata["mime_type"], str)
+            and metadata["mime_type"] in PUBLIC_MIME_TYPES
+            and isinstance(metadata["sha256"], str)
+            and bool(re.fullmatch(r"[a-f0-9]{64}", metadata["sha256"])))
+
+
 def _metadata(root: Path, folder: Path, attachment_id: str, reference: str) -> dict:
     try:
         with _open(root, folder / f"attachment_{attachment_id}.json") as source:
@@ -427,20 +505,7 @@ def _metadata(root: Path, folder: Path, attachment_id: str, reference: str) -> d
         if len(raw) > 8192:
             raise ValueError()
         metadata = json.loads(raw)
-        if (not isinstance(metadata, dict)
-                or not _RECORD_KEYS <= set(metadata) or not _valid_lineage(metadata)
-                or metadata["attachment_ref"] != reference
-                or type(metadata["size_bytes"]) is not int
-                or not 1 <= metadata["size_bytes"] <= MAX_ATTACHMENT_BYTES
-                or metadata["revision"] != "1"
-                or not isinstance(metadata["name"], str)
-                or not metadata["name"] or len(metadata["name"].encode("utf-8")) > 240
-                or metadata["name"] in {".", ".."}
-                or any(c in metadata["name"] for c in '/\\:\x00\r\n')
-                or not isinstance(metadata["mime_type"], str)
-                or metadata["mime_type"] not in PUBLIC_MIME_TYPES
-                or not isinstance(metadata["sha256"], str)
-                or not re.fullmatch(r"[a-f0-9]{64}", metadata["sha256"])):
+        if not _valid_record(metadata, reference):
             raise ValueError()
         return metadata
     except (OSError, ValueError, TypeError):
@@ -521,11 +586,7 @@ def remove_attachment(reference: str) -> bool:
                 path.unlink(missing_ok=True)
             except OSError:
                 return False
-        for copy in folder.glob(f"attachment_{attachment_id}.*.webm"):  # Its WebM copy for players (G1).
-            try:
-                _safe_path(root, copy).unlink(missing_ok=True)
-            except OSError:
-                pass
+        _forget(root, folder, attachment_id)
         return True
 
 
@@ -552,6 +613,117 @@ def read_attachment(reference: str) -> tuple[dict, bytes]:
                 or metadata.get("sha256") != hashlib.sha256(data).hexdigest()):
             raise AttachmentError("revision_conflict")
         return {k: metadata[k] for k in ("attachment_ref", "name", "mime_type", "size_bytes", "revision")}, data
+
+
+# A file changed this recently may change again within its file system's time resolution: it's checked afresh.
+_SETTLED_SECONDS = 2.0
+# Each file's identity when its bytes were last found to be its record's (``_checked``), by its path and digest.
+_CHECKED: dict[tuple[str, str], tuple[int, int, int, int]] = {}
+_CHECKED_FILES = 4096
+_CHECKS = tuple(threading.Lock() for _ in range(64))
+
+
+def _identity(source: BinaryIO) -> tuple[int, int, int, int]:
+    info = os.fstat(source.fileno())
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
+
+
+def _checked(root: Path, path: Path, metadata: dict) -> tuple[int, int, int, int]:
+    """The stored file's identity, once its bytes are its record's; ``revision_conflict`` when they aren't.
+
+    A file is read whole for this once, not on every seek into it: its verdict holds while the file is the same
+    one with the same size and modified time. Two readers of one file wait for one check; no other file waits.
+    """
+    key = (str(path), metadata["sha256"])
+    try:
+        with _open(root, path) as source:
+            found = _identity(source)
+            if _CHECKED.get(key) == found:
+                return found
+            if found[2] != metadata["size_bytes"]:
+                raise AttachmentError("revision_conflict")
+            with _CHECKS[hash(key) % len(_CHECKS)]:
+                if _CHECKED.get(key) == found:
+                    return found
+                same = hashlib.file_digest(source, "sha256").hexdigest() == metadata["sha256"]
+            if not same or _identity(source) != found:
+                raise AttachmentError("revision_conflict")
+    except OSError:
+        raise AttachmentError("not_found") from None
+    if abs(time.time() - found[3] / 1e9) > _SETTLED_SECONDS:
+        if len(_CHECKED) >= _CHECKED_FILES:
+            _CHECKED.clear()
+        _CHECKED[key] = found
+    return found
+
+
+class StoredFile:
+    """One of a chat's files, found to be what its record says, read in pieces and never whole.
+
+    Nothing stays open between two pieces, so a file being shown or saved never stops its chat from being deleted
+    (on Windows an open file can't be). Each piece comes from the very file that was checked: one changed since, or
+    whose chat is being deleted, gives no more.
+    """
+
+    def __init__(self, root: Path, path: Path, conversation_id: str, metadata: dict,
+                 identity: tuple[int, int, int, int]) -> None:
+        self.metadata = {key: metadata[key] for key in ("attachment_ref", "name", "mime_type", "revision")}
+        self.size = identity[2]
+        self.tag = metadata["sha256"][:32]
+        self._root, self._path, self._conversation, self._identity = root, path, conversation_id, identity
+        self._allowed = time.monotonic()
+
+    def read(self, offset: int, length: int) -> bytes:
+        """The bytes there; fewer only at the file's end."""
+        if time.monotonic() - self._allowed > 1:
+            _conversation(self._conversation)
+            self._allowed = time.monotonic()
+        try:
+            with _open(self._root, self._path) as source:
+                if _identity(source) != self._identity:
+                    raise AttachmentError("revision_conflict")
+                source.seek(offset)
+                return source.read(max(0, min(length, self.size - offset)))
+        except OSError:
+            raise AttachmentError("not_found") from None
+
+    def open(self) -> BinaryIO:
+        """The file as a stream, for a decoder that seeks in it."""
+        return io.BufferedReader(_Pieces(self), 1024 * 1024)
+
+
+class _Pieces(io.RawIOBase):
+    def __init__(self, file: StoredFile) -> None:
+        self._file, self._at = file, 0
+
+    def readable(self) -> bool:
+        return True
+
+    def seekable(self) -> bool:
+        return True
+
+    def seek(self, offset: int, whence: int = os.SEEK_SET) -> int:
+        base = {os.SEEK_SET: 0, os.SEEK_CUR: self._at, os.SEEK_END: self._file.size}[whence]
+        self._at = max(0, base + offset)
+        return self._at
+
+    def readinto(self, buffer: memoryview) -> int:
+        data = self._file.read(self._at, len(buffer))
+        buffer[:len(data)] = data
+        self._at += len(data)
+        return len(data)
+
+
+def stored_file(reference: str) -> StoredFile:
+    """A chat's file to show or save in pieces, under the checks ``read_attachment`` makes of it."""
+    from row_bot import threads
+    conversation_id, attachment_id = _reference_parts(reference)
+    _conversation(conversation_id)
+    root = threads._MEDIA_DIR
+    folder = root / conversation_id
+    metadata = _metadata(root, folder, attachment_id, reference)
+    path = folder / f"attachment_{attachment_id}.bin"
+    return StoredFile(root, path, conversation_id, metadata, _checked(root, path, metadata))
 
 
 def inspect_attachment(reference: str) -> dict:
@@ -611,12 +783,12 @@ VIDEO_THUMBNAIL_TYPES = frozenset({"video/mp4", "video/webm", "video/quicktime"}
 POSTER_SECONDS = 0.5
 
 
-def _video_poster(data: bytes):
+def _video_poster(data: BinaryIO):
     """The frame at POSTER_SECONDS (or the last before it), decoded in-process by PyAV."""
     import av
 
     try:
-        with av.open(io.BytesIO(data), metadata_errors="ignore") as container:
+        with av.open(data, metadata_errors="ignore") as container:
             if not container.streams.video:
                 raise AttachmentError("not_found")
             stream = container.streams.video[0]
@@ -634,29 +806,61 @@ def _video_poster(data: bytes):
         raise AttachmentError("not_found") from None
 
 
-def read_attachment_thumbnail(reference: str) -> bytes:
-    """A PNG of at most 160 px of an image attachment, or of a video's poster frame.
+def attachment_thumbnail(reference: str) -> tuple[bytes, str]:
+    """A PNG of at most 160 px of an image attachment, or of a video's poster frame, and a tag for its content.
 
     The picture is decoded and drawn again upright, so no original bytes or
     metadata are served. Anything but a PNG, JPEG or common video attachment,
     or one that does not decode, is not_found; one over 64 megapixels is never
     decoded. A video's frame needs PyAV (the media extra); without it, not_found.
+
+    Made once, then kept in the chat's cache folder under the file's digest, size and modified time, and deleted
+    with the file: shown again, the file itself isn't read, and a file changed since is checked (and refused).
     """
-    from PIL import Image, ImageOps
-    metadata, data = read_attachment(reference)
-    video = metadata["mime_type"] in VIDEO_THUMBNAIL_TYPES
-    if not video and metadata["mime_type"] not in {"image/png", "image/jpeg"}:
+    from row_bot import threads
+    conversation_id, attachment_id = _reference_parts(reference)
+    _conversation(conversation_id)
+    root = threads._MEDIA_DIR
+    folder = root / conversation_id
+    metadata = _metadata(root, folder, attachment_id, reference)
+    if metadata["mime_type"] not in VIDEO_THUMBNAIL_TYPES | {"image/png", "image/jpeg"}:
         raise AttachmentError("not_found")
     try:
-        if video:
-            image = _video_poster(data)
-        else:
-            with Image.open(io.BytesIO(data)) as source:
-                if source.width * source.height > THUMBNAIL_SOURCE_PIXELS:
-                    raise AttachmentError("payload_too_large")
-                # A JPEG decodes at a fraction of its size (no-op for a PNG).
-                source.draft(None, (THUMBNAIL_PIXELS * 2, THUMBNAIL_PIXELS * 2))
-                image = ImageOps.exif_transpose(source)
+        info = _safe_path(root, folder / f"attachment_{attachment_id}.bin").stat()
+    except OSError:
+        raise AttachmentError("not_found") from None
+    tag = f"{metadata['sha256'][:16]}.{info.st_size:x}-{info.st_mtime_ns:x}"
+    name = f"{attachment_id}.{tag}.png"
+    try:
+        with _open(root, folder / CACHE_FOLDER / name) as kept:
+            data = kept.read()
+        if data.startswith(b"\x89PNG\r\n\x1a\n") and data.endswith(b"IEND\xaeB`\x82"):  # All of it.
+            return data, tag
+    except (OSError, AttachmentError):
+        pass
+    data = _thumbnail(stored_file(reference))
+    for stale in folder.glob(f"{CACHE_FOLDER}/{attachment_id}.*.png"):
+        try:
+            _safe_path(root, stale).unlink(missing_ok=True)
+        except OSError:
+            pass
+    _keep(root, folder, name, data)
+    return data, tag
+
+
+def _thumbnail(file: StoredFile) -> bytes:
+    from PIL import Image, ImageOps
+    try:
+        with file.open() as data:
+            if file.metadata["mime_type"] in VIDEO_THUMBNAIL_TYPES:
+                image = _video_poster(data)
+            else:
+                with Image.open(data) as source:
+                    if source.width * source.height > THUMBNAIL_SOURCE_PIXELS:
+                        raise AttachmentError("payload_too_large")
+                    # A JPEG decodes at a fraction of its size (no-op for a PNG).
+                    source.draft(None, (THUMBNAIL_PIXELS * 2, THUMBNAIL_PIXELS * 2))
+                    image = ImageOps.exif_transpose(source)
         image.thumbnail((THUMBNAIL_PIXELS, THUMBNAIL_PIXELS))
         output = io.BytesIO()
         image.convert("RGBA").save(output, format="PNG")
@@ -669,12 +873,11 @@ def read_attachment_thumbnail(reference: str) -> bytes:
     return output.getvalue()
 
 
-
 WEBM_SOURCE_TYPES = frozenset({"video/mp4", "video/quicktime"})
 _WEBM_LOCKS: dict[str, threading.Lock] = {}
 
 
-def read_attachment_webm(reference: str) -> bytes:
+def attachment_webm(reference: str) -> StoredFile:
     """A WebM (VP9 and Opus) copy of a video attachment, for a player that can't play H.264 (G1).
 
     Made once, by PyAV, and kept next to the file under its content's hash, so a changed file gets a
@@ -683,54 +886,64 @@ def read_attachment_webm(reference: str) -> bytes:
     never decoded. Without PyAV (the media extra), not_found; without room on the disk for the copy,
     attachment_storage_full, before anything is encoded.
     """
-    from row_bot import threads
-    metadata, data = read_attachment(reference)
-    if metadata["mime_type"] == "video/webm":
-        return data
-    if metadata["mime_type"] not in WEBM_SOURCE_TYPES:
+    from row_bot import disk_space, threads
+    source = stored_file(reference)
+    if source.metadata["mime_type"] == "video/webm":
+        return source
+    if source.metadata["mime_type"] not in WEBM_SOURCE_TYPES:
         raise AttachmentError("not_found")
     conversation_id, attachment_id = _reference_parts(reference)
     root = threads._MEDIA_DIR
     folder = root / conversation_id
-    copy = _safe_path(root, folder / f"attachment_{attachment_id}.{hashlib.sha256(data).hexdigest()[:16]}.webm")
+    copy = _safe_path(root, folder / f"attachment_{attachment_id}.{source.tag[:16]}.webm")
+
+    def kept() -> StoredFile:
+        with _open(root, copy) as found:
+            return StoredFile(root, copy, conversation_id, {**source.metadata, "mime_type": "video/webm",
+                                                            "sha256": f"{source.tag[:28]}webm"}, _identity(found))
+
     with _LOCK:
         lock = _WEBM_LOCKS.setdefault(reference, threading.Lock())
     with lock:  # One encode at a time per file; a second request waits for it, then reads the copy.
         try:
-            with _open(root, copy) as kept:
-                return kept.read(MAX_ATTACHMENT_BYTES + 1)
-        except (OSError, ValueError):
+            return kept()
+        except OSError:
             pass
-        from row_bot import disk_space
+        part = None
         try:
-            disk_space.require(folder, len(data))  # A copy is about the size of the file.
-            encoded = _webm(data)
+            # A copy is about the size of the file, and is there twice while it is put in place.
+            disk_space.require(folder, source.size * 2)
+            with tempfile.TemporaryFile(dir=folder) as encoded:
+                with source.open() as data:
+                    _webm(data, encoded)
+                for stale in folder.glob(f"attachment_{attachment_id}.*.webm"):
+                    try:
+                        _safe_path(root, stale).unlink(missing_ok=True)
+                    except OSError:
+                        pass
+                encoded.seek(0)
+                with tempfile.NamedTemporaryFile(dir=folder, suffix=".part", delete=False) as part:
+                    shutil.copyfileobj(encoded, part, 1024 * 1024)
+            os.replace(part.name, copy)
+            return kept()
         except ImportError:
             raise AttachmentError("not_found") from None
         except disk_space.NotEnoughSpace:
             raise AttachmentError("attachment_storage_full") from None
-        for stale in folder.glob(f"attachment_{attachment_id}.*.webm"):
-            try:
-                _safe_path(root, stale).unlink(missing_ok=True)
-            except OSError:
-                pass
-        with tempfile.NamedTemporaryFile(dir=folder, suffix=".part", delete=False) as part:
-            part.write(encoded)
-        try:
-            os.replace(part.name, copy)
-        except OSError:
-            Path(part.name).unlink(missing_ok=True)
-        return encoded
+        except OSError as error:
+            if part is not None:
+                Path(part.name).unlink(missing_ok=True)
+            raise AttachmentError("attachment_storage_full" if disk_space.disk_full(error)
+                                  else "resource_unavailable") from None
 
 
-def _webm(data: bytes) -> bytes:
+def _webm(data: BinaryIO, output: BinaryIO) -> None:
     """VP9 video (and Opus sound, if any) of an MP4 or QuickTime video, encoded in-process by PyAV."""
     import av
     from fractions import Fraction
 
-    output = io.BytesIO()
     try:
-        with av.open(io.BytesIO(data), metadata_errors="ignore") as source:
+        with av.open(data, metadata_errors="ignore") as source:
             if not source.streams.video:
                 raise AttachmentError("not_found")
             video = source.streams.video[0]
@@ -767,7 +980,7 @@ def _webm(data: bytes) -> bytes:
                     target.mux(voice.encode(None))
     except av.error.FFmpegError:
         raise AttachmentError("not_found") from None
-    return output.getvalue()
+
 
 @dataclass
 class _Upload:

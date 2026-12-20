@@ -211,6 +211,14 @@ it.
 - **Long chats on a ChatGPT plan** - each reply kept a list of what every earlier item used, which nothing reads. A long
   chat saved it again at every step; without it, one fell from 56 MB to 12 MB and saves and opens several times
   faster. Older chats shrink the next time you use them. (#1601)
+- **Videos and sound start at once** - a video plays while it loads, and moving in it reads only the part you go to.
+  Before, all of it was read first: 4 to 5 seconds for one of 96 MB. (#1603)
+- **Pictures and long file lists** - small previews are made once and kept with the file, and deleted with it. A chat with
+  thousands of files lists them at once after a start. (#1603)
+- **Long chats stay quick** - typing, watching an answer being written and scrolling up no longer slow down as a chat
+  grows. Older messages come in about half the time, and Home opens with fewer requests. (#1604)
+- **A chat opens at its end** - one whose latest messages are very long could open some messages above its newest one.
+  (#1604)
 - **/skills opens the Skills list** - typed in a chat, it flashed the list and closed it again. (#1600)
 - **Enter while a file uploads** - the message no longer goes without the file. Row-Bot says it's still uploading and
   keeps what you typed. (#1600)

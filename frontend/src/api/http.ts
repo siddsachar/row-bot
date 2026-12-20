@@ -4090,14 +4090,6 @@ export class HttpTransport implements ClientTransport {
   download(reference: string, signal?: AbortSignal) {
     return wire.readAttachment(this.base, this.session(), reference, signal);
   }
-  attachmentWebm(reference: string, signal?: AbortSignal) {
-    return wire.readAttachmentWebm(
-      this.base,
-      this.session(),
-      reference,
-      signal,
-    );
-  }
   attachmentThumbnail(reference: string, signal?: AbortSignal) {
     return wire.readAttachmentThumbnail(
       this.base,
@@ -4117,12 +4109,13 @@ export class HttpTransport implements ClientTransport {
   createSaveOffer(body: wire.SaveOfferRequest, signal?: AbortSignal) {
     return wire.createSaveOffer(this.base, this.session(), body, signal);
   }
-  attachmentFrame(reference: string, signal?: AbortSignal) {
+  attachmentFrame(reference: string, signal?: AbortSignal, webm = false) {
     return wire.createAttachmentFrame(
       this.base,
       this.session(),
       reference,
       signal,
+      webm,
     );
   }
   saveAttachmentExport(reference: string, signal?: AbortSignal) {
