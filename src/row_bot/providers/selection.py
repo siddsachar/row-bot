@@ -707,12 +707,14 @@ def format_model_choice_label(
     display_name: str | None = None,
     *,
     include_icon: bool = True,
+    provider_label: str | None = None,
 ) -> str:
+    """``provider_label`` is the provider's name when the caller has it: finding it reads the saved settings."""
     provider = str(provider_id or "local")
     name = str(display_name or model_id or "").strip() or str(model_id or "")
     icon = provider_icon_label(provider) if include_icon else ""
     prefix = f"{icon} " if icon else ""
-    return f"{prefix}{name} - {provider_display_label(provider)}"
+    return f"{prefix}{name} - {provider_display_label(provider) if provider_label is None else provider_label}"
 
 
 def _model_choice_option_for_value(
