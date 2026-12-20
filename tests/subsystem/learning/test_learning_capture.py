@@ -176,6 +176,7 @@ def test_the_writer_starts_again_after_the_system_could_not_start_it(learning_on
             writer.flush()
 
     assert writer.flush(5)
+    writer.shutdown(10)
 
 
 def test_learning_turned_off_mid_queue_drops_what_waits(writer, chats, learning_on):
