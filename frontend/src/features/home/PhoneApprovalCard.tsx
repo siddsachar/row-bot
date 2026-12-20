@@ -50,9 +50,8 @@ export default function PhoneApprovalCard({
       : 'Approval needed';
   const inline = Boolean(view && answersInline(view));
   // A payment's question is the heading and says it all: its card's lines stay on the card.
-  const reason = view?.payment
-    ? ''
-    : view?.reason?.trim() || (item.what === action ? '' : item.what);
+  const said = view?.payment ? '' : view?.reason?.trim() || item.what;
+  const reason = said === action ? '' : said;
 
   async function decide(decision: 'approve' | 'reject') {
     if (!view || busy || answered) return;
