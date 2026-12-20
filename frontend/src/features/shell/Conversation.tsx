@@ -1206,6 +1206,7 @@ export default function Conversation({
   function replaceSlashToken(
     token: { start: number; end: number },
     replacement = '',
+    refocus = true,
   ) {
     if (!id) return;
     const current = controller.getDraft(id);
@@ -1216,6 +1217,7 @@ export default function Conversation({
     const cursor = token.start + replacement.length;
     controller.setDraft(id, { ...current, text: next });
     setComposerCursor(cursor);
+    if (!refocus) return;
     requestAnimationFrame(() => {
       composerRef.current?.focus({ preventScroll: true });
       composerRef.current?.setSelectionRange(cursor, cursor);
@@ -1506,7 +1508,8 @@ export default function Conversation({
   ) {
     if (!id) return;
     if (command.handler_kind === 'open_skills') {
-      replaceSlashToken(token);
+      // The list takes the keyboard, and closes when the message box takes it back.
+      replaceSlashToken(token, '', false);
       setSkillsOpen(true);
       return;
     }
