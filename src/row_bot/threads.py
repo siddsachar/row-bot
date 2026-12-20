@@ -2263,6 +2263,17 @@ def _checkpoint_config_thread_id(config: dict | None) -> str:
     return str(configurable.get("thread_id") or "")
 
 
+def _drop_usage_attribution(checkpoint: object) -> None:
+    """Take ChatGPT's per-item usage out of replies saved before ``token_usage_to_keep``, so a long chat
+    shrinks the next time it is used. Nothing reads it."""
+    values = checkpoint.get("channel_values") if isinstance(checkpoint, dict) else None
+    messages = values.get("messages") if isinstance(values, dict) else None
+    for message in messages if isinstance(messages, list) else ():
+        usage = (getattr(message, "response_metadata", None) or {}).get("token_usage")
+        if isinstance(usage, dict):
+            usage.pop("attribution", None)
+
+
 class _DeletionAwareSqliteSaver(SqliteSaver):
     """Block checkpoint writes while the deletion service owns a thread id."""
 
@@ -2271,6 +2282,7 @@ class _DeletionAwareSqliteSaver(SqliteSaver):
         with checkpoint_mutation(thread_id):
             if _thread_write_blocked(thread_id):
                 return config
+            _drop_usage_attribution(checkpoint)
             written = super().put(config, checkpoint, metadata, new_versions)
             self._drop_superseded(written)
             return written

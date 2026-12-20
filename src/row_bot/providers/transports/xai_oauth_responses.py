@@ -15,7 +15,7 @@ from langchain_core.runnables import Runnable
 from pydantic import Field, PrivateAttr
 
 from row_bot.cancellation import current_cancellation_scope
-from row_bot.prompt_cache import usage_metadata_from_provider_usage
+from row_bot.prompt_cache import token_usage_to_keep, usage_metadata_from_provider_usage
 from row_bot.providers import xai_oauth as xai_auth
 from row_bot.providers.cache_affinity import conversation_cache_key
 from row_bot.providers.transports.responses_reasoning import (
@@ -770,7 +770,7 @@ def _response_metadata_from_events(events: list[dict[str, Any]]) -> dict[str, An
         metadata: dict[str, Any] = {"response_id": response.get("id") or ""}
         usage = response.get("usage")
         if isinstance(usage, dict):
-            metadata["token_usage"] = dict(usage)
+            metadata["token_usage"] = token_usage_to_keep(usage)
         if isinstance(response.get("status"), str):
             metadata["status"] = response["status"]
         if isinstance(response.get("incomplete_details"), dict):

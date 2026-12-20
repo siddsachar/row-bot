@@ -275,6 +275,8 @@ async def _performance_monitor_loop(
 
 
 def _log_memory_snapshot(label: str | None = None) -> None:
+    """Log this process's memory. Python's own thread count: the system's (psutil's ``num_threads``) reads
+    every process on Windows without letting another thread run, and stopped the app for seconds to a minute."""
     try:
         import psutil
 
@@ -286,14 +288,14 @@ def _log_memory_snapshot(label: str | None = None) -> None:
                 label,
                 mem.rss / (1024 * 1024),
                 mem.vms / (1024 * 1024),
-                proc.num_threads(),
+                threading.active_count(),
             )
         else:
             logger.info(
                 "perf: memory rss=%.1fMB vms=%.1fMB threads=%d",
                 mem.rss / (1024 * 1024),
                 mem.vms / (1024 * 1024),
-                proc.num_threads(),
+                threading.active_count(),
             )
     except Exception:
         logger.debug("Memory snapshot unavailable", exc_info=True)

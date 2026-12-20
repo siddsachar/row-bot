@@ -17,7 +17,7 @@ from langchain_core.runnables import Runnable
 from pydantic import Field, model_validator
 
 from row_bot.cancellation import current_cancellation_scope
-from row_bot.prompt_cache import conversation_cache_ttl, usage_metadata_from_provider_usage
+from row_bot.prompt_cache import conversation_cache_ttl, token_usage_to_keep, usage_metadata_from_provider_usage
 from row_bot.providers import sampling_presets
 from row_bot.providers.capabilities import PROMPT_CACHE_ROUTE_REQUESTY, prompt_cache_route
 from row_bot.providers.model_visibility import is_personal_model_endpoint
@@ -1801,7 +1801,7 @@ def _response_metadata(payload: dict[str, Any]) -> dict[str, Any]:
         metadata["model"] = payload["model"]
     usage = payload.get("usage")
     if isinstance(usage, dict):
-        metadata["token_usage"] = usage
+        metadata["token_usage"] = token_usage_to_keep(usage)
     finish_reason = _first_choice(payload).get("finish_reason") or payload.get("stop_reason")
     if isinstance(finish_reason, str) and finish_reason:
         metadata["finish_reason"] = finish_reason
