@@ -212,8 +212,8 @@ once.
 - **Long chats on a ChatGPT plan** - each reply kept a list of what every earlier item used, which nothing reads. A long
   chat saved it again at every step; without it, one fell from 56 MB to 12 MB and saves and opens several times
   faster. Older chats shrink the next time you use them. (#1601)
-- **A video that arrives moves nothing** - in the Video panel the player and its buttons keep their place from the start. Before,
-  the cards under it jumped as it loaded, and a click could miss. (#1608, #1612)
+- **A video that arrives moves nothing** - in the Video panel the player and its buttons keep their place from the
+  start. Before, the cards under it jumped as it loaded, and a click could miss. (#1608, #1612)
 - **Videos and sound start at once** - a video plays while it loads, and moving in it reads only the part you go to.
   Before, all of it was read first: 4 to 5 seconds for one of 96 MB. (#1603)
 - **Pictures and long file lists** - small previews are made once and kept with the file, and deleted with it. A chat with
