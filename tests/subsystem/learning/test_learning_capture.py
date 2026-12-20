@@ -165,6 +165,19 @@ def test_the_turn_never_waits_on_the_writer(learning_on, clock, chats, monkeypat
     writer.shutdown()
 
 
+def test_the_writer_starts_again_after_the_system_could_not_start_it(learning_on, clock, chats, monkeypatch):
+    def refused(_thread):
+        raise RuntimeError("can't start new thread")
+
+    writer = Capture(clock=clock, lookup=chats)
+    with monkeypatch.context() as patch:
+        patch.setattr(threading.Thread, "start", refused)
+        with pytest.raises(RuntimeError):
+            writer.flush()
+
+    assert writer.flush(5)
+
+
 def test_learning_turned_off_mid_queue_drops_what_waits(writer, chats, learning_on):
     turn = _turn(writer, chats)
     writer.model_call(turn, messages=_request("Hello"), response=AIMessage(content="Hi"))
