@@ -176,3 +176,21 @@ def test_a_long_run_keeps_only_its_newest_checkpoints_and_still_resumes(data_dir
     assert final[6].content == "approved yes"
     assert counts("workflow-chat") == (threads.CHECKPOINTS_KEPT, 0)
     assert counts("other-chat") == other_before
+
+
+def test_the_memory_log_never_asks_the_system_for_a_thread_count(monkeypatch, caplog):
+    """On Windows that reads every process while nothing else in the app can run: it stopped it for up to a
+    minute, every minute."""
+    import psutil
+
+    import row_bot.stability as stability
+
+    def whole_system(self):
+        raise AssertionError("the memory log read every process")
+
+    monkeypatch.setattr(psutil.Process, "num_threads", whole_system)
+    with caplog.at_level("INFO", logger="row_bot.stability"):
+        stability._log_memory_snapshot()
+        stability._log_memory_snapshot("before")
+
+    assert [record.message.split(" rss=")[0] for record in caplog.records] == ["perf: memory", "perf: snapshot before"]
