@@ -209,7 +209,7 @@ jobs:
       - name: Install Linux runtime libraries
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libgl1 libegl1 libgl1-mesa-dri libglib2.0-0 libxcb-cursor0
+          sudo apt-get install -y --no-install-recommends libgl1 libegl1 libglib2.0-0 libxcb-cursor0
 
       - name: Start a virtual sound device
         # Firefox starts no audio without one, so its voice specs waited on "connecting".

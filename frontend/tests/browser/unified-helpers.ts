@@ -955,3 +955,10 @@ export async function headerAction(page: Page, name: string): Promise<Locator> {
     .click();
   return menu;
 }
+
+/** Whether this browser can draw the living Buddy (a build machine's Firefox has no WebGL). */
+export function drawsBuddy(page: Page): Promise<boolean> {
+  return page.evaluate(
+    () => document.createElement('canvas').getContext('webgl2') !== null,
+  );
+}

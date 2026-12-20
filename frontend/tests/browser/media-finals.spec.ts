@@ -317,8 +317,14 @@ test('a video made end to end: its draft shows for review, the change is present
   const context = page.getByRole('complementary', {
     name: 'Conversation details',
   });
-  if (!(await context.isVisible()))
-    await headerAction(page, 'Conversation details');
+  // Right after a change of width the panel may still be on its way.
+  await expect(async () => {
+    if (!(await context.isVisible()))
+      await headerAction(page, 'Conversation details');
+    await expect(context).toBeVisible({ timeout: 2000 });
+    await page.waitForTimeout(500);
+    expect(await context.isVisible()).toBe(true);
+  }).toPass({ timeout: 20_000 });
   const outputs = context.getByRole('region', { name: 'Outputs' });
   const made = outputs.getByRole('list', { name: 'Outputs' });
   await expect(made.getByRole('listitem')).toHaveCount(2);

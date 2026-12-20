@@ -47,12 +47,6 @@ const chromiumLaunch = {
     '--js-flags=--expose-gc',
   ],
 };
-const engineLaunch = {
-  chromium: chromiumLaunch,
-  // A build machine has no graphics card: draw Buddy in software.
-  firefox: { firefoxUserPrefs: { 'webgl.force-enabled': true } },
-  webkit: {},
-};
 const chromiumChannel = process.env.ROW_BOT_BROWSER_CHANNEL
   ? { channel: process.env.ROW_BOT_BROWSER_CHANNEL }
   : {};
@@ -151,7 +145,7 @@ const allProjects = [
           hasTouch: touch,
           isMobile: engine === 'firefox' ? false : touch,
           ...(engine === 'chromium' ? chromiumChannel : {}),
-          launchOptions: engineLaunch[engine],
+          launchOptions: engine === 'chromium' ? chromiumLaunch : {},
         },
       })),
     ),

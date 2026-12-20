@@ -13,6 +13,7 @@ test.beforeEach(async ({ context, page }) => {
   await blockFixtureServiceWorkers(context);
   await page.addInitScript(() => {
     const mic = { acquired: 0, stopped: 0 };
+    const held: MediaStreamTrack[] = [];
     Object.assign(window, { __liveMic: mic });
     Object.defineProperty(navigator, 'mediaDevices', {
       configurable: true,
@@ -27,6 +28,8 @@ test.beforeEach(async ({ context, page }) => {
           tone.connect(gain).connect(out);
           tone.start();
           for (const track of out.stream.getTracks()) {
+            // Held here: WebKit forgets a replaced stop() once nothing holds the track.
+            held.push(track);
             const stop = track.stop.bind(track);
             track.stop = () => {
               mic.stopped++;

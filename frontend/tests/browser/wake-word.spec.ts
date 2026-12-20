@@ -12,6 +12,7 @@ test.beforeEach(async ({ context, page }) => {
   await blockFixtureServiceWorkers(context);
   await page.addInitScript(() => {
     const mic = { level: 0, acquired: 0, stopped: 0 };
+    const held: MediaStreamTrack[] = [];
     Object.assign(window, {
       __voiceMic: {
         state: mic,
@@ -37,6 +38,8 @@ test.beforeEach(async ({ context, page }) => {
           tone.start();
           const timer = setInterval(() => (gain.gain.value = mic.level), 10);
           for (const track of out.stream.getTracks()) {
+            // Held here: WebKit forgets a replaced stop() once nothing holds the track.
+            held.push(track);
             const stop = track.stop.bind(track);
             track.stop = () => {
               mic.stopped++;
