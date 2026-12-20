@@ -161,7 +161,8 @@ test('the post is edited on its card: the text against the account’s limit, a 
     name: 'Approval required: Post to X as @rowbot_ai?',
   });
   await expect(card.getByText(/Row-Bot 5\.3 is out\./)).toBeVisible();
-  await card.getByRole('button', { name: 'Edit the post' }).click();
+  await card.getByRole('button', { name: 'More choices' }).click();
+  await page.getByRole('menuitem', { name: 'Edit the post' }).click();
   const text = card.getByRole('textbox', {
     name: 'Edit the post as @rowbot_ai',
   });

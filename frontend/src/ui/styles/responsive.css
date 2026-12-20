@@ -508,8 +508,7 @@
   }
   /* Approval decisions and turn notices keep the touch floor too. */
   .approval-card-actions .button,
-  .turn-notice-actions .button,
-  .approval-card-allow.button {
+  .turn-notice-actions .button {
     min-height: 44px;
   }
 }

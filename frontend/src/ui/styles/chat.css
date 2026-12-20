@@ -1634,22 +1634,14 @@ button.conversation-waiting-chip:hover {
   border-color: color-mix(in srgb, currentColor 35%, transparent);
   background: transparent;
 }
-/* An approval reads top to bottom: what, why, then the decision row with
-   the chat-wide allowance set apart at its start. */
+/* An approval reads top to bottom: what, why, then the decision row: Deny and
+   Approve, with everything else quiet before them. */
 .approval-card {
   grid-template-columns: 20px minmax(0, 1fr);
 }
 .approval-card .approval-card-actions {
   grid-column: 2 / -1;
   margin-top: 6px;
-}
-.approval-card-allow.button {
-  order: -1;
-  margin-inline-end: auto;
-  min-height: 28px;
-  padding: 0 4px;
-  color: var(--text-muted);
-  font-size: var(--text-12);
 }
 /* A phone: Deny and Approve share the card's width, a thumb's reach each;
    More choices and Details sit quietly beneath (D4). The details sheet
@@ -1660,12 +1652,20 @@ button.conversation-waiting-chip:hover {
   gap: 2px;
 }
 .approval-card-decide {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  display: flex;
   gap: 8px;
 }
+[data-layout='phone'] .approval-card-decide,
+.approval-detail .approval-card-decide {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+[data-layout='phone'] > .approval-card-more {
+  order: 1;
+}
 /* A longer answer ("I’ve checked, pay again") wraps inside its half, never past it. */
-.approval-card-decide .button {
+[data-layout='phone'] .approval-card-decide .button,
+.approval-detail .approval-card-decide .button {
   justify-content: center;
   min-height: 44px;
   white-space: normal;

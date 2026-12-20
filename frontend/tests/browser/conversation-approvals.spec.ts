@@ -146,8 +146,11 @@ test('an ordinary action may be allowed for the rest of the chat', async ({
   await expect(card).toContainText(
     'Outside the workspace: D:/Videos/trip/cut-list.txt',
   );
-  const allow = card.getByRole('button', { name: /Allow in this chat/ });
+  // Deny and Approve stand alone; the allowance is among More choices.
+  await card.getByRole('button', { name: 'More choices', exact: true }).click();
+  const allow = page.getByRole('menuitem', { name: 'Allow in this chat' });
   await expect(allow).toBeVisible();
+  await page.keyboard.press('Escape');
   await views(page, info, 'allow-in-this-chat-card');
   await page.setViewportSize(PHONE);
   // A phone keeps Deny and Approve side by side, one thumb each, and the
@@ -162,9 +165,7 @@ test('an ordinary action may be allowed for the rest of the chat', async ({
   expect(deny!.height).toBeGreaterThanOrEqual(44);
   await views(page, info, 'allow-in-this-chat-card-phone');
   await card.getByRole('button', { name: 'More choices', exact: true }).click();
-  await expect(
-    page.getByRole('menuitem', { name: 'Allow in this chat' }),
-  ).toBeVisible();
+  await expect(allow).toBeVisible();
   await page.keyboard.press('Escape');
   await page.setViewportSize({ width: 1280, height: 900 });
   // Answer it: an approval left waiting shows in every later spec's sidebar and Buddy.
@@ -365,9 +366,9 @@ test('the reviewer’s decisions are visible but quiet', async ({
     'The reviewer asked you: You asked to tidy the notes, not to delete any.',
   );
   // Already on Auto: nothing to switch to.
-  await expect(
-    card.getByRole('button', { name: 'Use Auto in this chat' }),
-  ).toHaveCount(0);
+  await expect(card.getByRole('button', { name: 'More choices' })).toHaveCount(
+    0,
+  );
   await views(page, info, 'reviewer-asked-card');
   await page.setViewportSize(PHONE);
   await views(page, info, 'reviewer-asked-card-phone');

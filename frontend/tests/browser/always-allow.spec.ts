@@ -82,25 +82,15 @@ for (const size of ['desktop', 'phone'] as const) {
       });
       await expect(card).toContainText('npm test', { timeout: 15_000 });
 
-      if (size === 'desktop') {
-        const always = card.getByRole('button', { name: 'Always allow…' });
-        await always.hover();
-        await expect(
-          page.getByRole('tooltip').filter({ hasText: 'from now on' }),
-        ).toBeVisible();
-        await shoot(page, info, 'always-allow-card');
-        await always.click();
-      } else {
-        await shoot(page, info, 'always-allow-card');
-        await card
-          .getByRole('button', { name: 'More choices', exact: true })
-          .click();
-        const item = page.getByRole('menuitem', { name: /Always allow…/ });
-        await expect(item).toBeVisible();
-        // An open menu hides the rest of the page from assistive technology: pictures only.
-        await pictures(page, info, 'always-allow-card-menu');
-        await item.click();
-      }
+      await shoot(page, info, 'always-allow-card');
+      await card
+        .getByRole('button', { name: 'More choices', exact: true })
+        .click();
+      const item = page.getByRole('menuitem', { name: /Always allow…/ });
+      await expect(item).toContainText('from now on');
+      // An open menu hides the rest of the page from assistive technology: pictures only.
+      await pictures(page, info, 'always-allow-card-menu');
+      await item.click();
 
       const sheet = page.getByRole('dialog', { name: 'Always allow this?' });
       await expect(sheet).toContainText('Always allow npm test in row-bot');

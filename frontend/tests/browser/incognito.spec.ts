@@ -333,9 +333,9 @@ test('in an incognito chat Row-Bot asks before it saves to memory, with the exac
   const card = page.getByRole('complementary', { name: SAVE_CARD });
   await expect(card.getByRole('button', { name: /^Save/ })).toBeEnabled();
   await expect(card).toContainText('Coffee: I take it black, no sugar.');
-  await expect(
-    card.getByRole('button', { name: 'Use Auto in this chat' }),
-  ).toHaveCount(0);
+  await expect(card.getByRole('button', { name: 'More choices' })).toHaveCount(
+    0,
+  );
 
   await everywhere(page, info, 'save-card', async () => {
     await hideNavigation(page);

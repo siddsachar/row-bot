@@ -143,7 +143,8 @@ it.
 
 - **Download leads when nothing is running** - with no model server on this computer, setup opens on Row-Bot's own
   download, with the model that fits. It says how long the download takes and offers a quicker start with a smaller
-  model. (#1436, #1432)
+  model. Ollama, LM Studio, vLLM and your own llama.cpp server wait under "Other ways to run models". (#1436, #1432,
+  #1598)
 - **"Waiting for the model…"** - a local model's first answer can take a minute. The chat now says it's waiting for
   the model instead of "Thinking…". (#1433)
 - **A window that can only look says so** - setup says up front when the window can't download or sign in, and how to
@@ -168,6 +169,9 @@ it.
   more cards for that sandbox, so commands it approves there run on this computer without asking. Real payments still
   ask you. Say no and each request comes to you, as before. To take a yes back, choose **Stop Row-Bot using it** in
   the sandbox's menu. What you say no to isn't asked again until you write in the chat. (#1583)
+- **Simpler approval cards** - Deny and Approve stand alone, with Details beside them. Every other choice, such as
+  "Allow in this chat", is under More with a line that says what it does, and the card names the risk only when it's
+  high. (#1598)
 - **Return on phones** - in every message box, Home's too, the phone keyboard's Return key adds a new line and the Send
   button sends. Phones with a stylus, and Home's box on any phone, still showed Send.
 - **Skills out of the way** - Row-Bot finds the right skill by itself, so the message box no longer suggests skills or

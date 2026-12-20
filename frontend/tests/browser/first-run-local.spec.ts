@@ -91,10 +91,13 @@ test('with nothing running here, setup leads with Row-Bot’s download, open and
   });
   await expect(download).toBeVisible();
   await expect(download).toHaveClass(/primary/);
-  await expect(ways.getByRole('listitem').nth(1)).toHaveAttribute(
-    'data-way',
-    'ollama',
-  );
+  // The other ways wait, folded, under it.
+  const ollama = page.getByRole('button', { name: 'Set up Ollama' });
+  await expect(ollama).toBeHidden();
+  const others = page.getByText('Other ways to run models');
+  await others.click();
+  await expect(ollama).toBeVisible();
+  await others.click();
   await screenshot(page, testInfo, 'lead-with-download');
   await accessibility(page, testInfo, 'lead-with-download-axe');
   await assertNoOverflow(page);

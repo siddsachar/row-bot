@@ -1702,7 +1702,10 @@ it('Review shows each post or email waiting to go out in full, sets one aside, a
     name: 'Approval required: Send an email to Riverside Flour?',
   });
 
-  fireEvent.click(within(post).getByRole('button', { name: 'Not now' }));
+  await userEvent.click(
+    within(post).getByRole('button', { name: 'More choices' }),
+  );
+  await userEvent.click(screen.getByRole('menuitem', { name: 'Not now' }));
   expect(within(review).getAllByRole('complementary')).toHaveLength(1);
   expect(
     screen.getByRole('button', { name: /1 set aside · Show/ }),

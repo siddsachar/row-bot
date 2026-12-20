@@ -1156,6 +1156,9 @@
   background: var(--surface);
   list-style: none;
 }
+.local-ways-others > .disclosure-body {
+  padding: 8px 0 0;
+}
 /* Setup's lead when nothing runs here yet (launch P1-3). */
 .local-way-text .local-way-tag {
   margin-inline-start: 8px;

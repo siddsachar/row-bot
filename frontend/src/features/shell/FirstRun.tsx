@@ -384,6 +384,7 @@ function LocalPanel({
       <LocalWays
         from="setup"
         lead={nothingFound}
+        othersOpen={runtime?.state === 'installed'}
         ollama={<OllamaPanel runtime={runtime} inDocker={inDocker} />}
         ollamaStatus={ollamaWords(runtime, inDocker)}
         download={

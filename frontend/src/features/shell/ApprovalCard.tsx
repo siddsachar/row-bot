@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react';
 import {
   CircleDollarSign,
+  Clock,
   FlaskConical,
   Folder,
   HatGlasses,
   Infinity as AlwaysIcon,
+  MessageSquare,
   Pencil,
   Power,
   Settings2,
@@ -704,12 +706,13 @@ export default function ApprovalCard({
   );
   // Auto never answers what a sandbox asks for.
   const offersAuto = Boolean(onAllowInChat) && !view?.sandbox;
-  // On a phone the choices beyond Deny and Approve, each saying what it does.
+  // The choices beyond Deny and Approve, each saying what it does.
   const moreChoices: MenuAction[] = [
     ...(onLater
       ? [
           {
             label: 'Not now',
+            icon: <Clock size={16} />,
             description: 'It keeps waiting under Needs you',
             onSelect: onLater,
           },
@@ -720,7 +723,9 @@ export default function ApprovalCard({
           {
             label: 'Edit the post',
             icon: <Pencil size={16} />,
-            onSelect: () => setEditing(true),
+            onSelect: () => undefined,
+            // Once the menu has let go of the keyboard, so the text takes it.
+            afterClose: () => setEditing(true),
           },
         ]
       : []),
@@ -729,6 +734,7 @@ export default function ApprovalCard({
           {
             label: 'Allow in this chat',
             description: ALLOW_IN_CHAT,
+            icon: <MessageSquare size={16} />,
             onSelect: () => void resolve('approve', false, 'chat'),
           },
         ]
@@ -748,6 +754,7 @@ export default function ApprovalCard({
           {
             label: 'Use Auto in this chat',
             description: AUTO_IN_CHAT,
+            icon: <ShieldCheck size={16} />,
             onSelect: () => void resolve('approve', true),
           },
         ]
@@ -1033,7 +1040,7 @@ export default function ApprovalCard({
               reason={view.reviewer_reason || hint?.reviewer_reason}
             />
             <div className="approval-card-facts">
-              {RISK[risk] && !payment && (
+              {(risk === 'high' || risk === 'critical') && !payment && (
                 <small className="approval-card-meta">{RISK[risk]}</small>
               )}
               {view.requested_at && (
@@ -1043,84 +1050,29 @@ export default function ApprovalCard({
               )}
             </div>
           </div>
-          {phone ? (
-            <div
-              className="approval-card-actions"
-              data-layout="phone"
-              hidden={editing}
-            >
-              <div className="approval-card-decide">
-                {deny}
-                {approve}
-              </div>
-              <div className="approval-card-more">
-                {moreChoices.length > 0 && (
-                  <Menu
-                    label="More choices"
-                    variant="ghost"
-                    disabled={settled}
-                    actions={moreChoices}
-                  />
-                )}
-                {details}
-              </div>
-            </div>
-          ) : (
-            <div className="approval-card-actions" hidden={editing}>
-              {onLater && (
-                <Button variant="ghost" disabled={settled} onClick={onLater}>
-                  Not now
-                </Button>
-              )}
-              {canEditPost && (
-                <IconButton
-                  label="Edit the post"
-                  disabled={settled}
-                  onClick={() => setEditing(true)}
-                >
-                  <Pencil size={16} aria-hidden />
-                </IconButton>
-              )}
-              {view.rule_eligible && (
-                <Hint label={`Always allow… ${ALWAYS_ALLOW}`}>
-                  <IconButton
-                    label="Always allow…"
-                    tooltip={false}
-                    disabled={settled}
-                    onClick={openAlwaysAllow}
-                  >
-                    <AlwaysIcon size={16} aria-hidden />
-                  </IconButton>
-                </Hint>
-              )}
+          <div
+            className="approval-card-actions"
+            data-layout={phone ? 'phone' : undefined}
+            hidden={editing}
+          >
+            <div className="approval-card-more">
               {details}
+              {moreChoices.length > 0 && (
+                <Menu
+                  label="More choices"
+                  variant="ghost"
+                  disabled={settled}
+                  actions={moreChoices}
+                >
+                  More
+                </Menu>
+              )}
+            </div>
+            <div className="approval-card-decide">
               {deny}
               {approve}
-              {view.repeatable && (
-                <Hint label={ALLOW_IN_CHAT}>
-                  <Button
-                    variant="ghost"
-                    disabled={settled}
-                    onClick={() => void resolve('approve', false, 'chat')}
-                  >
-                    Allow in this chat
-                  </Button>
-                </Hint>
-              )}
-              {offersAuto && (
-                <Hint label={AUTO_IN_CHAT}>
-                  <Button
-                    variant="ghost"
-                    className="approval-card-allow"
-                    disabled={settled}
-                    onClick={() => void resolve('approve', true)}
-                  >
-                    Use Auto in this chat
-                  </Button>
-                </Hint>
-              )}
             </div>
-          )}
+          </div>
         </>
       ) : (
         <div className="approval-card-context">
