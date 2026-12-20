@@ -353,8 +353,6 @@
 }
 
 /* Typing in the Ask box: the keyboard takes the tab bar's place, as in a chat. */
-:root[data-virtual-keyboard]
-  .workspace:has(.phone-ask-input:focus)
-  .phone-tabs {
+:root[data-virtual-keyboard][data-phone-asking] .workspace .phone-tabs {
   display: none;
 }

@@ -1,5 +1,5 @@
 import type { ConversationView, TypedConversationList } from '../../api/types';
-import { parseTimestamp } from '../../ui/format';
+import { dateFormat, parseTimestamp } from '../../ui/format';
 
 /** The sidebar type filter; "all" shows every top-level conversation. */
 export type ConversationType =
@@ -107,8 +107,7 @@ export function shortTime(value: string | undefined, now = new Date()): string {
   const date = parseTimestamp(value);
   if (!date) return '';
   const group = recencyGroup(value, now);
-  return new Intl.DateTimeFormat(
-    undefined,
+  return dateFormat(
     group === 'today'
       ? { hour: 'numeric', minute: '2-digit' }
       : group === 'older'

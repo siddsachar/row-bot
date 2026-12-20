@@ -127,6 +127,11 @@
       "title": "Talk Reason",
       "type": "string"
     },
+    "wake_on": {
+      "default": false,
+      "title": "Wake On",
+      "type": "boolean"
+    },
     "wake_reason": {
       "default": "host_unavailable",
       "maxLength": 128,

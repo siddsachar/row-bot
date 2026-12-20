@@ -12317,6 +12317,8 @@ class DictationCapability(WireModel):
     # "Hey Row-Bot": "available" in the desktop app on this computer, or why not
     # (not_this_computer, wake_model_missing, host_unavailable).
     wake_reason: str = Field(default="host_unavailable", max_length=128)
+    # Whether the person has it on, where it can listen.
+    wake_on: bool = False
 
 
 class DictationStart(WireModel):

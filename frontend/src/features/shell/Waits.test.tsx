@@ -117,6 +117,23 @@ function setup(
   return { controller, taskEditSessions };
 }
 
+it('reads the list once for every part of the screen that shows it', async () => {
+  const { controller } = setup([CI]);
+  render(
+    <MemoryRouter>
+      <RuntimeContext.Provider
+        value={{ controller, platform: {} as ClientPlatform }}
+      >
+        <Waiting />
+      </RuntimeContext.Provider>
+    </MemoryRouter>,
+  );
+  expect(await screen.findAllByRole('button', { name: /Stop/ })).toHaveLength(
+    2,
+  );
+  expect(controller.waits).toHaveBeenCalledOnce();
+});
+
 it('shows what this conversation waits for, and Stop ends it (5.3.1)', async () => {
   const { controller } = setup([
     CI,

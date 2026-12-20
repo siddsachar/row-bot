@@ -243,7 +243,13 @@ export default function ComposerControls({
   /** The field the picker opens above in a one-line composer. */
   anchor?: RefObject<HTMLElement | null>;
 }) {
-  const state = useClientState();
+  const state = useClientState(
+    'workspace',
+    'selectedConversationId',
+    'status',
+    'handshake',
+    'conversation',
+  );
   const { controller } = useRuntime();
   const navigate = useNavigate();
   const attachHintId = useId();

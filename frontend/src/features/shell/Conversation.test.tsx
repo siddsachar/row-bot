@@ -7,6 +7,7 @@ import {
   within,
 } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import type { ComponentProps } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
   ApprovalView,
@@ -204,6 +205,23 @@ vi.mock('../../runtime', () => {
       selector(mock.state),
     useRuntime: () => runtime,
     useOptionalRuntime: () => runtime,
+  };
+});
+/** Each time React has to look at a message: it reads what its cards may do. */
+const looks = vi.hoisted(() => ({ messages: 0 }));
+vi.mock('./TranscriptMessage', async (original) => {
+  const real = await original<typeof import('./TranscriptMessage')>();
+  const { CardActionsContext } = await import('./TranscriptCards');
+  const { memo, useContext } = await import('react');
+  return {
+    ...real,
+    TranscriptMessage: memo(function Counted(
+      props: ComponentProps<typeof real.TranscriptMessage>,
+    ) {
+      useContext(CardActionsContext);
+      looks.messages += 1;
+      return <real.TranscriptMessage {...props} />;
+    }),
   };
 });
 vi.mock('../../ui/overlays', () => ({
@@ -5704,6 +5722,28 @@ it('offers neither action while a reply is under way (B5)', async () => {
   render(<Conversation onPanel={vi.fn()} />);
   expect(screen.queryByRole('button', { name: 'Fork from here' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Edit and resend' })).toBeNull();
+});
+
+it('leaves the messages alone while the person types below them', async () => {
+  idleConversation();
+  mock.state.earlierAvailable = false;
+  mock.state.projection = {
+    rows: Array.from({ length: 40 }, (_, index) => ({
+      id: `row-${index}`,
+      message_id: `message-${index}`,
+      role: index % 2 ? 'assistant' : 'user',
+      blocks: [{ type: 'text', text: `Message ${index}` }],
+    })),
+    generation: null,
+  } as unknown as Snapshot;
+  await act(async () => conversation());
+  const box = screen.getByRole('textbox', { name: 'Message' });
+  expect(screen.getByText('Message 39')).toBeInTheDocument();
+  looks.messages = 0;
+  for (const text of ['H', 'He', 'Hel', 'Hell', 'Hello'])
+    await act(async () => fireEvent.change(box, { target: { value: text } }));
+  expect(box).toHaveValue('Hello');
+  expect(looks.messages).toBe(0);
 });
 
 describe('composer keys', () => {

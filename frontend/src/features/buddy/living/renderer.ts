@@ -1,3 +1,4 @@
+import { canvasSize, type CanvasSize } from './canvas-size';
 import { boneTransforms, type Pose } from './pose';
 import { PATCH_IDS, type BuiltRig, type PatchId } from './rig';
 
@@ -226,6 +227,7 @@ export class BuddyRenderer {
   private readonly count: number;
   private readonly patchSlots: { id: PatchId; at: number[]; uv: number[] }[];
   private readonly buffers: WebGLBuffer[] = [];
+  private readonly size: CanvasSize;
 
   constructor(
     readonly canvas: HTMLCanvasElement,
@@ -242,6 +244,7 @@ export class BuddyRenderer {
     });
     if (!gl) throw new Error('buddy_webgl2_unavailable');
     this.gl = gl;
+    this.size = canvasSize(canvas);
     this.character = compile(gl, CHARACTER_VERTEX, CHARACTER_FRAGMENT);
     this.fx = compile(gl, FX_VERTEX, FX_FRAGMENT);
     this.cu = uniforms(gl, this.character, [
@@ -372,8 +375,9 @@ export class BuddyRenderer {
   /** Size the drawing buffer to the canvas's CSS box at the device's pixel ratio. */
   private resize() {
     const ratio = Math.min(window.devicePixelRatio || 1, 3);
-    const width = Math.max(1, Math.round(this.canvas.clientWidth * ratio));
-    const height = Math.max(1, Math.round(this.canvas.clientHeight * ratio));
+    const box = this.size.read();
+    const width = Math.max(1, Math.round(box.width * ratio));
+    const height = Math.max(1, Math.round(box.height * ratio));
     if (this.canvas.width !== width || this.canvas.height !== height) {
       this.canvas.width = width;
       this.canvas.height = height;
@@ -590,6 +594,7 @@ export class BuddyRenderer {
   }
 
   dispose() {
+    this.size.stop();
     const gl = this.gl;
     for (const buffer of this.buffers) gl.deleteBuffer(buffer);
     gl.deleteTexture(this.art);

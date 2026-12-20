@@ -225,7 +225,7 @@ function useWorkflowOf(conversationId: string, workflow: boolean) {
 }
 
 function WorkflowSection({ conversationId }: { conversationId: string }) {
-  const state = useClientState();
+  const state = useClientState('conversations');
   const navigate = useNavigate();
   const row = state.conversations.find(({ id }) => id === conversationId);
   const task = useWorkflowOf(conversationId, row?.category === 'workflow');
@@ -293,7 +293,7 @@ function chatLine(link: ConversationLinkView) {
 function ChatsSection({ conversationId }: { conversationId: string }) {
   const { controller } = useRuntime();
   const { notify } = useOverlay();
-  const state = useClientState();
+  const state = useClientState('conversations');
   const navigate = useNavigate();
   const [links, setLinks] = useState<ConversationLinkView[]>([]);
   const [readAt, setReadAt] = useState(0);

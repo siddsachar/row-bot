@@ -40,7 +40,7 @@ export function buddyStatus(snapshot: BuddySnapshot): {
 
 /** The conversation Buddy's status is about, when it isn't the one open. */
 function useElsewhere(conversationId: string) {
-  const state = useClientState();
+  const state = useClientState('selectedConversationId', 'conversations');
   if (conversationId === state.selectedConversationId) return null;
   const row = state.conversations.find((item) => item.id === conversationId);
   return row ? row.title || 'Untitled' : null;

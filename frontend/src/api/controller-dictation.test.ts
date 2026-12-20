@@ -176,3 +176,29 @@ it('validates transcript identity before allowing application', async () => {
   ).rejects.toMatchObject({ code: 'protocol_incompatible' });
   expect(client.getDraft(scope.conversationId).text).toBe('');
 });
+
+it('asks once what voice can do while several parts of the screen open', async () => {
+  const transport = new FixtureTransport();
+  const client = new ClientController(transport);
+  clients.push(client);
+  await client.start();
+  const value = { wake_reason: 'available' };
+  const ask = vi.fn(async () => value as never);
+  Object.assign(transport, { dictationCapability: ask });
+  const answers = await Promise.all([
+    client.dictationCapability(),
+    client.dictationCapability(undefined, true),
+    client.dictationCapability(undefined, true),
+  ]);
+  expect(answers).toEqual([value, value, value]);
+  expect(ask).toHaveBeenCalledOnce();
+  // One that must know what is true now still asks.
+  await client.dictationCapability();
+  expect(ask).toHaveBeenCalledTimes(2);
+  // A failed answer serves nobody else.
+  ask.mockRejectedValueOnce(new Error('offline'));
+  await expect(client.dictationCapability()).rejects.toThrow();
+  await expect(client.dictationCapability(undefined, true)).resolves.toEqual(
+    value,
+  );
+});

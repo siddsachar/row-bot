@@ -219,3 +219,21 @@ def test_model_status_reports_the_same_readiness(providers, tmp_path, monkeypatc
 
     assert (by_id["vendor/no-tools"].runtime_mode, by_id["vendor/no-tools"].runtime_state) == ("chat_only", "ready")
     assert (by_id["vendor/tools"].runtime_mode, by_id["vendor/tools"].runtime_state) == ("agent", "ready")
+
+
+def test_a_long_model_list_reads_the_saved_settings_once_per_provider(providers, monkeypatch):
+    """The Models page lists every model of a connected provider: hundreds of rows, a handful of providers."""
+    from row_bot.providers import custom
+
+    providers["openrouter"] = providers["openai"] = {"configured": True}
+    cloud = {f"vendor/{index}": _chat(True, provider=("openrouter", "openai")[index % 2]) for index in range(300)}
+    rows = list(_assess(cloud).values())
+    reads = []
+    real = custom.load_provider_config
+    monkeypatch.setattr(custom, "load_provider_config", lambda *args, **kwargs: reads.append(1) or real(*args, **kwargs))
+
+    options = model_catalog.picker_options(rows, "chat", favourites=())
+
+    assert len(options) == 300
+    assert {option["label"] for option in options} == {"Synthetic - OpenRouter", "Synthetic - OpenAI API"}
+    assert len(reads) <= 2

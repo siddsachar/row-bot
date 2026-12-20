@@ -65,7 +65,7 @@ export default function DocumentsPage({
     documentUploadOwner,
     documentProcessingOwner,
   } = useRuntime();
-  const state = useClientState();
+  const state = useClientState('handshake', 'conversations');
   const notify = useNotify();
   const overlay = useOptionalOverlay();
   const session = state.handshake?.client_session_id ?? '';
