@@ -44,8 +44,10 @@ class _LocalEmbeddingLane:
         future: Future = Future()
         with self._lock:
             if self._thread is None:
-                self._thread = threading.Thread(target=self._run, name="row-bot-local-embedding", daemon=True)
-                self._thread.start()
+                # Kept only once it runs: after one the system couldn't start, every call would wait forever.
+                thread = threading.Thread(target=self._run, name="row-bot-local-embedding", daemon=True)
+                thread.start()
+                self._thread = thread
         self._calls.put((future, function, args))
         return future
 

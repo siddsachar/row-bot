@@ -632,8 +632,9 @@ class Capture:
                 self._data += 1
             self._cond.notify()
             if self._start_thread and self._thread is None and not self._stopping:
-                self._thread = threading.Thread(target=self._run, name="learning-capture", daemon=True)
-                self._thread.start()
+                thread = threading.Thread(target=self._run, name="learning-capture", daemon=True)
+                thread.start()
+                self._thread = thread  # Kept only once it runs: the next note tries again.
         return True
 
     def _take(self) -> list[Any]:
