@@ -1134,6 +1134,8 @@ def status_words(edit: VideoEdit) -> str:
 
 def view(edit: VideoEdit) -> dict[str, Any]:
     """The client's view of one edit."""
+    from row_bot.application.media_sizes import media_size
+
     fraction, received, total = progress(edit)
     return {
         "edit_id": edit.edit_id,
@@ -1152,6 +1154,7 @@ def view(edit: VideoEdit) -> dict[str, Any]:
         "media_ref": edit.media_ref or None,
         "mime_type": edit.mime_type or None,
         "size_bytes": edit.size_bytes or None,
+        **media_size(edit.media_ref, edit.mime_type),
         "frame_count": len(edit.frame_refs),
         "stopped_by": edit.stopped_by if edit.stopped_by in {"you", "agent", "conversation", "quit"} else "",
         "problem": edit.problem,

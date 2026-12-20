@@ -535,6 +535,10 @@ export default function VideoPanel({
             <video
               ref={player}
               src={url}
+              // Its space before the video says its own size: what's below never moves under the pointer.
+              style={{
+                aspectRatio: `auto ${view.edit?.width ?? 16} / ${view.edit?.height ?? 9}`,
+              }}
               onError={(event) => {
                 if (
                   !resumed(event.currentTarget, () =>
