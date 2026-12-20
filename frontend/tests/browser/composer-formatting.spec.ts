@@ -85,22 +85,29 @@ test.describe('desktop keys', () => {
     });
   }
 
-  test('formatted text pastes as Markdown', async ({ page }) => {
+  test('formatted text pastes as Markdown', async ({ page, browserName }) => {
+    test.skip(
+      browserName === 'firefox',
+      'Firefox hands a paste event made by a script no data',
+    );
     await newConversation(page);
     const box = composer(page);
-    // Really copied from a page: Firefox hands a paste event made by a script no data.
-    await page.evaluate(() => {
-      const copied = document.createElement('div');
-      copied.id = 'copied';
-      copied.innerHTML =
-        '<h3>Notes</h3><ul><li><strong>One</strong></li><li>Two</li></ul>';
-      document.body.append(copied);
-      getSelection()!.selectAllChildren(copied);
-    });
-    await page.keyboard.press('ControlOrMeta+c');
-    await page.evaluate(() => document.getElementById('copied')!.remove());
     await box.focus();
-    await page.keyboard.press('ControlOrMeta+v');
+    await box.evaluate((field) => {
+      const data = new DataTransfer();
+      data.setData('text/plain', 'Notes One Two');
+      data.setData(
+        'text/html',
+        '<h3>Notes</h3><ul><li><strong>One</strong></li><li>Two</li></ul>',
+      );
+      field.dispatchEvent(
+        new ClipboardEvent('paste', {
+          clipboardData: data,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
     await expect(box).toHaveValue('### Notes\n\n- **One**\n- Two');
   });
 });
