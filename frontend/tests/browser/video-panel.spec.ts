@@ -430,6 +430,12 @@ test('the cards under the player stay where they are when its video arrives', as
   await page.setViewportSize(DESKTOP);
   let arrive = () => {};
   const held = new Promise<void>((resolve) => (arrive = resolve));
+  let address = () => {};
+  const unsigned = new Promise<void>((resolve) => (address = resolve));
+  await page.route('**/api/v1/attachments/*/frame', async (route) => {
+    await unsigned;
+    await route.continue();
+  });
   await page.route('**/api/v1/attachment-frames/**', async (route) => {
     await held;
     await route.continue();
@@ -441,16 +447,26 @@ test('the cards under the player stay where they are when its video arrives', as
   const card = log.getByRole('group', { name: 'Launch demo · video' }).last();
   await card.getByRole('button', { name: 'Open' }).click();
   const panel = page.getByRole('region', { name: 'Launch demo video' });
+  const cards = panel.locator('.video-scenes-head');
+  await expect(cards).toBeVisible();
+  const top = () => cards.evaluate((head) => head.getBoundingClientRect().top);
+  // Its address not known yet: the player's tools hold their place, not usable yet.
+  const waiting = await top();
+  await expect(
+    panel.getByRole('button', { name: 'Download', exact: true }),
+  ).toBeDisabled();
+  address();
   const player = panel.getByLabel('Launch demo, version 2');
   await expect(player).toHaveAttribute('src', /attachment-frames/);
-  const height = () =>
-    player.evaluate((video) => video.getBoundingClientRect().height);
-  const before = await height();
+  expect(Math.abs((await top()) - waiting)).toBeLessThan(1);
   arrive();
   await expect
     .poll(() => player.evaluate((video: HTMLVideoElement) => video.videoWidth))
     .toBeGreaterThan(0);
-  expect(Math.abs((await height()) - before)).toBeLessThan(1);
+  await expect(
+    panel.getByRole('button', { name: 'Download', exact: true }),
+  ).toBeEnabled();
+  expect(Math.abs((await top()) - waiting)).toBeLessThan(1);
 });
 
 test('another shape says why it couldn’t be made, shows Making at once, also after a reload, and its file comes by itself', async ({
