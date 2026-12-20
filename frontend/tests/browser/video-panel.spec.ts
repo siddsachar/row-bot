@@ -43,7 +43,7 @@ test('a video Row-Bot made opens beside the chat as scenes, and an edit there is
 
   const panel = page.getByRole('region', { name: 'Launch demo video' });
   const player = panel.getByLabel('Launch demo, version 2');
-  await expect(player).toHaveAttribute('src', /^blob:/);
+  await expect(player).toHaveAttribute('src', /attachment-frames/);
   const scenes = panel.getByRole('list', { name: 'Storyboard' });
   await expect(scenes.getByRole('listitem')).toHaveCount(2);
   // Row-Bot's last change cut the intro: the panel marks that scene.
@@ -176,7 +176,10 @@ test('a video Row-Bot made opens beside the chat as scenes, and an edit there is
   // The player previews the edits live, before anything is made.
   const preview = panel.getByLabel('Preview of your edits');
   await expect(preview).toContainText('Scene 1 of 2');
-  await expect(preview.getByLabel('Scene 1')).toHaveAttribute('src', /^blob:/);
+  await expect(preview.getByLabel('Scene 1')).toHaveAttribute(
+    'src',
+    /attachment-frames/,
+  );
   await views(page, info, 'video-panel-preview', preview);
   await views(page, info, 'video-panel-edited', save);
 
@@ -372,7 +375,7 @@ test('a new video is a storyboard first: cards to approve and comment on, made o
   await expect(log).toContainText('Make the video "First snow" (vid-');
   await expect(panel.getByLabel(/^First snow, version 2$/)).toHaveAttribute(
     'src',
-    /^blob:/,
+    /attachment-frames/,
   );
   await expect(panel.getByRole('region', { name: 'Review' })).toContainText(
     'Ready to share',

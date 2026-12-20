@@ -6654,10 +6654,6 @@ export class ClientController {
       signal,
     );
   }
-  /** A video attachment as WebM, for a player that can't play its H.264 (G1). */
-  attachmentWebm(reference: string, signal?: AbortSignal) {
-    return this.query(() => this.transport.attachmentWebm?.(reference, signal));
-  }
   /** The composer's tile picture of an image attachment (B232). */
   attachmentThumbnail(reference: string, signal?: AbortSignal) {
     return this.query(() =>
@@ -6708,6 +6704,17 @@ export class ClientController {
       if (!this.transport.attachmentFrame)
         throw clientError({ code: 'capability_unavailable' });
       return this.transport.attachmentFrame(reference, current);
+    }, signal);
+  /**
+   * A video's or sound's address for a player, which reads only the parts it
+   * plays; `webm` is the video's WebM copy, for one that can't play its H.264 (G1).
+   */
+  mediaAddress = (reference: string, signal?: AbortSignal, webm = false) =>
+    this.authenticatedResult(async (current) => {
+      if (!this.transport.attachmentFrame)
+        throw clientError({ code: 'capability_unavailable' });
+      return (await this.transport.attachmentFrame(reference, current, webm))
+        .frame_url;
     }, signal);
   /** One file to save, offered by the server for the one save path (5.3.3). */
   saveOffer = (source: SaveOfferRequest['source'], signal?: AbortSignal) =>

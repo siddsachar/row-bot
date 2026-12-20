@@ -40,6 +40,12 @@ def _mp4_with_sound(size: tuple[int, int] = (322, 180), seconds: float = 1.0, fp
     return output.getvalue()
 
 
+def _webm(client, headers, reference: str):
+    """The WebM copy as a player gets it: its own address, then the file there."""
+    made = client.post(f"/api/v1/attachments/{reference}/frame", params={"as": "webm"}, headers=headers)
+    return client.get(made.json()["frame_url"]) if made.status_code == 200 else made
+
+
 @pytest.mark.slow  # Encodes a second of VP9 and Opus.
 def test_a_video_comes_as_vp9_and_opus_webm_made_once(service, monkeypatch):
     av = pytest.importorskip("av")
@@ -50,7 +56,7 @@ def test_a_video_comes_as_vp9_and_opus_webm_made_once(service, monkeypatch):
         conversation = _conversation(client, headers)
         reference = _upload(client, headers, conversation, "made.mp4", _mp4_with_sound())
 
-        response = client.get(f"/api/v1/attachments/{reference}/webm", headers=headers)
+        response = _webm(client, headers, reference)
         assert response.status_code == 200, response.text
         assert response.headers["content-type"] == "video/webm"
         with av.open(BytesIO(response.content)) as copy:
@@ -60,11 +66,11 @@ def test_a_video_comes_as_vp9_and_opus_webm_made_once(service, monkeypatch):
             assert (video.codec_context.width, video.codec_context.height) == (322, 180)
             assert sum(1 for _ in copy.decode(video)) == 10, "every frame of the video"
 
-        def encode_again(_data: bytes) -> bytes:
+        def encode_again(*_files: object) -> None:
             raise AssertionError("the kept copy is served, not made again")
 
         monkeypatch.setattr(attachments, "_webm", encode_again)
-        again = client.get(f"/api/v1/attachments/{reference}/webm", headers=headers)
+        again = _webm(client, headers, reference)
         assert again.status_code == 200 and again.content == response.content
 
 
@@ -76,9 +82,9 @@ def test_files_that_are_not_videos_have_no_webm(service):
         text = _upload(client, headers, conversation, "notes.txt", b"plain words")
         broken = _upload(client, headers, conversation, "broken.mp4", b"\x00\x00\x00\x18ftypmp42" + b"x" * 200)
         for reference in (text, broken, f"{conversation}:{uuid4()}"):
-            missing = client.get(f"/api/v1/attachments/{reference}/webm", headers=headers)
+            missing = _webm(client, headers, reference)
             assert missing.status_code == 404, missing.text
-            assert missing.json()["code"] == "not_found"
+            assert missing.json()["code"] == "resource_unavailable"
 
 
 def test_deleting_a_video_deletes_its_webm_copy(service):
@@ -90,7 +96,7 @@ def test_deleting_a_video_deletes_its_webm_copy(service):
         _, headers = bootstrap(client)
         conversation = _conversation(client, headers)
         reference = _upload(client, headers, conversation, "made.mp4", _mp4_with_sound(seconds=0.5))
-        assert client.get(f"/api/v1/attachments/{reference}/webm", headers=headers).status_code == 200
+        assert _webm(client, headers, reference).status_code == 200
         folder = threads._MEDIA_DIR / conversation
         assert list(folder.glob("*.webm")), "the copy is kept next to the video"
 
@@ -106,12 +112,12 @@ def test_webm_has_the_attachment_download_access_check(service):
         conversation = _conversation(client, headers)
         other = _conversation(client, headers)
         reference = _upload(client, headers, conversation, "made.mp4", b"\x00\x00\x00\x18ftypmp42" + b"x" * 200)
-        path = f"/api/v1/attachments/{reference}/webm"
-        assert client.get(path).status_code == 401
-        assert client.get(path, headers={**headers, "X-CSRF-Token": "forged"}).status_code in {401, 403}
+        path = f"/api/v1/attachments/{reference}/frame?as=webm"
+        assert client.post(path, headers={"Origin": "http://localhost"}).status_code in {401, 403}
+        assert client.post(path, headers={**headers, "X-CSRF-Token": "forged"}).status_code in {401, 403}
         attachment_id = reference.rsplit(":", 1)[1]
         for elsewhere in (f"{other}:{attachment_id}", f"{conversation}:{uuid4()}", f"..:{attachment_id}"):
-            refused = client.get(f"/api/v1/attachments/{elsewhere}/webm", headers=headers)
+            refused = _webm(client, headers, elsewhere)
             assert refused.status_code == 404, refused.text
 
 
@@ -120,7 +126,7 @@ def test_no_webm_is_made_without_room_for_it(service, monkeypatch):
     from row_bot import disk_space, threads
     from row_bot.application import attachments
 
-    def never(_data: bytes) -> bytes:
+    def never(*_files: object) -> None:
         raise AssertionError("nothing is encoded without room for the copy")
 
     monkeypatch.setattr(attachments, "_webm", never)
@@ -129,7 +135,7 @@ def test_no_webm_is_made_without_room_for_it(service, monkeypatch):
         _, headers = bootstrap(client)
         conversation = _conversation(client, headers)
         reference = _upload(client, headers, conversation, "made.mp4", b"\x00\x00\x00\x18ftypmp42" + b"x" * 200)
-        full = client.get(f"/api/v1/attachments/{reference}/webm", headers=headers)
+        full = _webm(client, headers, reference)
         assert full.status_code == 507, full.text
         assert full.json()["code"] == "attachment_storage_full"
         assert not list((threads._MEDIA_DIR / conversation).glob("*.webm"))

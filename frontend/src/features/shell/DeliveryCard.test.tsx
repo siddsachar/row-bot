@@ -115,10 +115,8 @@ it('files sent to your devices save the one way every download saves', async () 
 });
 
 it('a file sent to your devices plays in the card, after its phone link ends too', async () => {
-  vi.spyOn(URL, 'createObjectURL').mockImplementation(() => 'blob:sent');
-  vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
-  const download = vi.fn(
-    async () => new Blob(['video'], { type: 'video/mp4' }),
+  const mediaAddress = vi.fn(
+    async (reference: string) => `/media/${reference}`,
   );
   const film = {
     index: 0,
@@ -139,7 +137,7 @@ it('a file sent to your devices plays in the card, after its phone link ends too
   const { container } = render(
     <RuntimeContext.Provider
       value={{
-        controller: { download } as unknown as ClientController,
+        controller: { mediaAddress } as unknown as ClientController,
         platform: {} as ClientPlatform,
       }}
     >
@@ -159,12 +157,8 @@ it('a file sent to your devices plays in the card, after its phone link ends too
   await waitFor(() =>
     expect(container.querySelector('video')).toHaveAttribute(
       'src',
-      'blob:sent',
+      '/media/conversation-a:film',
     ),
-  );
-  expect(download).toHaveBeenCalledWith(
-    'conversation-a:film',
-    expect.anything(),
   );
 });
 

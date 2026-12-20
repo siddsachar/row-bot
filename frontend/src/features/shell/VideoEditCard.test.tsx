@@ -19,7 +19,7 @@ import {
   type VideoEditIo,
 } from './video-edits';
 
-const mock = vi.hoisted(() => ({ download: vi.fn() }));
+const mock = vi.hoisted(() => ({ mediaAddress: vi.fn(), download: vi.fn() }));
 vi.mock('../../runtime', () => ({ useRuntime: () => ({ controller: mock }) }));
 vi.mock('../../ui/overlays', () => ({
   useOverlay: () => ({
@@ -88,11 +88,12 @@ function renderCard(edits: VideoEditIo) {
 
 beforeEach(() => {
   forgetMediaPreviews(mock);
+  mock.mediaAddress.mockReset();
   mock.download.mockReset();
-  mock.download.mockResolvedValue(
-    new Blob(['fake video'], { type: 'video/mp4' }),
+  mock.mediaAddress.mockImplementation(
+    async (reference: string) => `/media/${reference}`,
   );
-  vi.spyOn(URL, 'createObjectURL').mockImplementation(() => 'blob:video');
+  vi.spyOn(URL, 'createObjectURL').mockImplementation(() => 'blob:sheet');
   vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
   vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(
     () => undefined,
@@ -241,10 +242,10 @@ it('shows the edited video with a player and which ffmpeg made it', async () => 
   await waitFor(() =>
     expect(container.querySelector('video')).toHaveAttribute(
       'src',
-      'blob:video',
+      '/media/conversation-a:4b7c',
     ),
   );
-  expect(mock.download).toHaveBeenCalledWith(
+  expect(mock.mediaAddress).toHaveBeenCalledWith(
     'conversation-a:4b7c',
     expect.anything(),
   );
