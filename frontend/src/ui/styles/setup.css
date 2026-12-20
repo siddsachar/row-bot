@@ -1213,6 +1213,10 @@
   padding: 0 12px 12px;
 }
 @media (max-width: 767px) {
+  /* The fold's own words fit on one line; what it holds shows once open. */
+  .local-ways-others .disclosure-meta {
+    display: none;
+  }
   .local-way-row {
     flex-direction: column;
     align-items: stretch;
