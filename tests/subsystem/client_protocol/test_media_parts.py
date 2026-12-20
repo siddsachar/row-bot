@@ -19,7 +19,7 @@ from tests.subsystem.client_protocol.test_protocol_security import bootstrap
 pytestmark = [pytest.mark.subsystem, pytest.mark.platform]
 
 MB = 1024 * 1024
-VIDEO = b"\x00\x00\x00\x18ftypmp42" + os.urandom(3 * MB)
+VIDEO = b"\x00\x00\x00\x18ftypmp42" + os.urandom(7 * MB)
 
 
 class _Counted(io.BufferedReader):
@@ -156,7 +156,7 @@ def test_a_player_gets_a_video_from_its_own_address_a_part_at_a_time(service):
         got = b""
         while len(got) < len(VIDEO):
             part = client.get(address, headers={"Range": f"bytes={len(got)}-"})
-            assert part.status_code == 206 and 0 < len(part.content) <= MB
+            assert part.status_code == 206 and 0 < len(part.content) <= 3 * MB
             assert part.headers["content-range"].endswith(f"/{len(VIDEO)}")
             got += part.content
         assert got == VIDEO

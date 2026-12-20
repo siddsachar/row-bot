@@ -13,7 +13,7 @@ import { useRuntime } from '../../runtime';
 import { useNotify, useOverlay } from '../../ui/overlays';
 import { announceSaved } from './save-file';
 import { Button, IconButton } from '../../ui/primitives';
-import { resumed } from '../video/media-urls';
+import { readAhead, resumed } from '../video/media-urls';
 import { CodeBlock, languageForFile } from './CodeBlock';
 
 type PreviewKind = 'image' | 'audio' | 'video' | 'pdf' | 'text' | 'download';
@@ -570,6 +570,7 @@ export const MediaPreview = memo(function MediaPreview({
           preload="metadata"
           playsInline
           aria-label="Generated video result"
+          onSeeking={readAhead}
           onError={onPlayerError}
         >
           Your browser cannot play this video. Use the download below.

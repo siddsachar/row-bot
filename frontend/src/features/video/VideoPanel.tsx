@@ -43,7 +43,7 @@ import { shortTime } from '../shell/conversation-groups';
 import { announceSaved } from '../shell/save-file';
 import { editLive } from '../shell/video-edits';
 import { LivePreview } from './LivePreview';
-import { acquire, release, resumed } from './media-urls';
+import { acquire, readAhead, release, resumed } from './media-urls';
 import { PublishKit } from './PublishKit';
 import { StoryboardCard } from './StoryboardCard';
 import { useVoiceChoices, VideoBrandEditor } from './VideoBrandEditor';
@@ -544,6 +544,7 @@ export default function VideoPanel({
                   setWebmFor(reference);
               }}
               onTimeUpdate={(event) => setTime(event.currentTarget.currentTime)}
+              onSeeking={readAhead}
               onSeeked={(event) => setTime(event.currentTarget.currentTime)}
               controls
               playsInline

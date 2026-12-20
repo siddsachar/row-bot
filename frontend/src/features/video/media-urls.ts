@@ -33,6 +33,14 @@ export function resumed(
 }
 
 /**
+ * A video moved in before it was ever played reads only a little at a time,
+ * so each move takes many small reads. From the first move on it reads ahead.
+ */
+export function readAhead(event: { currentTarget: HTMLMediaElement }) {
+  event.currentTarget.preload = 'auto';
+}
+
+/**
  * Played files, shared and kept a little after their last use: a panel that
  * moves between the side and full screen mounts again, and a detached video
  * still loading a revoked address would fail.

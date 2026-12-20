@@ -17,8 +17,9 @@ from row_bot.application.attachments import AttachmentError
 # One piece is all that is held in memory, and all that can still leave once access is withdrawn.
 PIECE_BYTES = 256 * 1024
 # What a player gets of "from here on": it asks again for what follows. Sent all the rest, a playing video keeps one
-# of the few connections a browser has for Row-Bot, and a few of them stop everything else in the window.
-PLAYED_BYTES = 1024 * 1024
+# of the few connections a browser has for Row-Bot, and a few of them stop everything else in the window. This much
+# fits in what a browser reads ahead, so its connection is soon free; smaller parts make a seek slower.
+PLAYED_BYTES = 3 * 1024 * 1024
 _RANGE = re.compile(r"bytes=(\d*)-(\d*)", re.IGNORECASE)
 logger = logging.getLogger(__name__)
 

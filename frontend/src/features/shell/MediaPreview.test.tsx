@@ -280,6 +280,14 @@ it('goes on from where it was, at a new address, when Row-Bot started again unde
   }
 });
 
+it('reads ahead in a video once someone moves in it, not before', async () => {
+  render(<MediaPreview reference="long" mime="video/mp4" />);
+  const player = await screen.findByLabelText('Generated video result');
+  expect(player).toHaveAttribute('preload', 'metadata');
+  fireEvent.seeking(player);
+  expect(player).toHaveAttribute('preload', 'auto');
+});
+
 it('says a file can’t be previewed when it is gone while it plays', async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   try {
