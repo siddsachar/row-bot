@@ -1895,6 +1895,16 @@ export default function Conversation({
       );
     }
   }
+  /** Whether a file is still on its way, saying so: the message would go without it. */
+  function waitsForUpload() {
+    const uploading = pendingUploads.filter((item) => !item.error);
+    if (!uploading.length) return false;
+    overlay.notify(
+      `Still uploading ${uploading.length === 1 ? uploading[0].file.name : `${uploading.length} files`}. Your message is kept; send it when that’s done.`,
+    );
+    return true;
+  }
+
   function send(
     example?: string,
     keepTargets = false,
@@ -1906,6 +1916,7 @@ export default function Conversation({
     const outgoing = example ? { text: example, attachments } : draft;
     // New chat is opening: what was typed goes with it, not into this chat (F17).
     if (!example && newChatOpening) return;
+    if (!example && waitsForUpload()) return;
     // A message typed while Row-Bot's turn waits on one question answers it,
     // in the person's own words ("done, signed in"), and the turn goes on.
     const waiting = example || questionChecked ? null : waitingApproval(state);
@@ -4732,6 +4743,7 @@ export default function Conversation({
                     else if (
                       draft.text.trim() &&
                       draft.text.length <= 16000 &&
+                      !waitsForUpload() &&
                       !sendBlocked
                     )
                       void action('conversation.steer');
