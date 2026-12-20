@@ -23,7 +23,6 @@ MEDIA = (
     "/conversations/missing-1/buddy/packs/missing-1/media/missing-1?revision=1",
     "/attachments/missing-1",
     "/attachments/missing-1/thumbnail",
-    "/attachments/missing-1/webm",
 )
 
 

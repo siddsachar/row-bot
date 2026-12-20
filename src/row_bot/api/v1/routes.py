@@ -2102,18 +2102,26 @@ def create_router(
                 raise ProtocolError("action_denied", 403)
 
         authorize()
+        from row_bot.api.v1.file_stream import Held, send_file
         from row_bot.application import save_offers
-        from row_bot.application.attachments import read_attachment
+        from row_bot.application.attachments import stored_file
         from urllib.parse import quote
 
         # The Save dialog reads a conversation's file, or a file offered to this window's session.
         if save_offers.is_offer(reference):
             metadata, data = await call(save_offers.take, reference, body.session_id)
+            source: Any = Held(data)
         else:
-            metadata, data = await call(read_attachment, reference)
-        authorize()
-        return Response(
-            data,
+            source = await call(stored_file, reference)
+            metadata = source.metadata
+
+        async def check() -> None:
+            authorize()
+
+        return await send_file(
+            request,
+            source,
+            check=check,
             media_type="application/octet-stream",
             headers={
                 **HEADERS,
@@ -13301,37 +13309,23 @@ def create_router(
     async def attachment_thumbnail(reference: str, request: Request) -> Response:
         """A small picture of an image attachment, for the composer's tiles (B232)."""
         current = await session(request, lane="media")
-        from row_bot.application.attachments import read_attachment_thumbnail
+        from row_bot.application.attachments import attachment_thumbnail as thumbnail
 
-        data = await call(read_attachment_thumbnail, reference)
+        data, tag = await call(thumbnail, reference)
         security.session(await _context(request), current.id, current.csrf)
-        return Response(
-            data,
-            media_type="image/png",
-            headers={
-                **HEADERS,
-                "Content-Disposition": "inline",
-                "Content-Security-Policy": "default-src 'none'; sandbox",
-            },
-        )
-
-    @router.get("/attachments/{reference}/webm")
-    async def attachment_webm(reference: str, request: Request) -> Response:
-        """A video attachment as WebM, for a player that can't play its H.264 (G1); made once, then kept."""
-        current = await session(request, lane="media")
-        from row_bot.application.attachments import read_attachment_webm
-
-        data = await call(read_attachment_webm, reference)
-        security.session(await _context(request), current.id, current.csrf)
-        return Response(
-            data,
-            media_type="video/webm",
-            headers={
-                **HEADERS,
-                "Content-Disposition": "inline",
-                "Content-Security-Policy": "default-src 'none'; sandbox",
-            },
-        )
+        # This person's browser keeps the picture for a day (no shared cache does), and no longer uses it once
+        # their sign-in changes; then it asks whether it is still the same.
+        headers = {
+            "Cache-Control": "private, max-age=86400",
+            "ETag": f'"{tag}"',
+            "Vary": "Cookie",
+            "X-Content-Type-Options": "nosniff",
+            "Content-Disposition": "inline",
+            "Content-Security-Policy": "default-src 'none'; sandbox",
+        }
+        if request.headers.get("if-none-match") == f'"{tag}"':
+            return Response(status_code=304, headers=headers)
+        return Response(data, media_type="image/png", headers=headers)
 
     @router.post("/saves")
     async def save_offer(request: Request) -> JSONResponse:
@@ -13383,36 +13377,44 @@ def create_router(
         result = await call(save_offers.offer, current.id, save_offers.plain_name(name), data)
         return await respond(request, dto.SaveOffer, result)
 
-    def _saveable(reference: str, session_id: str) -> tuple[dict, bytes]:
-        """A conversation's file, or a file offered to this session to save (``save:…``)."""
+    def still(request: Request, current: Any) -> Callable[[], Any]:
+        """Whether the reader of a file being sent may still read it: their sign-in is looked up again once the
+        last look is a second old, however many pieces left meanwhile."""
+
+        async def check() -> None:
+            security.session(await _context(request, reuse=True), current.id, current.csrf)
+
+        return check
+
+    def _saveable(reference: str, session_id: str) -> tuple[dict, Any, str]:
+        """A conversation's file, or a file offered to this session to save (``save:…``): its name and type, what
+        reads it, and its content's tag when parts of it can be asked for."""
+        from row_bot.api.v1.file_stream import Held
         from row_bot.application import save_offers
-        from row_bot.application.attachments import read_attachment
+        from row_bot.application.attachments import stored_file
         from row_bot.tools import x_posting
 
         if save_offers.is_offer(reference):
-            return save_offers.take(reference, session_id)
+            metadata, data = save_offers.take(reference, session_id)
+            return metadata, Held(data), ""
         if x_posting.is_post_file(reference):  # A waiting X post's file, to check before it goes.
-            return x_posting.read_post_file(reference)
-        return read_attachment(reference)
+            metadata, data = x_posting.read_post_file(reference)
+            return metadata, Held(data), ""
+        file = stored_file(reference)
+        return file.metadata, file, file.tag
 
     @router.get("/attachments/{reference}")
     async def attachment(reference: str, request: Request) -> Response:
         current = await session(request, lane="media")
+        from row_bot.api.v1.file_stream import send_file
         from urllib.parse import quote
 
-        metadata, data = await call(_saveable, reference, current.id)
-        await _context(request)
-
-        async def chunks() -> Any:
-            try:
-                for offset in range(0, len(data), EVENT_LIMIT):
-                    security.session(await _context(request), current.id, current.csrf)
-                    yield data[offset : offset + EVENT_LIMIT]
-            except ProtocolError:
-                return
-
-        return StreamingResponse(
-            chunks(),
+        metadata, source, tag = await call(_saveable, reference, current.id)
+        return await send_file(
+            request,
+            source,
+            check=still(request, current),
+            tag=tag,
             media_type=metadata["mime_type"],
             headers={
                 **HEADERS,
@@ -13426,43 +13428,63 @@ def create_router(
         """Save a conversation's file, or one offered to save, into Exports when the desktop
         window cannot show its Save dialog (B238)."""
         current = await session(request, lane="mutation")
+        from row_bot.api.v1.file_stream import PIECE_BYTES
         from row_bot.application.export_folder import save_export
 
-        metadata, data = await call(_saveable, reference, current.id)
+        metadata, source, _tag = await call(_saveable, reference, current.id)
         result = await call(
             save_export,
             metadata["name"],
-            data,
+            (source.read(at, PIECE_BYTES) for at in range(0, source.size, PIECE_BYTES)),
             validate=dispatch_validation(request, current),
         )
         return await respond(request, dto.ExportSaved, result)
 
     @router.post("/attachments/{reference}/frame")
     async def attachment_frame(reference: str, request: Request) -> JSONResponse:
-        """A PDF attachment's preview address. A blob: frame inherits the client page's
-        frame-ancestors 'none', which Safari applies, so the preview frames this instead."""
-        await session(request, lane="view")
+        """An attachment's own address for a PDF's frame or a video or sound player (``?as=webm``: the video's
+        WebM copy). A blob: frame inherits the client page's frame-ancestors 'none', which Safari applies, so a
+        PDF is framed from this instead; a player reads only the parts it plays from it."""
+        webm = request.query_params.get("as") == "webm"
+        await session(request, lane="media")
         context = await _context(request)
         from row_bot.application import attachment_frames
 
         try:
-            frame_url = await call(attachment_frames.issue, reference, (context.device_id, context.session_id))
+            frame_url = await call(attachment_frames.issue, reference, (context.device_id, context.session_id),
+                                   webm=webm)
         except attachment_frames.FrameError as error:
             raise ProtocolError(error.code, error.status) from None
         return await respond(request, dto.AttachmentFrame, {"frame_url": frame_url})
 
     @router.get("/attachment-frames/{token}")
     async def attachment_frame_document(token: str, request: Request) -> Response:
-        """The PDF, for a frame on Row-Bot's own pages only: a frame sends no session headers,
-        so the address itself (a secret for this signed-in device's browser) is the proof."""
+        """The PDF, video or sound, for a frame or player on Row-Bot's own pages only: neither sends the session's
+        headers, so the address itself (a secret for this signed-in device's browser) is the proof."""
         context = await _context(request)
+        from row_bot.api.v1.file_stream import PLAYED_BYTES, send_file
         from row_bot.application import attachment_frames
 
         try:
-            data = await call(attachment_frames.read, token, (context.device_id, context.session_id))
+            file = await call(attachment_frames.read, token, (context.device_id, context.session_id))
         except attachment_frames.FrameError as error:
             raise ProtocolError(error.code, error.status) from None
-        return Response(data, media_type="application/pdf", headers=dict(attachment_frames.FRAME_HEADERS))
+        media = attachment_frames.is_media(file)
+        headers = dict(attachment_frames.MEDIA_HEADERS if media else attachment_frames.FRAME_HEADERS)
+        # The player's Download link: the browser's own download, under the name the link gives it.
+        save = media and "save" in request.query_params
+        if save:
+            headers["Content-Disposition"] = "attachment"
+        # A PDF is sent whole: its viewer would come back for parts after the address has expired.
+        return await send_file(
+            request,
+            file,
+            check=lambda: _context(request, reuse=True),
+            tag=file.tag if media else "",
+            rest=0 if save else PLAYED_BYTES,
+            media_type=file.metadata["mime_type"],
+            headers=headers,
+        )
 
     @router.post("/exports/reveal")
     async def export_reveal(request: Request) -> JSONResponse:

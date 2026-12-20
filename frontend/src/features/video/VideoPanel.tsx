@@ -43,7 +43,7 @@ import { shortTime } from '../shell/conversation-groups';
 import { announceSaved } from '../shell/save-file';
 import { editLive } from '../shell/video-edits';
 import { LivePreview } from './LivePreview';
-import { acquire, release } from './media-urls';
+import { acquire, readAhead, release, resumed } from './media-urls';
 import { PublishKit } from './PublishKit';
 import { StoryboardCard } from './StoryboardCard';
 import { useVoiceChoices, VideoBrandEditor } from './VideoBrandEditor';
@@ -210,9 +210,7 @@ export default function VideoPanel({
     let live = true;
     const key = webm ? `${reference} webm` : reference;
     void acquire(key, (signal) =>
-      webm
-        ? controller.attachmentWebm(reference, signal)
-        : controller.download(reference, signal),
+      controller.mediaAddress(reference, signal, webm),
     ).then((next) => {
       if (live) setUrl(next);
     });
@@ -537,8 +535,16 @@ export default function VideoPanel({
             <video
               ref={player}
               src={url}
-              onError={() => setWebmFor(reference)}
+              onError={(event) => {
+                if (
+                  !resumed(event.currentTarget, () =>
+                    controller.mediaAddress(reference, undefined, webm),
+                  )
+                )
+                  setWebmFor(reference);
+              }}
               onTimeUpdate={(event) => setTime(event.currentTarget.currentTime)}
+              onSeeking={readAhead}
               onSeeked={(event) => setTime(event.currentTarget.currentTime)}
               controls
               playsInline

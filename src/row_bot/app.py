@@ -1587,7 +1587,7 @@ app.add_route("/favicon.ico", _favicon_handler, methods=["GET"])
 app.add_route("/healthz", _health_handler, methods=["GET"])
 app.add_route("/readyz", _ready_handler, methods=["GET"])
 
-from starlette.middleware.gzip import GZipMiddleware
+from row_bot.compression import TextGZipMiddleware
 from row_bot.access.middleware import AccessMiddleware
 from row_bot.access.config import AccessConfig, canonical_host
 from row_bot.access.access_routes import (
@@ -1724,9 +1724,9 @@ app.add_middleware(
     runtime_policy=_runtime_access_policy,
     session_authenticator=_access_registration.authenticator,
 )
-# Outermost, so responses leave compressed; Starlette never compresses
-# text/event-stream, so the event stream is neither gzipped nor buffered.
-app.add_middleware(GZipMiddleware)
+# Outermost, so text leaves compressed; the event stream is neither gzipped
+# nor buffered, and media leaves as it is (``compression``).
+app.add_middleware(TextGZipMiddleware)
 
 
 @on_shutdown

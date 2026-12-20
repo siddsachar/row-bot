@@ -15,7 +15,7 @@ import {
 
 const mock = vi.hoisted(() => ({
   download: vi.fn(),
-  attachmentWebm: vi.fn(),
+  mediaAddress: vi.fn(),
   attachmentFrame: vi.fn(),
   notify: vi.fn(),
 }));
@@ -45,7 +45,11 @@ function pending<T>() {
 beforeEach(() => {
   forgetMediaPreviews(mock);
   mock.download.mockReset();
-  mock.attachmentWebm.mockReset();
+  mock.mediaAddress.mockReset();
+  mock.mediaAddress.mockImplementation(
+    async (reference: string, _signal?: AbortSignal, webm = false) =>
+      `/media/${reference}${webm ? '-webm' : ''}`,
+  );
   mock.attachmentFrame.mockReset();
   let sequence = 0;
   vi.spyOn(URL, 'createObjectURL').mockImplementation(
@@ -120,9 +124,6 @@ it.each([
 ])(
   'renders %s with native named controls and no autoplay',
   async (mime, tag, label) => {
-    mock.download.mockResolvedValue(
-      new Blob(['synthetic media'], { type: mime }),
-    );
     const { container } = render(
       <MediaPreview reference="opaque-reference" mime={mime} />,
     );
@@ -133,6 +134,9 @@ it.each([
     expect(player).not.toHaveAttribute('autoplay');
     expect(container.querySelector('iframe,object,embed')).toBeNull();
     if (tag === 'video') expect(player).toHaveAttribute('playsinline');
+    // It plays from the file's address, in parts: the file is never read whole.
+    expect(player).toHaveAttribute('src', '/media/opaque-reference');
+    expect(mock.download).not.toHaveBeenCalled();
   },
 );
 
@@ -186,37 +190,148 @@ it('normalizes explicit MIME parameters and refuses a conflicting fetched conten
   expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:fixture-1');
 });
 
+it('keeps a download and retry after a picture fails to decode', async () => {
+  mock.download.mockResolvedValue(new Blob(['media'], { type: 'image/png' }));
+  const { container } = render(
+    <MediaPreview reference="opaque-reference" mime="image/png" />,
+  );
+  fireEvent.error(await screen.findByAltText('Generated result'));
+  expect(screen.getByRole('alert')).toHaveTextContent('could not be previewed');
+  expect(container.querySelector('img,audio,video')).toBeNull();
+  expect(screen.getByRole('link')).toHaveAttribute('href', 'blob:fixture-1');
+  expect(URL.revokeObjectURL).not.toHaveBeenCalled();
+  fireEvent.click(
+    screen.getByRole('button', { name: 'Retry generated result' }),
+  );
+  await screen.findByRole('link');
+  expect(URL.revokeObjectURL).toHaveBeenCalledExactlyOnceWith('blob:fixture-1');
+  expect(screen.getByRole('link')).toHaveAttribute('href', 'blob:fixture-2');
+});
+
 it.each([
-  ['image/png', 'Generated result'],
   ['audio/ogg', 'Generated audio result'],
   ['video/webm', 'Generated video result'],
 ])(
-  'keeps a download and retry after %s decode failure',
+  'keeps a download and retry after %s cannot be played',
   async (mime, label) => {
-    mock.download.mockResolvedValue(new Blob(['media'], { type: mime }));
     const { container } = render(
       <MediaPreview reference="opaque-reference" mime={mime} />,
     );
-    const player = mime.startsWith('image')
-      ? await screen.findByAltText(label)
-      : await screen.findByLabelText(label);
-    fireEvent.error(player);
+    fireEvent.error(await screen.findByLabelText(label));
     expect(screen.getByRole('alert')).toHaveTextContent(
       'could not be previewed',
     );
-    expect(container.querySelector('img,audio,video')).toBeNull();
-    expect(screen.getByRole('link')).toHaveAttribute('href', 'blob:fixture-1');
-    expect(URL.revokeObjectURL).not.toHaveBeenCalled();
+    expect(container.querySelector('audio,video')).toBeNull();
+    expect(screen.getByRole('link')).toHaveAttribute(
+      'href',
+      '/media/opaque-reference?save',
+    );
     fireEvent.click(
       screen.getByRole('button', { name: 'Retry generated result' }),
     );
-    await screen.findByRole('link');
-    expect(URL.revokeObjectURL).toHaveBeenCalledExactlyOnceWith(
-      'blob:fixture-1',
-    );
-    expect(screen.getByRole('link')).toHaveAttribute('href', 'blob:fixture-2');
+    expect(await screen.findByLabelText(label)).toBeVisible();
+    expect(mock.mediaAddress).toHaveBeenCalledTimes(2);
   },
 );
+
+it('reads whole what has no address to play from, and shows it as what it is', async () => {
+  // A post's own file has none; nor does a file only named as a video.
+  mock.mediaAddress.mockRejectedValue(new Error('media_type_conflict'));
+  mock.download
+    .mockResolvedValueOnce(new Blob(['clip'], { type: 'video/mp4' }))
+    .mockResolvedValueOnce(
+      new Blob(['<b>no</b>'], { type: 'application/octet-stream' }),
+    );
+  const { rerender, container } = render(
+    <MediaPreview reference="post-file" mime="video/mp4" />,
+  );
+  expect(
+    await screen.findByLabelText('Generated video result'),
+  ).toHaveAttribute('src', 'blob:fixture-1');
+  rerender(<MediaPreview reference="disguised" mime="video/mp4" />);
+  expect(await screen.findByRole('link')).toHaveAttribute(
+    'href',
+    'blob:fixture-2',
+  );
+  expect(container.querySelector('video')).toBeNull();
+});
+
+it('goes on from where it was, at a new address, when Row-Bot started again under it', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    render(<MediaPreview reference="long" mime="video/mp4" />);
+    const player = (await screen.findByLabelText(
+      'Generated video result',
+    )) as HTMLVideoElement;
+    player.currentTime = 42;
+    Object.defineProperty(player, 'error', { value: { code: 2 } });
+    mock.mediaAddress
+      .mockRejectedValueOnce(new TypeError('not back yet'))
+      .mockResolvedValue('/media/new');
+    fireEvent.error(player);
+    await act(() => vi.advanceTimersByTimeAsync(2500));
+    expect(player).toBeInTheDocument();
+    expect(player).toHaveAttribute('src', '/media/new');
+    expect(player.currentTime).toBe(42);
+    // Not for want of a format: no WebM copy was made.
+    expect(mock.mediaAddress.mock.calls.some((call) => call[2])).toBe(false);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('reads ahead in a video once someone moves in it, not before', async () => {
+  render(<MediaPreview reference="long" mime="video/mp4" />);
+  const player = await screen.findByLabelText('Generated video result');
+  expect(player).toHaveAttribute('preload', 'metadata');
+  fireEvent.seeking(player);
+  expect(player).toHaveAttribute('preload', 'auto');
+});
+
+it('says a file can’t be previewed when it is gone while it plays', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    render(<MediaPreview reference="deleted" mime="video/mp4" />);
+    const player = await screen.findByLabelText('Generated video result');
+    Object.defineProperty(player, 'error', { value: { code: 2 } });
+    mock.mediaAddress.mockRejectedValue({ code: 'resource_unavailable' });
+    fireEvent.error(player);
+    await act(() => vi.advanceTimersByTimeAsync(1100));
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'could not be previewed',
+    );
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('a browser downloads a played file from a fresh address, never through the page’s memory', async () => {
+  platform.discover.mockResolvedValue({
+    status: 'ok',
+    value: { kind: 'browser', platform: 'browser', capabilities: ['save'] },
+  });
+  render(
+    <MediaPreview
+      reference="clip"
+      mime="video/mp4"
+      label="demo.mp4"
+      downloadName="demo.mp4"
+    />,
+  );
+  const link = await screen.findByRole('link', { name: 'Download demo.mp4' });
+  mock.mediaAddress.mockResolvedValue('/media/fresh');
+  let followed = '';
+  link.addEventListener('click', (event) => {
+    if (link.dataset.browser) {
+      followed = link.getAttribute('href') ?? '';
+      event.preventDefault();
+    }
+  });
+  fireEvent.click(link);
+  await vi.waitFor(() => expect(followed).toBe('/media/fresh?save'));
+  expect(link).toHaveAttribute('download', 'demo.mp4');
+  expect(mock.download).not.toHaveBeenCalled();
+});
 
 it('aborts an old reference and ignores its later success without allocating a URL', async () => {
   const old = pending<Blob>();
@@ -238,9 +353,7 @@ it('aborts an old reference and ignores its later success without allocating a U
 });
 
 it('releases a prior loaded URL when MIME changes and ignores late decode events', async () => {
-  mock.download
-    .mockResolvedValueOnce(new Blob(['pixels'], { type: 'image/png' }))
-    .mockResolvedValueOnce(new Blob(['sound'], { type: 'audio/mpeg' }));
+  mock.download.mockResolvedValue(new Blob(['pixels'], { type: 'image/png' }));
   const { rerender } = render(
     <MediaPreview reference="same" mime="image/png" />,
   );
@@ -250,7 +363,7 @@ it('releases a prior loaded URL when MIME changes and ignores late decode events
   fireEvent.error(previous);
   expect(current).toBeInTheDocument();
   expect(URL.revokeObjectURL).toHaveBeenCalledExactlyOnceWith('blob:fixture-1');
-  expect(mock.download).toHaveBeenCalledTimes(2);
+  expect(mock.download).toHaveBeenCalledTimes(1);
 });
 
 it.each(['resolve', 'reject'])(
@@ -259,7 +372,7 @@ it.each(['resolve', 'reject'])(
     const request = pending<Blob>();
     mock.download.mockReturnValue(request.promise);
     const { unmount } = render(
-      <MediaPreview reference="pending" mime="video/mp4" />,
+      <MediaPreview reference="pending" mime="image/png" />,
     );
     expect(screen.getByRole('status')).toHaveTextContent(
       'Loading generated result',
@@ -279,20 +392,16 @@ it.each(['resolve', 'reject'])(
 it.each(['audio/mpeg', 'video/mp4'])(
   'stops native %s playback and releases its source on unmount',
   async (mime) => {
-    mock.download.mockResolvedValue(new Blob(['media'], { type: mime }));
     const { unmount, container } = render(
       <MediaPreview reference="player" mime={mime} />,
     );
     await screen.findByRole('link');
     const player = container.querySelector('audio,video')!;
-    expect(player).toHaveAttribute('src', 'blob:fixture-1');
+    expect(player).toHaveAttribute('src', '/media/player');
     unmount();
     expect(HTMLMediaElement.prototype.pause).toHaveBeenCalledTimes(1);
     expect(HTMLMediaElement.prototype.load).toHaveBeenCalledTimes(1);
     expect(player).not.toHaveAttribute('src');
-    expect(URL.revokeObjectURL).toHaveBeenCalledExactlyOnceWith(
-      'blob:fixture-1',
-    );
   },
 );
 
@@ -386,14 +495,14 @@ it('downloads a result once when it mounts again, and again only on retry', asyn
 it('waits for the same download when it mounts again before that download ends', async () => {
   const bytes = pending<Blob>();
   mock.download.mockReturnValue(bytes.promise);
-  const first = render(<MediaPreview reference="in-flight" mime="video/mp4" />);
-  // The live row is replaced by the saved one while the video still downloads.
+  const first = render(<MediaPreview reference="in-flight" mime="image/png" />);
+  // The live row is replaced by the saved one while the picture still downloads.
   first.unmount();
-  render(<MediaPreview reference="in-flight" mime="video/mp4" />);
+  render(<MediaPreview reference="in-flight" mime="image/png" />);
   await act(async () =>
-    bytes.resolve(new Blob(['frames'], { type: 'video/mp4' })),
+    bytes.resolve(new Blob(['pixels'], { type: 'image/png' })),
   );
-  expect(await screen.findByLabelText('Generated video result')).toBeVisible();
+  expect(await screen.findByAltText('Generated result')).toBeVisible();
   expect(mock.download).toHaveBeenCalledTimes(1);
   expect(mock.download.mock.calls[0][1].aborted).toBe(false);
 });
@@ -425,7 +534,6 @@ it('shows a large file it cannot preview at once and fetches it only when saved'
 });
 
 it('saves a preview through the desktop window’s Save dialog, which ignores a download link (U46)', async () => {
-  mock.download.mockResolvedValue(new Blob(['clip'], { type: 'video/mp4' }));
   platform.discover.mockResolvedValue({
     status: 'ok',
     value: { kind: 'pywebview', platform: 'windows', capabilities: ['save'] },
@@ -477,31 +585,34 @@ it('in the media viewer shows the picture itself with its download, never anothe
 });
 
 it('plays a video its browser cannot decode from the WebM copy, once (G1)', async () => {
-  mock.download.mockResolvedValue(new Blob(['h264'], { type: 'video/mp4' }));
-  const copy = pending<Blob>();
-  mock.attachmentWebm.mockReturnValue(copy.promise);
+  const copy = pending<string>();
+  mock.mediaAddress
+    .mockResolvedValueOnce('/media/made')
+    .mockReturnValueOnce(copy.promise);
   render(<MediaPreview reference="made" mime="video/mp4" />);
   fireEvent.error(await screen.findByLabelText('Generated video result'));
 
-  expect(mock.attachmentWebm).toHaveBeenCalledExactlyOnceWith(
+  expect(mock.mediaAddress).toHaveBeenLastCalledWith(
     'made',
     expect.any(AbortSignal),
+    true,
   );
   expect(screen.getByRole('status')).toHaveTextContent('Loading');
   expect(screen.queryByRole('alert')).toBeNull();
-  copy.resolve(new Blob(['vp9'], { type: 'video/webm' }));
+  copy.resolve('/media/made-webm');
   const player = await screen.findByLabelText('Generated video result');
-  expect(player).toHaveAttribute('src', 'blob:fixture-2');
+  expect(player).toHaveAttribute('src', '/media/made-webm');
 
   // The copy failing too is a failure like any other: download or retry.
   fireEvent.error(player);
   expect(screen.getByRole('alert')).toHaveTextContent('could not be previewed');
-  expect(mock.attachmentWebm).toHaveBeenCalledTimes(1);
+  expect(mock.mediaAddress).toHaveBeenCalledTimes(2);
 });
 
 it('says a video cannot be previewed when its WebM copy is not to be had', async () => {
-  mock.download.mockResolvedValue(new Blob(['h264'], { type: 'video/mp4' }));
-  mock.attachmentWebm.mockRejectedValue(new Error('not_found'));
+  mock.mediaAddress
+    .mockResolvedValueOnce('/media/made')
+    .mockRejectedValueOnce(new Error('resource_unavailable'));
   render(<MediaPreview reference="made" mime="video/mp4" />);
   fireEvent.error(await screen.findByLabelText('Generated video result'));
   expect(await screen.findByRole('alert')).toHaveTextContent(
