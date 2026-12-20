@@ -217,7 +217,7 @@ const EMPTY_ROWS: readonly TranscriptRow[] = [];
 const NO_RESOURCES: ResourceView[] = [];
 const NO_IDS: ReadonlySet<string> = new Set();
 /** How many of a chat's newest messages are drawn before the ones above them. */
-const NEWEST_FIRST = 30;
+const NEWEST_FIRST = 16;
 /** The ones above are drawn by then, even while a reply is being written. */
 const OLDER_WITHIN_MS = 500;
 

@@ -5774,7 +5774,7 @@ describe('a long chat', () => {
       frames.push(next),
     );
     await act(async () => conversation());
-    expect(drawn()).toBe(30);
+    expect(drawn()).toBe(16);
     expect(screen.getByText('Message 99')).toBeInTheDocument();
 
     await act(async () => frames.splice(0).forEach((next) => next(0)));
@@ -5784,10 +5784,10 @@ describe('a long chat', () => {
       screen.getAllByText(/^Message \d+$/).map((each) => each.textContent),
     ).toEqual(Array.from({ length: 100 }, (_, index) => `Message ${index}`));
     expect(
-      screen.getByText('Message 69').closest('[aria-live="off"]'),
+      screen.getByText('Message 83').closest('[aria-live="off"]'),
     ).not.toBeNull();
     expect(
-      screen.getByText('Message 70').closest('[aria-live="off"]'),
+      screen.getByText('Message 84').closest('[aria-live="off"]'),
     ).toBeNull();
   });
 
