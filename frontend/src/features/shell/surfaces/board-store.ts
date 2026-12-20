@@ -22,7 +22,14 @@ type Controller = NonNullable<
   ReturnType<typeof useOptionalRuntime>
 >['controller'];
 
-async function load(controller: Controller) {
+function load(controller: Controller) {
+  // Home and its Board ask together as Home opens: one read serves both.
+  loading ??= read(controller).finally(() => {
+    loading = null;
+  });
+}
+
+async function read(controller: Controller) {
   try {
     const view = await controller.board();
     if (view) publish(view.items);
@@ -43,17 +50,14 @@ export function useBoard(): Board | null {
     () => items,
   );
   useEffect(() => {
-    if (!controller || items !== null) return;
-    loading ??= load(controller).finally(() => {
-      loading = null;
-    });
+    if (controller && items === null) load(controller);
   }, [controller]);
   return board;
 }
 
 /** Read the Board again (Home opening). */
 export function reloadBoard(controller: Controller | undefined) {
-  if (controller) void load(controller);
+  if (controller) load(controller);
 }
 
 export function pinned(

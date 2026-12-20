@@ -1344,7 +1344,7 @@ small {
   overflow: visible;
   pointer-events: none;
 }
-body:has(.pwa-status:not([hidden])) .notification-layer {
+html[data-pwa-status] .notification-layer {
   --notice-floor: calc(
     max(12px, env(safe-area-inset-bottom)) +
       var(--virtual-keyboard-inset, 0px) + var(--pwa-status-height, 0px) + 8px
@@ -1386,7 +1386,7 @@ body:has(.pwa-status:not([hidden])) .notification-layer {
 }
 /* While it shows, the composer sits above it: the notice never covers the
    message field or its Send button. PwaStatus publishes its height. */
-body:has(.pwa-status:not([hidden])) .composer {
+html[data-pwa-status] .composer {
   padding-bottom: calc(
     var(--pwa-status-height, 0px) + 12px + 8px + env(safe-area-inset-bottom)
   );

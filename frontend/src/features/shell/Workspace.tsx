@@ -450,8 +450,12 @@ export default function Workspace() {
     ),
     suggestions: useClientSelector((value) => value.suggestions),
     generation: useClientSelector((value) => value.projection?.generation),
-    rows: useClientSelector(
-      (value) => (value.history ?? value.projection)?.rows,
+    // Looked at once a reply has ended: the shell isn't drawn again with every
+    // word of one that is streaming in.
+    endedRows: useClientSelector((value) =>
+      value.projection?.generation?.status === 'running'
+        ? undefined
+        : (value.history ?? value.projection)?.rows,
     ),
   };
   const { controller, goalProfileOwner } = useRuntime();
@@ -986,7 +990,7 @@ export default function Workspace() {
     conversationId,
     location.pathname,
     state.generation,
-    state.rows,
+    state.endedRows,
     state.selectedConversationId,
     state.workspace,
   ]);

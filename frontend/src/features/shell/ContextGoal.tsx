@@ -406,10 +406,13 @@ export default function ContextGoal({
     setReadRunning(runningRef.current);
   };
 
+  const seen = useRef(activity);
   useEffect(() => {
     setPage(pages.get(conversationId) ?? null);
     setMessage('');
     if (!ready || pages.has(conversationId)) return;
+    // This read holds whatever the turn did until now.
+    seen.current = activity;
     const abort = new AbortController();
     read(abort.signal).catch(() => undefined);
     return () => abort.abort();
@@ -423,7 +426,6 @@ export default function ContextGoal({
     current && ['active', 'waiting_approval'].includes(current.status);
   // Each turn start and end moves a live goal (turns, reason, status); a
   // command elsewhere (/goal in the composer) starts a turn too.
-  const seen = useRef(activity);
   useEffect(() => {
     if (!ready || seen.current === activity) return;
     seen.current = activity;

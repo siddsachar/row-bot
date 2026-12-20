@@ -2301,6 +2301,8 @@ def create_router(
             if not on_this_computer(context)
             else service.wake.reason(),
         )
+        if value["wake_reason"] == "available":
+            value["wake_on"] = await call(service.wake.options.enabled)
         if transport is not None:
             from row_bot.application.read_aloud import read_aloud_reason
 

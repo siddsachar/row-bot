@@ -35,7 +35,7 @@ import {
   Upload,
   Workflow,
 } from 'lucide-react';
-import { useClientState, useRuntime } from '../../runtime';
+import { useClientSelector, useClientState, useRuntime } from '../../runtime';
 import { useLive } from '../../live';
 import { fallbackDue } from '../../api/live-updates';
 import AttentionIndicator from './AttentionIndicator';
@@ -184,7 +184,7 @@ function useProfiles(
   session: GoalProfileSettingsSession | undefined,
 ): ProfileSummary[] | null {
   const { controller } = useRuntime();
-  const state = useClientState();
+  const state = useClientState('handshake');
   const refresh = useSyncExternalStore(
     session?.subscribe ?? noSession,
     () => session?.getSnapshot().profilesRefresh,
@@ -321,7 +321,17 @@ export default function Navigation({
   /** Desktop header icon actions after Home (commands, collapse). */
   headerActions?: ReactNode;
 }) {
-  const state = useClientState();
+  const state = useClientState(
+    'status',
+    'handshake',
+    'conversations',
+    'typedConversations',
+    'hasMoreConversations',
+    'loadingConversations',
+    'conversationListError',
+    'conversation',
+    'selectedConversationId',
+  );
   const { controller, platform, conversationActionsOwner, goalProfileOwner } =
     useRuntime();
   // What needs the person is read once the first screen is up.
@@ -490,11 +500,15 @@ export default function Navigation({
   const recentRows = rows.filter((row) => !row.pinned);
   // The open conversation's row shows its own live generation; every other
   // row shows what the list last read.
+  const openGeneration = useClientSelector(({ projection }) =>
+    projection ? projection.generation : undefined,
+  );
   const observedActivity = (conversation: ConversationView) =>
     activityLabel(
-      conversation.id === state.selectedConversationId && state.projection
-        ? state.projection.generation
-          ? [state.projection.generation]
+      conversation.id === state.selectedConversationId &&
+        openGeneration !== undefined
+        ? openGeneration
+          ? [openGeneration]
           : []
         : (conversation.generation_state ?? []),
       conversation.activity_state,
@@ -1283,7 +1297,7 @@ export function NavigationRail({
   /** Expand and commands, owned by the workspace. */
   railActions: ReactNode;
 }) {
-  const state = useClientState();
+  const state = useClientState('status', 'conversations', 'handshake');
   const { controller, goalProfileOwner } = useRuntime();
   const overlay = useOverlay();
   const location = useLocation();

@@ -129,6 +129,35 @@ it('says Working only while a turn runs, never while idle (B123)', () => {
   expect(goalTurn({ ...goal, max_turns: 0 }, false)).toBe('Turn 3');
 });
 
+it('reads a chat once as it opens, however much arrives with it', async () => {
+  const api = io(page([]));
+  const element = (activity: string, ready: boolean) => (
+    <ContextGoal
+      conversationId="conversation-opening"
+      activity={activity}
+      running={false}
+      ready={ready}
+      io={api}
+      compose={false}
+      onCompose={vi.fn()}
+      onComposeDone={vi.fn()}
+    />
+  );
+  vi.useFakeTimers();
+  try {
+    const view = render(element('opening', false));
+    view.rerender(element('idle', false));
+    view.rerender(element('idle', true));
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(api.load).toHaveBeenCalledOnce();
+    view.rerender(element('a turn started', true));
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(api.load).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it('spends no Goal row on a chat without a goal: a small Set a goal opens the composer', async () => {
   const api = io(page([]));
   const onCompose = vi.fn();

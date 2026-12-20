@@ -6,6 +6,7 @@ import {
   useSyncExternalStore,
 } from 'react';
 import { Button } from '../ui/primitives';
+import { useRootMark } from '../ui/root-mark';
 import { appPwaClient, followThemeColor, PwaClient } from './client';
 
 export default function PwaStatus({ client }: { client?: PwaClient }) {
@@ -25,6 +26,7 @@ export default function PwaStatus({ client }: { client?: PwaClient }) {
     state.phase === 'offline'
       ? !state.bannerShown
       : state.updateAvailable || state.installAvailable || Boolean(actionError);
+  useRootMark('pwa-status', visible);
   // The composer keeps clear of it (styles.css), so it needs the height,
   // which grows when the text wraps on a narrow screen.
   const status = useRef<HTMLElement>(null);

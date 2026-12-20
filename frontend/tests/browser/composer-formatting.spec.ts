@@ -152,3 +152,35 @@ test.describe('phone keys', () => {
     });
   }
 });
+
+test('a key typed restyles the message box, not the chat above it', async ({
+  page,
+}) => {
+  await newConversation(page);
+  const box = composer(page);
+  await box.focus();
+  await page.keyboard.type('Hello');
+  // A key changes the field's text. A `:has()` rule on anything around both
+  // the field and the messages makes the browser check them all again.
+  const around = await box.evaluate((field) => {
+    const subjects = new Set<string>();
+    const read = (rules: CSSRuleList) => {
+      for (const rule of rules) {
+        if (rule instanceof CSSStyleRule)
+          for (const found of rule.selectorText.matchAll(
+            /([^\s>+~,(]*):has\(/g,
+          ))
+            subjects.add(found[1] || '*');
+        if ('cssRules' in rule) read((rule as CSSGroupingRule).cssRules);
+      }
+    };
+    for (const sheet of document.styleSheets) read(sheet.cssRules);
+    const wide: string[] = [];
+    const chat = field.closest('.chat-workspace');
+    for (let at = chat; at; at = at.parentElement)
+      for (const subject of subjects)
+        if (at.matches(subject)) wide.push(subject);
+    return { chat: Boolean(chat), rules: subjects.size > 0, wide };
+  });
+  expect(around).toEqual({ chat: true, rules: true, wide: [] });
+});

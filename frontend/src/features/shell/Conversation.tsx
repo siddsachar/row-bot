@@ -213,6 +213,7 @@ import {
 import { voiceReasons } from './voice-reasons';
 
 const EMPTY_ROWS: readonly TranscriptRow[] = [];
+const NO_RESOURCES: ResourceView[] = [];
 const CONTEXT_HIDDEN_KEY = 'row-bot.context-hidden.v1';
 
 /**
@@ -456,7 +457,8 @@ export default function Conversation({
   const { pathname } = useLocation();
   const [voiceReads, setVoiceReads] = useState(0);
   const readVoiceAgain = useEffectEvent(() => {
-    if (voiceExposure.talkNeeds) setVoiceReads((reads) => reads + 1);
+    if (voiceExposure.talkNeeds && pathname.startsWith('/conversations/'))
+      setVoiceReads((reads) => reads + 1);
   });
   useEffect(() => readVoiceAgain(), [pathname]);
   const settledIdentity = useSettledIdentity();
@@ -467,7 +469,7 @@ export default function Conversation({
     const voiceHostKey = `${handshake.client_session_id}:${handshake.server_epoch}`;
     const abort = new AbortController();
     void controller
-      .dictationCapability(abort.signal)
+      .dictationCapability(abort.signal, voiceReads === 0)
       .then((value) => {
         if (!abort.signal.aborted)
           setVoiceExposure({
@@ -888,7 +890,7 @@ export default function Conversation({
   if (!running && generation && generation.generation_id !== settledTurn)
     setSettledTurn(generation.generation_id);
   const controls = state.workspace?.controls;
-  const resources = state.workspace?.resources ?? [];
+  const resources = state.workspace?.resources ?? NO_RESOURCES;
   const defaultTargetIds = resources
     .filter(
       (resource) =>
@@ -3008,9 +3010,7 @@ export default function Conversation({
     shown.working.media.length + shown.working.cards.length
       ? shown.working
       : undefined;
-  const cardActions: CardActions = {
-    resource: (bindingId) =>
-      resources.find((item) => item.binding.binding_id === bindingId),
+  const cardCommands: Omit<CardActions, 'resource' | 'conversationId'> = {
     open: resourcePanel,
     rename: async (bindingId, name) => {
       if (!id || !state.conversation) return;
@@ -3060,8 +3060,29 @@ export default function Conversation({
       if (!carriedOnAfterSetup(items))
         send('Computer use is set up now. Please continue with my request.');
     },
-    conversationId: id ?? undefined,
   };
+  const cardCommand = useRef(cardCommands);
+  useLayoutEffect(() => {
+    cardCommand.current = cardCommands;
+  });
+  // One object while the chat and its resources stay the same: a new one is
+  // looked up through every message, on every key typed.
+  const cardActions = useMemo<CardActions>(
+    () => ({
+      resource: (bindingId) =>
+        resources.find((item) => item.binding.binding_id === bindingId),
+      open: (resource) => cardCommand.current.open(resource),
+      rename: (bindingId, name) => cardCommand.current.rename(bindingId, name),
+      undo: (bindingId) => cardCommand.current.undo(bindingId),
+      remove: (bindingId) => cardCommand.current.remove(bindingId),
+      connect: (page, target) => cardCommand.current.connect(page, target),
+      continueWith: () => cardCommand.current.continueWith(),
+      notNow: () => cardCommand.current.notNow(),
+      computerUseReady: () => cardCommand.current.computerUseReady(),
+      conversationId: id ?? undefined,
+    }),
+    [id, resources],
+  );
   // Retry and Send again resend the last message as it was (its words and
   // its files, never the files' names as text, B136), marked a retry so the server runs it again in place. A follow-up note is
   // the server continuing, not something the person sent. A message sent from a page is the person's: the server runs
@@ -3120,10 +3141,6 @@ export default function Conversation({
       lastOwn = index;
       break;
     }
-  const pressOnly = (index: number) =>
-    Boolean(headerMenu) &&
-    index !== lastOwn &&
-    (index !== lastAssistant || (turnInFlight && index < lastOwn));
   // Actions show once per assistant turn (its last row) and copy the turn.
   const turns = useMemo(() => {
     const starts = turnStarts(items);
@@ -3460,6 +3477,118 @@ export default function Conversation({
   const forkFromHere = useCallback(
     (messageId: string) => forkAction.current(messageId),
     [],
+  );
+  // The messages are drawn again only when something they show changes, never
+  // because a key was typed below them. Scrolled-up ones stand apart: they
+  // are not announced as new.
+  const earlierMessages = useMemo(
+    () =>
+      earlierIds.size > 0 && (
+        <div className="transcript-earlier" aria-live="off">
+          {shown.items.map((item, index) =>
+            earlierIds.has(item.row.id) ? (
+              <TranscriptMessage
+                key={`${id}:${item.row.id}`}
+                row={item.row}
+                conversationId={id}
+                traces={item.traces}
+                embeds={item.embeds}
+                media={item.media}
+                cards={item.cards}
+                working={item.working}
+                agents={item.agents}
+                turnStart={turns.starts[index]}
+                offerBrowser={turns.browser[index]}
+                toolbar={turns.ends[index]}
+                pressOnly={phone}
+                usedTools={turns.tools[index]}
+                copyText={turns.texts[index]}
+                onRecover={recoverTurn}
+                onEditResend={turnInFlight ? undefined : editAndResend}
+                onFork={turnInFlight ? undefined : forkFromHere}
+              />
+            ) : null,
+          )}
+        </div>
+      ),
+    [
+      earlierIds,
+      editAndResend,
+      forkFromHere,
+      id,
+      phone,
+      recoverTurn,
+      shown,
+      turnInFlight,
+      turns,
+    ],
+  );
+  const canRetry =
+    !turnInFlight && !state.history && Boolean(lastUserText) && sendActionReady;
+  const liveMessages = useMemo(
+    () =>
+      shown.items.map((item, index) =>
+        earlierIds.has(item.row.id) ? null : (
+          <TranscriptMessage
+            key={`${id}:${item.row.id}`}
+            row={item.row}
+            conversationId={id}
+            traces={item.traces}
+            embeds={item.embeds}
+            media={item.media}
+            cards={item.cards}
+            working={item.working}
+            agents={item.agents}
+            turnStart={turns.starts[index]}
+            latest={index === lastAssistant && !turnInFlight}
+            reasonBelow={item.row.id === signInRun}
+            computer={computerLine}
+            held={index > turns.began ? heldTurn : ''}
+            // The live browser step stands in for it while this turn runs.
+            offerBrowser={
+              turns.browser[index] && !(browserLive && index > turns.began)
+            }
+            toolbar={turns.ends[index]}
+            pressOnly={
+              phone &&
+              index !== lastOwn &&
+              (index !== lastAssistant || (turnInFlight && index < lastOwn))
+            }
+            usedTools={turns.tools[index]}
+            copyText={turns.texts[index]}
+            onRecover={recoverTurn}
+            streaming={
+              turnInFlight &&
+              index === shown.items.length - 1 &&
+              item.row.role === 'assistant'
+            }
+            onRetry={
+              canRetry && index === lastAssistant ? retryLast : undefined
+            }
+            onEditResend={turnInFlight ? undefined : editAndResend}
+            onFork={turnInFlight ? undefined : forkFromHere}
+          />
+        ),
+      ),
+    [
+      browserLive,
+      canRetry,
+      computerLine,
+      earlierIds,
+      editAndResend,
+      forkFromHere,
+      heldTurn,
+      id,
+      lastAssistant,
+      lastOwn,
+      phone,
+      recoverTurn,
+      retryLast,
+      shown,
+      signInRun,
+      turnInFlight,
+      turns,
+    ],
   );
   // A fork's first line: where it came from, while that conversation exists.
   const forkedFrom =
@@ -3989,85 +4118,8 @@ export default function Conversation({
               ) : items.length || pending?.conversation === id ? (
                 <TeachContext.Provider value={learningChat.teach}>
                   <SkillOfferContext.Provider value={skillOffers.value}>
-                    {earlierIds.size > 0 && (
-                      // Loaded history is not announced as new conversation.
-                      <div className="transcript-earlier" aria-live="off">
-                        {shown.items.map((item, index) =>
-                          earlierIds.has(item.row.id) ? (
-                            <TranscriptMessage
-                              key={`${id}:${item.row.id}`}
-                              row={item.row}
-                              conversationId={id}
-                              traces={item.traces}
-                              embeds={item.embeds}
-                              media={item.media}
-                              cards={item.cards}
-                              working={item.working}
-                              agents={item.agents}
-                              turnStart={turns.starts[index]}
-                              offerBrowser={turns.browser[index]}
-                              toolbar={turns.ends[index]}
-                              pressOnly={Boolean(headerMenu)}
-                              usedTools={turns.tools[index]}
-                              copyText={turns.texts[index]}
-                              onRecover={recoverTurn}
-                              onEditResend={
-                                turnInFlight ? undefined : editAndResend
-                              }
-                              onFork={turnInFlight ? undefined : forkFromHere}
-                            />
-                          ) : null,
-                        )}
-                      </div>
-                    )}
-                    {shown.items.map((item, index) =>
-                      earlierIds.has(item.row.id) ? null : (
-                        <TranscriptMessage
-                          key={`${id}:${item.row.id}`}
-                          row={item.row}
-                          conversationId={id}
-                          traces={item.traces}
-                          embeds={item.embeds}
-                          media={item.media}
-                          cards={item.cards}
-                          working={item.working}
-                          agents={item.agents}
-                          turnStart={turns.starts[index]}
-                          latest={index === lastAssistant && !turnInFlight}
-                          reasonBelow={item.row.id === signInRun}
-                          computer={computerLine}
-                          held={index > turns.began ? heldTurn : ''}
-                          // The live browser step stands in for it while this turn runs.
-                          offerBrowser={
-                            turns.browser[index] &&
-                            !(browserLive && index > turns.began)
-                          }
-                          toolbar={turns.ends[index]}
-                          pressOnly={pressOnly(index)}
-                          usedTools={turns.tools[index]}
-                          copyText={turns.texts[index]}
-                          onRecover={recoverTurn}
-                          streaming={
-                            turnInFlight &&
-                            index === items.length - 1 &&
-                            item.row.role === 'assistant'
-                          }
-                          onRetry={
-                            index === lastAssistant &&
-                            !turnInFlight &&
-                            !state.history &&
-                            lastUserText &&
-                            sendActionReady
-                              ? retryLast
-                              : undefined
-                          }
-                          onEditResend={
-                            turnInFlight ? undefined : editAndResend
-                          }
-                          onFork={turnInFlight ? undefined : forkFromHere}
-                        />
-                      ),
-                    )}
+                    {earlierMessages}
+                    {liveMessages}
                   </SkillOfferContext.Provider>
                 </TeachContext.Provider>
               ) : id && state.status === 'disconnected' && !state.projection ? (

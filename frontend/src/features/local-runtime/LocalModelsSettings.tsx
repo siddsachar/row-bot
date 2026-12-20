@@ -63,7 +63,10 @@ function useLocalRuntimes(controller: ClientController, reads: number) {
     let stopped = false;
     void (async () => {
       try {
-        const snapshot = await controller.liveProviderStatus();
+        const snapshot = await controller.liveProviderStatus(
+          undefined,
+          reads === 0,
+        );
         if (!stopped && snapshot) setCards(snapshot.providers);
       } catch {
         /* Shown once they can be read. */

@@ -146,7 +146,7 @@ export default function ResourceSetup({
 }) {
   const place = usePlace();
   const { controller, platform } = useRuntime();
-  const client = useClientState();
+  const client = useClientState('handshake');
   const overlay = useOverlay();
   const navigate = useNavigate();
   const location = useLocation();
