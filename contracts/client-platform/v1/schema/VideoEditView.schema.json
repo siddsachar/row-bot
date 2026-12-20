@@ -84,6 +84,20 @@
       "title": "Frame Count",
       "type": "integer"
     },
+    "height": {
+      "anyOf": [
+        {
+          "maximum": 65535,
+          "minimum": 1,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Height"
+    },
     "kind": {
       "enum": [
         "video",
@@ -201,6 +215,20 @@
       "maxLength": 200,
       "title": "Summary",
       "type": "string"
+    },
+    "width": {
+      "anyOf": [
+        {
+          "maximum": 65535,
+          "minimum": 1,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Width"
     }
   },
   "required": [

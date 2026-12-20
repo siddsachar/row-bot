@@ -6721,6 +6721,9 @@ class VideoEditView(WireModel):
     media_ref: str | None = Field(max_length=512)
     mime_type: Literal["video/mp4", "image/jpeg", "image/png", "image/gif"] | None
     size_bytes: int | None = Field(ge=0)
+    # Its size as shown, in pixels; left out when it isn't known.
+    width: int | None = Field(default=None, ge=1, le=MAX_MEDIA_PIXELS)
+    height: int | None = Field(default=None, ge=1, le=MAX_MEDIA_PIXELS)
     frame_count: int = Field(ge=0, le=64)
     stopped_by: Literal["", "you", "agent", "conversation", "quit"]
     problem: Literal["", "ffmpeg_unavailable", "download_failed", "edit_failed", "too_large", "not_saved"]

@@ -20,7 +20,10 @@ async function views(page: Page, info: TestInfo, name: string, focus: Locator) {
       'data-theme',
       appearance,
     );
-    await focus.scrollIntoViewIfNeeded();
+    // Between the side and a phone's full screen the panel is drawn anew.
+    await expect(() =>
+      focus.scrollIntoViewIfNeeded({ timeout: 2_000 }),
+    ).toPass();
     await assertNoOverflow(page);
     await screenshot(page, info, `${name}-${appearance}`);
   }
@@ -414,6 +417,40 @@ test('a new video is a storyboard first: cards to approve and comment on, made o
   );
   await page.setViewportSize(PHONE);
   await views(page, info, 'c1-storyboard-partial-make-phone', cards.nth(1));
+});
+
+test('the cards under the player stay where they are when its video arrives', async ({
+  browserName,
+  page,
+}) => {
+  test.skip(
+    browserName !== 'chromium',
+    'Other engines’ test builds may not play this video',
+  );
+  await page.setViewportSize(DESKTOP);
+  let arrive = () => {};
+  const held = new Promise<void>((resolve) => (arrive = resolve));
+  await page.route('**/api/v1/attachment-frames/**', async (route) => {
+    await held;
+    await route.continue();
+  });
+  await newConversation(page);
+  await composer(page).fill('b3 video fixture');
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  const log = page.getByRole('log', { name: 'Conversation' });
+  const card = log.getByRole('group', { name: 'Launch demo · video' }).last();
+  await card.getByRole('button', { name: 'Open' }).click();
+  const panel = page.getByRole('region', { name: 'Launch demo video' });
+  const player = panel.getByLabel('Launch demo, version 2');
+  await expect(player).toHaveAttribute('src', /attachment-frames/);
+  const height = () =>
+    player.evaluate((video) => video.getBoundingClientRect().height);
+  const before = await height();
+  arrive();
+  await expect
+    .poll(() => player.evaluate((video: HTMLVideoElement) => video.videoWidth))
+    .toBeGreaterThan(0);
+  expect(Math.abs((await height()) - before)).toBeLessThan(1);
 });
 
 test('another shape says why it couldn’t be made, shows Making at once, also after a reload, and its file comes by itself', async ({
