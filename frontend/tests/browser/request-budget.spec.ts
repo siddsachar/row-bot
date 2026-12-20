@@ -45,6 +45,9 @@ const QUIET_MS = 3_000;
 // shown: a steady pace, not a burst, so it is counted on its own and never
 // keeps the client from being idle.
 const TIMED = /^GET \/api\/v1\/conversations\/[^/]+\/buddy$/;
+// A player reads a video in as many parts as the browser likes, from an
+// address the page asked for once: that request is counted, the parts aren't.
+const PLAYED = /^GET \/api\/v1\/attachment-frames\//;
 // What the first screen doesn't show: the sidebar's Monitor counts and
 // agents, Buddy, Proactive and voice.
 const LATER = [
@@ -66,6 +69,7 @@ function counter(page: Page) {
     if (!url.pathname.startsWith('/api/') || url.pathname === '/api/v1/live')
       return;
     const path = `${request.method()} ${url.pathname}`;
+    if (PLAYED.test(path)) return;
     if (TIMED.test(path)) {
       timed.push(path);
       return;
