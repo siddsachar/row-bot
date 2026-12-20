@@ -239,6 +239,12 @@ export const test = base.extend<{
           const message = `${event.timestamp()} ${event.location().url} ${event.text()}`;
           if (event.location().url && heard.has(message)) return;
           heard.add(message);
+          // Firefox reports audio still starting when its page is left.
+          if (
+            browserName === 'firefox' &&
+            event.text().includes('InvalidStateError: Navigated away from page')
+          )
+            return;
           // WebKit looks up a page's made-up host before the runner can abort it.
           if (
             browserName === 'webkit' &&
