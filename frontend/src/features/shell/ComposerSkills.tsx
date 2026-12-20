@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import * as Popover from '@radix-ui/react-popover';
 import { Check } from 'lucide-react';
 import type { ConversationComposer } from '../../api/types';
@@ -52,6 +52,7 @@ export default function ComposerSkills({
   const setOpen = onOpenChange ?? setLocalOpen;
   const [query, setQuery] = useState('');
   const touch = useTouchFirst();
+  const cameFrom = useRef<Element | null>(null);
   const matches = (row: Row) =>
     `${row.name} ${row.description} ${row.id}`
       .toLocaleLowerCase()
@@ -119,9 +120,23 @@ export default function ComposerSkills({
           aria-label="Skills"
           // On a phone the search field's keyboard would cover the list.
           onOpenAutoFocus={(event) => {
+            cameFrom.current = document.activeElement;
             if (!touch) return;
             event.preventDefault();
             (event.currentTarget as HTMLElement).focus();
+          }}
+          // Back to the message, unless the person went somewhere else; on a
+          // phone that would raise its keyboard.
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            const back = cameFrom.current;
+            if (
+              !touch &&
+              document.activeElement === document.body &&
+              back instanceof HTMLElement &&
+              back.isConnected
+            )
+              back.focus({ preventScroll: true });
           }}
         >
           <small>

@@ -533,7 +533,11 @@ def test_a_working_chat_is_read_with_the_step_it_is_on_and_its_last_messages(cha
     assert chats.working.wait(10)
     chats.as_tool_of(HERE)
 
-    seen = chats.linked.read(OTHER)
+    for _ in range(400):  # Its turn saves in the background: the step can start before its line is there.
+        seen = chats.linked.read(OTHER)
+        if "On it." in seen:
+            break
+        time.sleep(0.025)
     chats.go_on.set()
     settle(chats.platform, OTHER)
 
