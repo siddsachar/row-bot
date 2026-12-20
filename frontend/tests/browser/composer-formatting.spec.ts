@@ -165,17 +165,24 @@ test('a key typed restyles the message box, not the chat above it', async ({
   const around = await box.evaluate((field) => {
     const subjects = new Set<string>();
     // The element a `:has()` hangs on: what stands before it, up to a space,
-    // a combinator, a comma or the bracket it sits in.
-    const subject = (selector: string, at: number) => {
+    // a combinator, a comma or the bracket it sits in; first in a bracket
+    // (`.row:not(:has(…))`), what stands before that.
+    const subject = (selector: string, at: number): string => {
       let depth = 0;
       let from = at;
+      let inside = false;
       for (; from > 0; from--) {
         const before = selector[from - 1];
         if (before === ')') depth++;
-        else if (before === '(' && !depth--) break;
-        else if (!depth && /[\s>+~,]/.test(before)) break;
+        else if (before === '(' && !depth--) {
+          inside = true;
+          break;
+        } else if (!depth && /[\s>+~,]/.test(before)) break;
       }
-      return selector.slice(from, at) || '*';
+      if (from < at) return selector.slice(from, at);
+      return inside
+        ? subject(selector, selector.lastIndexOf(':', from - 1))
+        : '*';
     };
     const read = (rules: CSSRuleList) => {
       for (const rule of rules) {
