@@ -410,3 +410,40 @@ test('authenticated browser presentation has no ambient native authority', async
   });
   await captureSurface(page, testInfo, 'remote-desktop-browser-surface');
 });
+
+test.describe('what a window loads before Home shows', () => {
+  test.use({ serviceWorkers: 'block' });
+
+  test('the code of other screens is not in it', async ({ page }) => {
+    const html = await (await page.request.get('/app-v2/')).text();
+    const script = html.match(/src="([^"]*\/assets\/index-[^"]+\.js)"/)?.[1];
+    expect(script).toBeTruthy();
+    const { byteLength } = await (await page.request.get(script!)).body();
+    // 1.4 MB in December 2026; 2.2 MB with every screen's code.
+    expect(byteLength).toBeLessThan(1_600_000);
+  });
+
+  test('a tab pressed before its code has come keeps Home until it has', async ({
+    page,
+  }, testInfo) => {
+    test.skip(
+      testInfo.project.use.viewport!.width < 1024,
+      'A phone goes between these screens from its tab bar',
+    );
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    await page.route('**/assets/KnowledgeHome-*.js', async (route) => {
+      await held;
+      await route.continue();
+    });
+    await page.goto('/app-v2/');
+    await page.getByRole('tab', { name: 'Knowledge', exact: true }).click();
+    await expect(page).toHaveURL(/tab=knowledge/);
+    // Home stays as it was: no empty page, no spinner in its place.
+    const panel = (name: string) => page.getByRole('tabpanel', { name });
+    await expect(panel('Overview')).toBeVisible();
+    await expect(page.getByText('Opening Home')).toHaveCount(0);
+    release();
+    await expect(panel('Knowledge')).toBeVisible();
+  });
+});
