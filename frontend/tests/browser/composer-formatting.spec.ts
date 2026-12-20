@@ -85,7 +85,11 @@ test.describe('desktop keys', () => {
     });
   }
 
-  test('formatted text pastes as Markdown', async ({ page }) => {
+  test('formatted text pastes as Markdown', async ({ page, browserName }) => {
+    test.skip(
+      browserName === 'firefox',
+      'Firefox hands a paste event made by a script no data',
+    );
     await newConversation(page);
     const box = composer(page);
     await box.focus();

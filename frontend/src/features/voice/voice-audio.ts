@@ -86,6 +86,8 @@ export function primeVoicePlayback() {
 
 type Loopback = { input: AudioNode; close(): void };
 
+const LOOPBACK_MS = 2000;
+
 /** Route a context's output through a peer connection pair inside the page. */
 async function loopbackOutput(context: AudioContext): Promise<Loopback> {
   const destination = context.createMediaStreamDestination();
@@ -115,14 +117,16 @@ async function loopbackOutput(context: AudioContext): Promise<Loopback> {
     const answer = await receiver.createAnswer();
     await receiver.setLocalDescription(answer);
     await sender.setRemoteDescription(answer);
-    const stream = await Promise.race([
-      track,
+    // WebKit can leave play() unanswered for good, so it has the same limit.
+    await Promise.race([
+      track.then((stream) => {
+        element.srcObject = stream;
+        return element.play();
+      }),
       new Promise<never>((_, reject) =>
-        setTimeout(() => reject(new Error('loopback_timeout')), 2000),
+        setTimeout(() => reject(new Error('loopback_timeout')), LOOPBACK_MS),
       ),
     ]);
-    element.srcObject = stream;
-    await element.play();
     return { input: destination, close };
   } catch (error) {
     close();
@@ -218,6 +222,8 @@ export class BrowserVoiceAudio implements VoiceAudio {
   private shape: (() => MouthShape) | null = null;
   private closed = false;
   private micEnabled = true;
+  // Goes up whenever the microphone closes: one still opening then lets go.
+  private micTurn = 0;
   // The microphone it was opened for, and whether the default stands in.
   private micChosen = '';
   private fellBack = { input: false, output: false };
@@ -228,7 +234,9 @@ export class BrowserVoiceAudio implements VoiceAudio {
   async startCapture(callbacks: CaptureCallbacks) {
     this.capture = callbacks;
     await this.openMic();
+    if (this.closed) return;
     await this.openPlayback();
+    if (this.closed) return;
     const media = navigator.mediaDevices;
     const unchoose = onDeviceChoice(() => void this.chosen());
     media.addEventListener?.('devicechange', this.devicesChanged);
@@ -240,18 +248,22 @@ export class BrowserVoiceAudio implements VoiceAudio {
 
   private async openMic() {
     const chosen = deviceChoice().input;
+    const turn = this.micTurn;
     const { stream, fellBack } = await openMicrophone(
       CAPTURE_CONSTRAINTS,
       chosen,
     );
-    if (this.closed) {
-      stream.getTracks().forEach((track) => track.stop());
-      return;
-    }
+    const letGo = () => stream.getTracks().forEach((track) => track.stop());
+    if (turn !== this.micTurn) return letGo();
     const context = await captureFrames(stream, {
       frame: (pcm) => this.capture?.frame(pcm),
       level: (level) => this.capture?.level(level),
     });
+    if (turn !== this.micTurn) {
+      letGo();
+      void context.close().catch(() => undefined);
+      return;
+    }
     this.stream = stream;
     this.captureContext = context;
     this.micChosen = chosen;
@@ -350,14 +362,16 @@ export class BrowserVoiceAudio implements VoiceAudio {
     output.connect(analyser);
     let target: AudioNode = context.destination;
     if (isWebKit()) {
-      try {
-        this.loopback = await loopbackOutput(context);
-        target = this.loopback.input;
-      } catch {
-        // No loopback (an offline machine with no network interface): the
-        // voice still plays; the echo canceller may hear less of it.
-        this.loopback = null;
+      // No loopback (an offline machine with no network interface): the
+      // voice still plays; the echo canceller may hear less of it.
+      const loopback = await loopbackOutput(context).catch(() => null);
+      if (this.closed) {
+        loopback?.close();
+        void context.close().catch(() => undefined);
+        return;
       }
+      this.loopback = loopback;
+      if (loopback) target = loopback.input;
     }
     output.connect(target);
     this.playback = context;
@@ -387,6 +401,7 @@ export class BrowserVoiceAudio implements VoiceAudio {
   };
 
   private closeMic() {
+    this.micTurn++;
     this.stream?.getTracks().forEach((track) => {
       track.removeEventListener('ended', this.micLost);
       track.stop();

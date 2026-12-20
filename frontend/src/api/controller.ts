@@ -1488,6 +1488,8 @@ export class ClientController {
     });
     // Selection is local intent even while an authenticated bootstrap is pending.
     if (!this.state.handshake) return;
+    // What was typed and saved while the chat opens is newer than the draft read here.
+    const draftBefore = this.draftRevisions.get(id);
     try {
       const opened = this.transport.openConversation
         ? validateWire<import('./types').ConversationOpenView>(
@@ -1527,8 +1529,10 @@ export class ClientController {
       )
         throw new Error('protocol_incompatible');
       if (draft && !this.dirtyDrafts.has(id)) {
-        this.adoptSavedDraft(id, draft);
-        this.draftRevisions.set(id, draft.revision);
+        if (this.draftRevisions.get(id) === draftBefore) {
+          this.adoptSavedDraft(id, draft);
+          this.draftRevisions.set(id, draft.revision);
+        }
         this.draftStates.set(id, 'saved');
       } else if (draft && !this.draftRevisions.has(id)) {
         this.draftRevisions.set(id, draft.revision);
@@ -2341,6 +2345,7 @@ export class ClientController {
     )
       return false;
     const authentication = this.authenticationNumber;
+    const known = this.draftRevisions.get(id);
     let saved: import('./types').DraftView | null | undefined;
     try {
       saved = await this.savedDraft(id, this.lifetime.signal);
@@ -2352,9 +2357,9 @@ export class ClientController {
       saved.conversation_id !== id ||
       this.disposed ||
       authentication !== this.authenticationNumber ||
-      !this.draftRevisions.has(id) ||
-      saved.revision === this.draftRevisions.get(id) ||
-      // Typing may have started while the read was in flight.
+      saved.revision === known ||
+      // Typing may have started, or been saved, while the read was in flight.
+      this.draftRevisions.get(id) !== known ||
       !settled()
     )
       return false;

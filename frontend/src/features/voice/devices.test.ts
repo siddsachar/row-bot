@@ -295,6 +295,85 @@ it('stops following devices once closed', async () => {
   expect(devices.asked).toHaveLength(asked);
 });
 
+it.each(['close', 'pauseCapture'] as const)(
+  'lets go of a microphone still being set up (%s)',
+  async (stop) => {
+    fakeContexts(false);
+    let ready = () => {};
+    const closed = vi.fn(async () => undefined);
+    const Base = AudioContext as unknown as new () => object;
+    vi.stubGlobal(
+      'AudioContext',
+      class extends Base {
+        audioWorklet = {
+          addModule: () => new Promise<void>((resolve) => (ready = resolve)),
+        };
+        close = closed;
+      },
+    );
+    const audio = new BrowserVoiceAudio();
+    const starting = audio.startCapture({ frame: vi.fn(), level: vi.fn() });
+    await vi.waitFor(() => expect(devices.tracks).toHaveLength(1));
+    await new Promise((settle) => setTimeout(settle, 0));
+    audio[stop]();
+    ready();
+    await starting;
+    expect(devices.tracks[0].stop).toHaveBeenCalled();
+    expect(closed).toHaveBeenCalled();
+    audio.close();
+  },
+);
+
+it('starts without the echo loop when WebKit never answers its play()', async () => {
+  fakeContexts(false);
+  const track = {};
+  const Base = AudioContext as unknown as new () => object;
+  const connected: unknown[] = [];
+  const destination = { name: 'speaker' };
+  vi.stubGlobal(
+    'AudioContext',
+    class extends Base {
+      destination = destination;
+      createMediaStreamDestination = () => ({
+        stream: { getTracks: () => [track] },
+      });
+      createGain = () => ({
+        gain: { value: 1, setValueAtTime() {} },
+        connect: (next: unknown) => connected.push(next) && next,
+      });
+    },
+  );
+  vi.stubGlobal(
+    'RTCPeerConnection',
+    class {
+      ontrack: ((event: unknown) => void) | null = null;
+      addTrack() {}
+      createOffer = async () => ({});
+      createAnswer = async () => ({});
+      setLocalDescription = async () => undefined;
+      setRemoteDescription = async () => {
+        this.ontrack?.({ streams: [{}], track });
+      };
+      close() {}
+    },
+  );
+  vi.stubGlobal(
+    'Audio',
+    class {
+      play = () => new Promise(() => undefined);
+    },
+  );
+  vi.stubGlobal('navigator', {
+    ...navigator,
+    userAgent: 'AppleWebKit Safari',
+    mediaDevices: devices,
+  });
+  const audio = new BrowserVoiceAudio();
+  await audio.startCapture({ frame: vi.fn(), level: vi.fn() });
+  expect(connected.at(-1)).toBe(destination);
+  audio.close();
+});
+
 it("starts when the browser closes the voice's audio before it resumes, with no stray error (Firefox)", async () => {
   fakeContexts(false);
   const Base = AudioContext as unknown as new () => object;

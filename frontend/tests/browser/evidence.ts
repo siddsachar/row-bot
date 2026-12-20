@@ -2,6 +2,7 @@ import AxeBuilder from '@axe-core/playwright';
 import {
   test as base,
   expect,
+  type BrowserContext,
   type Page,
   type TestInfo,
 } from '@playwright/test';
@@ -77,6 +78,48 @@ function assertConsoleEvidence(
     for (const entry of matched) remaining.splice(remaining.indexOf(entry), 1);
   }
   expect(remaining, 'Unexplained console errors').toEqual([]);
+}
+
+/** Keeps the app's service worker from registering; sandboxed frames have none to ask. */
+export async function blockServiceWorkers(
+  context: BrowserContext,
+): Promise<void> {
+  await context.addInitScript(() => {
+    let workers: ServiceWorkerContainer | undefined;
+    try {
+      workers = navigator.serviceWorker;
+    } catch (error) {
+      if (!(error instanceof DOMException && error.name === 'SecurityError'))
+        throw error;
+    }
+    if (workers)
+      workers.register = async () => {
+        throw new DOMException(
+          'Fixture blocks service workers',
+          'NotAllowedError',
+        );
+      };
+  });
+}
+
+/**
+ * Playwright's WebKit sends no click after a tap whose pointerdown the page cancelled. A real iPhone
+ * does (only the mouse events are dropped), and the app relies on it: Send keeps the keyboard open.
+ * Here the page still reads the press as cancelled, and the browser goes on to the click.
+ */
+async function tapClicksLikeAnIPhone(context: BrowserContext): Promise<void> {
+  await context.addInitScript(() => {
+    const cancel = Event.prototype.preventDefault;
+    Event.prototype.preventDefault = function preventDefault(this: Event) {
+      if (
+        this instanceof PointerEvent &&
+        this.type === 'pointerdown' &&
+        this.pointerType === 'touch'
+      )
+        Object.defineProperty(this, 'defaultPrevented', { value: true });
+      else cancel.call(this);
+    };
+  });
 }
 
 export async function assertLocalContentPolicy(page: Page): Promise<void> {
@@ -155,6 +198,12 @@ export const test = base.extend<{
         blockedExternal: [],
       };
       const origin = new URL(baseURL!).origin;
+      if (browserName === 'webkit') {
+        await tapClicksLikeAnIPhone(context);
+        // A request WebKit's service worker passes on never reaches page.route(): the spec's
+        // prepared answers would not arrive after a reload.
+        await blockServiceWorkers(context);
+      }
       if (nativeNetwork) await assertLocalContentPolicy(page);
       else
         await context.route(
@@ -190,6 +239,20 @@ export const test = base.extend<{
           const message = `${event.timestamp()} ${event.location().url} ${event.text()}`;
           if (event.location().url && heard.has(message)) return;
           heard.add(message);
+          // Firefox reports audio still starting when its page is left.
+          if (
+            browserName === 'firefox' &&
+            event.text().includes('InvalidStateError: Navigated away from page')
+          )
+            return;
+          // WebKit looks up a page's made-up host before the runner can abort it.
+          if (
+            browserName === 'webkit' &&
+            localSinks.some((sink) =>
+              event.text().includes(`“${new URL(sink).hostname}”`),
+            )
+          )
+            return;
           evidence.console.push({
             type: event.type(),
             text: safeText(event.text()),
@@ -200,7 +263,8 @@ export const test = base.extend<{
           // cancels as an access-control failure; other engines just drop it.
           if (
             browserName === 'webkit' &&
-            error.message.startsWith(`Fetch API cannot load ${origin}/`) &&
+            // Playwright splits the message at the address's first colon and keeps only what follows.
+            error.message.includes(`/${new URL(origin).host}/`) &&
             error.message.endsWith(' due to access control checks.')
           )
             return;

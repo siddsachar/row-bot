@@ -16,6 +16,7 @@ test.beforeEach(async ({ context, page }) => {
   await blockFixtureServiceWorkers(context);
   await page.addInitScript(() => {
     const devices = { level: 0, video: 0, videoStopped: 0, screen: 0 };
+    const held: MediaStreamTrack[] = [];
     function painted(label: string, hue: number, facing?: string) {
       const canvas = document.createElement('canvas');
       canvas.width = 640;
@@ -34,6 +35,8 @@ test.beforeEach(async ({ context, page }) => {
       const timer = setInterval(paint, 100);
       const stream = canvas.captureStream(10);
       for (const track of stream.getTracks()) {
+        // Held here: WebKit forgets a replaced stop() once nothing holds the track.
+        held.push(track);
         // A phone's camera says which way it faces; a screen says nothing.
         const settings = track.getSettings.bind(track);
         track.getSettings = () => ({
@@ -127,7 +130,12 @@ function videoInUse(page: Page) {
 
 test('a still of the shared camera goes with the spoken turn and shows in the person’s message', async ({
   page,
+  browserName,
 }, info) => {
+  test.skip(
+    browserName === 'webkit',
+    "Playwright's WebKit never gives a stream's video a size, so it has no still",
+  );
   const id = await newConversation(page);
   // This chat's model sees images (a synthetic vision model describes them).
   const seeing = await page.request.post(`/__p4_fixture/voice/vision/${id}`, {

@@ -5,6 +5,7 @@ import {
   blockFixtureServiceWorkers,
   composer,
   dismissNotices,
+  drawsBuddy,
   newConversation,
 } from './unified-helpers';
 
@@ -372,9 +373,10 @@ test('a scheduled post’s file gone from the computer says so in Review, and is
   await page.goto('/app-v2/?tab=overview');
   await dismissNotices(page);
   // Buddy is drawn before any picture is taken.
-  await expect(
-    page.locator('.living-buddy[data-runtime="live"]').first(),
-  ).toBeVisible({ timeout: 15_000 });
+  if (await drawsBuddy(page))
+    await expect(
+      page.locator('.living-buddy[data-runtime="live"]').first(),
+    ).toBeVisible({ timeout: 15_000 });
   const scheduled = page.getByRole('list', { name: 'Scheduled posts' });
   await expect(
     scheduled.getByRole('img', {
