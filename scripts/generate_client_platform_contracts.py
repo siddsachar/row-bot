@@ -622,6 +622,7 @@ OPERATIONS = (
     ("delete", "/uploads/{upload_id}", None, "UploadCancelled"),
     ("get", "/attachments/{reference}/metadata", None, "AttachmentView"),
     ("get", "/attachments/{reference}/thumbnail", None, "bytes"),
+    ("get", "/attachments/{reference}/display", None, "bytes"),
     ("get", "/attachments/{reference}", None, "bytes"),
     ("post", "/attachments/{reference}/save", None, "ExportSaved"),
     ("post", "/attachments/{reference}/frame", None, "AttachmentFrame"),
@@ -916,7 +917,7 @@ async function pace(proof: SessionProof | undefined, path: string, method: strin
   // Pictures and media a screen shows (a storyboard's frames, a chat's thumbnails, a product's photos): many at
   // once as a page opens, so they have their own lane and never hold up a card's read. The server counts
   // them in the same lane, so what the client lets through it also answers.
-  const media = method === 'GET' && /^(?:\/attachments\/[^/?]+(?:\/thumbnail)?|\/video-projects\/[^/?]+\/scenes\/[^/?]+\/frame|\/conversations\/[^/?]+\/(?:products\/[^/?]+\/images\/\d+|artifacts\/[^/?]+\/assets\/[^/?]+\/thumbnail)|(?:\/conversations\/[^/?]+)?\/buddy\/packs\/[^/?]+\/media\/[^/?]+)(?:\?|$)/.test(path)
+  const media = method === 'GET' && /^(?:\/attachments\/[^/?]+(?:\/(?:thumbnail|display))?|\/video-projects\/[^/?]+\/scenes\/[^/?]+\/frame|\/conversations\/[^/?]+\/(?:products\/[^/?]+\/images\/\d+|artifacts\/[^/?]+\/assets\/[^/?]+\/thumbnail)|(?:\/conversations\/[^/?]+)?\/buddy\/packs\/[^/?]+\/media\/[^/?]+)(?:\?|$)/.test(path)
     || method === 'POST' && /^\/attachments\/[^/?]+\/frame(?:\?|$)/.test(path);
   const lane = terminal ? 'terminal' : observation ? 'observation' : media ? 'media' : viewPost ? 'view' : method === 'GET' ? (view ? 'view' : 'query') : 'mutation';
   const {rate, bucket} = refilled(proof.client_session_id, lane);
@@ -2280,6 +2281,18 @@ export async function readAttachmentThumbnail(base: string, proof: SessionProof,
   if (!response.ok) throw validateWire<Problem>('Problem', await response.json());
   const data = await response.blob();
   if (data.size > 262144) throw new Error('protocol_incompatible');
+  return data;
+}
+/** A picture as a chat shows it: at most 1,600 px, or the file itself where a copy has nothing to give. */
+export async function readAttachmentDisplay(base: string, proof: SessionProof, reference: string, signal?: AbortSignal): Promise<Blob> {
+  const path = `/attachments/${id(reference)}/display`;
+  await pace(proof, path, 'GET', signal);
+  const response = await fetch(`${base}/api/v1${path}`, {
+    credentials: 'same-origin', headers: proofHeaders(proof), signal,
+  });
+  if (!response.ok) throw validateWire<Problem>('Problem', await response.json());
+  const data = await response.blob();
+  if (data.size > 209715200) throw new Error('protocol_incompatible');
   return data;
 }
 export const getAttachmentMetadata = (base: string, proof: SessionProof, reference: string, signal?: AbortSignal): Promise<AttachmentView> =>
