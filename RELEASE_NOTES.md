@@ -8,7 +8,8 @@ Row-Bot 5.5.2 lets you see what it does on your computer. When it uses an app, B
 it clicks, and its pill has Stop. On Windows, computer use now really types and draws. On a Mac, its two permissions
 are one guided step. Google, Outlook, Slack, Discord and Telegram are quicker to connect, and Documents are easier to
 find. 5.5.2 arrives through background updates. On a Mac, if the Updates page keeps loading after the restart, reload
-it.
+it. A browser tab left open over the update may say "This window is out of date. Reload it to continue.": reload it
+once.
 
 ### Buddy Shows Where Row-Bot Works
 
@@ -223,8 +224,9 @@ it.
   (#1604)
 - **Long chats open sooner** - the newest messages show first and the earlier ones fill in above them, with what you're
   reading kept in place. (#1606)
-- **Chats with many pictures scroll up smoothly** - a chat shows each picture by a lighter copy and keeps its place
-  while it loads, so what you're reading no longer jumps. Opening or saving one still gives the original.
+- **Chats with many pictures scroll up smoothly** - a chat shows each picture by a lighter copy, and keeps a picture's
+  or video's place while it loads, so what you're reading no longer jumps. Opening a picture or its Download button
+  gives the original. In a browser, right-clicking one in the chat to save or copy it gives the lighter copy.
   (#1605, #1607)
 - **/skills opens the Skills list** - typed in a chat, it flashed the list and closed it again. (#1600)
 - **Enter while a file uploads** - the message no longer goes without the file. Row-Bot says it's still uploading and

@@ -36,6 +36,57 @@ function digest(bytes: Buffer) {
 test.use({ serviceWorkers: 'allow', nativeNetwork: true });
 test.beforeEach(async ({ context }) => blockFixtureServiceWorkers(context));
 
+for (const width of [1280, 390])
+  test(`a picture and a video take their place in the chat before they arrive (${width} wide)`, async ({
+    browserName,
+    page,
+  }) => {
+    test.skip(
+      browserName !== 'chromium',
+      'Other engines’ test builds may not play this video',
+    );
+    await page.setViewportSize({ width, height: 900 });
+    let arrive = () => {};
+    const held = new Promise<void>((resolve) => (arrive = resolve));
+    let address = () => {};
+    const unsigned = new Promise<void>((resolve) => (address = resolve));
+    const hold = (path: string, until: Promise<void>) =>
+      page.route(path, async (route) => {
+        await until;
+        await route.continue();
+      });
+    await hold('**/api/v1/attachments/*/display', held);
+    await hold('**/api/v1/attachments/*/frame', unsigned);
+    await hold('**/api/v1/attachment-frames/**', held);
+    await newConversation(page);
+    await composer(page).fill('rich fixture video');
+    await page.getByRole('button', { name: 'Send', exact: true }).click();
+    await expect(
+      page.getByText('Synthetic tools and media are ready.', { exact: true }),
+    ).toBeVisible();
+    await releaseProducer(page, (await fixtureState(page)).calls.at(-1)!);
+    const log = page.getByRole('log', { name: 'Conversation', exact: true });
+    const grid = log.locator('.message-media-grid');
+    await expect(
+      grid.getByText('Loading generated result…', { exact: true }),
+    ).toHaveCount(2);
+    const height = async () => (await grid.boundingBox())!.height;
+    const waiting = await height();
+    // The player has its address, and nothing of the video yet.
+    address();
+    const video = grid.getByLabel('Generated video result', { exact: true });
+    await expect(video).toBeVisible();
+    expect(Math.abs((await height()) - waiting)).toBeLessThan(1);
+    arrive();
+    await expect
+      .poll(() => video.evaluate((each: HTMLVideoElement) => each.videoWidth))
+      .toBeGreaterThan(0);
+    await expect(
+      grid.getByRole('img', { name: 'Generated result', exact: true }),
+    ).toBeVisible();
+    expect(Math.abs((await height()) - waiting)).toBeLessThan(1);
+  });
+
 test('Phase 4 generated image and video use the shared authenticated preview with playback and download', async ({
   page,
   browserName,

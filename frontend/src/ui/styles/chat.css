@@ -2407,7 +2407,7 @@ button.conversation-waiting-chip:hover {
   background: var(--surface);
 }
 /* A file sent to the devices is the chat's own: it plays in the card. */
-.delivery-file-preview .media-preview {
+.delivery-file-preview :is(.media-preview, .media-preview-status) {
   max-width: 520px;
 }
 .delivery-file:not([data-sent]) .media-file-text strong {
@@ -3177,6 +3177,13 @@ button.conversation-waiting-chip:hover {
   max-height: 520px;
   padding: 0;
   overflow: hidden;
+}
+/* A video's download comes under it: 28px and the gap above it. */
+.media-preview-status[data-sized][data-kind='video'] {
+  margin-bottom: 34px;
+}
+.media-preview > .media-preview-status[data-sized][data-kind='video'] {
+  margin-bottom: 0;
 }
 .message-final .media-preview-status[data-sized] {
   max-height: min(70vh, 720px);

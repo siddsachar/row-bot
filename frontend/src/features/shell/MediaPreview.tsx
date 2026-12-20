@@ -454,7 +454,15 @@ export const MediaPreview = memo(function MediaPreview({
       {label ? 'Retry preview' : 'Retry generated result'}
     </Button>
   );
-  const sized = !fill && Boolean(width && height);
+  // The place it will take, kept while it loads. A video's is wide until its
+  // size is known.
+  const video = previewKind(mime, '') === 'video';
+  const shape =
+    width && height ? `${width} / ${height}` : video ? '16 / 9' : undefined;
+  const place = {
+    'data-sized': !fill && shape ? 'true' : undefined,
+    style: !fill && shape ? { aspectRatio: shape } : undefined,
+  };
   if (!current)
     return failure ? (
       <div
@@ -470,8 +478,7 @@ export const MediaPreview = memo(function MediaPreview({
         className="media-preview-status"
         data-kind={previewKind(mime, '')}
         data-media-ref={reference}
-        data-sized={sized ? 'true' : undefined}
-        style={sized ? { aspectRatio: `${width} / ${height}` } : undefined}
+        {...place}
       >
         Loading {displayLabel}…
       </p>
@@ -656,6 +663,7 @@ export const MediaPreview = memo(function MediaPreview({
           className="media-preview-status"
           data-kind="video"
           data-media-ref={reference}
+          {...place}
         >
           Loading {displayLabel}…
         </p>
@@ -665,8 +673,7 @@ export const MediaPreview = memo(function MediaPreview({
           ref={setPlayer}
           className="message-media"
           src={copy?.url ?? current.url}
-          width={width}
-          height={height}
+          style={fill ? undefined : { aspectRatio: `auto ${shape}` }}
           controls
           preload="metadata"
           playsInline
