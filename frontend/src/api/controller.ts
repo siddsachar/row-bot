@@ -6715,6 +6715,12 @@ export class ClientController {
       signal,
     );
   }
+  /** A picture as a chat shows it, never to open, save or share: those use `download`. */
+  attachmentDisplay(reference: string, signal?: AbortSignal) {
+    return this.query(() =>
+      this.transport.attachmentDisplay?.(reference, signal),
+    );
+  }
   /** The composer's tile picture of an image attachment (B232). */
   attachmentThumbnail(reference: string, signal?: AbortSignal) {
     return this.query(() =>

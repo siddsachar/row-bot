@@ -420,7 +420,10 @@ def _keep(root: Path, folder: Path, name: str, data: bytes) -> bool:
 
 
 def _forget(root: Path, folder: Path, attachment_id: str) -> None:
-    """Delete what was kept of a deleted file: its small picture, its WebM copy and its row in the index."""
+    """Delete what was kept of a deleted file: its smaller pictures, its WebM copy, its size and its row in the
+    index."""
+    from row_bot.application import media_sizes
+    media_sizes.forget(root, folder, attachment_id)
     for pattern in (f"{CACHE_FOLDER}/{attachment_id}.*", f"attachment_{attachment_id}.*.webm"):
         for copy in folder.glob(pattern):
             try:
@@ -778,6 +781,12 @@ def copy_attachment(reference: str, conversation_id: str) -> dict:
 
 THUMBNAIL_PIXELS = 160
 THUMBNAIL_SOURCE_PIXELS = 64_000_000
+# A chat's column is about 800 px wide, so this is sharp on a double-density screen too.
+SCREEN_PIXELS = 1600
+# A picture of no more than this, and no larger than the screen's, is shown as it is.
+SCREEN_BYTES = 300 * 1024
+# A decoded picture can take 256 MB, and a chat opened for the first time asks for many copies at once.
+_DRAWING = threading.BoundedSemaphore(3)
 VIDEO_THUMBNAIL_TYPES = frozenset({"video/mp4", "video/webm", "video/quicktime"})
 # A generated video often opens on black, so its poster is the frame half a second in.
 POSTER_SECONDS = 0.5
@@ -817,35 +826,47 @@ def attachment_thumbnail(reference: str) -> tuple[bytes, str]:
     Made once, then kept in the chat's cache folder under the file's digest, size and modified time, and deleted
     with the file: shown again, the file itself isn't read, and a file changed since is checked (and refused).
     """
+    data, tag, _ = _kept_copy(reference, "png", VIDEO_THUMBNAIL_TYPES | {"image/png", "image/jpeg"}, _thumbnail,
+                              lambda kept: kept.startswith(b"\x89PNG\r\n\x1a\n") and kept.endswith(b"IEND\xaeB`\x82"))
+    return data, tag
+
+
+def _kept_copy(reference: str, kind: str, types: frozenset[str], make: Callable[[StoredFile], bytes],
+               whole: Callable[[bytes], bool]) -> tuple[bytes, str, str]:
+    """A copy *make* draws of a file of one of these *types*, its tag, and the file's own type.
+
+    It is made once, then read from the chat's cache folder (as *kind*) while it is *whole*.
+    """
     from row_bot import threads
     conversation_id, attachment_id = _reference_parts(reference)
     _conversation(conversation_id)
     root = threads._MEDIA_DIR
     folder = root / conversation_id
     metadata = _metadata(root, folder, attachment_id, reference)
-    if metadata["mime_type"] not in VIDEO_THUMBNAIL_TYPES | {"image/png", "image/jpeg"}:
+    if metadata["mime_type"] not in types:
         raise AttachmentError("not_found")
     try:
         info = _safe_path(root, folder / f"attachment_{attachment_id}.bin").stat()
     except OSError:
         raise AttachmentError("not_found") from None
     tag = f"{metadata['sha256'][:16]}.{info.st_size:x}-{info.st_mtime_ns:x}"
-    name = f"{attachment_id}.{tag}.png"
+    name = f"{attachment_id}.{tag}.{kind}"
     try:
         with _open(root, folder / CACHE_FOLDER / name) as kept:
             data = kept.read()
-        if data.startswith(b"\x89PNG\r\n\x1a\n") and data.endswith(b"IEND\xaeB`\x82"):  # All of it.
-            return data, tag
+        if whole(data):
+            return data, tag, metadata["mime_type"]
     except (OSError, AttachmentError):
         pass
-    data = _thumbnail(stored_file(reference))
-    for stale in folder.glob(f"{CACHE_FOLDER}/{attachment_id}.*.png"):
+    with _DRAWING:
+        data = make(stored_file(reference))
+    for stale in folder.glob(f"{CACHE_FOLDER}/{attachment_id}.*.{kind}"):
         try:
             _safe_path(root, stale).unlink(missing_ok=True)
         except OSError:
             pass
     _keep(root, folder, name, data)
-    return data, tag
+    return data, tag, metadata["mime_type"]
 
 
 def _thumbnail(file: StoredFile) -> bytes:
@@ -871,6 +892,57 @@ def _thumbnail(file: StoredFile) -> bytes:
     except (OSError, ValueError, Image.DecompressionBombError):
         raise AttachmentError("not_found") from None
     return output.getvalue()
+
+
+def attachment_display(reference: str) -> tuple[bytes | StoredFile, str, str]:
+    """A picture attachment as a chat shows it, its type, and a tag for its content.
+
+    It is a copy of at most 1,600 px, upright, as JPEG, or as WebP when it is see-through; kept as the small
+    picture is. The file itself comes instead when a copy has nothing to give: a small file, an animation, or
+    one that can't be drawn again as it looks. Anything but a PNG, JPEG or GIF is not_found.
+    """
+    data, tag, mime_type = _kept_copy(reference, "screen", frozenset({"image/png", "image/jpeg", "image/gif"}),
+                                      _screen_copy, _whole_screen_copy)
+    if not data:
+        return stored_file(reference), mime_type, tag
+    return data, "image/jpeg" if data.startswith(b"\xff\xd8\xff") else "image/webp", tag
+
+
+def _whole_screen_copy(data: bytes) -> bool:
+    return (not data or data.startswith(b"\xff\xd8\xff") and data.endswith(b"\xff\xd9")
+            or data.startswith(b"RIFF") and int.from_bytes(data[4:8], "little") + 8 == len(data))
+
+
+def _screen_copy(file: StoredFile) -> bytes:
+    """The copy a chat shows of a picture; empty when the file itself is the better one to show."""
+    from PIL import Image, ImageOps
+    try:
+        with file.open() as data, Image.open(data) as source:
+            profile = source.info.get("icc_profile")
+            if (file.metadata["mime_type"] == "image/gif"
+                    or source.format == "PNG" and getattr(source, "is_animated", False)
+                    or source.mode not in {"1", "L", "LA", "P", "PA", "RGB", "RGBA"}
+                    or profile and source.mode in {"L", "LA"}  # A grey profile doesn't fit a colour copy.
+                    or source.width * source.height > THUMBNAIL_SOURCE_PIXELS
+                    or max(source.size) <= SCREEN_PIXELS and file.size <= SCREEN_BYTES):
+                return b""
+            source.draft(None, (SCREEN_PIXELS, SCREEN_PIXELS))
+            image = ImageOps.exif_transpose(source)
+            clear = image.has_transparency_data
+            image = image.convert("RGBA" if clear else "RGB")
+        if clear and image.getextrema()[3][0] == 255:  # Many pictures have an alpha channel and no use for it.
+            image = image.convert("RGB")
+        image.thumbnail((SCREEN_PIXELS, SCREEN_PIXELS))
+        output = io.BytesIO()
+        if image.mode == "RGB":  # Full colour detail: many are screenshots, with small coloured text.
+            image.save(output, format="JPEG", quality=88, subsampling=0, icc_profile=profile)
+        else:
+            image.save(output, format="WEBP", quality=88, icc_profile=profile or b"")
+    except AttachmentError:
+        raise
+    except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
+        return b""
+    return output.getvalue() if output.tell() < file.size else b""
 
 
 WEBM_SOURCE_TYPES = frozenset({"video/mp4", "video/quicktime"})
