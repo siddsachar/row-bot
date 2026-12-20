@@ -401,6 +401,10 @@ it.
   with "This approval expired". (#1588)
 - **Words typed as a chat opens** - they stay. Typed in the moment you go back to a chat, they could disappear from the
   message box. (#1597)
+- **The microphone after a quick End** - ending voice in the moment it starts now turns the microphone off. It could
+  stay on until Row-Bot's window was closed or reloaded. (#1597)
+- **Talking to Row-Bot in Safari and on a Mac** - if the sound path that keeps Row-Bot from hearing itself doesn't
+  answer, voice starts without it after two seconds. It could wait at "connecting" for good. (#1597)
 - **Several windows at once** - Row-Bot no longer freezes with three windows or side-by-side tabs showing chats. Each
   window now holds one connection to Row-Bot instead of two. (#1592)
 - **The browser in its own window** - approving a browser step works with the Browser pane popped out. Both windows
