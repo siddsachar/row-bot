@@ -5,7 +5,12 @@ import type {
   Page,
   TestInfo,
 } from '@playwright/test';
-import { expect, screenshot, writeEvidence } from './evidence';
+import {
+  blockServiceWorkers,
+  expect,
+  screenshot,
+  writeEvidence,
+} from './evidence';
 
 export type FixtureCall = {
   kind: string;
@@ -31,22 +36,7 @@ function fixtureHeaders(): Record<string, string> {
 export async function blockFixtureServiceWorkers(
   context: BrowserContext,
 ): Promise<void> {
-  await context.addInitScript(() => {
-    let workers: ServiceWorkerContainer | undefined;
-    try {
-      workers = navigator.serviceWorker;
-    } catch (error) {
-      if (!(error instanceof DOMException && error.name === 'SecurityError'))
-        throw error;
-    }
-    if (workers)
-      workers.register = async () => {
-        throw new DOMException(
-          'Fixture blocks service workers',
-          'NotAllowedError',
-        );
-      };
-  });
+  await blockServiceWorkers(context);
 }
 
 export async function fixtureState(page: Page): Promise<{

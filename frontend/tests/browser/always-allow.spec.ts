@@ -129,7 +129,11 @@ for (const size of ['desktop', 'phone'] as const) {
       const ruled = log.getByText('Your rule', { exact: true });
       // The live steps settle into the saved ones as the turn ends (collapsed again): open them.
       await expect(async () => {
-        if (!(await ruled.isVisible())) await steps.click();
+        // WebKit's closed steps still count as visible: ask whether they are open.
+        const open = await steps.evaluate(
+          (element) => element.closest('details')!.open,
+        );
+        if (!open) await steps.click();
         await expect(ruled).toBeVisible({ timeout: 1_000 });
       }).toPass({ timeout: 15_000 });
       await ruled.click();
