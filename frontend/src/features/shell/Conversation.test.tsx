@@ -5769,11 +5769,15 @@ describe('a long chat', () => {
   it('opens with its newest messages, then draws the ones above without announcing them', async () => {
     longChat();
     height(5000);
+    const frames: FrameRequestCallback[] = [];
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((next) =>
+      frames.push(next),
+    );
     await act(async () => conversation());
     expect(drawn()).toBe(30);
     expect(screen.getByText('Message 99')).toBeInTheDocument();
 
-    expect(await screen.findByText('Message 0')).toBeInTheDocument();
+    await act(async () => frames.splice(0).forEach((next) => next(0)));
     expect(drawn()).toBe(100);
     // In order, and apart from what a screen reader reads out as new.
     expect(
