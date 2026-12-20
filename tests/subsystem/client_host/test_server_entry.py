@@ -31,10 +31,35 @@ _FRONT_DOOR = textwrap.dedent('''
     print(json.dumps(answers))
 ''')
 
-_MIDDLEWARE = textwrap.dedent('''
+_COMPRESSION = textwrap.dedent('''
     import json
+    from starlette.applications import Starlette
+    from starlette.responses import Response, StreamingResponse
+    from starlette.routing import Route
+    from starlette.testclient import TestClient
     import row_bot.app as server
-    print(json.dumps([item.cls.__name__ for item in server.app.user_middleware]))
+    outermost = server.app.user_middleware[0]
+    def media(kind, streamed):
+        async def pieces():
+            yield b"x" * 5000
+            yield b"x" * 5000
+        return lambda request: (StreamingResponse(pieces(), media_type=kind, headers={"Content-Length": "10000"})
+                                if streamed else Response(b"x" * 10000, media_type=kind))
+    saved = {"Content-Disposition": "attachment; filename=notes.txt"}
+    paths = {"json": "application/json", "page": "text/html", "script": "text/javascript", "svg": "image/svg+xml",
+             "video": "video/mp4", "sound": "audio/mpeg", "picture": "image/png", "photo": "image/jpeg",
+             "pdf": "application/pdf", "zip": "application/zip", "file": "application/octet-stream"}
+    routes = [Route(f"/{name}{i}", media(kind, i)) for name, kind in paths.items() for i in (0, 1)]
+    routes += [Route("/saved", lambda request: Response(b"x" * 10000, media_type="text/plain", headers=saved)),
+               Route("/part", lambda request: Response(b"x" * 10000, 206, media_type="text/plain"))]
+    client = TestClient(outermost.cls(Starlette(routes=routes), **outermost.kwargs))
+    answers = {route.path[1:]: client.get(route.path, headers={"accept-encoding": "gzip"}) for route in routes}
+    print(json.dumps({"order": [item.cls.__name__ for item in server.app.user_middleware][1:],
+                      "gzipped": sorted(name for name, answer in answers.items()
+                                        if answer.headers.get("content-encoding") == "gzip"),
+                      "length": sorted(name for name, answer in answers.items()
+                                       if answer.headers.get("content-length") == "10000"),
+                      "whole": all(len(answer.content) == 10000 for answer in answers.values())}))
 ''')
 
 
@@ -63,6 +88,12 @@ def test_a_remote_browser_connects_first_and_then_opens_react(tmp_path) -> None:
     assert answers["GET /?tab=workflows"][1].startswith("/connect?next=%2Fapp-v2%2F")
 
 
-def test_responses_are_compressed_outside_the_access_gate(tmp_path) -> None:
-    # Outermost first: compression wraps the access gate (as it did under NiceGUI).
-    assert _probe(tmp_path, _MIDDLEWARE) == ["GZipMiddleware", "AccessMiddleware"]
+def test_text_leaves_compressed_outside_the_access_gate_and_media_as_it_is(tmp_path) -> None:
+    sent = _probe(tmp_path, _COMPRESSION)
+
+    assert sent["order"] == ["AccessMiddleware"]
+    assert sent["whole"]
+    assert sent["gzipped"] == sorted(f"{name}{i}" for name in ("json", "page", "script", "svg") for i in (0, 1))
+    # A video's, a picture's or a saved file's length is known, so its progress and its end are too.
+    assert sent["length"] == sorted([*(f"{name}{i}" for name in (
+        "video", "sound", "picture", "photo", "pdf", "zip", "file") for i in (0, 1)), "saved", "part"])

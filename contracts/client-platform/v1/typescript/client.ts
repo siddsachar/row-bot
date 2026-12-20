@@ -1482,7 +1482,8 @@ async function pace(proof: SessionProof | undefined, path: string, method: strin
   // Pictures and media a screen shows (a storyboard's frames, a chat's thumbnails, a product's photos): many at
   // once as a page opens, so they have their own lane and never hold up a card's read. The server counts
   // them in the same lane, so what the client lets through it also answers.
-  const media = method === 'GET' && /^(?:\/attachments\/[^/?]+(?:\/(?:thumbnail|webm))?|\/video-projects\/[^/?]+\/scenes\/[^/?]+\/frame|\/conversations\/[^/?]+\/(?:products\/[^/?]+\/images\/\d+|artifacts\/[^/?]+\/assets\/[^/?]+\/thumbnail)|(?:\/conversations\/[^/?]+)?\/buddy\/packs\/[^/?]+\/media\/[^/?]+)(?:\?|$)/.test(path);
+  const media = method === 'GET' && /^(?:\/attachments\/[^/?]+(?:\/thumbnail)?|\/video-projects\/[^/?]+\/scenes\/[^/?]+\/frame|\/conversations\/[^/?]+\/(?:products\/[^/?]+\/images\/\d+|artifacts\/[^/?]+\/assets\/[^/?]+\/thumbnail)|(?:\/conversations\/[^/?]+)?\/buddy\/packs\/[^/?]+\/media\/[^/?]+)(?:\?|$)/.test(path)
+    || method === 'POST' && /^\/attachments\/[^/?]+\/frame(?:\?|$)/.test(path);
   const lane = terminal ? 'terminal' : observation ? 'observation' : media ? 'media' : viewPost ? 'view' : method === 'GET' ? (view ? 'view' : 'query') : 'mutation';
   const {rate, bucket} = refilled(proof.client_session_id, lane);
   if (bucket.waiting >= 128) throw {code:'rate_limited'};
@@ -2838,31 +2839,21 @@ export async function readAttachment(base: string, proof: SessionProof, referenc
 export async function readAttachmentThumbnail(base: string, proof: SessionProof, reference: string, signal?: AbortSignal): Promise<Blob> {
   const path = `/attachments/${id(reference)}/thumbnail`;
   await pace(proof, path, 'GET', signal);
+  // The browser keeps the picture as the server allows (privately, for a day): a list shown again asks for nothing.
   const response = await fetch(`${base}/api/v1${path}`, {
-    credentials: 'same-origin', cache: 'no-store', headers: proofHeaders(proof), signal,
+    credentials: 'same-origin', headers: proofHeaders(proof), signal,
   });
   if (!response.ok) throw validateWire<Problem>('Problem', await response.json());
   const data = await response.blob();
   if (data.size > 262144) throw new Error('protocol_incompatible');
   return data;
 }
-/** A video attachment as WebM, for a player that can't play its H.264 (G1). */
-export async function readAttachmentWebm(base: string, proof: SessionProof, reference: string, signal?: AbortSignal): Promise<Blob> {
-  const path = `/attachments/${id(reference)}/webm`;
-  await pace(proof, path, 'GET', signal);
-  const response = await fetch(`${base}/api/v1${path}`, {
-    credentials: 'same-origin', cache: 'no-store', headers: proofHeaders(proof), signal,
-  });
-  if (!response.ok) throw validateWire<Problem>('Problem', await response.json());
-  const data = await response.blob();
-  if (data.size > 209715200) throw new Error('protocol_incompatible');
-  return data;
-}
 export const getAttachmentMetadata = (base: string, proof: SessionProof, reference: string, signal?: AbortSignal): Promise<AttachmentView> =>
   jsonRequest(base, `/attachments/${id(reference)}/metadata`, 'AttachmentView', proof, 'GET', undefined, undefined, signal);
-/** A PDF attachment's preview address, for a frame (Safari blanks a blob: frame under the page's policy). */
-export const createAttachmentFrame = (base: string, proof: SessionProof, reference: string, signal?: AbortSignal): Promise<AttachmentFrame> =>
-  jsonRequest(base, `/attachments/${id(reference)}/frame`, 'AttachmentFrame', proof, 'POST', {}, undefined, signal);
+/** An attachment's own address: a PDF's for a frame (Safari blanks a blob: frame under the page's policy), a video's or
+ *  sound's for a player, which reads only the parts it plays. `webm`: the video's WebM copy (G1). */
+export const createAttachmentFrame = (base: string, proof: SessionProof, reference: string, signal?: AbortSignal, webm = false): Promise<AttachmentFrame> =>
+  jsonRequest(base, `/attachments/${id(reference)}/frame${webm ? '?as=webm' : ''}`, 'AttachmentFrame', proof, 'POST', {}, undefined, signal);
 export const saveAttachmentExport = (base: string, proof: SessionProof, reference: string, signal?: AbortSignal): Promise<ExportSaved> =>
   jsonRequest(base, `/attachments/${id(reference)}/save`, 'ExportSaved', proof, 'POST', {}, undefined, signal);
 /** One file to save (5.3.3): its reference goes to the Save dialog, a download, or Exports while reconnecting. */

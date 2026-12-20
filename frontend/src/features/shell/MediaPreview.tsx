@@ -5,6 +5,7 @@ import {
   useRef,
   useState,
   type MouseEvent,
+  type SyntheticEvent,
 } from 'react';
 import { Download, File as FileIcon, Maximize2 } from 'lucide-react';
 import { clientError } from '../../api/errors';
@@ -12,6 +13,7 @@ import { useRuntime } from '../../runtime';
 import { useNotify, useOverlay } from '../../ui/overlays';
 import { announceSaved } from './save-file';
 import { Button, IconButton } from '../../ui/primitives';
+import { resumed } from '../video/media-urls';
 import { CodeBlock, languageForFile } from './CodeBlock';
 
 type PreviewKind = 'image' | 'audio' | 'video' | 'pdf' | 'text' | 'download';
@@ -227,7 +229,9 @@ export function defaultDownloadName(mime: string, words?: string) {
  * Local media from the authenticated controller, embedded by type: images
  * with a full-size view, native audio/video players, an inline PDF viewer,
  * highlighted text, and a file card for anything else. The controller keeps
- * download authentication, size and cancellation policy.
+ * download authentication, size and cancellation policy. A player is given the
+ * file's address, not the file: it reads the parts it plays, so a long video
+ * starts at once and is never held whole in memory.
  * Its props are plain values: a re-rendered message never renders it again.
  */
 export const MediaPreview = memo(function MediaPreview({
@@ -301,7 +305,8 @@ export const MediaPreview = memo(function MediaPreview({
     setFailedUrl('');
     const key = `${mediaType(mime)} ${reference}`;
     const cached = attempt === 0 ? remembered(controller, key) : undefined;
-    void (
+    const played = previewKind(mime, '');
+    const whole = () =>
       cached
         ? Promise.resolve(cached)
         : attempt === 0
@@ -311,10 +316,25 @@ export const MediaPreview = memo(function MediaPreview({
               (signal) => controller.download(reference, signal),
               abort.signal,
             )
-          : controller.download(reference, abort.signal)
+          : controller.download(reference, abort.signal);
+    void (
+      played === 'video' || played === 'audio'
+        ? // What has no address to play from (not really a video, or a post's
+          // own file) is read whole, and shows as what it is.
+          controller
+            .mediaAddress(reference, abort.signal)
+            .catch((cause: unknown) => {
+              if (abort.signal.aborted) throw cause;
+              return whole();
+            })
+        : whole()
     )
       .then(async (blob) => {
         if (abort.signal.aborted) return;
+        if (typeof blob === 'string') {
+          setResult({ reference, mime, url: blob, kind: played, bytes: 0 });
+          return;
+        }
         if (!cached) remember(controller, key, blob);
         let kind = previewKind(mime, blob.type);
         let body: Blob = blob;
@@ -354,13 +374,6 @@ export const MediaPreview = memo(function MediaPreview({
       if (owned) URL.revokeObjectURL(owned);
     };
   }, [controller, reference, mime, attempt, onDemand]);
-  // The WebM copy's address lives as long as it is shown.
-  useEffect(() => {
-    const url = webm?.url;
-    return () => {
-      if (url) URL.revokeObjectURL(url);
-    };
-  }, [webm]);
   useEffect(() => () => webmFetch.current?.abort(), []);
 
   if (onDemand)
@@ -406,7 +419,10 @@ export const MediaPreview = memo(function MediaPreview({
   const onError = () => setFailedUrl(current.url);
   const webmKey = `${attempt} ${current.url}`;
   const copy = webm?.key === webmKey ? webm : null;
-  const onVideoError = () => {
+  const onPlayerError = (event: SyntheticEvent<HTMLMediaElement>) => {
+    const address = () =>
+      controller.mediaAddress(reference, undefined, Boolean(copy));
+    if (resumed(event.currentTarget, address)) return;
     if (copy || !WEBM_SOURCES.has(current.mime)) {
       onError();
       return;
@@ -415,38 +431,46 @@ export const MediaPreview = memo(function MediaPreview({
     webmFetch.current?.abort();
     const abort = new AbortController();
     webmFetch.current = abort;
-    controller.attachmentWebm(reference, abort.signal).then(
-      (blob) => {
-        if (!abort.signal.aborted)
-          setWebm({ key: webmKey, url: URL.createObjectURL(blob) });
+    controller.mediaAddress(reference, abort.signal, true).then(
+      (url) => {
+        if (!abort.signal.aborted) setWebm({ key: webmKey, url });
       },
       () => {
         if (!abort.signal.aborted) onError();
       },
     );
   };
+  const isAddress = !current.url.startsWith('blob:');
+  const saveUrl = (url: string) => (isAddress ? `${url}?save` : url);
   // The desktop window ignores a link's download: it saves through its own
   // Save dialog instead; a browser keeps the link (U46).
   const save = (event: MouseEvent<HTMLAnchorElement>) => {
     const link = event.currentTarget;
     if (link.dataset.browser) return;
     event.preventDefault();
-    void platform.discover().then((found) => {
+    void platform.discover().then(async (found) => {
       if (found.status === 'ok' && found.value.kind === 'pywebview')
         void platform.save(reference, downloadName).then((result) => {
           if (result.status === 'ok')
             announceSaved(overlay.notify, result.value, downloadName);
         });
       else {
+        // A player's address may be gone by now (Row-Bot started again): the
+        // download gets its own, and the browser reads it straight to disk.
+        if (isAddress)
+          link.href = saveUrl(
+            await controller.mediaAddress(reference).catch(() => current.url),
+          );
         link.dataset.browser = 'true';
         link.click();
+        if (isAddress) delete link.dataset.browser;
       }
     });
   };
   const download = (
     <a
       className="media-preview-download"
-      href={current.url}
+      href={saveUrl(current.url)}
       download={downloadName}
       onClick={save}
       aria-label={`Download ${displayLabel}`}
@@ -522,7 +546,7 @@ export const MediaPreview = memo(function MediaPreview({
           controls
           preload="metadata"
           aria-label="Generated audio result"
-          onError={onError}
+          onError={onPlayerError}
         >
           Your browser cannot play this audio. Use the download below.
         </audio>
@@ -546,7 +570,7 @@ export const MediaPreview = memo(function MediaPreview({
           preload="metadata"
           playsInline
           aria-label="Generated video result"
-          onError={onVideoError}
+          onError={onPlayerError}
         >
           Your browser cannot play this video. Use the download below.
         </video>

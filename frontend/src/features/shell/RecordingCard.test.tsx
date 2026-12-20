@@ -21,7 +21,7 @@ import {
 } from './recordings';
 import { approvalQuestion, stepVerb } from './tool-activity';
 
-const mock = vi.hoisted(() => ({ download: vi.fn() }));
+const mock = vi.hoisted(() => ({ mediaAddress: vi.fn() }));
 vi.mock('../../runtime', () => ({ useRuntime: () => ({ controller: mock }) }));
 vi.mock('../../ui/overlays', () => ({
   useOverlay: () => ({
@@ -89,12 +89,10 @@ function renderCard(recordings: RecordingIo) {
 
 beforeEach(() => {
   forgetMediaPreviews(mock);
-  mock.download.mockReset();
-  mock.download.mockResolvedValue(
-    new Blob(['fake video'], { type: 'video/mp4' }),
+  mock.mediaAddress.mockReset();
+  mock.mediaAddress.mockImplementation(
+    async (reference: string) => `/media/${reference}`,
   );
-  vi.spyOn(URL, 'createObjectURL').mockImplementation(() => 'blob:video');
-  vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
   vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(
     () => undefined,
   );
@@ -199,7 +197,10 @@ it('shows each part of a long recording with its own player (V8)', async () => {
     'conversation-a:part2',
     'conversation-a:part3',
   ])
-    expect(mock.download).toHaveBeenCalledWith(reference, expect.anything());
+    expect(mock.mediaAddress).toHaveBeenCalledWith(
+      reference,
+      expect.anything(),
+    );
 });
 
 it('keeps following the recording when the settled card replaces the live one', async () => {
@@ -244,10 +245,10 @@ it('stops it and shows the saved video with a player', async () => {
   await waitFor(() =>
     expect(container.querySelector('video')).toHaveAttribute(
       'src',
-      'blob:video',
+      '/media/conversation-a:4b7c',
     ),
   );
-  expect(mock.download).toHaveBeenCalledWith(
+  expect(mock.mediaAddress).toHaveBeenCalledWith(
     'conversation-a:4b7c',
     expect.anything(),
   );

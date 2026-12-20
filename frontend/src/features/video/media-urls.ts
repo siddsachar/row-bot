@@ -1,4 +1,32 @@
 /**
+ * A player whose file stopped coming part way (Row-Bot started again, so its
+ * address is gone): once Row-Bot answers it goes on from where it was, at a
+ * new address. False when that isn't why it failed.
+ */
+export function resumed(
+  player: HTMLMediaElement,
+  address: () => Promise<string>,
+): boolean {
+  if (player.error?.code !== 2) return false; // MEDIA_ERR_NETWORK
+  const [at, paused] = [player.currentTime, player.paused];
+  const again = (left: number) => {
+    window.setTimeout(() => {
+      if (!player.isConnected) return;
+      address().then(
+        (url) => {
+          player.src = url;
+          player.currentTime = at;
+          if (!paused) void player.play().catch(() => undefined);
+        },
+        () => left > 0 && again(left - 1),
+      );
+    }, 1000);
+  };
+  again(60);
+  return true;
+}
+
+/**
  * Played files, shared and kept a little after their last use: a panel that
  * moves between the side and full screen mounts again, and a detached video
  * still loading a revoked address would fail.
@@ -10,14 +38,16 @@ const cache = new Map<
 
 export function acquire(
   ref: string,
-  load: (signal: AbortSignal) => Promise<Blob | undefined>,
+  /** The file itself, or its address for a player. */
+  load: (signal: AbortSignal) => Promise<Blob | string | undefined>,
 ): Promise<string> {
   let entry = cache.get(ref);
   if (!entry) {
     const abort = new AbortController();
     entry = {
       url: load(abort.signal).then(
-        (blob) => (blob ? URL.createObjectURL(blob) : ''),
+        (made) =>
+          made instanceof Blob ? URL.createObjectURL(made) : (made ?? ''),
         () => '',
       ),
       users: 0,
@@ -37,6 +67,8 @@ export function release(ref: string) {
   if (entry.users > 0) return;
   entry.timer = window.setTimeout(() => {
     cache.delete(ref);
-    void entry.url.then((url) => url && URL.revokeObjectURL(url));
+    void entry.url.then(
+      (url) => url.startsWith('blob:') && URL.revokeObjectURL(url),
+    );
   }, 5000);
 }

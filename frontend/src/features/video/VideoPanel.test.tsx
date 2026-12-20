@@ -140,8 +140,9 @@ function setup(
     }),
     restoreVideoProject: vi.fn(async () => view({ number: 3, latest: 3 })),
     download: vi.fn(async () => new Blob(['mp4'], { type: 'video/mp4' })),
-    attachmentWebm: vi.fn(
-      async () => new Blob(['vp9'], { type: 'video/webm' }),
+    mediaAddress: vi.fn(
+      async (reference: string, _signal?: AbortSignal, webm = false) =>
+        `/media/${reference}${webm ? '-webm' : ''}`,
     ),
     videoSceneFrame: vi.fn(async () => new Blob(['jpeg'])),
     controlsSettled: vi.fn(async () => undefined),
@@ -208,7 +209,7 @@ it('plays the made video above its scenes, each with its line, speed and what ch
   await waitFor(() =>
     expect(
       within(panel).getByLabelText('Launch demo, version 2'),
-    ).toHaveAttribute('src', 'blob:launch'),
+    ).toHaveAttribute('src', '/media/conversation-a:launch'),
   );
   const scenes = within(panel).getAllByRole('listitem').slice(0, 2);
   expect(scenes[0]).toHaveAttribute('data-changed', 'true');
@@ -298,16 +299,14 @@ it("the chat's card says how the video stands, plays it, and opens it beside the
     opened.push(request);
     return true;
   });
-  vi.spyOn(URL, 'createObjectURL').mockImplementation(() => 'blob:draft');
-  vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
-  const download = vi.fn(
-    async () => new Blob(['video'], { type: 'video/mp4' }),
+  const mediaAddress = vi.fn(
+    async (reference: string) => `/media/${reference}`,
   );
   const controller = {
     subscribe: () => () => {},
     getSnapshot: () => ({ status: 'ready' }),
     videoProject: vi.fn(async () => view()),
-    download,
+    mediaAddress,
   } as unknown as ClientController;
   const { container } = render(
     <RuntimeContext.Provider
@@ -330,12 +329,8 @@ it("the chat's card says how the video stands, plays it, and opens it beside the
   await waitFor(() =>
     expect(container.querySelector('video')).toHaveAttribute(
       'src',
-      'blob:draft',
+      `/media/${view().edit?.media_ref}`,
     ),
-  );
-  expect(download).toHaveBeenCalledWith(
-    view().edit?.media_ref,
-    expect.anything(),
   );
   await userEvent.click(within(card).getByRole('button', { name: 'Open' }));
   expect(opened).toEqual([
@@ -517,20 +512,22 @@ it('while edited, the player previews the edits live from each scene’s own vid
   ).not.toBeInTheDocument();
   expect(within(preview).getByLabelText('Scene 1')).toHaveAttribute(
     'src',
-    'blob:launch',
+    '/media/conversation-a:signup.mp4',
   );
   expect(preview).toHaveTextContent('Sign up!');
   expect(preview).toHaveTextContent('Scene 1 of 2');
   await waitFor(() =>
-    expect(controller.download).toHaveBeenCalledWith(
+    expect(controller.mediaAddress).toHaveBeenCalledWith(
       'conversation-a:signup.mp4',
       expect.anything(),
     ),
   );
-  expect(controller.download).toHaveBeenCalledWith(
+  expect(controller.mediaAddress).toHaveBeenCalledWith(
     'conversation-a:line-1.wav',
     expect.anything(),
   );
+  // Played from where they are kept: no clip is read whole first.
+  expect(controller.download).not.toHaveBeenCalled();
   expect(controller.changeVideoProject).not.toHaveBeenCalled();
 });
 
@@ -992,29 +989,26 @@ it('offers the person’s tracks from their other chats once each, and sends the
 });
 
 it('plays the made video from its WebM copy in a browser without H.264 (G1)', async () => {
-  vi.stubGlobal('URL', {
-    ...URL,
-    createObjectURL: (blob: Blob) =>
-      blob.type === 'video/webm' ? 'blob:webm' : 'blob:mp4',
-    revokeObjectURL: () => undefined,
-  });
   const { controller } = setup(
     view({ edit: { ...view().edit!, media_ref: 'conversation-a:g1' } }),
   );
   const player = await screen.findByLabelText('Launch demo, version 2');
-  await waitFor(() => expect(player).toHaveAttribute('src', 'blob:mp4'));
+  await waitFor(() =>
+    expect(player).toHaveAttribute('src', '/media/conversation-a:g1'),
+  );
 
   fireEvent.error(player);
 
   await waitFor(() =>
     expect(screen.getByLabelText('Launch demo, version 2')).toHaveAttribute(
       'src',
-      'blob:webm',
+      '/media/conversation-a:g1-webm',
     ),
   );
-  expect(controller.attachmentWebm).toHaveBeenCalledExactlyOnceWith(
+  expect(controller.mediaAddress).toHaveBeenLastCalledWith(
     'conversation-a:g1',
     expect.any(AbortSignal),
+    true,
   );
 });
 
