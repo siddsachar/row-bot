@@ -5791,6 +5791,45 @@ describe('a long chat', () => {
     ).toBeNull();
   });
 
+  it.each(['projection', 'earlier'] as const)(
+    'keeps a message in its place when its ID changes (%s)',
+    async (part) => {
+      longChat();
+      height(0);
+      const rows = mock.state.projection!.rows;
+      if (part === 'earlier') {
+        // The first half came from scrolling up.
+        mock.state.earlier = rows.slice(0, 50);
+        mock.state.projection = {
+          ...mock.state.projection!,
+          rows: rows.slice(50),
+        };
+      }
+      let view!: ReturnType<typeof conversation>;
+      await act(async () => {
+        view = conversation();
+      });
+      const order = () =>
+        screen.getAllByText(/^Message \d+$/).map((each) => each.textContent);
+      const all = Array.from({ length: 100 }, (_, index) => `Message ${index}`);
+      expect(order()).toEqual(all);
+
+      const saved = (row: TranscriptRow) =>
+        ['Message 20', 'Message 70'].includes(
+          (row.blocks[0] as { text: string }).text,
+        )
+          ? { ...row, id: `saved-${row.id}` }
+          : row;
+      mock.state.earlier = mock.state.earlier.map(saved);
+      mock.state.projection = {
+        ...mock.state.projection!,
+        rows: mock.state.projection!.rows.map(saved),
+      };
+      await act(async () => view.rerender(<Conversation onPanel={vi.fn()} />));
+      expect(order()).toEqual(all);
+    },
+  );
+
   it('draws every message at once when the newest don’t fill the window', async () => {
     longChat();
     height(0);

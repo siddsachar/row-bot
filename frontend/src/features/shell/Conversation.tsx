@@ -238,6 +238,13 @@ function firstRowPlace(transcript: HTMLElement | null): RowPlace | null {
     : null;
 }
 
+/** Where the last message in `ids` stands; -1 when none does. */
+function lastOf(items: readonly TranscriptItem[], ids: ReadonlySet<string>) {
+  let last = items.length - 1;
+  while (last >= 0 && !ids.has(items[last].row.id)) last--;
+  return last;
+}
+
 function keepPlace(transcript: HTMLElement, place: RowPlace | null): void {
   if (!place) return;
   const element = Array.from(
@@ -3573,11 +3580,15 @@ export default function Conversation({
   // The messages are drawn again only when something they show changes, never
   // because a key was typed below them. Scrolled-up ones stand apart: they
   // are not announced as new.
+  // Which part a message stands in goes by its place, not its own ID: one
+  // whose ID changes (a live one once saved) keeps its place in the chat.
+  const earlierEnd = lastOf(shown.items, earlierIds);
+  const olderEnd = Math.max(earlierEnd, lastOf(shown.items, olderIds));
   const earlierMessages = useMemo(
     () =>
-      earlierIds.size > 0 &&
+      earlierEnd >= 0 &&
       shown.items.map((item, index) =>
-        earlierIds.has(item.row.id) ? (
+        index <= earlierEnd ? (
           <TranscriptMessage
             key={`${id}:${item.row.id}`}
             row={item.row}
@@ -3601,7 +3612,7 @@ export default function Conversation({
         ) : null,
       ),
     [
-      earlierIds,
+      earlierEnd,
       editAndResend,
       forkFromHere,
       id,
@@ -3617,8 +3628,7 @@ export default function Conversation({
   const [olderMessages, liveMessages] = useMemo(() => {
     const draw = (older: boolean) =>
       shown.items.map((item, index) =>
-        earlierIds.has(item.row.id) ||
-        olderIds.has(item.row.id) !== older ? null : (
+        index <= earlierEnd || index <= olderEnd !== older ? null : (
           <TranscriptMessage
             key={`${id}:${item.row.id}`}
             row={item.row}
@@ -3660,19 +3670,19 @@ export default function Conversation({
           />
         ),
       );
-    return [olderIds.size > 0 && !olderWaiting && draw(true), draw(false)];
+    return [olderEnd > earlierEnd && !olderWaiting && draw(true), draw(false)];
   }, [
     browserLive,
     canRetry,
     computerLine,
-    earlierIds,
+    earlierEnd,
     editAndResend,
     forkFromHere,
     heldTurn,
     id,
     lastAssistant,
     lastOwn,
-    olderIds,
+    olderEnd,
     olderWaiting,
     phone,
     recoverTurn,
@@ -3822,11 +3832,7 @@ export default function Conversation({
     },
   ];
   // "↓ N new" counts live rows that arrived while the reader was away.
-  const liveItemCount =
-    items.length -
-    (earlierIds.size
-      ? items.filter((item) => earlierIds.has(item.row.id)).length
-      : 0);
+  const liveItemCount = items.length - 1 - lastOf(items, earlierIds);
   const [newCount, setNewCount] = useState(0);
   const seenItems = useRef<{ conversation: string | null; count: number }>({
     conversation: null,
