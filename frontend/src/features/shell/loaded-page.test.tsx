@@ -2,7 +2,7 @@ import { Component, Suspense, type ComponentType, type ReactNode } from 'react';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { loadedPage } from './loaded-page';
+import { loadTheRest, loadedPage } from './loaded-page';
 
 const Settings = () => <h1>Settings</h1>;
 const loaded = { default: Settings as ComponentType };
@@ -103,4 +103,24 @@ it('leaves a fault in the page itself to the workspace', async () => {
   );
   expect(await screen.findByText('a fault in the page')).toBeVisible();
   expect(screen.queryByText(/couldn’t load/)).toBeNull();
+});
+
+it('opens a page at once when its code came ahead, and asks for it again when it didn’t', async () => {
+  const load = vi.fn().mockResolvedValue(loaded);
+  const late = vi.fn().mockRejectedValueOnce(offline).mockResolvedValue(loaded);
+  const Page = loadedPage(load);
+  const Late = loadedPage(late);
+  await loadTheRest();
+
+  // No "Opening view", not even for a moment.
+  const first = show(Page);
+  expect(screen.getByRole('heading', { name: 'Settings' })).toBeVisible();
+  expect(load).toHaveBeenCalledTimes(1);
+  first.unmount();
+
+  show(Late);
+  expect(
+    await screen.findByRole('heading', { name: 'Settings' }),
+  ).toBeVisible();
+  expect(late).toHaveBeenCalledTimes(2);
 });

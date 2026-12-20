@@ -74,15 +74,8 @@ import {
   timesWords,
   tokenWords,
 } from './words';
+import { LEARNING_VIEWS, type LearningView } from './learning-views';
 import './learning.css';
-
-export type LearningView = 'overview' | 'changes' | 'lessons' | 'model';
-export const LEARNING_VIEWS: { value: LearningView; label: string }[] = [
-  { value: 'overview', label: 'Overview' },
-  { value: 'changes', label: 'Changes' },
-  { value: 'lessons', label: 'Lessons' },
-  { value: 'model', label: 'Personal model' },
-];
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (

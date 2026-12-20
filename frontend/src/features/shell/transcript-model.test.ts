@@ -223,16 +223,21 @@ describe('a turn of several steps', () => {
       record('media.available', {
         media_ref: 'loose',
         mime_type: 'image/png',
+        width: 1024,
+        height: 768,
       }),
     );
+    // With its size, so its place is kept while it loads.
     expect(
       liveMedia(
         run.activity,
         new Set(
           run.items().flatMap((item) => item.media.map((m) => m.reference)),
         ),
-      ).map((media) => media.reference),
-    ).toEqual(['loose']);
+      ),
+    ).toEqual([
+      { reference: 'loose', mime: 'image/png', width: 1024, height: 768 },
+    ]);
   });
 
   it('names a picture from the prompt it was made from, live and after a reload (T9)', () => {
@@ -264,6 +269,8 @@ describe('a turn of several steps', () => {
                   media_ref: 'named',
                   mime_type: 'image/png',
                   prompt: 'A lighthouse at dawn',
+                  width: 1024,
+                  height: 768,
                 },
               ],
             },
@@ -271,7 +278,11 @@ describe('a turn of several steps', () => {
         ],
       } as unknown as TranscriptTraceGroup,
     ]);
-    expect(settled[0].caption).toBe('A lighthouse at dawn');
+    expect(settled[0]).toMatchObject({
+      caption: 'A lighthouse at dawn',
+      width: 1024,
+      height: 768,
+    });
   });
 
   it('reads the same after a reload as it did live', () => {

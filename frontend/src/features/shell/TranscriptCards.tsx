@@ -31,7 +31,7 @@ import {
 } from '../../ui/primitives';
 import { useOptionalRuntime } from '../../runtime';
 import ChatConnect from '../apps/ChatConnect';
-import { ComputerUseSetupCard } from '../settings/ComputerUseSetupCard';
+import { ComputerUseSetupCard } from '../settings/ComputerUseSetupLater';
 import AppViewFrame from '../apps/AppViewFrame';
 import { ProcessCard } from './BackgroundProcess';
 import { RecordingCard } from './RecordingCard';
@@ -894,6 +894,8 @@ export function WorkingFilesRow({
                       mime={item.mime}
                       caption={item.caption}
                       label={item.label}
+                      width={item.width}
+                      height={item.height}
                     />
                   ))}
                 </div>

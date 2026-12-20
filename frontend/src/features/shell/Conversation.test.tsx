@@ -5746,6 +5746,98 @@ it('leaves the messages alone while the person types below them', async () => {
   expect(looks.messages).toBe(0);
 });
 
+describe('a long chat', () => {
+  function longChat() {
+    idleConversation();
+    mock.state.earlierAvailable = false;
+    mock.state.projection = {
+      rows: Array.from({ length: 100 }, (_, index) => ({
+        id: `row-${index}`,
+        message_id: `message-${index}`,
+        role: index % 2 ? 'assistant' : 'user',
+        blocks: [{ type: 'text', text: `Message ${index}` }],
+      })),
+      generation: null,
+    } as unknown as Snapshot;
+  }
+  const drawn = () => screen.getAllByText(/^Message \d+$/).length;
+  const height = (pixels: number) =>
+    vi
+      .spyOn(HTMLElement.prototype, 'scrollHeight', 'get')
+      .mockReturnValue(pixels);
+
+  it('opens with its newest messages, then draws the ones above without announcing them', async () => {
+    longChat();
+    height(5000);
+    const frames: FrameRequestCallback[] = [];
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((next) =>
+      frames.push(next),
+    );
+    await act(async () => conversation());
+    expect(drawn()).toBe(16);
+    expect(screen.getByText('Message 99')).toBeInTheDocument();
+
+    await act(async () => frames.splice(0).forEach((next) => next(0)));
+    expect(drawn()).toBe(100);
+    // In order, and apart from what a screen reader reads out as new.
+    expect(
+      screen.getAllByText(/^Message \d+$/).map((each) => each.textContent),
+    ).toEqual(Array.from({ length: 100 }, (_, index) => `Message ${index}`));
+    expect(
+      screen.getByText('Message 83').closest('[aria-live="off"]'),
+    ).not.toBeNull();
+    expect(
+      screen.getByText('Message 84').closest('[aria-live="off"]'),
+    ).toBeNull();
+  });
+
+  it.each(['projection', 'earlier'] as const)(
+    'keeps a message in its place when its ID changes (%s)',
+    async (part) => {
+      longChat();
+      height(0);
+      const rows = mock.state.projection!.rows;
+      if (part === 'earlier') {
+        // The first half came from scrolling up.
+        mock.state.earlier = rows.slice(0, 50);
+        mock.state.projection = {
+          ...mock.state.projection!,
+          rows: rows.slice(50),
+        };
+      }
+      let view!: ReturnType<typeof conversation>;
+      await act(async () => {
+        view = conversation();
+      });
+      const order = () =>
+        screen.getAllByText(/^Message \d+$/).map((each) => each.textContent);
+      const all = Array.from({ length: 100 }, (_, index) => `Message ${index}`);
+      expect(order()).toEqual(all);
+
+      const saved = (row: TranscriptRow) =>
+        ['Message 20', 'Message 70'].includes(
+          (row.blocks[0] as { text: string }).text,
+        )
+          ? { ...row, id: `saved-${row.id}` }
+          : row;
+      mock.state.earlier = mock.state.earlier.map(saved);
+      mock.state.projection = {
+        ...mock.state.projection!,
+        rows: mock.state.projection!.rows.map(saved),
+      };
+      await act(async () => view.rerender(<Conversation onPanel={vi.fn()} />));
+      expect(order()).toEqual(all);
+    },
+  );
+
+  it('draws every message at once when the newest don’t fill the window', async () => {
+    longChat();
+    height(0);
+    await act(async () => conversation());
+    expect(drawn()).toBe(100);
+  });
+});
+
 describe('composer keys', () => {
   function typed(box: HTMLElement, text: string) {
     fireEvent.change(box, { target: { value: text } });

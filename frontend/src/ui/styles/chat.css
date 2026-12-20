@@ -504,12 +504,14 @@ button.conversation-waiting-chip:hover {
 .message-user + .message-assistant {
   margin-top: 16px;
 }
-.transcript-earlier + .message,
-.transcript-earlier .message + .message {
+.transcript-earlier + .message {
   margin-top: 20px;
 }
 .transcript-earlier + .message-assistant {
   margin-top: 8px;
+}
+.transcript-earlier:has(> .message-user:last-child) + .message-assistant {
+  margin-top: 16px;
 }
 .message > .transcript-content {
   min-width: 0;
@@ -2405,7 +2407,7 @@ button.conversation-waiting-chip:hover {
   background: var(--surface);
 }
 /* A file sent to the devices is the chat's own: it plays in the card. */
-.delivery-file-preview .media-preview {
+.delivery-file-preview :is(.media-preview, .media-preview-status) {
   max-width: 520px;
 }
 .delivery-file:not([data-sent]) .media-file-text strong {
@@ -3103,6 +3105,7 @@ button.conversation-waiting-chip:hover {
   border-radius: 12px;
 }
 .media-preview video {
+  height: auto;
   background: #000;
 }
 .media-pdf {
@@ -3166,6 +3169,24 @@ button.conversation-waiting-chip:hover {
 .media-preview-status[data-thumbnail] {
   width: 160px;
   min-height: 120px;
+}
+/* Its size is known: it takes the place it will have, so nothing moves. */
+.media-preview-status[data-sized] {
+  width: 100%;
+  min-height: 0;
+  max-height: 520px;
+  padding: 0;
+  overflow: hidden;
+}
+/* A video's download comes under it: 28px and the gap above it. */
+.media-preview-status[data-sized][data-kind='video'] {
+  margin-bottom: 34px;
+}
+.media-preview > .media-preview-status[data-sized][data-kind='video'] {
+  margin-bottom: 0;
+}
+.message-final .media-preview-status[data-sized] {
+  max-height: min(70vh, 720px);
 }
 .media-preview-error {
   display: flex;

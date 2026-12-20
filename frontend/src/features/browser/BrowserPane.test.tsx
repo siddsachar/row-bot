@@ -19,7 +19,8 @@ import type {
 import type { ClientPlatform } from '../../platform';
 import { RuntimeContext } from '../../runtime';
 import { OverlayProvider } from '../../ui/overlays';
-import BrowserPane, { actingWords } from './BrowserPane';
+import BrowserPane from './BrowserPane';
+import { actingWords } from './acting-words';
 import { BrowserStep } from './BrowserThumbnail';
 
 const PAGE: BrowserPaneState = {

@@ -10,7 +10,8 @@ import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { OnboardingSnapshot } from '../../api/types';
 import { setPlace } from '../../api/place';
-import FirstRun, { SETUP_LATER_KEY } from './FirstRun';
+import FirstRun from './FirstRun';
+import { SETUP_LATER_KEY } from './setup-later';
 
 const mock = vi.hoisted(() => ({
   controller: {

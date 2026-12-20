@@ -1,4 +1,5 @@
 import {
+  startTransition,
   useCallback,
   useEffect,
   useEffectEvent,
@@ -214,6 +215,44 @@ import { voiceReasons } from './voice-reasons';
 
 const EMPTY_ROWS: readonly TranscriptRow[] = [];
 const NO_RESOURCES: ResourceView[] = [];
+const NO_IDS: ReadonlySet<string> = new Set();
+/** How many of a chat's newest messages are drawn before the ones above them. */
+const NEWEST_FIRST = 16;
+/** The ones above are drawn by then, even while a reply is being written. */
+const OLDER_WITHIN_MS = 500;
+
+/** A chat just opened: the messages above its newest ones, and whether they're drawn yet. */
+type Opening = {
+  conversation: string | null | undefined;
+  older: ReadonlySet<string>;
+  drawn: boolean;
+};
+
+/** Where the first message drawn is, to keep it there when some are drawn above it. */
+type RowPlace = { row: string; top: number };
+
+function firstRowPlace(transcript: HTMLElement | null): RowPlace | null {
+  const first = transcript?.querySelector<HTMLElement>('[data-row-id]');
+  return first
+    ? { row: first.dataset.rowId!, top: first.getBoundingClientRect().top }
+    : null;
+}
+
+/** Where the last message in `ids` stands; -1 when none does. */
+function lastOf(items: readonly TranscriptItem[], ids: ReadonlySet<string>) {
+  let last = items.length - 1;
+  while (last >= 0 && !ids.has(items[last].row.id)) last--;
+  return last;
+}
+
+function keepPlace(transcript: HTMLElement, place: RowPlace | null): void {
+  if (!place) return;
+  const element = Array.from(
+    transcript.querySelectorAll<HTMLElement>('[data-row-id]'),
+  ).find((row) => row.dataset.rowId === place.row);
+  if (element)
+    transcript.scrollTop += element.getBoundingClientRect().top - place.top;
+}
 const CONTEXT_HIDDEN_KEY = 'row-bot.context-hidden.v1';
 
 /**
@@ -1043,6 +1082,20 @@ export default function Conversation({
     () => new Set(earlierRows.map((row) => row.id)),
     [earlierRows],
   );
+  // A chat opens with its newest messages, then draws the ones above them.
+  const [opening, setOpening] = useState<Opening | null>(null);
+  if (state.loadingConversation || state.history) {
+    if (opening) setOpening(null);
+  } else if (items.length && opening?.conversation !== id) {
+    const older = items.slice(0, -NEWEST_FIRST).map((item) => item.row.id);
+    setOpening({
+      conversation: id,
+      older: new Set(older),
+      drawn: !older.length,
+    });
+  }
+  const olderIds = opening?.conversation === id ? opening.older : NO_IDS;
+  const olderWaiting = olderIds.size > 0 && !opening?.drawn;
   const hasLiveTranscript =
     items.length > 0 || Boolean(pending) || Boolean(running);
   // Steps still running (or with no model step to sit under) show on the
@@ -1633,7 +1686,39 @@ export default function Conversation({
       followingLatest.current
     )
       scrollToLatest();
-  }, [id, rows, hasLiveTranscript, state.history, state.loadingConversation]);
+  }, [
+    id,
+    rows,
+    hasLiveTranscript,
+    olderWaiting,
+    state.history,
+    state.loadingConversation,
+  ]);
+  const olderAnchor = useRef<RowPlace | null>(null);
+  useLayoutEffect(() => {
+    const transcript = transcriptRef.current;
+    if (!transcript) return;
+    if (!olderWaiting) {
+      // Someone who scrolled up meanwhile stays on the same message.
+      if (!followingLatest.current) keepPlace(transcript, olderAnchor.current);
+      olderAnchor.current = null;
+      return;
+    }
+    const drawn = () =>
+      setOpening((current) => current && { ...current, drawn: true });
+    // Too few to fill the window: the rest comes before anything shows.
+    if (transcript.scrollHeight <= transcript.clientHeight) {
+      drawn();
+      return;
+    }
+    const frame = requestAnimationFrame(() => startTransition(drawn));
+    // A reply being written can keep interrupting it: never much later.
+    const latest = window.setTimeout(drawn, OLDER_WITHIN_MS);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.clearTimeout(latest);
+    };
+  }, [id, olderWaiting]);
   useLayoutEffect(() => {
     const transcript = transcriptRef.current;
     const content = transcriptContentRef.current;
@@ -3495,38 +3580,39 @@ export default function Conversation({
   // The messages are drawn again only when something they show changes, never
   // because a key was typed below them. Scrolled-up ones stand apart: they
   // are not announced as new.
+  // Which part a message stands in goes by its place, not its own ID: one
+  // whose ID changes (a live one once saved) keeps its place in the chat.
+  const earlierEnd = lastOf(shown.items, earlierIds);
+  const olderEnd = Math.max(earlierEnd, lastOf(shown.items, olderIds));
   const earlierMessages = useMemo(
     () =>
-      earlierIds.size > 0 && (
-        <div className="transcript-earlier" aria-live="off">
-          {shown.items.map((item, index) =>
-            earlierIds.has(item.row.id) ? (
-              <TranscriptMessage
-                key={`${id}:${item.row.id}`}
-                row={item.row}
-                conversationId={id}
-                traces={item.traces}
-                embeds={item.embeds}
-                media={item.media}
-                cards={item.cards}
-                working={item.working}
-                agents={item.agents}
-                turnStart={turns.starts[index]}
-                offerBrowser={turns.browser[index]}
-                toolbar={turns.ends[index]}
-                pressOnly={phone}
-                usedTools={turns.tools[index]}
-                copyText={turns.texts[index]}
-                onRecover={recoverTurn}
-                onEditResend={turnInFlight ? undefined : editAndResend}
-                onFork={turnInFlight ? undefined : forkFromHere}
-              />
-            ) : null,
-          )}
-        </div>
+      earlierEnd >= 0 &&
+      shown.items.map((item, index) =>
+        index <= earlierEnd ? (
+          <TranscriptMessage
+            key={`${id}:${item.row.id}`}
+            row={item.row}
+            conversationId={id}
+            traces={item.traces}
+            embeds={item.embeds}
+            media={item.media}
+            cards={item.cards}
+            working={item.working}
+            agents={item.agents}
+            turnStart={turns.starts[index]}
+            offerBrowser={turns.browser[index]}
+            toolbar={turns.ends[index]}
+            pressOnly={phone}
+            usedTools={turns.tools[index]}
+            copyText={turns.texts[index]}
+            onRecover={recoverTurn}
+            onEditResend={turnInFlight ? undefined : editAndResend}
+            onFork={turnInFlight ? undefined : forkFromHere}
+          />
+        ) : null,
       ),
     [
-      earlierIds,
+      earlierEnd,
       editAndResend,
       forkFromHere,
       id,
@@ -3539,10 +3625,10 @@ export default function Conversation({
   );
   const canRetry =
     !turnInFlight && !state.history && Boolean(lastUserText) && sendActionReady;
-  const liveMessages = useMemo(
-    () =>
+  const [olderMessages, liveMessages] = useMemo(() => {
+    const draw = (older: boolean) =>
       shown.items.map((item, index) =>
-        earlierIds.has(item.row.id) ? null : (
+        index <= earlierEnd || index <= olderEnd !== older ? null : (
           <TranscriptMessage
             key={`${id}:${item.row.id}`}
             row={item.row}
@@ -3583,27 +3669,29 @@ export default function Conversation({
             onFork={turnInFlight ? undefined : forkFromHere}
           />
         ),
-      ),
-    [
-      browserLive,
-      canRetry,
-      computerLine,
-      earlierIds,
-      editAndResend,
-      forkFromHere,
-      heldTurn,
-      id,
-      lastAssistant,
-      lastOwn,
-      phone,
-      recoverTurn,
-      retryLast,
-      shown,
-      signInRun,
-      turnInFlight,
-      turns,
-    ],
-  );
+      );
+    return [olderEnd > earlierEnd && !olderWaiting && draw(true), draw(false)];
+  }, [
+    browserLive,
+    canRetry,
+    computerLine,
+    earlierEnd,
+    editAndResend,
+    forkFromHere,
+    heldTurn,
+    id,
+    lastAssistant,
+    lastOwn,
+    olderEnd,
+    olderWaiting,
+    phone,
+    recoverTurn,
+    retryLast,
+    shown,
+    signInRun,
+    turnInFlight,
+    turns,
+  ]);
   // A fork's first line: where it came from, while that conversation exists.
   const forkedFrom =
     state.conversation?.id === id ? state.conversation?.forked_from : null;
@@ -3744,11 +3832,7 @@ export default function Conversation({
     },
   ];
   // "↓ N new" counts live rows that arrived while the reader was away.
-  const liveItemCount =
-    items.length -
-    (earlierIds.size
-      ? items.filter((item) => earlierIds.has(item.row.id)).length
-      : 0);
+  const liveItemCount = items.length - 1 - lastOf(items, earlierIds);
   const [newCount, setNewCount] = useState(0);
   const seenItems = useRef<{ conversation: string | null; count: number }>({
     conversation: null,
@@ -3769,28 +3853,18 @@ export default function Conversation({
       setNewCount((count) => count + liveItemCount - previous.count);
   }, [id, liveItemCount, state.history]);
   // Scrolling up loads earlier rows; the first visible row stays in place.
-  const earlierAnchor = useRef<{ row: string; top: number } | null>(null);
+  const earlierAnchor = useRef<RowPlace | null>(null);
   const loadEarlier = useCallback(() => {
-    const first =
-      transcriptRef.current?.querySelector<HTMLElement>('[data-row-id]');
-    earlierAnchor.current = first
-      ? { row: first.dataset.rowId!, top: first.getBoundingClientRect().top }
-      : null;
+    earlierAnchor.current = firstRowPlace(transcriptRef.current);
     void controller.loadEarlier().catch((cause) => {
       earlierAnchor.current = null;
       setError(clientError(cause).message);
     });
   }, [controller, setError]);
   useLayoutEffect(() => {
-    const anchor = earlierAnchor.current;
     const transcript = transcriptRef.current;
-    if (!anchor || !transcript) return;
+    if (transcript) keepPlace(transcript, earlierAnchor.current);
     earlierAnchor.current = null;
-    const element = Array.from(
-      transcript.querySelectorAll<HTMLElement>('[data-row-id]'),
-    ).find((row) => row.dataset.rowId === anchor.row);
-    if (element)
-      transcript.scrollTop += element.getBoundingClientRect().top - anchor.top;
   }, [state.earlier]);
   const topSentinel = useRef<HTMLDivElement>(null);
   const canLoadEarlier =
@@ -3800,6 +3874,7 @@ export default function Conversation({
     const root = transcriptRef.current;
     if (
       !canLoadEarlier ||
+      olderWaiting ||
       !target ||
       !root ||
       typeof IntersectionObserver === 'undefined'
@@ -3813,7 +3888,7 @@ export default function Conversation({
     );
     observer.observe(target);
     return () => observer.disconnect();
-  }, [canLoadEarlier, loadEarlier, id]);
+  }, [canLoadEarlier, olderWaiting, loadEarlier, id]);
   function openContextSheet() {
     overlay.open({
       kind: 'sheet',
@@ -4070,6 +4145,7 @@ export default function Conversation({
                 return;
               }
               followingLatest.current = following;
+              if (olderWaiting) olderAnchor.current = firstRowPlace(transcript);
               setShowLatest(!following);
               if (following) setNewCount(0);
             }}
@@ -4132,7 +4208,12 @@ export default function Conversation({
               ) : items.length || pending?.conversation === id ? (
                 <TeachContext.Provider value={learningChat.teach}>
                   <SkillOfferContext.Provider value={skillOffers.value}>
-                    {earlierMessages}
+                    {(earlierMessages || olderMessages) && (
+                      <div className="transcript-earlier" aria-live="off">
+                        {earlierMessages}
+                        {olderMessages}
+                      </div>
+                    )}
                     {liveMessages}
                   </SkillOfferContext.Provider>
                 </TeachContext.Provider>

@@ -121,6 +121,8 @@ export function VideoProjectCard({
             mime={view.edit.mime_type ?? 'video/mp4'}
             label={`${view.title} · version ${view.number}`}
             downloadName={view.edit.output_name}
+            width={view.edit.width ?? undefined}
+            height={view.edit.height ?? undefined}
           />
         </div>
       )}

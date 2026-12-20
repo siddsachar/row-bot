@@ -121,13 +121,11 @@ import type {
   ResourceView,
   SearchHit,
 } from '../../api/types';
-import ResourcePanel from '../panels/ResourcePanel';
 import {
   onResourcePanelRequest,
   type ResourcePanelRequest,
 } from '../panels/panel-requests';
 import { designCommandSets } from '../panels/design-commands';
-import BrowserPane from '../browser/BrowserPane';
 import { BROWSER_PANEL, onBrowserPaneRequest } from '../browser/open-pane';
 import PagePanel from '../pages/PagePanel';
 import { SurfacePanel } from './surfaces/SurfacePanel';
@@ -136,7 +134,7 @@ import {
   SURFACE_PANEL_KIND,
   type SurfaceRequest,
 } from './surfaces/open-surface';
-import VideoPanel from '../video/VideoPanel';
+import { loadedPage, loadTheRest } from './loaded-page';
 import {
   VIDEO_PANEL_KIND,
   onVideoRequest,
@@ -167,6 +165,9 @@ import { rememberOutsideSettings } from '../settings/return-path';
 import '../../ui/styles/phone-shell.css';
 
 const subscriptions = new PanelSubscriptions();
+const ResourcePanel = loadedPage(() => import('../panels/ResourcePanel'));
+const BrowserPane = loadedPage(() => import('../browser/BrowserPane'));
+const VideoPanel = loadedPage(() => import('../video/VideoPanel'));
 
 /** A phone's header names the place; Home is Row-Bot's own (D1). */
 const PHONE_TITLES: Record<PhoneTab, string> = {
@@ -359,7 +360,15 @@ function BrowserPanel({ visible }: { visible: boolean }) {
   return <BrowserPane conversationId={conversationId} visible={visible} />;
 }
 
-function PanelContent({
+function PanelContent(props: { panel: PanelInstance; visible: boolean }) {
+  return (
+    <Suspense fallback={<Skeleton label="Opening panel" />}>
+      <PanelView {...props} />
+    </Suspense>
+  );
+}
+
+function PanelView({
   panel,
   visible,
 }: {
@@ -463,6 +472,9 @@ export default function Workspace() {
   // Proactive's palette commands and moments are read once the first screen
   // is up (Home's For you reads at once).
   const backgroundReady = useBackgroundReady();
+  useEffect(() => {
+    if (backgroundReady) void loadTheRest();
+  }, [backgroundReady]);
   const proactiveOn = useProactiveOn(backgroundReady ? undefined : null);
   const { store: proactive } = useProactive(backgroundReady ? undefined : null);
   const paletteSequence = useRef(0);

@@ -9,6 +9,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
+import { actingWords } from './acting-words';
 import {
   ArrowLeft,
   ArrowRight,
@@ -76,14 +77,6 @@ function useLingering<T extends object>(value: T | null): T | null {
     return () => clearTimeout(timer);
   }, [gone]);
   return value ?? last.current;
-}
-
-/** What the pane says Row-Bot is doing: "Clicking button "Next"" reads as "Clicking "Next"". */
-export function actingWords(acting: string) {
-  return acting.replace(
-    /^(\w+ing(?: into)?) (?:button|link|textbox|searchbox|radio|checkbox|combobox|option|tab|menuitem|switch|control) /,
-    '$1 ',
-  );
 }
 
 const SIGN_IN: Record<
