@@ -260,6 +260,15 @@ export const test = base.extend<{
             event.text() === 'Failed to load resource'
           )
             return;
+          // The WebKit set-up above runs in every frame; a script-free design
+          // preview refuses it, as it should.
+          if (
+            browserName === 'webkit' &&
+            event
+              .text()
+              .startsWith("Blocked script execution in 'about:srcdoc'")
+          )
+            return;
           // WebKit looks up a page's made-up host before the runner can abort it.
           if (
             browserName === 'webkit' &&
