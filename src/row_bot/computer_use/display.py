@@ -429,7 +429,8 @@ CHARACTERS_PER_BATCH = 16
 
 
 def _send(events: list[tuple[str, tuple[int, ...]]]) -> bool:
-    """Send ``("mouse", (dx, dy, flags))`` and ``("key", (vk, scan, flags))`` events; True when Windows took all."""
+    """Send ``("mouse", (dx, dy, flags[, wheel]))`` and ``("key", (vk, scan, flags))`` events; True when Windows
+    took all."""
 
     import ctypes
     from ctypes import wintypes
@@ -451,7 +452,8 @@ def _send(events: list[tuple[str, tuple[int, ...]]]) -> bool:
     batch = (_Input * len(events))()
     for item, (kind, values) in zip(batch, events):
         if kind == "mouse":
-            item.type, item.u.mi = 0, _Mouse(values[0], values[1], 0, values[2], 0, 0)
+            wheel = values[3] if len(values) > 3 else 0
+            item.type, item.u.mi = 0, _Mouse(values[0], values[1], wheel & 0xFFFFFFFF, values[2], 0, 0)
         else:
             item.type, item.u.ki = 1, _Key(values[0], values[1], values[2], 0, 0)
     user32 = ctypes.WinDLL("user32")
@@ -529,6 +531,37 @@ def click(point: tuple[float, float], count: int = 1, button: str = "left",
             return "done"
     except (AttributeError, OSError):
         logger.debug("Windows didn't take a click", exc_info=True)
+        return "refused"
+
+
+_WHEEL, _HWHEEL, _WHEEL_CLICK = 0x0800, 0x01000, 120
+
+
+def wheel(point: tuple[float, float], direction: str, amount: int,
+          before_press: Callable[[], bool] = lambda: True) -> str:
+    """*amount* real clicks of the mouse wheel at a screen point (physical pixels): the pointer there, then the
+    turns. Windows gives them to the window under the pointer and the app to the innermost area there that
+    scrolls: a dialog's list, not the page behind it (S19). ``"done"`` when Windows took every event,
+    ``"not_pressed"`` when *before_press* (asked with the pointer there) said no, else ``"refused"`` (and off
+    Windows)."""
+
+    if sys.platform != "win32":
+        return "refused"
+    flags = _HWHEEL if direction in {"left", "right"} else _WHEEL
+    turn = _WHEEL_CLICK if direction in {"up", "right"} else -_WHEEL_CLICK
+    try:
+        with _physical() as user32:
+            left, top = user32.GetSystemMetrics(76), user32.GetSystemMetrics(77)  # the virtual screen
+            width, height = max(user32.GetSystemMetrics(78), 2), max(user32.GetSystemMetrics(79), 2)
+            x = round((point[0] - left) * 65535 / (width - 1))
+            y = round((point[1] - top) * 65535 / (height - 1))
+            if not _send([("mouse", (x, y, _MOVE | _ABSOLUTE | _VIRTUAL_DESK))]):
+                return "refused"
+            if not before_press():
+                return "not_pressed"
+            return "done" if _send([("mouse", (0, 0, flags, turn))] * max(1, amount)) else "refused"
+    except (AttributeError, OSError):
+        logger.debug("Windows didn't take a turn of the wheel", exc_info=True)
         return "refused"
 
 

@@ -1523,7 +1523,8 @@ class ComputerUseService:
                 if pressed is not None and shot.scaling is not None:
                     self._check_window_at(session, window, shot.to_screen(*pressed), bar)
                 if not by_token and self._sends_itself(action, shot, window, terminal, point):
-                    self._send_itself(session, window, shot, action, point, end, text, bar, parsed_keys)
+                    self._send_itself(session, window, shot, action, point, end, text, bar, parsed_keys,
+                                      (arguments["direction"], arguments["amount"]) if action == "scroll" else None)
                     response = None
                 else:
                     response = self._call(session, tool, arguments)
@@ -1565,6 +1566,8 @@ class ComputerUseService:
                 if not note and late > 0 and _unchanged(shot, after):
                     self._pause(late, "settle")  # The app may not have answered yet: one more look.
                     note, after = self._after(session, window)
+                if action == "scroll" and not note and _unchanged(shot, after):
+                    done = _stood_still(arguments["direction"], point)
             except ComputerError as exc:
                 if exc.code not in {"no_picture", "not_responding"}:
                     raise
@@ -1740,8 +1743,8 @@ class ComputerUseService:
 
         if shot.scaling is None:
             return False
-        if action == "drag":
-            return True
+        if action == "drag" or (action == "scroll" and point is not None):
+            return True  # A turn of the wheel there scrolls what is there, not the page behind a dialog (S19).
         if action in {"click", "double_click", "right_click", "key"} and not terminal:
             front = self._real_input.foreground()
             popup = self._own_popup(window, front) or (window.window_id if self._popup_of_front(window, front)
@@ -1793,8 +1796,22 @@ class ComputerUseService:
 
     def _send_itself(self, session: _Session, window: Window, shot: Shot, action: str,
                      point: tuple[float, float] | None, end: tuple[float, float] | None, text: str,
-                     bar: Any, keys: tuple[tuple[str, ...], str] | None = None) -> None:
+                     bar: Any, keys: tuple[tuple[str, ...], str] | None = None,
+                     turns: tuple[str, int] | None = None) -> None:
         self._check_cancelled()
+        if action == "scroll":
+            assert point is not None and turns is not None
+            aimed = shot.to_screen(*point)
+            with timing.phase("scroll"):
+                result = self._real_input.wheel(aimed, *turns, lambda: self._covering(window, aimed, bar) is None)
+            if result == "not_pressed":
+                self._check_window_at(session, window, aimed, bar)
+                raise ComputerError("A window came over that point as the scroll began, so nothing was done.",
+                                    code="foreground", fix=f"Take a screenshot of {window.shown} and try again.")
+            if result != "done":
+                raise ComputerError(f"Windows didn't take the scroll in {window.shown}, so it may not have happened.",
+                                    code="driver", fix="Take a screenshot to see what happened before going on.")
+            return
         if action in {"click", "double_click", "right_click"}:
             assert point is not None
             aimed = shot.to_screen(*point)
@@ -2358,6 +2375,21 @@ def _no_foreground(window: Window) -> ComputerError:
 
 # Cua's words when a newer (XAML) app offers no such shortcut to press for it; nothing was sent then.
 _NO_SHORTCUT = "acceleratorkey"
+
+
+_EDGES = {"down": "bottom", "up": "top", "left": "left edge", "right": "right edge"}
+
+
+def _stood_still(direction: str, point: tuple[float, float] | None) -> str:
+    """What a scroll that moved nothing says (S19): the picture and the controls just as before. A list that swaps
+    its items in place changes its controls, so it counts as moved."""
+
+    edge = _EDGES.get(direction, "end")
+    if point is None:
+        return (f"The view didn't move: it may already be at the {edge}, or the scroll went to another part of "
+                "the window. Give x and y on the list or page to scroll.")
+    return (f"The view didn't move: it may already be at the {edge}, or nothing at {round(point[0])},"
+            f"{round(point[1])} scrolls. Aim at the list or page itself, or use keys such as Page Down or End.")
 
 
 def _scroll(value: str) -> tuple[str, int]:

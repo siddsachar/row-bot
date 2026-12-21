@@ -1292,7 +1292,7 @@ def test_keys_scroll_drag_and_other_clicks_map_as_the_model_names_them(turn, des
 
     assert turn.call("key", keys="ctrl+s").startswith("Pressed Ctrl+S.")
     assert turn.call("key", keys="Enter").startswith("Pressed Enter.")
-    assert turn.call("scroll", scroll="up 3").startswith("Scrolled up 3.")
+    assert turn.call("scroll", scroll="up 3").startswith("The view didn't move")  # Nothing there scrolls.
     assert turn.call("double_click", x=link[0], y=link[1]).startswith("Double-clicked at")
     assert turn.call("right_click", x=link[0], y=link[1]).startswith("Right-clicked at")
     assert turn.call("drag", x=tab[0], y=tab[1], to_x=link[0], to_y=link[1]).startswith("Dragged from")

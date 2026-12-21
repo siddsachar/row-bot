@@ -26,6 +26,9 @@
 - **Aim by control** - Row-Bot can name a button or field by its number in the window's list instead of guessing
   where to click, find one further down a long page, and fill in a field's text directly. A password field is
   still never filled in, and a Pay or Send button still asks first.
+- **Honest scrolling** - on Windows, a scroll aimed at a list turns the mouse wheel there, so it scrolls that list or
+  dialog, not the page behind it. A scroll that moved nothing now says the view didn't move instead of claiming it
+  scrolled.
 
 ---
 
