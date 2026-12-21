@@ -445,6 +445,11 @@
   gap: 0;
   min-width: 0;
 }
+/* A plain row after a saved control: the control's row is a grid item, which paints over the plain row's
+   overlapping (-1px) hairline, so the plain row starts below it and keeps its divider. */
+.settings-page-content .settings-saved-control + .settings-row {
+  margin-top: 0;
+}
 .settings-page-content .settings-saved-control > .field:not(.is-row) {
   padding: 11px 0 4px;
 }

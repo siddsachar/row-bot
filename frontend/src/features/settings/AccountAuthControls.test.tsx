@@ -664,6 +664,13 @@ it('folds Google’s guide to its summary once the sign-in connects (G1)', async
   // The person can still open it.
   fireEvent.click(summary());
   expect(guide()).toBeVisible();
+  // A saved client says so in both of its fields, never an empty secret box.
+  for (const field of ['Client ID', 'Client secret']) {
+    expect(screen.getByLabelText(field)).toHaveAttribute(
+      'placeholder',
+      'Saved; paste another to replace it',
+    );
+  }
 });
 
 it('says when Google ended a Testing client’s sign-in, and opens the guide (G1)', async () => {

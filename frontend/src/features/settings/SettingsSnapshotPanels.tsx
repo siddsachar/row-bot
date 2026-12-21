@@ -5673,6 +5673,11 @@ function GoogleAccount({
                   value={clientSecret}
                   autoComplete="off"
                   spellCheck={false}
+                  placeholder={
+                    configured
+                      ? 'Saved; paste another to replace it'
+                      : 'The secret Google shows with the ID'
+                  }
                   onChange={(event) => setClientSecret(event.target.value)}
                 />
               </Field>

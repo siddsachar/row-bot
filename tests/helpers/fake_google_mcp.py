@@ -136,7 +136,8 @@ class FakeGoogleWorkspace:
                     to: tuple[str, ...] = ("me@example.test",), sent: bool = False) -> dict[str, Any]:
         message = {"id": self._id("m"), "threadId": thread_id, "sender": sender, "toRecipients": list(to),
                    "subject": subject, "date": date, "snippet": body[:100], "plaintextBody": body,
-                   "labelIds": ["SENT"] if sent else ["INBOX"], "attachments": []}
+                   "labelIds": ["SENT"] if sent else ["INBOX"], "attachments": [],
+                   "addressDisplayNames": _display_names(sender)}
         self.threads.setdefault(thread_id, []).append(message)
         return message
 
@@ -241,6 +242,11 @@ class FakeGoogleWorkspace:
         item = self.files[arguments["fileId"]]
         return {"title": item["title"], "fileContent": item["text"]}
 
+    def _google_drive_get_file_metadata(self, arguments: dict[str, Any]) -> dict[str, Any]:
+        if arguments["fileId"] not in self.files:
+            raise LookupError(arguments["fileId"])
+        return {"id": arguments["fileId"], "title": self.files[arguments["fileId"]]["title"]}
+
     def _google_drive_create_file(self, arguments: dict[str, Any]) -> dict[str, Any]:
         key = self._id("f")
         self.files[key] = {"title": arguments["title"], "text": arguments.get("textContent") or ""}
@@ -300,6 +306,12 @@ class FakeGoogleWorkspace:
     def _google_tasks_delete_task(self, arguments: dict[str, Any]) -> dict[str, Any]:
         del self.tasks[arguments["taskId"]]
         return {}
+
+
+def _display_names(sender: str) -> list[dict[str, str]]:
+    """Google's addressDisplayNames for "Name <address>"."""
+    name, _, rest = sender.partition("<")
+    return [{"emailAddress": rest.rstrip(">").strip(), "displayName": name.strip()}] if rest and name.strip() else []
 
 
 def _start(event: dict[str, Any]) -> str:

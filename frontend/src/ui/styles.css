@@ -1386,6 +1386,12 @@ html[data-pwa-status] .notification-layer {
 }
 /* While it shows, the composer sits above it: the notice never covers the
    message field or its Send button. PwaStatus publishes its height. */
+/* Settings scroll their last row clear of it too. */
+html[data-pwa-status] .settings-page-content {
+  padding-bottom: calc(
+    var(--pwa-status-height, 0px) + 32px + env(safe-area-inset-bottom)
+  );
+}
 html[data-pwa-status] .composer {
   padding-bottom: calc(
     var(--pwa-status-height, 0px) + 12px + 8px + env(safe-area-inset-bottom)

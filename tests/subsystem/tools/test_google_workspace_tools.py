@@ -73,6 +73,49 @@ def test_sharing_a_file_is_confirmed_with_google_only_by_the_persons_own_yes(goo
     assert google.shared == [{"fileId": "f1", "emailAddress": "amy@example.test", "role": "reader"}]
 
 
+def _asked_by_google(monkeypatch) -> list[dict]:
+    """The cards Google's confirmations put to the person themselves (person_approval), each answered yes."""
+    shown: list[dict] = []
+    monkeypatch.setattr(approval_gate, "decided_by", lambda: "reviewer")
+
+    def person_approval(payload, **_kwargs):
+        shown.append(payload)
+        return True, approval_gate.APPROVAL_GIVEN
+
+    monkeypatch.setattr(approval_gate, "person_approval", person_approval)
+    return shown
+
+
+def test_googles_confirmation_shows_what_changes_and_who_it_reaches_never_a_tool_name(google, monkeypatch):
+    google.files["f1"] = {"title": "Q1 budget", "text": "…"}
+    google.tasks["t9"] = {"title": "Renew passport", "completed": False, "deadlineDate": None}
+    shown = _asked_by_google(monkeypatch)
+
+    _tools(GoogleDriveTool(), monkeypatch, ["drive_share_file", "drive_trash_file"])["drive_share_file"].invoke(
+        {"file_id": "f1", "email": "amy@example.test", "role": "writer"})
+    _tools(GoogleTasksTool(), monkeypatch, ["tasks_delete"])["tasks_delete"].invoke({"task_id": "t9"})
+    _tools(GoogleDriveTool(), monkeypatch, ["drive_trash_file"])["drive_trash_file"].invoke({"file_id": "f1"})
+
+    assert [card["question"] for card in shown] == [
+        "Share “Q1 budget” with amy@example.test?", "Delete “Renew passport”?", "Move “Q1 budget” to the bin?"]
+    assert "With: amy@example.test" in shown[0]["description"] and "They can: Edit" in shown[0]["description"]
+    for card in shown:
+        text = card["question"] + card["description"]
+        assert not any(mark in text for mark in ("**", "`", "share_file", "delete_task", "trash_file"))
+
+
+def test_a_card_without_a_title_to_read_still_says_what_it_does(google, monkeypatch):
+    from row_bot.tools.google_workspace_tool import approval_card
+
+    question, description, tells = approval_card("drive_share_file", {"file_id": "gone", "email": "ben@example.test"})
+    added = approval_card("sheets_append_rows", {"spreadsheet_id": "s1", "range": "A1", "values": [[1]] * 5})
+
+    assert (question, tells) == ("Share this file with ben@example.test?", True)
+    assert "They can: View" in description
+    assert added[0] == "Add 5 rows to this spreadsheet?" and added[1].endswith("…")
+    assert approval_card("drive_read_file", {"file_id": "f1"}) is None, "a read asks nothing"
+
+
 def test_docs_text_is_added_and_replaced(google, monkeypatch):
     google.docs["d1"] = "Hello world."
     tools = _tools(GoogleDocsTool(), monkeypatch)

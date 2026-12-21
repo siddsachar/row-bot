@@ -27,27 +27,42 @@ logger = logging.getLogger(__name__)
 _RESULT_CHARS = 30_000  # The most of one result the model reads at once; the rest stays readable by handle.
 
 
-# The steps Google asks the person to confirm, as Row-Bot's card asks them. Any other gets Row-Bot's words for its tool.
-_QUESTIONS = {
-    "send_gmail_message": "Send this email?",
-    "delete_calendar_event": "Delete this event?",
-    "drive_share_file": "Share this Drive file?",
-    "drive_trash_file": "Move this Drive file to the bin?",
-    "tasks_delete": "Delete this task?",
-}
+def own_card(tool_name: str, kwargs: dict[str, Any]) -> tuple[str, str, bool] | None:
+    """Row-Bot's card for a Google change, from the tool's own arguments: (question, what it does, whether it reaches
+    other people). The same card asks under Ask and when Google wants the person to confirm. None for a read."""
+    from row_bot.tools import calendar_tool, gmail_tool
+
+    if tool_name in calendar_tool.CHANGE_OPERATIONS:
+        return calendar_tool.approval_card(tool_name, kwargs)
+    if tool_name == "send_gmail_message":
+        return gmail_tool.approval_card(kwargs)
+    return approval_card(tool_name, kwargs)
 
 
-def _confirm(tool_name: str, arguments: dict[str, Any], gated: bool) -> Callable[[google_mcp.Confirmation], bool]:
+def _confirm(tool_name: str, arguments: dict[str, Any], gated: bool,
+             card: dict[str, Any] | None) -> Callable[[google_mcp.Confirmation], bool]:
     def ask(question: google_mcp.Confirmation) -> bool:
         from row_bot.approval_messages import approval_fields, plain_tool_call
         from row_bot.tools.approval_gate import call_binding, decided_by, person_approval
 
         if gated and decided_by() == "person":
             return True  # The person approved exactly this call on Row-Bot's card a moment ago.
-        # Row-Bot's own words and exactly what goes to Google; Google's message is Markdown written for its own client.
-        asked = _QUESTIONS.get(tool_name) or f"{plain_tool_call(tool_name, {})}?"
+        # Row-Bot's own card for the step: who it reaches and what it says. Google's message is Markdown written for
+        # its own client and names only its tool, so it is never shown.
+        own = None
+        if card is not None:
+            try:
+                own = own_card(tool_name, card)
+            except Exception:  # noqa: BLE001 -- the card still asks, in fewer words
+                logger.warning("%s's card couldn't be written; it asks with what is sent", tool_name, exc_info=True)
+        if own is not None:
+            asked, description, _tells = own
+        else:
+            asked = f"{plain_tool_call(tool_name, {})}?"
+            sent = {key: value for key, value in arguments.items() if not key.lower().endswith("id")}
+            description = approval_fields(sent) or asked
         payload = {"tool": tool_name, "label": google_mcp.PRODUCTS[question.product].name, "question": asked,
-                   "description": approval_fields(arguments) or asked, "args": arguments}
+                   "description": description, "args": card if card is not None else arguments}
         allowed, _line = person_approval(payload, binding=call_binding(tool_name, arguments),
                                          reason=f"{google_mcp.PRODUCTS[question.product].name} asks you to confirm "
                                                 "this yourself.")
@@ -56,10 +71,11 @@ def _confirm(tool_name: str, arguments: dict[str, Any], gated: bool) -> Callable
 
 
 def google_call(product: str, google_tool: str, arguments: dict[str, Any], *, tool_name: str,
-                gated: bool) -> Any:
-    """One call to Google's server for ``product`` on behalf of Row-Bot's ``tool_name``. Raises GoogleError."""
+                gated: bool, card: dict[str, Any] | None = None) -> Any:
+    """One call to Google's server for ``product`` on behalf of Row-Bot's ``tool_name``; ``card`` is the tool's own
+    arguments, which word the card if Google wants the person to confirm. Raises GoogleError."""
     given = {key: value for key, value in arguments.items() if value is not None}
-    return google_mcp.call(product, google_tool, given, confirm=_confirm(tool_name, given, gated))
+    return google_mcp.call(product, google_tool, given, confirm=_confirm(tool_name, given, gated, card))
 
 
 def result_text(value: Any, *, tool_name: str) -> str:
@@ -144,7 +160,7 @@ class GoogleProductTool(BaseTool):
         def run(**kwargs: Any) -> str:
             try:
                 return result_text(google_call(self.product, google_tool, build(kwargs), tool_name=name,
-                                               gated=kind != "read"), tool_name=name)
+                                               gated=kind != "read", card=kwargs), tool_name=name)
             except google_mcp.GoogleError as error:
                 return failure_text(error)
 
@@ -333,6 +349,94 @@ class GoogleTasksTool(GoogleProductTool):
     @property
     def description(self) -> str:
         return "See, add and finish tasks in Google Tasks."
+
+
+# ── Cards ─────────────────────────────────────────────────────────────────────
+
+_CAN = {"reader": "View", "commenter": "Comment", "writer": "Edit"}
+
+
+def _lookup(product: str, google_tool: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    """A read for a card's words (a file's or a task's title); empty when the product isn't allowed or it fails."""
+    if product not in account_tokens.google_granted():
+        return {}
+    try:
+        found = google_mcp.call(product, google_tool, arguments)
+    except google_mcp.GoogleError:
+        return {}
+    return found if isinstance(found, dict) else {}
+
+
+def _file_title(file_id: str) -> str:
+    """A Drive file's title (Docs and Sheets are Drive files too)."""
+    return str(_lookup("google_drive", "get_file_metadata", {"fileId": file_id}).get("title") or "")
+
+
+def _task_title(task_id: str) -> str:
+    tasks = _lookup("google_tasks", "list_tasks", {"filter": {"state": "ALL"}}).get("tasks") or []
+    return next((str(task.get("title") or "") for task in tasks if isinstance(task, dict) and task.get("id") == task_id),
+                "")
+
+
+def _named(title: str, otherwise: str) -> str:
+    return f"“{title}”" if title else otherwise
+
+
+def _rows(values: list[list[Any]], most: int = 3) -> str:
+    shown = "\n".join(" | ".join(str(cell) for cell in row) for row in values[:most])
+    return shown + ("\n…" if len(values) > most else "")
+
+
+def approval_card(tool: str, kwargs: dict[str, Any]) -> tuple[str, str, bool] | None:
+    """The card for a Drive, Docs, Sheets or Tasks change: what it changes (by title, read from Google) and, for a
+    share, who it reaches; never a tool's name or an id where a title can be had. None for a read."""
+    from row_bot.approval_messages import approval_fields, excerpt
+
+    given = {key: value for key, value in kwargs.items() if value not in (None, "")}
+    tells = False
+    if tool == "drive_create_file":
+        question = f"Add {_named(str(given.get('title') or ''), 'a file')} to Drive"
+        fields = {"Text": excerpt(given.get("text"))}
+    elif tool in {"drive_share_file", "drive_trash_file"}:
+        title = _file_title(str(given.get("file_id") or ""))
+        fields = {"File": title or given.get("file_id")}
+        if tool == "drive_share_file":
+            role = str(given.get("role") or "reader")
+            question = f"Share {_named(title, 'this file')} with {given.get('email')}"
+            fields.update({"With": given.get("email"), "They can": _CAN.get(role, role)})
+            tells = True
+        else:
+            question = f"Move {_named(title, 'this file')} to the bin"
+    elif tool in {"docs_append_text", "docs_replace_text"}:
+        title = _file_title(str(given.get("document_id") or ""))
+        fields = {"Document": title or given.get("document_id")}
+        if tool == "docs_append_text":
+            question = f"Add text to {_named(title, 'this document')}"
+            fields["Text"] = excerpt(given.get("text"))
+        else:
+            question = f"Replace text in {_named(title, 'this document')}"
+            fields.update({"Find": excerpt(given.get("find")), "Replace with": excerpt(given.get("replace_with"))})
+    elif tool in {"sheets_update_values", "sheets_append_rows"}:
+        title = _file_title(str(given.get("spreadsheet_id") or ""))
+        values = list(given.get("values") or [])
+        if tool == "sheets_update_values":
+            question = f"Change {given.get('range')} in {_named(title, 'this spreadsheet')}"
+        else:
+            question = f"Add {len(values)} {'row' if len(values) == 1 else 'rows'} to {_named(title, 'this spreadsheet')}"
+        fields = {"Spreadsheet": title or given.get("spreadsheet_id"), "Range": given.get("range"),
+                  "Values": _rows(values)}
+    elif tool == "tasks_create":
+        question = f"Add the task {_named(str(given.get('title') or ''), 'a task')}"
+        fields = {"Due": given.get("due_date"), "Notes": excerpt(given.get("notes"))}
+    elif tool in {"tasks_complete", "tasks_delete"}:
+        title = _task_title(str(given.get("task_id") or ""))
+        verb = "Mark {} done" if tool == "tasks_complete" else "Delete {}"
+        question = verb.format(_named(title, "this task"))
+        fields = {"Task": title or given.get("task_id")}
+    else:
+        return None
+    question = question[:239] + "?"
+    return question, approval_fields({key: value for key, value in fields.items() if value}) or question, tells
 
 
 for _tool in (GoogleDriveTool(), GoogleDocsTool(), GoogleSheetsTool(), GoogleTasksTool()):

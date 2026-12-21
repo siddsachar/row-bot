@@ -254,6 +254,26 @@ def test_your_yes_to_sending_is_the_one_google_hears_and_no_second_card_asks(goo
     assert [(item["to"], item["subject"]) for item in google.sent] == [([GUEST], "Agenda")]
 
 
+def test_a_send_card_says_who_it_goes_to_and_how_the_message_opens(google, monkeypatch):
+    amy = google.add_message("t1", sender="Amy Chen <amy@example.test>", subject="Q1 budget draft",
+                             date="2026-12-20T09:00:00Z", body="Could you review the travel line?")
+    body = "Hi Amy,\n\nI'll review it by Thursday.\n\nThe travel line went up because of the offsite.\nThanks"
+    reply = {"to": ["amy@example.test"], "subject": "Re: Q1 budget draft", "message": body,
+             "reply_to_message_id": amy["id"]}
+    turns = _turns(monkeypatch, asks(call("send_gmail_message", "s1", **reply)), says("Sent."), tools="gmail")
+
+    card = _card(turns.send("Reply to Amy"))
+
+    assert card["question"] == "Send this email?"
+    lines = card["description"].splitlines()
+    assert "To: Amy Chen <amy@example.test>" in lines and "Subject: Re: Q1 budget draft" in lines
+    assert "In reply to: “Q1 budget draft” from Amy Chen <amy@example.test>" in lines
+    assert "I'll review it by Thursday." in card["description"] and "Thanks" not in card["description"]
+    assert card["description"].rstrip().endswith("…"), "the opening lines, cut"
+    assert not any(mark in card["question"] + card["description"] for mark in ("**", "`", "send_message",
+                                                                                "reply_to_message_id"))
+
+
 @pytest.mark.parametrize("approved", [True, False], ids=["yes", "no"])
 def test_under_hands_off_google_asks_you_on_a_card_of_its_own(google, monkeypatch, approved):
     turns = _turns(monkeypatch, asks(call("send_gmail_message", "s1", **MAIL)), says("Done."), level="full",
@@ -262,8 +282,9 @@ def test_under_hands_off_google_asks_you_on_a_card_of_its_own(google, monkeypatc
 
     card = _card(events)
     assert (card["label"], card["question"]) == ("Gmail", "Send this email?")
-    # Exactly what goes to Google, in words, never Google's Markdown for its own client.
+    # Who it goes to and what it says, in words, never Google's Markdown for its own client.
     assert f"To: {GUEST}" in card["description"] and "Subject: Agenda" in card["description"]
+    assert "Here it is." in card["description"]
     assert "**" not in card["description"] and "`" not in card["description"]
     assert card["person_only"] is True and google.sent == []
 

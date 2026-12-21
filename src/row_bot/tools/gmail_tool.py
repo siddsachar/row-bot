@@ -142,7 +142,7 @@ def _compose(tool_name: str, google_tool: str, done: str, kwargs: dict[str, Any]
                  "attachments": attached or None, "replyToMessageId": kwargs.get("reply_to_message_id") or None,
                  **(extra or {})}
     try:
-        result = google_call("gmail", google_tool, arguments, tool_name=tool_name, gated=True)
+        result = google_call("gmail", google_tool, arguments, tool_name=tool_name, gated=True, card=kwargs)
     except google_mcp.GoogleError as error:
         return failure_text(error)
     note = f" with {len(attached)} attachment(s)" if attached else ""
@@ -163,6 +163,42 @@ def _send_gmail_message(**kwargs: Any) -> str:
 
 def _create_gmail_draft(**kwargs: Any) -> str:
     return _compose("create_gmail_draft", "create_draft", "Draft created", kwargs)
+
+
+def approval_card(kwargs: dict[str, Any]) -> tuple[str, str, bool]:
+    """A Gmail send's card: who it goes to (with their names where Google has them), its subject, what it answers,
+    its attachments and the opening of its message; the whole message stays in the card's details."""
+    from row_bot.approval_messages import approval_fields, excerpt
+
+    given = {key: value for key, value in kwargs.items() if value not in (None, "", [])}
+    names: dict[str, str] = {}
+    replied: dict[str, Any] = {}
+    if given.get("reply_to_message_id"):
+        try:
+            found = google_mcp.call("gmail", "get_message", {"messageId": str(given["reply_to_message_id"])})
+            replied = found if isinstance(found, dict) else {}
+        except google_mcp.GoogleError:
+            replied = {}
+        for item in replied.get("addressDisplayNames") or []:
+            if isinstance(item, dict) and item.get("emailAddress") and item.get("displayName"):
+                names[str(item["emailAddress"]).strip().lower()] = str(item["displayName"])
+
+    def who(address: str) -> str:
+        name = names.get(address.strip().lower())
+        return f"{name} <{address.strip()}>" if name and "<" not in address else address.strip()
+
+    def people(value: Any) -> str:
+        return ", ".join(who(str(item)) for item in ([value] if isinstance(value, str) else list(value or [])))
+
+    fields = {
+        "To": people(given.get("to")), "Cc": people(given.get("cc")), "Bcc": people(given.get("bcc")),
+        "Subject": given.get("subject") or "(no subject)",
+        "In reply to": (f"“{replied['subject']}” from {who(str(replied.get('sender') or ''))}"
+                        if replied.get("subject") else None),
+        "Attachments": ", ".join(os.path.basename(str(path)) for path in given.get("attachments") or []),
+        "Message": excerpt(given.get("message")),
+    }
+    return "Send this email?", approval_fields({key: value for key, value in fields.items() if value}), False
 
 
 def send_reply(to: list[str], subject: str, message: str, thread_id: str = "") -> str:
@@ -252,10 +288,10 @@ class GmailTool(BaseTool):
                 func=_create_gmail_draft,
                 name="create_gmail_draft",
                 description=(
-                    "Create a Gmail draft email. Supports file attachments — "
-                    "pass workspace-relative or absolute file paths in the "
-                    "attachments list. Use this when the user wants to draft "
-                    "an email, optionally with files attached."
+                    "Create a Gmail draft email, optionally with files attached "
+                    "(workspace-relative or absolute paths in attachments). "
+                    "For a reply, pass reply_to_message_id so it joins "
+                    "that conversation."
                 ),
                 args_schema=_CreateDraftInput,
             ))
@@ -264,10 +300,10 @@ class GmailTool(BaseTool):
                 func=_send_gmail_message,
                 name="send_gmail_message",
                 description=(
-                    "Send an email via Gmail. Supports file attachments — "
-                    "pass workspace-relative or absolute file paths in the "
-                    "attachments list. Use this when the user wants to send "
-                    "an email, optionally with files attached."
+                    "Send an email via Gmail, optionally with files attached "
+                    "(workspace-relative or absolute paths in attachments). "
+                    "For a reply, pass reply_to_message_id so it joins "
+                    "that conversation."
                 ),
                 args_schema=_SendMessageInput,
             ))

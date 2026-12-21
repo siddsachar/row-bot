@@ -63,8 +63,9 @@ def _failure_result(operation: str, error: Exception, *, event_id: str = "") -> 
     return result
 
 
-def _call(tool: str, arguments: dict[str, Any], *, operation: str) -> Any:
-    return google_call("calendar", tool, arguments, tool_name=operation, gated=operation in CHANGE_OPERATIONS)
+def _call(tool: str, arguments: dict[str, Any], *, operation: str, card: dict[str, Any] | None = None) -> Any:
+    return google_call("calendar", tool, arguments, tool_name=operation, gated=operation in CHANGE_OPERATIONS,
+                       card=card)
 
 
 class _CurrentDatetimeInput(BaseModel):
@@ -254,7 +255,7 @@ def _create_one(payload: dict[str, Any]) -> dict[str, Any]:
             if existing is not None:
                 return {"ok": True, "operation": operation, "status": "already_present",
                         "event_id": str(existing.get("id") or ""), "html_link": existing.get("htmlLink", "")}
-        event = _call("create_event", arguments, operation=operation)
+        event = _call("create_event", arguments, operation=operation, card=payload)
     except (google_mcp.GoogleError, ValueError) as error:
         return _failure_result(operation, error)
     event = event if isinstance(event, dict) else {}
@@ -586,7 +587,7 @@ class CalendarTool(BaseTool):
                               "notificationLevel": _NOTIFY.get(str(payload.get("send_updates") or "")),
                               **_reminders(payload.get("reminders"))})
             with _MUTATIONS:
-                updated = _call("update_event", arguments, operation=operation)
+                updated = _call("update_event", arguments, operation=operation, card=kwargs)
         except (google_mcp.GoogleError, ValueError) as error:
             return _json_result(_failure_result(operation, error, event_id=event_id))
         updated = updated if isinstance(updated, dict) else {}
@@ -599,7 +600,8 @@ class CalendarTool(BaseTool):
         try:
             with _MUTATIONS:
                 _call("delete_event", {"calendarId": calendar_id, "eventId": event_id,
-                                       "notificationLevel": _NOTIFY.get(str(send_updates or ""))}, operation=operation)
+                                       "notificationLevel": _NOTIFY.get(str(send_updates or ""))}, operation=operation,
+                      card={"event_id": event_id, "calendar_id": calendar_id, "send_updates": send_updates})
         except google_mcp.GoogleError as error:
             return _json_result(_failure_result(operation, error, event_id=event_id))
         return _json_result({"ok": True, "operation": operation, "status": "deleted", "event_id": event_id})

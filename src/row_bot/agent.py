@@ -6042,14 +6042,10 @@ def _tells_guests(value) -> bool:
 def _own_approval_card(tool_name: str, given: dict) -> tuple[str, str, bool] | None:
     """A calendar or Outlook action's own card: its question, what it will do, and whether it invites other people
     or tells an event's guests; None for other tools, or when it can't be written (the call itself asks)."""
-    from row_bot.tools import calendar_tool
-
     if tool_name.startswith("outlook_"):
         from row_bot.tools.outlook_tool import approval_card
-    elif tool_name in calendar_tool.CHANGE_OPERATIONS:
-        approval_card = calendar_tool.approval_card
     else:
-        return None
+        from row_bot.tools.google_workspace_tool import own_card as approval_card  # None for any other tool
     try:
         return approval_card(tool_name, given)
     except Exception:
