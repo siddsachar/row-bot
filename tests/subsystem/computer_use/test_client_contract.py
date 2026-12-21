@@ -32,7 +32,11 @@ def test_the_client_starts_a_session_of_its_own_and_never_changes_cuas_config(de
     client.call("list_windows", {})
     client.close()
 
-    assert desktop.calls[0] == ("start_session", {"session": "row-bot-test-session"})
+    # Cua's arrow glides in 150 ms with no pause after a click: its default took most of a 2.3 s click (S4).
+    assert desktop.calls[0] == ("start_session", {
+        "session": "row-bot-test-session",
+        "cursor_motion": {"timing": "fixed", "glide_duration_ms": 150, "dwell_after_click_ms": 0},
+    })
     assert desktop.calls[1] == ("list_windows", {"session": "row-bot-test-session"})
     assert desktop.calls[-1] == ("end_session", {"session": "row-bot-test-session"})
     assert all(name != "set_config" for name, _args in desktop.calls)

@@ -314,9 +314,20 @@ def _other_instance_pids() -> set[int]:
         return set()
 
 
+def _unchanged(before: Shot, after: Shot | None) -> bool:
+    """The same window, its picture and controls just as before an input: the app may not have answered yet."""
+
+    return (after is not None and after.window.window_id == before.window.window_id
+            and after.image == before.image and after.elements == before.elements)
+
+
 class ComputerUseService:
     """The one computer use session, the chats' app approvals, and what went wrong last."""
 
+    # After an input Row-Bot looks at the window FIRST_LOOK_SECONDS later; a window that shows no change yet is
+    # looked at once more when SETTLE_SECONDS have passed since the input (S4: a fixed 0.5 s before every look was
+    # 4.6 min of the 21 Dec Studio run, and most inputs change the window at once).
+    FIRST_LOOK_SECONDS = 0.15
     SETTLE_SECONDS = 0.5
     # A busy app takes typed keys from Windows' queue at its own pace (a web editor that works on every key, a file
     # dialog's name box): how long its field has to show them all, read again this often while it still changes.
@@ -1622,9 +1633,14 @@ class ComputerUseService:
                     session.last_control = control
                     session.last_point = shot.to_screen(*point)
                     session.last_box = shot.control_box(*point)
-            self._pause(self.SETTLE_SECONDS, "settle")
+            acted = self._clock()
+            self._pause(self.FIRST_LOOK_SECONDS, "settle")
             try:
                 note, after = self._after(session, window)
+                late = acted + self.SETTLE_SECONDS - self._clock()
+                if not note and late > 0 and _unchanged(shot, after):
+                    self._pause(late, "settle")  # The app may not have answered yet: one more look.
+                    note, after = self._after(session, window)
             except ComputerError as exc:
                 if exc.code not in {"no_picture", "not_responding"}:
                     raise
