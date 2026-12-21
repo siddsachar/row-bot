@@ -30,7 +30,6 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import threading
 import time
 from collections.abc import Callable, Mapping
@@ -738,9 +737,9 @@ class ReleaseMaker:
         return release
 
     def _manifest(self, folder: Path, release: Release) -> None:
-        temporary = folder / f".{MANIFEST_FILE}.tmp"
-        temporary.write_text(contracts.to_manifest(release), encoding="utf-8")
-        os.replace(temporary, folder / MANIFEST_FILE)
+        from row_bot.learning import atomic
+
+        atomic.write_text(folder / MANIFEST_FILE, contracts.to_manifest(release))
 
     def _update_release(self, state: VersionState, **identity: Any) -> None:
         store = self._store()

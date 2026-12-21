@@ -464,3 +464,24 @@ def test_a_version_is_saved_while_a_client_reads_it(tmp_path, monkeypatch):
         reader.close()
     assert releases.read_state(folder).phase == releases.MAKING_READY
     assert [path.name for path in folder.iterdir()] == [releases.STATE_FILE]
+
+
+@pytest.mark.platform
+def test_the_starting_models_build_is_saved_while_a_client_reads_it(tmp_path, monkeypatch):
+    """The versions list reads the starting model's build on every Learning change; a save meeting that read
+    waits on Windows until the reader lets go."""
+
+    import time
+
+    from row_bot.learning import atomic
+    from row_bot.learning.training import base_model
+
+    base_model.write(base_model.BaseState("qwen3.5-9b", "exporting"), tmp_path)
+    reader = open(base_model.folder("qwen3.5-9b", tmp_path) / base_model.STATE_FILE, encoding="utf-8")
+    pause = time.sleep
+    monkeypatch.setattr(atomic.time, "sleep", lambda seconds: (reader.close(), pause(0)))
+    try:
+        base_model.write(base_model.BaseState("qwen3.5-9b", "ready", gguf="qwen3.5-9b-Q8_0.gguf"), tmp_path)
+    finally:
+        reader.close()
+    assert base_model.read("qwen3.5-9b", tmp_path).phase == "ready"

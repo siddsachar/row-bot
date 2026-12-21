@@ -247,3 +247,23 @@ def test_an_engine_from_before_the_model_server_offers_the_server_alone_with_one
     finished = task.start()
 
     assert finished.state == "none" and server_files.status(world.root, variant="cu130", refresh=True).installed
+
+
+def test_the_downloads_state_is_saved_while_its_view_reads_it(world, monkeypatch):
+    """The download's view reads its state while a surface shows it; a save meeting that read waits on
+    Windows until the reader lets go."""
+
+    import time
+
+    from row_bot.learning import atomic
+
+    task = world.downloads(start_threads=False)
+    task._save("paused")  # noqa: SLF001 - the save the running download makes
+    reader = open(task.state_path, encoding="utf-8")
+    pause = time.sleep
+    monkeypatch.setattr(atomic.time, "sleep", lambda seconds: (reader.close(), pause(0)))
+    try:
+        task._save("failed", failure="network")  # noqa: SLF001
+    finally:
+        reader.close()
+    assert task.view().state == "failed"
