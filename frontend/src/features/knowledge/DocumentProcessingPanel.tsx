@@ -232,10 +232,14 @@ export function createDocumentProcessingSession(
       };
       listeners.forEach((listener) => listener());
     },
-    /** The queue moved on: a batch that was cancelled, finished or cleared has nothing left to start. */
+    /**
+     * The queue moved on: a batch that was cancelled, finished or cleared has
+     * nothing left to start. One started here keeps what it was told, and
+     * Check processing, until another batch is chosen.
+     */
     settle(queue: Pick<DocumentQueuePage, 'items' | 'next_cursor'>) {
       const selected = state.selection;
-      if (!selected || state.busy || state.pending) return;
+      if (!selected || state.original || state.busy || state.pending) return;
       const batch = queue.items.find((item) => item.id === selected.batchId);
       if (batch ? !finishedBatch(batch) : queue.next_cursor) return;
       notifiedCommand = null;

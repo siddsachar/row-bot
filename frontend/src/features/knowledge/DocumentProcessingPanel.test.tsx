@@ -456,6 +456,27 @@ it('goes once its batch is cancelled, finished or cleared, and stays while it wa
   }
 });
 
+it('keeps a batch it started, and Check processing, when the queue lists it finished', async () => {
+  const f = fixture();
+  const view = render(<DocumentProcessingPanel owner={f.owner} />);
+  fireEvent.click(
+    await screen.findByRole('button', { name: 'Start processing' }),
+  );
+  await screen.findByText(/Processing started. Documents may still/);
+  act(() => f.owner.settle(queued({ status: 'completed' })));
+  expect(
+    screen.getByText(/Processing started. Documents may still/),
+  ).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Check processing' }));
+  await screen.findByText(/Processing started. Documents may still/);
+  expect(f.controller.documentProcessingReceipt).toHaveBeenCalledWith(
+    'chat',
+    'command-1',
+  );
+  view.unmount();
+  f.owner.dispose();
+});
+
 it('offers the model choice when none is set, and checks again once one is chosen', async () => {
   const f = fixture();
   f.controller.reviewDocumentProcessing.mockRejectedValueOnce({
