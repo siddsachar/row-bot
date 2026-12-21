@@ -472,9 +472,12 @@ class FakeDesktop:
                                       "h": control.box[3] * window.scale}, "enabled": True,
                 **({"value": control.value} if control.value else {}),
             })
+        # As Cua 0.64 has it: the Markdown tree alone unless the call asks for the elements too.
+        shape = str(args.get("tree_format") or "markdown")
         return self._result({"pid": window.pid, "window_id": window.window_id,
-                             **({} if self.drops_elements else {"elements": elements}),
-                             "tree_markdown": "\n".join(tree),
+                             **({"elements": elements} if shape in {"elements", "both"} and not self.drops_elements
+                                else {}),
+                             **({"tree_markdown": "\n".join(tree)} if shape in {"markdown", "both"} else {}),
                              "screenshot_width": width, "screenshot_height": height},
                             image=png if args.get("include_screenshot", True) else None)
 

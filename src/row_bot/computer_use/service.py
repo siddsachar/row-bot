@@ -1322,6 +1322,9 @@ class ComputerUseService:
         response = self._call(session, "get_window_state", {
             "pid": current.pid, "window_id": current.window_id, "include_screenshot": True,
             "max_elements": 1500 if controls else 1, "max_depth": 25 if controls else 1,
+            # Cua 0.64 sends only its Markdown tree unless asked: the elements are the controls, the tree says
+            # what a dialog says.
+            "tree_format": "both",
         })
         if not self._real_input.answers(current.window_id):
             # It answered just before the read and doesn't now: the read left it stuck, in Cua 0.20 and 0.64

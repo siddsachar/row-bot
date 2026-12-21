@@ -126,7 +126,7 @@ def test_cuas_warnings_reach_the_log_as_their_level_and_code_never_their_text(ca
 
 
 def test_a_window_state_gives_its_picture_and_controls_in_screen_coordinates(desktop) -> None:
-    response = _client(desktop).call("get_window_state", {"pid": 3001, "window_id": 701})
+    response = _client(desktop).call("get_window_state", {"pid": 3001, "window_id": 701, "tree_format": "both"})
 
     assert response.image_bytes.startswith(b"\x89PNG") and (response.image_width, response.image_height) == (998, 698)
     [editor] = response.elements
