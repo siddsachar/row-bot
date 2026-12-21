@@ -1,13 +1,7 @@
 import { onThisComputer } from '../page-lifecycle';
 
 export type PwaPhase =
-  | 'idle'
-  | 'unsupported'
-  | 'registering'
-  | 'ready'
-  | 'offline'
-  | 'update_available'
-  | 'error';
+  'idle' | 'unsupported' | 'registering' | 'ready' | 'offline' | 'error';
 
 export type PwaSnapshot = {
   phase: PwaPhase;
@@ -15,7 +9,6 @@ export type PwaSnapshot = {
   /** The workspace's own banner says the connection is lost. */
   bannerShown: boolean;
   installAvailable: boolean;
-  updateAvailable: boolean;
   error: string | null;
 };
 
@@ -25,35 +18,16 @@ type InstallPromptEvent = Event & {
   userChoice: Promise<InstallChoice>;
 };
 
-type WorkerLike = {
-  state?: ServiceWorkerState;
-  postMessage(message: unknown): void;
-  addEventListener(type: 'statechange', listener: EventListener): void;
-  removeEventListener(type: 'statechange', listener: EventListener): void;
-};
-
-type RegistrationLike = {
-  waiting: WorkerLike | null;
-  installing: WorkerLike | null;
-  addEventListener(type: 'updatefound', listener: EventListener): void;
-  removeEventListener(type: 'updatefound', listener: EventListener): void;
-};
-
+// A new worker takes over by itself (service-worker.js): there is no update
+// here to offer or apply.
 type WorkerContainerLike = {
-  controller: unknown;
-  register(
-    scriptURL: string,
-    options: RegistrationOptions,
-  ): Promise<RegistrationLike>;
-  addEventListener(type: 'controllerchange', listener: EventListener): void;
-  removeEventListener(type: 'controllerchange', listener: EventListener): void;
+  register(scriptURL: string, options: RegistrationOptions): Promise<unknown>;
 };
 
 export type PwaEnvironment = {
   origin: string;
   online(): boolean;
   userActivation(): boolean;
-  reload(): void;
   serviceWorker?: WorkerContainerLike;
   addEventListener(type: string, listener: EventListener): void;
   removeEventListener(type: string, listener: EventListener): void;
@@ -64,7 +38,6 @@ const INITIAL: PwaSnapshot = {
   online: true,
   bannerShown: false,
   installAvailable: false,
-  updateAvailable: false,
   error: null,
 };
 
@@ -80,7 +53,6 @@ export function browserPwaEnvironment(): PwaEnvironment {
     // A page from this computer reaches Row-Bot with no network: it isn't offline.
     online: () => navigator.onLine || onThisComputer(window.location.hostname),
     userActivation: () => navigator.userActivation?.isActive ?? true,
-    reload: () => window.location.reload(),
     serviceWorker,
     addEventListener: (type, listener) =>
       window.addEventListener(type, listener),
@@ -96,13 +68,9 @@ export function browserPwaEnvironment(): PwaEnvironment {
 export class PwaClient {
   private snapshot: PwaSnapshot;
   private listeners = new Set<() => void>();
-  private registration: RegistrationLike | null = null;
-  private installing: WorkerLike | null = null;
-  private waitingWorker: WorkerLike | null = null;
   private installPrompt: InstallPromptEvent | null = null;
   private started = false;
   private generation = 0;
-  private activationRequested = false;
 
   constructor(
     private readonly environment: PwaEnvironment = browserPwaEnvironment(),
@@ -129,26 +97,10 @@ export class PwaClient {
     for (const listener of this.listeners) listener();
   }
 
-  /**
-   * Whether `worker` is a newer version behind an older one that controls this
-   * page. A first install is briefly "installed" and "waiting" too, and WebKit
-   * can already name it as the controller then; neither is an update.
-   */
-  private isUpdate(worker: WorkerLike | null): worker is WorkerLike {
-    const controller = this.environment.serviceWorker?.controller;
-    return Boolean(worker && controller && controller !== worker);
-  }
-
-  private waitingUpdate(): WorkerLike | null {
-    const waiting = this.waitingWorker ?? this.registration?.waiting ?? null;
-    return this.isUpdate(waiting) ? waiting : null;
-  }
-
   private phaseForConnection(): PwaPhase {
     if (!this.environment.online()) return 'offline';
     if (!this.environment.serviceWorker) return 'unsupported';
-    if (this.snapshot.error) return 'error';
-    return this.waitingUpdate() ? 'update_available' : 'ready';
+    return this.snapshot.error ? 'error' : 'ready';
   }
 
   private readonly connectivity = () => {
@@ -174,38 +126,6 @@ export class PwaClient {
     this.publish({ installAvailable: false });
   };
 
-  private readonly controllerChanged = () => {
-    if (!this.activationRequested) return;
-    this.activationRequested = false;
-    this.environment.reload();
-  };
-
-  private readonly workerStateChanged = () => {
-    if (!this.installing || this.installing.state !== 'installed') return;
-    const updateAvailable = this.isUpdate(this.installing);
-    this.waitingWorker = updateAvailable ? this.installing : null;
-    this.publish({
-      phase: !this.environment.online()
-        ? 'offline'
-        : updateAvailable
-          ? 'update_available'
-          : 'ready',
-      updateAvailable,
-      error: null,
-    });
-  };
-
-  private readonly updateFound = () => {
-    if (this.installing)
-      this.installing.removeEventListener(
-        'statechange',
-        this.workerStateChanged,
-      );
-    this.installing = this.registration?.installing ?? null;
-    this.installing?.addEventListener('statechange', this.workerStateChanged);
-    this.workerStateChanged();
-  };
-
   async start(): Promise<void> {
     if (this.started) return;
     this.started = true;
@@ -222,7 +142,6 @@ export class PwaClient {
       this.publish({ phase: 'unsupported', online: this.environment.online() });
       return;
     }
-    workers.addEventListener('controllerchange', this.controllerChanged);
     this.publish({
       phase: this.environment.online() ? 'registering' : 'offline',
       online: this.environment.online(),
@@ -235,24 +154,14 @@ export class PwaClient {
       );
       if (script.origin !== this.environment.origin)
         throw new Error('service_worker_origin');
-      const registration = await workers.register(script.pathname, {
+      await workers.register(script.pathname, {
         scope: '/app-v2/',
         updateViaCache: 'none',
       });
       if (!this.started || generation !== this.generation) return;
-      this.registration = registration;
-      this.registration.addEventListener('updatefound', this.updateFound);
-      this.updateFound();
-      this.waitingWorker = this.registration.waiting;
-      const updateAvailable = Boolean(this.waitingUpdate());
       this.publish({
-        phase: !this.environment.online()
-          ? 'offline'
-          : updateAvailable
-            ? 'update_available'
-            : 'ready',
+        phase: this.environment.online() ? 'ready' : 'offline',
         online: this.environment.online(),
-        updateAvailable,
         error: null,
       });
     } catch {
@@ -279,15 +188,6 @@ export class PwaClient {
     return choice.outcome;
   }
 
-  applyUpdate(): 'requested' | 'unavailable' | 'user_activation_required' {
-    const waiting = this.waitingWorker ?? this.registration?.waiting;
-    if (!waiting) return 'unavailable';
-    if (!this.environment.userActivation()) return 'user_activation_required';
-    this.activationRequested = true;
-    waiting.postMessage({ type: 'SKIP_WAITING' });
-    return 'requested';
-  }
-
   dispose(): void {
     if (!this.started) return;
     this.started = false;
@@ -299,20 +199,7 @@ export class PwaClient {
       this.beforeInstall,
     );
     this.environment.removeEventListener('appinstalled', this.installed);
-    this.environment.serviceWorker?.removeEventListener(
-      'controllerchange',
-      this.controllerChanged,
-    );
-    this.registration?.removeEventListener('updatefound', this.updateFound);
-    this.installing?.removeEventListener(
-      'statechange',
-      this.workerStateChanged,
-    );
-    this.installing = null;
-    this.waitingWorker = null;
-    this.registration = null;
     this.installPrompt = null;
-    this.activationRequested = false;
   }
 }
 

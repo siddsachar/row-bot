@@ -18,9 +18,11 @@ function worker(
     addEventListener: (type: string, listener: Listener) =>
       listeners.set(type, listener),
     registration: { showNotification: vi.fn().mockResolvedValue(undefined) },
+    skipWaiting: vi.fn().mockResolvedValue(undefined),
     clients: {
       matchAll: vi.fn().mockResolvedValue(windows),
       openWindow: vi.fn().mockResolvedValue(null),
+      claim: vi.fn().mockResolvedValue(undefined),
     },
   };
   new Function('self', 'caches', 'fetch', 'Response', 'URL', source)(
@@ -276,4 +278,49 @@ it('answers once the whole asset is here, and a download cut off half-way as una
   ).answer!;
   expect(response.status).toBe(503);
   expect(response.headers.get('Content-Type')).toBe('text/javascript');
+});
+
+it('takes over as soon as it is installed: no page has to ask for it', async () => {
+  const sw = worker([{ url: `${ORIGIN}/app-v2/` }]);
+  await sw.fire('install', {});
+  expect(sw.scope.skipWaiting).toHaveBeenCalledTimes(1);
+});
+
+it('keeps a cache under an older name while a window is open, and clears it once none is', async () => {
+  const app = { url: `${ORIGIN}/app-v2/` };
+  const buddy = { url: `${ORIGIN}/app-v2/buddy-overlay` };
+  for (const [windows, removed] of [
+    [[app, buddy], []],
+    [[buddy], []],
+    [[], ['row-bot-public-shell-v0']],
+  ] as const) {
+    const deleted: string[] = [];
+    const caches = {
+      keys: async () => [
+        'row-bot-public-shell-v0',
+        'row-bot-public-shell-v1',
+        'another-cache',
+      ],
+      delete: async (name: string) => deleted.push(name) > 0,
+    };
+    const sw = worker([...windows], { caches });
+    await sw.fire('activate', {});
+    expect(sw.scope.clients.claim).toHaveBeenCalledTimes(1);
+    expect(deleted).toEqual(removed);
+  }
+});
+
+it('answers a part an older page cached under an older name from that copy', async () => {
+  const kept = new Response('export {};', {
+    headers: { 'Content-Type': 'text/javascript' },
+  });
+  const caches = {
+    open: async () => ({ match: async () => undefined, put: vi.fn() }),
+    match: vi.fn(async () => kept),
+  };
+  const fetch = vi.fn();
+  const sw = worker([], { caches, fetch });
+  const { answer } = sw.answer('/app-v2/assets/Older-abcdefgh.js', 'script');
+  expect(await answer).toBe(kept);
+  expect(fetch).not.toHaveBeenCalled();
 });

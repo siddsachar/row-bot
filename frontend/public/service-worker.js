@@ -19,24 +19,38 @@ const offline = () =>
     },
   );
 
-self.addEventListener('message', (event) => {
-  if (event.data?.type === 'SKIP_WAITING') void self.skipWaiting();
+// A new worker takes over at once: pages come from the network and parts by
+// their content-named files, so it changes nothing an open page runs, and a
+// page on an older build reloads itself when it needs to (stale-build.ts).
+self.addEventListener('install', () => {
+  void self.skipWaiting();
 });
 
+// A cache under an older name goes only once no window of Row-Bot is open:
+// a page of an older build may still read its parts from it (`cachedCopy`).
 self.addEventListener('activate', (event) => {
   event.waitUntil(
-    caches
-      .keys()
-      .then((names) =>
-        Promise.all(
-          names
-            .filter(
-              (name) => name.startsWith(CACHE_PREFIX) && name !== CACHE_NAME,
-            )
-            .map((name) => caches.delete(name)),
-        ),
+    self.clients
+      .claim()
+      .then(() =>
+        self.clients.matchAll({ type: 'window', includeUncontrolled: true }),
       )
-      .then(() => self.clients.claim()),
+      .then((windows) =>
+        windows.length
+          ? undefined
+          : caches
+              .keys()
+              .then((names) =>
+                Promise.all(
+                  names
+                    .filter(
+                      (name) =>
+                        name.startsWith(CACHE_PREFIX) && name !== CACHE_NAME,
+                    )
+                    .map((name) => caches.delete(name)),
+                ),
+              ),
+      ),
   );
 });
 
@@ -72,11 +86,22 @@ const unavailable = (request) =>
     },
   });
 
+async function cachedCopy(cache, request) {
+  const copy = await cache?.match(request).catch(() => undefined);
+  if (copy) return copy;
+  try {
+    // Under an older name, kept while a page of that build is open.
+    return await caches.match(request);
+  } catch {
+    return undefined;
+  }
+}
+
 // The cache only saves a download: one that can't be opened, read or written
 // leaves the asset to the network, and the answer never waits for its copy.
 async function asset(event, request) {
   const cache = await caches.open(CACHE_NAME).catch(() => null);
-  const cached = await cache?.match(request).catch(() => undefined);
+  const cached = await cachedCopy(cache, request);
   if (cached) return cached;
   let response;
   try {
