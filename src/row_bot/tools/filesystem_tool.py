@@ -554,6 +554,10 @@ def _wrap_tool_with_path_fix(tool, root_dir: str, *, card_tool: str = ""):
             return _where_saved(operation, result, kwargs, (Path(root_dir) / target).resolve(), root_dir)
         return result
 
+    if operation in _WHOLE_WORKSPACE_REFUSALS:
+        # Read by the approval gate before it asks: deleting or moving the whole workspace gets no card (5.6 Shell-b).
+        _wrapped.row_bot_refuses_first = lambda kwargs: _whole_workspace_refusal(operation, kwargs, root_dir)
+
     # Rename to workspace_*; the scope note goes once, on the tool that saves a new file.
     new_name = _RENAMED.get(tool.name, f"workspace_{tool.name}")
     new_desc = _DESCRIPTIONS.get(tool.name, tool.description)

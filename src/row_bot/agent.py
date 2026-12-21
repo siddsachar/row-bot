@@ -6067,6 +6067,12 @@ def _wrap_with_interrupt_gate(tool, *, always_ask: bool = False, money: bool = F
 
     def refusal(args, kwargs) -> tuple[str | None, str]:
         """The refusal (None when the call may run) and its result's approval line."""
+        # A call the tool refuses at every level (the whole workspace deleted, 5.6 Shell-b) is refused before any
+        # card: nobody is asked to approve what can't run.
+        refuses_first = getattr(sync_target, "row_bot_refuses_first", None)
+        refused = refuses_first(dict(kwargs)) if callable(refuses_first) else ""
+        if refused:
+            return refused, ""
         mode = get_approval_mode()
         decision = decision_for_action(mode)
         if decision == "block":

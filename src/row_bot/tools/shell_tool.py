@@ -53,6 +53,7 @@ from row_bot.tools.base import BaseTool
 from row_bot.tools import registry
 from row_bot.tools import approval_gate
 from row_bot.tools.command_paths import CommandPaths, Reach
+from row_bot.tools.workspace_delete import workspace_delete_refusal
 from row_bot.tools.approval_gate import (
     APPROVAL_DENIED,
     APPROVAL_NOT_NEEDED_SAFE,
@@ -651,6 +652,9 @@ def classify_command(
     """
     cmd = command.strip()
     if outside_refusal(cmd):
+        return "blocked"
+    # Deleting the workspace, the home folder or a folder holding them: never, at any level (5.6 Shell-b).
+    if workspace_delete_refusal(cmd, cwd):
         return "blocked"
 
     # Multi-line commands: classify each line, take the most severe.
@@ -1421,12 +1425,15 @@ class ShellTool(BaseTool):
         classification = classify_command(command, extra)
 
         if classification == "blocked":
-            return outside_refusal(command) or (
+            return outside_refusal(command) or workspace_delete_refusal(command) or (
                 f"🚫 BLOCKED: This command matches a blocked pattern and "
                 f"cannot be executed: {command}"
             )
         # From the folder this conversation's shell is in now: a relative path counts from there (F5).
         thread_id, session_key, session = self._session_for(runtime_config)
+        deletes_workspace = workspace_delete_refusal(command, session.cwd)
+        if deletes_workspace:
+            return deletes_workspace
         if classification != "private_data":
             reach = private_data_reach(command, session.cwd)
             if reach is Reach.YES:
@@ -1563,7 +1570,7 @@ class ShellTool(BaseTool):
         whole = "\n".join([command, *variables.values()])
         classification = classify_command(whole, self._get_extra_blocked(), cwd=where)
         if classification == "blocked":
-            return outside_refusal(whole) or (
+            return outside_refusal(whole) or workspace_delete_refusal(whole, where) or (
                 f"🚫 BLOCKED: This command matches a blocked pattern and "
                 f"cannot be executed: {command}"
             )
