@@ -300,7 +300,8 @@ def dismiss_proposal(link_id: str, *, source_id: str) -> dict[str, Any]:
 
 
 def _open(record: dict[str, Any], source: Origin, *, hops: int = 1, own_copy: bool = False) -> None:
-    """Create the conversation, on the source's model, profile and code folder, and run its first turn."""
+    """Create the conversation, on the source's model, profile, code folder and switched-off apps, and run its
+    first turn."""
     from row_bot import conversation_resources as resources, threads
 
     source_meta = _meta(source.conversation_id)
@@ -316,6 +317,9 @@ def _open(record: dict[str, Any], source: Origin, *, hops: int = 1, own_copy: bo
         agent_profile_slug=str(source_meta.get("agent_profile_slug") or ""),
         seed_default_skills=False, name_source=threads.THREAD_NAME_SOURCE_MANUAL,
         incognito=threads.incognito_state(source.conversation_id).incognito)
+    # The apps the person switched off in the source stay off here, as for its helper agents: never widen.
+    for item_id in threads.get_thread_apps_off(source.conversation_id):
+        threads.set_thread_app(conversation_id, item_id, False)
     if folder:
         try:
             resources.bind(conversation_id, "workspace", folder_id, role=folder.role,
