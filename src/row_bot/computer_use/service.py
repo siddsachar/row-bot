@@ -1272,8 +1272,15 @@ class ComputerUseService:
 
     def _front(self, session: _Session, window: Window, *, strict: bool = True) -> None:
         """Bring the window to the front. Not *strict* (a picture): Windows keeping another window in front
-        is fine, the picture is of the window itself; input needs it in front."""
+        is fine, the picture is of the window itself; input needs it in front.
 
+        Not when it is in front already, or a window of its own is (S16): raising it closes the colour picker,
+        menu or flyout it has open, and the model opens it again and again."""
+
+        if platform.system() != "Darwin":
+            front = self._real_input.foreground()
+            if front is not None and (front[0] == window.window_id or self._own_popup(window, front)):
+                return
         response = self._call(session, "bring_to_front", {"pid": window.pid, "window_id": window.window_id})
         if response.is_error and _refused_foreground(response):
             if strict:
@@ -1631,8 +1638,8 @@ class ComputerUseService:
                 self._no_input_while_asking(session)
                 if pressed is not None and shot.scaling is not None:
                     self._check_window_at(session, window, shot.to_screen(*pressed), bar)
-                if self._sends_itself(action, shot, window, terminal):
-                    self._send_itself(session, window, shot, action, point, end, text, bar)
+                if self._sends_itself(action, shot, window, terminal, point):
+                    self._send_itself(session, window, shot, action, point, end, text, bar, parsed_keys)
                     response = None
                 else:
                     response = self._call(session, tool, arguments)
@@ -1723,21 +1730,48 @@ class ComputerUseService:
             except ComputerError:
                 return unread, after
 
-    def _sends_itself(self, action: str, shot: Shot, window: Window, terminal: bool) -> bool:
+    def _sends_itself(self, action: str, shot: Shot, window: Window, terminal: bool,
+                      point: tuple[float, float] | None = None) -> bool:
         """Windows: Row-Bot drags with real mouse input, and types with real keys into the app in front.
 
         Cua's drag doesn't move the pointer and its typing posts characters to the window: Paint's canvas and
         a XAML text box take neither (the Paint checks, 17 Dec). A terminal keeps Cua's typing, which never
         presses Enter.
+
+        While a window of the app's own is in front (a flyout, S16), a click inside it and a key go in as real
+        input too: Cua's input first makes the app's window the one in front, which closes the flyout, and its
+        click then lands on what was under it.
         """
 
         if shot.scaling is None:
             return False
         if action == "drag":
             return True
+        if action in {"click", "double_click", "right_click", "key"} and not terminal:
+            popup = self._own_popup(window)
+            if popup and action == "key":
+                return True
+            if popup and point is not None:
+                found = self._real_input.window_at(*shot.to_screen(*point))
+                return found is not None and found[0] == popup
         if action != "type" or terminal:
             return False
         return self._in_front(window)
+
+    def _own_popup(self, window: Window, front: tuple[int, int, int] | None = None) -> int:
+        """Windows: the window in front when *window* owns it (a colour picker, a menu, a flyout), else 0."""
+
+        front = front if front is not None else self._real_input.foreground()
+        if front is None or front[0] == window.window_id:
+            return 0
+        owner = front[0]
+        for _hop in range(4):  # A flyout of a menu of the window: a short chain of owners.
+            owner = self._real_input.owner_of(owner)
+            if not owner:
+                return 0
+            if owner == window.window_id:
+                return front[0]
+        return 0
 
     def _in_front(self, window: Window) -> bool:
         front = self._real_input.foreground()
@@ -1745,8 +1779,29 @@ class ComputerUseService:
 
     def _send_itself(self, session: _Session, window: Window, shot: Shot, action: str,
                      point: tuple[float, float] | None, end: tuple[float, float] | None, text: str,
-                     bar: Any) -> None:
+                     bar: Any, keys: tuple[tuple[str, ...], str] | None = None) -> None:
         self._check_cancelled()
+        if action in {"click", "double_click", "right_click"}:
+            assert point is not None
+            aimed = shot.to_screen(*point)
+            with timing.phase(action):
+                result = self._real_input.click(aimed, 2 if action == "double_click" else 1,
+                                                "right" if action == "right_click" else "left",
+                                                lambda: self._covering(window, aimed, bar) is None)
+            if result == "not_pressed":
+                self._check_window_at(session, window, aimed, bar)
+                raise ComputerError("A window came over that point as the click began, so nothing was done.",
+                                    code="foreground", fix=f"Take a screenshot of {window.shown} and try again.")
+            if result != "done":
+                raise ComputerError(f"Windows didn't take the click in {window.shown}, so it may not have happened.",
+                                    code="driver", fix="Take a screenshot to see what happened before going on.")
+            return
+        if action == "key":
+            assert keys is not None
+            if not self._real_input.press_keys(*keys):
+                raise ComputerError(f"Windows didn't take {policy.key_words(*keys)} in {window.shown}.",
+                                    code="driver", fix="Take a screenshot to see what happened before going on.")
+            return
         if action == "drag":
             assert point is not None and end is not None
             start, aimed = shot.to_screen(*point), shot.to_screen(*end)

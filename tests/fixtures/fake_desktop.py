@@ -61,6 +61,10 @@ class FakeWindow:
     bounds: tuple[int, int, int, int]  # the frame on screen: x, y, width, height
     controls: list[FakeControl] = field(default_factory=list)
     owner: int = 0  # the window it is a modal dialog of, which takes no input meanwhile
+    # A flyout of its owner (a colour picker, a menu): its owner still takes input, and it closes as soon as
+    # another window comes to the front.
+    light_dismiss: bool = False
+    listed: bool = True  # False: Cua's list_windows leaves it out (a XAML popup, Paint's colour picker)
     minimized: bool = False
     frozen: bool = False  # the app has stopped answering
     # Cua's read itself leaves the app stuck, and says it ran out of time (Paint with its colour picker open, 22 Dec).
@@ -182,6 +186,14 @@ class FakeDesktop:
         self.windows.append(window)
         self.front = window.window_id
 
+    def bring_forward(self, window_id: int) -> None:
+        """Another window comes to the front: a flyout in front closes."""
+
+        if self.front != window_id and any(window.window_id == self.front and window.light_dismiss
+                                           for window in self.windows):
+            self.close_window(self.front)
+        self.front = window_id
+
     def close_window(self, window_id: int) -> None:
         """A window closes; the front goes to the newest window left."""
 
@@ -214,7 +226,9 @@ class FakeDesktop:
         for window_id, pid, rect in self.overlays:
             if inside(rect):
                 return window_id, pid
-        order = sorted(self.windows, key=lambda window: window.window_id != self.front)
+        # The front window, then the window it belongs to (an owner sits right under its popups), then the rest.
+        owner = self.owner_of(self.front)
+        order = sorted(self.windows, key=lambda window: (window.window_id != self.front, window.window_id != owner))
         return next(((window.window_id, window.pid) for window in order
                      if not window.minimized and inside(window.bounds)), None)
 
@@ -222,7 +236,7 @@ class FakeDesktop:
         return next((window.owner for window in self.windows if window.window_id == window_id), 0)
 
     def takes_input(self, window_id: int) -> bool:
-        return all(window.owner != window_id for window in self.windows)
+        return all(window.owner != window_id or window.light_dismiss for window in self.windows)
 
     def app_name(self, pid: int) -> str:
         return self.file_names.get(pid, "")
@@ -292,6 +306,27 @@ class FakeDesktop:
             self.typed.append((target, text[:done]))
             self.inputs.append({"kind": "type", "window_id": target, "delivery": "real"})
         return done
+
+    def click(self, point: tuple[float, float], count: int, button: str, before_press: Callable[[], bool]) -> str:
+        """A real click: it goes to the window at the point, and makes no window the one in front."""
+
+        if not before_press():
+            return "not_pressed"
+        self.pointer = (int(point[0]), int(point[1]))
+        at = self.window_at(*point)
+        target = self.window(at[0]) if at else None
+        local = target.local_point(point) if target else (0, 0)
+        hit = next((control for control in (target.controls if target else [])
+                    if control.box[0] <= local[0] < control.box[0] + control.box[2]
+                    and control.box[1] <= local[1] < control.box[1] + control.box[3]), None)
+        kind = {"right": "right_click"}.get(button, "double_click" if count == 2 else "click")
+        self.inputs.append({"kind": kind, "screen": point, "window_id": at[0] if at else 0,
+                            "control": hit.label if hit else "", "delivery": "real"})
+        if hit is not None and target is not None:
+            self.focused = hit
+            if hit.on_click is not None and kind in {"click", "double_click"}:
+                hit.on_click(self, target)
+        return "done"
 
     def press_keys(self, modifiers: tuple[str, ...], key: str) -> bool:
         self.inputs.append({"kind": "key", "keys": [*modifiers, key], "window_id": self.front, "delivery": "real"})
@@ -376,7 +411,7 @@ class FakeDesktop:
         order = sorted(self.windows, key=lambda window: window.window_id != self.front)
         rows = []
         for index, window in enumerate(order):
-            if args.get("pid") and window.pid != args["pid"]:
+            if (args.get("pid") and window.pid != args["pid"]) or not window.listed:
                 continue
             x, y, width, height = window.bounds
             rows.append({
@@ -402,7 +437,7 @@ class FakeDesktop:
         if window.elsewhere or window.full_screen:
             return self._not_verified(window)
         window.minimized = False
-        self.front = window.window_id
+        self.bring_forward(window.window_id)
         return self._result({"now_fg_hwnd": window.window_id})
 
     # ── Pictures ─────────────────────────────────────────────────────────────
@@ -500,6 +535,7 @@ class FakeDesktop:
 
         screen = (screen[0] + self.pointer_drift[0], screen[1] + self.pointer_drift[1])
         # Cua 0.64 puts the pointer back where it was once its input is done: it says where it clicked instead.
+        self._activate(args)
         target = self.front_window()
         local = target.local_point(screen)
         hit = next((control for control in target.controls
@@ -515,6 +551,13 @@ class FakeDesktop:
                             text=f"Sent, effect not verified: Sent {kind.replace('_', ' ')} via SendInput to pid "
                                  f"{target.pid} at ({int(screen[0])},{int(screen[1])}) "
                                  f"(delivery_mode:{args.get('delivery_mode') or 'background'}).")
+
+    def _activate(self, args: dict[str, Any]) -> None:
+        """Cua's foreground input first makes its window the one in front (an open flyout of it closes)."""
+
+        if args.get("delivery_mode") == "foreground" and any(
+                window.window_id == self.front and window.light_dismiss for window in self.windows):
+            self.bring_forward(int(args["window_id"]))
 
     def _click(self, args: dict[str, Any]) -> RawCallResult:
         return self._land("click", self._to_screen(args), args)
@@ -540,6 +583,7 @@ class FakeDesktop:
         return self._result({"effect": "unverifiable"})
 
     def _press_key(self, args: dict[str, Any]) -> RawCallResult:
+        self._activate(args)
         self.inputs.append({"kind": "key", "keys": [args.get("key")], "window_id": self.front,
                             "delivery": args.get("delivery_mode")})
         return self._result({"effect": "unverifiable"})
@@ -547,6 +591,7 @@ class FakeDesktop:
     def _hotkey(self, args: dict[str, Any]) -> RawCallResult:
         if self.no_shortcut:
             return self._error("failed", "could not find a UIA AcceleratorKey matching " + "+".join(args.get("keys") or []))
+        self._activate(args)
         self.inputs.append({"kind": "key", "keys": list(args.get("keys") or []), "window_id": self.front,
                             "delivery": args.get("delivery_mode")})
         return self._result({"effect": "unverifiable"})
