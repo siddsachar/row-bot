@@ -18,9 +18,9 @@ def test_the_model_gets_one_small_computer_tool_and_one_to_record_the_screen() -
     schema = ComputerInput.model_json_schema()
     assert schema["required"] == ["action"]
     assert list(schema["properties"]) == ["action", "app", "x", "y", "to_x", "to_y", "text", "keys", "scroll",
-                                          "seconds", "shape"]
+                                          "seconds", "shape", "steps"]
     for name in ("screenshot", "click", "double_click", "right_click", "type", "key", "scroll", "drag", "wait",
-                 "open_app", "list_apps", "show"):
+                 "open_app", "list_apps", "show", "steps"):
         assert name in schema["properties"]["action"]["description"]
     # Nothing to fill with -1 or "" on every call: every field but the action is optional and empty by default.
     assert all(spec.get("default") is None for name, spec in schema["properties"].items() if name != "action")

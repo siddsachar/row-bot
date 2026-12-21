@@ -13,6 +13,9 @@
 - **Quicker clicks and steps** - Cua's arrow on screen now takes a short, still visible glide to where Row-Bot clicks
   and no longer pauses after the click, and after each step Row-Bot looks at the window sooner instead of always
   waiting half a second.
+- **A few steps in one go** - when the next few clicks or keys are clear from one look at the window, Row-Bot does
+  them in one go instead of looking again after each. Every step is still checked as before. It stops before a step
+  that needs your OK, and as soon as you use the computer or a new window opens.
 
 ---
 
