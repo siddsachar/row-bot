@@ -108,6 +108,11 @@ class CuaResponse:
     error_code: str = ""
 
 
+# Cua's own arrow on screen moves in a short fixed glide and doesn't pause after a click (S4). Its default
+# ("steady", at least 600 ms a move, then an 80 ms dwell) was most of the 2.3 s each click took on Windows:
+# Cua's click waits for the glide to land. Buddy's spark already shows where Row-Bot will click before it does.
+QUICK_CURSOR = {"timing": "fixed", "glide_duration_ms": 150, "dwell_after_click_ms": 0}
+
 CUA_TELEMETRY_OFF = {
     "CUA_DRIVER_RS_TELEMETRY_ENABLED": "false",
     "DO_NOT_TRACK": "1",
@@ -420,7 +425,7 @@ class CuaClient:
         transport.open()
         self._transport = transport
         try:
-            self.call_internal("start_session", {"session": self.session_id})
+            self.call_internal("start_session", {"session": self.session_id, "cursor_motion": QUICK_CURSOR})
         except BaseException:
             self.close()
             raise

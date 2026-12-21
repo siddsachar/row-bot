@@ -10,6 +10,9 @@
   Cua's own telemetry and update check switched off, whatever your environment says, so Cua Driver sends nothing while
   Row-Bot uses it. The telemetry notice before setup is gone: setup is Turn on, Install and Check. If you used computer
   use before, Settings asks once to install the new Cua Driver.
+- **Quicker clicks and steps** - Cua's arrow on screen now takes a short, still visible glide to where Row-Bot clicks
+  and no longer pauses after the click, and after each step Row-Bot looks at the window sooner instead of always
+  waiting half a second.
 
 ---
 

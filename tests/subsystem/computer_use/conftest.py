@@ -231,7 +231,7 @@ def computer(tmp_path, monkeypatch, desktop: FakeDesktop, stopped_turns: list[st
         wait=clock.wait,
         spawn=clock.spawn,
     )
-    service.SETTLE_SECONDS = 0
+    service.FIRST_LOOK_SECONDS = service.SETTLE_SECONDS = 0
     monkeypatch.setattr(computer_use_tool, "get_computer_use_service", lambda: service)
     monkeypatch.setattr(module, "_SERVICE", service)
     monkeypatch.setattr(model_view, "model_sees_images", lambda model=None: True)
