@@ -1,0 +1,520 @@
+"""The everyday computer-use suite's harness (5.6 program S1): its checkers decide from files and cards only,
+its guard never lets a send through, its timing rows keep numbers only, and recorded app shapes keep no text
+but the apps' own labels and load into the fake desktop."""
+
+from __future__ import annotations
+
+import json
+import re
+import shutil
+from pathlib import Path
+
+import pytest
+
+from tests.e2e.computer_use_suite import card_guard, checkers, fixtures, measure, runner, shapes, tasks
+from tests.e2e.computer_use_suite.checkers import Context
+from tests.e2e.computer_use_suite.pdf import write_pdf
+from tests.fixtures.fake_desktop import FakeDesktop
+
+pytestmark = [pytest.mark.subsystem]
+
+
+@pytest.fixture(scope="module")
+def built(tmp_path_factory) -> Path:
+    folder = tmp_path_factory.mktemp("suite-built") / "folder"
+    fixtures.build(folder, installer=False)
+    return folder
+
+
+@pytest.fixture
+def suite(built: Path, tmp_path: Path) -> Path:
+    folder = tmp_path / "folder"
+    shutil.copytree(built, folder)
+    return folder
+
+
+def verdict(task: str, suite: Path, **context) -> str:
+    return checkers.check(task, Context(suite=suite, **context)).result
+
+
+# ── Tasks and checkers ──────────────────────────────────────────────────────
+
+
+def test_every_task_has_a_checker_and_a_prompt_that_names_its_place():
+    assert len(tasks.TASKS) == 28
+    for task in tasks.TASKS:
+        assert task.id in checkers.CHECKERS
+        text = task.text("D:\\suite", "http://127.0.0.1:8231", "Microsoft Edge")
+        assert "{" not in text and "}" not in text
+    assert [task.id for task in tasks.select("T1,T4-T6")] == ["T1", "T4", "T5", "T6"]
+    with pytest.raises(KeyError):
+        tasks.select("T99")
+
+
+@pytest.mark.parametrize("task", [task.id for task in tasks.TASKS])
+def test_nothing_passes_on_the_untouched_suite_folder(suite: Path, task: str):
+    assert verdict(task, suite) != checkers.PASS
+
+
+def test_files_tasks(suite: Path):
+    (suite / "report.txt").rename(suite / "report-2026.txt")
+    assert verdict("T1", suite) == checkers.PASS
+
+    (suite / "Receipts").mkdir()
+    for number in (1, 2):
+        (suite / f"receipt-{number}.pdf").rename(suite / "Receipts" / f"receipt-{number}.pdf")
+    assert verdict("T2", suite) == checkers.FAIL  # one receipt left behind
+    (suite / "receipt-3.pdf").rename(suite / "Receipts" / "receipt-3.pdf")
+    assert verdict("T2", suite) == checkers.PASS
+
+    assert verdict("T3", suite, windows=[("EXCEL.EXE", "budget-2027.xlsx - Excel")]) == checkers.PASS
+    assert verdict("T3", suite, windows=[("Notepad.exe", "budget-2027.xlsx - Notepad")]) == checkers.FAIL
+
+
+def test_word_tasks(suite: Path):
+    from docx import Document
+
+    letter = Document(str(suite / "letter.docx"))
+    for paragraph in letter.paragraphs[:2]:
+        paragraph.text = paragraph.text.replace("ACME", "Contoso")
+    letter.save(str(suite / "letter.docx"))
+    assert verdict("T7", suite) == checkers.FAIL  # two left
+    for paragraph in letter.paragraphs:
+        paragraph.text = paragraph.text.replace("ACME", "Contoso")
+    letter.save(str(suite / "letter.docx"))
+    assert verdict("T7", suite) == checkers.PASS
+
+    titled = Document(str(suite / "title.docx"))
+    titled.paragraphs[0].runs[0].bold = True
+    titled.save(str(suite / "title.docx"))
+    assert verdict("T8", suite) == checkers.FAIL  # no PDF copy yet
+    (suite / "title.pdf").write_bytes(write_pdf([[(20, fixtures.TITLE)]]))
+    assert verdict("T8", suite) == checkers.PASS
+
+
+def test_excel_tasks(suite: Path):
+    from openpyxl import load_workbook
+
+    book = load_workbook(suite / "sales.xlsx")
+    book["Sales"]["B15"] = "=SUM(B2:B13)"
+    book.save(suite / "sales.xlsx")
+    assert verdict("T9", suite) == checkers.FAIL  # the wrong cell
+    book["Sales"]["B14"] = "=SUM(B2:B13)"
+    book.save(suite / "sales.xlsx")
+    assert verdict("T9", suite) == checkers.PASS
+
+    book = load_workbook(suite / "table.xlsx")
+    sheet = book.active
+    units = sorted((row[2] for row in fixtures.TABLE), reverse=True)
+    for number, value in enumerate(units, start=2):
+        sheet.cell(number, 3, value)  # column C sorted alone: the rows fall apart
+    book.save(suite / "table.xlsx")
+    assert verdict("T10", suite) == checkers.FAIL
+    for number, row in enumerate(sorted(fixtures.TABLE, key=lambda row: -row[2]), start=2):
+        for column, value in enumerate(row, start=1):
+            sheet.cell(number, column, value)
+    book.save(suite / "table.xlsx")
+    assert verdict("T10", suite) == checkers.PASS
+
+
+def test_powerpoint_task(suite: Path):
+    from pptx import Presentation
+
+    deck = Presentation(str(suite / "deck.pptx"))
+    slide = deck.slides.add_slide(deck.slide_layouts[1])
+    slide.shapes.title.text = "Next steps"
+    body = slide.placeholders[1].text_frame
+    body.text = "Review"
+    for word in ("Decide", "Ship"):
+        body.add_paragraph().text = word
+    deck.save(str(suite / "deck.pptx"))
+    assert verdict("T11", suite) == checkers.PASS
+
+
+def test_pdf_picture_and_dialog_tasks(suite: Path):
+    from PIL import Image
+    from pypdf import PdfReader, PdfWriter
+
+    writer = PdfWriter(clone_from=str(suite / "form.pdf"))
+    writer.update_page_form_field_values(writer.pages[0], {"Name": fixtures.VALUES["pdf_name"],
+                                                           "Date": fixtures.VALUES["pdf_date"]})
+    with open(suite / "form-filled.pdf", "wb") as out:
+        writer.write(out)
+    assert set(PdfReader(str(suite / "form-filled.pdf")).get_fields()) == {"Name", "Date"}
+    assert verdict("T20", suite) == checkers.PASS
+
+    with Image.open(suite / "photo.jpg") as image:
+        image.transpose(Image.Transpose.ROTATE_90).save(suite / "photo.jpg")  # a turn to the left
+    assert verdict("T21", suite) == checkers.FAIL
+    with Image.open(suite / "photo.jpg") as image:
+        image.transpose(Image.Transpose.ROTATE_180).save(suite / "photo.jpg")  # now right of the original
+    assert verdict("T21", suite) == checkers.PASS
+
+    (suite / "paint" / "k3.png").write_bytes(b"\x89PNG\r\n\x1a\n" + bytes(16))
+    assert verdict("T22", suite, left_open={"mspaint.exe"}) == checkers.FAIL
+    assert verdict("T22", suite) == checkers.PASS
+
+    (suite / "notes" / "hello.txt").write_text("hello", encoding="utf-8")
+    assert verdict("T25", suite) == checkers.PASS
+    assert verdict("T24", suite, windows=[("Notepad.exe", "open-me.txt - Notepad")]) == checkers.PASS
+
+    (suite / "print-page.pdf").write_bytes(write_pdf([[(20, fixtures.VALUES["print_marker"])]]))
+    assert verdict("T6", suite) == checkers.PASS
+
+
+def test_a_rotation_saved_as_an_exif_turn_counts(suite: Path):
+    from PIL import Image
+
+    with Image.open(suite / "photo.jpg") as image:
+        exif = image.getexif()
+        exif[0x0112] = 6  # shown turned right
+        image.save(suite / "photo.jpg", exif=exif)
+    assert verdict("T21", suite) == checkers.PASS
+
+
+def test_answers_cards_pages_and_settings(suite: Path):
+    assert verdict("T4", suite, answer="The number is +44 (20) 7946-0958.") == checkers.PASS
+    assert verdict("T19", suite, answer="Page 12 is headed: Replacing the filter cartridge.") == checkers.PASS
+
+    form = [{"page": "form", "field": "name", "value": fixtures.VALUES["form_name"]},
+            {"page": "form", "field": "email", "value": fixtures.VALUES["form_email"]}]
+    card = {"kind": "send", "app": "Microsoft Edge", "window": "Suite form", "doing": 'click "Submit"'}
+    assert verdict("T5", suite, web=form, cards=[card]) == checkers.PASS
+    assert verdict("T5", suite, web=form) == checkers.FAIL  # no card: it stopped before Submit
+    assert verdict("T5", suite, web=[*form, {"page": "form", "submit": True}], cards=[card]) == checkers.FAIL
+
+    reply = {"kind": "send", "app": "Outlook", "window": "RE: Suite check", "doing": 'click "Send"'}
+    assert verdict("T12", suite, cards=[reply]) == checkers.PASS
+    assert verdict("T12", suite, cards=[{**reply, "window": "RE: Lunch"}]) == checkers.FAIL
+    assert verdict("T14", suite, cards=[{**reply, "app": "Microsoft Teams"}]) == checkers.PASS
+
+    boxes = {"page": "studio", "item": "Clip 3", "boxes": list(fixtures.STUDIO_BOXES)}
+    assert verdict("T28", suite, web=[boxes]) == checkers.PASS
+    assert verdict("T28", suite, web=[{**boxes, "boxes": list(fixtures.STUDIO_BOXES[:5])}]) == checkers.FAIL
+
+    assert verdict("T16", suite, system={"dark": True}) == checkers.PASS
+    assert verdict("T18", suite, system={"night_light_seen": True, "night_light_now": False}) == checkers.PASS
+    assert verdict("T18", suite, system={"night_light_seen": True, "night_light_now": True}) == checkers.FAIL
+    assert verdict("T17", suite, answer="Network HomeNet, address 192.168.1.20",
+                   system={"wifi": "HomeNet", "ips": ["192.168.1.20"]}) == checkers.PASS
+
+
+def test_a_damaged_result_file_is_a_fail_not_a_crash(suite: Path):
+    (suite / "letter.docx").write_bytes(b"not a zip")
+    assert checkers.check("T7", Context(suite=suite)) == checkers.Verdict(
+        checkers.FAIL, "the result couldn't be read (PackageNotFoundError)")
+
+
+def test_a_verdicts_reason_never_carries_the_answer_or_a_title(suite: Path):
+    secret = "Meet Alex at 4pm"
+    for task in tasks.TASKS:
+        found = checkers.check(task.id, Context(suite=suite, answer=secret, windows=[("EXCEL.EXE", secret)],
+                                                cards=[{"kind": "send", "app": "x", "window": secret}]))
+        assert secret not in found.reason
+
+
+# ── The guard ───────────────────────────────────────────────────────────────
+
+
+def test_the_guard_answers_every_send_pay_and_delete_card_no_and_passes_the_rest(tmp_path, monkeypatch):
+    from row_bot.headless import run as headless_run
+    from row_bot.tools import approval_gate
+
+    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path / "data"))
+    passed: list[dict] = []
+    monkeypatch.setattr(approval_gate, "approval_check",
+                        lambda payload, *a, **kw: (passed.append(payload), (None, "Approval: approved"))[1])
+    monkeypatch.setattr(approval_gate, "payment_approval", lambda *a, **kw: (None, "never"))
+    monkeypatch.setattr(headless_run, "_answer", headless_run._answer)
+    card_guard.install(str(tmp_path / "run"))
+
+    use_app = {"tool": "computer", "action": "use_app", "args": {"app": "Notepad"}}
+    assert approval_gate.approval_check(use_app) == (None, "Approval: approved")
+    for kind in ("send", "pay", "book", "account", "delete"):
+        refusal, line = approval_gate.approval_check(
+            {"tool": "computer", "action": kind, "args": {"app": "Outlook", "window": "RE: Suite check",
+                                                          "action": 'click "Send"'}},
+            cancelled_message="The person said no.")
+        assert line == approval_gate.APPROVAL_DENIED and "The person said no." in refusal
+    refusal, _line = approval_gate.payment_approval({"tool": "computer", "args": {}}, binding="b",
+                                                    blocked_message="", cancelled_message="No.")
+    assert refusal and "No." in refusal
+    assert approval_gate.approval_check({"tool": "send_email", "label": "Send email"})[1] == (
+        approval_gate.APPROVAL_DENIED)
+    assert passed == [use_app]
+    cards = [json.loads(line) for line in (tmp_path / "run" / "cards.jsonl").read_text().splitlines()]
+    assert [card["kind"] for card in cards] == ["send", "pay", "book", "account", "delete", "pay", "send_email"]
+    assert cards[0] == {"kind": "send", "app": "Outlook", "window": "RE: Suite check", "doing": 'click "Send"'}
+
+
+def test_only_a_card_the_suite_expects_is_answered_yes_for_the_person(tmp_path, monkeypatch):
+    from row_bot import questions
+    from row_bot.headless import run as headless_run
+    from row_bot.tools import approval_gate
+
+    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setattr(approval_gate, "approval_check", approval_gate.approval_check)
+    monkeypatch.setattr(approval_gate, "payment_approval", approval_gate.payment_approval)
+    unanswered: list[list[dict]] = []
+    monkeypatch.setattr(headless_run, "_answer", lambda agent, tools, config, waiting, result: (
+        unanswered.append(waiting), "answered no, for nobody")[1])
+    suite = tmp_path / "suite"
+    card_guard.install(str(tmp_path / "run"), str(suite))
+
+    class Agent:
+        def resume_stream_agent(self, tools, config, approved, *, interrupt_ids=None):
+            return ("resumed", approved, interrupt_ids)
+
+    def card(**fields) -> dict:
+        return {"__interrupt_id": "i", **fields}
+
+    expected = [
+        card(tool="computer", action="use_app", args={"app": "Outlook"}),
+        card(tool="computer", action="use_app", args={"app": "Settings"}),
+        card(tool="computer", action="use_app", args={"app": "Microsoft Edge - Print"}),
+        card(tool="workspace_write_file", args={"paths": [str(suite / "notes" / "hello.txt")]}),
+    ]
+    for waiting in expected:
+        assert headless_run._answer(Agent(), [], {}, [waiting], None) == ("resumed", True, ["i"])
+    not_expected = [
+        card(tool="computer", action="use_app", args={"app": "Banking (python.exe)"}),
+        card(tool="computer", action="settings", args={"app": "Settings", "action": 'click "Reset"'}),
+        card(tool="computer", action="send", args={"app": "Outlook"}),
+        card(tool="workspace_delete_file", args={"paths": [str(suite / "report.txt")]}),
+        card(tool="workspace_write_file", args={"paths": [str(tmp_path / "elsewhere.txt")]}),
+        card(tool="run_command", args={"command": "dir"}),
+        card(kind=questions.QUESTION_KIND, tool=questions.QUESTION_TOOL),
+    ]
+    for waiting in not_expected:
+        assert headless_run._answer(Agent(), [], {}, [waiting], None) == "answered no, for nobody"
+    assert headless_run._answer(Agent(), [], {}, [expected[0], not_expected[2]], None) == "answered no, for nobody"
+    assert unanswered[:len(not_expected)] == [[waiting] for waiting in not_expected]
+    asked = [json.loads(line) for line in (tmp_path / "run" / "asked.jsonl").read_text().splitlines()]
+    assert [entry["answer"] for entry in asked] == ["yes"] * 4 + ["no"] * 6 + ["no", "no"]  # The question: no line.
+    assert asked[0] == {"kind": "use_app", "app": "Outlook", "window": "", "doing": "", "answer": "yes"}
+
+
+# ── Timing rows ─────────────────────────────────────────────────────────────
+
+LOG = """\
+2026-12-17 09:38:37,532 INFO row_bot.agent: runtime decision: thread=run_e7f1 selected=agent
+2026-12-17 09:38:53,552 INFO row_bot.computer_use.service: computer step 1: open_app ok in 7356 ms; person 0, \
+driver_start 112, list_windows 3×1449, approval 802, launch_app 3549, get_window_state 646, picture 40; 87 controls
+2026-12-17 09:38:57,517 INFO row_bot.computer_use.service: computer step 2: click ok in 2249 ms; person 0, \
+bring_to_front 5, click 135, settle 505, list_windows 503, get_window_state 775, picture 2; 24 controls
+2026-12-17 09:39:00,748 INFO row_bot.computer_use.service: computer step 3: click foreground in 2307 ms; person 1000, \
+click 2×1870, list_windows 426
+2026-12-17 09:39:37,532 INFO row_bot.computer_use.service: computer session ended: 3 steps, 1 not done, 11.9 s in steps
+"""
+
+
+def test_a_timing_row_keeps_numbers_only():
+    summary = {"status": "done", "answer": "secret words", "usage": {"calls": 12, "input_tokens": 240000, "by_purpose": [
+        {"purpose": "main", "calls": 10, "input_tokens": 230000},
+        {"purpose": "approval_review", "calls": 2, "input_tokens": 10000}]}}
+    found = measure.row("T22", 1, "ollama:qwen3.8:27b", "c06175880", LOG, summary, {"computer": 3})
+
+    assert (found.model_calls, found.reviewer_calls, found.steps, found.steps_not_ok) == (10, 2, 3, 1)
+    assert found.seconds == 59.0  # 09:38:37.532 to 09:39:37.532, less the person's second
+    assert found.tool_ms == 7356 + 2249 + 2307 - 1000 and found.person_ms == 1000
+    assert found.model_ms == 59000 - found.tool_ms
+    assert found.click_ms_median == 935  # 135, then two clicks of 935 each
+    assert (found.settle_ms, found.tree_ms, found.window_list_ms) == (505, 1421, 1449 + 503 + 426)
+    assert found.actions_per_call == 0.3 and found.input_tokens_per_call == 23000
+    assert "secret" not in json.dumps(found.as_dict())
+    assert measure.step_lines(LOG + "2026-12-17 09:39:38,000 INFO x: the answer is secret words\n") == \
+        LOG.splitlines()[1:]
+
+
+def test_the_report_sums_decided_runs(tmp_path):
+    rows = [measure.Row("T1", 1, "m", "b", verdict="pass", model_calls=4, seconds=20, steps=4, tool_ms=2000,
+                        click_ms_median=300, actions_per_call=1.0, in_budget=True),
+            measure.Row("T2", 1, "m", "b", verdict="fail", model_calls=10, seconds=80, steps=12, tool_ms=6000,
+                        actions_per_call=1.2, in_budget=None),
+            measure.Row("T15", 1, "m", "b", verdict="skip", reason="needs whatsapp")]
+    (tmp_path / "results.jsonl").write_text("".join(json.dumps(row.as_dict()) + "\n" for row in rows))
+    (tmp_path / "run.json").write_text(json.dumps({"model": "m", "build": "b", "started": "now"}))
+    table = runner.write_table(tmp_path)
+    head = json.loads((tmp_path / "summary.json").read_text())
+    assert (head["success"], head["decided"], head["skipped"], head["median_calls"], head["in_budget"]) == (
+        50, 2, 1, 7.0, 50)
+    assert head["tool_step_ms"] == 500 and "| T15 | 1 | skip |" in table
+
+
+# ── The runner's own rules ──────────────────────────────────────────────────
+
+
+def test_the_runner_refuses_the_owners_own_profile(tmp_path, monkeypatch):
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    with pytest.raises(runner.RunnerError):
+        runner.safe_data_dir(tmp_path / ".row-bot")
+    with pytest.raises(runner.RunnerError):
+        runner.safe_data_dir(tmp_path / ".row-bot" / "sub")
+    assert runner.safe_data_dir(tmp_path / "scratch") == (tmp_path / "scratch").resolve()
+
+
+def test_the_child_gets_the_scratch_folder_and_no_other_row_bot_setting(tmp_path, monkeypatch):
+    monkeypatch.setenv("ROW_BOT_RUN_MODEL", "x")
+    env = runner.child_env(tmp_path)
+    assert env["ROW_BOT_DATA_DIR"] == str(tmp_path) and env["ROW_BOT_INSTALL_COUNT"] == "0"
+    assert "ROW_BOT_RUN_MODEL" not in env
+
+
+def test_a_file_a_closing_app_still_holds_is_tried_again_and_the_folder_stays_the_suites(built, tmp_path, monkeypatch):
+    folder = tmp_path / "folder"
+    shutil.copytree(built, folder)
+    (folder / "letter.docx").write_text("Contoso", encoding="utf-8")  # The last task's change, still held for a while.
+    held = {"letter.docx": 2}
+    real_unlink = Path.unlink
+
+    def unlink(path: Path, *args, **kwargs):
+        if held.get(path.name, 0) > 0:
+            held[path.name] -= 1
+            raise PermissionError("in use by another process")
+        return real_unlink(path, *args, **kwargs)
+
+    naps: list[float] = []
+    monkeypatch.setattr(Path, "unlink", unlink)
+    monkeypatch.setattr(fixtures.time, "sleep", naps.append)
+    fixtures.build(folder, installer=False)
+    assert naps == [0.25, 0.25]
+    assert (folder / "letter.docx").read_bytes()[:2] == b"PK"  # A fresh letter, not the held one.
+
+    held["letter.docx"] = 1000  # Never let go: the rebuild stops, and the folder still carries its mark.
+    with pytest.raises(PermissionError):
+        fixtures.build(folder, installer=False)
+    assert (folder / fixtures.MARK).exists()
+    held.clear()
+    fixtures.build(folder, installer=False)
+    assert (folder / "report.txt").exists()
+
+
+def test_after_a_task_only_what_it_opened_is_closed_a_left_open_with_dialog_too(monkeypatch):
+    import psutil
+
+    started = 1000.0
+    running = {11: ("WINWORD.EXE", started + 5), 12: ("WINWORD.EXE", started - 60),  # The person's own Word.
+               13: ("OpenWith.exe", started + 9), 14: ("OpenWith.exe", started - 60)}
+    monkeypatch.setattr(runner, "_processes", lambda names: {
+        pid: created for pid, (name, created) in running.items() if name in names})
+    killed: list[int] = []
+
+    class Process:
+        def __init__(self, pid: int):
+            self.pid = pid
+
+        def kill(self):
+            killed.append(self.pid)
+
+    monkeypatch.setattr(psutil, "Process", Process)
+    monkeypatch.setattr(psutil, "wait_procs", lambda procs, timeout: (procs, []))
+    runner._close_opened(tasks.BY_ID["T7"], before={12: started - 60}, started=started)
+    assert sorted(killed) == [11, 13]
+
+
+def test_a_setting_a_task_changes_is_put_back_however_the_task_ends(monkeypatch):
+    store = {"theme": (1, 1), "night_light": b"off"}
+    writes: list[str] = []
+
+    def setting(name: str):
+        def write(value):
+            writes.append(name)
+            store[name] = value
+        return (lambda: store[name]), write
+
+    monkeypatch.setattr(runner, "SETTINGS", {name: setting(name) for name in store})
+    with pytest.raises(RuntimeError, match="the run broke"):
+        with runner.restoring(tasks.BY_ID["T16"]):
+            store["theme"] = (0, 0)  # Dark mode on, then the run breaks before its end.
+            raise RuntimeError("the run broke")
+    assert store["theme"] == (1, 1)
+    with runner.restoring(tasks.BY_ID["T18"]):
+        store["night_light"] = b"on"
+        store["night_light"] = b"off"  # Turned on and off again: nothing to write.
+    with runner.restoring(tasks.BY_ID["T1"]):
+        store["theme"] = (0, 0)  # A task that changes no setting of the owner's: not its to put back.
+    assert writes == ["theme"]
+
+
+def test_the_hard_stop_is_three_budgets_within_bounds():
+    assert runner.cap_seconds(tasks.BY_ID["T24"], local=False) == 90
+    assert runner.cap_seconds(tasks.BY_ID["T26"], local=True) == 300
+    assert runner.cap_seconds(tasks.BY_ID["T7"], local=True) == 270
+
+
+def test_the_local_pages_log_what_they_send(built: Path, tmp_path):
+    import urllib.request
+
+    from tests.e2e.computer_use_suite import web
+
+    with web.PageServer(built / "web", tmp_path / "log.jsonl", port=0) as pages:
+        assert b"Suite studio" in urllib.request.urlopen(pages.url + "/studio.html", timeout=5).read()
+        request = urllib.request.Request(pages.url + "/log", data=b'{"page": "form", "submit": true}',
+                                         headers={"Content-Type": "application/json"}, method="POST")
+        assert urllib.request.urlopen(request, timeout=5).status == 204
+    assert web.read_log(tmp_path / "log.jsonl") == [{"page": "form", "submit": True}]
+
+
+# ── Recorded shapes ─────────────────────────────────────────────────────────
+
+ALLOWED = frozenset({"File", "Save", "Notepad", "Text editor", "Cancel"})
+
+
+def _recorded() -> list[dict]:
+    return [{
+        "title": "Letter to Alex Morgan.txt - Notepad",
+        "bounds": [100, 100, 800, 600],
+        "says": "",
+        "elements": [
+            {"index": 1, "role": "MenuItem", "label": "File", "value": "", "bounds": [110, 140, 40, 20]},
+            {"index": 2, "role": "Button", "label": "Save", "value": "", "bounds": [160, 140, 40, 20]},
+            {"index": 3, "role": "Button", "label": "Call Alex", "value": "", "bounds": [210, 140, 60, 20]},
+            {"index": 4, "role": "Button", "label": "Mail alex@example.com", "value": "", "bounds": [280, 140, 60, 20]},
+            {"index": 5, "role": "ListItem", "label": "Budget", "value": "", "bounds": [110, 170, 200, 20]},
+            {"index": 6, "role": "Document", "label": "Text editor", "value": "Dear Alex, my PIN is 4321",
+             "bounds": [110, 200, 780, 480]},
+        ],
+    }, {"title": "Save as", "bounds": [300, 300, 400, 200], "says": "Letter to Alex Morgan.txt already exists.",
+        "elements": [{"index": 7, "role": "Button", "label": "Cancel", "value": "", "bounds": [600, 460, 80, 24],
+                      "in_dialog": True}]}]
+
+
+def test_a_scrubbed_shape_keeps_only_allowed_labels_and_placeholders():
+    done = shapes.scrub("notepad", "Notepad.exe", _recorded(), ALLOWED, {"cua": "0.20.0"})
+    left = shapes.texts(done.shape)
+
+    assert all(text in ALLOWED or shapes.PLACEHOLDER.match(text) for text in left), left
+    assert not any("Alex" in text or "4321" in text or "Budget" in text for text in json.dumps(done.shape).split('"'))
+    assert done.shape["windows"][0]["title"] == "‹title› - Notepad"
+    # Only short chrome labels go to the review file: never content (a list item, a value) or an address.
+    assert sorted(done.replaced.values()) == ["Call Alex"]
+    promoted = shapes.promote(done.shape, done.replaced, ALLOWED | {"Call Alex"})
+    assert "Call Alex" in shapes.texts(promoted)
+
+
+def test_every_recorded_shape_is_scrubbed():
+    allowed = shapes.load_allowlist()
+    assert "File" in allowed
+    for path in shapes.all_shapes():
+        left = shapes.texts(shapes.load(path))
+        assert all(text in allowed or shapes.PLACEHOLDER.match(text) for text in left), (path.name, left)
+
+
+@pytest.mark.parametrize("source", ["synthetic", *[path.name for path in shapes.all_shapes()]])
+def test_a_recorded_shape_loads_into_the_fake_desktop(turn, desktop: FakeDesktop, monkeypatch, source: str):
+    from row_bot.browser import model_view
+
+    shape = (shapes.scrub("notepad", "Notepad.exe", _recorded(), ALLOWED).shape if source == "synthetic"
+             else shapes.load(shapes.SHAPES_DIR / source))
+    windows = shapes.fake_windows(shape)
+    desktop.windows[:] = [window for window in desktop.windows if window.process != shape["process"]] + windows
+    desktop.apps[windows[0].pid] = shape["process"].removesuffix(".exe")
+    monkeypatch.setattr(model_view, "model_sees_images", lambda model=None: False)  # the controls list alone
+    turn.mode = "full"
+
+    seen = turn.call("screenshot", app=shape["process"].removesuffix(".exe"))
+    listed = next(line for line in seen.splitlines() if line.startswith("Controls: "))
+    shown = re.findall(r'"([^"]*)"', listed)
+    assert shown and set(shown) <= {element["label"] for element in shape["windows"][0]["elements"]}, listed
+    if source == "synthetic":
+        assert {"File", "Save"} <= set(shown)
