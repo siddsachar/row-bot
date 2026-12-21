@@ -52,6 +52,7 @@ ACTION_TOOLS = frozenset({
     "hotkey",
     "scroll",
     "drag",
+    "invoke_menu",
 })
 INTERNAL_TOOLS = frozenset({"health_report", "check_permissions", "start_session", "end_session"})
 # Screen recording (F2) runs only through ``CuaClient.call_recording`` on a client of its own.

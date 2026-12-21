@@ -20,7 +20,7 @@ def test_the_model_gets_one_small_computer_tool_and_one_to_record_the_screen() -
     assert list(schema["properties"]) == ["action", "app", "id", "x", "y", "to_x", "to_y", "text", "keys", "scroll",
                                           "seconds", "path", "url", "shape", "steps"]
     for name in ("screenshot", "click", "double_click", "right_click", "type", "key", "scroll", "drag", "wait",
-                 "open_app", "open_url", "list_apps", "show", "find", "zoom", "steps", "save_as", "open_file",
+                 "open_app", "open_url", "menu", "list_apps", "show", "find", "zoom", "steps", "save_as", "open_file",
                  "close"):
         assert name in schema["properties"]["action"]["description"]
     # Nothing to fill with -1 or "" on every call: every field but the action is optional and empty by default.
@@ -48,10 +48,10 @@ def test_the_schema_binds_on_every_provider_transport() -> None:
 def test_the_driver_allowlist_is_closed() -> None:
     assert ACTION_TOOLS == {"list_apps", "list_windows", "launch_app", "get_window_state", "bring_to_front", "click",
                             "double_click", "right_click", "type_text", "set_value", "press_key", "hotkey", "scroll",
-                            "drag"}
+                            "drag", "invoke_menu"}
     assert INTERNAL_TOOLS == {"health_report", "check_permissions", "start_session", "end_session"}
     client = CuaClient("cua-driver", transport_factory=lambda *_args: pytest.fail("no process"))
     for refused in ("set_config", "get_desktop_state", "page", "kill_app", "move_cursor", "zoom", "check_for_update",
-                    "install_ffmpeg", "invoke_menu", *RECORDING_TOOLS):
+                    "install_ffmpeg", *RECORDING_TOOLS):
         with pytest.raises(PermissionError):
             client.call(refused, {})

@@ -55,7 +55,7 @@ from row_bot.computer_use.stage_bar import StageBar
 logger = logging.getLogger(__name__)
 
 ACTIONS = ("screenshot", "click", "double_click", "right_click", "type", "key", "scroll", "drag", "wait",
-           "open_app", "open_url", "list_apps", "show", "find", "zoom")
+           "open_app", "open_url", "menu", "list_apps", "show", "find", "zoom")
 # Actions that may aim at a control by its id (S2).
 BY_ID = frozenset({"click", "double_click", "right_click", "type"})
 # Most controls a find answers with.
@@ -1397,6 +1397,7 @@ class ComputerUseService:
         keys: str = "",
         scroll: str = "",
         seconds: float | None = None,
+        menu: str = "",
         before_input: Callable[[Shot, tuple[float, float] | None], None] | None = None,
     ) -> tuple[str, Shot | None]:
         """Do one action with real input on the chosen window; what was done, and the window after it (None
@@ -1422,6 +1423,7 @@ class ComputerUseService:
                     "waits for an answer. The picture is of it, and your next actions go to it."), self._capture(
                         session, window=dialog)
 
+        items = _menu_items(menu) if action == "menu" else ()
         aim = self._aim(session, shot, action, element, ids_from) if element is not None else None
         point: tuple[float, float] | None = None
         if aim is not None and action != "type":
@@ -1433,6 +1435,8 @@ class ComputerUseService:
         control = shot.control_at(*point) if point and action != "drag" else None
         if aim is not None and action != "type":
             control = aim.control  # The control the id names, not the smallest one under its middle.
+        if items:  # The menu command, judged as a click on it is: Delete, Send, Pay and the like ask first.
+            control = policy.Control(role="MenuItem", label=items[-1])
         # Where real mouse input goes down: a drag's start, and any click Cua doesn't invoke through UI Automation.
         pressed = point if action in {"drag", "double_click", "right_click"} or (
             action == "click" and (control is None or policy.role_of(control.role) not in _INVOKED_ROLES)) else None
@@ -1450,7 +1454,8 @@ class ComputerUseService:
             # A Row-Bot page whose address couldn't be read may be this Row-Bot: its cards are the person's (R15).
             raise ComputerError(policy.OWN_WINDOW_REFUSAL, code="not_allowed")
         terminal = policy.is_terminal(window.app)
-        if terminal and policy.terminal_paste(action, parsed_keys):
+        if terminal and (policy.terminal_paste(action, parsed_keys)
+                         or (items and items[-1].casefold().startswith("paste"))):
             raise ComputerError(policy.TERMINAL_PASTE_REFUSAL, code="not_allowed", fix="Use action=type.")
         field = aim.control if aim is not None and action == "type" else session.last_control
         if action == "type":
@@ -1464,7 +1469,8 @@ class ComputerUseService:
                 self._check_command(session, window, text)
 
         consequence = policy.classify(
-            action, app=window.app, window=policy.window_facts(_title_of(window), shot.labels()),
+            "click" if items else action, app=window.app,
+            window=policy.window_facts(_title_of(window), shot.labels()),
             control=control if action != "type" else field, keys=parsed_keys, text=text,
             # No controls read at all: an unknown click asks, as a Send does. A terminal's commands have their own check.
             unread=not shot.elements and not terminal,
@@ -1496,6 +1502,11 @@ class ComputerUseService:
             arguments = {"pid": window.pid, "window_id": window.window_id, **aim.token, "value": text[:4000]}
             done = f'Set "{aim.control.label[:60]}" to {len(text)} characters.'
             shown = f'Setting "{aim.control.label[:60]}"'
+        elif items:
+            tool = "invoke_menu"
+            arguments["path"] = list(items)
+            done = f"Chose {' > '.join(items)} from {window.shown}'s menu."
+            shown, ahead = f'Chose "{items[-1]}"', f'Choosing "{items[-1]}"'
         elif action in _DONE:
             tool = action
             arguments.update(zip(("x", "y"), shot.to_cua(*point)))
@@ -1578,6 +1589,11 @@ class ComputerUseService:
                                     code="stale_id", fix="Take a screenshot and use an id from its list.")
             if response is not None and response.is_error and tool == "set_value":
                 raise _NoValue()  # A field that takes only keys: clicked and typed into instead (outside the lock).
+            if response is not None and response.is_error and response.error_code == "menu_path_unavailable":
+                raise ComputerError(
+                    f"{window.shown}'s menu has no {' > '.join(items)} that can be chosen now: an item is missing, "
+                    "named twice or greyed out, so nothing was done.", code="input",
+                    fix="Use the names exactly as the menu shows them, or open the menu with a click and look.")
             if response is not None:
                 went = _clicked_anyway(response)
                 refused = response.is_error and _refused_foreground(response) and not went
@@ -2445,6 +2461,20 @@ def web_address(url: str) -> str:
         raise ComputerError("That address has a name or password in it, so Row-Bot won't open it.",
                             code="not_allowed", fix="Use the address without the part before @.")
     return text
+
+
+def _menu_items(menu: str) -> tuple[str, ...]:
+    """A menu path such as "File > Export > PDF" as its items, or a ``ComputerError`` before any input: the Mac's
+    Apple menu (Shut Down, Log Out, Force Quit) is never used."""
+
+    items = tuple(" ".join(item.split()) for item in str(menu or "").split(">"))
+    if not str(menu or "").strip() or not all(items) or len(items) > 8 or any(len(item) > 100 for item in items):
+        raise ComputerError("menu needs the menu's items in order, from the menu bar.", code="input",
+                            fix='For example path="File > Export > PDF".')
+    if items[0].casefold() in {"apple", "\uf8ff"}:
+        raise ComputerError("Row-Bot doesn't use the Apple menu (Shut Down, Log Out, Force Quit).",
+                            code="not_allowed", fix="Ask the person to do that themselves.")
+    return items
 
 
 def _closes_a_window(modifiers: tuple[str, ...], key: str) -> bool:
