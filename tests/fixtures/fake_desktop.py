@@ -93,6 +93,8 @@ class FakeWindow:
     bounds: tuple[int, int, int, int]  # the frame on screen: x, y, width, height
     controls: list[FakeControl] = field(default_factory=list)
     scroll_areas: list[FakeScrollArea] = field(default_factory=list)
+    # What a key or chord does in this window, by its keys joined with "+" ("ctrl+shift+s", "return").
+    on_keys: dict[str, Callable[["FakeDesktop", "FakeWindow"], None]] = field(default_factory=dict)
     owner: int = 0  # the window it is a modal dialog of, which takes no input meanwhile
     # A flyout of its owner (a colour picker, a menu): its owner still takes input, and it closes as soon as
     # another window comes to the front.
@@ -389,7 +391,16 @@ class FakeDesktop:
 
     def press_keys(self, modifiers: tuple[str, ...], key: str) -> bool:
         self.inputs.append({"kind": "key", "keys": [*modifiers, key], "window_id": self.front, "delivery": "real"})
+        self._keys_did([*modifiers, key])
         return True
+
+    def _keys_did(self, keys: list[Any]) -> None:
+        """What the window in front does with a key or chord it has a use for."""
+
+        window = next((window for window in self.windows if window.window_id == self.front), None)
+        does = window.on_keys.get("+".join(str(key).casefold() for key in keys)) if window else None
+        if does is not None:
+            does(self, window)
 
     def raise_window(self, pid: int, window_id: int) -> bool:
         if self.raises_window is None:
@@ -686,6 +697,7 @@ class FakeDesktop:
         self._activate(args)
         self.inputs.append({"kind": "key", "keys": [args.get("key")], "window_id": self.front,
                             "delivery": args.get("delivery_mode")})
+        self._keys_did([args.get("key")])
         return self._result({"effect": "unverifiable"})
 
     def _hotkey(self, args: dict[str, Any]) -> RawCallResult:
@@ -694,6 +706,7 @@ class FakeDesktop:
         self._activate(args)
         self.inputs.append({"kind": "key", "keys": list(args.get("keys") or []), "window_id": self.front,
                             "delivery": args.get("delivery_mode")})
+        self._keys_did(list(args.get("keys") or []))
         return self._result({"effect": "unverifiable"})
 
     def _scroll(self, args: dict[str, Any]) -> RawCallResult:

@@ -17,7 +17,7 @@ from typing import Any, Literal
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, ConfigDict, Field
 
-from row_bot.computer_use import timing
+from row_bot.computer_use import recipes, timing
 from row_bot.computer_use.service import ACTIONS, SETUP_FIX, ComputerError, get_computer_use_service
 from row_bot.tools import registry
 from row_bot.tools.base import BaseTool
@@ -55,7 +55,8 @@ class ComputerInput(BaseModel):
         "screenshot, click, double_click, right_click, type, key, scroll, drag, wait, open_app, list_apps, "
         "show (when the person asks where or how to do something themselves: marks the place on their screen, "
         "clicks nothing), find (controls named with text, anywhere in the window, with their ids), zoom (a closer "
-        "look at x,y to to_x,to_y) or steps"))
+        "look at x,y to to_x,to_y), steps, or a whole chore: save_as or open_file (the file's full path in path), "
+        "close (the window; a prompt about unsaved changes comes back to you)"))
     app: str | None = Field(default=None, description=(
         "For screenshot or open_app: the app's name, or words from its window's title. Later actions use that "
         "window."))
@@ -73,6 +74,7 @@ class ComputerInput(BaseModel):
     keys: str | None = Field(default=None, description="For key: one key or chord, e.g. enter, tab, ctrl+s")
     scroll: str | None = Field(default=None, description='For scroll: "down", "up 3", "left" or "right"; give x and y on the list or page to scroll')
     seconds: float | None = Field(default=None, description="For wait: 1-10 seconds (default 2)")
+    path: str | None = Field(default=None, description="For save_as or open_file: the file's full path")
     shape: Literal["circle", "box", "arrow", "label", "clear"] | None = Field(default=None, description=(
         "For show: circle or box the control at x,y (box: to x2,y2 as to_x,to_y), an arrow from x,y to to_x,to_y, "
         "a label, or clear"))
@@ -194,7 +196,8 @@ def _result(done: str, shot: Any, thread_id: str) -> str:
 
 
 # Actions aimed at the latest picture: after the person used the computer, they wait for a fresh one.
-_AIMED = frozenset({"click", "double_click", "right_click", "type", "key", "scroll", "drag", "steps", "zoom"})
+_AIMED = frozenset({"click", "double_click", "right_click", "type", "key", "scroll", "drag", "steps", "zoom",
+                    *recipes.RECIPES})
 
 
 def _paused_words(seconds: float) -> str:
@@ -215,6 +218,7 @@ def computer(
     shape: str | None = None,
     steps: list[Any] | None = None,
     id: int | None = None,  # noqa: A002 - the model's word for a control's id
+    path: str | None = None,
 ) -> str:
     """Look at and work in an app on this computer."""
 
@@ -224,9 +228,9 @@ def computer(
     with service.timed(action) as step:
         thread_id = generation_id = ""
         try:
-            if action not in ACTIONS and action != "steps":
+            if action not in ACTIONS and action != "steps" and action not in recipes.RECIPES:
                 raise ComputerError(f'"{action}" isn\'t an action.', code="input",
-                                    fix=f"Use one of: {', '.join(ACTIONS)}, steps.")
+                                    fix=f"Use one of: {', '.join(ACTIONS)}, steps, {', '.join(recipes.RECIPES)}.")
             plans = _plans(steps) if action == "steps" else []
             thread_id, generation_id = _context()
             _setup()
@@ -278,6 +282,9 @@ def computer(
                     service.use(str(app))
                 if action == "steps":
                     done, shot = _run_steps(service, plans, thread_id)
+                elif action in recipes.RECIPES:
+                    done, shot = recipes.run(service, lambda step, **rest: _act(service, thread_id, action=step, **rest),
+                                             action, str(path or ""))
                 else:
                     done, shot = _act(service, thread_id, action=action, id=id, x=x, y=y, to_x=to_x, to_y=to_y,
                                       text=text, keys=keys, scroll=scroll, seconds=seconds)

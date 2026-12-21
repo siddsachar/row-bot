@@ -32,6 +32,10 @@
 - **Your whole list** - when you give Row-Bot a numbered or bulleted list of things to do on the desktop and it stops
   with items it never mentioned, it carries on once with those items, unless it asked you something, you declined
   a step or you stopped it. Between steps it now writes one short line at most.
+- **Save as, open and close in one go** - on Windows, Row-Bot can save a file under a full path, open a file or close
+  a window in one step, through the app's own Save As and Open windows, and checks the file is really there. It
+  never answers a "replace the file?" or "save changes?" question for you, and never saves into Row-Bot's own
+  private data folder.
 
 ---
 
