@@ -1230,6 +1230,11 @@ USER_FOLDER_SEARCH = ("Blocked: Row-Bot doesn't search the person's whole user f
     "find ~ -name '*storyboard*'",
     "ls -R /Users/me",
     "where /r C:\\ launch.mp4",
+    # The path written into its switch, and a quoted path with spaces.
+    "Get-ChildItem -Path:C:\\Users -Recurse -Filter *.mp4",
+    "Get-ChildItem -LiteralPath:\"$env:USERPROFILE\" -Recurse",
+    "Get-ChildItem \"C:\\Users\\Jane Doe\" -Recurse -Include *storyboard*",
+    "fd launch --search-path='/Users/Jane Doe'",
 ])
 def test_a_terminal_search_of_the_whole_user_folder_is_refused_before_it_is_typed(turn, desktop, command):
     turn.mode = "full"
@@ -1243,6 +1248,8 @@ def test_a_terminal_search_of_the_whole_user_folder_is_refused_before_it_is_type
     "Get-ChildItem -Recurse C:\\Users\\me\\Documents\\launch -Filter *.md",
     "Get-ChildItem C:\\Users",
     "rg storyboard src",
+    "Get-ChildItem \"C:\\Users\\Jane Doe\\Documents\\launch\" -Recurse -Filter *.md",
+    "Get-ChildItem -Path:C:\\Users\\me\\Documents\\launch -Recurse",
 ])
 def test_a_terminal_search_in_one_folder_runs_as_before(turn, desktop, command):
     turn.mode = "full"
