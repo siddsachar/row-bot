@@ -290,7 +290,7 @@ def readiness(*, enabled: bool | None = None) -> CuaReadiness:
         # An update to Row-Bot that moves the pin (0.20.0 to 0.64.4 in 5.6): the person installs the new one.
         return CuaReadiness(
             ReadinessCode.VERSION_MISMATCH,
-            f"Row-Bot now uses Cua Driver {manifest['version']}. Install it to carry on.",
+            "Row-Bot now uses a newer Cua Driver. Install it to carry on.",
             version=str(installed.get("version") or ""),
             executable=executable,
             remediation="Select Install.",
