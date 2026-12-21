@@ -58,11 +58,41 @@ test('full-history search jumps to an exact stable row outside the loaded ten-th
   expect(earlierIds.length).toBeGreaterThan(latestIds.length);
   expect(earlierIds.slice(-latestIds.length)).toEqual(latestIds);
   await expect(early).toHaveCount(0);
-  // The floating pill returns to the live end and trims the loaded rows.
-  await page
+  // The floating pill returns to the live end and trims the loaded rows, on
+  // the newest at once: a scroll before the next frame (as when the browser
+  // keeps the first row left in place) finds the reader there, not at the top
+  // of the live window, whose button would load the earlier rows again.
+  let readsAfter = 0;
+  const countRead = (request: { url(): string }) => {
+    if (/\/conversations\/[^/]+\/history\b/.test(request.url()))
+      readsAfter += 1;
+  };
+  page.on('request', countRead);
+  const loadingAgain = await page
     .getByRole('button', { name: 'Latest messages', exact: true })
-    .click();
-  await expect.poll(rowIds).toEqual(latestIds);
+    .evaluate(async (pill: HTMLElement) => {
+      pill.click();
+      await Promise.resolve();
+      document
+        .querySelector('[role="log"][aria-label="Conversation"]')!
+        .dispatchEvent(new Event('scroll'));
+      // Two frames: the top button has said whether it was reached.
+      await new Promise((done) =>
+        requestAnimationFrame(() => requestAnimationFrame(done)),
+      );
+      return [...document.querySelectorAll('button')].some(
+        (button) => button.textContent === 'Loading earlier messages…',
+      );
+    });
+  page.off('request', countRead);
+  expect(loadingAgain).toBe(false);
+  expect(readsAfter).toBe(0);
+  expect(await rowIds()).toEqual(latestIds);
+  expect(
+    await transcript.evaluate(
+      (log) => log.scrollHeight - log.clientHeight - log.scrollTop,
+    ),
+  ).toBeLessThanOrEqual(24);
   await page.getByRole('button', { name: 'Find', exact: true }).click();
   const dialog = page.getByRole('dialog', {
     name: 'Find in conversation',

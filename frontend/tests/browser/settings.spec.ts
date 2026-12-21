@@ -715,11 +715,13 @@ test('Document processing reviews the selected conversation and runs the admitte
     name: 'Document uploads',
     exact: true,
   });
+  // A file of its own for each attempt: the same bytes again are a duplicate.
+  const label = `${info.project.name} ${info.repeatEachIndex}.${info.retry}`;
   await upload.getByLabel('Choose documents', { exact: true }).setInputFiles({
-    name: `Reviewed ${info.project.name}.txt`,
+    name: `Reviewed ${label}.txt`,
     mimeType: 'text/plain',
     buffer: Buffer.from(
-      `Synthetic reviewed source bytes for the canonical document processing pipeline: ${info.project.name}.`,
+      `Synthetic reviewed source bytes for the canonical document processing pipeline: ${label}.`,
     ),
   });
   // Uploads are reviewed by the server and staged paused in one step; "Add
@@ -735,7 +737,7 @@ test('Document processing reviews the selected conversation and runs the admitte
   const uploadResponse = await uploaded;
   expect(uploadResponse.ok()).toBe(true);
   const { batch_id } = await uploadResponse.json();
-  const fileName = `Reviewed ${info.project.name}.txt`;
+  const fileName = `Reviewed ${label}.txt`;
   const processing = page.getByRole('region', {
     name: 'Document processing',
     exact: true,
@@ -811,7 +813,7 @@ test('Document processing reviews the selected conversation and runs the admitte
   ).toHaveLength(1);
   expect(
     result.embedding_inputs.filter((value: string) =>
-      value.startsWith(`media | Reviewed ${info.project.name}`),
+      value.startsWith(`media | Reviewed ${label}`),
     ),
   ).toHaveLength(1);
   // The canonical worker embeds the source body and media metadata, saves and
@@ -823,6 +825,23 @@ test('Document processing reviews the selected conversation and runs the admitte
   );
   // Every saved memory is in the index afterwards.
   expect(result.not_searchable).toEqual([]);
+  // The queue reads the finished batch (it polls while one runs); the panel
+  // keeps the batch it started, with Check processing.
+  await page
+    .getByRole('button', { name: 'Refresh queue', exact: true })
+    .click();
+  // The row states the batch status in words beside its actions.
+  await expect(
+    page
+      .locator('.document-batch-row')
+      .filter({
+        has: page.getByRole('button', {
+          name: `Show files in ${fileName}`,
+          exact: true,
+        }),
+      })
+      .getByText('Completed', { exact: true }),
+  ).toBeVisible();
   await processing
     .getByRole('button', {
       name: 'Check processing',
@@ -842,21 +861,6 @@ test('Document processing reviews the selected conversation and runs the admitte
     chats: 3,
     starts: 1,
   });
-  await page
-    .getByRole('button', { name: 'Refresh queue', exact: true })
-    .click();
-  // The row states the batch status in words beside its actions.
-  await expect(
-    page
-      .locator('.document-batch-row')
-      .filter({
-        has: page.getByRole('button', {
-          name: `Show files in ${fileName}`,
-          exact: true,
-        }),
-      })
-      .getByText('Completed', { exact: true }),
-  ).toBeVisible();
   await writeEvidence(info, 'document-processing-result.json', {
     result,
     original_receipt_no_repeat: true,

@@ -53,14 +53,24 @@ self.addEventListener('fetch', (event) => {
   event.respondWith(asset(event, request));
 });
 
-// The page stopped waiting for this asset (it was left, or no longer needs
-// it): nothing reads the answer, which says so quietly. Firefox fails the
-// fetch of a page being left as it fails one without a network.
-const abandoned = () =>
-  new Response(null, { status: 503, headers: { 'Cache-Control': 'no-store' } });
-const left = async (event) =>
-  event.request.signal?.aborted ||
-  !(await self.clients.get(event.clientId).catch(() => undefined));
+// An asset the network couldn't give is answered as unavailable, never as an
+// error of this worker's: the page meets the same failed image or part either
+// way (and asks for a part again, `loadedPage`), and a page being left, whose
+// downloads Firefox fails as it fails them without a network, logs nothing.
+// Firefox takes an answer for a script or a stylesheet only with its type.
+// The answer goes once the whole asset is here: Firefox logs an error of this
+// worker's when a page goes while an answer is still coming in.
+const TYPES = { script: 'text/javascript', style: 'text/css' };
+const unavailable = (request) =>
+  new Response('', {
+    status: 503,
+    headers: {
+      'Cache-Control': 'no-store',
+      ...(TYPES[request.destination] && {
+        'Content-Type': TYPES[request.destination],
+      }),
+    },
+  });
 
 // The cache only saves a download: one that can't be opened, read or written
 // leaves the asset to the network, and the answer never waits for its copy.
@@ -71,9 +81,8 @@ async function asset(event, request) {
   let response;
   try {
     response = await fetch(request);
-  } catch (error) {
-    if (error?.name === 'AbortError' || (await left(event))) return abandoned();
-    throw error;
+  } catch {
+    return unavailable(request);
   }
   const policy = response.headers.get('Cache-Control') ?? '';
   if (
@@ -86,6 +95,11 @@ async function asset(event, request) {
     event.waitUntil(
       cache.put(request, response.clone()).catch(() => undefined),
     );
+  try {
+    await response.clone().arrayBuffer();
+  } catch {
+    return unavailable(request);
+  }
   return response;
 }
 

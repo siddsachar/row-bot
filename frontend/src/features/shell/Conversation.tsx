@@ -3867,11 +3867,24 @@ export default function Conversation({
       setError(clientError(cause).message);
     });
   }, [controller, setError]);
+  const earlierShown = useRef(0);
   useLayoutEffect(() => {
     const transcript = transcriptRef.current;
-    if (transcript) keepPlace(transcript, earlierAnchor.current);
+    const letGo = earlierShown.current > 0 && !state.earlier.length;
+    earlierShown.current = state.earlier.length;
+    // Latest let the earlier rows go: the reader is on the newest at once, so
+    // no scroll lands them at the top of what is left, where the earlier
+    // rows would load again.
+    if (
+      letGo &&
+      !state.history &&
+      !state.loadingConversation &&
+      followingLatest.current
+    )
+      scrollToLatest();
+    else if (transcript) keepPlace(transcript, earlierAnchor.current);
     earlierAnchor.current = null;
-  }, [state.earlier]);
+  }, [state.earlier, state.history, state.loadingConversation]);
   const topSentinel = useRef<HTMLDivElement>(null);
   const canLoadEarlier =
     !state.history && state.earlierAvailable && historyReady;
