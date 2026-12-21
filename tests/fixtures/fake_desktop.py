@@ -171,6 +171,9 @@ class FakeDesktop:
     stray: int = 0
     # Cua finds no such shortcut in a newer (XAML) app, and sends nothing.
     no_shortcut: bool = False
+    # The app that opens web addresses, as Windows' https choice names it; and the addresses launch_app opened.
+    browser: str = "Microsoft Edge"
+    opened_urls: list[str] = field(default_factory=list)
     # macOS switches to an app's desktop when the app is activated.
     switches_space: bool = True
     # ... and to a window's when it is raised through Accessibility (None: the window isn't found).
@@ -304,6 +307,9 @@ class FakeDesktop:
             return window is None or not window.frozen
         window.busy -= 1
         return False
+
+    def default_browser(self) -> str:
+        return self.browser
 
     def foreground(self) -> tuple[int, int, int] | None:
         window = next((window for window in self.windows if window.window_id == self.front), None)
@@ -499,6 +505,7 @@ class FakeDesktop:
         make = self.launchable.get(str(args.get("name") or ""))
         if make is None:
             return self._error("not_found", "no such app")
+        self.opened_urls.extend(str(url) for url in args.get("urls") or [])
         window = make(self)
         self.windows.append(window)
         return self._result({"pid": window.pid, "name": window.process, "windows": []})

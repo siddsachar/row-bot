@@ -36,6 +36,9 @@
   a window in one step, through the app's own Save As and Open windows, and checks the file is really there. It
   never answers a "replace the file?" or "save changes?" question for you, and never saves into Row-Bot's own
   private data folder.
+- **Open a web page in your own browser** - Row-Bot can open a web address in your default browser, after asking as
+  it does for any app, with the whole address on the card. It opens only http and https addresses, never files,
+  scripts, settings pages or addresses with a password in them.
 
 ---
 

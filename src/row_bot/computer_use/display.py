@@ -14,6 +14,7 @@ import re
 import sys
 import time
 import unicodedata
+from pathlib import Path
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -720,6 +721,46 @@ def _mac_window(pid: int, window_id: int) -> tuple[Any, Any, Any, Callable[[str]
             return element, ax, cf, text
         cf.CFRelease(element)
     return None
+
+
+# The apps that open web addresses, by Windows' ProgId for https or a Mac's bundle id, when the app's own name
+# can't be read.
+_BROWSERS = {"msedgehtm": "Microsoft Edge", "chromehtml": "Google Chrome", "firefoxurl": "Firefox",
+             "bravehtml": "Brave", "operastable": "Opera", "com.apple.safari": "Safari",
+             "com.google.chrome": "Google Chrome", "com.microsoft.edgemac": "Microsoft Edge",
+             "org.mozilla.firefox": "Firefox", "com.brave.browser": "Brave"}
+
+
+def default_browser() -> str:
+    """The name of the app that opens web addresses here (the person's choice for https), or "" when it can't be
+    told: Windows' UserChoice and the app's own name, or a Mac's LaunchServices choice (Safari when none)."""
+
+    try:
+        if sys.platform == "win32":
+            import winreg
+
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\Shell\Associations"
+                                r"\UrlAssociations\https\UserChoice") as key:
+                prog = str(winreg.QueryValueEx(key, "ProgId")[0])
+            try:
+                with winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, prog + r"\Application") as key:
+                    name = str(winreg.QueryValueEx(key, "ApplicationName")[0])
+            except OSError:
+                name = ""
+            if name and not name.startswith("@"):
+                return name
+            return _BROWSERS.get(prog.split(".")[0].split("-")[0].casefold(), "")
+        if sys.platform == "darwin":
+            import plistlib
+
+            secure = Path.home() / "Library/Preferences/com.apple.LaunchServices/com.apple.launchservices.secure.plist"
+            handlers = plistlib.loads(secure.read_bytes()).get("LSHandlers", []) if secure.is_file() else []
+            chosen = next((str(item.get("LSHandlerRoleAll") or "") for item in handlers
+                           if str(item.get("LSHandlerURLScheme") or "").casefold() == "https"), "")
+            return _BROWSERS.get(chosen.casefold(), "") if chosen else "Safari"
+    except (OSError, ValueError, AttributeError):
+        logger.debug("Couldn't tell the default browser", exc_info=True)
+    return ""
 
 
 def cursor_position() -> tuple[int, int] | None:
