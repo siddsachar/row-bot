@@ -188,3 +188,48 @@ def test_zoom_shows_part_of_the_window_closer_with_secret_fields_still_covered(t
         assert image.size == (200, 60)  # Twice its size on the screen.
         red, green, blue = image.convert("RGB").getpixel((100, 30))
     assert abs(red - 96) < 24 and abs(green - 104) < 24 and abs(blue - 116) < 24  # Covered, not the field's red.
+
+
+def test_setting_a_settings_field_by_id_asks_first_as_typing_there_does(turn, desktop):
+    desktop.windows = [FakeWindow(9002, 9102, "SystemSettings.exe", "Settings", (0, 0, 800, 600), controls=[
+        FakeControl("Edit", "Device name", (20, 60, 300, 30), value="DESK-1")])]
+    desktop.apps = {9002: "Settings"}
+    turn.mode = "full"
+    listed = ids(turn.call("screenshot", app="Settings"))
+    turn.mode, turn.answers = "approve", [False]
+
+    refused = turn.call("type", id=listed["Device name"], text="DESK-2")
+
+    assert questions_asked(turn) == ["Change a setting in Settings?"]
+    assert refused.startswith("Approval: asked; denied by you")
+    assert _sent(desktop, "set_value") == [] and desktop.windows[0].controls[0].value == "DESK-1"
+
+
+def test_a_message_typed_by_id_into_a_chat_asks_first_as_a_send(turn, desktop):
+    desktop.windows = [FakeWindow(9003, 9103, "slack.exe", "general - Slack", (0, 0, 800, 600), controls=[
+        FakeControl("Edit", "Message #general", (20, 500, 600, 40))])]
+    desktop.apps = {9003: "Slack"}
+    turn.mode = "full"
+    listed = ids(turn.call("screenshot", app="Slack"))
+    turn.mode, turn.answers = "approve", [False]
+
+    refused = turn.call("type", id=listed["Message #general"], text="Lunch at 1?\n")
+
+    assert questions_asked(turn) == ["Send from Slack?"]
+    assert refused.startswith("Approval: asked; denied by you")
+    assert _sent(desktop, "set_value") == [] and desktop.typed == []
+
+
+def test_a_yes_to_a_chat_message_by_id_sends_it_once_with_one_card(turn, desktop):
+    desktop.windows = [FakeWindow(9003, 9103, "slack.exe", "general - Slack", (0, 0, 800, 600), controls=[
+        FakeControl("Edit", "Message #general", (20, 500, 600, 40))])]
+    desktop.apps = {9003: "Slack"}
+    turn.mode = "full"
+    listed = ids(turn.call("screenshot", app="Slack"))
+    turn.mode, turn.answers = "approve", [True]
+
+    done = turn.call("type", id=listed["Message #general"], text="Lunch at 1?\n")
+
+    assert questions_asked(turn) == ["Send from Slack?"]
+    assert done.startswith("Clicked at ") and "Typed 12 characters." in done
+    assert desktop.typed == [(9103, "Lunch at 1?\n")]

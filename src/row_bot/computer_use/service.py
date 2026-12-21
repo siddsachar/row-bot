@@ -1517,14 +1517,15 @@ class ComputerUseService:
         """Do one action with real input on the chosen window (``_act_once``); *element*: a control's id (S2).
 
         A type into a control by id sets its value; one that doesn't take a value that way is clicked and typed into,
-        as the model would have done."""
+        as the model would have done. The type's checks and its approval come first, before any input: an approval
+        runs the call again from the top, and the click and type that stand in for it carry that one approval."""
 
         try:
             return self._act_once(action, element=element, **rest)
         except _NoValue:
             clicked, _after = self._act_once("click", element=element, ids_from=rest.get("ids_from"),
                                              before_input=rest.get("before_input"))
-            typed, after = self._act_once("type", text=str(rest.get("text") or ""),
+            typed, after = self._act_once("type", text=str(rest.get("text") or ""), approved=True,
                                           before_input=rest.get("before_input"))
             return f"{clicked} {typed}", after
 
@@ -1534,6 +1535,7 @@ class ComputerUseService:
         *,
         element: int | None = None,
         ids_from: "_Ids | None" = None,
+        approved: bool = False,
         x: float | None = None,
         y: float | None = None,
         to_x: float | None = None,
@@ -1568,8 +1570,6 @@ class ComputerUseService:
                         session, window=dialog)
 
         aim = self._aim(session, shot, action, element, ids_from) if element is not None else None
-        if aim is not None and action == "type" and (not aim.token or "\n" in text):
-            raise _NoValue()  # Clicked, then typed: setting a value never presses the Enter that sends it.
         point: tuple[float, float] | None = None
         if aim is not None and action != "type":
             if aim.centre is not None:  # Its very middle, as the picture has it: never "clicked beside it".
@@ -1607,7 +1607,7 @@ class ComputerUseService:
                       policy.secret_field(field.role, field.label, clicked=True) if field else "")
             if secret:
                 raise ComputerError(policy.SECRET_REFUSAL[secret], code="secret")
-            if terminal:
+            if terminal and not approved:
                 self._check_command(session, window, text)
 
         consequence = policy.classify(
@@ -1621,7 +1621,10 @@ class ComputerUseService:
             if consequence.kind == "send":  # The card says who it goes to and what it says (S18).
                 consequence = replace(consequence, **policy.what_is_sent(
                     window.app, shot.elements, typed=text if action == "type" else "", field=field))
-            self._ask_first(session, consequence, point)
+            if not approved:  # *approved*: the type this one stands in for was asked about already.
+                self._ask_first(session, consequence, point)
+        if aim is not None and action == "type" and (not aim.token or "\n" in text):
+            raise _NoValue()  # Clicked, then typed: setting a value never presses the Enter that sends it.
 
         arguments: dict[str, Any] = {"pid": window.pid, "window_id": window.window_id, "delivery_mode": "foreground"}
         ahead = ""
