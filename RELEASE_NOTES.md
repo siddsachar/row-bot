@@ -52,8 +52,9 @@ once.
 ### Computer Use
 
 - **Typing and drawing that really happen on Windows** - drags are real mouse drags now, so drawing in apps like Paint
-  works, and typing goes in as real keys while the app is in front. Row-Bot reads a field back after typing it. It
-  says so when the words aren't there, instead of saying it's done. (#1490)
+  works, and typing goes in as real keys while the app is in front. Row-Bot reads a field back after typing it,
+  giving a busy app such as a web page's editor time to take all the keys. It says so when the words aren't there,
+  instead of saying it's done. (#1490)
 - **Nothing lands in the wrong window** - on Windows, before a mouse click or a drag, Row-Bot checks that the app is
   the window under the pointer. If another window is in the way, it stops and names it. Typing stops at once if
   another window takes the keyboard, and Row-Bot says how much of the text arrived and where the rest went. (#1511)
