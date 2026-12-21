@@ -8,7 +8,9 @@ A "replace it?" alert is never answered.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -149,3 +151,32 @@ def test_open_file_on_a_mac_goes_to_the_file_in_the_open_panel(turn, desktop, tm
 
     assert _did(desktop) == ["File > Open...", "cmd+shift+g", "set PathTextField", "return", "return"]
     assert 'Opened notes.txt: this is "notes.txt" now.' in said
+
+
+# ── The recorded shapes themselves (tests/fixtures/computer_use/mac_textedit_sheets.json) ────────────────────────
+
+_RECORDED = json.loads((Path(__file__).parents[2] / "fixtures" / "computer_use" / "mac_textedit_sheets.json")
+                       .read_text(encoding="utf-8"))["shapes"]
+
+
+def _shot(name: str) -> SimpleNamespace:
+    shape = _RECORDED[name]
+    return SimpleNamespace(window=SimpleNamespace(title=shape["window"]), elements=tuple(
+        SimpleNamespace(index=number, value="", **element) for number, element in enumerate(shape["elements"])))
+
+
+def test_the_recorded_save_sheet_has_the_name_box_and_no_go_to_box():
+    assert recipes._name_box(_shot("save_sheet")).label == "Save As:"
+    assert recipes._go_to_box(_shot("save_sheet")) is None
+
+
+@pytest.mark.parametrize("name", ["save_sheet_with_go_to_folder", "save_sheet_after_folder_typed"])
+def test_the_recorded_go_to_folder_box_is_found_also_once_its_label_is_a_path(name):
+    box = recipes._go_to_box(_shot(name))
+    assert box is not None and box.role == "AXTextField" and box.in_dialog
+
+
+def test_the_recorded_replace_alert_stops_the_recipe_and_the_keep_sheet_does_not():
+    assert recipes._asks_to_replace(_shot("replace_alert_in_document_window"))
+    assert not recipes._asks_to_replace(_shot("save_sheet"))
+    assert not recipes._asks_to_replace(_shot("keep_or_delete_sheet"))
