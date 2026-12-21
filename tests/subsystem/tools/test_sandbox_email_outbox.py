@@ -8,31 +8,9 @@ import pytest
 
 from row_bot import microsoft_account, sandbox_outbox
 from row_bot.tools import gmail_tool, outlook_tool
+from tests.helpers.fake_google_mcp import FakeGoogleWorkspace
 
 pytestmark = pytest.mark.subsystem
-
-
-class _Gmail:
-    """Gmail's API as the send tool calls it; it records each send."""
-
-    def __init__(self) -> None:
-        self.sent: list[dict] = []
-
-    def __call__(self):
-        return self
-
-    def users(self):
-        return self
-
-    def messages(self):
-        return self
-
-    def send(self, userId: str, body: dict):  # noqa: N803 - Gmail's own parameter name
-        self.sent.append(body)
-        return self
-
-    def execute(self) -> dict:
-        return {"id": "msg-1"}
 
 
 @pytest.fixture
@@ -58,24 +36,26 @@ def test_outside_a_sandbox_email_is_really_sent_and_nothing_is_written_to_an_out
     monkeypatch.setenv("ROW_BOT_WORKSPACE", str(tmp_path / "workspace"))
     monkeypatch.delenv("ROW_BOT_SANDBOX_OF", raising=False)
     monkeypatch.setattr(registry, "_channels", {})
-    gmail = _Gmail()
+    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path / "data"))
+    google = FakeGoogleWorkspace().install(monkeypatch)
+    google.confirming = set()  # Approval is the gate's business, tested in the approval suites.
 
-    said = gmail_tool._make_custom_send(gmail)(message="See you at 9.", to="sam@example.com", subject="Tomorrow")
+    said = gmail_tool._send_gmail_message(message="See you at 9.", to=["sam@example.com"], subject="Tomorrow")
 
-    assert said.startswith("Message sent.") and len(gmail.sent) == 1
+    assert said.startswith("Message sent.") and len(google.sent) == 1
     assert not sandbox_outbox.active() and not sandbox_outbox.register_channels() and registry.all_channels() == []
     assert not (tmp_path / "workspace" / "outbox").exists()
     with pytest.raises(RuntimeError, match="only in a sandbox"):
         sandbox_outbox.write("Made-up email", "sam@example.com", "Tomorrow", "See you at 9.")
 
 
-def test_in_a_sandbox_gmail_writes_the_email_to_the_made_up_outbox_and_sends_nothing(sandbox):
-    gmail = _Gmail()
+def test_in_a_sandbox_gmail_writes_the_email_to_the_made_up_outbox_and_sends_nothing(sandbox, tmp_path, monkeypatch):
+    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path / "data"))
+    google = FakeGoogleWorkspace().install(monkeypatch)
 
-    said = gmail_tool._make_custom_send(gmail)(message="Your tea ships today.", to=["ana@example.com"],
-                                               subject="Order 12")
+    said = gmail_tool._send_gmail_message(message="Your tea ships today.", to=["ana@example.com"], subject="Order 12")
 
-    assert gmail.sent == []
+    assert google.calls == [], "nothing reaches Google from a sandbox"
     assert said.startswith("Sent to the made-up outbox: outbox/")
     written = (sandbox / said.split(": ", 1)[1]).read_text(encoding="utf-8")
     assert written.startswith("# Order 12") and "to ana@example.com" in written and "Your tea ships today." in written
