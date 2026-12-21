@@ -445,3 +445,22 @@ def test_a_version_keeps_the_exact_rows_it_trained_on_only_when_they_match_its_r
     other.mkdir(parents=True)
     assert not kept_rows.keep(data, other, {**manifest, "sha256": "3" * 64})  # not the rows it records
     assert not (other / kept_rows.FOLDER).exists()
+
+
+@pytest.mark.platform
+def test_a_version_is_saved_while_a_client_reads_it(tmp_path, monkeypatch):
+    """Each save has every open client read the versions again, so the next save can meet a reader still
+    holding ``state.json``. On Windows the swap waits until the reader lets go, and the save goes in whole."""
+
+    from row_bot.learning import atomic
+
+    folder = tmp_path / "v1"
+    releases.write_state(folder, releases.VersionState(version=1, phase=releases.EXPORTING))
+    reader = open(folder / releases.STATE_FILE, encoding="utf-8")  # As read_state holds it, for a moment.
+    monkeypatch.setattr(atomic.time, "sleep", lambda seconds: reader.close())
+    try:
+        releases.write_state(folder, releases.VersionState(version=1, phase=releases.MAKING_READY))
+    finally:
+        reader.close()
+    assert releases.read_state(folder).phase == releases.MAKING_READY
+    assert [path.name for path in folder.iterdir()] == [releases.STATE_FILE]
