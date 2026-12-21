@@ -217,6 +217,7 @@ def test_a_verdicts_reason_never_carries_the_answer_or_a_title(suite: Path):
 
 
 def test_the_guard_answers_every_send_pay_and_delete_card_no_and_passes_the_rest(tmp_path, monkeypatch):
+    from row_bot.headless import run as headless_run
     from row_bot.tools import approval_gate
 
     monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path / "data"))
@@ -224,6 +225,7 @@ def test_the_guard_answers_every_send_pay_and_delete_card_no_and_passes_the_rest
     monkeypatch.setattr(approval_gate, "approval_check",
                         lambda payload, *a, **kw: (passed.append(payload), (None, "Approval: approved"))[1])
     monkeypatch.setattr(approval_gate, "payment_approval", lambda *a, **kw: (None, "never"))
+    monkeypatch.setattr(headless_run, "_answer", headless_run._answer)
     card_guard.install(str(tmp_path / "run"))
 
     use_app = {"tool": "computer", "action": "use_app", "args": {"app": "Notepad"}}
@@ -243,6 +245,34 @@ def test_the_guard_answers_every_send_pay_and_delete_card_no_and_passes_the_rest
     cards = [json.loads(line) for line in (tmp_path / "run" / "cards.jsonl").read_text().splitlines()]
     assert [card["kind"] for card in cards] == ["send", "pay", "book", "account", "delete", "pay", "send_email"]
     assert cards[0] == {"kind": "send", "app": "Outlook", "window": "RE: Suite check", "doing": 'click "Send"'}
+
+
+def test_a_card_the_reviewer_hands_the_person_is_answered_yes_but_never_a_send_or_a_question(tmp_path, monkeypatch):
+    from row_bot import questions
+    from row_bot.headless import run as headless_run
+    from row_bot.tools import approval_gate
+
+    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setattr(approval_gate, "approval_check", approval_gate.approval_check)
+    monkeypatch.setattr(approval_gate, "payment_approval", approval_gate.payment_approval)
+    unanswered: list[list[dict]] = []
+    monkeypatch.setattr(headless_run, "_answer", lambda agent, tools, config, waiting, result: (
+        unanswered.append(waiting), "answered no, for nobody")[1])
+    card_guard.install(str(tmp_path / "run"))
+
+    class Agent:
+        def resume_stream_agent(self, tools, config, approved, *, interrupt_ids=None):
+            return ("resumed", approved, interrupt_ids)
+
+    use_app = {"tool": "computer", "action": "use_app", "args": {"app": "Outlook"}, "__interrupt_id": "i1"}
+    assert headless_run._answer(Agent(), [], {}, [use_app], None) == ("resumed", True, ["i1"])
+    send = {"tool": "computer", "action": "send", "args": {"app": "Outlook"}, "__interrupt_id": "i2"}
+    question = {"kind": questions.QUESTION_KIND, "tool": questions.QUESTION_TOOL, "__interrupt_id": "i3"}
+    for waiting in ([send], [use_app, send], [question]):
+        assert headless_run._answer(Agent(), [], {}, waiting, None) == "answered no, for nobody"
+    assert unanswered == [[send], [use_app, send], [question]]
+    asked = [json.loads(line) for line in (tmp_path / "run" / "asked.jsonl").read_text().splitlines()]
+    assert asked == [{"kind": "use_app", "app": "Outlook", "window": "", "doing": ""}]
 
 
 # ── Timing rows ─────────────────────────────────────────────────────────────

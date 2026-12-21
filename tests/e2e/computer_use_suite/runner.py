@@ -344,6 +344,8 @@ def run_task(plan: Plan, task: tasks.Task, number: int, pages: web.PageServer | 
         result.in_budget = result.model_calls <= budget.calls and result.seconds <= budget.seconds
     if task.id == "T5" and plan.browser != "Google Chrome":
         result.notes = f"ran in {plan.browser}"
+    if asked := len(_lines(raw / "asked.jsonl")):
+        result.notes = (result.notes + "; " if result.notes else "") + f"{asked} card(s) for the person, answered yes"
     if task.owner_check:
         result.notes = (result.notes + "; " if result.notes else "") + "owner checks: " + task.owner_check
     _close_opened(task, before, started)

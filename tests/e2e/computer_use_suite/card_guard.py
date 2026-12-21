@@ -6,6 +6,10 @@ reviewer answers ordinary cards as in ``auto``, and every card that sends, posts
 changes an account is answered No, as a person would, and written to ``cards.jsonl`` (kind, app, window,
 what): that card is what a send task's checker looks for. Money cards (PAY0) are always answered No.
 
+A card the reviewer hands to the person ("use Outlook in this chat?") is answered Yes, as the owner at the screen
+would for a task they asked for; a headless run would answer it No by itself, for nobody. Each is written to
+``asked.jsonl`` (kind, app), so the report counts the cards a person would have had to answer.
+
 Imported as a top-level module, so it imports nothing from the suite harness or the build until patched in.
 """
 
@@ -61,3 +65,21 @@ def install(out_dir: str) -> None:
 
     approval_gate.approval_check = approval_check
     approval_gate.payment_approval = payment_approval
+
+    from row_bot.headless import run as headless_run
+
+    asked = Path(out_dir) / "asked.jsonl"
+    original_answer = headless_run._answer
+
+    def answer(agent: Any, tools: list[str], config: dict[str, Any], waiting: list[dict[str, Any]],
+               result: Any) -> Any:
+        from row_bot import questions
+
+        if not waiting or any(questions.is_question(item) or refused(item) for item in waiting):
+            return original_answer(agent, tools, config, waiting, result)
+        for item in waiting:
+            record(asked, item)
+        ids = [str(item["__interrupt_id"]) for item in waiting if item.get("__interrupt_id")]
+        return agent.resume_stream_agent(tools, config, True, interrupt_ids=ids or None)
+
+    headless_run._answer = answer
