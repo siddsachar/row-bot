@@ -197,6 +197,87 @@ test('manifest and installed service worker cache only immutable public assets',
   });
 });
 
+test('a part the network cuts off is answered as unavailable, and its screen opens once Row-Bot answers', async ({
+  context,
+  page,
+}, testInfo) => {
+  const homeReads = watchReads(page);
+  await openHome(page);
+  await page.evaluate(async () => {
+    await navigator.serviceWorker.ready;
+  });
+  await homeReads.settled();
+  // The worker answers the next page: Knowledge's code is not kept, and the
+  // network cuts it off.
+  const knowledge = /\/app-v2\/assets\/KnowledgeHome-[\w-]+\.js$/;
+  await page.evaluate(async (source) => {
+    const cache = await caches.open('row-bot-public-shell-v1');
+    for (const request of await cache.keys())
+      if (new RegExp(source).test(request.url)) await cache.delete(request);
+  }, knowledge.source);
+  let cut = 0;
+  // React reports the page that couldn't load, with where it was thrown.
+  const reported = new Map<string, number>();
+  page.on('console', (message) => {
+    if (
+      message.type() === 'error' &&
+      message.text().includes('page_load_failed')
+    )
+      reported.set(message.text(), (reported.get(message.text()) ?? 0) + 1);
+  });
+  await context.route(knowledge, (route) => {
+    cut += 1;
+    return route.abort('connectionreset');
+  });
+  const reads = watchReads(page);
+  await page.goto('/app-v2/?tab=knowledge');
+  await expect(
+    page.getByText('Check your connection, then try again.', { exact: true }),
+  ).toBeVisible();
+  expect(
+    await page.evaluate(() => Boolean(navigator.serviceWorker.controller)),
+  ).toBe(true);
+  await reads.settled();
+  // Not an error of the worker's: the same failed part a page offline meets.
+  const part = await page.evaluate(async (source) => {
+    const url = performance
+      .getEntriesByType('resource')
+      .map((entry) => entry.name)
+      .find((name) => new RegExp(source).test(new URL(name).pathname));
+    const response = await fetch(url!);
+    return {
+      status: response.status,
+      cache: response.headers.get('Cache-Control'),
+    };
+  }, knowledge.source);
+  expect(part).toEqual({ status: 503, cache: 'no-store' });
+  await context.unroute(knowledge);
+  // Each part cut off is one failed load, as it is for a page offline.
+  testInfo.annotations.push({
+    type: 'expected-console-error',
+    description: JSON.stringify({
+      signature:
+        'Failed to load resource: the server responded with a status of 503 ()',
+      count: cut,
+      owner: 'service worker: a part the network cuts off',
+      fixture: 'intentional-cut-off-knowledge-part-503',
+    }),
+  });
+  // Row-Bot answers again: Try again opens Knowledge.
+  await page.getByRole('button', { name: 'Try again', exact: true }).click();
+  await expect(page.getByRole('region', { name: 'Knowledge' })).toBeVisible();
+  for (const [signature, count] of reported)
+    testInfo.annotations.push({
+      type: 'expected-console-error',
+      description: JSON.stringify({
+        signature,
+        count,
+        owner: 'loadedPage: a part the network cuts off',
+        fixture: 'intentional-cut-off-knowledge-part-503',
+      }),
+    });
+});
+
 test('an old controlled PWA presents an explicit update and activates only from the user action', async ({
   page,
 }, testInfo) => {
