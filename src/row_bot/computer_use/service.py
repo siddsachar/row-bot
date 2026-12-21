@@ -1343,6 +1343,8 @@ class ComputerUseService:
         consequence = policy.classify(
             action, app=window.app, window=policy.window_facts(_title_of(window), shot.labels()),
             control=control if action != "type" else session.last_control, keys=parsed_keys, text=text,
+            # No controls read at all: an unknown click asks, as a Send does. A terminal's commands have their own check.
+            unread=not shot.elements and not terminal,
         )
         if consequence is not None:
             consequence = replace(consequence, app=window.asked_as)
