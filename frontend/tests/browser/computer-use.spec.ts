@@ -230,6 +230,34 @@ test('Settings › Browser and computer use, with computer use on', async ({
   );
 });
 
+test('after an update, Settings asks to install the new Cua Driver, with its telemetry off', async ({
+  page,
+}, info) => {
+  await post(page, '/__n12b_fixture/settings?ready=version_mismatch');
+  await page.setViewportSize(DESKTOP);
+  await page.goto('/app-v2/settings/system');
+  const item = page.locator('[data-setting-anchor="browser-computer-use"]');
+  await item.getByRole('button', { name: 'Set up…' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Browser and computer use' });
+  const steps = dialog.getByRole('list', { name: 'Set up computer use' });
+  // No notice to accept (S12): what changed, then the one line beside Install.
+  await expect(steps).toContainText(
+    'Row-Bot now uses Cua Driver 0.64.4. Install it to carry on.',
+  );
+  await expect(steps).toContainText(
+    'Row-Bot runs it with its telemetry and update check off',
+  );
+  await expect(steps).not.toContainText(/notice/i);
+  await expect(
+    steps.getByRole('button', { name: 'Install Cua Driver' }),
+  ).toBeVisible();
+  await everywhere(page, info, 'settings-computer-use-install', () =>
+    steps
+      .getByRole('button', { name: 'Install Cua Driver' })
+      .scrollIntoViewIfNeeded(),
+  );
+});
+
 test('a Mac permission asks on its own row, and what it says sits under the row', async ({
   page,
 }, info) => {
