@@ -1326,7 +1326,7 @@ export default function Workspace() {
             if (profile) void creation.newChat('', profile);
           }}
           onOpenConversation={(row: ConversationView) => {
-            void controller.selectConversation(row.id);
+            void controller.showConversation(row.id);
             go(`/conversations/${row.id}`);
           }}
           onOpenSearchHit={openSearchHit}
@@ -1371,7 +1371,7 @@ export default function Workspace() {
           commands={[]}
           loadFiles={loadFiles}
           onOpenConversation={(row: ConversationView) => {
-            void controller.selectConversation(row.id);
+            void controller.showConversation(row.id);
             go(`/conversations/${row.id}`);
           }}
           onOpenSearchHit={openSearchHit}

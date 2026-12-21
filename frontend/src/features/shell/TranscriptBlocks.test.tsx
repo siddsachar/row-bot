@@ -159,8 +159,15 @@ it('shows an attached picture from its thumbnail and reads the whole file only w
     },
   ];
 
-  render(<TranscriptBlocks blocks={blocks} />);
+  const { container } = render(<TranscriptBlocks blocks={blocks} />);
 
+  // It keeps its waiting place until the picture has loaded.
+  await vi.waitFor(() =>
+    expect(container.querySelector('img[hidden]')).not.toBeNull(),
+  );
+  expect(screen.getByRole('status')).toHaveTextContent('Loading photo.jpg…');
+  expect(screen.queryByRole('img', { name: 'photo.jpg' })).toBeNull();
+  fireEvent.load(container.querySelector('img[hidden]')!);
   expect(await screen.findByRole('img', { name: 'photo.jpg' })).toHaveAttribute(
     'src',
     'blob:thumbnail',

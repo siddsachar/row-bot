@@ -1480,6 +1480,20 @@ export class ClientController {
         : {}),
     });
   }
+  /** Opens a chat picked from a list. The chat still open stays as it was,
+   * where its reader left it and with the earlier messages already read, as
+   * the browser's Back leaves it; any other chat is opened anew. */
+  showConversation(id: string): Promise<void> {
+    const { selectedConversationId, conversation, loadingConversation } =
+      this.state;
+    if (
+      selectedConversationId === id &&
+      (conversation?.id === id || loadingConversation) &&
+      !this.state.history
+    )
+      return Promise.resolve();
+    return this.selectConversation(id);
+  }
   async selectConversation(id: string): Promise<void> {
     if (this.disposed) return;
     if (!this.online) {

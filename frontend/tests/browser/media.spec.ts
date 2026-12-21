@@ -87,6 +87,83 @@ for (const width of [1280, 390])
     expect(Math.abs((await height()) - waiting)).toBeLessThan(1);
   });
 
+for (const width of [1280, 390])
+  test(`a photo you attach keeps its place while its thumbnail shows (${width} wide)`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    let arrive = () => {};
+    const held = new Promise<void>((resolve) => (arrive = resolve));
+    await page.route('**/api/v1/attachments/*/thumbnail', async (route) => {
+      await held;
+      await route.continue();
+    });
+    await newConversation(page);
+    const photo = await page.evaluate(() => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 400;
+      canvas.height = 300;
+      const paint = canvas.getContext('2d')!;
+      paint.fillStyle = '#3a6ea5';
+      paint.fillRect(0, 0, 400, 300);
+      paint.fillStyle = '#f2c14e';
+      paint.fillRect(120, 80, 160, 140);
+      return canvas.toDataURL('image/png').split(',')[1];
+    });
+    await composer(page).fill('Here is the photo');
+    await page
+      .getByRole('button', { name: 'Add files and more', exact: true })
+      .click();
+    const chooser = page.waitForEvent('filechooser');
+    // A narrow window lists it as Files, beside Camera and Photos.
+    await page.getByRole('menuitem', { name: /^(Attach file|Files)$/ }).click();
+    await (
+      await chooser
+    ).setFiles({
+      name: 'harbour.png',
+      mimeType: 'image/png',
+      buffer: Buffer.from(photo, 'base64'),
+    });
+    await expect(
+      page.getByRole('button', { name: 'Remove harbour.png', exact: true }),
+    ).toBeVisible();
+    await page.getByRole('button', { name: 'Send', exact: true }).click();
+    const log = page.getByRole('log', { name: 'Conversation', exact: true });
+    const attached = log.locator('.rich-attachment');
+    await expect(
+      attached.getByText('Loading harbour.png…', { exact: true }),
+    ).toBeVisible();
+    // Every height the message's picture takes from now on: at each layout,
+    // and the moment anything in it changes, before the picture has loaded.
+    await attached.evaluate((figure) => {
+      const seen: number[] = [];
+      (window as unknown as { heights: number[] }).heights = seen;
+      new ResizeObserver(([entry]) =>
+        seen.push(Math.round(entry.borderBoxSize[0].blockSize)),
+      ).observe(figure);
+      new MutationObserver(() =>
+        seen.push(Math.round(figure.getBoundingClientRect().height)),
+      ).observe(figure, { childList: true, subtree: true, attributes: true });
+    });
+    const waiting = Math.round((await attached.boundingBox())!.height);
+    arrive();
+    await expect(
+      attached.getByRole('img', { name: 'harbour.png', exact: true }),
+    ).toBeVisible();
+    await expect
+      .poll(() =>
+        attached.evaluate((figure) =>
+          Math.round(figure.getBoundingClientRect().height),
+        ),
+      )
+      .toBe(waiting);
+    const heights = await page.evaluate(
+      () => (window as unknown as { heights: number[] }).heights,
+    );
+    expect(heights.filter((each) => Math.abs(each - waiting) > 1)).toEqual([]);
+    await releaseProducer(page, (await fixtureState(page)).calls.at(-1)!);
+  });
+
 test('Phase 4 generated image and video use the shared authenticated preview with playback and download', async ({
   page,
   browserName,

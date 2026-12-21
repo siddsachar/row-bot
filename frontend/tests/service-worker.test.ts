@@ -8,7 +8,10 @@ const ORIGIN = 'https://row-bot.example';
 
 type Listener = (event: Record<string, unknown>) => void;
 
-function worker(windows: Array<Record<string, unknown>> = []) {
+function worker(
+  windows: Array<Record<string, unknown>> = [],
+  network: { caches?: unknown; fetch?: unknown; page?: unknown } = {},
+) {
   const listeners = new Map<string, Listener>();
   const scope = {
     location: new URL(`${ORIGIN}/app-v2/service-worker.js`),
@@ -18,12 +21,16 @@ function worker(windows: Array<Record<string, unknown>> = []) {
     clients: {
       matchAll: vi.fn().mockResolvedValue(windows),
       openWindow: vi.fn().mockResolvedValue(null),
+      // The page that asked, while it is open.
+      get: vi
+        .fn()
+        .mockResolvedValue('page' in network ? network.page : { id: 'page' }),
     },
   };
   new Function('self', 'caches', 'fetch', 'Response', 'URL', source)(
     scope,
-    {},
-    vi.fn(),
+    network.caches ?? {},
+    network.fetch ?? vi.fn(),
     Response,
     URL,
   );
@@ -38,6 +45,18 @@ function worker(windows: Array<Record<string, unknown>> = []) {
         },
       });
       await waited;
+    },
+    /** The answer the worker gives a page's request. */
+    answer(path: string) {
+      let answer: Promise<Response> | undefined;
+      const waits: Promise<unknown>[] = [];
+      listeners.get('fetch')!({
+        request: new Request(`${ORIGIN}${path}`),
+        clientId: 'page',
+        respondWith: (promise: Promise<Response>) => (answer = promise),
+        waitUntil: (promise: Promise<unknown>) => waits.push(promise),
+      });
+      return { answer, settled: () => Promise.all(waits) };
     },
   };
 }
@@ -130,4 +149,93 @@ it('opens the place in a new window, or takes an open Row-Bot window there', asy
     `${ORIGIN}/app-v2/conversations/chat-1`,
   );
   expect(running.scope.clients.openWindow).not.toHaveBeenCalled();
+});
+
+it('answers an asset from the network when the cache cannot keep or give it', async () => {
+  const asset = '/app-v2/assets/row_bot_glyph_256-BsGsrqiK.png';
+  const served = () =>
+    new Response('png', {
+      headers: { 'Cache-Control': 'public, max-age=31536000, immutable' },
+    });
+  const failing = new Error('The cache is unavailable');
+  for (const caches of [
+    // A copy that can't be written.
+    {
+      open: async () => ({
+        match: async () => undefined,
+        put: () => Promise.reject(failing),
+      }),
+    },
+    // A cache that can't be read, or opened at all.
+    { open: async () => ({ match: () => Promise.reject(failing) }) },
+    { open: () => Promise.reject(failing) },
+  ]) {
+    const sw = worker([], { caches, fetch: vi.fn(async () => served()) });
+    const { answer, settled } = sw.answer(asset);
+    await expect(answer!.then((response) => response.text())).resolves.toBe(
+      'png',
+    );
+    await expect(settled()).resolves.toBeDefined();
+  }
+});
+
+it('keeps a copy of an immutable asset and answers from it next time', async () => {
+  const kept = new Map<string, Response>();
+  const caches = {
+    open: async () => ({
+      match: async (request: Request) => kept.get(request.url)?.clone(),
+      put: async (request: Request, response: Response) => {
+        kept.set(request.url, response);
+      },
+    }),
+  };
+  // What a browser gives for its own origin.
+  const fetch = vi.fn(async () =>
+    Object.defineProperty(
+      new Response('css', {
+        headers: { 'Cache-Control': 'public, max-age=31536000, immutable' },
+      }),
+      'type',
+      { value: 'basic' },
+    ),
+  );
+  const sw = worker([], { caches, fetch });
+  const first = sw.answer('/app-v2/assets/index-ChxOOusl.css');
+  await expect(first.answer!.then((response) => response.text())).resolves.toBe(
+    'css',
+  );
+  await first.settled();
+  const again = sw.answer('/app-v2/assets/index-ChxOOusl.css');
+  await expect(again.answer!.then((response) => response.text())).resolves.toBe(
+    'css',
+  );
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+it('answers quietly for an asset the page stopped waiting for, and lets a network failure fail', async () => {
+  const font = '/app-v2/assets/geist-mono-latin-wght-normal-XN7g48iV.woff2';
+  const caches = { open: async () => ({ match: async () => undefined }) };
+  const failing = (error: Error) => vi.fn(() => Promise.reject(error));
+  // Firefox fails the fetch of a page being left as a network failure.
+  const left = worker([], {
+    caches,
+    fetch: failing(new TypeError('NetworkError when attempting to fetch')),
+    page: undefined,
+  });
+  await expect(left.answer(font).answer).resolves.toMatchObject({
+    status: 503,
+  });
+  const aborted = worker([], {
+    caches,
+    fetch: failing(new DOMException('The page was left', 'AbortError')),
+  });
+  await expect(aborted.answer(font).answer).resolves.toMatchObject({
+    status: 503,
+  });
+  // The page is still there: the network failed, and the page is told so.
+  const offline = worker([], {
+    caches,
+    fetch: failing(new TypeError('Failed to fetch')),
+  });
+  await expect(offline.answer(font).answer).rejects.toThrow('Failed to fetch');
 });

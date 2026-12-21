@@ -5405,16 +5405,24 @@ def advance_orchestration(conversation_id: str, action: str, x_fixture_token: st
 
 
 @app.post("/__p3_fixture/named-conversation/{title}")
-def named_conversation(title: str, pinned: bool = False, x_fixture_token: str = Header(default="")) -> dict:
+def named_conversation(title: str, pinned: bool = False, messages: int = 0,
+                       x_fixture_token: str = Header(default="")) -> dict:
     """One ordinary conversation with a test-owned title, found by name in the sidebar. Pinned, it is the
-    newest pin, so it leads every recent list whatever other specs pinned before it."""
+    newest pin, so it leads every recent list whatever other specs pinned before it. ``messages`` gives it
+    that many, a question and an answer in turn, each named by its number."""
     predecessor._authorize(x_fixture_token)
     import re
     from row_bot import threads
 
-    if not re.fullmatch(r"[A-Za-z0-9 -]{1,60}", title):
-        raise HTTPException(status_code=422, detail="Invalid synthetic title")
+    if not re.fullmatch(r"[A-Za-z0-9 -]{1,60}", title) or not 0 <= messages <= 400:
+        raise HTTPException(status_code=422, detail="Invalid synthetic conversation")
     conversation_id = threads.create_thread(title, name_source="manual", seed_default_skills=False)
+    if messages:
+        words = "A line about the plan for the day, long enough to wrap on a phone. " * 3
+        threads.append_checkpoint_messages(conversation_id, [
+            (AIMessage if index % 2 else HumanMessage)(id=f"{conversation_id}-{index}", content=f"Message {index}. {words}")
+            for index in range(messages)
+        ])
     if pinned:
         threads.pin_thread(conversation_id)
     return {"conversation_id": conversation_id}

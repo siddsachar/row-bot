@@ -226,8 +226,11 @@ once.
   reading kept in place. (#1606)
 - **Chats with many pictures scroll up smoothly** - a chat shows each picture by a lighter copy, and keeps a picture's
   or video's place while it loads, so what you're reading no longer jumps. Opening a picture or its Download button
-  gives the original. In a browser, right-clicking one in the chat to save or copy it gives the lighter copy.
-  (#1605, #1607)
+  gives the original. In a browser, right-clicking one in the chat to save or copy it gives the lighter copy. A photo
+  you attached keeps its place too as it appears. (#1605, #1607, #1610)
+- **A chat you come back to is where you left it** - opening the chat you were reading from its name in the side list,
+  on Home or in Search now brings you back to the same message, as the browser's Back already did, without counting
+  its messages as new. Another chat still opens at its newest message. (#1610)
 - **Memory search and Activity recover** - if the computer was too busy to start one of Row-Bot's helpers, memory search
   on this computer could wait forever and Activity stopped recording until a restart. Now the next use starts it again.
   (#1609)
