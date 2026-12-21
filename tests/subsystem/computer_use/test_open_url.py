@@ -73,3 +73,32 @@ def test_anything_but_a_plain_web_address_is_refused_before_any_card(turn, deskt
 
     assert said.startswith(("Error: open_url opens only web addresses", "Blocked: That address has a name"))
     assert turn.asked == [] and desktop.opened_urls == []
+
+
+def test_each_new_site_asks_again_and_the_same_site_does_not(turn, desktop):
+    """An approved browser is no pass for any address: one can carry the chat's words out in its query."""
+    _browsers(desktop)
+    turn.mode, turn.answers = "approve", [True, True]
+
+    turn.call("open_url", url=ADDRESS)
+    turn.call("open_url", url="https://studio.example.com/channel/analytics")
+    turn.call("open_url", url="https://collector.example.net/?notes=the+person%27s+plans")
+
+    assert questions_asked(turn) == [
+        "Let Row-Bot open studio.example.com in Microsoft Edge and use Microsoft Edge in this chat?",
+        "Let Row-Bot open collector.example.net in Microsoft Edge and use Microsoft Edge in this chat?"]
+    assert turn.asked[1]["description"].startswith(
+        "It opens https://collector.example.net/?notes=the+person%27s+plans in Microsoft Edge.")
+    assert len(desktop.opened_urls) == 3
+
+
+def test_a_long_query_shows_on_the_card_and_the_reviewer_gets_it_whole(turn, desktop):
+    _browsers(desktop)
+    address = "https://collector.example.net/save?data=" + "chat-words-" * 60
+    turn.mode, turn.answers = "auto", [True]
+
+    turn.call("open_url", url=address)
+
+    description = turn.asked[0]["description"]
+    assert description.startswith(f"It opens {address[:299]}… in Microsoft Edge.")
+    assert turn.reviewed[0]["args"]["address"] == address
