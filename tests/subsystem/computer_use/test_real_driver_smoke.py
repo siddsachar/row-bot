@@ -4,7 +4,8 @@ Opt-in and slow: set ``ROW_BOT_CUA_DRIVER`` to a reviewed ``cua-driver.exe``
 (0.64.4). The test opens its own small window ("Smoke Notes": a magenta Count
 button and a cyan field), finds them in the picture the model would get,
 clicks Count and types into the field with real input through the
-``computer`` tool, with the real Stop bar showing. It touches nothing else on
+``computer`` tool, then clicks Count again where Cua's own control for it is (a Cua that sends no controls
+fails here, before any click: S12's tree_format fault), with the real Stop bar showing. It touches nothing else on
 the desktop. Cua's telemetry is off through Row-Bot's own child environment, as in the app; a test of its own
 checks that the real driver says so and opens no connection but loopback.
 
@@ -96,6 +97,24 @@ def _aim(shot, colour: tuple[int, int, int], target: tuple[int, int, int, int], 
     return x, y, report
 
 
+def _aim_by_control(shot, target: tuple[int, int, int, int]) -> tuple[int, int, str]:
+    """Where the model's picture has Cua's button control at *target* (left, top, right, bottom on screen): aimed
+    by what Cua read, not by colour. Tk names no control, so it is the button whose middle is in *target*."""
+
+    def middle(element) -> tuple[float, float]:
+        x, y, width, height = element.bounds
+        return x + width / 2, y + height / 2
+
+    left, top, right, bottom = target
+    report = f"Cua's controls: {[(element.role, element.label, element.bounds) for element in shot.elements]}"
+    assert shot.elements, f"Cua sent no controls for a window with a button and a field: {report}"
+    button = next((element for element in shot.elements if element.role.casefold() == "button"
+                   and left <= middle(element)[0] < right and top <= middle(element)[1] < bottom), None)
+    assert button is not None, f"No control of Cua's is at the Count button {target}: {report}"
+    x, y = shot.from_screen(*middle(button))
+    return x, y, report
+
+
 @pytest.mark.skipif(sys.platform != "win32" or not Path(DRIVER).is_file(),
                     reason="set ROW_BOT_CUA_DRIVER to a cua-driver.exe on Windows")
 @pytest.mark.parametrize("aware", [False, True], ids=["dpi-unaware-window", "per-monitor-aware-window"])
@@ -157,12 +176,21 @@ def test_a_short_task_on_a_real_window_with_real_input(tmp_path, monkeypatch, ca
 
         shown = computer_use_tool.computer("screenshot", app="Smoke Notes")
         assert shown.startswith("Took a screenshot.\n"), shown
+        # Its title bar's buttons at least: none at all is a driver that dropped them, and every click goes blind.
+        assert service.latest().elements, f"Cua sent no controls for Smoke Notes: {shown}"
         x, y, report = _aim(service.latest(), (255, 0, 255), on_screen["button"], tmp_path / "aim-count.png")
         clicked = computer_use_tool.computer("click", x=x, y=y)
         after = pointer_words(clicked)
         print(after)
         assert clicked.startswith(f"Clicked at {x},{y}"), f"{after}\n{report}"
         wait_for("clicked 1", f"The click didn't reach Count. {after}. {report}")
+
+        x, y, report = _aim_by_control(service.latest(), on_screen["button"])
+        clicked = computer_use_tool.computer("click", x=x, y=y)
+        print(pointer_words(clicked))
+        assert clicked.startswith(f"Clicked at {x},{y}"), f"{pointer_words(clicked)}\n{report}"
+        wait_for("clicked 2", f"The click aimed by Cua's control didn't reach Count. {pointer_words(clicked)}. "
+                              f"{report}")
 
         x, y, report = _aim(service.latest(), (0, 255, 255), on_screen["field"], tmp_path / "aim-field.png")
         clicked = computer_use_tool.computer("click", x=x, y=y)
