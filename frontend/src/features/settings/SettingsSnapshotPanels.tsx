@@ -3459,11 +3459,9 @@ export function SystemSnapshotPanel({
                     ? 'Install and offline support are unavailable. Check browser storage and service worker permissions.'
                     : appAvailability.phase === 'unsupported'
                       ? 'This browser does not support install and offline mode.'
-                      : appAvailability.updateAvailable
-                        ? 'An update is ready to apply from the app notice.'
-                        : appAvailability.phase === 'ready'
-                          ? 'Install and offline support are ready.'
-                          : 'Checking install and offline support.'}
+                      : appAvailability.phase === 'ready'
+                        ? 'Install and offline support are ready.'
+                        : 'Checking install and offline support.'}
               </span>
             }
           />

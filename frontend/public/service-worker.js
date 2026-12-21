@@ -19,8 +19,11 @@ const offline = () =>
     },
   );
 
-self.addEventListener('message', (event) => {
-  if (event.data?.type === 'SKIP_WAITING') void self.skipWaiting();
+// A new worker takes over at once: pages come from the network and parts by
+// their content-named files, so it changes nothing an open page runs, and a
+// page on an older build reloads itself when it needs to (stale-build.ts).
+self.addEventListener('install', () => {
+  void self.skipWaiting();
 });
 
 self.addEventListener('activate', (event) => {
