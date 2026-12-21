@@ -1,17 +1,16 @@
+"""Gmail's tools over Google's Gmail MCP server (G2), against a fake of it: what the model sends and reads."""
+
 from __future__ import annotations
 
 import base64
 import json
-import ssl
-import threading
 from typing import Any
 
-from langchain_core.messages import AIMessage
+import pytest
 from langchain_core.tools import StructuredTool
-from langgraph.prebuilt import ToolNode
-from langgraph.runtime import Runtime
 
 from row_bot.tools.gmail_tool import GmailTool, _CreateDraftInput, _SendMessageInput
+from tests.helpers.fake_google_mcp import FakeGoogleWorkspace
 
 
 def _tool(name: str, schema) -> StructuredTool:
@@ -75,136 +74,72 @@ def test_gmail_tools_retain_items_after_locked_google_conversion() -> None:
             assert properties[field_name]["items"]["type"] == types.Type.STRING
 
 
-class _FakeGmailService:
-    """A Gmail service whose connection, like httplib2's, must never be used by two threads at once."""
-
-    def __init__(self, backend: "_FakeGmailBackend") -> None:
-        self.backend = backend
-        self.in_use = threading.Lock()
-
-    def users(self) -> "_FakeGmailService":
-        return self
-
-    def messages(self) -> "_FakeGmailService":
-        return self
-
-    def get(self, *, userId: str, format: str, id: str) -> "_FakeGmailService":
-        self.message_id = id
-        return self
-
-    def execute(self) -> dict[str, Any]:
-        if not self.in_use.acquire(blocking=False):
-            self.backend.shared_connection_uses += 1
-            raise ssl.SSLError("record layer failure")
-        try:
-            try:
-                self.backend.overlap.wait(timeout=2)
-            except threading.BrokenBarrierError:
-                pass
-            raw = f"Subject: Message {self.message_id}\nFrom: a@example.com\n\nBody {self.message_id}"
-            return {
-                "raw": base64.urlsafe_b64encode(raw.encode()).decode(),
-                "threadId": f"thread-{self.message_id}",
-                "snippet": f"Body {self.message_id}",
-            }
-        finally:
-            self.in_use.release()
-
-
-class _FakeGmailBackend:
-    def __init__(self, parallel_calls: int) -> None:
-        self.overlap = threading.Barrier(parallel_calls)
-        self.shared_connection_uses = 0
-        self.services: list[_FakeGmailService] = []
-
-    def build(self) -> _FakeGmailService:
-        service = _FakeGmailService(self)
-        self.services.append(service)
-        return service
-
-
-def test_parallel_gmail_reads_never_share_a_connection(monkeypatch) -> None:
-    backend = _FakeGmailBackend(parallel_calls=4)
+@pytest.fixture
+def gmail(tmp_path, monkeypatch):
+    """Gmail's tools, every one chosen, on a fake Gmail with one two-message thread."""
+    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path))
+    fake = FakeGoogleWorkspace().install(monkeypatch)
+    fake.add_message("t1", sender="billing@example.test", subject="Invoice", date="2026-12-20T09:00:00Z",
+                     body="Total 42")
+    fake.add_message("t1", sender="me@example.test", subject="Re: Invoice", date="2026-12-20T10:00:00Z",
+                     body="Paid", to=("billing@example.test",), sent=True)
     tool = GmailTool()
-    monkeypatch.setattr(GmailTool, "has_credentials_file", lambda self: True)
-    monkeypatch.setattr(GmailTool, "is_authenticated", lambda self: True)
-    monkeypatch.setattr(GmailTool, "_build_api_resource", lambda self: backend.build())
-    monkeypatch.setattr(tool, "get_config", lambda key, default=None: ["get_gmail_message"])
-    [get_message] = tool.as_langchain_tools()
-    calls = [
-        {"name": "get_gmail_message", "args": {"message_id": f"m{index}"}, "id": f"call-{index}", "type": "tool_call"}
-        for index in range(4)
-    ]
-
-    result = ToolNode([get_message]).invoke(
-        {"messages": [AIMessage(content="", tool_calls=calls)]},
-        {"configurable": {"__pregel_runtime": Runtime()}},
-    )
-
-    assert backend.shared_connection_uses == 0
-    bodies = [json.loads(message.content)["body"] for message in result["messages"]]
-    assert sorted(bodies) == [f"Body m{index}" for index in range(4)]
+    monkeypatch.setattr(tool, "get_config", lambda key, default=None: [
+        "search_gmail", "get_gmail_message", "get_gmail_thread", "create_gmail_draft", "send_gmail_message"])
+    fake.tools = {item.name: item for item in tool.as_langchain_tools()}
+    return fake
 
 
-class _Request:
-    def __init__(self, result) -> None:
-        self.result = result
-
-    def execute(self):
-        return self.result
-
-
-class _Mailbox:
-    """A synthetic Gmail mailbox: two messages in one thread."""
-
-    raws = {
-        "m1": "Subject: Invoice\nFrom: billing@example.com\nContent-Type: text/html\n\n<p>Total <b>42</b></p>",
-        "m2": "Subject: Re: Invoice\nFrom: a@example.com\n\nPaid",
-    }
-
-    def users(self):
-        return self
-
-    def messages(self):
-        return _Collection("messages", self)
-
-    def threads(self):
-        return _Collection("threads", self)
-
-
-class _Collection:
-    def __init__(self, kind: str, box: _Mailbox) -> None:
-        self.kind, self.box = kind, box
-
-    def list(self, *, userId: str, q: str, maxResults: int):
-        assert (userId, q) == ("me", "invoice")
-        found = [{"id": "m1"}, {"id": "m2"}] if self.kind == "messages" else [{"id": "t1"}]
-        return _Request({self.kind: found[:maxResults]})
-
-    def get(self, *, userId: str, id: str, format: str = "full"):
-        if self.kind == "threads":
-            return _Request({"id": id, "historyId": "7", "messages": [
-                {"id": "m1", "snippet": "Total 42", "payload": {"secret": "not returned"}},
-                {"id": "m2", "snippet": "Paid", "payload": {}}]})
-        raw = base64.urlsafe_b64encode(self.box.raws[id].encode()).decode()
-        return _Request({"raw": raw, "threadId": "t1", "snippet": "snippet " + id})
-
-
-def test_gmail_reads_return_messages_threads_and_their_text(monkeypatch) -> None:
-    tool = GmailTool()
-    monkeypatch.setattr(GmailTool, "has_credentials_file", lambda self: True)
-    monkeypatch.setattr(GmailTool, "is_authenticated", lambda self: True)
-    monkeypatch.setattr(GmailTool, "_build_api_resource", lambda self: _Mailbox())
-    monkeypatch.setattr(tool, "get_config", lambda key, default=None: ["search_gmail", "get_gmail_message", "get_gmail_thread"])
-    tools = {item.name: item for item in tool.as_langchain_tools()}
-    assert list(tools) == ["search_gmail", "get_gmail_message", "get_gmail_thread"]
-
+def test_gmail_reads_return_messages_threads_and_their_text(gmail) -> None:
+    tools = gmail.tools
     found = json.loads(tools["search_gmail"].invoke({"query": "invoice", "max_results": 1}))
-    assert found == [{"id": "m1", "threadId": "t1", "snippet": "snippet m1", "body": "Total 42",
-                      "subject": "Invoice", "sender": "billing@example.com"}]
+    assert [(item["threadId"], item["subject"], item["sender"]) for item in found] == [
+        ("t1", "Invoice", "billing@example.test")]
     threads = json.loads(tools["search_gmail"].invoke({"query": "invoice", "resource": "threads"}))
-    assert threads == [{"id": "t1", "messages": [{"snippet": "Total 42", "id": "m1"}, {"snippet": "Paid", "id": "m2"}]}]
-    message = json.loads(tools["get_gmail_message"].invoke({"message_id": "m2"}))
-    assert (message["subject"], message["body"]) == ("Re: Invoice", "Paid")
+    assert [thread["id"] for thread in threads] == ["t1"]
+    assert [item["snippet"] for item in threads[0]["messages"]] == ["Total 42", "Paid"]
+    message_id = threads[0]["messages"][1]["id"]
+    message = json.loads(tools["get_gmail_message"].invoke({"message_id": message_id}))
+    assert (message["subject"], message["body"], message["to"]) == ("Re: Invoice", "Paid", ["billing@example.test"])
     thread = json.loads(tools["get_gmail_thread"].invoke({"thread_id": "t1"}))
-    assert thread["messages"] == [{"id": "m1", "snippet": "Total 42"}, {"id": "m2", "snippet": "Paid"}]
+    assert [item["subject"] for item in thread["messages"]] == ["Invoice", "Re: Invoice"]
+    assert gmail.answers == [], "reads never ask Google to confirm anything"
+
+
+def test_a_search_that_finds_nothing_says_so_in_words(gmail) -> None:
+    assert gmail.tools["search_gmail"].invoke({"query": "nothing-like-this"}).startswith("No emails were found")
+
+
+def test_a_draft_goes_to_googles_server_with_its_recipients_and_attachment(gmail, tmp_path) -> None:
+    report = tmp_path / "report.txt"
+    report.write_text("figures", encoding="utf-8", newline="\n")
+
+    said = gmail.tools["create_gmail_draft"].invoke({
+        "to": "amy@example.test", "cc": ["ben@example.test"], "subject": "Report", "message": "Attached.",
+        "attachments": [str(report), str(tmp_path / "missing.pdf")]})
+
+    assert said.startswith("Draft created with 1 attachment(s). Draft Id: d")
+    assert "Not found, so not attached: " in said
+    [draft] = gmail.drafts
+    assert (draft["to"], draft["cc"], draft["subject"], draft["body"]) == (
+        ["amy@example.test"], ["ben@example.test"], "Report", "Attached.")
+    assert "bcc" not in draft, "unset fields are left out, not sent as null"
+    [attached] = draft["attachments"]
+    assert (attached["filename"], attached["mimeType"]) == ("report.txt", "text/plain")
+    assert base64.b64decode(attached["content"]) == b"figures"
+
+
+def test_googles_refusal_reaches_the_model_as_words(gmail) -> None:
+    gmail.fail["get_thread"] = (403, "The caller does not have permission")
+
+    said = json.loads(gmail.tools["get_gmail_thread"].invoke({"thread_id": "t1"}))
+
+    assert (said["ok"], said["error"]) == (False, "refused")
+    assert "Reconnect Google" in said["detail"]
+
+
+def test_no_gmail_tools_without_googles_gmail_access(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path))
+    FakeGoogleWorkspace().install(monkeypatch, granted=("calendar",))
+
+    assert GmailTool().as_langchain_tools() == []

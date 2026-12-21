@@ -35,7 +35,7 @@ _REPLY_LIMIT = 1_500
 _TEACH_CATEGORIES = {"answer": "wrong_answer", "json_answer": "wrong_answer", "file": "wrong_tool_or_step",
                      "app_state": "wrong_tool_or_step", "code_tests": "wrong_answer"}
 _GUARDED = frozenset({"workspace_move_file", "workspace_file_delete", "delete_memory", "task_delete",
-                      "tracker_delete", "delete_calendar_event", "move_calendar_event"})
+                      "tracker_delete", "delete_calendar_event"})
 
 
 @dataclass(frozen=True)

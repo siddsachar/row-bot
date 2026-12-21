@@ -41,10 +41,11 @@ LEGACY = {"google": ("gmail/token.json", "calendar/token.json"), "google_client"
 MAX_BYTES = 64 * 1024
 # One X account's sign-in: ``x:`` and its numeric user ID.
 X_ACCOUNT = re.compile(r"^x:[0-9]{1,20}$")
-# What Row-Bot's one Google sign-in asks for: Gmail's and Calendar's scopes (their tools' own constants).
-GOOGLE_SCOPES = ("https://mail.google.com/", "https://www.googleapis.com/auth/calendar")
-# The tool each of those scopes serves; Google lets the person allow one and untick the other.
-GOOGLE_TOOLS = {"gmail": GOOGLE_SCOPES[0], "calendar": GOOGLE_SCOPES[1]}
+# What Row-Bot's one Google sign-in asks for when the person chose no other products: Gmail's and Calendar's
+# scopes. The products and their scopes are ``google_mcp.PRODUCTS``; Google lets the person untick any of them.
+GOOGLE_SCOPES = ("https://www.googleapis.com/auth/gmail.readonly", "https://www.googleapis.com/auth/gmail.compose",
+                 "https://www.googleapis.com/auth/calendar.events",
+                 "https://www.googleapis.com/auth/calendar.calendarlist.readonly")
 # When Google said a sign-in's refresh token ends (its ``refresh_token_expires_in``, given for a client in Testing),
 # kept beside the grant; absent when Google said nothing.
 GOOGLE_ENDS = "row_bot_refresh_ends_at"
@@ -284,21 +285,26 @@ def saved_sign_ins() -> list[str]:
         google = _parse(_stored("google")) or {}
         x = any(_parse(_stored(name)) for name in ("x", *(f"x:{account.id}" for account in x_accounts.listed())))
         outlook = _parse(_stored("microsoft")) is not None
-    names = [name for name, scope in (("Gmail", GOOGLE_SCOPES[0]), ("Google Calendar", GOOGLE_SCOPES[1]))
-             if google and _covers(google, (scope,))]
+    from row_bot import google_mcp
+
+    names = [google_mcp.PRODUCTS[key].name for key in _granted(google)] if google else []
     return names + (["X"] if x else []) + (["Outlook"] if outlook else [])
 
 
-def google_covers(scopes: Iterable[str]) -> bool:
-    """Whether Google's saved sign-in serves an app needing these scopes (Gmail's or Calendar's)."""
-    info = read("google")
-    return info is not None and _covers(info, scopes)
+def _granted(value: dict) -> list[str]:
+    """The Google products a saved sign-in allows; one that lists no scopes is one of 5.0's, for Gmail and
+    Calendar."""
+    from row_bot import google_mcp
+
+    listed = _scopes(value)
+    return google_mcp.granted_products(listed) if listed else list(google_mcp.DEFAULT_PRODUCTS)
 
 
 def google_granted() -> set[str]:
-    """The tools Google's saved sign-in allows (``gmail``, ``calendar``); empty when there is none."""
+    """The Google products (their tool groups: ``gmail``, ``calendar``, ``google_drive``…) the saved sign-in
+    allows; empty when there is none."""
     info = read("google")
-    return {tool for tool, scope in GOOGLE_TOOLS.items() if info is not None and _covers(info, (scope,))}
+    return set(_granted(info)) if info is not None else set()
 
 
 def google_sign_in_ends_at() -> str | None:
@@ -312,15 +318,15 @@ def state(name: str) -> str:
     """One sign-in's state from its last check or its own expiry: ``connected`` or ``invalid`` while it is as
     its last check left it; otherwise ``not_authenticated`` (none saved), ``expired`` (the access ran out
     and there is no refresh token, or Google's end for the sign-in has passed) or ``saved_unchecked``. A Google
-    sign-in with neither Gmail's nor Calendar's access is ``invalid``: it needs signing in again."""
+    sign-in with no Google product's access is ``invalid``: it needs signing in again."""
     with _LOCK:
         text = _text(name)
         checked = _CHECKS.get(name)
     if text is None:
         return "not_authenticated"
     value = _parse(text) or {}
-    if name == "google" and not any(_covers(value, (scope,)) for scope in GOOGLE_SCOPES):
-        return "invalid"  # Neither Gmail's nor Calendar's access: it needs signing in again.
+    if name == "google" and not _granted(value):
+        return "invalid"  # No Google product's access: it needs signing in again.
     ends = _moment(value.get(GOOGLE_ENDS)) if name == "google" else None
     if ends is not None and ends <= datetime.now(timezone.utc):
         return "expired"  # Google said when it ends this sign-in (a client in Testing), and that has passed.

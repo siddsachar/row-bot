@@ -8,6 +8,10 @@
             "github",
             "gmail",
             "calendar",
+            "google_drive",
+            "google_docs",
+            "google_sheets",
+            "google_tasks",
             "x",
             "outlook_mail",
             "outlook_calendar"
@@ -159,6 +163,18 @@
         "gmail": {
           "$ref": "#/$defs/AccountSettingsItem"
         },
+        "google_docs": {
+          "$ref": "#/$defs/AccountSettingsItem"
+        },
+        "google_drive": {
+          "$ref": "#/$defs/AccountSettingsItem"
+        },
+        "google_sheets": {
+          "$ref": "#/$defs/AccountSettingsItem"
+        },
+        "google_tasks": {
+          "$ref": "#/$defs/AccountSettingsItem"
+        },
         "outlook_calendar": {
           "$ref": "#/$defs/AccountSettingsItem"
         },
@@ -174,6 +190,10 @@
         "github",
         "gmail",
         "calendar",
+        "google_drive",
+        "google_docs",
+        "google_sheets",
+        "google_tasks",
         "x",
         "outlook_mail",
         "outlook_calendar"

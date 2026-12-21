@@ -24,7 +24,8 @@ logger = logging.getLogger(__name__)
 MAX_AGE = 60.0  # A snapshot older than this is still served, and refreshed in the background.
 
 # Account id -> (name, the chat tools it powers).
-ACCOUNTS = {"github": ("GitHub account", ()), "google": ("Google account", ("gmail", "calendar")),
+ACCOUNTS = {"github": ("GitHub account", ()), "google": ("Google account", ("gmail", "calendar", "google_drive", "google_docs",
+                                                     "google_sheets", "google_tasks")),
             "x": ("X account", ("x",)), "microsoft": ("Outlook account", ("outlook_mail", "outlook_calendar"))}
 # Key-based tools: tool id -> (name, keychain key names, what it does). Named as in Settings › Tools, where the
 # same switch and key are: "Tavily web search" is Row-Bot's own search with a Tavily key, not Tavily's server.

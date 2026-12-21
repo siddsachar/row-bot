@@ -35,7 +35,7 @@ from typing import Any, Callable, Iterable
 from urllib.parse import parse_qs, urlencode, urlparse
 from uuid import UUID
 
-from row_bot import account_tokens, microsoft_account
+from row_bot import account_tokens, google_mcp, microsoft_account
 from row_bot.application.client_platform import ClientPlatformError
 
 logger = logging.getLogger(__name__)
@@ -168,6 +168,9 @@ def read_account_auth(*, account: str, device: Device = Device()) -> dict[str, A
         "app": app,
         # When Google said this sign-in ends (a client in Testing); None when it said nothing.
         "sign_in_ends_at": account_tokens.google_sign_in_ends_at() if account == "google" and signed_in else None,
+        # The Google products the sign-in allows, in Google's order.
+        "products": [key for key in google_mcp.PRODUCTS if key in account_tokens.google_granted()]
+        if account == "google" and signed_in else [],
     }
 
 
@@ -258,6 +261,18 @@ def _install_google_credentials(raw: str, device: Device) -> None:
     registry.set_tool_config("calendar", "credentials_path", "")
 
 
+def google_products(asked: Iterable[str] = ()) -> list[str]:
+    """The Google products a sign-in asks for: those the person chose; else those the saved sign-in allows, so
+    signing in again keeps them; else Gmail and Calendar. Desktop clients get no incremental consent, so adding a
+    product is one sign-in for all of them."""
+    return (google_mcp.chosen(asked) or google_mcp.chosen(account_tokens.google_granted())
+            or list(google_mcp.DEFAULT_PRODUCTS))
+
+
+def _google_scope(job: dict[str, Any]) -> str:
+    return " ".join(google_mcp.scopes_for(job.get("products") or google_products()))
+
+
 def _google_flow(job: dict[str, Any]) -> dict:
     """Sign in to Google in this computer's browser: PKCE, returning to a loopback address that accepts only this
     sign-in's one-time state. The address may also be pasted into this computer's browser from another device's,
@@ -273,7 +288,7 @@ def _google_flow(job: dict[str, Any]) -> dict:
     def page(redirect: str) -> str:
         return GOOGLE_AUTH_URI + "?" + urlencode({
             "response_type": "code", "client_id": client["client_id"], "redirect_uri": redirect,
-            "scope": " ".join(account_tokens.GOOGLE_SCOPES), "state": state,
+            "scope": _google_scope(job), "state": state,
             "code_challenge": challenge, "code_challenge_method": "S256",
             "access_type": "offline", "prompt": "consent",  # A refresh token every time: the sign-in lasts.
         })
@@ -281,7 +296,7 @@ def _google_flow(job: dict[str, Any]) -> dict:
     answer, redirect = _loopback(job, state, page, host="127.0.0.1", name="Google")
     if not answer.get("code"):
         raise PermissionError("Google didn't allow the sign-in")
-    link = {"client": client, "redirect_uri": redirect, "verifier": verifier}
+    link = {"client": client, "redirect_uri": redirect, "verifier": verifier, "scope": _google_scope(job)}
     with _token_client() as http:
         return _google_tokens(link, answer["code"], http)
 
@@ -396,7 +411,7 @@ def _token_client() -> Any:
     return httpx.Client(timeout=15, follow_redirects=False)
 
 
-def _link(account: str, callback: str) -> tuple[dict[str, Any], str]:
+def _link(account: str, callback: str, products: Iterable[str] = ()) -> tuple[dict[str, Any], str]:
     """A sign-in for this device's browser: what its callback needs, and the provider's page."""
     client = _client(account)
     if not client["client_id"] or not client["client_secret"]:
@@ -407,7 +422,7 @@ def _link(account: str, callback: str) -> tuple[dict[str, Any], str]:
     if account == "google":
         url = GOOGLE_AUTH_URI + "?" + urlencode({
             "response_type": "code", "client_id": client["client_id"], "redirect_uri": callback,
-            "scope": " ".join(account_tokens.GOOGLE_SCOPES), "state": state,
+            "scope": _google_scope({"products": list(products)}), "state": state,
             "code_challenge": challenge, "code_challenge_method": "S256",
             "access_type": "offline", "prompt": "consent",  # A refresh token every time: the sign-in lasts.
         })
@@ -415,6 +430,7 @@ def _link(account: str, callback: str) -> tuple[dict[str, Any], str]:
         from row_bot.tools.x_tool import _authorization_url
         url = _authorization_url(client["client_id"], callback, state, challenge)
     return {"state": state, "verifier": verifier, "redirect_uri": callback, "client": client,
+            "scope": _google_scope({"products": list(products)}) if account == "google" else "",
             "created": time.monotonic(), "used": False}, url
 
 
@@ -428,10 +444,11 @@ def _google_tokens(link: dict[str, Any], code: str, http: Any) -> dict[str, Any]
     }, headers={"Accept": "application/json"})
     response.raise_for_status()
     payload = response.json()
-    granted = str(payload.get("scope") or " ".join(account_tokens.GOOGLE_SCOPES)).split()
-    # A refresh token and Gmail's or Calendar's access (or both): Google lets the person untick either.
+
+    granted = str(payload.get("scope") or link.get("scope") or "").split()
+    # A refresh token and at least one product's access: Google lets the person untick any of them.
     if (not payload.get("access_token") or not payload.get("refresh_token")
-            or not set(account_tokens.GOOGLE_SCOPES) & set(granted)):
+            or not google_mcp.granted_products(granted)):
         raise ValueError("incomplete Google grant")
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     expiry = now + timedelta(seconds=int(payload.get("expires_in") or 3600))
@@ -496,7 +513,8 @@ def _expire() -> None:
 # What an account's setup reviews (Google's: "Gmail and Calendar. Sending and changes always ask
 # first."): its first sign-in turns that access on, so the account reads Connected, not Off (F29).
 # A sign-in that replaces one keeps the switches as the person left them.
-_REVIEWED_ACCESS = {"google": ("gmail", "calendar"), "microsoft": ("outlook_mail", "outlook_calendar"),
+_REVIEWED_ACCESS = {"google": ("gmail", "calendar", "google_drive", "google_docs", "google_sheets", "google_tasks"),
+                    "microsoft": ("outlook_mail", "outlook_calendar"),
                     "x": ("x",)}
 
 
@@ -533,21 +551,24 @@ def _save_sign_in(account: str, token: dict) -> str:
         message = f"Connected {handle} on X."
     else:
         first = account_tokens.read(account) is None
+        before = account_tokens.google_granted() if account == "google" and not first else set()
         account_tokens.write(account, token)  # Keychain only; a failure keeps the old sign-in.
         account_tokens.record_check(account, "valid")  # The provider has just issued it.
-        if first:
-            _turn_on(account)
+        if first or account == "google":
+            _turn_on(account, keep=before)
         message = "Account authorization saved."
     recheck_account(account)  # Monitor's kept check of this sign-in follows at once, not at the next diagnosis.
     return message
 
 
-def _turn_on(account: str) -> None:
+def _turn_on(account: str, keep: set[str] = frozenset()) -> None:
+    """Turn on what a sign-in newly allows. ``keep``: what the sign-in it replaced already allowed, whose switches
+    stay as the person left them; a Google product added by this sign-in is turned on, as the person just chose it."""
     from row_bot.tools import registry
     granted = account_tokens.google_granted() if account == "google" else None
     for tool in _REVIEWED_ACCESS.get(account, ()):
-        if granted is not None and tool not in granted:
-            continue  # Google let the person untick it: it stays off until they allow it.
+        if (granted is not None and tool not in granted) or tool in keep:
+            continue  # Google let the person untick it (off until they allow it), or the person's own switch.
         try:
             registry.set_enabled(tool, True)
         except Exception:
@@ -641,12 +662,13 @@ def execute_account_auth(
     *, owner_id: str, command_id: str, account: str, action: str,
     expected_revision: str, confirmed: bool = False, credentials_json: str = "",
     validate: Callable[[], None] = lambda: None, device: Device = Device(), x_account: str = "",
+    products: Iterable[str] = (),
 ) -> dict[str, Any]:
     """Accept an exact one-shot account action; OAuth runs in a background job or waits for its callback.
 
     X has several accounts: ``start`` adds one (or signs one in again), ``disconnect`` removes the one
     ``x_account`` names (its numeric ID; "" for the sign-in from before 5.3 not yet named) and leaves
-    the others, and ``check`` checks them all.
+    the others, and ``check`` checks them all. Google's ``start`` signs in for ``products`` (``google_products``).
     """
     try:
         if str(UUID(command_id)) != command_id:
@@ -678,6 +700,8 @@ def execute_account_auth(
             raise ClientPlatformError("account_confirmation_required")
         if action == "import_credentials" and account not in {"google", "microsoft"}:
             raise ClientPlatformError("invalid_account_command")
+        if products and (account != "google" or action != "start"):
+            raise ClientPlatformError("invalid_account_command")
         if x_account and (account != "x" or action != "disconnect" or not x_account.isdigit()):
             raise ClientPlatformError("invalid_account_command")
         if account == "x" and action == "disconnect" and not _x_listed(x_account):
@@ -689,11 +713,12 @@ def execute_account_auth(
                 _JOBS.pop(finished)
         job = {"owner_id": owner_id, "command_id": command_id, "account": account, "action": action,
                "expected_revision": expected_revision, "x_account": x_account, "cancelled": False, "receipt": None,
-               "validate": validate, "device": device, "stop": Event()}
+               "validate": validate, "device": device, "stop": Event(),
+               "products": google_products(products) if account == "google" else []}
         _JOBS[key] = job
     try:
         if action == "start" and current["sign_in"] == "link":
-            link, url = _link(account, public_callback(account, device.public_origins))
+            link, url = _link(account, public_callback(account, device.public_origins), job["products"])
             with _LOCK:
                 job["link"] = link
                 job["receipt"] = _receipt(command_id, account, action, "running",

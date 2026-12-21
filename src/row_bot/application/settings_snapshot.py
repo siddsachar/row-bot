@@ -20,7 +20,7 @@ import sys
 import time
 from typing import Any
 
-from row_bot import account_tokens, server_memory, x_accounts
+from row_bot import account_tokens, google_mcp, server_memory, x_accounts
 from row_bot.data_paths import get_row_bot_data_dir
 from row_bot.hosting import hosted_by, trial
 
@@ -1647,9 +1647,12 @@ def _accounts(
     gmail_ops = _strings(gmail.get("selected_operations")) or list(
         _GMAIL_DEFAULT_OPERATIONS
     )
-    calendar_ops = _strings(calendar.get("selected_operations")) or list(
-        _CALENDAR_DEFAULT_OPERATIONS
-    )
+    # Moving an event between calendars went in 5.6: Google's Calendar server has no such tool.
+    calendar_ops = [
+        name
+        for name in _strings(calendar.get("selected_operations"))
+        if name != "move_calendar_event"
+    ] or list(_CALENDAR_DEFAULT_OPERATIONS)
     read_ops = _strings(x_config.get("read_operations")) or list(_X_READ_OPERATIONS)
     post_ops = _strings(x_config.get("post_operations")) or list(_X_POST_OPERATIONS)
     engage_ops = _strings(x_config.get("engage_operations")) or list(
@@ -1684,6 +1687,24 @@ def _accounts(
             authentication_state=_google("calendar"),
             operations=calendar_ops,
         ),
+        # Google's other products: their actions are Google MCP tools, the risky ones off until chosen.
+        **{
+            product: _account(
+                account_id=product,
+                enabled=_enabled(product, tools, registered),
+                configured=google_client,
+                authentication_state=_google(product),
+                operations=[
+                    name
+                    for name in _strings(
+                        _mapping(tool_configs.get(product)).get("selected_operations")
+                    )
+                    if name in operations
+                ]
+                or [name for name, kind in operations.items() if kind != "high"],
+            )
+            for product, operations in google_mcp.OPERATIONS.items()
+        },
         "x": _account(
             account_id="x",
             enabled=_enabled("x", tools, registered),

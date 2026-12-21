@@ -349,6 +349,10 @@ const snapshot = {
       account_id: 'outlook_calendar',
       enabled: false,
     },
+    google_drive: { ...account, account_id: 'google_drive', enabled: false },
+    google_docs: { ...account, account_id: 'google_docs', enabled: false },
+    google_sheets: { ...account, account_id: 'google_sheets', enabled: false },
+    google_tasks: { ...account, account_id: 'google_tasks', enabled: false },
   },
   utilities: {
     availability: 'available',

@@ -190,6 +190,10 @@ it('copies the X callback address from its connect sheet', async () => {
           },
           outlook_mail: { ...account, account_id: 'outlook_mail' },
           outlook_calendar: { ...account, account_id: 'outlook_calendar' },
+          google_drive: { ...account, account_id: 'google_drive' },
+          google_docs: { ...account, account_id: 'google_docs' },
+          google_sheets: { ...account, account_id: 'google_sheets' },
+          google_tasks: { ...account, account_id: 'google_tasks' },
         }}
       />
     </MemoryRouter>,

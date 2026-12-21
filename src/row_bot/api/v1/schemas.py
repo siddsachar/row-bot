@@ -1330,7 +1330,10 @@ class XAccountSummary(WireModel):
 
 
 class AccountSettingsItem(WireModel):
-    account_id: Literal["github", "gmail", "calendar", "x", "outlook_mail", "outlook_calendar"]
+    account_id: Literal[
+        "github", "gmail", "calendar", "google_drive", "google_docs", "google_sheets", "google_tasks",
+        "x", "outlook_mail", "outlook_calendar",
+    ]
     enabled: bool | None
     configured: bool
     authentication_state: Literal[
@@ -1372,6 +1375,11 @@ class AccountSettingsSnapshot(WireModel):
     github: AccountSettingsItem
     gmail: AccountSettingsItem
     calendar: AccountSettingsItem
+    # Google's other products (G2), through the same Google sign-in: off until the person chooses them.
+    google_drive: AccountSettingsItem
+    google_docs: AccountSettingsItem
+    google_sheets: AccountSettingsItem
+    google_tasks: AccountSettingsItem
     x: AccountSettingsItem
     # Outlook's mail and calendar: one Microsoft sign-in through the person's own app registration.
     outlook_mail: AccountSettingsItem
@@ -1414,6 +1422,9 @@ class GitHubAccessReceipt(WireModel):
     snapshot: GitHubAccessSnapshot
 
 
+GoogleProduct = Literal["gmail", "calendar", "google_drive", "google_docs", "google_sheets", "google_tasks"]
+
+
 class AccountAuthSnapshot(WireModel):
     schema_version: Literal[1]
     account: Literal["google", "x", "microsoft"]
@@ -1447,6 +1458,8 @@ class AccountAuthSnapshot(WireModel):
     app: Literal["row_bot", "own"] | None = None
     # When Google said its sign-in ends (ISO, UTC): a client in Testing. None when it said nothing.
     sign_in_ends_at: str | None = Field(default=None, max_length=40)
+    # The Google products the sign-in allows (Google's only).
+    products: list[GoogleProduct] = Field(default_factory=list, max_length=6)
 
 
 class AccountAuthCommand(WireModel):
@@ -1458,6 +1471,8 @@ class AccountAuthCommand(WireModel):
     credentials_json: str = Field(default="", max_length=65536)
     # X's disconnect removes one account (N7): its numeric ID ("" is the sign-in from before 5.3 not yet named).
     x_account: str = Field(default="", pattern=r"^[0-9]{0,20}$")
+    # Google's start: the products to sign in for (empty keeps what is allowed now).
+    products: list[GoogleProduct] = Field(default_factory=list, max_length=6)
 
 
 class AccountAuthReceipt(WireModel):

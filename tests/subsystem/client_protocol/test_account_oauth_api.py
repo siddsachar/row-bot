@@ -286,7 +286,10 @@ _X_CALLBACK = _ORIGIN + "/api/v1/accounts/x/auth/callback"
 _WEB = {"web": {"client_id": "fixture-web-client", "client_secret": "fixture-web-secret",
                 "auth_uri": "https://accounts.google.com/o/oauth2/auth",
                 "token_uri": "https://oauth2.googleapis.com/token", "redirect_uris": [_GOOGLE_CALLBACK]}}
+# What Google grants an earlier sign-in (full Gmail and Calendar), which still serves both; and what a first sign-in
+# asks for now: Gmail's and Calendar's own fewest scopes (G2).
 _GOOGLE_SCOPES = "https://mail.google.com/ https://www.googleapis.com/auth/calendar"
+_GOOGLE_ASKED = " ".join(account_tokens.GOOGLE_SCOPES)
 
 
 def _phone(origins=(_ORIGIN,)):
@@ -381,7 +384,7 @@ def test_a_phone_signs_in_to_google_through_the_public_address(tmp_path, monkeyp
         assert receipt["authorization_url"].startswith("https://accounts.google.com/o/oauth2/auth?")
         assert (page["client_id"], page["redirect_uri"], page["code_challenge_method"]) == (
             "fixture-web-client", _GOOGLE_CALLBACK, "S256")
-        assert (page["scope"], page["access_type"], page["prompt"]) == (_GOOGLE_SCOPES, "offline", "consent")
+        assert (page["scope"], page["access_type"], page["prompt"]) == (_GOOGLE_ASKED, "offline", "consent")
         # The browser Google sends back carries no session, only the one-time state.
         back = browser.get("/api/v1/accounts/google/auth/callback",
                            params={"state": page["state"], "code": "fixture-code"})

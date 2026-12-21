@@ -89,7 +89,10 @@ import ConnectedDataBackup from './DataBackup';
 import ConnectedGitHubAccess, {
   type GitHubAccess,
 } from './GitHubAccessControls';
-import ConnectedAccountAuth, { type AccountAuth } from './AccountAuthControls';
+import ConnectedAccountAuth, {
+  type AccountAuth,
+  type GoogleProducts,
+} from './AccountAuthControls';
 import { ConnectSheet, type ConnectStep } from './ConnectSheet';
 import { DownloadProgress, useSettingsDownload } from './SettingsDownload';
 import { sizeWords } from '../local-runtime/words';
@@ -373,8 +376,23 @@ const operationLabels: Record<string, string> = {
   create_calendar_event: 'Create event',
   create_calendar_events: 'Create multiple events',
   update_calendar_event: 'Update event',
-  move_calendar_event: 'Move event',
   delete_calendar_event: 'Delete event',
+  drive_search_files: 'Search files',
+  drive_read_file: 'Read file',
+  drive_create_file: 'Create file',
+  drive_share_file: 'Share file',
+  drive_trash_file: 'Move file to the bin',
+  docs_read: 'Read document',
+  docs_append_text: 'Add text',
+  docs_replace_text: 'Replace text',
+  sheets_get_values: 'Read cells',
+  sheets_update_values: 'Change cells',
+  sheets_append_rows: 'Add rows',
+  tasks_list: 'List tasks',
+  tasks_list_lists: 'List task lists',
+  tasks_create: 'Add task',
+  tasks_complete: 'Complete task',
+  tasks_delete: 'Delete task',
   x_search: 'Search posts',
   x_read_tweet: 'Read post',
   x_timeline: 'Home timeline',
@@ -5176,7 +5194,6 @@ function AccessSwitch({
   help,
   value,
   lists,
-  unavailable,
 }: {
   mutation: SettingsMutationIO;
   field: string;
@@ -5184,8 +5201,6 @@ function AccessSwitch({
   help: string;
   value: boolean | null;
   lists: { field: string; label: string; value: string[]; options: string[] }[];
-  /** Why it can't be turned on yet (no switch then), as Google's partial grant. */
-  unavailable?: string;
 }) {
   const [choosing, setChoosing] = useState(false);
   const total = lists.reduce((sum, list) => sum + list.options.length, 0);
@@ -5211,14 +5226,7 @@ function AccessSwitch({
   );
   return (
     <>
-      {unavailable ? (
-        <SettingsItem
-          sub
-          label={label}
-          help={help}
-          status={<StatusLine>{unavailable}</StatusLine>}
-        />
-      ) : value === null ? (
+      {value === null ? (
         <SettingsItem sub label={label} help={help} status={status} />
       ) : (
         <SwitchSetting
@@ -5404,26 +5412,132 @@ function GitHubAccount({
   );
 }
 
+/**
+ * Google's products through Google's own servers (G2): one Google sign-in
+ * allows those chosen, and each has its own switch and actions. Services are
+ * the Google Cloud services the product's server needs turned on.
+ */
+type GoogleProduct = GoogleProducts[number];
+
+const GOOGLE_PRODUCTS: {
+  key: GoogleProduct;
+  name: string;
+  help: string;
+  options: string[];
+  services: string[];
+}[] = [
+  {
+    key: 'gmail',
+    name: 'Gmail',
+    help: 'Search, read and draft email. Sending always asks first.',
+    options: [
+      'search_gmail',
+      'get_gmail_message',
+      'get_gmail_thread',
+      'create_gmail_draft',
+      'send_gmail_message',
+    ],
+    services: ['gmailmcp.googleapis.com', 'gmail.googleapis.com'],
+  },
+  {
+    key: 'calendar',
+    name: 'Calendar',
+    help: 'See and add events. Changing or deleting asks first.',
+    options: [
+      'get_current_datetime',
+      'search_events',
+      'create_calendar_event',
+      'create_calendar_events',
+      'update_calendar_event',
+      'delete_calendar_event',
+    ],
+    services: ['calendarmcp.googleapis.com', 'calendar-json.googleapis.com'],
+  },
+  {
+    key: 'google_drive',
+    name: 'Drive',
+    help: 'Search, read and add files. Sharing and the bin always ask first.',
+    options: [
+      'drive_search_files',
+      'drive_read_file',
+      'drive_create_file',
+      'drive_share_file',
+      'drive_trash_file',
+    ],
+    services: ['drivemcp.googleapis.com', 'drive.googleapis.com'],
+  },
+  {
+    key: 'google_docs',
+    name: 'Docs',
+    help: 'Read and edit documents. Edits ask first.',
+    options: ['docs_read', 'docs_append_text', 'docs_replace_text'],
+    services: ['docsmcp.googleapis.com', 'docs.googleapis.com'],
+  },
+  {
+    key: 'google_sheets',
+    name: 'Sheets',
+    help: 'Read and change spreadsheets. Changes ask first.',
+    options: [
+      'sheets_get_values',
+      'sheets_update_values',
+      'sheets_append_rows',
+    ],
+    services: ['sheetsmcp.googleapis.com', 'sheets.googleapis.com'],
+  },
+  {
+    key: 'google_tasks',
+    name: 'Tasks',
+    help: 'See, add and finish tasks. Deleting always asks first.',
+    options: [
+      'tasks_list',
+      'tasks_list_lists',
+      'tasks_create',
+      'tasks_complete',
+      'tasks_delete',
+    ],
+    services: ['tasksmcp.googleapis.com'],
+  },
+];
+
+/** "Gmail", "Gmail and Calendar", "Gmail, Calendar and Drive". */
+function listed(names: string[]): string {
+  return names.length < 2
+    ? names.join('')
+    : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+}
+
+/** Google Cloud's page that turns on these products' services in the person's own project. */
+function googleServicesLink(products: GoogleProduct[]): string {
+  const services = GOOGLE_PRODUCTS.filter((product) =>
+    products.includes(product.key),
+  ).flatMap((product) => product.services);
+  return `https://console.cloud.google.com/flows/enableapi?apiid=${services.join(',')}`;
+}
+
 function GoogleAccount({
-  gmail,
-  calendar,
+  accounts,
   mutation,
   auth,
 }: {
-  gmail: AccountItem;
-  calendar: AccountItem;
+  accounts: SettingsSnapshot['accounts'];
   mutation: SettingsMutationIO;
   auth: AccountAuth | null;
 }) {
-  const state = accountState([
-    gmail.authentication_state,
-    calendar.authentication_state,
-  ]);
-  const configured = gmail.configured || calendar.configured;
+  const items = GOOGLE_PRODUCTS.map((product) => ({
+    ...product,
+    item: accounts[product.key],
+  }));
+  const state = accountState(
+    items
+      .filter(({ key }) => key === 'gmail' || key === 'calendar')
+      .map(({ item }) => item.authentication_state),
+  );
+  const configured = items.some(({ item }) => item.configured);
   const usable = auth && auth.snapshot;
   // Row-Bot's public callback, when this device signs in through it: Google
   // allows it only for a Web application client that lists it.
-  const redirect = gmail.callback_url ?? calendar.callback_url ?? null;
+  const redirect =
+    items.find(({ item }) => item.callback_url)?.item.callback_url ?? null;
   const wrongClient =
     auth?.snapshot?.sign_in_blocker === 'desktop_client' ||
     auth?.snapshot?.sign_in_blocker === 'redirect_not_listed';
@@ -5432,24 +5546,37 @@ function GoogleAccount({
   // A client saved here this visit: after an ended Testing sign-in, signing
   // in leads only once step 2 has a new client (the fix comes first).
   const [newClient, setNewClient] = useState(false);
-  // Google lets the person untick Gmail or Calendar: the one left out.
-  const missing = !signedIn(state)
-    ? ''
-    : gmail.authentication_state === 'not_authenticated'
-      ? 'Gmail'
-      : calendar.authentication_state === 'not_authenticated'
-        ? 'Calendar'
-        : '';
-  const allowed = missing === 'Gmail' ? 'Calendar' : 'Gmail';
+  // What the sign-in allows: Google lets the person untick any product.
+  const allowed = signedIn(state)
+    ? items.filter(({ item }) =>
+        signedIn(accountState([item.authentication_state])),
+      )
+    : [];
+  const allowedKeys = allowed.map(({ key }) => key);
+  // What the next sign-in asks for: what is allowed now, else Gmail and Calendar.
+  const [chosen, setChosen] = useState<GoogleProduct[] | null>(null);
+  const asking: GoogleProduct[] =
+    chosen ?? (allowedKeys.length ? allowedKeys : ['gmail', 'calendar']);
+  const asked = (product: GoogleProduct) =>
+    asking.includes(product)
+      ? asking.filter((key) => key !== product)
+      : GOOGLE_PRODUCTS.map(({ key }) => key).filter(
+          (key) => key === product || asking.includes(key),
+        );
   // When Google said the sign-in ends: a client still in Testing.
   const ends = parseTimestamp(auth?.snapshot?.sign_in_ends_at ?? null);
   const ended = Boolean(ends && ends.getTime() <= Date.now());
   const endsOn = ends ? absoluteTime(ends) : '';
   const testing =
     'Google ends sign-ins from a client in Testing after 7 days. A Personal mode client (step 1) doesn’t need that.';
-  // Google left one out: its access can't be turned on until it is allowed.
-  const notAllowed = (app: string) =>
-    missing === app ? `Google wasn’t allowed ${app}` : undefined;
+  const names = listed(allowed.map(({ name }) => name));
+  // Signing in again for one more product keeps those allowed now.
+  const allow = (product: GoogleProduct) =>
+    auth?.signInFor(
+      GOOGLE_PRODUCTS.map(({ key }) => key).filter(
+        (key) => key === product || allowedKeys.includes(key),
+      ),
+    );
   return (
     <AccountRow
       anchor="google"
@@ -5458,32 +5585,17 @@ function GoogleAccount({
       tone="5"
       state={state}
       meta={
-        state === 'reconnect' && ended ? (
-          `Google ended this sign-in on ${endsOn}: its client is in Testing, and Google ends those after 7 days. Make a Personal mode client (step 1), then sign in once more.`
-        ) : state === 'reconnect' ? (
-          'Gmail and Calendar · the sign-in expired or was turned down'
-        ) : missing ? (
-          <>
-            {allowed} only · Google wasn’t allowed {missing}.{' '}
-            {usable && auth.canSignIn && (
-              <Button
-                className="settings-link"
-                disabled={auth.locked}
-                onClick={auth.start}
-              >
-                Allow {missing} too
-              </Button>
-            )}
-          </>
-        ) : ends && signedIn(state) ? (
-          `Gmail and Calendar · this sign-in ends on ${endsOn}. ${testing}`
-        ) : state === 'unchecked' ? (
-          'Gmail and Calendar · signed in; Check confirms it works'
-        ) : signedIn(state) ? (
-          'Gmail and Calendar'
-        ) : (
-          'Gmail and Calendar. Sending and changes always ask first.'
-        )
+        state === 'reconnect' && ended
+          ? `Google ended this sign-in on ${endsOn}: its client is in Testing, and Google ends those after 7 days. Make a Personal mode client (step 1), then sign in once more.`
+          : state === 'reconnect'
+            ? 'Google · the sign-in expired or was turned down'
+            : ends && signedIn(state)
+              ? `${names} · this sign-in ends on ${endsOn}. ${testing}`
+              : state === 'unchecked'
+                ? `${names} · signed in; Check confirms it works`
+                : signedIn(state)
+                  ? names
+                  : 'Gmail, Calendar, Drive, Docs, Sheets and Tasks. Sending, sharing and deleting always ask first.'
       }
       actions={
         usable && (
@@ -5492,7 +5604,11 @@ function GoogleAccount({
             state={state}
             locked={auth.locked}
             onCheck={auth.check}
-            onReconnect={configured && auth.canSignIn ? auth.start : undefined}
+            onReconnect={
+              configured && auth.canSignIn
+                ? () => auth.signInFor(asking)
+                : undefined
+            }
             onDisconnect={auth.disconnect}
             nextInGuide={ended}
           />
@@ -5584,8 +5700,35 @@ function GoogleAccount({
           ),
         },
         {
+          id: 'products',
+          text: 'Choose what Row-Bot may use, then turn on Google’s servers for it in your project.',
+          note: 'Row-Bot reaches Google only through Google’s own servers for these.',
+          link: asking.length
+            ? {
+                href: googleServicesLink(asking),
+                label: 'Turn on in Google Cloud',
+              }
+            : undefined,
+          done: signedIn(state) && !ended,
+          children: usable && (
+            <div className="settings-choice-grid" aria-label="Google products">
+              {GOOGLE_PRODUCTS.map((product) => (
+                <label className="check-field" key={product.key}>
+                  <input
+                    type="checkbox"
+                    checked={asking.includes(product.key)}
+                    disabled={auth.locked}
+                    onChange={() => setChosen(asked(product.key))}
+                  />
+                  {product.name}
+                </label>
+              ))}
+            </div>
+          ),
+        },
+        {
           id: 'authenticate',
-          text: 'Sign in with Google in your browser, and allow Gmail and Calendar.',
+          text: 'Sign in with Google in your browser, and allow what you chose.',
           done: signedIn(state) && !ended,
           children:
             usable &&
@@ -5594,8 +5737,8 @@ function GoogleAccount({
                 <Button
                   variant={ended && !newClient ? undefined : 'primary'}
                   className="small"
-                  disabled={auth.locked || !configured}
-                  onClick={auth.start}
+                  disabled={auth.locked || !configured || !asking.length}
+                  onClick={() => auth.signInFor(asking)}
                 >
                   Sign in with Google
                 </Button>
@@ -5607,56 +5750,62 @@ function GoogleAccount({
       ]}
     >
       {/* What Row-Bot may do comes once there is an account: until then the guide is the one next step. */}
-      {state !== 'not_connected' && (
-        <>
-          <AccessSwitch
-            mutation={mutation}
-            field="gmail.enabled"
-            label="Gmail access"
-            help="Search, read and draft email. Sending always asks first."
-            value={gmail.enabled}
-            unavailable={notAllowed('Gmail')}
-            lists={[
-              {
-                field: 'gmail.operations',
-                label: 'Gmail actions',
-                value: gmail.operations,
-                options: [
-                  'search_gmail',
-                  'get_gmail_message',
-                  'get_gmail_thread',
-                  'create_gmail_draft',
-                  'send_gmail_message',
-                ],
-              },
-            ]}
-          />
-          <AccessSwitch
-            mutation={mutation}
-            field="calendar.enabled"
-            label="Calendar access"
-            help="See and add events. Moving or deleting asks first."
-            value={calendar.enabled}
-            unavailable={notAllowed('Calendar')}
-            lists={[
-              {
-                field: 'calendar.operations',
-                label: 'Calendar actions',
-                value: calendar.operations,
-                options: [
-                  'get_current_datetime',
-                  'search_events',
-                  'create_calendar_event',
-                  'create_calendar_events',
-                  'update_calendar_event',
-                  'move_calendar_event',
-                  'delete_calendar_event',
-                ],
-              },
-            ]}
-          />
-        </>
-      )}
+      {/* A lapsed sign-in shows Gmail, Calendar and whatever is on, as they were. */}
+      {state !== 'not_connected' &&
+        items
+          .filter(
+            ({ key, item }) =>
+              signedIn(state) ||
+              key === 'gmail' ||
+              key === 'calendar' ||
+              item.enabled,
+          )
+          .map((product) =>
+            allowedKeys.includes(product.key) || !signedIn(state) ? (
+              <AccessSwitch
+                key={product.key}
+                mutation={mutation}
+                field={`${product.key}.enabled`}
+                label={`${product.name} access`}
+                help={product.help}
+                value={product.item.enabled}
+                lists={[
+                  {
+                    field: `${product.key}.operations`,
+                    label: `${product.name} actions`,
+                    value: product.item.operations,
+                    options: product.options,
+                  },
+                ]}
+              />
+            ) : (
+              <SettingsItem
+                key={product.key}
+                sub
+                label={`${product.name} access`}
+                help={product.help}
+                status={
+                  <StatusLine
+                    action={
+                      usable &&
+                      auth.canSignIn && (
+                        <Button
+                          className="settings-link"
+                          aria-label={`Allow ${product.name} in your Google sign-in`}
+                          disabled={auth.locked || !configured}
+                          onClick={() => allow(product.key)}
+                        >
+                          Allow
+                        </Button>
+                      )
+                    }
+                  >
+                    Not in your Google sign-in
+                  </StatusLine>
+                }
+              />
+            ),
+          )}
     </AccountRow>
   );
 }
@@ -6186,20 +6335,14 @@ export function AccountsSnapshotPanel({
           <ConnectedAccountAuth account="google" onChanged={changed}>
             {(auth) => (
               <GoogleAccount
-                gmail={snapshot.gmail}
-                calendar={snapshot.calendar}
+                accounts={snapshot}
                 mutation={mutation}
                 auth={auth}
               />
             )}
           </ConnectedAccountAuth>
         ) : (
-          <GoogleAccount
-            gmail={snapshot.gmail}
-            calendar={snapshot.calendar}
-            mutation={mutation}
-            auth={null}
-          />
+          <GoogleAccount accounts={snapshot} mutation={mutation} auth={null} />
         )}
         {!shown('x') ? null : showActions ? (
           <ConnectedAccountAuth account="x" onChanged={changed}>

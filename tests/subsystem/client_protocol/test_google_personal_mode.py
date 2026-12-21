@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from row_bot import account_tokens
+from row_bot import account_tokens, google_mcp
 from row_bot.application import client_account_oauth as owner
 from row_bot.application.client_platform import ClientPlatformError
 from tests.subsystem.client_protocol.test_account_oauth_api import (
@@ -22,7 +22,8 @@ from tests.subsystem.client_protocol.test_protocol_security import bootstrap, cl
 
 pytestmark = [pytest.mark.subsystem, pytest.mark.platform]
 
-GMAIL, CALENDAR = account_tokens.GOOGLE_SCOPES
+GMAIL, CALENDAR, DRIVE, TASKS = (" ".join(google_mcp.PRODUCTS[key].scopes)
+                                 for key in ("gmail", "calendar", "google_drive", "google_tasks"))
 PASTED = {"client_id": "123456789012-abcdefghijklmnop0123456789.apps.googleusercontent.com",
           "client_secret": "GOCSPX-fixture_Secret-0123"}
 WEEK = 604799  # What Google says of a refresh token from a client in Testing.
@@ -63,13 +64,13 @@ def _browser(pages: list[str], *, forged_first: bool = False):
     return open_
 
 
-def _sign_in_here(monkeypatch, respond, *, forged_first=False):
+def _sign_in_here(monkeypatch, respond, *, forged_first=False, products=()):
     pages: list[str] = []
     seen = _provider(monkeypatch, respond)
     monkeypatch.setattr(owner, "Thread", ImmediateThread)
     monkeypatch.setattr(owner, "_open_browser", _browser(pages, forged_first=forged_first))
     snapshot = owner.read_account_auth(account="google")
-    started = owner.execute_account_auth(**_command(snapshot, "start"))
+    started = owner.execute_account_auth(**_command(snapshot, "start"), products=products)
     finished = owner.read_account_auth_receipt(owner_id="local", command_id=started["command_id"])
     return finished, pages, seen
 
@@ -153,6 +154,35 @@ def test_a_grant_google_let_the_person_narrow_keeps_what_was_allowed_and_turns_o
         accounts = local.get("/api/v1/settings/snapshot", headers=headers).json()["accounts"]
     assert accounts["gmail"]["authentication_state"] == "connected"
     assert accounts["calendar"]["authentication_state"] == "not_authenticated"  # Its "Allow Calendar too".
+
+
+def test_one_sign_in_asks_for_the_products_chosen_and_adding_one_keeps_the_rest_as_they_were(
+        tmp_path, monkeypatch, keychain):
+    """G2: Drive and Tasks join through the same sign-in. Signing in again for one more asks for all of them (a
+    desktop client has no incremental consent), turns on only the new one, and leaves the others as set."""
+    _google_ready(tmp_path, monkeypatch)
+    from row_bot.tools import registry
+    for product in google_mcp.PRODUCTS:
+        registry.set_enabled(product, False)
+    finished, pages, _ = _sign_in_here(monkeypatch, _grant(f"{GMAIL} {DRIVE}"), products=["google_drive", "gmail"])
+    assert _query(pages[0])["scope"] == f"{GMAIL} {DRIVE}"
+    assert finished["snapshot"]["products"] == ["gmail", "google_drive"]
+    assert {product for product in google_mcp.PRODUCTS if registry.is_enabled(product)} == {"gmail", "google_drive"}
+
+    registry.set_enabled("gmail", False)  # The person turned Gmail off.
+    again, pages, _ = _sign_in_here(monkeypatch, _grant(f"{GMAIL} {DRIVE} {TASKS}"),
+                                    products=["gmail", "google_drive", "google_tasks"])
+    assert _query(pages[0])["scope"] == f"{GMAIL} {DRIVE} {TASKS}"
+    assert again["snapshot"]["products"] == ["gmail", "google_drive", "google_tasks"]
+    assert {product for product in google_mcp.PRODUCTS if registry.is_enabled(product)} == {
+        "google_drive", "google_tasks"}
+
+
+def test_products_are_only_for_googles_sign_in(tmp_path, monkeypatch, keychain):
+    _google_ready(tmp_path, monkeypatch)
+    snapshot = owner.read_account_auth(account="google")
+    with pytest.raises(ClientPlatformError, match="invalid_account_command"):
+        owner.execute_account_auth(**_command(snapshot, "check"), products=["gmail"])
 
 
 def test_a_grant_with_neither_gmail_nor_calendar_saves_nothing(tmp_path, monkeypatch, keychain):

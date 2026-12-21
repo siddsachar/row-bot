@@ -1,11 +1,12 @@
 """W21: every Google Calendar change goes through the approval gate, and one that reaches other people is a send.
 
 Turns run through the Agent's real graph and tool-call middleware (``AgentTurns``) with a scripted model; the
-calendar tools are the real ones, offered as the agent offers them (``agent._gate_changes``), on a fake Google
-Calendar service in memory. The reviewer is faked. Creating, changing, moving and deleting ask by the level
+calendar and Gmail tools are the real ones, offered as the agent offers them (``agent._gate_changes``), on a fake of
+Google's MCP servers in memory (G2). The reviewer is faked. Creating, changing, moving and deleting ask by the level
 (the person under Ask, the reviewer first under Auto, nobody under Hands-off, never under Block); inviting
 guests or emailing them an update is the person's own to approve even under Auto, as the card says; reads
-never ask; and the activity log records who decided. Approval behaviour: these stay in the pull request lane.
+never ask; and the activity log records who decided. When Google's own server wants a call confirmed, the person's
+yes on Row-Bot's card answers it; otherwise (Hands-off, the reviewer) the person is asked on a card of its own. Approval behaviour: these stay in the pull request lane.
 """
 
 from __future__ import annotations
@@ -18,7 +19,7 @@ import pytest
 from row_bot import activity_log, approval_review
 from row_bot.approval_review import ReviewVerdict
 from row_bot.tools import calendar_tool, registry
-from tests.helpers.fake_google_calendar import FakeCalendarBackend
+from tests.helpers.fake_google_mcp import FakeGoogleWorkspace
 from tests.helpers.learning_turns import AgentTurns, ScriptedModel, asks, call, says
 
 pytestmark = pytest.mark.subsystem
@@ -36,15 +37,14 @@ TEAM_SYNC = {"id": "ev1", "summary": "Team sync", "location": "Room 4",
 
 @pytest.fixture
 def google(tmp_path, monkeypatch):
-    """Signed in to Google Calendar, with the service faked in memory and today Mon 16 Nov 2026."""
+    """Signed in to Google, with Google's servers faked in memory and today Mon 16 Nov 2026."""
     monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path / "data"))
     (tmp_path / "data").mkdir()
-    backend = FakeCalendarBackend()
+    backend = FakeGoogleWorkspace().install(monkeypatch)
     tool = registry.get_tool("calendar")
-    monkeypatch.setattr(tool, "_build_api_resource", backend.service_factory)
-    monkeypatch.setattr(tool, "has_credentials_file", lambda: True)
-    monkeypatch.setattr(tool, "is_authenticated", lambda: True)
     monkeypatch.setattr(tool, "_get_selected_operations", lambda: list(calendar_tool.ALL_OPERATIONS))
+    gmail = registry.get_tool("gmail")
+    monkeypatch.setattr(gmail, "_get_selected_operations", lambda: ["search_gmail", "send_gmail_message"])
     monkeypatch.setattr(calendar_tool, "_today", lambda zone: date(2026, 11, 16))
     yield backend
     activity_log.flush()
@@ -63,17 +63,23 @@ def reviewer(monkeypatch):
     return seen
 
 
-def _offered(level: str) -> list:
-    """The calendar tools as the agent offers them at this level."""
+def _offered(level: str, name: str = "calendar") -> list:
+    """A tool group's tools as the agent offers them at this level."""
     import row_bot.agent as agent
 
-    tool = registry.get_tool("calendar")
+    tool = registry.get_tool(name)
     return agent._gate_changes(tool.as_langchain_tools(), tool.destructive_tool_names, level)
 
 
-def _turns(monkeypatch, *replies, level: str = "approve", offered_at: str | None = None) -> AgentTurns:
+def _turns(monkeypatch, *replies, level: str = "approve", offered_at: str | None = None,
+           tools: str = "calendar") -> AgentTurns:
     model = ScriptedModel(responses=list(replies), seen=[])
-    return AgentTurns(monkeypatch, model, _offered(offered_at or level), approval_mode=level)
+    return AgentTurns(monkeypatch, model, _offered(offered_at or level, tools), approval_mode=level)
+
+
+def _made(google) -> list[dict]:
+    """What was sent to Google's Calendar server to create."""
+    return [arguments for _product, name, arguments in google.calls if name == "create_event"]
 
 
 def _card(events) -> dict:
@@ -135,7 +141,7 @@ def test_a_create_with_a_guest_asks_with_the_send_card_and_your_no_sends_nothing
     turns.answer(False, events)
     row = _row("c1")
     assert (row["outcome"], row["decided_by"], row["risk"]) == ("denied", "person", "high")
-    assert google.events == {} and google.insert_calls == 0
+    assert google.events == {} and _made(google) == []
 
 
 def test_under_auto_an_invitation_goes_to_you_and_a_plain_event_to_the_reviewer(google, monkeypatch, reviewer):
@@ -195,10 +201,11 @@ def test_an_update_that_emails_guests_asks_with_what_it_will_send(google, monkey
     assert card["description"].splitlines() == [
         "Event: Team sync", "New time: Fri 20 Nov 2026 11:00–11:30 (Europe/London)", "Where: Room 4",
         "Guests: amy@example.test", "Emails guests: Yes"]
-    assert google.calls == []
+    assert [name for _product, name, _arguments in google.calls if name == "update_event"] == []
 
     turns.answer(True, events)
-    assert [(name, kwargs.get("sendUpdates")) for name, kwargs in google.calls] == [("update", "all")]
+    assert [arguments.get("notificationLevel") for _product, name, arguments in google.calls
+            if name == "update_event"] == ["ALL"]
     row = _row("u1")
     assert (row["outcome"], row["decided_by"]) == ("approved_by_you", "person")
 
@@ -218,10 +225,6 @@ def test_cards_for_changes_name_the_event_and_who_hears_of_it(google):
     assert "Emails guests: Yes" in card
     assert calendar_tool.approval_card("delete_calendar_event", {"event_id": "ev1"})[::2] == (
         "Delete “Team sync” Fri 20 Nov 2026 10:00–10:30?", False)
-    assert calendar_tool.approval_card("move_calendar_event", {
-        "event_id": "ev1", "origin_calendar_id": "primary", "destination_calendar_id": "work",
-        "send_updates": "externalOnly"})[::2] == ("Move “Team sync” to the calendar work and tell amy@example.test?",
-                                                  True)
     # An event that can't be read may have guests: emailing them is still the person's to approve.
     assert calendar_tool.approval_card("delete_calendar_event", {"event_id": "gone", "send_updates": "all"})[::2] == (
         "Delete this event and email its guests that it's cancelled?", True)
@@ -233,6 +236,36 @@ def test_cards_for_changes_name_the_event_and_who_hears_of_it(google):
     assert card.splitlines() == [f"Event 1: “Autumn launch sync” today 16:55–17:25 · guests {GUEST}",
                                  "Event 2: “Retro” tomorrow 09:00–09:30"]
     assert json.loads(registry.get_tool("calendar")._get_current_datetime())["ok"] is True  # Reads still run.
+
+
+MAIL = {"to": [GUEST], "subject": "Agenda", "message": "Here it is."}
+
+
+def test_your_yes_to_sending_is_the_one_google_hears_and_no_second_card_asks(google, monkeypatch):
+    turns = _turns(monkeypatch, asks(call("send_gmail_message", "s1", **MAIL)), says("Sent."), tools="gmail")
+    events = turns.send(f"Email {GUEST} the agenda")
+
+    assert _card(events)["tool"] == "send_gmail_message" and google.sent == []
+
+    after = turns.answer(True, events)
+    assert not [payload for kind, payload in after if kind == "interrupt"], "Google's confirmation needs no card"
+    assert google.answers == [("send_message", "ALLOW_ONCE")]
+    assert [(item["to"], item["subject"]) for item in google.sent] == [([GUEST], "Agenda")]
+
+
+@pytest.mark.parametrize("approved", [True, False], ids=["yes", "no"])
+def test_under_hands_off_google_asks_you_on_a_card_of_its_own(google, monkeypatch, approved):
+    turns = _turns(monkeypatch, asks(call("send_gmail_message", "s1", **MAIL)), says("Done."), level="full",
+                   tools="gmail")
+    events = turns.send(f"Email {GUEST} the agenda")
+
+    card = _card(events)
+    assert (card["label"], card["question"]) == ("Gmail", "Allow Row-Bot to send message?")
+    assert card["person_only"] is True and google.sent == []
+
+    turns.answer(approved, events)
+    assert google.answers == [("send_message", "ALLOW_ONCE" if approved else "DENY_ONCE")]
+    assert len(google.sent) == (1 if approved else 0)
 
 
 def test_an_apps_calendar_tool_that_invites_guests_is_yours_to_approve_under_auto(monkeypatch, reviewer):

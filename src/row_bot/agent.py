@@ -5940,7 +5940,6 @@ _DESTRUCTIVE_LABELS: dict[str, str] = {
     "create_calendar_events": "Create events",
     "update_calendar_event": "Change an event",
     "delete_calendar_event": "Delete an event",
-    "move_calendar_event": "Move an event",
     "send_gmail_message": "Send email",
     "outlook_send_mail": "Send email",
     "outlook_reply_mail": "Reply to email",

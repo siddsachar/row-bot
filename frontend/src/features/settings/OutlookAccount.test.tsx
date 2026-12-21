@@ -61,6 +61,10 @@ function accounts(state: State, configured = state !== 'not_configured') {
     x: item({ account_id: 'x' }),
     outlook_mail: outlook('outlook_mail'),
     outlook_calendar: outlook('outlook_calendar'),
+    google_drive: item({ account_id: 'google_drive' }),
+    google_docs: item({ account_id: 'google_docs' }),
+    google_sheets: item({ account_id: 'google_sheets' }),
+    google_tasks: item({ account_id: 'google_tasks' }),
   } satisfies Accounts;
 }
 

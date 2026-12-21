@@ -72,6 +72,10 @@ const accounts: Accounts = {
   }),
   outlook_mail: item({ account_id: 'outlook_mail' }),
   outlook_calendar: item({ account_id: 'outlook_calendar' }),
+  google_drive: item({ account_id: 'google_drive' }),
+  google_docs: item({ account_id: 'google_docs' }),
+  google_sheets: item({ account_id: 'google_sheets' }),
+  google_tasks: item({ account_id: 'google_tasks' }),
 };
 const github: GitHubAccessSnapshot = {
   schema_version: 1,
@@ -262,7 +266,7 @@ it('labels Gmail and Calendar access and keeps their actions behind Choose', asy
     screen.getByRole('switch', { name: 'Calendar access' }),
   ).not.toBeChecked();
   expect(screen.getByText('1 of 5 actions')).toBeVisible();
-  expect(screen.getByText('1 of 7 actions')).toBeVisible();
+  expect(screen.getByText('1 of 6 actions')).toBeVisible();
   expect(screen.queryByRole('checkbox', { name: 'Search email' })).toBeNull();
   fireEvent.click(
     screen.getByRole('button', { name: 'Choose gmail access actions' }),
@@ -562,7 +566,7 @@ it('saves a Google client pasted from Quick setup and never keeps its secret on 
   expect(screen.getByLabelText('Client secret')).toHaveValue('');
 });
 
-it('says which of Gmail and Calendar Google wasn’t allowed, and asks for it again (G1)', async () => {
+it('says which Google products the sign-in left out, and signs in again for one with those allowed (G1, G2)', async () => {
   const { controller } = page({
     ...accounts,
     gmail: { ...accounts.gmail, authentication_state: 'connected' },
@@ -570,23 +574,69 @@ it('says which of Gmail and Calendar Google wasn’t allowed, and asks for it ag
       ...accounts.calendar,
       authentication_state: 'not_authenticated',
     },
+    google_drive: item({
+      account_id: 'google_drive',
+      configured: true,
+      authentication_state: 'not_authenticated',
+    }),
   });
-  expect(
-    await screen.findByText(/Gmail only · Google wasn’t allowed Calendar/),
-  ).toBeVisible();
   // Gmail's access is there to use; Calendar's can't be turned on until Google allows it.
-  expect(screen.getByRole('switch', { name: /Gmail access/ })).toBeVisible();
+  expect(
+    await screen.findByRole('switch', { name: /Gmail access/ }),
+  ).toBeVisible();
   expect(screen.queryByRole('switch', { name: /Calendar access/ })).toBeNull();
   expect(
     screen.getByText('Calendar access').closest('.settings-item, li, div'),
-  ).toHaveTextContent('Google wasn’t allowed Calendar');
+  ).toHaveTextContent('Not in your Google sign-in');
   fireEvent.click(
-    await screen.findByRole('button', { name: 'Allow Calendar too' }),
+    await screen.findByRole('button', {
+      name: 'Allow Drive in your Google sign-in',
+    }),
   );
   await waitFor(() =>
     expect(controller.accountAuthCommand).toHaveBeenCalledWith(
       'google',
-      expect.objectContaining({ action: 'start' }),
+      expect.objectContaining({
+        action: 'start',
+        products: ['gmail', 'google_drive'],
+      }),
+    ),
+  );
+});
+
+it('signs in to Google for the products chosen, with the link that turns on their servers (G2)', async () => {
+  const { controller } = page({
+    ...accounts,
+    gmail: { ...accounts.gmail, authentication_state: 'not_authenticated' },
+    calendar: {
+      ...accounts.calendar,
+      authentication_state: 'not_authenticated',
+    },
+  });
+  const products = await screen.findByLabelText('Google products');
+  // Gmail and Calendar unless the person chooses otherwise.
+  expect(
+    within(products).getByRole('checkbox', { name: 'Gmail' }),
+  ).toBeChecked();
+  expect(
+    within(products).getByRole('checkbox', { name: 'Calendar' }),
+  ).toBeChecked();
+  fireEvent.click(within(products).getByRole('checkbox', { name: 'Calendar' }));
+  fireEvent.click(within(products).getByRole('checkbox', { name: 'Tasks' }));
+  expect(
+    screen.getByRole('link', { name: /Turn on in Google Cloud/ }),
+  ).toHaveAttribute(
+    'href',
+    'https://console.cloud.google.com/flows/enableapi?apiid=gmailmcp.googleapis.com,gmail.googleapis.com,tasksmcp.googleapis.com',
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Sign in with Google' }));
+  await waitFor(() =>
+    expect(controller.accountAuthCommand).toHaveBeenCalledWith(
+      'google',
+      expect.objectContaining({
+        action: 'start',
+        products: ['gmail', 'google_tasks'],
+      }),
     ),
   );
 });
@@ -610,7 +660,7 @@ it('folds Google’s guide to its summary once the sign-in connects (G1)', async
   // Signed in: only the summary row is left, with its steps done.
   expect(guide()).not.toBeVisible();
   expect(screen.getByLabelText('Client ID')).not.toBeVisible();
-  expect(summary().closest('summary')).toHaveTextContent('Done · 3 steps');
+  expect(summary().closest('summary')).toHaveTextContent('Done · 4 steps');
   // The person can still open it.
   fireEvent.click(summary());
   expect(guide()).toBeVisible();
