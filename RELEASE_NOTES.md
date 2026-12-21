@@ -16,6 +16,8 @@
 - **A few steps in one go** - when the next few clicks or keys are clear from one look at the window, Row-Bot does
   them in one go instead of looking again after each. Every step is still checked as before. It stops before a step
   that needs your OK, and as soon as you use the computer or a new window opens.
+- **Pickers and flyouts stay open** - on Windows, a colour picker, font list or other flyout an app opens no longer
+  closes when Row-Bot looks at the window again or clicks inside the flyout.
 
 ---
 

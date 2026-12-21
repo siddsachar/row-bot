@@ -55,7 +55,7 @@ def test_a_click_the_app_answers_at_once_is_read_back_after_a_short_look(turn, d
     result = turn.call("click", x=80, y=55)
 
     assert "Tip of the day" in result
-    assert _calls_after(desktop, start) == ["bring_to_front", "click", "list_windows", "get_window_state"]
+    assert _calls_after(desktop, start) == ["click", "list_windows", "get_window_state"]  # In front already: no raise
     assert ", settle 150" in _step(caplog, 2)
 
 

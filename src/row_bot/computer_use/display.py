@@ -475,6 +475,42 @@ def drag(start: tuple[float, float], end: tuple[float, float], before_press: Cal
         return "refused"
 
 
+_RIGHT_DOWN, _RIGHT_UP = 0x0008, 0x0010
+# Between the clicks of a double click: well inside Windows' double-click time.
+DOUBLE_CLICK_GAP_SECONDS = 0.05
+
+
+def click(point: tuple[float, float], count: int = 1, button: str = "left",
+          before_press: Callable[[], bool] = lambda: True, sleep: Callable[[float], None] = time.sleep) -> str:
+    """A real click at a screen point (physical pixels), *count* times: the pointer there, then press and release,
+    without making any window the one in front first (an app's open flyout stays open). ``"done"`` when Windows
+    took every event, ``"not_pressed"`` when *before_press* (asked with the pointer there) said no, else
+    ``"refused"`` (and off Windows)."""
+
+    if sys.platform != "win32":
+        return "refused"
+    down, up = (_RIGHT_DOWN, _RIGHT_UP) if button == "right" else (_LEFT_DOWN, _LEFT_UP)
+    try:
+        with _physical() as user32:
+            left, top = user32.GetSystemMetrics(76), user32.GetSystemMetrics(77)  # the virtual screen
+            width, height = max(user32.GetSystemMetrics(78), 2), max(user32.GetSystemMetrics(79), 2)
+            x = round((point[0] - left) * 65535 / (width - 1))
+            y = round((point[1] - top) * 65535 / (height - 1))
+            if not _send([("mouse", (x, y, _MOVE | _ABSOLUTE | _VIRTUAL_DESK))]):
+                return "refused"
+            if not before_press():
+                return "not_pressed"
+            for done in range(count):
+                if done:
+                    sleep(DOUBLE_CLICK_GAP_SECONDS)
+                if not _send([("mouse", (0, 0, down)), ("mouse", (0, 0, up))]):
+                    return "refused"
+            return "done"
+    except (AttributeError, OSError):
+        logger.debug("Windows didn't take a click", exc_info=True)
+        return "refused"
+
+
 def typed_characters(text: str) -> str:
     """The characters real typing sends: a line break of any kind is one Enter."""
 

@@ -54,7 +54,7 @@ def form(turn: Turn, desktop: FakeDesktop) -> str:
 
 
 def test_steps_run_in_order_and_one_result_says_what_each_did_with_one_picture(turn, desktop, form):
-    calls = len(desktop.calls)
+    inputs = len(desktop.inputs)
 
     result = turn.call("steps", steps=[at(form, "Captions"), at(form, "Chapters"), at(form, "Name"),
                                        {"action": "type", "text": "Weekly"}, {"action": "key", "keys": "tab"}])
@@ -67,7 +67,8 @@ def test_steps_run_in_order_and_one_result_says_what_each_did_with_one_picture(t
     assert clicked(desktop) == ["Captions", "Chapters", "Name"]
     assert [text for _window, text in desktop.typed] == ["Weekly"]
     assert result.count("Controls: ") == 1  # One picture and controls list, at the end.
-    assert [name for name, _arguments in desktop.calls[calls:]].count("bring_to_front") == 5
+    # Each step is an input of its own.
+    assert [item["kind"] for item in desktop.inputs[inputs:]] == ["click", "click", "click", "type", "key"]
 
 
 def test_a_step_that_needs_the_persons_ok_stops_the_batch_before_its_input_and_asks_on_its_own(turn, desktop, form):
