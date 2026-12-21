@@ -21,8 +21,14 @@ FIND_NOTE = "Find bar and its match count can't be read here: to search the page
 
 
 @pytest.fixture
-def apps(turn: Turn, desktop: FakeDesktop, request) -> Turn:
+def apps(turn: Turn, desktop: FakeDesktop, request, monkeypatch) -> Turn:
+    from row_bot.tools import registry
+
     turn.thread_id = f"route-{request.node.name}"  # The note is once a chat: each test is a chat of its own.
+    enabled = registry.is_enabled
+    turn.browser_tools = True
+    monkeypatch.setattr(registry, "is_enabled",
+                        lambda name: turn.browser_tools if name == "browser" else enabled(name))
     desktop.apps[8001] = "Microsoft Edge"
     desktop.open_window(FakeWindow(pid=8001, window_id=EDGE, process="msedge.exe",
                                    title="Train times - Personal - Microsoft Edge", bounds=(100, 100, 900, 700),
@@ -41,6 +47,14 @@ def test_the_first_look_at_a_browser_in_a_chat_points_once_to_the_browser_tools(
 
     assert BROWSER_NOTE in first
     assert BROWSER_NOTE not in again  # Once a chat: the person may well have asked for their own browser.
+
+
+def test_a_chat_without_the_browser_tools_is_never_pointed_at_them(apps):
+    apps.browser_tools = False
+
+    assert BROWSER_NOTE not in apps.call("screenshot", app="Microsoft Edge")
+    apps.browser_tools = True
+    assert BROWSER_NOTE in apps.call("screenshot")  # Turned on later in the chat: said then.
 
 
 def test_another_app_never_gets_the_browser_note(apps):

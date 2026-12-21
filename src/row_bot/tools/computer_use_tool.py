@@ -190,7 +190,7 @@ def _result(done: str, shot: Any, thread_id: str) -> str:
         head += "\n" + dialog
     if shot.says:
         head += f'\nIt says: "{shot.says}"'
-    if _first_browser_window(thread_id, window.app):
+    if registry.is_enabled("browser") and _first_browser_window(thread_id, window.app):
         head += "\n" + BROWSER_NOTE
     budget = (TEXT_BUDGET_WITH_PICTURE if sees else TEXT_BUDGET_WITHOUT_PICTURE) - len(head) - 12
     controls = shot.controls(max(0, budget))
@@ -203,7 +203,8 @@ def _result(done: str, shot: Any, thread_id: str) -> str:
 
 
 # Said once a chat, the first time the computer tool works in a web browser (S8): a plain web task is faster with
-# Row-Bot's own browser tools, which read the page; the person's own browser stays theirs to ask for.
+# Row-Bot's own browser tools, which read the page; the person's own browser stays theirs to ask for. Only when
+# those tools are on: a chat without them is never pointed at them.
 BROWSER_NOTE = ("Note: this is a web browser. For a website, Row-Bot's browser tools (browser_*) read the page "
                 "directly and are faster; keep to this browser only when the person asked for their own.")
 _TOLD_BROWSER: set[str] = set()
