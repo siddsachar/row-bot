@@ -198,6 +198,34 @@ def test_typing_says_what_the_field_shows_not_only_that_keys_were_sent(turn, des
                                       "picture to see that the words are there.")
 
 
+def test_a_busy_app_still_taking_the_keys_isnt_read_back_as_something_else(turn, desktop):
+    turn.mode = "full"
+    turn.call("screenshot", app="Notepad")
+    x, y = _notepad_text(turn, desktop)
+    turn.call("click", x=x, y=y)
+    text = ("We walk through the \u201cbefore and after\u201d.\n\nGuide: https://example.com/guide?part=2\n\n"
+            "Thanks! #garden #DIY")
+
+    # The app takes the queued keys at its own pace: the first read finds only part of them.
+    desktop.slow_keys = 40
+    typed = turn.call("type", text=text)
+
+    assert typed.splitlines()[0] == f"Typed {len(text)} characters."
+    assert desktop.window(701).control("Text editor").value == text
+    # One so slow it is still taking them when Row-Bot stops reading: not an error, which would get the words typed
+    # twice.
+    desktop.slow_keys = 1
+    slower = turn.call("type", text=" " + "x" * 40)
+    assert slower.splitlines()[0] == ("Typed 41 characters. The app was still taking the keys when Row-Bot last read "
+                                      "the field, so take a screenshot to see that all the words are there before "
+                                      "going on.")
+    desktop.slow_keys = 1_000  # It catches up.
+    # Keys the app dropped stay an error once the field has stopped changing.
+    desktop.garble = lambda keys: keys[::2]
+    assert turn.call("type", text=" and more words").startswith("Error: Typed 15 characters, but the field shows "
+                                                                 "something else")
+
+
 def test_real_mouse_input_never_lands_in_a_window_over_the_app(turn, desktop):
     from tests.fixtures.fake_desktop import FakeWindow
 

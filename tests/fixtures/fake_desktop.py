@@ -135,6 +135,9 @@ class FakeDesktop:
     raises_window: bool | None = None
     # Real drag: a window (window_id, pid, screen rect) comes over the start as the pointer gets there.
     cover_on_press: tuple[int, int, tuple[int, int, int, int]] | None = None
+    # A busy app takes real keys from Windows' queue at its own pace: each read of a window finds only this many more
+    # of them in the field (0: all of them at once).
+    slow_keys: int = 0
 
     def __post_init__(self) -> None:
         self.calls: list[tuple[str, dict[str, Any]]] = []
@@ -144,6 +147,7 @@ class FakeDesktop:
         self.raised: list[int] = []
         self.ratios: dict[int, float] = {}
         self.focused: FakeControl | None = None
+        self.queued: list[tuple[FakeControl, str]] = []  # Keys Windows holds for a busy app's field.
         self.pointer: tuple[int, int] | None = None
         # Where the pointer ends up past the point Cua sent it to (a driver that scales points itself).
         self.pointer_drift: tuple[int, int] = (0, 0)
@@ -269,7 +273,11 @@ class FakeDesktop:
                     len(text), self.switch_front[0] * CHARACTERS_PER_BATCH):
                 keep -= self.stray
             if self.focused is not None:
-                self.focused.value += self.garble(batch[:keep]) if self.garble else batch[:keep]
+                keys = self.garble(batch[:keep]) if self.garble else batch[:keep]
+                if self.slow_keys:
+                    self.queued.append((self.focused, keys))
+                else:
+                    self.focused.value += keys
             done += len(batch)
             if keep < len(batch) and self.switch_front is not None:
                 self.front, self.focused = self.switch_front[1], None  # It took the keyboard inside this batch.
@@ -410,6 +418,13 @@ class FakeDesktop:
         if not any(window.window_id == args.get("window_id") for window in self.windows):
             return self._error("not_found", f"No window with window_id {args.get('window_id')} exists.")
         window = self.window(args["window_id"])
+        taken = self.slow_keys
+        while self.queued and taken > 0:
+            control, keys = self.queued.pop(0)
+            control.value += keys[:taken]
+            if keys[taken:]:
+                self.queued.insert(0, (control, keys[taken:]))
+            taken -= len(keys)
         if window.minimized:
             return self._error("minimized", "screenshot unavailable: minimized window")
         if window.frozen:
