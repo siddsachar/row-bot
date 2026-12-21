@@ -1042,19 +1042,22 @@ class ComputerUseService:
     def _allow(self, session: _Session, app: str, *, name: str = "", opening: bool = False,
                address: str = "") -> None:
         """The first use of an app in a chat asks once (by the chat's approval level), by the *name* people know.
-        Opened with a web *address*, the card names its site and shows it whole."""
+        Opened with a web *address*, it asks once per site (host) in the chat instead: an address can carry the
+        chat's words out in its query, so a new site always asks. The card names the site and shows the whole
+        address, the reviewer's request carries it untruncated, and a yes also lets Row-Bot use the browser."""
 
         from row_bot.approval_policy import normalize_approval_mode
         from row_bot.tools.approval_gate import APPROVAL_FULL_AUTONOMY, current_approval_mode
 
-        key = _key(app)
+        site = (urllib.parse.urlsplit(address).hostname or "").casefold() if address else ""
+        key = f"{_key(app)} @ {site}" if site else _key(app)
         with self._lock:
             given = self._allowed.get(session.thread_id, {}).get(key)
         if given == "person" or (given == "reviewer" and normalize_approval_mode(current_approval_mode()) == "auto"):
             return
         app = name or display.known_name(app)
         question = f"Let Row-Bot {'open and use' if opening else 'use'} {app} in this chat?"
-        site = urllib.parse.urlsplit(address).hostname or "" if address else ""
+        shown = address if len(address) <= _SHOWN_ADDRESS else address[:_SHOWN_ADDRESS - 1] + "…"
         if site:
             question = f"Let Row-Bot open {site} in {app} and use {app} in this chat?"
         with self._lock:
@@ -1066,7 +1069,7 @@ class ComputerUseService:
                 "label": "Use an app on this computer",
                 "action": "use_app",
                 "question": question,
-                "description": ((f"It opens {address} in {app}. " if site else "")
+                "description": ((f"It opens {shown} in {app}. " if site else "")
                                 + f"Row-Bot will use {app} with your mouse and keyboard while you watch. "
                                 "A bar on the screen shows it; press Esc or Stop to stop it at any time."),
                 "risk_class": "medium",
@@ -1078,9 +1081,12 @@ class ComputerUseService:
             cancelled_message=f"The person said no: Row-Bot won't use {app}.",
         )
         if line != APPROVAL_FULL_AUTONOMY:
+            by = "reviewer" if line.startswith("Approval: approved by the reviewer") else "person"
             with self._lock:
-                self._allowed.setdefault(session.thread_id, {})[key] = (
-                    "reviewer" if line.startswith("Approval: approved by the reviewer") else "person")
+                allowed = self._allowed.setdefault(session.thread_id, {})
+                allowed[key] = by
+                if site:  # Using the browser it opened in.
+                    allowed.setdefault(_key(app), by)
 
     def _ask_first(self, session: _Session, consequence: policy.Consequence,
                    point: tuple[float, float] | None) -> None:
@@ -2602,6 +2608,10 @@ def _no_foreground(window: Window) -> ComputerError:
 
 # Cua's words when a newer (XAML) app offers no such shortcut to press for it; nothing was sent then.
 _NO_SHORTCUT = "acceleratorkey"
+
+
+# How much of a web address a card shows before "…" (the reviewer's request carries all of it).
+_SHOWN_ADDRESS = 300
 
 
 def web_address(url: str) -> str:
