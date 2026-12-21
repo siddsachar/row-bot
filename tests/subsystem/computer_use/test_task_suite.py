@@ -157,15 +157,29 @@ def test_a_click_lands_on_a_window_windows_stretches_for_a_150_percent_display(t
     assert left + 37 <= count_x < left + 277 and 392 <= count_y < 476
 
 
-def test_a_click_that_lands_away_from_its_aim_says_so_and_not_that_it_clicked(turn, desktop):
+def test_a_click_is_done_where_cua_says_it_clicked_though_it_puts_the_pointer_back(turn, desktop):
+    """Cua 0.64 clicks and puts the pointer back where the person left it: the click still counts as done."""
     turn.mode = "full"
     result = turn.call("screenshot", app="Calculator")
-    desktop.pointer_drift = (40, 0)  # Cua put the pointer somewhere else than Row-Bot aimed.
+    desktop.pointer = (5, 5)
 
     x, y = controls(result)["Seven"]
     clicked = turn.call("click", x=x, y=y)
 
-    assert clicked.startswith("Error: The pointer went to ") and "so the click may have landed somewhere else" in clicked
+    assert clicked.startswith(f"Clicked at {x},{y} (Seven)."), clicked
+    assert [entry["control"] for entry in desktop.inputs if entry["kind"] == "click"] == ["Seven"]
+    assert desktop.pointer == (5, 5)
+
+
+def test_a_click_that_lands_away_from_its_aim_says_so_and_not_that_it_clicked(turn, desktop):
+    turn.mode = "full"
+    result = turn.call("screenshot", app="Calculator")
+    desktop.pointer_drift = (40, 0)  # Cua clicked somewhere else than Row-Bot aimed, and put the pointer back.
+
+    x, y = controls(result)["Seven"]
+    clicked = turn.call("click", x=x, y=y)
+
+    assert clicked.startswith("Error: Cua Driver clicked at ") and "so the click may have landed somewhere else" in clicked
     assert "Clicked" not in clicked
     assert clicked.endswith("Fix: Take a screenshot to see what happened before going on.")
 
