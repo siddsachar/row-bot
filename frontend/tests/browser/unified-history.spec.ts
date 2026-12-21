@@ -51,7 +51,20 @@ test('full-history search jumps to an exact stable row outside the loaded ten-th
     exact: true,
   });
   await expect(earlier).toBeVisible();
-  const latestIds = await rowIds();
+  // A chat draws its newest rows first and the ones above them within half a
+  // second: the live window is whole once two reads that far apart agree.
+  let latestIds: (string | null)[] = [];
+  await expect
+    .poll(
+      async () => {
+        const drawn = await rowIds();
+        const whole = drawn.length > 0 && drawn.join() === latestIds.join();
+        latestIds = drawn;
+        return whole;
+      },
+      { intervals: [600] },
+    )
+    .toBe(true);
   await earlier.click();
   await expect.poll(rowIds).not.toEqual(latestIds);
   const earlierIds = await rowIds();
