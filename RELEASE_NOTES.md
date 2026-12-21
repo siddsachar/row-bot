@@ -66,9 +66,10 @@ once.
   now sees it, types the file's path there and goes back to the page when it closes. Before, it looked for the window
   in the wrong place and went on pressing the page behind it.
 - **Apps in full screen on a Mac** - Row-Bot switches to an app that is in full screen or on another desktop, also
-  when the app has minimized windows on your desktop, and Buddy's pill and marks show there too. If macOS doesn't switch, Row-Bot says why and what to do. When the app also
-  has a window on the desktop you're on, Row-Bot uses that one and says which. A Stop button always shows on the
-  desktop Row-Bot works on; if it can't, Row-Bot does nothing there. (#1511, #1525)
+  when the app has minimized windows on your desktop, and Buddy's pill and marks show there too. If macOS doesn't
+  switch, Row-Bot says why and what to do. When the app also has a window on the desktop you're on, Row-Bot uses that
+  one and says which. A Stop button always shows on the desktop Row-Bot works on; if it can't, Row-Bot does nothing
+  there. (#1511, #1525)
 - **macOS permissions, easier to follow** - Restart to finish, pressed in Settings, brings you back to Computer use
   there, so you see it is done. When a command that scripts another Mac app doesn't return, its step says that macOS
   may be asking for permission on the Mac's screen. (#1525)
