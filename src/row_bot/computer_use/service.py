@@ -1608,11 +1608,14 @@ class ComputerUseService:
                                     code="stale_id", fix="Take a screenshot and use an id from its list.")
             if response is not None and response.is_error and tool == "set_value":
                 raise _NoValue()  # A field that takes only keys: clicked and typed into instead (outside the lock).
-            if response is not None and response.is_error and response.error_code == "menu_path_unavailable":
+            if (response is not None and response.is_error and tool == "invoke_menu"
+                    and not _refused_foreground(response)):
+                # Cua names the items that are there ("Items there: New, Open…"): the model's next try.
+                said = " ".join(response.text.split())[:400]
                 raise ComputerError(
                     f"{window.shown}'s menu has no {' > '.join(items)} that can be chosen now: an item is missing, "
-                    "named twice or greyed out, so nothing was done.", code="input",
-                    fix="Use the names exactly as the menu shows them, or open the menu with a click and look.")
+                    f"named twice or greyed out, so nothing was done. Cua Driver says: {said}", code="input",
+                    fix="Use the names exactly as the menu shows them.")
             if response is not None:
                 went = _clicked_anyway(response)
                 refused = response.is_error and _refused_foreground(response) and not went

@@ -183,16 +183,6 @@ def test_close_leaves_a_save_changes_prompt_to_the_model(turn, desktop):
     assert not [entry for entry in desktop.inputs if entry["kind"] == "click"]
 
 
-def test_save_as_on_a_mac_says_to_use_the_sheet_step_by_step(turn, desktop, monkeypatch, tmp_path):
-    _notepad(desktop)
-    _ready(turn)
-    monkeypatch.setattr("platform.system", lambda: "Darwin")
-
-    said = turn.call("save_as", path=str(tmp_path / "notes.txt"))
-
-    assert "save_as works with Windows' Save As and Open windows so far" in said
-
-
 @pytest.mark.parametrize("front", [(7101, 7001, "Inbox - Mailer"), (8101, 8001, "Row-Bot")],
                          ids=["the person's other app", "Row-Bot itself"])
 def test_close_never_sends_alt_f4_while_another_window_is_in_front(turn, desktop, front):

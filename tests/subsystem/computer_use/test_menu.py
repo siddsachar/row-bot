@@ -58,6 +58,7 @@ def test_a_greyed_or_missing_item_does_nothing_and_says_so(turn, desktop, path):
     said = turn.call("menu", path=path)
 
     assert said.startswith(f"Error: Editor's menu has no {path} that can be chosen now")
+    assert 'Items there: "Export", "Delete", "Paste"' in said  # What Cua lists: the model's next try.
     assert _menus(desktop) == []
 
 
