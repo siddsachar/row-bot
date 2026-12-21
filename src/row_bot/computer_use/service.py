@@ -826,9 +826,6 @@ class ComputerUseService:
                 with timing.phase("driver_start"):
                     client = self._client_factory()
                     client.start()
-            except PermissionError as exc:
-                raise ComputerError("Computer use needs its notice accepted first.", fix=SETUP_FIX,
-                                    code="setup") from exc
             except Exception as exc:
                 logger.info("Cua Driver didn't start", exc_info=True)
                 raise ComputerError("Cua Driver didn't start.", code="setup",

@@ -1247,17 +1247,16 @@ def _tool_is_on(name: str) -> bool:
 
 
 def _computer_use_ready() -> None:
-    from row_bot.computer_use.readiness import disclosure_acknowledged, resolve_cua_executable
+    from row_bot.computer_use.readiness import resolve_cua_executable
 
-    if not disclosure_acknowledged() or not resolve_cua_executable():
+    if not resolve_cua_executable():
         raise SetupNeeded(
-            "Computer use needs its setup first, which only you can do: read Cua Driver's notice and install it in "
-            "[Browser and computer use](/settings/system#browser-computer-use). Row-Bot can't accept the notice or "
-            "install it for you.",
+            "Computer use needs its setup first, which only you can do: install Cua Driver in "
+            "[Browser and computer use](/settings/system#browser-computer-use). Row-Bot can't install it for you.",
             # Its steps in the chat: each is the person's own click on Settings' reviewed action, never Row-Bot's.
             {"ok": True, "kind": "computer_use_setup", "display_summary": "Set up computer use",
-             "next": "The person sees computer use's setup steps (Cua Driver's notice, turning it on and installing, "
-                     "a check); only they can press them. Say in one sentence what you'll do once it's set up, then "
+             "next": "The person sees computer use's setup steps (turning it on and installing Cua Driver, a "
+                     "check); only they can press them. Say in one sentence what you'll do once it's set up, then "
                      "stop: their next message says when it is."},
         )
 

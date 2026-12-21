@@ -12,7 +12,7 @@ from row_bot.access.config import AccessConfig, DeploymentMode
 from row_bot.access.request_context import SessionIdentity
 from row_bot.api.v1.routes import create_client_platform_app
 from row_bot.computer_use.client import CuaClient
-from row_bot.computer_use.readiness import CuaReadiness, ReadinessCode, acknowledge_disclosure
+from row_bot.computer_use.readiness import CuaReadiness, ReadinessCode
 from row_bot.computer_use.service import ComputerUseService
 from tests.fixtures.fake_desktop import FakeBar, FakeDesktop
 from tests.subsystem.client_protocol.test_protocol_application import (
@@ -30,7 +30,6 @@ pytestmark = pytest.mark.subsystem
 def computer(service, monkeypatch):  # After the app's data folder is set.
     from row_bot.computer_use import service as module
 
-    acknowledge_disclosure()
     monkeypatch.setattr("row_bot.computer_use.readiness.readiness",
                         lambda **_kw: CuaReadiness(ReadinessCode.READY, "ready", executable="cua-driver"))
     desktop = FakeDesktop(windows=desktop_windows(), apps=desktop_apps())

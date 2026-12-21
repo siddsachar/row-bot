@@ -9,7 +9,6 @@ import pytest
 
 from row_bot.computer_use import client as client_module
 from row_bot.computer_use.client import CuaClient, build_cua_environment, parse_cua_result
-from row_bot.computer_use.readiness import acknowledge_disclosure, cancel_disclosure
 from row_bot.mcp_client.results import RawCallContent, RawCallResult
 from tests.fixtures.fake_desktop import FakeDesktop
 from tests.subsystem.computer_use.conftest import desktop_apps, desktop_windows
@@ -20,7 +19,6 @@ pytestmark = [pytest.mark.subsystem, pytest.mark.platform]
 @pytest.fixture
 def desktop(tmp_path, monkeypatch) -> FakeDesktop:
     monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path / "data"))
-    acknowledge_disclosure()
     return FakeDesktop(windows=desktop_windows(), apps=desktop_apps())
 
 
@@ -68,7 +66,6 @@ def test_cuas_telemetry_is_always_off_whatever_the_persons_own_environment_says(
 def test_private_transport_uses_exact_platform_launch_profile(tmp_path, monkeypatch, system, expected_args) -> None:
     monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path))
     monkeypatch.setenv("CUA_DRIVER_RS_TELEMETRY_ENABLED", "true")
-    acknowledge_disclosure()
     created: list[dict] = []
 
     class _PrivateSession:
@@ -95,15 +92,6 @@ def test_private_transport_uses_exact_platform_launch_profile(tmp_path, monkeypa
     assert made["command"].endswith("reviewed-cua") and made["args"] == expected_args
     assert made["env"]["CUA_DRIVER_RS_UPDATE_CHECK"] == "0"
     assert made["env"]["CUA_DRIVER_RS_TELEMETRY_ENABLED"] == "false" and made["env"]["DO_NOT_TRACK"] == "1"
-
-
-def test_no_process_opens_before_the_notice_is_accepted(tmp_path, monkeypatch) -> None:
-    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path))
-    cancel_disclosure()
-    desktop = FakeDesktop(windows=desktop_windows())
-    with pytest.raises(PermissionError, match="notice must be accepted"):
-        _client(desktop).call("list_windows", {})
-    assert desktop.opened is False and desktop.calls == []
 
 
 def test_a_window_state_gives_its_picture_and_controls_in_screen_coordinates(desktop) -> None:

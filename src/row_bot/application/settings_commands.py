@@ -141,7 +141,6 @@ _BOOL_FIELDS = {
     ("system", "shell.allow_data_folder"),
     ("system", "browser.enabled"),
     ("system", "computer_use.enabled"),
-    ("system", "computer_use.disclosure_acknowledged"),
     ("system", "file_operations.enabled"),
     ("tracker", "enabled"),
     ("knowledge", "memory_enabled"),
@@ -588,12 +587,6 @@ def review_settings_update(
         summary = "Show Row-Bot in Finder, to drag into a macOS permission list"
     elif (page, field) == ("system", "computer_use.restart"):
         summary = "Restart Row-Bot so it can use the permissions macOS gave it"
-    elif (page, field) == ("system", "computer_use.disclosure_acknowledged"):
-        summary = (
-            "Accept the Cua Driver notice"
-            if intent["value"]
-            else "Withdraw acceptance of the Cua Driver notice"
-        )
     elif (page, field) == ("system", "tunnel.check"):
         summary = "Check saved ngrok configuration without opening a tunnel"
     elif (page, field) == ("system", "tunnel.start_main"):
@@ -1195,24 +1188,9 @@ def _apply(
         _clear_tracker_data(root, intent["settings_revision"], validate=validate)
     elif (page, field) == ("tracker", "delete_tracker"):
         _delete_tracker(root, intent["settings_revision"], value, validate=validate)
-    elif (page, field) == ("system", "computer_use.disclosure_acknowledged"):
-        from row_bot.computer_use.readiness import (
-            acknowledge_disclosure,
-            cancel_disclosure,
-        )
-
-        if value:
-            acknowledge_disclosure()
-        else:
-            cancel_disclosure()
     elif (page, field) == ("system", "computer_use.system_binary_verify"):
-        from row_bot.computer_use.readiness import (
-            configure_system_cua,
-            require_cua_disclosure,
-            verify_system_cua,
-        )
+        from row_bot.computer_use.readiness import configure_system_cua, verify_system_cua
 
-        require_cua_disclosure()
         configure_system_cua(value, enabled=True)
         state = verify_system_cua()
         action_result = {
@@ -1272,10 +1250,6 @@ def _apply(
         }
         or page == "accounts"
     ):
-        if page == "system" and field == "computer_use.enabled" and value:
-            from row_bot.computer_use.readiness import require_cua_disclosure
-
-            require_cua_disclosure()
         _write_tool_setting(root, page, field, value)
         if page == "system" and field == "computer_use.enabled" and not value:
             from row_bot.computer_use.service import get_computer_use_service

@@ -48,6 +48,8 @@ import {
 } from './SettingsSnapshotPanels';
 import { ComputerUseSetupCard } from './ComputerUseSetupCard';
 
+const INSTALL_NOTE =
+  'Computer use uses the open-source Cua Driver 0.64.4, downloaded from GitHub when you choose Install. Row-Bot runs it with its telemetry and update check off, and uses only its window, input and accessibility tools.';
 const account = {
   account_id: 'github' as const,
   enabled: null,
@@ -184,11 +186,10 @@ const snapshot = {
       runtime_state: 'cached_unknown',
       screen_actions_available: true,
       platform: 'windows' as const,
-      disclosure_acknowledged: true,
       system_binary_configured: false,
       status_message: 'Computer use is off.',
       remediation: '',
-      disclosure_text: 'Cua Driver notice.',
+      install_note: INSTALL_NOTE,
     },
     file_operations: {
       available: true,
@@ -971,53 +972,50 @@ function systemWithComputer(
   };
 }
 
-it('asks to accept Cua’s notice first: a short summary, the full reviewed text, then Accept (audit #2)', async () => {
+it('asks for no notice: Install says which Cua Driver and that its telemetry is off (S12)', () => {
   mutation.page = 'system';
-  render(
+  const view = render(
     <SystemSnapshotPanel
       snapshot={systemWithComputer({
-        disclosure_acknowledged: false,
-        runtime_state: 'disclosure_required',
+        enabled: true,
+        runtime_state: 'not_installed',
       })}
       mutation={mutation}
     />,
   );
-  const setup = openSetup();
-  const steps = within(setup).getByRole('list', {
+  let steps = within(openSetup()).getByRole('list', {
     name: 'Set up computer use',
   });
   expect(within(steps).getAllByRole('listitem')[0]).toHaveAttribute(
     'data-state',
     'current',
   );
+  expect(within(steps).getByText(INSTALL_NOTE)).toBeVisible();
+  expect(within(steps).queryByText(/notice/i)).toBeNull();
   expect(
-    within(steps).getByText(/switches off Cua's own usage reporting/),
+    within(steps).getByRole('button', { name: 'Install Cua Driver' }),
   ).toBeVisible();
-  // The reviewed notice, word for word, one click away.
-  const full = within(steps).getByText('Read the full notice');
-  expect(full.closest('details')).not.toHaveAttribute('open');
-  fireEvent.click(full);
-  expect(within(steps).getByText('Cua Driver notice.')).toBeVisible();
+  // After an update that moves the pin: what changed, then the same line.
+  view.unmount();
+  render(
+    <SystemSnapshotPanel
+      snapshot={systemWithComputer({
+        enabled: true,
+        runtime_state: 'version_mismatch',
+        status_message:
+          'Row-Bot now uses Cua Driver 0.64.4. Install it to carry on.',
+      })}
+      mutation={mutation}
+    />,
+  );
+  steps = within(openSetup()).getByRole('list', {
+    name: 'Set up computer use',
+  });
   expect(
-    within(setup).queryByRole('switch', { name: 'Computer use' }),
-  ).toBeNull();
-  expect(mutation.review).not.toHaveBeenCalled();
-  fireEvent.click(
-    within(steps).getByRole('button', {
-      name: 'Accept the Cua Driver notice',
-    }),
-  );
-  await waitFor(() =>
-    expect(mutation.execute).toHaveBeenCalledWith(
-      expect.objectContaining({
-        page: 'system',
-        field: 'computer_use.disclosure_acknowledged',
-        value: true,
-      }),
-      expect.anything(),
-      expect.any(String),
+    within(steps).getByText(
+      `Row-Bot now uses Cua Driver 0.64.4. Install it to carry on. ${INSTALL_NOTE}`,
     ),
-  );
+  ).toBeVisible();
 });
 
 it('walks computer use from Turn on to Install to Check, then shows the switch', async () => {
@@ -1034,9 +1032,9 @@ it('walks computer use from Turn on to Install to Check, then shows the switch',
     within(screen.getByRole('list', { name: 'Set up computer use' }))
       .getAllByRole('listitem')
       .map((item) => item.dataset.state);
-  // Accepted but off: readiness can't look for Cua until it is on.
+  // Off: readiness can't look for Cua until it is on.
   const view = render(step({}));
-  expect(states()).toEqual(['done', 'current', 'next']);
+  expect(states()).toEqual(['current', 'next']);
   fireEvent.click(screen.getByRole('button', { name: 'Turn on computer use' }));
   await waitFor(() =>
     expect(mutation.execute).toHaveBeenCalledWith(
@@ -1046,7 +1044,7 @@ it('walks computer use from Turn on to Install to Check, then shows the switch',
     ),
   );
   view.rerender(step({ enabled: true, runtime_state: 'not_installed' }));
-  expect(states()).toEqual(['done', 'current', 'next']);
+  expect(states()).toEqual(['current', 'next']);
   expect(
     screen.getByRole('button', { name: 'Install Cua Driver' }),
   ).toBeVisible();
@@ -1058,7 +1056,7 @@ it('walks computer use from Turn on to Install to Check, then shows the switch',
       remediation: 'Allow Row-Bot, then check again.',
     }),
   );
-  expect(states()).toEqual(['done', 'done', 'current']);
+  expect(states()).toEqual(['done', 'current']);
   expect(
     screen.getByText(
       'Cua Driver needs a permission. Allow Row-Bot, then check again.',
@@ -1186,20 +1184,21 @@ it('calls nothing when computer use was already set up as the steps open', () =>
 it('shows the same computer use steps outside Settings, for the chat’s card', async () => {
   const fresh = {
     ...snapshot,
-    system: systemWithComputer({
-      disclosure_acknowledged: false,
-      runtime_state: 'disclosure_required',
-    }),
+    system: systemWithComputer({ enabled: false, runtime_state: 'disabled' }),
   } as SettingsSnapshot;
-  const accepted = {
+  const turnedOn = {
     ...snapshot,
     revision: 'settings-b',
+    system: systemWithComputer({
+      enabled: true,
+      runtime_state: 'not_installed',
+    }),
   } as SettingsSnapshot;
   mutation.execute = vi.fn(async (_request, _review, commandId) => ({
     command_id: commandId,
     status: 'completed' as const,
     settings_revision: 'settings-b',
-    snapshot: accepted,
+    snapshot: turnedOn,
   }));
   const controller = {
     settingsSnapshot: vi.fn(async () => fresh),
@@ -1215,15 +1214,13 @@ it('shows the same computer use steps outside Settings, for the chat’s card', 
     </RuntimeContext.Provider>,
   );
   fireEvent.click(
-    await screen.findByRole('button', {
-      name: 'Accept the Cua Driver notice',
-    }),
+    await screen.findByRole('button', { name: 'Turn on computer use' }),
   );
   await waitFor(() =>
     expect(mutation.execute).toHaveBeenCalledWith(
       expect.objectContaining({
         page: 'system',
-        field: 'computer_use.disclosure_acknowledged',
+        field: 'computer_use.enabled',
         value: true,
       }),
       expect.anything(),
@@ -1232,7 +1229,7 @@ it('shows the same computer use steps outside Settings, for the chat’s card', 
   );
   // The receipt's settings move the card to its next step.
   expect(
-    await screen.findByRole('button', { name: 'Turn on computer use' }),
+    await screen.findByRole('button', { name: 'Install Cua Driver' }),
   ).toBeVisible();
 });
 

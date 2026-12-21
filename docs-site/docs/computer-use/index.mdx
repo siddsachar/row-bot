@@ -12,10 +12,10 @@ Computer use is off by default. It works in Row-Bot on this computer: in a chat,
 ## Set It Up
 
 1. Open **Settings › System** and choose **Browser and computer use › Set up…**.
-2. Under **Desktop apps**, read the notice about Cua Driver (the open-source program Row-Bot uses for the mouse, keyboard and window pictures) and accept it if you agree.
-3. Choose **Install Cua Driver**. The size is beside it: 25 to 27 MB on Windows, 65 MB on a Mac. Row-Bot downloads the reviewed Cua Driver 0.20.0 for your computer, shows how far it is, checks its SHA-256 and keeps it in Row-Bot's data folder.
+2. Under **Desktop apps**, choose **Turn on**.
+3. Choose **Install Cua Driver**, the open-source program Row-Bot uses for the mouse, keyboard and window pictures. The size is beside it: 30 to 33 MB on Windows, 71 MB on a Mac. Row-Bot downloads Cua Driver 0.64.4 from GitHub, shows how far it is, checks its SHA-256 and keeps it in Row-Bot's data folder. If you used computer use before 5.6, this step asks once to install the new version.
 4. On a Mac, **Allow on this Mac** lists **Accessibility** and **Screen Recording**: choose **Allow** beside each one, choose **Open System Settings** in macOS's message, then turn on Row-Bot. If you said no or no message came, choose **Allow** again, which also opens that list. Each one ticks as it's allowed. If Row-Bot needs a restart to use them, the step shows **Restart to finish**: choose it. Row-Bot opens again on the chat that was waiting, which carries on by itself. If Row-Bot isn't in a list, **Row-Bot isn't in the list?** shows it in Finder to drag in. Otherwise, choose **Check** under **Check setup**. The first time Row-Bot looks at your screen, macOS asks once more, about skipping the window picker: choose **Allow**.
-5. Turn on **Computer use**. **Test with Calculator** opens Calculator and takes a picture of it to show it works.
+5. Once it's ready, **Computer use** shows its switch. **Test with Calculator** opens Calculator and takes a picture of it to show it works.
 
 If you ask Row-Bot to use an app before computer use is set up, the chat shows these same steps on a card. Only you press them, at any approval level, Hands-off included. Once it's ready, the chat carries on with your request.
 
@@ -59,7 +59,7 @@ With computer use set up, Row-Bot can record your main screen to a video when yo
 
 ## Privacy And Cua Telemetry
 
-Cua Driver has its own usage reporting (telemetry), on by default upstream. Row-Bot switches it off every time it starts Cua Driver, together with Cua's update check, whatever your own environment or Cua's settings say, so Cua sends no usage data. Row-Bot's own telemetry is only install stats (see [Install Stats](/docs/privacy-safety#install-stats)), and your prompts, files, memories, secrets, screenshots, tool arguments and channel content stay with Row-Bot.
+Cua Driver has telemetry of its own, which Row-Bot switches off. Row-Bot always starts it with `CUA_DRIVER_RS_TELEMETRY_ENABLED=false` and `DO_NOT_TRACK=1`, whatever your own environment says, and with its update check off (`CUA_DRIVER_RS_UPDATE_CHECK=0`), so Cua Driver sends nothing while Row-Bot uses it. Row-Bot downloads it only when you choose **Install**, uses only its window, input and accessibility tools, and never runs its installer or updater. Row-Bot's own telemetry is only install stats (see [Install Stats](/docs/privacy-safety#install-stats)), and your prompts, files, memories, secrets, screenshots, tool arguments and channel content stay with Row-Bot.
 
 For the exact allowlist and reviewed dependency record, see [Computer Use: architecture and security decision](https://github.com/siddsachar/row-bot/blob/main/docs/COMPUTER_USE_SECURITY.md).
 

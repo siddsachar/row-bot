@@ -1205,15 +1205,6 @@
           "title": "Available",
           "type": "boolean"
         },
-        "disclosure_acknowledged": {
-          "title": "Disclosure Acknowledged",
-          "type": "boolean"
-        },
-        "disclosure_text": {
-          "maxLength": 2400,
-          "title": "Disclosure Text",
-          "type": "string"
-        },
         "enabled": {
           "anyOf": [
             {
@@ -1224,6 +1215,11 @@
             }
           ],
           "title": "Enabled"
+        },
+        "install_note": {
+          "maxLength": 400,
+          "title": "Install Note",
+          "type": "string"
         },
         "mac_permissions": {
           "anyOf": [
@@ -1275,11 +1271,10 @@
         "runtime_state",
         "screen_actions_available",
         "platform",
-        "disclosure_acknowledged",
         "system_binary_configured",
         "status_message",
         "remediation",
-        "disclosure_text"
+        "install_note"
       ],
       "title": "SettingsComputerUseSnapshot",
       "type": "object"

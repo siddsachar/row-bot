@@ -664,7 +664,7 @@ def _n12b_readiness(*, enabled=None):
         return _original_cu_readiness(enabled=enabled)
     messages = {"ready": "Cua Driver is ready.", "not_installed": "Cua Driver is not installed."}
     return _cu_readiness.CuaReadiness(_cu_readiness.ReadinessCode(code), messages.get(code, code),
-                                      version="0.20.0", executable="cua-driver")
+                                      version="0.64.4", executable="cua-driver")
 
 
 _cu_readiness.readiness = _n12b_readiness
@@ -771,8 +771,7 @@ def _n12b_reset() -> None:
 
     desktop = _N12bDesktop(windows=[_n12b_edge()], apps={2501: "Microsoft Edge"})
     if _N12B["before"] is None:  # What other specs see, put back by restore.
-        _N12B["before"] = (_cu_readiness.disclosure_acknowledged(), _original_tool_enabled("computer_use"))
-    _cu_readiness.acknowledge_disclosure()  # Computer use is set up on this (fake) desktop.
+        _N12B["before"] = _original_tool_enabled("computer_use")
     if module._SERVICE is not None:
         module._SERVICE.stop()
     service = module.ComputerUseService(
@@ -798,7 +797,7 @@ def n12b_reset(x_fixture_token: str = Header(default="")) -> dict:
 
 @app.post("/__n12b_fixture/restore")
 def n12b_restore(x_fixture_token: str = Header(default="")) -> dict:
-    """Computer use as it was before the N12-B spec: its notice, its switch and no session."""
+    """Computer use as it was before the N12-B spec: its switch and no session."""
     from row_bot.computer_use import service as module
 
     predecessor._authorize(x_fixture_token)
@@ -806,10 +805,7 @@ def n12b_restore(x_fixture_token: str = Header(default="")) -> dict:
         module._SERVICE.stop()
         module._SERVICE = None
     if _N12B["before"] is not None:
-        acknowledged, enabled = _N12B["before"]
-        if not acknowledged:
-            _cu_readiness.cancel_disclosure()
-        _tool_registry.set_enabled("computer_use", enabled)
+        _tool_registry.set_enabled("computer_use", _N12B["before"])
     if _N12B["mac"] is not None:
         _N12B["mac"].undo()
     _N12B.update(desktop=None, ready=None, before=None, mac=None)
@@ -821,7 +817,6 @@ def n12b_restore(x_fixture_token: str = Header(default="")) -> dict:
 def n12b_settings(x_fixture_token: str = Header(default="")) -> dict:
     """Computer use set up and on, as Settings › Browser and computer use shows it."""
     predecessor._authorize(x_fixture_token)
-    _cu_readiness.acknowledge_disclosure()
     _tool_registry.set_enabled("computer_use", True)
     _N12B["ready"] = "ready"
     return {"ready": True}
@@ -852,25 +847,21 @@ def n12b_mac_permissions(x_fixture_token: str = Header(default=""), on: str = ""
     return {"ready": True}
 
 
-_CU_SETUP: dict[str, tuple[bool, bool] | None] = {"before": None}
+_CU_SETUP: dict[str, bool | None] = {"before": None}
 
 
 @app.post("/__cu_setup_fixture/{action}")
 def cu_setup_fixture(action: str, x_fixture_token: str = Header(default="")) -> dict:
-    """'fresh': computer use not set up (its notice not accepted, off), for the chat's setup card; 'restore': as before."""
+    """'fresh': computer use not set up (off), for the chat's setup card; 'restore': as before."""
     import row_bot.tools.computer_use_tool  # noqa: F401  (registers the Computer use tool)
 
     predecessor._authorize(x_fixture_token)
     if action == "fresh":
         if _CU_SETUP["before"] is None:
-            _CU_SETUP["before"] = (_cu_readiness.disclosure_acknowledged(), _original_tool_enabled("computer_use"))
-        _cu_readiness.cancel_disclosure()
+            _CU_SETUP["before"] = _original_tool_enabled("computer_use")
         _tool_registry.set_enabled("computer_use", False)
     elif _CU_SETUP["before"] is not None:
-        acknowledged, enabled = _CU_SETUP["before"]
-        if acknowledged:
-            _cu_readiness.acknowledge_disclosure()
-        _tool_registry.set_enabled("computer_use", enabled)
+        _tool_registry.set_enabled("computer_use", _CU_SETUP["before"])
         _CU_SETUP["before"] = None
     return {"ok": True}
 

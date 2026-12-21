@@ -322,7 +322,7 @@ class CuaClient:
         *,
         session_id: str | None = None,
         transport_factory: Callable[[str, str, dict[str, str]], CuaTransport] | None = None,
-        contract_version: str = "0.20.0",
+        contract_version: str = "0.64.4",
     ) -> None:
         self.executable = str(Path(executable))
         self.session_id = session_id or f"row-bot-{uuid.uuid4().hex}"
@@ -343,9 +343,6 @@ class CuaClient:
     def start(self) -> None:
         if self._transport is not None:
             return
-        from row_bot.computer_use.readiness import require_cua_disclosure
-
-        require_cua_disclosure()
         transport = self._transport_factory(
             self.executable, self.session_id, build_cua_environment(self.session_id, path_prefix=self.path_prefix),
         )
