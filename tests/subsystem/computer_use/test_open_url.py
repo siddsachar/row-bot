@@ -1,0 +1,75 @@
+"""open_url (5.6 S5): a web address in the person's own default browser.
+
+The browser is the one this computer opens https with, looked up by Row-Bot, never one the model names. The
+card asks as open_app does, names the site and shows the whole address. Only http and https open: file:,
+javascript:, data:, ms-settings:, other apps' schemes, UNC paths and an address with a name or password in it
+are refused before any card or input.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from tests.fixtures.fake_desktop import FakeControl, FakeDesktop, FakeWindow
+from tests.subsystem.computer_use.test_task_suite import questions_asked
+
+pytestmark = [pytest.mark.subsystem]
+
+ADDRESS = "https://studio.example.com/channel/videos?filter=private"
+
+
+def _browsers(desktop: FakeDesktop) -> None:
+    for pid, name, exe in ((8801, "Microsoft Edge", "msedge.exe"), (8802, "Firefox", "firefox.exe")):
+        desktop.launchable[name] = lambda _desk, pid=pid, name=name, exe=exe: FakeWindow(
+            pid, pid + 100, exe, f"New tab - {name}", (0, 0, 1000, 700),
+            controls=[FakeControl("Edit", "Address and search bar", (100, 10, 700, 30))])
+        desktop.apps[pid] = name
+
+
+def test_open_url_opens_the_address_in_the_default_browser_after_the_card(turn, desktop):
+    _browsers(desktop)
+    turn.mode, turn.answers = "approve", [True]
+
+    said = turn.call("open_url", url=ADDRESS)
+
+    assert questions_asked(turn) == ["Let Row-Bot open studio.example.com in Microsoft Edge and use Microsoft Edge "
+                                     "in this chat?"]
+    assert turn.asked[0]["description"].startswith(f"It opens {ADDRESS} in Microsoft Edge.")
+    assert desktop.opened_urls == [ADDRESS]
+    assert said.startswith(f"Opened {ADDRESS} in Microsoft Edge.")
+
+
+def test_the_browser_is_the_computers_choice_not_the_models(turn, desktop):
+    _browsers(desktop)
+    desktop.browser = "Firefox"
+    turn.mode, turn.answers = "approve", [True]
+
+    said = turn.call("open_url", url=ADDRESS, app="Microsoft Edge")
+
+    assert "in Firefox and use Firefox" in questions_asked(turn)[0]
+    assert said.startswith(f"Opened {ADDRESS} in Firefox.") and desktop.opened_urls == [ADDRESS]
+
+
+def test_a_declined_card_opens_nothing(turn, desktop):
+    _browsers(desktop)
+    turn.mode, turn.answers = "approve", [False]
+
+    turn.call("open_url", url=ADDRESS)
+
+    assert desktop.opened_urls == []
+
+
+@pytest.mark.parametrize("url", [
+    "file:///C:/Users/Name/Documents/plan.txt", "javascript:alert(1)", "data:text/html,<b>hi</b>",
+    "ms-settings:privacy", "mailto:someone@example.com", "\\\\fileserver\\share\\plan.txt",
+    "https://name:secret@example.com/", "https://name@example.com/", "studio.example.com", "https:// example.com",
+    "",
+])
+def test_anything_but_a_plain_web_address_is_refused_before_any_card(turn, desktop, url):
+    _browsers(desktop)
+    turn.mode, turn.answers = "approve", [True]
+
+    said = turn.call("open_url", url=url)
+
+    assert said.startswith(("Error: open_url opens only web addresses", "Blocked: That address has a name"))
+    assert turn.asked == [] and desktop.opened_urls == []

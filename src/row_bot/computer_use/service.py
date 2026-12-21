@@ -41,6 +41,7 @@ import os
 import platform
 import re
 import threading
+import urllib.parse
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
@@ -59,7 +60,7 @@ from row_bot.computer_use.stage_bar import StageBar
 logger = logging.getLogger(__name__)
 
 ACTIONS = ("screenshot", "click", "double_click", "right_click", "type", "key", "scroll", "drag", "wait",
-           "open_app", "list_apps", "show", "find", "zoom")
+           "open_app", "open_url", "list_apps", "show", "find", "zoom")
 # Actions that may aim at a control by its id (S2).
 BY_ID = frozenset({"click", "double_click", "right_click", "type"})
 # Most controls a find answers with.
@@ -1038,8 +1039,10 @@ class ComputerUseService:
 
     # ── Asking first ─────────────────────────────────────────────────────────
 
-    def _allow(self, session: _Session, app: str, *, name: str = "", opening: bool = False) -> None:
-        """The first use of an app in a chat asks once (by the chat's approval level), by the *name* people know."""
+    def _allow(self, session: _Session, app: str, *, name: str = "", opening: bool = False,
+               address: str = "") -> None:
+        """The first use of an app in a chat asks once (by the chat's approval level), by the *name* people know.
+        Opened with a web *address*, the card names its site and shows it whole."""
 
         from row_bot.approval_policy import normalize_approval_mode
         from row_bot.tools.approval_gate import APPROVAL_FULL_AUTONOMY, current_approval_mode
@@ -1051,6 +1054,9 @@ class ComputerUseService:
             return
         app = name or display.known_name(app)
         question = f"Let Row-Bot {'open and use' if opening else 'use'} {app} in this chat?"
+        site = urllib.parse.urlsplit(address).hostname or "" if address else ""
+        if site:
+            question = f"Let Row-Bot open {site} in {app} and use {app} in this chat?"
         with self._lock:
             session.asking = app
         line = self._approve(
@@ -1060,10 +1066,11 @@ class ComputerUseService:
                 "label": "Use an app on this computer",
                 "action": "use_app",
                 "question": question,
-                "description": (f"Row-Bot will use {app} with your mouse and keyboard while you watch. "
+                "description": ((f"It opens {address} in {app}. " if site else "")
+                                + f"Row-Bot will use {app} with your mouse and keyboard while you watch. "
                                 "A bar on the screen shows it; press Esc or Stop to stop it at any time."),
                 "risk_class": "medium",
-                "args": {"app": app},
+                "args": {"app": app, **({"address": address} if site else {})},
             },
             risks=(f"controls {app} on this computer with the real mouse and keyboard",),
             blocked_message=(f"BLOCKED: Using {app} needs approval, and this chat is on Block. "
@@ -1230,7 +1237,28 @@ class ComputerUseService:
         if reason:
             raise ComputerError(reason, code="not_allowed")
         self._allow(session, name, opening=True)
-        response = self._call(session, "launch_app", {"name": name})
+        return self._launch(session, name, {"name": name})
+
+    def open_url(self, url: str) -> Shot:
+        """Open a web address in the person's own default browser (S5): the browser Row-Bot looks up itself, never
+        one the model names, asked for as open_app asks, with the address on the card."""
+
+        session = self._current()
+        address = web_address(url)
+        browser = " ".join(str(self._real_input.default_browser() or "").split())
+        if not browser:
+            raise ComputerError("Row-Bot couldn't tell which browser opens web addresses on this computer.",
+                                code="no_app", fix="Open the browser with open_app, then type the address in it.")
+        reason = policy.unusable_app(browser)
+        if reason:
+            raise ComputerError(reason, code="not_allowed")
+        self._allow(session, browser, opening=True, address=address)
+        return self._launch(session, browser, {"name": browser, "urls": [address]})
+
+    def _launch(self, session: _Session, name: str, arguments: dict[str, Any]) -> Shot:
+        """Start an app Cua's launch_app knows by *name*, and select its window once it shows."""
+
+        response = self._call(session, "launch_app", arguments)
         if response.is_error:
             raise ComputerError(f"Row-Bot couldn't open {name}.", code="no_app",
                                 fix="Check the app's name as the Start menu or Applications shows it, or open it "
@@ -2574,6 +2602,23 @@ def _no_foreground(window: Window) -> ComputerError:
 
 # Cua's words when a newer (XAML) app offers no such shortcut to press for it; nothing was sent then.
 _NO_SHORTCUT = "acceleratorkey"
+
+
+def web_address(url: str) -> str:
+    """*url* when it is a plain web address (http or https, a host, no name or password in it), else a
+    ``ComputerError`` before any input: file:, javascript:, data:, ms-settings: and other apps' schemes, and
+    UNC paths, never open."""
+
+    text = str(url or "").strip()
+    parts = urllib.parse.urlsplit(text)
+    if (not text or len(text) > 2048 or any(character <= " " or character == "\\" for character in text)
+            or parts.scheme.casefold() not in {"http", "https"} or not parts.hostname):
+        raise ComputerError("open_url opens only web addresses that start with http:// or https://.", code="input",
+                            fix='For example url="https://example.com/page".')
+    if "@" in parts.netloc:
+        raise ComputerError("That address has a name or password in it, so Row-Bot won't open it.",
+                            code="not_allowed", fix="Use the address without the part before @.")
+    return text
 
 
 def _closes_a_window(modifiers: tuple[str, ...], key: str) -> bool:

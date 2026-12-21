@@ -52,7 +52,8 @@ class ComputerInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     action: str = Field(description=(
-        "screenshot, click, double_click, right_click, type, key, scroll, drag, wait, open_app, list_apps, "
+        "screenshot, click, double_click, right_click, type, key, scroll, drag, wait, open_app, open_url (a web "
+        "address in the person's own browser), list_apps, "
         "show (when the person asks where or how to do something themselves: marks the place on their screen, "
         "clicks nothing), find (controls named with text, anywhere in the window, with their ids), zoom (a closer "
         "look at x,y to to_x,to_y), steps, or a whole chore: save_as or open_file (the file's full path in path), "
@@ -75,6 +76,7 @@ class ComputerInput(BaseModel):
     scroll: str | None = Field(default=None, description='For scroll: "down", "up 3", "left" or "right"; give x and y on the list or page to scroll')
     seconds: float | None = Field(default=None, description="For wait: 1-10 seconds (default 2)")
     path: str | None = Field(default=None, description="For save_as or open_file: the file's full path")
+    url: str | None = Field(default=None, description="For open_url: the web address, http:// or https://")
     shape: Literal["circle", "box", "arrow", "label", "clear"] | None = Field(default=None, description=(
         "For show: circle or box the control at x,y (box: to x2,y2 as to_x,to_y), an arrow from x,y to to_x,to_y, "
         "a label, or clear"))
@@ -219,6 +221,7 @@ def computer(
     steps: list[Any] | None = None,
     id: int | None = None,  # noqa: A002 - the model's word for a control's id
     path: str | None = None,
+    url: str | None = None,
 ) -> str:
     """Look at and work in an app on this computer."""
 
@@ -261,6 +264,11 @@ def computer(
                     said += (" It wasn't open: when you're done, close it unless the person used it, or tell them "
                              "it's still open.")
                 result = _result(lead + said, opened, thread_id)
+            elif action == "open_url":
+                opened = service.open_url(str(url or ""))
+                if (capture := _screen_capture(thread_id)) is not None:
+                    capture.act("open")
+                result = _result(lead + f"Opened {url} in {opened.window.shown}.", opened, thread_id)
             elif action == "screenshot":
                 shot = service.screenshot(str(app or ""))
                 said = lead + "Took a screenshot." + (service.also_elsewhere(str(app)) if app else "")
