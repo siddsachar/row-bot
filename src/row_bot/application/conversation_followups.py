@@ -794,7 +794,7 @@ def continue_after_computer_use_setup(service: Any) -> str:
 
     Computer use is checked first, as the setup card's Check does: that is what the restart was for. The
     chat: once, and only when the person pressed Restart in setup moments ago, it is just as it was then
-    and computer use is ready now. The turn is an ordinary one: Cua's notice, Ask's approvals and every
+    and computer use is ready now. The turn is an ordinary one: Ask's approvals and every
     other ask still come first. Returns the chat ("" for none).
     """
     from row_bot import threads

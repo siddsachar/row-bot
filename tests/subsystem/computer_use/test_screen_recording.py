@@ -63,11 +63,9 @@ class _RecordingTransport:
 @pytest.fixture
 def screen(service, tmp_path, monkeypatch):  # noqa: F811
     from row_bot import threads
-    from row_bot.computer_use.readiness import acknowledge_disclosure
 
     monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path / "data"))
     monkeypatch.setattr("platform.system", lambda: "Windows")
-    acknowledge_disclosure()
     chat = threads.create_thread("Demo", seed_default_skills=False)
     from row_bot import ffmpeg_runtime
 
@@ -96,8 +94,7 @@ def _computer(action: str, **kwargs) -> str:
     return computer_record({"start_recording": "start", "stop_recording": "stop"}.get(action, action), **kwargs)
 
 
-@pytest.mark.parametrize("code", [ReadinessCode.NOT_INSTALLED, ReadinessCode.DISCLOSURE_REQUIRED,
-                                  ReadinessCode.HASH_MISMATCH])
+@pytest.mark.parametrize("code", [ReadinessCode.NOT_INSTALLED, ReadinessCode.HASH_MISMATCH])
 def test_without_computer_use_set_up_it_says_how_to_set_it_up(screen, code):
     screen.ready = code
     result = _computer("start_recording")

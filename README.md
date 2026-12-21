@@ -322,7 +322,7 @@ by default: once a day, a random ID, the Row-Bot version and the system,
 nothing else, so its maker can see how many installations are in use. Turn
 **Share install stats** off in one click in Settings › System › Privacy, or set
 `ROW_BOT_INSTALL_COUNT=0` on a server or in Docker. The opt-in Computer Use beta relies on Cua
-Driver, whose upstream telemetry is disclosed and must be accepted first.
+Driver, which Row-Bot runs with its telemetry switched off.
 Proactive Row-Bot watches for changes on your computer and sends short
 summaries only to your main model; phone notifications are off until you turn
 them on for a device and are end-to-end encrypted. See

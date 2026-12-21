@@ -1313,8 +1313,6 @@ def test_open_app_opens_an_app_after_asking_and_uses_its_window(turn, desktop):
 @pytest.mark.parametrize(("code", "message", "fix"), [
     (ReadinessCode.NOT_INSTALLED, "Computer use isn't set up yet.",
      "Open Settings › System › Browser and computer use › Set up… › Install."),
-    (ReadinessCode.DISCLOSURE_REQUIRED, "Computer use isn't set up yet.",
-     "Open Settings › System › Browser and computer use › Set up…, review the notice, then install Cua Driver."),
     (ReadinessCode.PERMISSION_MISSING, "Row-Bot doesn't have permission to see or control this computer.",
      "Open Settings › System › Browser and computer use › Set up… › Allow on this Mac."),
 ])

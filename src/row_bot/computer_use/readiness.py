@@ -1,4 +1,4 @@
-"""Cua disclosure, pinned runtime installation, and readiness normalization."""
+"""Cua Driver: the pinned runtime's installation, and readiness normalization."""
 
 from __future__ import annotations
 
@@ -19,34 +19,17 @@ from typing import Any, Callable
 from row_bot import file_replace
 from row_bot.data_paths import get_row_bot_data_dir
 
-NOTICE_VERSION = 2
 RUNTIME_ID = "cua-driver"
-DISCLOSURE_TEXT = (
-    "Computer Use is powered by the open-source Cua Driver 0.20.0. Cua telemetry "
-    "is enabled upstream by default and sends pseudonymous product analytics to "
-    "Cua's EU PostHog endpoint. Events can include random installation and "
-    "process-session identifiers; Cua/platform/architecture/transport versions; "
-    "bounded client, provider, model, and agent categories; tool/operation, "
-    "success, refusal/error class, duration bucket, output type/size bucket; "
-    "aggregate session counts and window/desktop modality, capture-scope/browser/"
-    "cursor/recording/config usage flags; permission-gate state; and install/update "
-    "lifecycle events. "
-    "Row-Bot disables Cua update checks and does not expose Cua recording, browser, "
-    "desktop-wide, updater, autostart, clipboard, or arbitrary execution tools. "
-    "Based on the reviewed tagged source, telemetry does not receive prompts, "
-    "tool arguments or results, typed text, screenshots, accessibility trees, "
-    "app/window names, URLs, filenames/paths, raw cursor/config values, or raw "
-    "errors. This is Cua telemetry, not Row-Bot telemetry."
+# The one line next to Install (S12, owner D2): Row-Bot runs Cua with its telemetry and update check off.
+INSTALL_NOTE = (
+    "Computer use uses the open-source Cua Driver {version}, downloaded from GitHub when you choose Install. "
+    "Row-Bot runs it with its telemetry and update check off, and uses only its window, input and "
+    "accessibility tools."
 )
-
-
-class CuaDisclosureRequired(PermissionError):
-    pass
 
 
 class ReadinessCode(str, Enum):
     DISABLED = "disabled"
-    DISCLOSURE_REQUIRED = "disclosure_required"
     UNSUPPORTED = "unsupported"
     NOT_INSTALLED = "not_installed"
     HASH_MISMATCH = "hash_mismatch"
@@ -104,37 +87,8 @@ def load_cua_manifest() -> dict[str, Any]:
     return data
 
 
-def disclosure_acknowledged() -> bool:
-    return (
-        int(_read_json(_settings_path()).get("acknowledged_notice_version") or 0)
-        == NOTICE_VERSION
-    )
-
-
-def acknowledge_disclosure() -> None:
-    settings = _read_json(_settings_path())
-    settings["acknowledged_notice_version"] = NOTICE_VERSION
-    _write_settings(settings)
-
-
-def cancel_disclosure() -> None:
-    settings = _read_json(_settings_path())
-    settings.pop("acknowledged_notice_version", None)
-    _write_settings(settings)
-    try:
-        from row_bot.tools import registry
-
-        if registry.get_tool("computer_use") is not None:
-            registry.set_enabled("computer_use", False)
-    except Exception:
-        pass
-
-
-def require_cua_disclosure() -> None:
-    if not disclosure_acknowledged():
-        raise CuaDisclosureRequired(
-            "Cua telemetry disclosure must be accepted before any Cua executable invocation."
-        )
+def install_note() -> str:
+    return INSTALL_NOTE.format(version=load_cua_manifest()["version"])
 
 
 def _platform_key() -> str | None:
@@ -167,7 +121,6 @@ def _runtime_manifest() -> dict[str, Any]:
 def resolve_cua_executable() -> str:
     settings = _read_json(_settings_path())
     if settings.get("allow_system_cua") and settings.get("system_cua_path"):
-        require_cua_disclosure()
         path = Path(str(settings["system_cua_path"]))
         return str(path) if path.is_file() else ""
     manifest = _runtime_manifest()
@@ -193,9 +146,8 @@ def configure_system_cua(path: str, *, enabled: bool) -> None:
 
 
 def verify_system_cua() -> CuaReadiness:
-    """Invoke only the user-selected binary, after disclosure, to pin its version."""
+    """Invoke only the user-selected binary, to pin its version."""
 
-    require_cua_disclosure()
     settings = _read_json(_settings_path())
     path = Path(str(settings.get("system_cua_path") or ""))
     if not settings.get("allow_system_cua") or not path.is_file():
@@ -275,13 +227,6 @@ def readiness(*, enabled: bool | None = None) -> CuaReadiness:
             "Computer use is off.",
             version=str(manifest["version"]),
         )
-    if not disclosure_acknowledged():
-        return CuaReadiness(
-            ReadinessCode.DISCLOSURE_REQUIRED,
-            "Review the Cua telemetry warning to continue.",
-            version=str(manifest["version"]),
-            remediation="Continue or Cancel the disclosure.",
-        )
     asset = selected_asset()
     if asset is None:
         return CuaReadiness(
@@ -311,7 +256,7 @@ def readiness(*, enabled: bool | None = None) -> CuaReadiness:
                 "System Cua must be verified against the reviewed version.",
                 version=system_version,
                 executable=executable,
-                remediation="Run Verify system Cua after reviewing the telemetry warning.",
+                remediation="Run Verify system Cua.",
             )
         if gap := _permission_gap(system_version, executable, "system-override"):
             return gap
@@ -339,12 +284,13 @@ def readiness(*, enabled: bool | None = None) -> CuaReadiness:
             remediation="Select Install Cua Driver.",
         )
     if str(installed.get("version")) != str(manifest["version"]):
+        # An update to Row-Bot that moves the pin (0.20.0 to 0.64.4 in 5.6): the person installs the new one.
         return CuaReadiness(
             ReadinessCode.VERSION_MISMATCH,
-            "Installed Cua Driver version is outside the reviewed pin.",
+            f"Row-Bot now uses Cua Driver {manifest['version']}. Install it to carry on.",
             version=str(installed.get("version") or ""),
             executable=executable,
-            remediation="Install the reviewed version.",
+            remediation="Select Install.",
         )
     if (
         str(installed.get("archive_sha256") or "").lower()
@@ -405,14 +351,12 @@ def _set_readiness_marker(key: str, value: bool) -> None:
 
 
 def mark_cua_observation_verified() -> None:
-    require_cua_disclosure()
     _set_readiness_marker("observation_ok", True)
 
 
 def test_local_computer_use() -> None:
     """Open Calculator and take its picture: the person's own test, from a button in Settings."""
 
-    require_cua_disclosure()
     from row_bot.computer_use.service import ComputerError, get_computer_use_service
 
     service = get_computer_use_service()
@@ -436,7 +380,6 @@ def install_cua_runtime(
 ) -> Any:
     """Explicit install action. Merely enabling Computer Use never calls this."""
 
-    require_cua_disclosure()
     asset = selected_asset()
     if asset is None:
         raise RuntimeError("No reviewed Cua Driver artifact exists for this platform")
@@ -483,9 +426,8 @@ def uninstall_cua_runtime() -> bool:
 
 
 def run_cua_diagnostics() -> CuaReadiness:
-    """Start the reviewed binary only after disclosure and normalize health v1."""
+    """Start the reviewed binary and normalize health v1."""
 
-    require_cua_disclosure()
     state = readiness(enabled=True)
     if (
         state.code not in {ReadinessCode.READY, ReadinessCode.DEGRADED}

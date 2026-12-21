@@ -277,11 +277,11 @@ async function showComputerUseCard(page: Page, testInfo: TestInfo) {
     await send(page, 'Open Calculator computer use setup fixture');
     const card = page.getByRole('region', { name: 'Set up computer use' });
     await expect(card).toContainText('Only you can do these steps');
-    // Settings' own first step, waiting for the person: Cua's notice and Accept.
+    // Settings' own first step, waiting for the person: turning it on. No notice to accept (S12).
     await expect(
-      card.getByRole('button', { name: 'Accept Cua Driver telemetry notice' }),
+      card.getByRole('button', { name: 'Turn on computer use' }),
     ).toBeVisible({ timeout: 30_000 });
-    await expect(card.getByText('Read the full notice')).toBeVisible();
+    await expect(card.getByText(/telemetry/i)).toHaveCount(0);
     await bothThemes(page, testInfo, `computer-use-card-${size}`);
   }
 }

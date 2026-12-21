@@ -104,6 +104,13 @@ class CuaResponse:
     error_code: str = ""
 
 
+CUA_TELEMETRY_OFF = {
+    "CUA_DRIVER_RS_TELEMETRY_ENABLED": "false",
+    "DO_NOT_TRACK": "1",
+    "CUA_DRIVER_RS_UPDATE_CHECK": "0",
+}
+
+
 def build_cua_environment(
     session_id: str, environ: dict[str, str] | None = None, *, path_prefix: str = "",
 ) -> dict[str, str]:
@@ -119,11 +126,10 @@ def build_cua_environment(
     desktop = {"DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"}
     allowed = common | windows | desktop
     result = {key: str(value) for key, value in source.items() if key in allowed and value is not None}
-    result["CUA_DRIVER_RS_UPDATE_CHECK"] = "0"
+    # Cua's telemetry and update check are always off (S12, owner D2): set here, after the copy, so nothing in
+    # the person's own environment turns them back on. DO_NOT_TRACK wins over every other switch in Cua 0.64.
+    result.update(CUA_TELEMETRY_OFF)
     result["ROW_BOT_CUA_SESSION_ID"] = str(session_id)
-    for name in ("CUA_DRIVER_EMBEDDED", "CUA_DRIVER_PARENT_LIVENESS_STDIN", "CUA_DRIVER_HOST_BUNDLE_ID",
-                 "CUA_DRIVER_RS_TELEMETRY_ENABLED", "CUA_DRIVER_RS_TELEMETRY_DEBUG"):
-        result.pop(name, None)
     if path_prefix:
         key = next((name for name in ("PATH", "Path") if name in result), "PATH")
         result[key] = path_prefix + (os.pathsep + result[key] if result.get(key) else "")
@@ -309,7 +315,7 @@ class CuaClient:
         *,
         session_id: str | None = None,
         transport_factory: Callable[[str, str, dict[str, str]], CuaTransport] | None = None,
-        contract_version: str = "0.20.0",
+        contract_version: str = "0.64.4",
     ) -> None:
         self.executable = str(Path(executable))
         self.session_id = session_id or f"row-bot-{uuid.uuid4().hex}"
@@ -330,9 +336,6 @@ class CuaClient:
     def start(self) -> None:
         if self._transport is not None:
             return
-        from row_bot.computer_use.readiness import require_cua_disclosure
-
-        require_cua_disclosure()
         transport = self._transport_factory(
             self.executable, self.session_id, build_cua_environment(self.session_id, path_prefix=self.path_prefix),
         )

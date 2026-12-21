@@ -2,6 +2,17 @@
 
 ---
 
+## v5.6.0
+
+### Computer Use
+
+- **Cua Driver 0.64.4, with its telemetry off** - computer use now runs on Cua Driver 0.64.4. Row-Bot starts it with
+  Cua's own telemetry and update check switched off, whatever your environment says, so Cua Driver sends nothing while
+  Row-Bot uses it. The telemetry notice before setup is gone: setup is Turn on, Install and Check. If you used computer
+  use before, Settings asks once to install the new Cua Driver.
+
+---
+
 ## v5.5.2 - Buddy Shows Where Row-Bot Works, Computer Use That Really Types, And Easier Connections
 
 Row-Bot 5.5.2 lets you see what it does on your computer. When it uses an app, Buddy shows where it will click before

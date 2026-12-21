@@ -15,7 +15,7 @@ from langgraph.errors import GraphBubbleUp
 import pytest
 
 from row_bot.computer_use.client import CuaClient
-from row_bot.computer_use.readiness import CuaReadiness, ReadinessCode, acknowledge_disclosure
+from row_bot.computer_use.readiness import CuaReadiness, ReadinessCode
 from row_bot.computer_use.service import ComputerUseService
 from tests.fixtures.fake_desktop import FakeBar, FakeClock, FakeControl, FakeDesktop, FakeWindow
 
@@ -218,7 +218,6 @@ def computer(tmp_path, monkeypatch, desktop: FakeDesktop, stopped_turns: list[st
     from row_bot.tools import computer_use_tool
 
     monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path / "data"))
-    acknowledge_disclosure()
     monkeypatch.setattr("row_bot.computer_use.readiness.readiness",
                         lambda **_kw: CuaReadiness(ReadinessCode.READY, "ready", executable="cua-driver"))
     FakeBar.instances.clear()

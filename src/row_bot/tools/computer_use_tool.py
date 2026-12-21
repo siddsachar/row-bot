@@ -94,20 +94,18 @@ def _setup() -> None:
     if state.code in {ReadinessCode.READY, ReadinessCode.DEGRADED}:
         return
     message = {
-        ReadinessCode.DISCLOSURE_REQUIRED: "Computer use isn't set up yet.",
         ReadinessCode.NOT_INSTALLED: "Computer use isn't set up yet.",
         ReadinessCode.UNSUPPORTED: "Computer use works on Windows and macOS only.",
         ReadinessCode.PERMISSION_MISSING: "Row-Bot doesn't have permission to see or control this computer.",
         ReadinessCode.HASH_MISMATCH: "Cua Driver doesn't match the reviewed version.",
-        ReadinessCode.VERSION_MISMATCH: "Cua Driver doesn't match the reviewed version.",
+        ReadinessCode.VERSION_MISMATCH: "Computer use needs the newer Cua Driver Row-Bot uses now.",
     }.get(state.code, "Computer use isn't ready.")
     fix = {
-        ReadinessCode.DISCLOSURE_REQUIRED: f"{SETUP_FIX}, review the notice, then install Cua Driver.",
         ReadinessCode.NOT_INSTALLED: f"{SETUP_FIX} › Install.",
         ReadinessCode.UNSUPPORTED: "Use Row-Bot's browser for websites.",
         ReadinessCode.PERMISSION_MISSING: f"{SETUP_FIX} › Allow on this Mac.",
         ReadinessCode.HASH_MISMATCH: f"{SETUP_FIX} › Install, to reinstall it.",
-        ReadinessCode.VERSION_MISMATCH: f"{SETUP_FIX} › Install, to reinstall it.",
+        ReadinessCode.VERSION_MISMATCH: f"{SETUP_FIX} › Install.",
     }.get(state.code, f"{SETUP_FIX} › Check setup.")
     raise ComputerError(message, fix=fix, code=f"setup_{state.code.value}")
 
