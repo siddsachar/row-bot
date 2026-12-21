@@ -143,6 +143,8 @@ export type AccountAuth = {
   blocked: string;
   /** An action is running or its outcome is still being checked. */
   locked: boolean;
+  /** A sign-in code is showing, with its own steps: the setup guide folds meanwhile. */
+  showingCode: boolean;
   check: () => void;
   /** Sign in (again): in the browser here, or with a code from another device. */
   start: () => void;
@@ -529,6 +531,7 @@ export function useAccountAuth(
       snapshot?.sign_in === 'device',
     blocked: signInBlocked(snapshot),
     locked: busy || Boolean(pending),
+    showingCode: Boolean(code),
     check: () => void send('check'),
     start: () => void send('start'),
     signInFor: (products) => void send('start', '', '', products),

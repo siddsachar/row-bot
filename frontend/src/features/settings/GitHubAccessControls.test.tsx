@@ -149,7 +149,15 @@ function fake(current: GitHubAccessSnapshot, here = true) {
       }),
     ),
     accountAuthReceipt: vi.fn(() => new Promise(() => {})),
-    cancelAccountAuth: vi.fn(),
+    cancelAccountAuth: vi.fn(async (account: 'github', commandId: string) => ({
+      schema_version: 1 as const,
+      command_id: commandId,
+      account,
+      action: 'start' as const,
+      phase: 'cancelled' as const,
+      message: 'Authentication cancelled.',
+      snapshot: signIn(),
+    })),
   };
 }
 /** Sign in with GitHub (GH1): Row-Bot's GitHub app is registered. */
@@ -309,6 +317,15 @@ it('signs in with GitHub with a code, the CLI and a token folded away', async ()
   ).toBeVisible();
   fireEvent.click(button);
   expect(await screen.findByText('WDJB-MJHT')).toBeVisible();
+  // The code brings its own steps: the guide folds, with no second button.
+  expect(
+    screen.getByRole('button', { name: 'Sign in with GitHub' }),
+  ).not.toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
+  expect(await screen.findByText('Authentication cancelled.')).toBeVisible();
+  expect(
+    screen.getByRole('button', { name: 'Sign in with GitHub' }),
+  ).toBeVisible();
   expect(controller.accountAuthCommand).toHaveBeenCalledWith(
     'github',
     expect.objectContaining({ action: 'start' }),

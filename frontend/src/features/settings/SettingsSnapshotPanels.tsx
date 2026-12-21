@@ -5132,6 +5132,7 @@ function AccountRow({
   feedback,
   guide,
   guideOpen,
+  guideFolded,
   children,
 }: {
   anchor: string;
@@ -5145,6 +5146,8 @@ function AccountRow({
   guide: ConnectStep[];
   /** Open the guide, and drop its "Done", although the account is signed in (nothing else fixes it). */
   guideOpen?: boolean;
+  /** Fold the guide while the row shows its own steps (a sign-in code); it opens again after. */
+  guideFolded?: boolean;
   children?: ReactNode;
 }) {
   const done = signedIn(state) && !guideOpen;
@@ -5171,11 +5174,11 @@ function AccountRow({
         // A new disclosure when the account is signed in or no longer is, so
         // the guide folds once it is done and opens when it isn't (G1); the
         // person may still open or fold it in between.
-        key={done ? 'done' : 'to-do'}
+        key={done ? 'done' : guideFolded ? 'folded' : 'to-do'}
         className="settings-group-disclosure settings-divided settings-account-guide"
         summary={`How to set up ${name}`}
         meta={`${done ? 'Done · ' : ''}${guide.length} ${guide.length === 1 ? 'step' : 'steps'}`}
-        defaultOpen={!done}
+        defaultOpen={!done && !guideFolded}
       >
         <ConnectSheet title={`Connect ${name}`} titleHidden steps={guide} />
       </Disclosure>
@@ -5455,6 +5458,7 @@ function GitHubAccount({
         </>
       }
       guideOpen={state === 'reconnect' && !cli && !withCode}
+      guideFolded={auth?.showingCode}
       guide={
         signIn
           ? [
@@ -6317,6 +6321,7 @@ function OutlookAccount({
       }
       feedback={auth?.feedback}
       guideOpen={state === 'reconnect' && !configured}
+      guideFolded={auth?.showingCode}
       guide={rowBotApp ? [signIn] : [...ownSteps, signIn]}
     >
       {/* Its switches once signed in: until then the guide is the one next step. */}
