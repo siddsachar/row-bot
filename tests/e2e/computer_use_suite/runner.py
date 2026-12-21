@@ -371,12 +371,16 @@ def _close_opened(task: tasks.Task, before: dict[int, float], started: float) ->
 
     import psutil
 
+    stopped = []
     for pid, created in _processes(task.closes).items():
         if pid not in before and created >= started - 1:
             try:
-                psutil.Process(pid).kill()
+                process = psutil.Process(pid)
+                process.kill()
+                stopped.append(process)
             except psutil.Error:
                 pass
+    psutil.wait_procs(stopped, timeout=15)  # Gone before the folder is rebuilt: a dying app still holds its file.
 
 
 def _json(path: Path) -> dict[str, Any]:

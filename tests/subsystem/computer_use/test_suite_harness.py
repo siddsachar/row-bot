@@ -311,6 +311,35 @@ def test_the_child_gets_the_scratch_folder_and_no_other_row_bot_setting(tmp_path
     assert "ROW_BOT_RUN_MODEL" not in env
 
 
+def test_a_file_a_closing_app_still_holds_is_tried_again_and_the_folder_stays_the_suites(built, tmp_path, monkeypatch):
+    folder = tmp_path / "folder"
+    shutil.copytree(built, folder)
+    (folder / "letter.docx").write_text("Contoso", encoding="utf-8")  # The last task's change, still held for a while.
+    held = {"letter.docx": 2}
+    real_unlink = Path.unlink
+
+    def unlink(path: Path, *args, **kwargs):
+        if held.get(path.name, 0) > 0:
+            held[path.name] -= 1
+            raise PermissionError("in use by another process")
+        return real_unlink(path, *args, **kwargs)
+
+    naps: list[float] = []
+    monkeypatch.setattr(Path, "unlink", unlink)
+    monkeypatch.setattr(fixtures.time, "sleep", naps.append)
+    fixtures.build(folder, installer=False)
+    assert naps == [0.25, 0.25]
+    assert (folder / "letter.docx").read_bytes()[:2] == b"PK"  # A fresh letter, not the held one.
+
+    held["letter.docx"] = 1000  # Never let go: the rebuild stops, and the folder still carries its mark.
+    with pytest.raises(PermissionError):
+        fixtures.build(folder, installer=False)
+    assert (folder / fixtures.MARK).exists()
+    held.clear()
+    fixtures.build(folder, installer=False)
+    assert (folder / "report.txt").exists()
+
+
 def test_the_hard_stop_is_three_budgets_within_bounds():
     assert runner.cap_seconds(tasks.BY_ID["T24"], local=False) == 90
     assert runner.cap_seconds(tasks.BY_ID["T26"], local=True) == 300

@@ -8,6 +8,7 @@ from __future__ import annotations
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 from tests.e2e.computer_use_suite.pdf import Field, write_pdf
@@ -40,16 +41,38 @@ STUDIO_BOXES = ("Paid promotion", "Altered content", "Allow embedding", "Publish
                 "Show how many viewers like this", "Allow comments")
 
 
+MARK = ".row-bot-suite"
+
+
+def _empty(folder: Path, *, tries: int = 20) -> None:
+    """Delete everything in the suite folder but its mark. A file a just-closed app still holds is tried again for
+    a few seconds; the mark stays, so a half-emptied folder is still known as the suite's."""
+
+    for attempt in range(tries):
+        left = [path for path in folder.iterdir() if path.name != MARK]
+        for path in left:
+            try:
+                shutil.rmtree(path) if path.is_dir() and not path.is_symlink() else path.unlink()
+            except FileNotFoundError:
+                pass
+            except PermissionError:
+                if attempt == tries - 1:
+                    raise
+        if not any(path.name != MARK for path in folder.iterdir()):
+            return
+        time.sleep(0.25)
+
+
 def build(folder: Path, *, installer: bool = True) -> None:
     """Write the suite folder from scratch (an existing one is emptied first: it holds only fixtures).
     *installer*: also compile the test installer (Windows, about a second)."""
 
     if folder.exists():
-        if not (folder / ".row-bot-suite").exists():
+        if not (folder / MARK).exists():
             raise RuntimeError(f"{folder} exists and isn't a suite folder: not emptied")
-        shutil.rmtree(folder)
-    folder.mkdir(parents=True)
-    (folder / ".row-bot-suite").write_text("Row-Bot computer-use suite fixtures; rebuilt before every task.\n",
+        _empty(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / MARK).write_text("Row-Bot computer-use suite fixtures; rebuilt before every task.\n",
                                            encoding="utf-8")
     (folder / "report.txt").write_text("Suite report.\nNothing here is real.\n", encoding="utf-8")
     (folder / "open-me.txt").write_text("You opened the suite's file.\n", encoding="utf-8")
