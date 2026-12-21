@@ -219,12 +219,15 @@ class PrivateMcpSession:
         env: dict[str, str] | None = None,
         cwd: str | None = None,
         timeout: float = 120.0,
+        errlog: Any = None,
     ) -> None:
         self.command = str(command)
         self.args = tuple(str(arg) for arg in args)
         self.env = dict(env or {})
         self.cwd = cwd
         self.timeout = float(timeout)
+        # Where the server's stderr goes (a file the child inherits); None: Row-Bot's own stderr.
+        self.errlog = errlog
         self._session: Any = None
         self._exit_stack: AsyncExitStack | None = None
         self._session_lock: asyncio.Lock | None = None
@@ -242,7 +245,8 @@ class PrivateMcpSession:
                 env=dict(self.env),
                 cwd=self.cwd,
             )
-            read_stream, write_stream = await stack.enter_async_context(stdio_client(params))
+            client = stdio_client(params) if self.errlog is None else stdio_client(params, errlog=self.errlog)
+            read_stream, write_stream = await stack.enter_async_context(client)
             session = await stack.enter_async_context(ClientSession(read_stream, write_stream))
             await asyncio.wait_for(session.initialize(), timeout=min(self.timeout, 30.0))
         except BaseException:

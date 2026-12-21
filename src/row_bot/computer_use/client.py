@@ -13,10 +13,12 @@ from __future__ import annotations
 import base64
 import binascii
 import io
+import logging
 import math
 import os
 import platform
 import re
+import threading
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -24,6 +26,8 @@ from typing import Any, Callable, Protocol
 
 from row_bot.mcp_client.results import RawCallResult, raw_call_result
 from row_bot.mcp_client.runtime import PrivateMcpSession
+
+logger = logging.getLogger(__name__)
 
 MAX_IMAGE_BYTES = 8 * 1024 * 1024
 MAX_IMAGE_DIMENSION = 4096
@@ -306,6 +310,79 @@ def parse_cua_result(result: Any) -> CuaResponse:
     )
 
 
+# Cua's log line: "<time> WARN|ERROR <target>: <message>", coloured when it thinks it writes to a terminal.
+_COLOUR = re.compile(r"\x1b\[[0-9;]*m")
+_CUA_LOG_LINE = re.compile(r"^\S+\s+(WARN|ERROR)\s+([A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z0-9_]+)*):")
+# Lines kept for each target from one Cua process; then one line that the rest were left out.
+MOST_CUA_LOG_LINES = 5
+_WORD = {"WARN": "warning", "ERROR": "error"}
+
+
+def cua_log_line(line: str) -> tuple[str, str] | None:
+    """A Cua stderr line's level and the code that wrote it, if it is a warning or an error.
+
+    The message is never kept: it can name a window or hold what is on the screen."""
+
+    found = _CUA_LOG_LINE.match(_COLOUR.sub("", line).strip())
+    if found is None or len(found.group(2)) > 100:
+        return None
+    return found.group(1), found.group(2)
+
+
+class CuaLog:
+    """Cua's own warnings and errors in Row-Bot's log (S12): ``stream`` is Cua's stderr.
+
+    Only the level and the code that wrote each line are logged, never its text, and at most
+    ``MOST_CUA_LOG_LINES`` lines for each from one Cua process."""
+
+    def __init__(self) -> None:
+        read_end, write_end = os.pipe()
+        self.stream = os.fdopen(write_end, "w", encoding="utf-8")
+        self.thread = threading.Thread(target=self._read, args=(os.fdopen(read_end, encoding="utf-8",
+                                                                          errors="replace"),),
+                                       name="cua-log", daemon=True)
+        self.thread.start()
+
+    @staticmethod
+    def _read(source: Any) -> None:
+        counts: dict[tuple[str, str], int] = {}
+        with source:
+            for line in source:
+                kept = cua_log_line(line)
+                if kept is None:
+                    continue
+                level, target = kept
+                counts[kept] = counts.get(kept, 0) + 1
+                severity = logging.ERROR if level == "ERROR" else logging.WARNING
+                if counts[kept] <= MOST_CUA_LOG_LINES:
+                    logger.log(severity, "Cua Driver %s in %s", _WORD[level], target)
+                elif counts[kept] == MOST_CUA_LOG_LINES + 1:
+                    logger.log(severity, "Cua Driver: further %ss in %s are not logged", _WORD[level], target)
+
+
+class _LoggedCuaSession:
+    """A Cua connection whose stderr goes to a ``CuaLog``."""
+
+    def __init__(self, session: Any) -> None:
+        self._session = session
+
+    def open(self) -> None:
+        log = CuaLog()
+        self._session.errlog = log.stream
+        try:
+            self._session.open()
+        finally:
+            # Cua holds its own copy: closing Row-Bot's end now ends the reader when Cua exits.
+            self._session.errlog = None
+            log.stream.close()
+
+    def call_raw(self, tool_name: str, arguments: dict[str, Any] | None = None) -> Any:
+        return self._session.call_raw(tool_name, arguments)
+
+    def close(self) -> None:
+        self._session.close()
+
+
 class CuaClient:
     """One private Cua MCP connection with a hard tool allowlist."""
 
@@ -327,7 +404,8 @@ class CuaClient:
         self.path_prefix = ""
 
     def _default_transport(self, executable: str, _session_id: str, env: dict[str, str]) -> CuaTransport:
-        return PrivateMcpSession(command=executable, args=list(self.launch_profile.argv), env=env, timeout=120.0)
+        return _LoggedCuaSession(PrivateMcpSession(command=executable, args=list(self.launch_profile.argv), env=env,
+                                                   timeout=120.0))
 
     @property
     def started(self) -> bool:
