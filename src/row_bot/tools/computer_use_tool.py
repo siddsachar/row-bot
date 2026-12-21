@@ -27,13 +27,33 @@ TEXT_BUDGET_WITH_PICTURE = 1000
 TEXT_BUDGET_WITHOUT_PICTURE = 3000
 
 
+# The actions a batch may hold (S3): input aimed at the window in the picture, and wait.
+STEP_ACTIONS = ("click", "double_click", "right_click", "type", "key", "scroll", "drag", "wait")
+MOST_STEPS = 8
+_STEP_FIELDS = frozenset({"action", "x", "y", "to_x", "to_y", "text", "keys", "scroll", "seconds"})
+
+
+class ComputerStep(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    action: Literal["click", "double_click", "right_click", "type", "key", "scroll", "drag", "wait"]
+    x: int | None = None
+    y: int | None = None
+    to_x: int | None = None
+    to_y: int | None = None
+    text: str | None = None
+    keys: str | None = None
+    scroll: str | None = None
+    seconds: float | None = None
+
+
 class ComputerInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     action: str = Field(description=(
-        "screenshot, click, double_click, right_click, type, key, scroll, drag, wait, open_app, list_apps or "
+        "screenshot, click, double_click, right_click, type, key, scroll, drag, wait, open_app, list_apps, "
         "show (when the person asks where or how to do something themselves: marks the place on their screen, "
-        "clicks nothing)"))
+        "clicks nothing) or steps"))
     app: str | None = Field(default=None, description=(
         "For screenshot or open_app: the app's name, or words from its window's title. Later actions use that "
         "window."))
@@ -50,6 +70,10 @@ class ComputerInput(BaseModel):
     shape: Literal["circle", "box", "arrow", "label", "clear"] | None = Field(default=None, description=(
         "For show: circle or box the control at x,y (box: to x2,y2 as to_x,to_y), an arrow from x,y to to_x,to_y, "
         "a label, or clear"))
+    steps: list[ComputerStep] | None = Field(default=None, max_length=MOST_STEPS, description=(
+        "For steps: up to 8 actions you can predict from this picture (tick two boxes, tab then space, page down "
+        "twice), each with its own x, y, text or keys. They run in order and stop at the first that fails, needs "
+        "the person's OK or opens a window; you get what each did and one picture at the end."))
 
 
 class ComputerRecordInput(BaseModel):
@@ -164,7 +188,7 @@ def _result(done: str, shot: Any, thread_id: str) -> str:
 
 
 # Actions aimed at the latest picture: after the person used the computer, they wait for a fresh one.
-_AIMED = frozenset({"click", "double_click", "right_click", "type", "key", "scroll", "drag"})
+_AIMED = frozenset({"click", "double_click", "right_click", "type", "key", "scroll", "drag", "steps"})
 
 
 def _paused_words(seconds: float) -> str:
@@ -183,6 +207,7 @@ def computer(
     scroll: str | None = None,
     seconds: float | None = None,
     shape: str | None = None,
+    steps: list[Any] | None = None,
 ) -> str:
     """Look at and work in an app on this computer."""
 
@@ -192,9 +217,10 @@ def computer(
     with service.timed(action) as step:
         thread_id = generation_id = ""
         try:
-            if action not in ACTIONS:
+            if action not in ACTIONS and action != "steps":
                 raise ComputerError(f'"{action}" isn\'t an action.', code="input",
-                                    fix=f"Use one of: {', '.join(ACTIONS)}.")
+                                    fix=f"Use one of: {', '.join(ACTIONS)}, steps.")
+            plans = _plans(steps) if action == "steps" else []
             thread_id, generation_id = _context()
             _setup()
             service.begin(thread_id, generation_id)
@@ -236,14 +262,11 @@ def computer(
             else:
                 if app:
                     service.aim_in(str(app))
-                capture = _screen_capture(thread_id)
-                try:
-                    done, shot = service.act(action, x=x, y=y, to_x=to_x, to_y=to_y, text=str(text or ""),
-                                             keys=str(keys or ""), scroll=str(scroll or ""), seconds=seconds,
-                                             before_input=_logger(capture, action) if capture is not None else None)
-                finally:
-                    if capture is not None:
-                        capture.act_done()
+                if action == "steps":
+                    done, shot = _run_steps(service, plans, thread_id)
+                else:
+                    done, shot = _act(service, thread_id, action=action, x=x, y=y, to_x=to_x, to_y=to_y,
+                                      text=text, keys=keys, scroll=scroll, seconds=seconds)
                 result = _result(lead + done, shot, thread_id)
             service.note_problem(thread_id, None)
             return result
@@ -254,6 +277,85 @@ def computer(
             return error.text()
         except concurrent.futures.CancelledError:
             raise
+
+
+def _act(service: Any, thread_id: str, *, action: str, x: int | None = None, y: int | None = None,
+         to_x: int | None = None, to_y: int | None = None, text: str | None = None, keys: str | None = None,
+         scroll: str | None = None, seconds: float | None = None) -> tuple[str, Any]:
+    """One action with real input: what it did, and the window after it."""
+
+    capture = _screen_capture(thread_id)
+    try:
+        return service.act(action, x=x, y=y, to_x=to_x, to_y=to_y, text=str(text or ""), keys=str(keys or ""),
+                           scroll=str(scroll or ""), seconds=seconds,
+                           before_input=_logger(capture, action) if capture is not None else None)
+    finally:
+        if capture is not None:
+            capture.act_done()
+
+
+def _plans(steps: list[Any] | None) -> list[dict[str, Any]]:
+    """A batch's steps as each action's arguments, refused whole before any input when one can't run."""
+
+    if not steps or len(steps) > MOST_STEPS:
+        raise ComputerError(f"Put up to {MOST_STEPS} actions in steps.", code="input",
+                            fix='For example steps=[{"action": "click", "x": 40, "y": 60}, '
+                                '{"action": "key", "keys": "tab"}].')
+    plans = []
+    for number, step in enumerate(steps, 1):
+        arguments = (step.model_dump(exclude_none=True) if isinstance(step, BaseModel)
+                     else dict(step) if isinstance(step, dict) else None)
+        if arguments is None:
+            raise ComputerError(f"Step {number} isn't an action.", code="input",
+                                fix='Give each step as {"action": ..., and its x, y, text or keys}.')
+        unknown = sorted(set(arguments) - _STEP_FIELDS)
+        if unknown:
+            raise ComputerError(f"Step {number} has unknown fields: {', '.join(unknown)}.", code="input",
+                                fix="A step takes action, x, y, to_x, to_y, text, keys, scroll and seconds; the "
+                                    "app goes on the call.")
+        arguments["action"] = str(arguments.get("action") or "").strip().casefold()
+        if arguments["action"] not in STEP_ACTIONS:
+            raise ComputerError(f'"{arguments["action"]}" can\'t be a step.', code="input",
+                                fix=f"Steps are {', '.join(STEP_ACTIONS)}; call it on its own.")
+        plans.append(arguments)
+    return plans
+
+
+def _run_steps(service: Any, plans: list[dict[str, Any]], thread_id: str) -> tuple[str, Any]:
+    """A batch's steps in order (S3), each checked as a call of its own: what each did, and the window at the end.
+
+    It stops at the first step that fails or would ask the person (before its input), when the person used the
+    computer between steps, and when a step opens or closes a window (the steps after it were meant for the
+    window before). Esc or Stop ends the call as it does any action."""
+
+    said: list[str] = []
+    shot = service.latest()
+    for number, arguments in enumerate(plans, 1):
+        if number > 1:
+            with timing.phase("person"):
+                paused, fresh, still = service.settle(refresh=True)
+            # Also when Row-Bot's picture after the last step already shows what they did: the steps were planned
+            # on the picture before it.
+            if still or fresh is not None or paused > 0:
+                said.append(f"Step {number} wasn't done: the person used the computer, so the steps from it on "
+                            "weren't done. This is the window now: take your next step from it.")
+                return "\n".join(said), fresh if fresh is not None else service.latest()
+        before = shot
+        try:
+            with service.asking(number == 1):
+                done, shot = _act(service, thread_id, **arguments)
+        except ComputerError as error:
+            if number == 1:
+                raise
+            said.append(f"Step {number} wasn't done: {error.message} Nothing after it was done."
+                        if error.code == "needs_ok" else f"Step {number}: {error.text()} Nothing after it was done.")
+            return "\n".join(said), service.latest()
+        said.append(f"Step {number}: {done}")
+        moved_on = shot is None or before is None or shot.window.window_id != before.window.window_id
+        if moved_on and number < len(plans):
+            said.append("The steps after it weren't done: they were meant for the window before.")
+            break
+    return "\n".join(said), shot
 
 
 # What a screen recording logs of each action (C9): clicks and typing on their control, scrolls on the whole screen.

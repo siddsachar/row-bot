@@ -34,6 +34,7 @@ password, code or card field. Pictures stay in memory and are never saved.
 from __future__ import annotations
 
 import concurrent.futures
+import contextvars
 import logging
 import math
 import os
@@ -107,6 +108,11 @@ def _busy(shot: Shot | None, window: Window) -> list[tuple[float, float, float, 
          if (element.label or element.value) and 0 < element.bounds[2] * element.bounds[3] < quarter},
         key=lambda box: box[2] * box[3])
     return boxes[:presence.MOST_BUSY]
+
+
+# False while a batch runs a step after its first (S3): a card would run the whole call again when it is answered,
+# and do the steps before it twice, so a step that would ask stops the batch before its input instead.
+_MAY_ASK: contextvars.ContextVar[bool] = contextvars.ContextVar("computer_use_may_ask", default=True)
 
 
 class ComputerError(RuntimeError):
@@ -721,6 +727,16 @@ class ComputerUseService:
         session = self._current()
         return session.window is not None and self.find(app, session).window_id == session.window.window_id
 
+    @contextmanager
+    def asking(self, allowed: bool) -> Iterator[None]:
+        """Whether an approval may show a card meanwhile: not for a batch's steps after its first (S3)."""
+
+        token = _MAY_ASK.set(allowed)
+        try:
+            yield
+        finally:
+            _MAY_ASK.reset(token)
+
     def _arm(self, session: _Session) -> None:
         """Count the person's input from now (not just after they answered Row-Bot in the chat)."""
 
@@ -1080,9 +1096,21 @@ class ComputerUseService:
         """
 
         from row_bot.approval_policy import normalize_approval_mode
-        from row_bot.tools.approval_gate import approval_check, current_approval_mode, payment_approval
+        from row_bot.tools.approval_gate import (
+            ASKED_DOWNLOAD_RISK,
+            PAYMENT_RISK,
+            approval_check,
+            current_approval_mode,
+            payment_approval,
+        )
 
-        waits = bool(payment) or normalize_approval_mode(current_approval_mode()) != "full"
+        mode = normalize_approval_mode(current_approval_mode())
+        if not _MAY_ASK.get() and (payment or mode in {"approve", "auto"}
+                                   or any(risk in {PAYMENT_RISK, ASKED_DOWNLOAD_RISK} for risk in risks)):
+            question = payload.get("question") or payload.get("label") or "This step"
+            raise ComputerError(f'"{question}" needs the person\'s OK. Call computer with that step on its own; it '
+                                "asks them.", code="needs_ok")
+        waits = bool(payment) or mode != "full"
         with self._lock:
             session.mark = mark
         if waits:
