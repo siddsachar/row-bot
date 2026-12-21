@@ -340,6 +340,29 @@ def test_a_file_a_closing_app_still_holds_is_tried_again_and_the_folder_stays_th
     assert (folder / "report.txt").exists()
 
 
+def test_after_a_task_only_what_it_opened_is_closed_a_left_open_with_dialog_too(monkeypatch):
+    import psutil
+
+    started = 1000.0
+    running = {11: ("WINWORD.EXE", started + 5), 12: ("WINWORD.EXE", started - 60),  # The person's own Word.
+               13: ("OpenWith.exe", started + 9), 14: ("OpenWith.exe", started - 60)}
+    monkeypatch.setattr(runner, "_processes", lambda names: {
+        pid: created for pid, (name, created) in running.items() if name in names})
+    killed: list[int] = []
+
+    class Process:
+        def __init__(self, pid: int):
+            self.pid = pid
+
+        def kill(self):
+            killed.append(self.pid)
+
+    monkeypatch.setattr(psutil, "Process", Process)
+    monkeypatch.setattr(psutil, "wait_procs", lambda procs, timeout: (procs, []))
+    runner._close_opened(tasks.BY_ID["T7"], before={12: started - 60}, started=started)
+    assert sorted(killed) == [11, 13]
+
+
 def test_the_hard_stop_is_three_budgets_within_bounds():
     assert runner.cap_seconds(tasks.BY_ID["T24"], local=False) == 90
     assert runner.cap_seconds(tasks.BY_ID["T26"], local=True) == 300

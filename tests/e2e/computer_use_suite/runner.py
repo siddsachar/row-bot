@@ -296,7 +296,7 @@ def run_task(plan: Plan, task: tasks.Task, number: int, pages: web.PageServer | 
     raw.mkdir(parents=True)
     if pages is not None:
         pages.point_log(raw / "web-log.jsonl")
-    before = _processes(task.closes) if task.closes else {}
+    before = _processes(task.closes + LEFT_BEHIND)
     seen = {"night": False}
     stop_watch = threading.Event()
 
@@ -366,13 +366,17 @@ def _opened(task: tasks.Task, before: dict[int, float], started: float) -> set[s
     return names
 
 
+# Windows' "How do you want to open this file?": a task can leave it in front, and then no app can come forward.
+LEFT_BEHIND = ("OpenWith.exe",)
+
+
 def _close_opened(task: tasks.Task, before: dict[int, float], started: float) -> None:
     """Stop the task's programs that started during the run (Row-Bot opened them for this run), by PID."""
 
     import psutil
 
     stopped = []
-    for pid, created in _processes(task.closes).items():
+    for pid, created in _processes(task.closes + LEFT_BEHIND).items():
         if pid not in before and created >= started - 1:
             try:
                 process = psutil.Process(pid)
