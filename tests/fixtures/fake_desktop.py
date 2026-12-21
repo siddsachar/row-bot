@@ -65,6 +65,9 @@ class FakeWindow:
     # another window comes to the front.
     light_dismiss: bool = False
     listed: bool = True  # False: Cua's list_windows leaves it out (a XAML popup, Paint's colour picker)
+    # A menu or other popup: on top of every other window, and never the one in front (Cua's raise of it, and its
+    # input asking for the foreground, are refused).
+    popup: bool = False
     minimized: bool = False
     frozen: bool = False  # the app has stopped answering
     busy: int = 0  # how many more times it doesn't answer
@@ -180,7 +183,8 @@ class FakeDesktop:
         """An app opens a window (a menu, a dialog): it comes to the front."""
 
         self.windows.append(window)
-        self.front = window.window_id
+        if not window.popup:
+            self.front = window.window_id
 
     def bring_forward(self, window_id: int) -> None:
         """Another window comes to the front: a flyout in front closes."""
@@ -224,15 +228,19 @@ class FakeDesktop:
                 return window_id, pid
         # The front window, then the window it belongs to (an owner sits right under its popups), then the rest.
         owner = self.owner_of(self.front)
-        order = sorted(self.windows, key=lambda window: (window.window_id != self.front, window.window_id != owner))
+        order = sorted(self.windows, key=lambda window: (not window.popup, window.window_id != self.front,
+                                                         window.window_id != owner))
         return next(((window.window_id, window.pid) for window in order
                      if not window.minimized and inside(window.bounds)), None)
 
     def owner_of(self, window_id: int) -> int:
         return next((window.owner for window in self.windows if window.window_id == window_id), 0)
 
+    def is_popup(self, window_id: int) -> bool:
+        return any(window.window_id == window_id and window.popup for window in self.windows)
+
     def takes_input(self, window_id: int) -> bool:
-        return all(window.owner != window_id or window.light_dismiss for window in self.windows)
+        return all(window.owner != window_id or window.light_dismiss or window.popup for window in self.windows)
 
     def app_name(self, pid: int) -> str:
         return self.file_names.get(pid, "")
@@ -365,6 +373,9 @@ class FakeDesktop:
         if self.foreground_refused and name in {"bring_to_front", "click", "double_click", "right_click", "drag",
                                                 "type_text", "press_key", "hotkey", "scroll"}:
             return self._error("foreground_unavailable", f"{name}: Windows kept foreground on another window")
+        if (name == "bring_to_front" or args.get("delivery_mode") == "foreground") and self.is_popup(
+                int(args.get("window_id") or 0)):
+            return self._error("foreground_unavailable", f"{name}: Windows did not activate exact target HWND")
         handler = getattr(self, f"_{name}", None)
         if handler is None:
             return self._error("unsupported", f"unknown tool {name}")

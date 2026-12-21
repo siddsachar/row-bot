@@ -1123,13 +1123,19 @@ class ComputerUseService:
         is fine, the picture is of the window itself; input needs it in front.
 
         Not when it is in front already, or a window of its own is (S16): raising it closes the colour picker,
-        menu or flyout it has open, and the model opens it again and again."""
+        menu or flyout it has open, and the model opens it again and again. Nor when it is a menu or other popup
+        of the app in front (S17): Windows never makes a popup the window in front, and its app is already;
+        a popup of an app in the background brings that app's window forward instead."""
 
+        raised = window.window_id
         if platform.system() != "Darwin":
             front = self._real_input.foreground()
-            if front is not None and (front[0] == window.window_id or self._own_popup(window, front)):
+            if front is not None and (front[0] == window.window_id or self._own_popup(window, front)
+                                      or self._popup_of_front(window, front)):
                 return
-        response = self._call(session, "bring_to_front", {"pid": window.pid, "window_id": window.window_id})
+            if self._real_input.is_popup(window.window_id):
+                raised = self._real_input.owner_of(window.window_id) or raised
+        response = self._call(session, "bring_to_front", {"pid": window.pid, "window_id": raised})
         if response.is_error and _refused_foreground(response):
             if strict:
                 raise _no_foreground(window)
@@ -1559,7 +1565,8 @@ class ComputerUseService:
 
         While a window of the app's own is in front (a flyout, S16), a click inside it and a key go in as real
         input too: Cua's input first makes the app's window the one in front, which closes the flyout, and its
-        click then lands on what was under it.
+        click then lands on what was under it. So do a click in, and a key for, a menu of the app in front
+        (S17), which Cua's input would ask to make the window in front, and Windows refuses.
         """
 
         if shot.scaling is None:
@@ -1567,10 +1574,12 @@ class ComputerUseService:
         if action == "drag":
             return True
         if action in {"click", "double_click", "right_click", "key"} and not terminal:
-            popup = self._own_popup(window)
+            front = self._real_input.foreground()
+            popup = self._own_popup(window, front) or (window.window_id if self._popup_of_front(window, front)
+                                                       else 0)
             if popup and action == "key":
                 return True
-            if popup and point is not None:
+            if popup and point is not None:  # Only where the click lands in that very popup.
                 found = self._real_input.window_at(*shot.to_screen(*point))
                 return found is not None and found[0] == popup
         if action != "type" or terminal:
@@ -1591,6 +1600,23 @@ class ComputerUseService:
             if owner == window.window_id:
                 return front[0]
         return 0
+
+    def _popup_of_front(self, window: Window, front: tuple[int, int, int] | None) -> bool:
+        """Windows: whether *window* is a menu or other popup of the app in front (its process, or a window it
+        belongs to, has the foreground)."""
+
+        if front is None or front[0] == window.window_id or not self._real_input.is_popup(window.window_id):
+            return False
+        if front[1] == window.pid:
+            return True
+        owner = window.window_id
+        for _hop in range(4):
+            owner = self._real_input.owner_of(owner)
+            if not owner:
+                return False
+            if owner == front[0]:
+                return True
+        return False
 
     def _in_front(self, window: Window) -> bool:
         front = self._real_input.foreground()

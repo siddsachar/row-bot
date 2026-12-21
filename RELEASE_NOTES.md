@@ -18,6 +18,8 @@
   that needs your OK, and as soon as you use the computer or a new window opens.
 - **Pickers and flyouts stay open** - on Windows, a colour picker, font list or other flyout an app opens no longer
   closes when Row-Bot looks at the window again or clicks inside the flyout.
+- **Menus by click** - on Windows, Row-Bot can click an item in an app's open menu (Paint's File menu) instead of
+  being told Windows wouldn't bring the app to the front.
 
 ---
 

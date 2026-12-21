@@ -297,6 +297,27 @@ def owner_of(window_id: int) -> int:
         return 0
 
 
+def is_popup(window_id: int) -> bool:
+    """Windows: whether a window is a popup without a title bar (a menu, a flyout), which Windows doesn't make the
+    window in front; False for any other window, and off Windows."""
+
+    if sys.platform != "win32":
+        return False
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        user32 = ctypes.WinDLL("user32")
+        user32.GetWindowLongW.restype = ctypes.c_long
+        user32.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
+        style = user32.GetWindowLongW(window_id, -16) & 0xFFFFFFFF  # GWL_STYLE
+    except Exception:
+        logger.debug("Could not read a window's style", exc_info=True)
+        return False
+    caption = 0x00C00000  # WS_CAPTION
+    return bool(style & 0x80000000) and style & caption != caption  # WS_POPUP
+
+
 def takes_input(window_id: int) -> bool:
     """Windows: whether a window takes the mouse and keyboard; it doesn't while a dialog of its own waits."""
 
