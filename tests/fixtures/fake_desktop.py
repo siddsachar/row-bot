@@ -55,6 +55,36 @@ class FakeControl:
 
 
 @dataclass
+class FakeScrollArea:
+    """An area of a window that scrolls: a page, or a list in a dialog over it. A turn of the wheel at a point
+    scrolls the innermost area there; Cua's scroll (WM_VSCROLL to the window) scrolls the window's page only."""
+
+    box: tuple[float, float, float, float]  # where the window drew it in Cua's bitmap
+    rows: list[FakeControl] = field(default_factory=list)  # its controls, which move as it scrolls
+    end: int = 10  # how far it scrolls, in steps
+    position: int = 0
+    page: bool = False  # the window's own page: what Cua's scroll moves
+    swaps: bool = False  # a virtualised list: its rows keep their places and get the next items' names
+    step: int = 20
+
+    def scroll(self, direction: str, amount: int) -> None:
+        if direction not in {"up", "down"}:
+            return
+        moved = max(0, min(self.end, self.position + (amount if direction == "down" else -amount))) - self.position
+        self.position += moved
+        for row in self.rows:
+            if self.swaps:
+                row.label = f"Item {int(row.label.rsplit(' ', 1)[1]) + moved}"
+            else:
+                x, y, width, height = row.box
+                row.box = (x, y - moved * self.step, width, height)
+
+    def holds(self, local: tuple[float, float]) -> bool:
+        x, y, width, height = self.box
+        return x <= local[0] < x + width and y <= local[1] < y + height
+
+
+@dataclass
 class FakeWindow:
     pid: int
     window_id: int
@@ -62,6 +92,7 @@ class FakeWindow:
     title: str
     bounds: tuple[int, int, int, int]  # the frame on screen: x, y, width, height
     controls: list[FakeControl] = field(default_factory=list)
+    scroll_areas: list[FakeScrollArea] = field(default_factory=list)
     owner: int = 0  # the window it is a modal dialog of, which takes no input meanwhile
     # A flyout of its owner (a colour picker, a menu): its owner still takes input, and it closes as soon as
     # another window comes to the front.
@@ -341,6 +372,23 @@ class FakeDesktop:
             self.focused = hit
             if hit.on_click is not None and kind in {"click", "double_click"}:
                 hit.on_click(self, target)
+        return "done"
+
+    def wheel(self, point: tuple[float, float], direction: str, amount: int, before_press: Callable[[], bool]) -> str:
+        """Real turns of the wheel: they go to the window at the point, whose innermost area there scrolls."""
+
+        if not before_press():
+            return "not_pressed"
+        self.pointer = (int(point[0]), int(point[1]))
+        at = self.window_at(*point)
+        target = self.window(at[0]) if at else None
+        if target is not None:
+            local = target.local_point(point)
+            areas = [area for area in target.scroll_areas if area.holds(local)]
+            if areas:
+                min(areas, key=lambda area: area.box[2] * area.box[3]).scroll(direction, amount)
+        self.inputs.append({"kind": "scroll", "screen": point, "direction": direction, "amount": amount,
+                            "window_id": at[0] if at else 0, "delivery": "real"})
         return "done"
 
     def press_keys(self, modifiers: tuple[str, ...], key: str) -> bool:
@@ -661,6 +709,10 @@ class FakeDesktop:
         return self._result({"effect": "unverifiable"})
 
     def _scroll(self, args: dict[str, Any]) -> RawCallResult:
+        window = next((window for window in self.windows if window.window_id == self.front), None)
+        for area in window.scroll_areas if window else []:
+            if area.page:  # The page, even where a dialog over it was aimed at (the Studio run, 21 Dec).
+                area.scroll(str(args.get("direction")), int(args.get("amount") or 1))
         self.inputs.append({"kind": "scroll", "direction": args.get("direction"), "amount": args.get("amount"),
                             "window_id": self.front, "delivery": args.get("delivery_mode")})
         return self._result({"effect": "unverifiable"})

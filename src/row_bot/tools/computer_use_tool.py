@@ -71,7 +71,7 @@ class ComputerInput(BaseModel):
         "For show: the step in a few words that "
         'name the control, e.g. "Open the View menu"; one show per step, in order (Buddy numbers them)'))
     keys: str | None = Field(default=None, description="For key: one key or chord, e.g. enter, tab, ctrl+s")
-    scroll: str | None = Field(default=None, description='For scroll: "down", "up 3", "left" or "right"')
+    scroll: str | None = Field(default=None, description='For scroll: "down", "up 3", "left" or "right"; give x and y on the list or page to scroll')
     seconds: float | None = Field(default=None, description="For wait: 1-10 seconds (default 2)")
     shape: Literal["circle", "box", "arrow", "label", "clear"] | None = Field(default=None, description=(
         "For show: circle or box the control at x,y (box: to x2,y2 as to_x,to_y), an arrow from x,y to to_x,to_y, "
