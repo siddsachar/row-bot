@@ -8,6 +8,8 @@
 - **Nothing kept after disconnect.** A memory the agent saves in such a chat has :data:`MEMORY_SOURCE`, unless the
   person asked for it in their own words; disconnecting Google deletes, by default, the memories (and their
   knowledge-graph and wiki facts) that still have no other source, and Google's results kept for paging.
+- **Proactive** keeps nothing from Google's mail and calendar after disconnect, and no moment from them longer
+  than :data:`RETENTION_DAYS` days.
 - **Google Technical Information** (IDs and metadata) is kept :data:`RETENTION_DAYS` days at most.
 """
 
@@ -31,6 +33,8 @@ GOOGLE_TOOLS = frozenset({
 })
 MEMORY_SOURCE = "google"
 RETENTION_DAYS = 30
+# Proactive's watchers' names for Google's mail and calendar (``proactive.sources``).
+PROACTIVE_SOURCES = frozenset({"gmail", "google_calendar"})
 
 
 def is_google_tool(name: object) -> bool:
@@ -67,14 +71,16 @@ def saved_memory_source(asked_in_own_words: Callable[[], bool]) -> str:
 
 def forget_google_data(*, memories: bool = True) -> dict[str, int]:
     """Disconnecting Google (A1): Google's results kept for paging, the activity log's rows of Google's tools,
-    anything Learning holds from a chat with Google's data, and (by default) the memories whose only source is
+    anything Learning holds from a chat with Google's data, what Proactive holds from Google's mail and calendar
+    (moments, drafts, the hidden threads that wrote them), and (by default) the memories whose only source is
     Google, with their knowledge-graph facts and wiki pages. Never raises: what can't be done is logged."""
     from row_bot import activity_log, tool_outputs
 
-    done = {"kept_results": 0, "activity_rows": 0, "learning_chats": 0, "memories": 0}
+    done = {"kept_results": 0, "activity_rows": 0, "learning_chats": 0, "proactive_moments": 0, "memories": 0}
     _each(done, "kept_results", lambda: tool_outputs.forget_outputs_from(GOOGLE_TOOLS))
     _each(done, "activity_rows", lambda: activity_log.forget_tools(GOOGLE_TOOLS))
     _each(done, "learning_chats", _forget_in_learning)
+    _each(done, "proactive_moments", _forget_in_proactive)
     if memories:
         _each(done, "memories", _forget_memories)
     logger.info("Google disconnected: removed %s", ", ".join(f"{count} {what}" for what, count in done.items()))
@@ -89,10 +95,11 @@ def keep_within_retention(*, now: float | None = None) -> dict[str, int]:
     from row_bot import activity_log, tool_outputs
 
     before = (time.time() if now is None else float(now)) - RETENTION_DAYS * 86_400
-    done = {"kept_results": 0, "activity_rows": 0, "learning_chats": 0}
+    done = {"kept_results": 0, "activity_rows": 0, "learning_chats": 0, "proactive_moments": 0}
     _each(done, "kept_results", lambda: tool_outputs.forget_outputs_from(GOOGLE_TOOLS, before=before))
     _each(done, "activity_rows", lambda: activity_log.forget_tools(GOOGLE_TOOLS, before=before))
     _each(done, "learning_chats", _forget_in_learning)
+    _each(done, "proactive_moments", lambda: _forget_in_proactive(before=before))
     return done
 
 
@@ -116,6 +123,20 @@ def _forget_in_learning() -> int:
     if purged:
         _forget_in_training_runs(purged)
     return len(purged)
+
+
+def _forget_in_proactive(*, before: float | None = None) -> int:
+    """Proactive's moments from Google's mail and calendar, their drafts and the hidden threads that wrote them."""
+    from row_bot.proactive import store
+
+    if not store.exists():
+        return 0
+    from row_bot.thread_cleanup import delete_thread
+
+    done = store.forget_sources(PROACTIVE_SOURCES, before=before)
+    for thread_id in sorted(done["threads"]):
+        delete_thread(thread_id)
+    return int(done["moments"])
 
 
 def _forget_memories() -> int:
