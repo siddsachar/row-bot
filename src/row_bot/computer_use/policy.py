@@ -160,12 +160,16 @@ USER_FOLDER_SEARCH_REFUSAL = (
 # Commands that search below a folder by themselves, and the switches that make a listing recursive.
 _SEARCH_COMMANDS = frozenset({"find", "fd", "rg", "tree"})
 _HOME = frozenset({"~", "$home", "$env:userprofile", "${env:userprofile}", "%userprofile%"})
+# A word of a command: a quoted path keeps its spaces ("C:\Users\Jane Doe"), even after a switch (-Path:"…").
+_COMMAND_WORD = re.compile(r"""(?:[^\s"']|"[^"]*"?|'[^']*'?)+""")
+# A switch written with its value in one word: PowerShell's -Path:C:\Users, or --path=/Users.
+_SWITCH_VALUE = re.compile(r"^--?[A-Za-z][\w-]*[:=](?=.)")
 
 
 def _user_folder(token: str) -> bool:
     """The person's whole user folder (or everyone's), or a whole drive: "C:\\Users", "~", "$env:USERPROFILE", "/"."""
 
-    text = token.strip("'\"")
+    text = _SWITCH_VALUE.sub("", token).strip("'\"")
     if text in {"/", "\\"}:
         return True
     text = text.rstrip("\\/").casefold()
@@ -179,7 +183,7 @@ def searches_user_folder(command: str) -> bool:
     ("…\\Documents\\launch") is fine."""
 
     for segment in re.split(r"\|\||&&|[|;]", command):
-        tokens = segment.split()
+        tokens = _COMMAND_WORD.findall(segment)
         if not tokens:
             continue
         name = tokens[0].casefold().removesuffix(".exe")
