@@ -53,7 +53,8 @@ class ComputerInput(BaseModel):
 
     action: str = Field(description=(
         "screenshot, click, double_click, right_click, type, key, scroll, drag, wait, open_app, open_url (a web "
-        "address in the person's own browser), menu (a command from the app's menu bar, items in path), list_apps, "
+        "address in the person's own browser), settings_page (this computer's Settings at a page named in text, e.g. "
+        "bluetooth), menu (a command from the app's menu bar, items in path), list_apps, "
         "show (when the person asks where or how to do something themselves: marks the place on their screen, "
         "clicks nothing), find (controls named with text, anywhere in the window, with their ids), zoom (a closer "
         "look at x,y to to_x,to_y), steps, or a whole chore: save_as or open_file (the file's full path in path), "
@@ -270,6 +271,11 @@ def computer(
                 if (capture := _screen_capture(thread_id)) is not None:
                     capture.act("open")
                 result = _result(lead + f"Opened {url} in {opened.window.shown}.", opened, thread_id)
+            elif action == "settings_page":
+                opened = service.open_settings(str(text or ""))
+                if (capture := _screen_capture(thread_id)) is not None:
+                    capture.act("open")
+                result = _result(lead + f"Opened {opened.window.shown} at {text}.", opened, thread_id)
             elif action == "screenshot":
                 shot = service.screenshot(str(app or ""))
                 said = lead + "Took a screenshot." + (service.also_elsewhere(str(app)) if app else "")

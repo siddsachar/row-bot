@@ -20,7 +20,7 @@ def test_the_model_gets_one_small_computer_tool_and_one_to_record_the_screen() -
     assert list(schema["properties"]) == ["action", "app", "id", "x", "y", "to_x", "to_y", "text", "keys", "scroll",
                                           "seconds", "path", "url", "shape", "steps"]
     for name in ("screenshot", "click", "double_click", "right_click", "type", "key", "scroll", "drag", "wait",
-                 "open_app", "open_url", "menu", "list_apps", "show", "find", "zoom", "steps", "save_as", "open_file",
+                 "open_app", "open_url", "settings_page", "menu", "list_apps", "show", "find", "zoom", "steps", "save_as", "open_file",
                  "close"):
         assert name in schema["properties"]["action"]["description"]
     # Nothing to fill with -1 or "" on every call: every field but the action is optional and empty by default.
