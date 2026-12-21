@@ -657,7 +657,7 @@ class FakeDesktop:
             return self._error("stale_revision", "the window's tree changed since that read")
         control = latest[1][int(index)]
         if name == "set_value":
-            if control.keys_only or control.role not in {"Edit", "ComboBox", "Document"}:
+            if control.keys_only or control.role not in {"Edit", "ComboBox", "Document", "AXTextField"}:
                 return self._error("pattern_unavailable", "the element has no UIA ValuePattern")
             control.value = str(args.get("value") or "")
         elif name in {"click", "double_click", "right_click"}:
@@ -738,7 +738,10 @@ class FakeDesktop:
         window = self.window(args["window_id"])
         path = " > ".join(args.get("path") or [])
         if window.menu.get(path) is None:
-            return self._error("menu_path_unavailable", f"menu path unavailable: {path}")
+            # As Cua 0.64.4 says it on a Mac (recorded 21 Dec), with no error code.
+            there = ", ".join(dict.fromkeys(f'"{item.split(" > ")[1]}"' for item in window.menu if " > " in item))
+            return RawCallResult((RawCallContent(kind="text", text=f'invoke_menu: path segment 1 was not found. '
+                                                 f'Items there: {there}'),), {}, True)
         self._activate(args)
         self.inputs.append({"kind": "menu", "path": list(args["path"]), "window_id": window.window_id})
         does = window.menu[path]

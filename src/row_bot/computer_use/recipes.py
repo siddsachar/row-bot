@@ -7,8 +7,9 @@ ends the recipe, and the result says exactly how far it got. A recipe never answ
 "save changes?" prompt: that comes back to the model, which asks the person. A path in Row-Bot's private data
 folder is refused, as the shell refuses it.
 
-The Save As and Open windows are Windows' own common dialogs, found by their File name box. On a Mac the Save
-sheet names a file, not a path, so ``save_as`` and ``open_file`` say to do it step by step there.
+The Save As and Open windows are Windows' own common dialogs, found by their File name box. On a Mac (shapes
+recorded with Cua 0.64.4 on macOS 15, 21 Dec) the Save sheet names a file, not a path: the folder goes into its
+Go to Folder sheet (Cmd+Shift+G), the name into Save As; the Open panel takes the whole path in Go to Folder.
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from row_bot.computer_use import policy
 from row_bot.computer_use.service import ComputerError
 
 RECIPES = ("save_as", "open_file", "close")
@@ -94,14 +96,12 @@ def _file(path: str, recipe: str) -> Path:
 
     from row_bot.data_paths import is_private_data_path
 
-    if _mac():
-        raise ComputerError(f"{recipe} works with Windows' Save As and Open windows so far.", code="input",
-                            fix="On a Mac, use the app's sheet step by step: Cmd+Shift+G there takes a folder.")
     text = str(path or "").strip().strip('"')
     target = Path(text)
     if not text or not target.is_absolute() or "\n" in text:
         raise ComputerError(f"{recipe} needs the file's full path.", code="input",
-                            fix=r'For example path="C:\Users\Name\Documents\notes.txt".')
+                            fix='For example path="/Users/name/Documents/notes.txt".' if _mac()
+                            else r'For example path="C:\Users\Name\Documents\notes.txt".')
     if is_private_data_path(target):
         raise ComputerError("That's in Row-Bot's private data folder (conversations, settings, keys), which computer "
                             "use never saves into or opens.", code="not_allowed",
@@ -112,10 +112,23 @@ def _file(path: str, recipe: str) -> Path:
 
 
 def _name_box(shot: Any) -> Any:
-    """The File name box of a Save As or Open window in *shot*, or None."""
+    """The File name box of a Save As or Open window in *shot* (a Mac Save sheet's Save As box), or None."""
 
     return next((element for element in getattr(shot, "elements", ()) or ()
-                 if element.role in {"Edit", "ComboBox"} and element.label.casefold().startswith("file name")), None)
+                 if policy.role_of(element.role) in {"edit", "combobox", "textfield"}
+                 and element.label.casefold().startswith(("file name", "save as"))), None)
+
+
+def _go_to_box(shot: Any) -> Any:
+    """A Mac Go to Folder sheet's path box (the text field after its "GoToWindow" sheet; its label is the last
+    folder typed there once there was one), or None."""
+
+    elements = list(getattr(shot, "elements", ()) or ())
+    for number, element in enumerate(elements):
+        if policy.role_of(element.role) == "sheet" and element.label == "GoToWindow":
+            return next((field for field in elements[number + 1:] if policy.role_of(field.role) == "textfield"),
+                        None)
+    return None
 
 
 def _asks_to_replace(shot: Any) -> bool:
@@ -138,9 +151,45 @@ def _dialog(steps: _Steps, keys: tuple[str, ...], what: str) -> Any:
     return None
 
 
+def _mac_dialog(steps: _Steps, menu: str, keys: str) -> None:
+    """A Mac app's Save or Open window from its File menu, or by its shortcut when the menu has no such item."""
+
+    try:
+        steps.do("menu", menu=menu)
+    except ComputerError as error:
+        if error.code != "input":
+            raise
+        steps.do("key", keys=keys)
+
+
+def _go_to(steps: _Steps, place: Path, what: str) -> None:
+    """A Mac Save or Open window at *place* (a folder, or a file to select) through its Go to Folder sheet."""
+
+    steps.do("key", keys="cmd+shift+g")
+    box = _go_to_box(steps.shot)
+    if box is None:
+        steps.stop(f"No Go to Folder sheet opened in the {what} window, so nothing was typed. Take a screenshot to "
+                   "see it.")
+    steps.do("type", id=box.index, text=str(place))
+    steps.do("key", keys="enter")
+
+
 def _save_as(steps: _Steps, target: Path) -> tuple[str, Any]:
-    box = _dialog(steps, ("ctrl+shift+s", "f12"), "Save As")
-    steps.do("type", id=box.index, text=str(target))
+    if _mac():
+        if _name_box(steps.shot) is None:
+            _mac_dialog(steps, "File > Save As...", "cmd+shift+s")
+        if _name_box(steps.shot) is None:
+            steps.stop("No Save window opened, so nothing was done in it. Open it from the app's File menu, then "
+                       "call this again.")
+        _go_to(steps, target.parent, "Save")
+        box = _name_box(steps.shot)
+        if box is None:
+            steps.stop("The Save window closed after its folder was set, so the file may not be saved: see what it "
+                       "says.")
+        steps.do("type", id=box.index, text=target.name)
+    else:
+        box = _dialog(steps, ("ctrl+shift+s", "f12"), "Save As")
+        steps.do("type", id=box.index, text=str(target))
     steps.do("key", keys="enter")
     if _asks_to_replace(steps.shot):
         steps.stop(f"A prompt asks whether to replace {target.name}, which is there already. The recipe never "
@@ -156,13 +205,24 @@ def _save_as(steps: _Steps, target: Path) -> tuple[str, Any]:
 
 
 def _open_file(steps: _Steps, target: Path) -> tuple[str, Any]:
-    box = _dialog(steps, ("ctrl+o",), "Open")
-    steps.do("type", id=box.index, text=str(target))
-    steps.do("key", keys="enter")
-    if _name_box(steps.shot) is not None:
-        steps.stop("The Open window is still open, so the file may not have opened: see what it says.")
+    if _mac():
+        _mac_dialog(steps, "File > Open...", "cmd+o")
+        _go_to(steps, target, "Open")  # It shows the file's folder with the file selected.
+        steps.do("key", keys="enter")
+        if _go_to_box(steps.shot) is not None or _title(steps.shot) == "Open":
+            steps.stop("The Open window is still open, so the file may not have opened: see what it says.")
+    else:
+        box = _dialog(steps, ("ctrl+o",), "Open")
+        steps.do("type", id=box.index, text=str(target))
+        steps.do("key", keys="enter")
+        if _name_box(steps.shot) is not None:
+            steps.stop("The Open window is still open, so the file may not have opened: see what it says.")
     title = getattr(getattr(steps.shot, "window", None), "title", "") or "the window"
     return steps.end(f"Opened {target.name}: this is \"{title}\" now.")
+
+
+def _title(shot: Any) -> str:
+    return getattr(getattr(shot, "window", None), "title", "") or ""
 
 
 def _close(steps: _Steps) -> tuple[str, Any]:
