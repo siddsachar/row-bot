@@ -167,12 +167,15 @@ class StopReach:
 class ControlBar:
     """The helper process for one session: show the bar, move it, hear Stop and the person's input."""
 
+    BUSY_WAIT = 0.5
+
     def __init__(
         self,
         *,
         on_stop: Callable[[str], None],
         on_input: Callable[[str], None],
         launch: Callable[[], subprocess.Popen] | None = None,
+        acked: bool = sys.platform == "darwin",
     ) -> None:
         self._on_stop = on_stop
         self._on_input = on_input
@@ -182,6 +185,8 @@ class ControlBar:
         self.pid = 0
         # macOS: whether a Stop shows on the desktop in view, once the helper has looked.
         self.reach: bool | None = None
+        # macOS: Row-Bot's own Esc must never read as the person's, so busy waits until the helper has it.
+        self._acked, self._busy_heard = acked, threading.Event()
 
     def _send(self, message: dict[str, Any]) -> None:
         with self._lock:
@@ -207,7 +212,11 @@ class ControlBar:
         self._send({"words": str(words)[:120], "near": list(near) if near else None})
 
     def busy(self, flag: bool) -> None:
+        self._busy_heard.clear()
         self._send({"busy": bool(flag)})
+        if flag and self._acked and self._process is not None and not self._busy_heard.wait(self.BUSY_WAIT):
+            self._acked = False  # A helper that doesn't answer doesn't slow every step.
+            logger.warning("The Stop bar didn't confirm Row-Bot's own input in %g s", self.BUSY_WAIT)
 
     def avoid(self, point: tuple[float, float]) -> None:
         """Move the bar if it covers the point Row-Bot is about to click."""
@@ -245,6 +254,8 @@ class ControlBar:
                     self._on_stop(str(event.get("by") or "button"))
                 elif event.get("event") == "input":
                     self._on_input(str(event.get("kind") or "mouse"))
+                elif event.get("event") == "busy":
+                    self._busy_heard.set()
                 elif event.get("event") == "reach":
                     self.reach = event.get("stop") is True
             except Exception:
@@ -277,6 +288,15 @@ _ACCENT = "#78B8F2"
 _STOP_BACKGROUND = "#491F29"
 _STOP_HOVER = "#5E2733"
 _STOP_TEXT = "#F4AFB8"
+
+
+def take_busy(command: dict[str, Any], watch: InputWatch, output: Callable[[dict[str, Any]], None]) -> None:
+    """The helper hears that Row-Bot's own input starts or ends, as the line comes in (not on Tk's next turn), and says
+    so after: the server sends the input only then."""
+
+    if "busy" in command:
+        watch.busy = bool(command["busy"])
+        output({"event": "busy", "busy": watch.busy})
 
 
 class _Output:
@@ -438,26 +458,31 @@ def _watch_windows(watch: InputWatch) -> None:  # pragma: no cover - needs a rea
         pass
 
 
-def _watch_macos(watch: InputWatch, stop: threading.Event) -> None:  # pragma: no cover - needs a Mac
+def _watch_macos(watch: InputWatch, stop: threading.Event, graphics: Any = None, interval: float = 0.05) -> None:
+    """macOS: poll CoreGraphics (*graphics*) for the person's input and Esc until *stop*."""
+
     import ctypes
     import ctypes.util
 
-    path = ctypes.util.find_library("CoreGraphics") or "/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics"
-    graphics = ctypes.CDLL(path)
+    if graphics is None:  # pragma: no cover - needs a Mac
+        path = (ctypes.util.find_library("CoreGraphics")
+                or "/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
+        graphics = ctypes.CDLL(path)
     graphics.CGEventSourceSecondsSinceLastEventType.argtypes = [ctypes.c_int32, ctypes.c_uint32]
     graphics.CGEventSourceSecondsSinceLastEventType.restype = ctypes.c_double
     graphics.CGEventSourceKeyState.argtypes = [ctypes.c_int32, ctypes.c_uint16]
     graphics.CGEventSourceKeyState.restype = ctypes.c_bool
-    hid, any_input, key_down, escape = 1, 0xFFFFFFFF, 10, 53
+    # Esc from a remote desktop (DeskIn, Screen Sharing) shows in the session's key state only, not the HID system's.
+    session, hid, any_input, key_down, escape = 0, 1, 0xFFFFFFFF, 10, 53
     poll = HidPoll(watch)
     try:
         on_pill = _MacPillArea()
     except Exception:
         logger.debug("The pill's place can't be read", exc_info=True)
         on_pill = None
-    while not stop.wait(0.05):
+    while not stop.wait(interval):
         poll.step(time.monotonic(), graphics.CGEventSourceSecondsSinceLastEventType(hid, any_input),
-                  bool(graphics.CGEventSourceKeyState(hid, escape)),
+                  bool(graphics.CGEventSourceKeyState(hid, escape) or graphics.CGEventSourceKeyState(session, escape)),
                   keys_since=graphics.CGEventSourceSecondsSinceLastEventType(hid, key_down),
                   on_pill=on_pill is not None and on_pill())
 
@@ -565,9 +590,12 @@ def main() -> None:  # pragma: no cover - the helper process; exercised by the p
     def read() -> None:
         for line in sys.stdin:
             try:
-                commands.put(json.loads(line))
+                command = json.loads(line)
             except ValueError:
                 continue
+            if isinstance(command, dict):
+                take_busy(command, watch, output)
+                commands.put(command)
         commands.put({"quit": True})
 
     root = tk.Tk()
@@ -703,8 +731,6 @@ def main() -> None:  # pragma: no cover - the helper process; exercised by the p
                 place()
             if state["bar"] and state["told"]:
                 show_bar(True)
-            if "busy" in command:
-                watch.busy = bool(command["busy"])
             if command.get("avoid"):
                 px, py = command["avoid"]
                 x0, y0, x1, y1 = state["rect"]

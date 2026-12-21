@@ -83,6 +83,39 @@ def test_on_a_mac_esc_stops_once_and_isnt_also_input():
     assert events == [{"event": "stop", "by": "esc"}]
 
 
+class _Graphics:
+    """CoreGraphics' input state as macOS' watch reads it: Esc held in the session's state (0) or the HID system's (1)."""
+
+    def __init__(self, esc_in: set[int], polls: int, stop: threading.Event) -> None:
+        left = [polls]
+
+        def idle(_source: int, _kind: int) -> float:
+            left[0] -= 1
+            if left[0] <= 0:
+                stop.set()
+            return 30.0
+
+        def key(source: int, code: int) -> bool:
+            return code == 53 and source in esc_in
+
+        # Plain functions: the watch sets their ctypes argument types.
+        self.CGEventSourceSecondsSinceLastEventType, self.CGEventSourceKeyState = idle, key
+
+
+@pytest.mark.parametrize(("esc_in", "busy", "stops"), [
+    ({1}, False, True),  # the Mac's own keyboard
+    ({0}, False, True),  # a remote desktop's Esc (DeskIn, Screen Sharing): the session's state only (RC11)
+    ({0}, True, False),  # Row-Bot's own Esc, sent while it acts (the model's escape key)
+])
+def test_on_a_mac_esc_stops_from_the_keyboard_and_a_remote_desktop_but_never_row_bots_own(esc_in, busy, stops):
+    events: list[dict] = []
+    watch, stop = InputWatch(events.append), threading.Event()
+    watch.busy = busy
+    control_bar._watch_macos(watch, stop, graphics=_Graphics(esc_in, 20, stop), interval=0.001)
+
+    assert ({"event": "stop", "by": "esc"} in events) is stops
+
+
 def test_the_persons_mouse_and_keys_count_but_a_nudged_desk_doesnt(watch):
     made, events, now = watch
     made.mouse(WM_MOUSEMOVE, 100, 100, injected=False)
@@ -150,6 +183,55 @@ def test_the_bar_starts_once_hears_stop_and_input_and_quits_when_told():
         {"avoid": [-1200, 901]}]
     assert json.loads(sent[-1]) == {"quit": True} and process.waited
     assert (stops, inputs) == (["esc"], ["key"])
+
+
+def test_on_a_mac_row_bots_own_input_goes_out_only_once_the_bar_has_heard_it_is_row_bots():
+    """The Stop bar's helper marks Row-Bot's own input as the line comes in and says so; the server waits for that, so
+    an Esc the model sends is never read as the person's Stop."""
+
+    heard = threading.Event()
+    ack: list[str] = []
+
+    class Helper:
+        """The helper's side of the pipe: what it says back once it has taken the line."""
+
+        pid, waited = 4243, False
+
+        def __init__(self) -> None:
+            watch = InputWatch(lambda _e: None)
+            self.stdin = self
+            self.watch = watch
+
+        def write(self, text: str) -> int:
+            def said(event: dict) -> None:
+                assert self.watch.busy is json.loads(text)["busy"]  # Marked before it says so.
+                ack.append(json.dumps(event))
+                heard.set()
+
+            command = json.loads(text)
+            threading.Timer(0.05, control_bar.take_busy, (command, self.watch, said)).start()
+            return len(text)
+
+        def flush(self) -> None:
+            pass
+
+        def close(self) -> None:
+            pass
+
+        def wait(self, timeout=None) -> int:
+            return 0
+
+        @property
+        def stdout(self):
+            heard.wait(5)
+            yield from ack
+
+    helper = Helper()
+    bar = ControlBar(on_stop=lambda _by: None, on_input=lambda _kind: None, launch=lambda: helper, acked=True)
+    bar.busy(True)
+
+    assert helper.watch.busy is True and ack == [json.dumps({"event": "busy", "busy": True})]
+    bar.close()
 
 
 def test_a_bar_that_cant_start_never_stops_computer_use():

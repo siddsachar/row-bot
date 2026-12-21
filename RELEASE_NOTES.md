@@ -69,6 +69,8 @@ once.
   Buddy's pill and marks show there too. If macOS doesn't switch, Row-Bot says why and what to do. When the app also
   has a window on the desktop you're on, Row-Bot uses that one and says which. A Stop button always shows on the
   desktop Row-Bot works on; if it can't, Row-Bot does nothing there. (#1511, #1525)
+- **Esc stops Row-Bot on a Mac you control remotely** - Esc pressed through a remote desktop such as Screen Sharing
+  now stops computer use, as Esc on the Mac's own keyboard does. Before, it only paused it.
 - **macOS permissions, easier to follow** - Restart to finish, pressed in Settings, brings you back to Computer use
   there, so you see it is done. When a command that scripts another Mac app doesn't return, its step says that macOS
   may be asking for permission on the Mac's screen. (#1525)
