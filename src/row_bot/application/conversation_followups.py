@@ -120,6 +120,11 @@ _HANDS_OVER = re.compile(
 _TAIL_CHARS = 400  # Of the reply's end: where a "next I'll" that ends the turn is.
 
 
+def hands_over(reply: str) -> bool:
+    """The reply's end asks the person something or leaves the next move to them."""
+    return bool(_HANDS_OVER.search(str(reply or "").strip()[-_TAIL_CHARS:]))
+
+
 def stopped_on_next_step(reply: str) -> bool:
     """The reply ends saying what it will do next, not handing over to the person."""
     tail = str(reply or "").strip()[-_TAIL_CHARS:]

@@ -29,6 +29,9 @@
 - **Honest scrolling** - on Windows, a scroll aimed at a list turns the mouse wheel there, so it scrolls that list or
   dialog, not the page behind it. A scroll that moved nothing now says the view didn't move instead of claiming it
   scrolled.
+- **Your whole list** - when you give Row-Bot a numbered or bulleted list of things to do on the desktop and it stops
+  with items it never mentioned, it carries on once with those items, unless it asked you something, you declined
+  a step or you stopped it. Between steps it now writes one short line at most.
 
 ---
 
