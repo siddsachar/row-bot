@@ -185,6 +185,55 @@ def test_the_bar_starts_once_hears_stop_and_input_and_quits_when_told():
     assert (stops, inputs) == (["esc"], ["key"])
 
 
+def test_on_a_mac_row_bots_own_input_goes_out_only_once_the_bar_has_heard_it_is_row_bots():
+    """The Stop bar's helper marks Row-Bot's own input as the line comes in and says so; the server waits for that, so
+    an Esc the model sends is never read as the person's Stop."""
+
+    heard = threading.Event()
+    ack: list[str] = []
+
+    class Helper:
+        """The helper's side of the pipe: what it says back once it has taken the line."""
+
+        pid, waited = 4243, False
+
+        def __init__(self) -> None:
+            watch = InputWatch(lambda _e: None)
+            self.stdin = self
+            self.watch = watch
+
+        def write(self, text: str) -> int:
+            def said(event: dict) -> None:
+                assert self.watch.busy is json.loads(text)["busy"]  # Marked before it says so.
+                ack.append(json.dumps(event))
+                heard.set()
+
+            command = json.loads(text)
+            threading.Timer(0.05, control_bar.take_busy, (command, self.watch, said)).start()
+            return len(text)
+
+        def flush(self) -> None:
+            pass
+
+        def close(self) -> None:
+            pass
+
+        def wait(self, timeout=None) -> int:
+            return 0
+
+        @property
+        def stdout(self):
+            heard.wait(5)
+            yield from ack
+
+    helper = Helper()
+    bar = ControlBar(on_stop=lambda _by: None, on_input=lambda _kind: None, launch=lambda: helper, acked=True)
+    bar.busy(True)
+
+    assert helper.watch.busy is True and ack == [json.dumps({"event": "busy", "busy": True})]
+    bar.close()
+
+
 def test_a_bar_that_cant_start_never_stops_computer_use():
     def launch():
         raise OSError("no display")
