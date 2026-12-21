@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import base64
 import io
+import logging
 
 import pytest
 
 from row_bot.computer_use import client as client_module
-from row_bot.computer_use.client import CuaClient, build_cua_environment, parse_cua_result
+from row_bot.computer_use.client import MOST_CUA_LOG_LINES, CuaClient, CuaLog, build_cua_environment, parse_cua_result
 from row_bot.mcp_client.results import RawCallContent, RawCallResult
 from tests.fixtures.fake_desktop import FakeDesktop
 from tests.subsystem.computer_use.conftest import desktop_apps, desktop_windows
@@ -68,12 +69,16 @@ def test_private_transport_uses_exact_platform_launch_profile(tmp_path, monkeypa
     monkeypatch.setenv("CUA_DRIVER_RS_TELEMETRY_ENABLED", "true")
     created: list[dict] = []
 
+    errlogs: list = []
+
     class _PrivateSession:
+        errlog = None
+
         def __init__(self, **kwargs) -> None:
             created.append(dict(kwargs))
 
         def open(self) -> None:
-            return None
+            errlogs.append(self.errlog)
 
         def call_raw(self, name, arguments=None):
             return RawCallResult((RawCallContent(kind="text", text="ok"),), {"ok": True}, False)
@@ -92,6 +97,32 @@ def test_private_transport_uses_exact_platform_launch_profile(tmp_path, monkeypa
     assert made["command"].endswith("reviewed-cua") and made["args"] == expected_args
     assert made["env"]["CUA_DRIVER_RS_UPDATE_CHECK"] == "0"
     assert made["env"]["CUA_DRIVER_RS_TELEMETRY_ENABLED"] == "false" and made["env"]["DO_NOT_TRACK"] == "1"
+    # Cua's stderr goes to Row-Bot's log, and Row-Bot's end of it is closed once Cua has its own.
+    [errlog] = errlogs
+    assert errlog is not None and errlog.closed
+
+
+def test_cuas_warnings_reach_the_log_as_their_level_and_code_never_their_text(caplog) -> None:
+    caplog.set_level(logging.DEBUG, logger="row_bot.computer_use.client")
+    log = CuaLog()
+    log.stream.write(
+        "\x1b[2m2026-12-21T17:45:05Z\x1b[0m \x1b[33m WARN\x1b[0m \x1b[2mcua_driver::overlay\x1b[0m: "
+        "could not raise 'Payslip December - Outlook'\n"
+        "2026-12-21T17:45:06Z ERROR cua_driver::uia: element 'Account 1234 5678' timed out\n"
+        "2026-12-21T17:45:07Z  INFO cua_driver::session: typed 'my secret text'\n"
+        "2026-12-21T17:45:08Z DEBUG cua_driver::version_check: update check skipped\n"
+        "a line of text from the screen: Payslip\n"
+        + "2026-12-21T17:45:09Z  WARN cua_driver::cursor: frame late\n" * (MOST_CUA_LOG_LINES + 3))
+    log.stream.close()
+    log.thread.join(5)
+
+    said = [(record.levelno, record.getMessage()) for record in caplog.records]
+    assert said[:2] == [(logging.WARNING, "Cua Driver warning in cua_driver::overlay"),
+                        (logging.ERROR, "Cua Driver error in cua_driver::uia")]
+    cursor = [message for _level, message in said if "cua_driver::cursor" in message]
+    assert cursor == ["Cua Driver warning in cua_driver::cursor"] * MOST_CUA_LOG_LINES + [
+        "Cua Driver: further warnings in cua_driver::cursor are not logged"]
+    assert not any(word in caplog.text for word in ("Payslip", "1234", "secret", "session", "version_check"))
 
 
 def test_a_window_state_gives_its_picture_and_controls_in_screen_coordinates(desktop) -> None:
