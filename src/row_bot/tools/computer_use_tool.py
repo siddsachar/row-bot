@@ -190,6 +190,8 @@ def _result(done: str, shot: Any, thread_id: str) -> str:
         head += "\n" + dialog
     if shot.says:
         head += f'\nIt says: "{shot.says}"'
+    if _first_browser_window(thread_id, window.app):
+        head += "\n" + BROWSER_NOTE
     budget = (TEXT_BUDGET_WITH_PICTURE if sees else TEXT_BUDGET_WITHOUT_PICTURE) - len(head) - 12
     controls = shot.controls(max(0, budget))
     if sees:
@@ -198,6 +200,25 @@ def _result(done: str, shot: Any, thread_id: str) -> str:
     else:
         model_view.forget(thread_id)
     return head + (f"\nControls: {controls}" if controls else "\nControls: none listed; aim by the picture.")
+
+
+# Said once a chat, the first time the computer tool works in a web browser (S8): a plain web task is faster with
+# Row-Bot's own browser tools, which read the page; the person's own browser stays theirs to ask for.
+BROWSER_NOTE = ("Note: this is a web browser. For a website, Row-Bot's browser tools (browser_*) read the page "
+                "directly and are faster; keep to this browser only when the person asked for their own.")
+_TOLD_BROWSER: set[str] = set()
+
+
+def _first_browser_window(thread_id: str, app: str) -> bool:
+    """True the first time in chat *thread_id* that a computer result shows a web browser's window."""
+    from row_bot.computer_use import policy
+
+    if not policy.is_browser(app) or thread_id in _TOLD_BROWSER:
+        return False
+    if len(_TOLD_BROWSER) > 1000:
+        _TOLD_BROWSER.clear()
+    _TOLD_BROWSER.add(thread_id)
+    return True
 
 
 # Actions aimed at the latest picture: after the person used the computer, they wait for a fresh one.

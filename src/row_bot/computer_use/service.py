@@ -1762,6 +1762,10 @@ class ComputerUseService:
             else:
                 arguments["key"] = key
             done = f"Pressed {policy.key_words(modifiers, key)}."
+            if key == "f" and set(modifiers) & {"ctrl", "cmd"} and policy.is_browser(window.app):
+                # Edge's Find bar and its count can't be read through Cua: "couldn't read the field back" (S8, I5).
+                done += (" A browser's Find bar and its match count can't be read here: to search the page, use find, "
+                         "which looks through the page's controls and scrolls the match into view.")
             shown = done[:-1]
         elif action == "scroll":
             direction, amount = _scroll(scroll)

@@ -87,6 +87,12 @@ _APPROVAL_CONTROL = re.compile(
     re.IGNORECASE)
 
 
+def is_browser(app: str) -> bool:
+    """A web browser's window ("msedge", "chrome", "firefox", "safari"...)."""
+
+    return _key(app) in _BROWSERS
+
+
 def row_bot_title(app: str, title: str = "") -> bool:
     """A browser whose tab is titled as a Row-Bot page is ("Row-Bot", "Row-Bot presentation"): this Row-Bot or
     another one (a demo copy); only its address says which."""
