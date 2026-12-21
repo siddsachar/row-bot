@@ -41,10 +41,11 @@ import os
 import platform
 import re
 import threading
-import urllib.parse
 import time
+import urllib.parse
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
+from pathlib import Path
 from typing import Any, Callable, Iterator
 
 from langgraph.errors import GraphBubbleUp
@@ -1274,6 +1275,17 @@ class ComputerUseService:
             raise ComputerError(f"Row-Bot couldn't open {name}.", code="no_app",
                                 fix=f"Open {name} with open_app, then go to the page in it.")
         return self._launched(session, name, 0)
+
+    def confirm_upload(self, files: list[Path]) -> None:
+        """Ask first, by the chat's approval level, before *files* go on the page in the window Row-Bot works in
+        (upload_files, S5): they leave this computer. Hands-off, chosen by the person, goes ahead."""
+
+        session = self._current()
+        window = self._require_window(session)
+        names = ", ".join(file.name for file in files)
+        count = f"{len(files)} files" if len(files) > 1 else "a file"
+        self._ask_first(session, policy.Consequence("send", window.asked_as, _title_of(window),
+                                                    f"upload {count} ({names[:300]})"), None)
 
     def _launch(self, session: _Session, name: str, arguments: dict[str, Any]) -> Shot:
         """Start an app Cua's launch_app knows by *name*, and select its window once it shows."""

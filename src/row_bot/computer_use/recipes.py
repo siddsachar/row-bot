@@ -22,7 +22,9 @@ from typing import Any
 from row_bot.computer_use import policy
 from row_bot.computer_use.service import ComputerError
 
-RECIPES = ("save_as", "open_file", "close")
+RECIPES = ("save_as", "open_file", "close", "upload_files")
+# The most files upload_files puts on a page in one go.
+MOST_UPLOADS = 20
 
 Act = Callable[..., tuple[str, Any]]
 
@@ -71,11 +73,14 @@ class _Steps:
         return "\n".join([*self.lines, outcome]), self.shot
 
 
-def run(service: Any, act: Act, recipe: str, path: str = "") -> tuple[str, Any]:
-    """Carry out *recipe* in the window Row-Bot works in: what each step did, and the window at the end."""
+def run(service: Any, act: Act, recipe: str, path: str = "", element: int | None = None) -> tuple[str, Any]:
+    """Carry out *recipe* in the window Row-Bot works in: what each step did, and the window at the end.
+    *element*: for upload_files, the id of the page's upload control."""
 
     steps = _Steps(service, act)
     try:
+        if recipe == "upload_files":
+            return _upload(steps, _uploads(path), element)
         if recipe == "save_as":
             return _save_as(steps, _file(path, recipe))
         if recipe == "open_file":
@@ -92,7 +97,8 @@ def _mac() -> bool:
 
 
 def _file(path: str, recipe: str) -> Path:
-    """The recipe's file: a full path, outside Row-Bot's private data folder, and for open_file one that's there."""
+    """The recipe's file: a full path, outside Row-Bot's private data folder, and one that's there for open_file
+    and upload_files."""
 
     from row_bot.data_paths import is_private_data_path
 
@@ -106,9 +112,28 @@ def _file(path: str, recipe: str) -> Path:
         raise ComputerError("That's in Row-Bot's private data folder (conversations, settings, keys), which computer "
                             "use never saves into or opens.", code="not_allowed",
                             fix="Use a folder of the person's, such as Documents.")
-    if recipe == "open_file" and not target.is_file():
+    if recipe in {"open_file", "upload_files"} and not target.is_file():
         raise ComputerError(f"There's no file at {target}.", code="input", fix="Check the path, then try again.")
     return target
+
+
+def _uploads(paths: str) -> list[Path]:
+    """upload_files' files, one full path a line: each there, none in Row-Bot's private data, all in one folder."""
+
+    files = [_file(line, "upload_files") for line in str(paths or "").splitlines() if line.strip()]
+    if not files:
+        raise ComputerError("upload_files needs the files' full paths, one a line.", code="input",
+                            fix="Put them in path, one a line.")
+    if len(files) > MOST_UPLOADS:
+        raise ComputerError(f"upload_files takes up to {MOST_UPLOADS} files at a time.", code="input",
+                            fix="Upload them in groups.")
+    if len({file.parent for file in files}) > 1:
+        raise ComputerError("upload_files takes files from one folder at a time.", code="input",
+                            fix="Upload each folder's files in a call of its own.")
+    if _mac() and len(files) > 1:
+        raise ComputerError("On a Mac, upload_files takes one file at a time.", code="input",
+                            fix="Upload each file in a call of its own.")
+    return files
 
 
 def _name_box(shot: Any) -> Any:
@@ -219,6 +244,43 @@ def _open_file(steps: _Steps, target: Path) -> tuple[str, Any]:
             steps.stop("The Open window is still open, so the file may not have opened: see what it says.")
     title = getattr(getattr(steps.shot, "window", None), "title", "") or "the window"
     return steps.end(f"Opened {target.name}: this is \"{title}\" now.")
+
+
+def _upload(steps: _Steps, files: list[Path], element: int | None) -> tuple[str, Any]:
+    """Put *files* on a web page: ask first (they leave this computer), click the page's upload control, then
+    choose them in the Open window it opens."""
+
+    if element is None:
+        raise ComputerError("upload_files needs the id of the page's upload button.", code="input",
+                            fix="Take a screenshot, or use find, and give its id.")
+    names = ", ".join(file.name for file in files)
+    with steps.service.asking(True):  # Before any input: a card replays the call.
+        steps.service.confirm_upload(files)
+    steps.do("click", id=element)
+    if _mac():
+        _go_to(steps, files[0], "Open")
+        steps.do("key", keys="enter")
+        if _go_to_box(steps.shot) is not None or _title(steps.shot) == "Open":
+            steps.stop("The Open window is still open, so the file may not be chosen: see what it says.")
+    else:
+        box = _name_box(steps.shot)
+        if box is None:
+            steps.stop("No Open window opened after clicking it, so no file was chosen. Take a screenshot: the page "
+                       "may want a different button, or show its own file picker.")
+        if len(files) == 1:
+            steps.do("type", id=box.index, text=str(files[0]))
+        else:  # The folder first; then its files' names, quoted, in one go.
+            steps.do("type", id=box.index, text=str(files[0].parent))
+            steps.do("key", keys="enter")
+            box = _name_box(steps.shot)
+            if box is None:
+                steps.stop("The Open window closed after its folder was set, so no file was chosen.")
+            steps.do("type", id=box.index, text=" ".join(f'"{file.name}"' for file in files))
+        steps.do("key", keys="enter")
+        if _name_box(steps.shot) is not None:
+            steps.stop("The Open window is still open, so the files may not be chosen: see what it says.")
+    count = f"{len(files)} files" if len(files) > 1 else "1 file"
+    return steps.end(f"Chose {count} for the page: {names}. Check the page lists them before going on.")
 
 
 def _title(shot: Any) -> str:
