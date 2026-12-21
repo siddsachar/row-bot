@@ -130,6 +130,18 @@ def test_search_reads_every_calendar_and_update_names_only_the_guests_that_chang
     assert google.events[("primary", "ev1")]["summary"] == "Daily standup"
 
 
+def test_a_new_time_without_a_zone_is_in_the_calendars_own_zone(tool, google) -> None:
+    google.calendars[0]["timeZone"] = "Australia/Sydney"
+    google.add_event({"id": "ev1", "summary": "Dentist", "start": {"dateTime": "2026-12-23T16:00:00+11:00"},
+                      "end": {"dateTime": "2026-12-23T16:45:00+11:00"}})
+
+    tool._update_calendar_event(event_id="ev1", calendar_id="primary",
+                                start_datetime="2026-12-23 17:00:00", end_datetime="2026-12-23 17:45:00")
+
+    [sent] = [arguments for _product, name, arguments in google.calls if name == "update_event"]
+    assert (sent["startTime"], sent["timeZone"]) == ("2026-12-23T17:00:00", "Australia/Sydney")
+
+
 def test_a_delete_is_confirmed_with_google_only_by_the_persons_own_approval(tool, google, monkeypatch) -> None:
     google.add_event({"id": "ev1", "summary": "Dentist", "start": {"dateTime": "2026-07-14T09:00:00"},
                       "end": {"dateTime": "2026-07-14T10:00:00"}})

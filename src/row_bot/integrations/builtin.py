@@ -108,7 +108,7 @@ def _accounts(only: str = "") -> list[dict]:
             lifecycle = "installed" if on else "off"
         found.append(_row("account:" + account, name, app_ref="account:" + account, lifecycle=lifecycle, blockers=blockers,
                           tools=tools, description={"github": "Lets Row-Bot work with GitHub for skills and Developer.",
-                                                    "google": "Gmail and Calendar through your own Google sign-in.",
+                                                    "google": "Gmail, Calendar, Drive, Docs, Sheets and Tasks through your own Google sign-in.",
                                                     "x": "Read and post on X through your own app.",
                                                     "microsoft": "Outlook mail and calendar through your Microsoft "
                                                                  "sign-in."}[account]))

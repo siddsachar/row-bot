@@ -337,6 +337,19 @@ def _current(calendar_id: str, event_id: str) -> dict[str, Any]:
         return {}
 
 
+def _zone(calendar_id: str, event: dict[str, Any]) -> str:
+    """The zone a new wall-clock time for ``event`` is in: the event's own, else its calendar's (never UTC by default,
+    which would move the event for anyone not on UTC)."""
+    own = (event.get("start") or {}).get("timeZone")
+    if own:
+        return str(own)
+    try:
+        found = google_mcp.call("calendar", "list_events", {"calendarId": calendar_id, "pageSize": 1})
+    except google_mcp.GoogleError:
+        return "UTC"
+    return str((found if isinstance(found, dict) else {}).get("timeZone") or "UTC")
+
+
 _EMAILS_GUESTS = {"all": "Yes", "externalOnly": "Only guests outside your organisation", "none": "No"}
 
 
@@ -393,7 +406,7 @@ def approval_card(tool: str, kwargs: dict[str, Any]) -> tuple[str, str, bool]:
             invited = [email for email in after if email not in before]
             told = emails and (bool(before or after) or not current)
             new_time = "start_datetime" in given and "end_datetime" in given
-            zone = str(given.get("timezone") or (current.get("start") or {}).get("timeZone") or "UTC")
+            zone = str(given.get("timezone") or (_zone(calendar_id, current) if new_time else "UTC"))
             fields = {
                 "Event": title or event_id, "New title": given.get("summary") if given.get("summary") != title else None,
                 "New time" if new_time else "When": (
@@ -559,7 +572,7 @@ class CalendarTool(BaseTool):
                 raise ValueError("Start and end must be updated together.")
             current = _current(calendar_id, event_id) if (start is not None or payload.get("attendees") is not None) else {}
             if start is not None:
-                zone = payload.get("timezone") or (current.get("start") or {}).get("timeZone") or "UTC"
+                zone = payload.get("timezone") or _zone(calendar_id, current)
                 arguments.update(_event_times(str(start), str(end), str(zone)))
             attendees = _validate_attendees(payload.get("attendees"))
             if attendees is not None:

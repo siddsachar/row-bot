@@ -1891,6 +1891,16 @@
   padding: 4px 0;
   color: var(--text-primary);
 }
+/* A short set of choices (Google's products) side by side: three across, two on a phone. */
+.settings-page-content .settings-choice-grid.settings-choice-columns {
+  grid-template-columns: repeat(3, minmax(0, 9rem));
+  column-gap: 16px;
+}
+@media (max-width: 560px) {
+  .settings-page-content .settings-choice-grid.settings-choice-columns {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
 .settings-page-content .settings-choice-grid input[type='radio'],
 .settings-page-content .settings-choice-grid input[type='checkbox'] {
   width: 16px;

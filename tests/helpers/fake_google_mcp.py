@@ -160,13 +160,21 @@ class FakeGoogleWorkspace:
                     return message
         raise LookupError(arguments["messageId"])
 
+    def _replied_thread(self, arguments: dict[str, Any]) -> str:
+        """The conversation a draft or message joins: Google's replyThreadId, or its replyToMessageId's thread."""
+        if arguments.get("replyThreadId"):
+            return str(arguments["replyThreadId"])
+        if arguments.get("replyToMessageId"):
+            return str(self._gmail_get_message({"messageId": arguments["replyToMessageId"]})["threadId"])
+        return self._id("t")
+
     def _gmail_create_draft(self, arguments: dict[str, Any]) -> dict[str, Any]:
         self.drafts.append(arguments)
-        return {"id": self._id("d"), "threadId": self._id("t")}
+        return {"id": self._id("d"), "threadId": self._replied_thread(arguments)}
 
     def _gmail_send_message(self, arguments: dict[str, Any]) -> dict[str, Any]:
         self.sent.append(arguments)
-        return {"id": self._id("m"), "threadId": arguments.get("replyThreadId") or self._id("t")}
+        return {"id": self._id("m"), "threadId": self._replied_thread(arguments)}
 
     # --- Calendar ---------------------------------------------------------------------------------------------
 
@@ -186,7 +194,8 @@ class FakeGoogleWorkspace:
         found = [event for (calendar, _id), event in self.events.items() if calendar == calendar_id
                  and start[:19] <= _start(event)[:19] < end[:19] and text in json.dumps(event).lower()]
         found.sort(key=_start)
-        return {"timeZone": "Europe/London", "events": found[: int(arguments.get("pageSize") or 250)]}
+        zone = next((item.get("timeZone") for item in self.calendars if item["id"] == calendar_id), "UTC")
+        return {"timeZone": zone, "events": found[: int(arguments.get("pageSize") or 250)]}
 
     def _calendar_get_event(self, arguments: dict[str, Any]) -> dict[str, Any]:
         key = (str(arguments.get("calendarId") or "primary"), str(arguments["eventId"]))

@@ -27,14 +27,27 @@ logger = logging.getLogger(__name__)
 _RESULT_CHARS = 30_000  # The most of one result the model reads at once; the rest stays readable by handle.
 
 
+# The steps Google asks the person to confirm, as Row-Bot's card asks them. Any other gets Row-Bot's words for its tool.
+_QUESTIONS = {
+    "send_gmail_message": "Send this email?",
+    "delete_calendar_event": "Delete this event?",
+    "drive_share_file": "Share this Drive file?",
+    "drive_trash_file": "Move this Drive file to the bin?",
+    "tasks_delete": "Delete this task?",
+}
+
+
 def _confirm(tool_name: str, arguments: dict[str, Any], gated: bool) -> Callable[[google_mcp.Confirmation], bool]:
     def ask(question: google_mcp.Confirmation) -> bool:
+        from row_bot.approval_messages import approval_fields, plain_tool_call
         from row_bot.tools.approval_gate import call_binding, decided_by, person_approval
 
         if gated and decided_by() == "person":
             return True  # The person approved exactly this call on Row-Bot's card a moment ago.
-        payload = {"tool": tool_name, "label": google_mcp.PRODUCTS[question.product].name,
-                   "question": question.question, "description": question.message or question.question}
+        # Row-Bot's own words and exactly what goes to Google; Google's message is Markdown written for its own client.
+        asked = _QUESTIONS.get(tool_name) or f"{plain_tool_call(tool_name, {})}?"
+        payload = {"tool": tool_name, "label": google_mcp.PRODUCTS[question.product].name, "question": asked,
+                   "description": approval_fields(arguments) or asked, "args": arguments}
         allowed, _line = person_approval(payload, binding=call_binding(tool_name, arguments),
                                          reason=f"{google_mcp.PRODUCTS[question.product].name} asks you to confirm "
                                                 "this yourself.")
@@ -60,7 +73,9 @@ def result_text(value: Any, *, tool_name: str) -> str:
 
 
 def failure_text(error: google_mcp.GoogleError) -> str:
-    return json.dumps({"ok": False, "error": error.code, "detail": error.words}, ensure_ascii=False)
+    # A step the person said no to didn't run: its step reads cancelled, as Row-Bot's own denials do, not failed.
+    denied = {"cancelled": True} if error.code == "denied" else {}
+    return json.dumps({"ok": False, **denied, "error": error.code, "detail": error.words}, ensure_ascii=False)
 
 
 # A tool of a product: (Google's tool, its arguments, the arguments sent from the model's, its description). Its

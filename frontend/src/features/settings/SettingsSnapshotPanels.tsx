@@ -5703,27 +5703,40 @@ function GoogleAccount({
           id: 'products',
           text: 'Choose what Row-Bot may use, then turn on Google’s servers for it in your project.',
           note: 'Row-Bot reaches Google only through Google’s own servers for these.',
-          link: asking.length
-            ? {
-                href: googleServicesLink(asking),
-                label: 'Turn on in Google Cloud',
-              }
-            : undefined,
           done: signedIn(state) && !ended,
-          children: usable && (
-            <div className="settings-choice-grid" aria-label="Google products">
-              {GOOGLE_PRODUCTS.map((product) => (
-                <label className="check-field" key={product.key}>
-                  <input
-                    type="checkbox"
-                    checked={asking.includes(product.key)}
-                    disabled={auth.locked}
-                    onChange={() => setChosen(asked(product.key))}
-                  />
-                  {product.name}
-                </label>
-              ))}
-            </div>
+          // The choice first, then the page that turns on what was chosen.
+          children: (
+            <>
+              {usable && (
+                <div
+                  className="settings-choice-grid settings-choice-columns"
+                  aria-label="Google products"
+                >
+                  {GOOGLE_PRODUCTS.map((product) => (
+                    <label className="check-field" key={product.key}>
+                      <input
+                        type="checkbox"
+                        checked={asking.includes(product.key)}
+                        disabled={auth.locked}
+                        onChange={() => setChosen(asked(product.key))}
+                      />
+                      {product.name}
+                    </label>
+                  ))}
+                </div>
+              )}
+              {asking.length > 0 && (
+                <a
+                  className="button small connect-step-link"
+                  href={googleServicesLink(asking)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  Turn on in Google Cloud
+                  <ExternalLink size={12} aria-hidden />
+                </a>
+              )}
+            </>
           ),
         },
         {

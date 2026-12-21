@@ -207,8 +207,6 @@ const EXACT: Record<string, Verb> = {
   send_gmail_message: verb('Sent an email', 'Sending an email', Mail),
   create_gmail_draft: verb('Drafted an email', 'Drafting an email', Mail),
   search_gmail: verb('Searched email', 'Searching email', Mail),
-  get_gmail_message: verb('Read an email', 'Reading an email', Mail),
-  get_gmail_thread: verb('Read a thread', 'Reading a thread', Mail),
   drive_search_files: verb('Searched Drive', 'Searching Drive', Folder),
   drive_read_file: verb('Read a Drive file', 'Reading a Drive file', FileText),
   drive_create_file: verb('Added a Drive file', 'Adding a Drive file', FilePen),

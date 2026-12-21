@@ -96,6 +96,9 @@ class _EmailRecipientsInput(BaseModel):
     bcc: list[str] | None = Field(
         default=None, description="BCC recipients.",
     )
+    reply_to_message_id: str | None = Field(
+        default=None, description="For a reply: the id of the message it answers, so it joins that conversation.",
+    )
 
     @field_validator("to", "cc", "bcc", mode="before")
     @classmethod
@@ -136,7 +139,8 @@ def _compose(tool_name: str, google_tool: str, done: str, kwargs: dict[str, Any]
         return f"Error: {exc}"
     arguments = {"to": kwargs.get("to"), "cc": kwargs.get("cc") or None, "bcc": kwargs.get("bcc") or None,
                  "subject": kwargs.get("subject", ""), "body": kwargs.get("message", ""),
-                 "attachments": attached or None, **(extra or {})}
+                 "attachments": attached or None, "replyToMessageId": kwargs.get("reply_to_message_id") or None,
+                 **(extra or {})}
     try:
         result = google_call("gmail", google_tool, arguments, tool_name=tool_name, gated=True)
     except google_mcp.GoogleError as error:

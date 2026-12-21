@@ -18,6 +18,7 @@ import pytest
 
 from row_bot import activity_log, approval_review
 from row_bot.approval_review import ReviewVerdict
+from row_bot.application.conversation_traces import classify_tool_result
 from row_bot.tools import calendar_tool, registry
 from tests.helpers.fake_google_mcp import FakeGoogleWorkspace
 from tests.helpers.learning_turns import AgentTurns, ScriptedModel, asks, call, says
@@ -260,12 +261,17 @@ def test_under_hands_off_google_asks_you_on_a_card_of_its_own(google, monkeypatc
     events = turns.send(f"Email {GUEST} the agenda")
 
     card = _card(events)
-    assert (card["label"], card["question"]) == ("Gmail", "Allow Row-Bot to send message?")
+    assert (card["label"], card["question"]) == ("Gmail", "Send this email?")
+    # Exactly what goes to Google, in words, never Google's Markdown for its own client.
+    assert f"To: {GUEST}" in card["description"] and "Subject: Agenda" in card["description"]
+    assert "**" not in card["description"] and "`" not in card["description"]
     assert card["person_only"] is True and google.sent == []
 
-    turns.answer(approved, events)
+    after = turns.answer(approved, events)
     assert google.answers == [("send_message", "ALLOW_ONCE" if approved else "DENY_ONCE")]
     assert len(google.sent) == (1 if approved else 0)
+    [result] = [payload for kind, payload in after if kind == "tool_done"]
+    assert classify_tool_result(result["content"]) == ("succeeded" if approved else "cancelled")
 
 
 def test_an_apps_calendar_tool_that_invites_guests_is_yours_to_approve_under_auto(monkeypatch, reviewer):

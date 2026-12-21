@@ -129,6 +129,19 @@ def test_a_draft_goes_to_googles_server_with_its_recipients_and_attachment(gmail
     assert base64.b64decode(attached["content"]) == b"figures"
 
 
+def test_a_reply_names_the_message_it_answers_so_google_keeps_it_in_that_conversation(gmail) -> None:
+    [first, _ours] = gmail.threads["t1"]
+
+    gmail.tools["create_gmail_draft"].invoke({"to": ["billing@example.test"], "subject": "Re: Invoice",
+                                              "message": "Thanks.", "reply_to_message_id": first["id"]})
+
+    gmail.tools["create_gmail_draft"].invoke({"to": ["a@example.test"], "subject": "New", "message": "Hi"})
+
+    [reply, new] = gmail.drafts
+    assert reply["replyToMessageId"] == first["id"]
+    assert "replyToMessageId" not in new, "a new email starts its own conversation"
+
+
 def test_googles_refusal_reaches_the_model_as_words(gmail) -> None:
     gmail.fail["get_thread"] = (403, "The caller does not have permission")
 
