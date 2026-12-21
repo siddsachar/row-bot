@@ -1473,6 +1473,8 @@ class AccountAuthCommand(WireModel):
     x_account: str = Field(default="", pattern=r"^[0-9]{0,20}$")
     # Google's start: the products to sign in for (empty keeps what is allowed now).
     products: list[GoogleProduct] = Field(default_factory=list, max_length=6)
+    # Google's disconnect: keep the memories saved from Google's data (A1; they are deleted unless kept).
+    keep_memories: bool = False
 
 
 class AccountAuthReceipt(WireModel):

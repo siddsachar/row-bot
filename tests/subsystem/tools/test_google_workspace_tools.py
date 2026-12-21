@@ -156,3 +156,39 @@ def test_a_refusal_reaches_the_model_in_words(google, monkeypatch):
     said = json.loads(_tools(GoogleTasksTool(), monkeypatch)["tasks_list"].invoke({}))
 
     assert (said["ok"], said["error"]) == (False, "quota")
+
+
+def test_every_google_tool_row_bot_offers_is_known_as_googles(google, monkeypatch):
+    # A1: a chat is marked, its memories tagged and its Learning records dropped by these names. A new Google tool
+    # left out of the list would bring Google's data in untagged.
+    from row_bot import google_content
+    from row_bot.tools import calendar_tool
+    from row_bot.tools.gmail_tool import GmailTool
+
+    gmail, calendar = GmailTool(), calendar_tool.CalendarTool()
+    monkeypatch.setattr(gmail, "get_config", lambda key, default=None: [
+        "search_gmail", "get_gmail_message", "get_gmail_thread", "create_gmail_draft", "send_gmail_message"])
+    monkeypatch.setattr(calendar, "_get_selected_operations", lambda: list(calendar_tool.ALL_OPERATIONS))
+    offered: set[str] = set()
+    for tool in (gmail, calendar, GoogleDriveTool(), GoogleDocsTool(), GoogleSheetsTool(), GoogleTasksTool()):
+        offered |= {item.name for item in tool.as_langchain_tools()} | set(tool.destructive_tool_names)
+
+    assert offered <= google_content.GOOGLE_TOOLS, offered - google_content.GOOGLE_TOOLS
+    assert {"drive_share_file", "drive_trash_file", "tasks_delete", "send_gmail_message"} <= offered
+
+
+def test_a_chat_is_marked_once_a_google_tool_returns_in_it(google, monkeypatch, tmp_path):
+    from row_bot import threads
+
+    monkeypatch.setattr(threads, "DB_PATH", str(tmp_path / "threads.db"))
+    for chat in ("mail", "failed", "plain"):
+        threads.create_thread(chat, thread_id=chat, seed_default_skills=False)
+    tools = _tools(GoogleDriveTool(), monkeypatch)
+
+    monkeypatch.setattr("row_bot.tool_outputs.current_thread_id", lambda: "mail")
+    tools["drive_search_files"].invoke({"query": "title contains 'Notes'"})
+    monkeypatch.setattr("row_bot.tool_outputs.current_thread_id", lambda: "failed")
+    google.fail["search_files"] = (429, "Too many requests")
+    tools["drive_search_files"].invoke({"query": "title contains 'Notes'"})
+
+    assert [threads.google_content(chat) for chat in ("mail", "failed", "plain")] == [True, False, False]

@@ -1280,6 +1280,9 @@ def sweep_orphaned_thread_artifacts(
         stats["learning_threads"] = _sweep_orphaned_learning_threads(owners, older_than=cutoff.timestamp())
     except Exception:
         logger.warning("Could not clean Learning data of deleted conversations", exc_info=True)
+    from row_bot.google_content import keep_within_retention
+
+    stats["google_data"] = sum(keep_within_retention().values())  # Google's IDs and metadata: 30 days (A1)
     try:
         from row_bot.tool_outputs import sweep_orphaned_outputs
 

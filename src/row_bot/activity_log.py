@@ -617,6 +617,21 @@ def clear() -> int:
         return int(connection.execute("DELETE FROM actions").rowcount or 0)
 
 
+def forget_tools(tools: Iterable[str], *, before: float | None = None) -> int:
+    """Drop the rows of *tools* (all of them, or those logged before *before*): a service's data that may be kept
+    only so long, or not after it is disconnected (Google's, A1). Returns how many went."""
+
+    names = sorted({str(tool) for tool in tools})
+    path = _existing()
+    if path is None or not names:
+        return 0
+    marks = ", ".join("?" for _ in names)
+    where = f"tool IN ({marks})" + (" AND at < ?" if before is not None else "")
+    with _db_lock, closing(_connect(path)) as connection, connection:
+        return int(connection.execute(f"DELETE FROM actions WHERE {where}",  # noqa: S608 - placeholders only
+                                      [*names, *([float(before)] if before is not None else [])]).rowcount or 0)
+
+
 def prune(*, now: float | None = None, retention_days: int = RETENTION_DAYS, max_rows: int = MAX_ROWS) -> int:
     """Drop rows past the retention window, then the oldest beyond the cap (idle maintenance)."""
 

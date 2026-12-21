@@ -47,6 +47,9 @@ def _decide(facts: SourceFacts, **settings) -> scope.ScopeDecision:
         (SourceFacts("email", "x"), False, scope.UNKNOWN_SOURCE),  # type: ignore[arg-type]
         # Row-Bot's own background work, with no person in the turn.
         (SourceFacts("background", "prep-1"), False, scope.BACKGROUND_WORK),
+        # A chat Google's data came into (A1), the owner's own included.
+        (SourceFacts("app", "chat-1", google=True), False, scope.GOOGLE_CHAT),
+        (SourceFacts("workflow", "run-1", google=True), False, scope.GOOGLE_CHAT),
     ],
 )
 def test_the_decision_for_each_kind_of_source(facts, allowed, reason):
@@ -214,6 +217,19 @@ def test_check_reads_real_conversations_and_channel_refs(learning_on):
     save_learning_settings(learning_on, sources={"my_chats": False})
     assert scope.check(chat, lookup=lookup).reason == scope.MY_CHATS_OFF
     assert scope.check(chat, goal=True, lookup=lookup).reason == scope.GOAL
+
+
+def test_a_chat_a_google_tool_returned_in_is_denied_from_then_on(learning_on):
+    suffix = uuid.uuid4().hex[:8]
+    chat = threads.create_thread("Mail", thread_id=f"mail-{suffix}", seed_default_skills=False)
+    other = threads.create_thread("Plain", thread_id=f"plain-{suffix}", seed_default_skills=False)
+    assert scope.check(chat).allowed
+
+    threads.mark_google_content(chat)
+    threads.mark_google_content(chat)  # once is when; again changes nothing
+
+    assert scope.check(chat) == scope.ScopeDecision(False, scope.GOOGLE_CHAT)
+    assert scope.check(other) == scope.ScopeDecision(True, scope.OWNER_CHAT)
 
 
 def test_opting_a_chat_out_purges_it_and_opting_back_in_restores_nothing(learning_on, clock):

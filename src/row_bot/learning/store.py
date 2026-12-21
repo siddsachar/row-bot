@@ -1310,6 +1310,32 @@ class LearningStore:
             gate.changed()
         return PurgeReport(clean, tuple(sorted(removed.items())), freed, tuple(derived))
 
+    def purge_google_chats(self, tool_names: Iterable[str]) -> list[str]:
+        """Exclude every conversation holding a tool call to one of *tool_names* (Google's, A1): its records go
+        as "Don't learn from this chat" takes them, and what was derived from it is marked. Covers what was
+        captured before such chats were known. Returns the conversations purged; never creates a store."""
+
+        names = sorted({str(name) for name in tool_names})
+        if not names or not self.exists():
+            return []
+        marks = ", ".join("?" for _ in names)
+        with self._reader() as connection:
+            if connection is None:
+                return []
+            threads = sorted({str(row[0]) for row in connection.execute(
+                "SELECT DISTINCT o.thread_id FROM records r JOIN owners o ON o.kind = r.kind AND o.id = r.id"
+                " WHERE r.kind = 'decision' AND r.subkind = 'tool_call'"
+                f" AND json_extract(r.body, '$.tool_name') IN ({marks})",  # noqa: S608 - placeholders only
+                names)})
+        purged = []
+        for thread_id in threads:
+            try:
+                if self.purge_thread(thread_id, excluded=True).total:
+                    purged.append(thread_id)
+            except ValueError:
+                continue
+        return purged
+
     def purge_missing_threads(self, existing: Iterable[str], *, older_than: float) -> int:
         """Purge records of conversations that no longer exist (a deletion whose Learning
         step failed), when their newest record is older than ``older_than``. Returns how

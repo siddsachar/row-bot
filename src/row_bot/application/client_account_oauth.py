@@ -662,7 +662,7 @@ def execute_account_auth(
     *, owner_id: str, command_id: str, account: str, action: str,
     expected_revision: str, confirmed: bool = False, credentials_json: str = "",
     validate: Callable[[], None] = lambda: None, device: Device = Device(), x_account: str = "",
-    products: Iterable[str] = (),
+    products: Iterable[str] = (), keep_memories: bool = False,
 ) -> dict[str, Any]:
     """Accept an exact one-shot account action; OAuth runs in a background job or waits for its callback.
 
@@ -701,6 +701,8 @@ def execute_account_auth(
         if action == "import_credentials" and account not in {"google", "microsoft"}:
             raise ClientPlatformError("invalid_account_command")
         if products and (account != "google" or action != "start"):
+            raise ClientPlatformError("invalid_account_command")
+        if keep_memories and (account != "google" or action != "disconnect"):
             raise ClientPlatformError("invalid_account_command")
         if x_account and (account != "x" or action != "disconnect" or not x_account.isdigit()):
             raise ClientPlatformError("invalid_account_command")
@@ -768,7 +770,15 @@ def execute_account_auth(
                 microsoft_account.forget()
             else:
                 account_tokens.delete(account)
-            phase, message = "completed", "Local account tokens removed. Provider authorization may still exist."
+            message = "Local account tokens removed. Provider authorization may still exist."
+            if account == "google":
+                from row_bot.google_content import forget_google_data
+
+                # Nothing of Google's is kept after it is disconnected (A1); memories too unless the person kept them.
+                removed = forget_google_data(memories=not keep_memories)
+                if removed["memories"]:
+                    message += f" {removed['memories']} {'memory' if removed['memories'] == 1 else 'memories'} from Google deleted."
+            phase = "completed"
         else:
             validate()
             # Each check remembers its verdict for Settings › Apps.

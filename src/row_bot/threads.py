@@ -75,6 +75,8 @@ _THREAD_META_COLUMNS = {
     "incognito_boundary_json": "TEXT NOT NULL DEFAULT ''",
     # When a payment was first asked about here (Payments, PAY3): from then on Learning records nothing of it.
     "payment_asked_at": "TEXT NOT NULL DEFAULT ''",
+    # When a Google tool first returned here (A1, google_content): from then on Learning records nothing of it.
+    "google_content_at": "TEXT NOT NULL DEFAULT ''",
     # The media tools this chat has called (agent.sticky_media_tools), so a turn needn't read its history; '' = not yet read.
     "media_tools_json": "TEXT NOT NULL DEFAULT ''",
     # The products read in this chat (product_reader, J3) by id, so its product cards outlive a restart.
@@ -830,6 +832,29 @@ def mark_payment_asked(thread_id: str) -> None:
     """Note that a payment was asked about in *thread_id*, and in the conversations that started it when it is a
     delegated Agent's thread. Learning never records such a chat from then on (as with incognito, N11); the mark
     is written whether Learning is on or off, and it stays."""
+    _mark_from_now(thread_id, "payment_asked_at", "A payment was asked about")
+
+
+def mark_google_content(thread_id: str) -> None:
+    """Note that a Google tool returned in *thread_id* (and in the conversations that started it, for a delegated
+    Agent's thread): Learning never records such a chat from then on (A1). Written whether Learning is on or off;
+    it stays."""
+    _mark_from_now(thread_id, "google_content_at", "Google content came")
+
+
+def google_content(thread_id: str) -> bool:
+    """Whether a Google tool ever returned in *thread_id* (``mark_google_content``)."""
+    tid = str(thread_id or "").strip()
+    if not tid:
+        return False
+    _ensure_thread_db()
+    with closing(sqlite3.connect(DB_PATH)) as conn:
+        row = conn.execute("SELECT google_content_at FROM thread_meta WHERE thread_id = ?", (tid,)).fetchone()
+    return bool(row and row[0])
+
+
+def _mark_from_now(thread_id: str, column: str, what: str) -> None:
+    """Stamp *column* (once) on *thread_id* and up the chain of conversations that started it."""
     tid = str(thread_id or "").strip()
     if not tid:
         return
@@ -842,11 +867,10 @@ def mark_payment_asked(thread_id: str) -> None:
         seen.add(tid)
         with closing(sqlite3.connect(DB_PATH)) as conn, conn:
             row = conn.execute("SELECT thread_type FROM thread_meta WHERE thread_id = ?", (tid,)).fetchone()
-            conn.execute("UPDATE thread_meta SET payment_asked_at = ? WHERE thread_id = ? AND payment_asked_at = ''",
-                         (now, tid))
+            conn.execute(f"UPDATE thread_meta SET {column} = ? WHERE thread_id = ? AND {column} = ''", (now, tid))
         if row is None:
             # Learning denies a conversation it can't find anyway; say so in case that ever changes.
-            logger.warning("A payment was asked about in a conversation with no saved row")
+            logger.warning("%s in a conversation with no saved row", what)
             break
         if str(row[0] or "") != "agent_child":
             break
@@ -3038,7 +3062,8 @@ def _write_fork(source: str, new_id: str, meta: dict, messages: list, cut: int, 
     with closing(sqlite3.connect(DB_PATH, timeout=30)) as conn, conn:
         conn.execute(
             "UPDATE thread_meta SET reasoning_selections_json = ?, skills_override = ?, apps_off_json = ?, "
-            "client_runtime_mode = ?, incognito_boundary_json = ?, payment_asked_at = ?, summary_state_json = ?, "
+            "client_runtime_mode = ?, incognito_boundary_json = ?, payment_asked_at = ?, google_content_at = ?, "
+            "summary_state_json = ?, "
             "chat_only_summary_state_json = ?, summary = ?, summary_msg_count = ?, context_usage_json = '', "
             "prepared_summary_json = ?, forked_from_id = ?, forked_at_message_id = ? WHERE thread_id = ?",
             (
@@ -3048,6 +3073,7 @@ def _write_fork(source: str, new_id: str, meta: dict, messages: list, cut: int, 
                 str(meta.get("incognito_boundary_json") or ""),
                 # A fork keeps the payment mark, so Learning records none of the fork either.
                 str(meta.get("payment_asked_at") or ""),
+                str(meta.get("google_content_at") or ""),  # and the Google mark (A1)
                 *(json.dumps(summaries[mode], sort_keys=True, ensure_ascii=False) if summaries[mode] else ""
                   for mode in ("agent", "chat_only")),
                 str((shown or {}).get("summary") or ""), int((shown or {}).get("boundary_message_count") or 0),
