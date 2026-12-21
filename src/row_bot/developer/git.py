@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import logging
 import pathlib
 import re
 import subprocess
 from dataclasses import dataclass
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -144,7 +147,10 @@ def fast_forward_merge(path: str, branch_name: str) -> GitStatus:
     return get_git_status(str(folder))
 
 
-def create_worktree(path: str, parent_folder: str, branch_name: str) -> pathlib.Path:
+def create_worktree(path: str, parent_folder: str, branch_name: str, folder_name: str = "") -> pathlib.Path:
+    """A new worktree on a new branch, in *folder_name* (else the branch's name) under *parent_folder*.
+
+    When Git refuses, the branch this call made is deleted again, and Git's error is raised."""
     source = pathlib.Path(path).expanduser().resolve()
     parent = pathlib.Path(parent_folder).expanduser().resolve()
     if not parent.exists() or not parent.is_dir():
@@ -152,11 +158,40 @@ def create_worktree(path: str, parent_folder: str, branch_name: str) -> pathlib.
     branch = sanitize_branch_name(branch_name)
     if not branch:
         raise ValueError("Branch name is required.")
-    target = parent / branch.replace("/", "-")
+    target = parent / (folder_name or branch.replace("/", "-"))
     if target.exists():
         raise FileExistsError(f"Worktree target already exists: {target}")
-    _run_git(source, ["worktree", "add", "-b", branch, str(target)])
+    had_branch = _has_branch(source, branch)
+    try:
+        _run_git(source, ["worktree", "add", "-b", branch, str(target)])
+    except subprocess.CalledProcessError:
+        # Git makes the branch before it makes the folder: a refusal after that leaves the branch behind.
+        if not had_branch and _has_branch(source, branch):
+            try:
+                _run_git(source, ["branch", "-D", branch])
+            except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError):
+                logger.warning("Couldn't delete the branch %s after Git refused its worktree", branch)
+        raise
     return target
+
+
+def _has_branch(source: pathlib.Path, branch: str) -> bool:
+    try:
+        _run_git(source, ["rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"])
+    except subprocess.CalledProcessError:
+        return False
+    return True
+
+
+def git_reason(stderr: str) -> str:
+    """Git's first error, in plain words: its ``fatal:`` or ``error:`` line without the prefix, and what Windows'
+    path length limit means when that is the reason."""
+    lines = [line.strip() for line in str(stderr or "").splitlines() if line.strip()]
+    first = next((line for line in lines if line.startswith(("fatal:", "error:"))), lines[-1] if lines else "")
+    reason = first.split(":", 1)[1].strip() if first.startswith(("fatal:", "error:")) else first
+    if "too big" in reason or "filename too long" in reason.casefold():
+        return f"its folder's path is too long for Windows (Git said: {reason})"
+    return f"Git said: {reason}" if reason else "Git refused without saying why"
 
 
 @dataclass(frozen=True)

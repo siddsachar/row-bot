@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import pathlib
 import re
@@ -11,7 +12,7 @@ import uuid
 from datetime import datetime
 from typing import Any, Mapping
 
-from row_bot.developer.git import create_worktree, get_git_status, sanitize_branch_name
+from row_bot.developer.git import create_worktree, get_git_status, git_reason, sanitize_branch_name
 
 
 OWNER_KINDS = {"thread", "agent_run", "workflow_run"}
@@ -89,6 +90,13 @@ def _row_to_worktree(row: Any) -> dict[str, Any]:
 def _safe_segment(value: str) -> str:
     text = re.sub(r"[^A-Za-z0-9._-]+", "-", str(value or "")).strip("-._")
     return text[:80] or "workspace"
+
+
+def _folder_name(owner_kind: str, owner_id: str, slug: str) -> str:
+    """A copy's folder: its owner's kind and a short digest of its id, then the first words of its slug."""
+    digest = hashlib.sha256(f"{owner_kind}:{owner_id}".encode()).hexdigest()[:8]
+    words = _safe_segment(slug.replace("/", "-"))[:20].strip("-._")
+    return f"{_owner_prefix(owner_kind)[:1]}{digest}" + (f"-{words}" if words else "")
 
 
 def _branch_slug(value: str) -> str:
@@ -449,6 +457,9 @@ def allocate_worktree(
     base_parent.mkdir(parents=True, exist_ok=True)
     slug = _branch_slug(branch_slug or objective or clean_owner_id)
     branch_base = sanitize_branch_name(f"row-bot/{_owner_prefix(owner_kind)}-{clean_owner_id}-{slug}")
+    # The folder's name is short: Git refuses a worktree whose admin path passes Windows' length limit, and the
+    # branch's name holds the whole owner id. A copy is found by its stored path, never by recomputing this.
+    folder_base = _folder_name(owner_kind, clean_owner_id, slug)
     row_id = uuid.uuid4().hex[:12]
     base_metadata = {
         **dict(metadata or {}),
@@ -465,12 +476,19 @@ def allocate_worktree(
     last_error = ""
     for attempt in range(1, 8):
         branch = branch_base if attempt == 1 else sanitize_branch_name(f"{branch_base}-{attempt}")
+        folder = folder_base if attempt == 1 else f"{folder_base}-{attempt}"
         try:
-            worktree_path = create_worktree(str(source_path), str(base_parent), branch)
-        except (FileExistsError, subprocess.CalledProcessError) as exc:
-            # Git's own reason ("already exists", "could not lock config"), not just the command it ran.
-            last_error = str(getattr(exc, "stderr", "") or "").strip()[-500:] or str(exc)
+            worktree_path = create_worktree(str(source_path), str(base_parent), branch, folder)
+        except FileExistsError as exc:
+            last_error = str(exc)
             continue
+        except subprocess.CalledProcessError as exc:
+            stderr = str(exc.stderr or "")
+            # Only a name in use is worth another name; any other refusal would only repeat (and its branch is gone).
+            last_error = git_reason(stderr)[:500]
+            if "already exists" in stderr:
+                continue
+            break
         except Exception as exc:
             last_error = str(exc)
             break
