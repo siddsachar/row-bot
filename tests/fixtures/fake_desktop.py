@@ -138,6 +138,9 @@ class FakeDesktop:
     # A busy app takes real keys from Windows' queue at its own pace: each read of a window finds only this many more
     # of them in the field (0: all of them at once).
     slow_keys: int = 0
+    # A driver that sends its tree but no elements (as Cua 0.64 did for Row-Bot's call before it asked for them),
+    # or a remote desktop's picture: Row-Bot reads no controls in the window.
+    drops_elements: bool = False
 
     def __post_init__(self) -> None:
         self.calls: list[tuple[str, dict[str, Any]]] = []
@@ -463,7 +466,8 @@ class FakeDesktop:
                                       "h": control.box[3] * window.scale}, "enabled": True,
                 **({"value": control.value} if control.value else {}),
             })
-        return self._result({"pid": window.pid, "window_id": window.window_id, "elements": elements,
+        return self._result({"pid": window.pid, "window_id": window.window_id,
+                             **({} if self.drops_elements else {"elements": elements}),
                              "tree_markdown": "\n".join(tree),
                              "screenshot_width": width, "screenshot_height": height},
                             image=png if args.get("include_screenshot", True) else None)

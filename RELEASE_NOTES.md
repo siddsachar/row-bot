@@ -73,6 +73,8 @@ once.
   there. (#1511, #1525)
 - **Esc stops Row-Bot on a Mac you control remotely** - Esc pressed through a remote desktop such as Screen Sharing
   now stops computer use, as Esc on the Mac's own keyboard does. Before, it only paused it.
+- **Asks first where it can't read the buttons** - Row-Bot now asks before a click or Enter in a window whose
+  buttons it can't read, such as a remote-desktop window, since that click could send, pay or delete something.
 - **macOS permissions, easier to follow** - Restart to finish, pressed in Settings, brings you back to Computer use
   there, so you see it is done. When a command that scripts another Mac app doesn't return, its step says that macOS
   may be asking for permission on the Mac's screen. (#1525)
