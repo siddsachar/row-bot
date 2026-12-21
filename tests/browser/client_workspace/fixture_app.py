@@ -662,7 +662,8 @@ def _n12b_readiness(*, enabled=None):
     code = _N12B["ready"]
     if code is None:
         return _original_cu_readiness(enabled=enabled)
-    messages = {"ready": "Cua Driver is ready.", "not_installed": "Cua Driver is not installed."}
+    messages = {"ready": "Cua Driver is ready.", "not_installed": "Cua Driver is not installed.",
+                "version_mismatch": "Row-Bot now uses Cua Driver 0.64.4. Install it to carry on."}
     return _cu_readiness.CuaReadiness(_cu_readiness.ReadinessCode(code), messages.get(code, code),
                                       version="0.64.4", executable="cua-driver")
 
@@ -814,11 +815,12 @@ def n12b_restore(x_fixture_token: str = Header(default="")) -> dict:
 
 
 @app.post("/__n12b_fixture/settings")
-def n12b_settings(x_fixture_token: str = Header(default="")) -> dict:
-    """Computer use set up and on, as Settings › Browser and computer use shows it."""
+def n12b_settings(x_fixture_token: str = Header(default=""), ready: str = "ready") -> dict:
+    """Computer use on, as Settings › Browser and computer use shows it: set up (READY "ready"), or an older Cua
+    Driver after an update ("version_mismatch"), waiting for Install."""
     predecessor._authorize(x_fixture_token)
     _tool_registry.set_enabled("computer_use", True)
-    _N12B["ready"] = "ready"
+    _N12B["ready"] = ready if ready in {"ready", "version_mismatch"} else "ready"
     return {"ready": True}
 
 
