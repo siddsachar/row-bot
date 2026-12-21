@@ -32,7 +32,7 @@ from tests.subsystem.computer_use.conftest import Turn
 
 pytestmark = [pytest.mark.subsystem]
 
-_CONTROL = re.compile(r'(?:^|; )([a-z ]+) "([^"]+)" (\d+),(\d+)')
+_CONTROL = re.compile(r'(?:^|; )(?:\[\d+\] )?([a-z ]+) "([^"]+)" (\d+),(\d+)')
 
 
 def controls(result: str) -> dict[str, tuple[int, int]]:

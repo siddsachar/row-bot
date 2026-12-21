@@ -408,10 +408,11 @@ RISKS: dict[str, str] = {
 
 @dataclass(frozen=True)
 class Control:
-    """The control an action lands on: its plain role and accessible name."""
+    """The control an action lands on: its plain role and accessible name; ``password`` when Cua marks it one."""
 
     role: str
     label: str
+    password: bool = False
 
 
 @dataclass(frozen=True)
