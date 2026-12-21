@@ -315,8 +315,12 @@ it('answers a part an older page cached under an older name from that copy', asy
     headers: { 'Content-Type': 'text/javascript' },
   });
   const caches = {
-    open: async () => ({ match: async () => undefined, put: vi.fn() }),
-    match: vi.fn(async () => kept),
+    keys: async () => ['row-bot-public-shell-v0', 'row-bot-public-shell-v1'],
+    open: async (name: string) => ({
+      match: async () =>
+        name === 'row-bot-public-shell-v0' ? kept : undefined,
+      put: vi.fn(),
+    }),
   };
   const fetch = vi.fn();
   const sw = worker([], { caches, fetch });

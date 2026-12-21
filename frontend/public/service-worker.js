@@ -89,12 +89,19 @@ const unavailable = (request) =>
 async function cachedCopy(cache, request) {
   const copy = await cache?.match(request).catch(() => undefined);
   if (copy) return copy;
-  try {
-    // Under an older name, kept while a page of that build is open.
-    return await caches.match(request);
-  } catch {
-    return undefined;
+  // Under an older name, kept while a page of that build is open.
+  const names = await Promise.resolve()
+    .then(() => caches.keys())
+    .catch(() => []);
+  for (const name of names) {
+    if (!name.startsWith(CACHE_PREFIX) || name === CACHE_NAME) continue;
+    const older = await caches
+      .open(name)
+      .then((kept) => kept.match(request))
+      .catch(() => undefined);
+    if (older) return older;
   }
+  return undefined;
 }
 
 // The cache only saves a download: one that can't be opened, read or written
