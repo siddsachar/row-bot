@@ -214,8 +214,21 @@ export const test = base.extend<{
           },
         );
       const heard = new Set<string>();
+      // Firefox: the assets each document of a page asked for, a new set at
+      // each navigation of its main frame, and the worker messages to weigh
+      // against them once the test is over.
+      const documents = new Map<Page, Set<string>[]>();
+      const leaving: { observed: Page; url: string; text: string }[] = [];
       const observe = (observed: Page) => {
+        const asked: Set<string>[] = [new Set()];
+        documents.set(observed, asked);
         observed.on('request', (request) => {
+          if (
+            request.isNavigationRequest() &&
+            request.frame() === observed.mainFrame()
+          )
+            asked.push(new Set());
+          else asked.at(-1)!.add(request.url());
           const url = new URL(request.url());
           if (
             ['http:', 'https:'].includes(url.protocol) &&
@@ -245,6 +258,26 @@ export const test = base.extend<{
             event.text().includes('InvalidStateError: Navigated away from page')
           )
             return;
+          // Firefox logs this when a worker's answer lands just as a navigation
+          // tears its page down, a race in Firefox and not a failed answer (an
+          // answer at 280 ms against a leave at 300 ms logged it in 4 of 6, at
+          // 200, 320 or 400 ms never), so it is let through only for an asset a
+          // document asked for before its page went elsewhere.
+          const torn =
+            browserName === 'firefox'
+              ? /^\[JavaScript Error: "Failed to load ‘([^’]+)’\. A ServiceWorker intercepted the request and encountered an unexpected error\." \{file: "([^"]+)\/app-v2\/service-worker\.js" line: \d+\}\]$/.exec(
+                  event.text(),
+                )
+              : null;
+          if (
+            torn &&
+            torn[2] === origin &&
+            new URL(torn[1]).origin === origin &&
+            new URL(torn[1]).pathname.startsWith('/app-v2/assets/')
+          ) {
+            leaving.push({ observed, url: torn[1], text: event.text() });
+            return;
+          }
           // WebKit logs a microphone link closed while it was still opening.
           if (
             browserName === 'webkit' &&
@@ -327,6 +360,12 @@ export const test = base.extend<{
       observe(page);
       context.on('page', observe);
       await use(evidence);
+      // Playwright passes such a message on before its navigation's request.
+      for (const { observed, url, text } of leaving) {
+        const asked = documents.get(observed)!;
+        if (!asked.slice(0, -1).some((document) => document.has(url)))
+          evidence.console.push({ type: 'error', text: safeText(text) });
+      }
       await writeEvidence(testInfo, 'browser-observations', evidence);
       expect(
         evidence.pageErrors,
