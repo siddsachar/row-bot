@@ -5261,6 +5261,42 @@ def _is_unparsed_tool_call_error(exc: BaseException) -> bool:
     return "error parsing tool call" in text or ("xml syntax error" in text and "status code: -1" in text)
 
 
+# Providers whose prompt cache survives a lower reasoning setting from one call to the next (5.6 S6). Measured
+# 21 Dec on Ollama 0.40.21: qwen3.8:27b with think off and its own sampling preset renders the same history (two
+# tokens more at its end), reloads nothing and reused the cached prompt (140 ms against 13 s cold). Not Anthropic
+# or OpenAI: their documentation says an
+# effort change drops the cached conversation (and OpenAI then drops earlier reasoning); the rest aren't measured.
+_LOOP_REASONING_KEEPS_CACHE = frozenset({"ollama"})
+
+
+def _right_after_computer_result(messages: list) -> bool:
+    """Whether the conversation ends with tool results since the model's last reply, one of them from `computer`."""
+    for message in reversed(messages):
+        if not isinstance(message, ToolMessage):
+            return False
+        if getattr(message, "name", "") == "computer":
+            return True
+    return False
+
+
+def _computer_loop_model(model_label: str, provider_id: str, canonical_model_ref: str, reasoning_plan: Any,
+                         tool_names: set[str], *, use_override: bool) -> Any:
+    """The thread's model at its lowest reasoning for the calls right after a computer result, or None (5.6 S6).
+
+    Inside a computer-use loop most calls pick the next small step from a fresh screenshot; the lowest reasoning
+    makes each step faster. The turn's first call, every call after another tool and the calls the turn goes on
+    with (a progress line, an empty reply, the person's open items) keep the person's own setting, and nothing
+    is a new setting. Only where the provider keeps its prompt cache across the change."""
+    if "computer" not in tool_names or provider_id not in _LOOP_REASONING_KEEPS_CACHE:
+        return None
+    from row_bot.providers.background import background_reasoning
+
+    plan = background_reasoning(canonical_model_ref).plan
+    if plan.is_default or plan.selection == getattr(reasoning_plan, "selection", None):
+        return None  # Nothing lower to ask for, or the person already chose it.
+    return _get_llm_for_reasoning_plan(model_label, plan, use_override=use_override)
+
+
 class _AgentModelCall:
     """The Agent graph's model: it binds the tools once, then makes each provider call (WP A4b).
 
@@ -5279,10 +5315,14 @@ class _AgentModelCall:
     * inline ``<think>`` text is stored as the answer's reasoning (F32).
     """
 
-    def __init__(self, model: Any, bound_tools: list) -> None:
+    def __init__(self, model: Any, bound_tools: list, loop_model: Any = None) -> None:
         self.model = model
         self.tools = list(bound_tools)
+        # The same model at its lowest reasoning, for a call right after a computer result (5.6 S6): None where
+        # that would cost the provider's prompt cache (see _LOOP_REASONING_KEEPS_CACHE).
+        self.loop_model = loop_model
         self._bound: Any = None
+        self._loop_bound: Any = None
         self._lock = threading.Lock()
 
     def bound_model(self) -> Any:
@@ -5293,10 +5333,20 @@ class _AgentModelCall:
                     self._bound = self.model.bind_tools(self.tools) if self.tools else self.model
         return self._bound
 
+    def model_for(self, messages: list) -> Any:
+        """The bound model for the next call: the loop model right after a computer result, else the person's."""
+        if self.loop_model is None or not _right_after_computer_result(messages):
+            return self.bound_model()
+        if self._loop_bound is None:
+            with self._lock:
+                if self._loop_bound is None:
+                    self._loop_bound = self.loop_model.bind_tools(self.tools) if self.tools else self.loop_model
+        return self._loop_bound
+
     def __call__(self, state: dict, runtime: Any = None) -> Any:
         from langchain_core.runnables import RunnableLambda
 
-        model = self.bound_model()
+        model = self.model_for(list(state.get("messages") or []))
         resumed = None if state.get("llm_input_messages") else {
             # LangGraph handed the model the raw history: no request was prepared in this run.
             "messages": list(state.get("messages") or []),
@@ -7558,7 +7608,11 @@ def get_agent_graph(enabled_tool_names: list[str] | None = None,
             agent = create_react_agent(
                 # Binds the same tools create_react_agent would, and makes each call (overflow
                 # retry, a resumed call's request, calibration; see _AgentModelCall).
-                model=_AgentModelCall(llm, list(tool_node.tools_by_name.values()) if tool_node is not None else []),
+                model=_AgentModelCall(
+                    llm, list(tool_node.tools_by_name.values()) if tool_node is not None else [],
+                    loop_model=_computer_loop_model(
+                        model_label, readiness.provider_id, canonical_model_ref, reasoning_plan,
+                        set(tool_node.tools_by_name) if tool_node is not None else set(), use_override=use_override)),
                 tools=tool_node if tool_node is not None else [],
                 prompt=None,
                 pre_model_hook=_pre_model_trim,
