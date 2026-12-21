@@ -563,28 +563,38 @@ def activate_app(pid: int) -> bool:
         return False
 
 
-def raise_window(pid: int, window_id: int) -> bool:  # pragma: no cover - needs a Mac
+_raise_failed_said = False
+
+
+def raise_window(pid: int, window_id: int) -> bool:
     """Raise one Mac window through Accessibility, as a click on it in Mission Control does: macOS switches to its
     desktop (its own, in full screen) even when the app has hidden or minimized windows on this one, where activating
-    the app doesn't (M1). Whether macOS was asked (False off a Mac, or when the window isn't found)."""
+    the app doesn't (M1). Whether macOS was asked: False off a Mac, and when the window isn't found or the private
+    call is missing or fails, so the caller goes on to activating the app (said once in the log)."""
 
+    global _raise_failed_said
     if sys.platform != "darwin":
         return False
     try:
         element = _mac_window(pid, window_id)
-        if element is None:
-            return False
-        ax, cf, text = element[1], element[2], element[3]
-        try:
-            return ax.AXUIElementPerformAction(element[0], text("AXRaise")) == 0
-        finally:
-            cf.CFRelease(element[0])
-    except (OSError, AttributeError, ValueError):
-        logger.debug("macOS didn't raise the window", exc_info=True)
-        return False
+        if element is not None:
+            ax, cf, text = element[1], element[2], element[3]
+            try:
+                if ax.AXUIElementPerformAction(element[0], text("AXRaise")) == 0:
+                    return True
+            finally:
+                cf.CFRelease(element[0])
+        reason = "the window wasn't found" if element is None else "AXRaise failed"
+    except Exception as error:  # A private call: whatever it does, activating the app still follows.
+        reason = f"{type(error).__name__}: {error}"
+    if not _raise_failed_said:
+        _raise_failed_said = True
+        logger.info("Raising a window through Accessibility didn't work (%s); activating its app instead", reason)
+    return False
 
 
 def _mac_window(pid: int, window_id: int) -> tuple[Any, Any, Any, Callable[[str], Any]] | None:  # pragma: no cover
+    # needs a Mac
     """The window's Accessibility element. An app's AXWindows lists only the windows on this desktop, so a window on
     another one (or in full screen) is looked up by its element number, as window switchers do."""
 

@@ -12,6 +12,22 @@ from row_bot.computer_use import display
 pytestmark = pytest.mark.platform
 
 
+def test_a_mac_whose_private_window_call_is_missing_goes_on_to_activating_the_app_and_says_so_once(monkeypatch, caplog):
+    """_AXUIElementCreateWithRemoteToken is private: a macOS without it, or a failing call, is never a crash."""
+
+    def missing(_pid: int, _window_id: int):
+        raise AttributeError("dlsym(RTLD_DEFAULT, _AXUIElementCreateWithRemoteToken): symbol not found")
+
+    monkeypatch.setattr(display.sys, "platform", "darwin")
+    monkeypatch.setattr(display, "_mac_window", missing)
+    monkeypatch.setattr(display, "_raise_failed_said", False)
+    with caplog.at_level("INFO", logger=display.logger.name):
+        assert display.raise_window(3001, 701) is False
+        assert display.raise_window(3001, 701) is False
+    said = [record for record in caplog.records if "activating its app instead" in record.getMessage()]
+    assert len(said) == 1 and said[0].levelname == "INFO" and "symbol not found" in said[0].getMessage()
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
 def test_a_window_answers_only_while_its_app_takes_messages():
     import ctypes
