@@ -55,7 +55,7 @@ from row_bot.computer_use.stage_bar import StageBar
 logger = logging.getLogger(__name__)
 
 ACTIONS = ("screenshot", "click", "double_click", "right_click", "type", "key", "scroll", "drag", "wait",
-           "open_app", "open_url", "menu", "list_apps", "show", "find", "zoom")
+           "open_app", "open_url", "settings_page", "menu", "list_apps", "show", "find", "zoom")
 # Actions that may aim at a control by its id (S2).
 BY_ID = frozenset({"click", "double_click", "right_click", "type"})
 # Most controls a find answers with.
@@ -1114,6 +1114,20 @@ class ComputerUseService:
         self._allow(session, browser, opening=True, address=address)
         return self._launch(session, browser, {"name": browser, "urls": [address]})
 
+    def open_settings(self, page: str) -> Shot:
+        """Open a page of the computer's own Settings by its name (S5): a Windows ms-settings: page or a Mac System
+        Settings pane from Row-Bot's own list, never an address the model gives; asked for as open_app asks."""
+
+        session = self._current()
+        mac = platform.system() == "Darwin"
+        name = "System Settings" if mac else "Settings"
+        address = settings_address(page, mac=mac)
+        self._allow(session, name, opening=True)
+        if not self._real_input.open_uri(address):
+            raise ComputerError(f"Row-Bot couldn't open {name}.", code="no_app",
+                                fix=f"Open {name} with open_app, then go to the page in it.")
+        return self._launched(session, name, 0)
+
     def _launch(self, session: _Session, name: str, arguments: dict[str, Any]) -> Shot:
         """Start an app Cua's launch_app knows by *name*, and select its window once it shows."""
 
@@ -1126,6 +1140,11 @@ class ComputerUseService:
             launched = int(response.structured.get("pid") or 0)
         except (TypeError, ValueError):
             launched = 0
+        return self._launched(session, name, launched)
+
+    def _launched(self, session: _Session, name: str, launched: int) -> Shot:
+        """Select the window of the app just started (process *launched*, or by *name*) once it shows."""
+
         deadline = self._clock() + self.LAUNCH_WAIT_SECONDS
         while True:
             for window in self.windows(session):
@@ -2461,6 +2480,46 @@ def web_address(url: str) -> str:
         raise ComputerError("That address has a name or password in it, so Row-Bot won't open it.",
                             code="not_allowed", fix="Use the address without the part before @.")
     return text
+
+
+# The Settings pages settings_page opens, by the names people use: Windows' ms-settings: page and the Mac's
+# System Settings pane. Only these: the model names a page, never an address.
+_SETTINGS_PAGES: dict[str, tuple[str, str]] = {
+    "display": ("display", "com.apple.Displays-Settings.extension"),
+    "sound": ("sound", "com.apple.Sound-Settings.extension"),
+    "bluetooth": ("bluetooth", "com.apple.BluetoothSettings"),
+    "wifi": ("network-wifi", "com.apple.wifi-settings-extension"),
+    "network": ("network", "com.apple.Network-Settings.extension"),
+    "notifications": ("notifications", "com.apple.Notifications-Settings.extension"),
+    "focus": ("quiethours", "com.apple.Focus-Settings.extension"),
+    "battery": ("batterysaver", "com.apple.Battery-Settings.extension"),
+    "date and time": ("dateandtime", "com.apple.Date-Time-Settings.extension"),
+    "language and region": ("regionlanguage", "com.apple.Localization-Settings.extension"),
+    "keyboard": ("typing", "com.apple.Keyboard-Settings.extension"),
+    "mouse": ("mousetouchpad", "com.apple.Mouse-Settings.extension"),
+    "printers": ("printers", "com.apple.Print-Scan-Settings.extension"),
+    "default apps": ("defaultapps", "com.apple.Desktop-Settings.extension"),
+    "storage": ("storagesense", "com.apple.settings.Storage"),
+    "accessibility": ("easeofaccess", "com.apple.Accessibility-Settings.extension"),
+    "wallpaper": ("personalization-background", "com.apple.Wallpaper-Settings.extension"),
+    "updates": ("windowsupdate", "com.apple.Software-Update-Settings.extension"),
+}
+_SETTINGS_SAID = {"wi-fi": "wifi", "wireless": "wifi", "do not disturb": "focus", "power": "battery",
+                  "date": "date and time", "time": "date and time", "language": "language and region",
+                  "region": "language and region", "trackpad": "mouse", "touchpad": "mouse", "printer": "printers",
+                  "background": "wallpaper", "update": "updates", "software update": "updates",
+                  "windows update": "updates", "displays": "display", "screen": "display"}
+
+
+def settings_address(page: str, *, mac: bool) -> str:
+    """The address that opens Settings at *page* (one of Row-Bot's own list), or a ``ComputerError`` naming them."""
+
+    said = " ".join(str(page or "").casefold().replace("&", "and").split())
+    found = _SETTINGS_PAGES.get(_SETTINGS_SAID.get(said, said))
+    if found is None:
+        raise ComputerError(f'"{page}" isn\'t a Settings page Row-Bot opens.', code="input",
+                            fix=f"Use one of: {', '.join(_SETTINGS_PAGES)}; or open_app Settings and look.")
+    return f"x-apple.systempreferences:{found[1]}" if mac else f"ms-settings:{found[0]}"
 
 
 def _menu_items(menu: str) -> tuple[str, ...]:

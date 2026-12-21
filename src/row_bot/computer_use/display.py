@@ -763,6 +763,24 @@ def default_browser() -> str:
     return ""
 
 
+def open_uri(uri: str) -> bool:
+    """Open a Settings page's address (ms-settings: on Windows, x-apple.systempreferences: on a Mac) with the
+    system's own handler; whether it was handed over."""
+
+    import os
+    import subprocess
+
+    try:
+        if sys.platform == "win32" and uri.startswith("ms-settings:"):
+            os.startfile(uri)  # noqa: S606 - only Row-Bot's own ms-settings: addresses
+            return True
+        if sys.platform == "darwin" and uri.startswith("x-apple.systempreferences:"):
+            return subprocess.run(["/usr/bin/open", uri], check=False, timeout=15).returncode == 0  # noqa: S603
+    except (OSError, ValueError, subprocess.SubprocessError):
+        logger.info("Couldn't open %s", uri, exc_info=True)
+    return False
+
+
 def cursor_position() -> tuple[int, int] | None:
     """Where the pointer is on screen (physical pixels), or None off Windows."""
 

@@ -313,6 +313,19 @@ class FakeDesktop:
     def default_browser(self) -> str:
         return self.browser
 
+    def open_uri(self, uri: str) -> bool:
+        """The system's handler for a Settings address: the Settings window, at that page."""
+
+        self.opened_urls.append(uri)
+        make = self.launchable.get("Settings")
+        if make is None:
+            return False
+        window = make(self)
+        window.title = f"Settings - {uri.split(':', 1)[1]}"
+        self.windows.append(window)
+        self.bring_forward(window.window_id)
+        return True
+
     def foreground(self) -> tuple[int, int, int] | None:
         window = next((window for window in self.windows if window.window_id == self.front), None)
         return (window.window_id, window.pid, id(self.focused) if self.focused else 0) if window else None
