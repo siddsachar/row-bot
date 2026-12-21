@@ -2032,25 +2032,25 @@ class ComputerUseService:
 
     def _check_pointer(self, window: Window, shot: Shot, point: tuple[float, float], arguments: dict[str, Any],
                        response: CuaResponse) -> None:
-        """A click went where it aimed (Windows): the pointer is on the screen point the model's point is.
+        """A click went where it aimed (Windows): Cua clicked at the screen point the model's point is.
 
-        Cua says it clicked wherever its own mapping put the pointer; a click that landed elsewhere must
-        not read as done.
+        Cua maps the point itself; a click that landed elsewhere must not read as done. Cua 0.64 puts the pointer
+        back where it was after a click, so the pointer can't tell: the point Cua says it clicked at can.
         """
 
         aimed = shot.to_screen(*point)
-        pointer = self._cursor_position()
+        clicked = _clicked_at(response)
         if logger.isEnabledFor(logging.DEBUG):
             facts = self._window_display(window.window_id)
-            logger.debug("Click in %s: model %s → screen (%.1f, %.1f) → Cua (%s, %s); pointer %s; Cua: %s; %s",
-                         window.app, point, *aimed, arguments.get("x"), arguments.get("y"), pointer,
+            logger.debug("Click in %s: model %s → screen (%.1f, %.1f) → Cua (%s, %s); Cua clicked at %s; Cua: %s; %s",
+                         window.app, point, *aimed, arguments.get("x"), arguments.get("y"), clicked,
                          response.text[:160], facts.words() if facts else "no display facts")
-        if pointer is None or math.dist(pointer, aimed) <= _POINTER_SLACK:
+        if clicked is None or math.dist(clicked, aimed) <= _POINTER_SLACK:
             return
         raise ComputerError(
-            f"The pointer went to {pointer[0]},{pointer[1]} on the screen, not to the point Row-Bot aimed at in "
-            f"{window.shown} ({round(aimed[0])},{round(aimed[1])}), so the click may have landed somewhere else.",
-            code="driver", fix="Take a screenshot to see what happened before going on.")
+            f"Cua Driver clicked at {round(clicked[0])},{round(clicked[1])} on the screen, not at the point Row-Bot "
+            f"aimed at in {window.shown} ({round(aimed[0])},{round(aimed[1])}), so the click may have landed "
+            "somewhere else.", code="driver", fix="Take a screenshot to see what happened before going on.")
 
     @staticmethod
     def _point(shot: Shot, x: float | None, y: float | None) -> tuple[float, float]:
@@ -2165,6 +2165,17 @@ def _in_the_way(window: Window, view: display.InView) -> str:
         return f"The {window.shown} window isn't on this desktop"
     cover = f"A {view.covered_by}" if view.covered_by else "Another"
     return f"{cover} window is over that place, in front of {window.shown}"
+
+
+# Cua's answer to real input: "Sent click via SendInput to pid 1234 at (274,302) (delivery_mode:foreground)".
+_CLICKED_AT = re.compile(r"\bat \((-?\d+(?:\.\d+)?),\s*(-?\d+(?:\.\d+)?)\)")
+
+
+def _clicked_at(response: CuaResponse) -> tuple[float, float] | None:
+    """The screen point Cua says its click went to, or None when its answer names none."""
+
+    found = _CLICKED_AT.search(response.text or "")
+    return (float(found.group(1)), float(found.group(2))) if found else None
 
 
 def _clicked_anyway(response: CuaResponse) -> bool:

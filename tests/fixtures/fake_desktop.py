@@ -493,7 +493,7 @@ class FakeDesktop:
         """Real input lands in the front window, at a screen point (the pointer goes there first)."""
 
         screen = (screen[0] + self.pointer_drift[0], screen[1] + self.pointer_drift[1])
-        self.pointer = (int(screen[0]), int(screen[1]))
+        # Cua 0.64 puts the pointer back where it was once its input is done: it says where it clicked instead.
         target = self.front_window()
         local = target.local_point(screen)
         hit = next((control for control in target.controls
@@ -505,7 +505,10 @@ class FakeDesktop:
             self.focused = hit
             if hit.on_click is not None and kind in {"click", "double_click"}:
                 hit.on_click(self, target)
-        return self._result({"effect": "unverifiable"}, text=f"Clicked at {screen}")
+        return self._result({"effect": "unverifiable"},
+                            text=f"Sent, effect not verified: Sent {kind.replace('_', ' ')} via SendInput to pid "
+                                 f"{target.pid} at ({int(screen[0])},{int(screen[1])}) "
+                                 f"(delivery_mode:{args.get('delivery_mode') or 'background'}).")
 
     def _click(self, args: dict[str, Any]) -> RawCallResult:
         return self._land("click", self._to_screen(args), args)
