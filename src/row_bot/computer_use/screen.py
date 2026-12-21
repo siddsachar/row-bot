@@ -41,6 +41,12 @@ _FIELD_ROLES = frozenset({"edit", "textfield", "textbox", "textarea", "combobox"
 # File name box (K3); the same group goes top to bottom, left to right.
 _ORDER = {"field": 0, "search field": 0, "dropdown": 0, "number field": 0, "item": 2, "cell": 2, "option": 2}
 
+def role_words(role: str) -> str:
+    """The controls list's word for a role ("button", "field"), or "control"."""
+
+    return _ROLE_WORDS.get(role_of(role), "control")
+
+
 # Plain words for the roles the controls list names.
 _ROLE_WORDS = {
     "button": "button", "splitbutton": "button", "popupbutton": "button", "menubutton": "button",
@@ -126,6 +132,11 @@ class Shot:
     shown: tuple[int, int] = (0, 0)
     # What a dialog or a message box in it says (its plain text), for the model to read beside the controls.
     says: str = field(default="", repr=False)
+    # The revision of Cua's read this picture came with: Cua refuses an action planned on it once a later read has
+    # seen the window change (S2).
+    revision: int | None = field(default=None, repr=False)
+    # The driver's own picture, for a closer look (zoom).
+    native: bytes = field(default=b"", repr=False)
     _thumb: bytes | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
@@ -216,7 +227,7 @@ class Shot:
         if chosen is None:
             return None
         label = chosen.label or next((element.label for element in found if element.label), "")
-        return Control(role=chosen.role, label=label)
+        return Control(role=chosen.role, label=label, password=chosen.password)
 
     def shift_to(self, now: "Shot", point: tuple[float, float]) -> Callable[[float, float], tuple[float, float]] | None:
         """How points around *point* move from this picture to *now*, a later one of the same window: with the
@@ -264,7 +275,7 @@ class Shot:
         seen: set[tuple[str, str]] = set()
         rows: list[tuple[int, int, int, int, str]] = []
         for element in sorted(self.elements, key=lambda item: (not item.in_dialog, arrow(item))):
-            words = _ROLE_WORDS.get(role_of(element.role))
+            words = "password field" if element.password else _ROLE_WORDS.get(role_of(element.role))
             label = " ".join(str(element.label or "").split())[:60]
             if not words or not label or element.enabled is False:
                 continue
@@ -278,7 +289,7 @@ class Shot:
             label = label.replace('"', "'")
             place = ((0, len(rows), 0, 0) if element.in_dialog else
                      (1 if element.in_web_content else 2, _ORDER.get(words, 1), cy // 8, cx))
-            rows.append((*place, f'{words} "{label}" {cx},{cy}'))
+            rows.append((*place, f'[{element.index}] {words} "{label}" {cx},{cy}'))
         rows.sort(key=lambda row: row[:4])
         out: list[str] = []
         used = 0
@@ -290,6 +301,46 @@ class Shot:
         if len(out) < len(rows):
             out.append(f"{len(rows) - len(out)} more")
         return "; ".join(out)
+
+    def element(self, index: int) -> CuaElement | None:
+        """The control with this id in the picture's read of the window."""
+
+        return next((element for element in self.elements if element.index == index), None)
+
+    def centre(self, element: CuaElement) -> tuple[int, int] | None:
+        """Where a control's middle is in the model's picture, or None when it is outside the picture."""
+
+        left, top, right, bottom = self._box(element)
+        middle = (left + right) // 2, (top + bottom) // 2
+        return middle if right > left and bottom > top and self.contains(*middle) else None
+
+    def zoom(self, x1: float, y1: float, x2: float, y2: float) -> bytes:
+        """A closer look at part of the model's picture, from the driver's full-size one (as a JPEG, at most twice
+        the size it has on the screen), with password, code and card fields covered as in the picture."""
+
+        from PIL import Image, ImageDraw
+
+        left, right = sorted((max(0.0, min(x1, x2)), min(float(self.size[0]), max(x1, x2))))
+        top, bottom = sorted((max(0.0, min(y1, y2)), min(float(self.size[1]), max(y1, y2))))
+        if right - left < 4 or bottom - top < 4 or not self.native:
+            raise ValueError("empty")
+        with Image.open(io.BytesIO(self.native)) as source:
+            picture = source.convert("RGB")
+        across = self.shown[0] * picture.width / self.cua_size[0] / self.size[0]
+        down = self.shown[1] * picture.height / self.cua_size[1] / self.size[1]
+        draw = ImageDraw.Draw(picture)
+        for element in self.elements:
+            if element.password or secret_field(element.role, element.label):
+                box_left, box_top, box_right, box_bottom = self._box(element)
+                draw.rectangle((box_left * across, box_top * down, box_right * across, box_bottom * down),
+                               fill=(96, 104, 116))
+        part = picture.crop((round(left * across), round(top * down), round(right * across), round(bottom * down)))
+        scale = min(2.0, MODEL_MAX_WIDTH / part.width, MODEL_MAX_HEIGHT / part.height)
+        if scale != 1.0:
+            part = part.resize((max(1, round(part.width * scale)), max(1, round(part.height * scale))), Image.LANCZOS)
+        out = io.BytesIO()
+        part.save(out, "JPEG", quality=85)
+        return out.getvalue()
 
     def field_at(self, label: "re.Pattern[str]") -> tuple[int, int] | None:
         """Where a text field whose label matches is in the model's picture (its centre), or None."""
@@ -353,7 +404,7 @@ def drawn_part(window: Window, cua_size: tuple[int, int], scaling: Scaling) -> t
 
 
 def take(window: Window, png: bytes, cua_size: tuple[int, int], elements: tuple[CuaElement, ...],
-         scaling: Scaling | None = None, says: str = "") -> Shot:
+         scaling: Scaling | None = None, says: str = "", revision: int | None = None) -> Shot:
     """The model's picture of a window: the part of the driver's the window drew, scaled to fit 1280×800
     (never up), as a JPEG.
 
@@ -373,10 +424,11 @@ def take(window: Window, png: bytes, cua_size: tuple[int, int], elements: tuple[
         picture = picture.resize(
             (max(1, round(picture.width * scale)), max(1, round(picture.height * scale))), Image.LANCZOS,
         )
-    shot = Shot(window, cua_size, b"", picture.size, elements, scaling=scaling, shown=shown, says=says)
+    shot = Shot(window, cua_size, b"", picture.size, elements, scaling=scaling, shown=shown, says=says,
+                revision=revision, native=png)
     draw = ImageDraw.Draw(picture)
     for element in elements:
-        if secret_field(element.role, element.label):
+        if element.password or secret_field(element.role, element.label):
             left, top, right, bottom = shot._box(element)
             if right > left and bottom > top:
                 draw.rectangle((left, top, right, bottom), fill=(96, 104, 116))

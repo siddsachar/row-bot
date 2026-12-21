@@ -46,6 +46,8 @@ class FakeControl:
     value: str = ""
     dialog: bool = False  # in a dialog open inside the window
     colour: tuple[int, int, int] | None = None  # filled with it in the picture, for a test to find it by eye
+    password: bool = False  # Cua marks it ``is_password``
+    keys_only: bool = False  # it has no UI Automation value: set_value is refused
 
     def centre(self) -> tuple[int, int]:
         x, y, width, height = self.box
@@ -164,6 +166,11 @@ class FakeDesktop:
         self.opened = False
         self.closed = False
         self.front = self.windows[0].window_id if self.windows else 0
+        # As Cua 0.64 has it: every read of a window is a new snapshot, whose tokens name its controls until the
+        # next read; the tree's revision moves only when a read sees the window changed.
+        self.reads = 0
+        self.snapshots: dict[int, tuple[str, list[FakeControl]]] = {}
+        self.revisions: dict[int, tuple[int, tuple[Any, ...]]] = {}
 
     # ── The transport ────────────────────────────────────────────────────────
 
@@ -366,10 +373,12 @@ class FakeDesktop:
 
     def call_raw(self, name: str, arguments: dict[str, Any] | None = None) -> RawCallResult:
         args = dict(arguments or {})
-        recorded = {key: ("<typed>" if key == "text" else value) for key, value in args.items()}
+        recorded = {key: ("<typed>" if key in {"text", "value"} else value) for key, value in args.items()}
         self.calls.append((name, recorded))
         if self.permission_denied and name not in {"start_session", "end_session"}:
             return self._error("permission_denied", "Accessibility permission is missing")
+        if "element_token" in args:  # UI Automation on the control itself: no foreground needed.
+            return self._by_token(name, args)
         if self.foreground_refused and name in {"bring_to_front", "click", "double_click", "right_click", "drag",
                                                 "type_text", "press_key", "hotkey", "scroll"}:
             return self._error("foreground_unavailable", f"{name}: Windows kept foreground on another window")
@@ -494,23 +503,33 @@ class FakeDesktop:
             width, height = resized.size
         else:
             self.ratios.pop(window.pid, None)
-        limit = int(args.get("max_elements") or 5000)
+        query = [part.strip().casefold() for part in str(args.get("query") or "").split("|") if part.strip()]
+        limit = 5000 if query else int(args.get("max_elements") or 5000)
         elements = []
         # As Cua has it: an open dialog is a window inside the window, its controls first. Cua leaves unnamed
         # containers out, so the window's own controls look as if they were in the dialog too.
         controls = sorted(window.controls, key=lambda control: not control.dialog)[:limit]
+        self.reads += 1
+        snapshot = f"s{self.reads:08x}"
+        self.snapshots[window.window_id] = (snapshot, controls)
+        seen = tuple((c.role, c.label, c.value, c.box, c.dialog) for c in window.controls)
+        revision, before = self.revisions.get(window.window_id, (1, seen))
+        self.revisions[window.window_id] = (revision + (seen != before), seen)
         tree = [f'- Window "{window.title}"', *(['      - Window "Dialog"'] if any(c.dialog for c in controls) else [])]
         for index, control in enumerate(controls):
             if control.role == "Text":  # Cua names plain text in its tree alone: nothing acts on it.
                 tree.append(f'        - Text "{control.label}"')
                 continue
+            if query and not any(part in control.label.casefold() for part in query):
+                continue  # A query keeps the matches, with the indices of the whole read.
             tree.append(f'        - [{index}] {control.role} "{control.label}"')
             x, y = window.screen_point(control.box[:2])
             elements.append({
-                "element_index": index, "element_token": f"s1:{index}", "role": control.role, "label": control.label,
-                "depth": 1, "frame": {"x": x, "y": y, "w": control.box[2] * window.scale,
-                                      "h": control.box[3] * window.scale}, "enabled": True,
-                **({"value": control.value} if control.value else {}),
+                "element_index": index, "element_token": f"{snapshot}:{index}", "role": control.role,
+                "label": control.label, "depth": 1, "frame": {"x": x, "y": y, "w": control.box[2] * window.scale,
+                                                             "h": control.box[3] * window.scale}, "enabled": True,
+                **({"value": control.value} if control.value and not control.password else {}),
+                **({"is_password": control.password} if control.role == "Edit" else {}),
             })
         # As Cua 0.64 has it: the Markdown tree alone unless the call asks for the elements too.
         shape = str(args.get("tree_format") or "markdown")
@@ -518,10 +537,44 @@ class FakeDesktop:
                              **({"elements": elements} if shape in {"elements", "both"} and not self.drops_elements
                                 else {}),
                              **({"tree_markdown": "\n".join(tree)} if shape in {"markdown", "both"} else {}),
+                             "snapshot_id": snapshot, "ui_tree_revision": self.revisions[window.window_id][0],
                              "screenshot_width": width, "screenshot_height": height},
                             image=png if args.get("include_screenshot", True) else None)
 
     # ── Input ────────────────────────────────────────────────────────────────
+
+    def seen_changed(self, window_id: int) -> None:
+        """A read of Cua's own (another client's, say) has seen the window change since Row-Bot's last read."""
+
+        revision, seen = self.revisions[window_id]
+        self.revisions[window_id] = (revision + 1, seen)
+
+    def _by_token(self, name: str, args: dict[str, Any]) -> RawCallResult:
+        """An action on a control of the window's latest read (UI Automation, as Cua 0.64 does it on Windows): no
+        pointer, no focus change, whichever window is in front, and refused once a read has seen the window change
+        since the read it was planned on."""
+
+        window_id = int(args.get("window_id") or 0)
+        snapshot, index = str(args["element_token"]).split(":")
+        latest = self.snapshots.get(window_id)
+        if latest is None or latest[0] != snapshot:
+            return self._error("stale_element_token", f"element_token {args['element_token']} is not in the "
+                                                      "window's latest snapshot")
+        if "ui_tree_revision" in args and args["ui_tree_revision"] != self.revisions[window_id][0]:
+            return self._error("stale_revision", "the window's tree changed since that read")
+        control = latest[1][int(index)]
+        if name == "set_value":
+            if control.keys_only or control.role not in {"Edit", "ComboBox", "Document"}:
+                return self._error("pattern_unavailable", "the element has no UIA ValuePattern")
+            control.value = str(args.get("value") or "")
+        elif name in {"click", "double_click", "right_click"}:
+            if control.on_click is not None:
+                control.on_click(self, self.window(window_id))
+        else:
+            return self._error("unsupported", f"{name} by element_token")
+        self.inputs.append({"kind": name, "token": True, "window_id": window_id, "control": control.label,
+                            "delivery": None})
+        return self._result({"effect": "invoked"})
 
     def _to_screen(self, args: dict[str, Any], x_key: str = "x", y_key: str = "y") -> tuple[float, float]:
         window = self.window(args["window_id"])

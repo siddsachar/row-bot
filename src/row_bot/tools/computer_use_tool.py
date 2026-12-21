@@ -30,13 +30,14 @@ TEXT_BUDGET_WITHOUT_PICTURE = 3000
 # The actions a batch may hold (S3): input aimed at the window in the picture, and wait.
 STEP_ACTIONS = ("click", "double_click", "right_click", "type", "key", "scroll", "drag", "wait")
 MOST_STEPS = 8
-_STEP_FIELDS = frozenset({"action", "x", "y", "to_x", "to_y", "text", "keys", "scroll", "seconds"})
+_STEP_FIELDS = frozenset({"action", "id", "x", "y", "to_x", "to_y", "text", "keys", "scroll", "seconds"})
 
 
 class ComputerStep(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     action: Literal["click", "double_click", "right_click", "type", "key", "scroll", "drag", "wait"]
+    id: int | None = None
     x: int | None = None
     y: int | None = None
     to_x: int | None = None
@@ -53,16 +54,21 @@ class ComputerInput(BaseModel):
     action: str = Field(description=(
         "screenshot, click, double_click, right_click, type, key, scroll, drag, wait, open_app, list_apps, "
         "show (when the person asks where or how to do something themselves: marks the place on their screen, "
-        "clicks nothing) or steps"))
+        "clicks nothing), find (controls named with text, anywhere in the window, with their ids), zoom (a closer "
+        "look at x,y to to_x,to_y) or steps"))
     app: str | None = Field(default=None, description=(
         "For screenshot or open_app: the app's name, or words from its window's title. Later actions use that "
         "window."))
+    id: int | None = Field(default=None, description=(
+        "For click, double_click, right_click or type: a control's [id] from the latest Controls list or find, "
+        "instead of x,y. type with an id sets that field's text."))
     x: int | None = Field(default=None, description="X in the latest screenshot (click, drag start, scroll)")
     y: int | None = Field(default=None, description="Y in the latest screenshot")
     to_x: int | None = Field(default=None, description="Drag end X")
     to_y: int | None = Field(default=None, description="Drag end Y")
     text: str | None = Field(default=None, description=(
-        "For type: the text, typed where the last click put the caret. For show: the step in a few words that "
+        "For type: the text, typed where the last click put the caret. For find: words in a control's name. "
+        "For show: the step in a few words that "
         'name the control, e.g. "Open the View menu"; one show per step, in order (Buddy numbers them)'))
     keys: str | None = Field(default=None, description="For key: one key or chord, e.g. enter, tab, ctrl+s")
     scroll: str | None = Field(default=None, description='For scroll: "down", "up 3", "left" or "right"')
@@ -188,7 +194,7 @@ def _result(done: str, shot: Any, thread_id: str) -> str:
 
 
 # Actions aimed at the latest picture: after the person used the computer, they wait for a fresh one.
-_AIMED = frozenset({"click", "double_click", "right_click", "type", "key", "scroll", "drag", "steps"})
+_AIMED = frozenset({"click", "double_click", "right_click", "type", "key", "scroll", "drag", "steps", "zoom"})
 
 
 def _paused_words(seconds: float) -> str:
@@ -208,6 +214,7 @@ def computer(
     seconds: float | None = None,
     shape: str | None = None,
     steps: list[Any] | None = None,
+    id: int | None = None,  # noqa: A002 - the model's word for a control's id
 ) -> str:
     """Look at and work in an app on this computer."""
 
@@ -250,6 +257,17 @@ def computer(
                 shot = service.screenshot(str(app or ""))
                 said = lead + "Took a screenshot." + (service.also_elsewhere(str(app)) if app else "")
                 result = _result(said, shot, thread_id)
+            elif action == "find":
+                result = lead + service.find_controls(str(text or ""))
+            elif action == "zoom":
+                said, picture = service.zoom(x, y, to_x, to_y)
+                from row_bot.browser import model_view
+
+                if model_view.model_sees_images():
+                    model_view.keep(thread_id, picture, caption=said)
+                    result = lead + said
+                else:
+                    result = lead + "This model gets no pictures, so there's nothing to look at closer."
             elif action == "show":
                 if app and not marks:
                     service.use(str(app))
@@ -261,7 +279,7 @@ def computer(
                 if action == "steps":
                     done, shot = _run_steps(service, plans, thread_id)
                 else:
-                    done, shot = _act(service, thread_id, action=action, x=x, y=y, to_x=to_x, to_y=to_y,
+                    done, shot = _act(service, thread_id, action=action, id=id, x=x, y=y, to_x=to_x, to_y=to_y,
                                       text=text, keys=keys, scroll=scroll, seconds=seconds)
                 result = _result(lead + done, shot, thread_id)
             service.note_problem(thread_id, None)
@@ -275,15 +293,17 @@ def computer(
             raise
 
 
-def _act(service: Any, thread_id: str, *, action: str, x: int | None = None, y: int | None = None,
-         to_x: int | None = None, to_y: int | None = None, text: str | None = None, keys: str | None = None,
-         scroll: str | None = None, seconds: float | None = None) -> tuple[str, Any]:
-    """One action with real input: what it did, and the window after it."""
+def _act(service: Any, thread_id: str, *, action: str, id: int | None = None,  # noqa: A002
+         x: int | None = None, y: int | None = None, to_x: int | None = None, to_y: int | None = None,
+         text: str | None = None, keys: str | None = None, scroll: str | None = None, seconds: float | None = None,
+         ids_from: Any = None) -> tuple[str, Any]:
+    """One action with real input: what it did, and the window after it. *ids_from*: in steps, where the ids came
+    from (the picture and find before the first step)."""
 
     capture = _screen_capture(thread_id)
     try:
-        return service.act(action, x=x, y=y, to_x=to_x, to_y=to_y, text=str(text or ""), keys=str(keys or ""),
-                           scroll=str(scroll or ""), seconds=seconds,
+        return service.act(action, element=id, ids_from=ids_from, x=x, y=y, to_x=to_x, to_y=to_y,
+                           text=str(text or ""), keys=str(keys or ""), scroll=str(scroll or ""), seconds=seconds,
                            before_input=_logger(capture, action) if capture is not None else None)
     finally:
         if capture is not None:
@@ -307,8 +327,8 @@ def _plans(steps: list[Any] | None) -> list[dict[str, Any]]:
         unknown = sorted(set(arguments) - _STEP_FIELDS)
         if unknown:
             raise ComputerError(f"Step {number} has unknown fields: {', '.join(unknown)}.", code="input",
-                                fix="A step takes action, x, y, to_x, to_y, text, keys, scroll and seconds; the "
-                                    "app goes on the call.")
+                                fix="A step takes action, id, x, y, to_x, to_y, text, keys, scroll and seconds; "
+                                    "the app goes on the call.")
         arguments["action"] = str(arguments.get("action") or "").strip().casefold()
         if arguments["action"] not in STEP_ACTIONS:
             raise ComputerError(f'"{arguments["action"]}" can\'t be a step.', code="input",
@@ -326,6 +346,7 @@ def _run_steps(service: Any, plans: list[dict[str, Any]], thread_id: str) -> tup
 
     said: list[str] = []
     shot = service.latest()
+    ids_from = service.ids_now()  # The picture and find every step's id came from.
     for number, arguments in enumerate(plans, 1):
         if number > 1:
             with timing.phase("person"):
@@ -339,7 +360,7 @@ def _run_steps(service: Any, plans: list[dict[str, Any]], thread_id: str) -> tup
         before = shot
         try:
             with service.asking(number == 1):
-                done, shot = _act(service, thread_id, **arguments)
+                done, shot = _act(service, thread_id, **arguments, ids_from=ids_from)
         except ComputerError as error:
             if number == 1:
                 raise

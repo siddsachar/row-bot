@@ -54,7 +54,11 @@ from row_bot.computer_use.stage_bar import StageBar
 logger = logging.getLogger(__name__)
 
 ACTIONS = ("screenshot", "click", "double_click", "right_click", "type", "key", "scroll", "drag", "wait",
-           "open_app", "list_apps", "show")
+           "open_app", "list_apps", "show", "find", "zoom")
+# Actions that may aim at a control by its id (S2).
+BY_ID = frozenset({"click", "double_click", "right_click", "type"})
+# Most controls a find answers with.
+MOST_FOUND = 20
 # Teach mode (``show``): marks on Buddy's stage for the person to follow; never input.
 SHOW_SHAPES = ("circle", "box", "arrow", "label", "clear")
 # A mark with no control under it rings this much of the picture around its point.
@@ -153,6 +157,10 @@ class _Session:
     bar: ControlBar | None = None
     window: Window | None = None
     shot: Shot | None = None
+    # The latest find in the window (S2): its controls' ids are good until the next picture.
+    found: "_Found | None" = None
+    # Each window's latest read by Cua: a control's token names it, whichever read its id came from (S2).
+    snapshots: dict[int, str] = field(default_factory=dict)
     # The app's windows at the last picture: one that shows up after an action is new (a menu, a dialog).
     seen: frozenset[int] = frozenset()
     # The window the chosen one belongs to (a dialog's), or 0.
@@ -1242,6 +1250,8 @@ class ComputerUseService:
             raise ComputerError(f"Row-Bot couldn't take a picture of {current.shown}.", code="no_picture",
                                 fix="Make sure its window is on the screen and not minimized, then try again.")
         session.frozen.pop(current.pid, None)
+        if snapshot := str(response.structured.get("snapshot_id") or ""):
+            session.snapshots[current.window_id] = snapshot
         port, hosts = _this_instance()
         own = policy.own_address(response.elements, port, hosts)
         if own:
@@ -1257,13 +1267,14 @@ class ComputerUseService:
         with timing.phase("picture"):
             shot = take(current, response.image_bytes, (response.image_width, response.image_height),
                         response.elements if controls else (), facts.scaling if facts else None,
-                        says=response.says if controls else "")
+                        says=response.says if controls else "",
+                        revision=_revision_of(response.structured))
         if controls:
             timing.controls(len(response.elements))
         owner = self._real_input.owner_of(current.window_id) if controls and keep else 0
         with self._lock:
             if controls and keep:
-                session.window, session.shot = current, shot
+                session.window, session.shot, session.found = current, shot, None
                 session.seen = frozenset(item.window_id for item in listed)
                 session.owner = owner
                 session.maybe_own = own is None and policy.row_bot_title(current.app, current.title)
@@ -1321,10 +1332,27 @@ class ComputerUseService:
 
     # ── Actions ──────────────────────────────────────────────────────────────
 
-    def act(
+    def act(self, action: str, *, element: int | None = None, **rest: Any) -> tuple[str, Shot | None]:
+        """Do one action with real input on the chosen window (``_act_once``); *element*: a control's id (S2).
+
+        A type into a control by id sets its value; one that doesn't take a value that way is clicked and typed into,
+        as the model would have done."""
+
+        try:
+            return self._act_once(action, element=element, **rest)
+        except _NoValue:
+            clicked, _after = self._act_once("click", element=element, ids_from=rest.get("ids_from"),
+                                             before_input=rest.get("before_input"))
+            typed, after = self._act_once("type", text=str(rest.get("text") or ""),
+                                          before_input=rest.get("before_input"))
+            return f"{clicked} {typed}", after
+
+    def _act_once(
         self,
         action: str,
         *,
+        element: int | None = None,
+        ids_from: "_Ids | None" = None,
         x: float | None = None,
         y: float | None = None,
         to_x: float | None = None,
@@ -1358,11 +1386,19 @@ class ComputerUseService:
                     "waits for an answer. The picture is of it, and your next actions go to it."), self._capture(
                         session, window=dialog)
 
+        aim = self._aim(session, shot, action, element, ids_from) if element is not None else None
+        if aim is not None and action == "type" and (not aim.token or "\n" in text):
+            raise _NoValue()  # Clicked, then typed: setting a value never presses the Enter that sends it.
         point: tuple[float, float] | None = None
-        if action in {"click", "double_click", "right_click", "drag"} or (action == "scroll" and x is not None):
+        if aim is not None and action != "type":
+            if aim.centre is not None:  # Its very middle, as the picture has it: never "clicked beside it".
+                point = self._point(shot, *aim.centre)
+        elif action in {"click", "double_click", "right_click", "drag"} or (action == "scroll" and x is not None):
             point = self._point(shot, x, y)
         end = self._point(shot, to_x, to_y) if action == "drag" else None
         control = shot.control_at(*point) if point and action != "drag" else None
+        if aim is not None and action != "type":
+            control = aim.control  # The control the id names, not the smallest one under its middle.
         # Where real mouse input goes down: a drag's start, and any click Cua doesn't invoke through UI Automation.
         pressed = point if action in {"drag", "double_click", "right_click"} or (
             action == "click" and (control is None or policy.role_of(control.role) not in _INVOKED_ROLES)) else None
@@ -1382,11 +1418,12 @@ class ComputerUseService:
         terminal = policy.is_terminal(window.app)
         if terminal and policy.terminal_paste(action, parsed_keys):
             raise ComputerError(policy.TERMINAL_PASTE_REFUSAL, code="not_allowed", fix="Use action=type.")
+        field = aim.control if aim is not None and action == "type" else session.last_control
         if action == "type":
             if not text:
                 raise ComputerError("There's nothing to type.", code="input", fix="Put the words in text.")
-            field = session.last_control
-            secret = policy.secret_field(field.role, field.label, clicked=True) if field else ""
+            secret = ("password" if field and field.password else
+                      policy.secret_field(field.role, field.label, clicked=True) if field else "")
             if secret:
                 raise ComputerError(policy.SECRET_REFUSAL[secret], code="secret")
             if terminal:
@@ -1394,7 +1431,7 @@ class ComputerUseService:
 
         consequence = policy.classify(
             action, app=window.app, window=policy.window_facts(_title_of(window), shot.labels()),
-            control=control if action != "type" else session.last_control, keys=parsed_keys, text=text,
+            control=control if action != "type" else field, keys=parsed_keys, text=text,
             # No controls read at all: an unknown click asks, as a Send does. A terminal's commands have their own check.
             unread=not shot.elements and not terminal,
         )
@@ -1402,12 +1439,27 @@ class ComputerUseService:
             consequence = replace(consequence, app=window.asked_as)
             if consequence.kind == "send":  # The card says who it goes to and what it says (S18).
                 consequence = replace(consequence, **policy.what_is_sent(
-                    window.app, shot.elements, typed=text if action == "type" else "", field=session.last_control))
+                    window.app, shot.elements, typed=text if action == "type" else "", field=field))
             self._ask_first(session, consequence, point)
 
         arguments: dict[str, Any] = {"pid": window.pid, "window_id": window.window_id, "delivery_mode": "foreground"}
         ahead = ""
-        if action in _DONE:
+        # By id with no point: Cua acts on the control itself (UI Automation), wherever it is and with no focus change.
+        by_token = aim is not None and bool(aim.token) and (point is None or action == "type")
+        if by_token and action == "click":
+            assert aim is not None
+            tool = "click"
+            arguments = {"pid": window.pid, "window_id": window.window_id, **aim.token}
+            label = aim.control.label[:60]
+            done = f'Clicked "{label}" ([{aim.index}], outside the picture).'
+            shown, ahead = f'Clicked "{label}"', f'Clicking "{label}"'
+        elif by_token and action == "type":
+            assert aim is not None
+            tool = "set_value"
+            arguments = {"pid": window.pid, "window_id": window.window_id, **aim.token, "value": text[:4000]}
+            done = f'Set "{aim.control.label[:60]}" to {len(text)} characters.'
+            shown = f'Setting "{aim.control.label[:60]}"'
+        elif action in _DONE:
             tool = action
             arguments.update(zip(("x", "y"), shot.to_cua(*point)))
             name = f' ({control.label[:60]})' if control and control.label else ""
@@ -1449,7 +1501,8 @@ class ComputerUseService:
             raise ComputerError(f'"{action}" isn\'t an action.', code="input", fix=f"Use one of: {', '.join(ACTIONS)}.")
 
         with self._acting:
-            self._front(session, window)
+            if not by_token:  # UI Automation needs no window in front, and raising one closes its open flyout.
+                self._front(session, window)
             self._check_stop_shows(session)
             bar = self._bar(session)
             if point is not None:
@@ -1466,7 +1519,7 @@ class ComputerUseService:
                 self._no_input_while_asking(session)
                 if pressed is not None and shot.scaling is not None:
                     self._check_window_at(session, window, shot.to_screen(*pressed), bar)
-                if self._sends_itself(action, shot, window, terminal, point):
+                if not by_token and self._sends_itself(action, shot, window, terminal, point):
                     self._send_itself(session, window, shot, action, point, end, text, bar, parsed_keys)
                     response = None
                 else:
@@ -1477,6 +1530,11 @@ class ComputerUseService:
                         response = None  # Notepad and other newer apps take Ctrl+A as real keys only.
             finally:
                 bar.busy(False)
+            if response is not None and response.is_error and response.error_code == "stale_revision":
+                raise ComputerError("The window changed since the picture that id came from, so nothing was done.",
+                                    code="stale_id", fix="Take a screenshot and use an id from its list.")
+            if response is not None and response.is_error and tool == "set_value":
+                raise _NoValue()  # A field that takes only keys: clicked and typed into instead (outside the lock).
             if response is not None:
                 went = _clicked_anyway(response)
                 refused = response.is_error and _refused_foreground(response) and not went
@@ -1486,7 +1544,7 @@ class ComputerUseService:
                 if response.is_error and not refused and not went:
                     raise ComputerError(f"That didn't go through: {response.text[:200] or 'Cua Driver refused it'}.",
                                         code="driver", fix="Take a screenshot and try again.")
-                if action in _DONE and shot.scaling is not None and not refused:
+                if action in _DONE and point is not None and shot.scaling is not None and not refused:
                     self._check_pointer(window, shot, point, arguments, response)
             if point is not None and end is None:  # The spark settles: what it said it would do is done.
                 self._publish(presence.point(*shot.to_screen(*point), why=shown, rect=shot.control_box(*point),
@@ -1494,8 +1552,8 @@ class ComputerUseService:
             if action in {"click", "double_click"}:
                 with self._lock:
                     session.last_control = control
-                    session.last_point = shot.to_screen(*point)
-                    session.last_box = shot.control_box(*point)
+                    session.last_point = shot.to_screen(*point) if point is not None else None
+                    session.last_box = shot.control_box(*point) if point is not None else None
             acted = self._clock()
             self._pause(self.FIRST_LOOK_SECONDS, "settle")
             try:
@@ -1515,6 +1573,111 @@ class ComputerUseService:
             read, after = self._read_back(session, shot, after, text)
             done += read
         return done + note, after
+
+    def ids_now(self) -> "_Ids":
+        """Where the model's ids come from now: the latest picture, and the find after it (a batch's steps keep it)."""
+
+        session = self._current()
+        return _Ids(session.shot, session.found)
+
+    def _aim(self, session: _Session, shot: Shot, action: str, index: int, ids_from: "_Ids | None") -> "_Aim":
+        """The control an id names (S2): one the latest picture shows, or one the find after it found. Cua keeps a
+        control's index from read to read while the window doesn't change, and refuses an action planned on a read
+        older than a change it has seen (the revision). A batch's later step aims by the id the model saw before
+        the batch: only while the window's latest read has the same control there."""
+
+        if action not in BY_ID:
+            raise ComputerError(f"{action} doesn't take an id.", code="input",
+                                fix="Only click, double_click, right_click and type take an id; give x and y instead.")
+        origin = ids_from or _Ids(shot, session.found)
+        found = origin.found
+        element: Any = None
+        revision = None
+        if found is not None and origin.shot is not None and found.window_id == origin.shot.window.window_id:
+            element = next((item for item in found.elements if item.index == index), None)
+            revision = found.revision
+        if element is None and origin.shot is not None:
+            element = origin.shot.element(index)
+            if element is not None and origin.shot.centre(element) is None:
+                element = None  # Off the picture, and no find has named it: the model can't have seen it.
+            revision = origin.shot.revision
+        if element is None:
+            raise ComputerError(f"There's no control [{index}] in the latest picture or find.", code="stale_id",
+                                fix="Take a screenshot, or use find, and use an id from what it lists.")
+        if origin.shot is not shot:  # A batch's later step: the window has been read since the model saw the id.
+            now = shot.element(index)
+            if now is None or (now.role, now.label) != (element.role, element.label):
+                raise ComputerError(f"[{index}] isn't the control it was in the picture before these steps, so "
+                                    "nothing was done.", code="stale_id",
+                                    fix="Use an id from the latest picture's list.")
+            element, revision = now, shot.revision
+        latest = session.snapshots.get(shot.window.window_id, "")
+        token: dict[str, Any] = {}
+        if latest and revision is not None:  # Cua 0.20 has neither: the id is aimed at by its middle.
+            token = {"element_token": f"{latest}:{index}", "ui_tree_revision": revision}
+        centre = shot.centre(element)
+        if centre is None and (action in {"double_click", "right_click"} or not token and action != "type"):
+            raise ComputerError(f"[{index}] is outside the picture.", code="input",
+                                fix=f"Click it by its id to press it, or scroll until it shows, then {action} it.")
+        return _Aim(index, element, policy.Control(element.role, element.label, element.password), centre, token)
+
+    def find_controls(self, words: str) -> str:
+        """Controls in the whole window whose names hold *words* (``a|b`` for either), with their ids: the ones the
+        picture leaves out or the list had no room for, such as "Show more" at the end of a long page (S2)."""
+
+        from row_bot.computer_use.screen import role_words
+
+        words = " ".join(str(words or "").split())[:120]
+        if not words:
+            raise ComputerError("Say what to find.", code="input", fix='Put words in text, e.g. "Show more".')
+        session = self._current()
+        window = self._require_window(session)
+        shot = session.shot
+        if shot is None:
+            raise ComputerError("Take a screenshot first.", code="input", fix="Call screenshot.")
+        response = self._call(session, "get_window_state", {
+            "pid": window.pid, "window_id": window.window_id, "include_screenshot": False,
+            "tree_format": "elements", "query": words,
+        })
+        if response.is_error:
+            raise ComputerError(f"Row-Bot couldn't read {window.shown}'s controls.", code="driver",
+                                fix="Take a screenshot and try again.")
+        parts = [part.casefold() for part in words.split("|") if part.strip()]
+        matches = [element for element in response.elements if element.label and policy.role_of(element.role)
+                   and any(part.strip() in element.label.casefold() for part in parts)]
+        with self._lock:
+            session.found = _Found(window.window_id, _revision_of(response.structured), tuple(matches))
+            if snapshot := str(response.structured.get("snapshot_id") or ""):
+                session.snapshots[window.window_id] = snapshot
+        if not matches:
+            return f'Nothing in {window.shown} is called "{words}".'
+        rows = []
+        for element in matches[:MOST_FOUND]:
+            label = " ".join(element.label.split())[:60].replace('"', "'")
+            centre = shot.centre(element)
+            where = f" {centre[0]},{centre[1]}" if centre else " (outside the picture)"
+            rows.append(f"[{element.index}] {role_words(element.role)} \"{label}\"{where}")
+        more = f"; {len(matches) - MOST_FOUND} more" if len(matches) > MOST_FOUND else ""
+        return (f'Found {len(matches)} for "{words}": ' + "; ".join(rows) + more
+                + ". Click one by its id, even outside the picture; type into a field by its id.")
+
+    def zoom(self, x: float | None, y: float | None, to_x: float | None, to_y: float | None) -> tuple[str, bytes]:
+        """A closer look at a part of the latest picture, at the window's full size (S2)."""
+
+        session = self._current()
+        shot = session.shot
+        if shot is None:
+            raise ComputerError("Take a screenshot first.", code="input", fix="Call screenshot.")
+        if None in (x, y, to_x, to_y):
+            raise ComputerError("Say which part to look at.", code="input",
+                                fix="Give x, y and to_x, to_y: two corners in the latest picture.")
+        try:
+            picture = shot.zoom(float(x), float(y), float(to_x), float(to_y))  # type: ignore[arg-type]
+        except ValueError:
+            raise ComputerError("That part of the picture is empty.", code="input",
+                                fix="Give two corners at least a few points apart, inside the picture.") from None
+        return (f"A closer look at {round(float(x))},{round(float(y))} to {round(float(to_x))},{round(float(to_y))}"
+                " of the latest picture. Its points aren't the window's: aim by the screenshot's x,y or an id."), picture
 
     def _read_back(self, session: _Session, before: Shot, after: Shot, text: str) -> tuple[str, Shot]:
         """After a type: the field shows the words (nothing to add), shows something else (an error), or can't be
@@ -2102,6 +2265,45 @@ def _title_of(window: Window) -> str:
             if window.title.endswith(dash + name):
                 return window.title[: -len(dash + name)]
     return window.title
+
+
+class _NoValue(Exception):
+    """Cua couldn't set the field's value: it takes only keys."""
+
+
+@dataclass(frozen=True)
+class _Aim:
+    """The control an id names (S2): where its middle is in the picture (None outside it) and Cua's handle."""
+
+    index: int
+    element: Any
+    control: policy.Control
+    centre: tuple[int, int] | None
+    token: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class _Ids:
+    """Where the model's ids came from: a picture and the find after it."""
+
+    shot: Shot | None
+    found: "_Found | None"
+
+
+@dataclass(frozen=True)
+class _Found:
+    """What a find in a window answered with (S2)."""
+
+    window_id: int
+    revision: int | None
+    elements: tuple[Any, ...]
+
+
+def _revision_of(structured: dict[str, Any]) -> int | None:
+    try:
+        return int(structured["ui_tree_revision"])
+    except (KeyError, TypeError, ValueError):
+        return None
 
 
 def _refused_foreground(response: CuaResponse) -> bool:

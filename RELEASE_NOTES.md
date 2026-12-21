@@ -23,6 +23,9 @@
 - **Send cards say who and what** - before Row-Bot sends a mail or a chat message from an app, the card shows who it
   goes to, the subject and the words, or says what it couldn't read. Enter in a mail app's inbox no longer counts as a
   send; Ctrl+Enter, Alt+S or the Send button still ask first.
+- **Aim by control** - Row-Bot can name a button or field by its number in the window's list instead of guessing
+  where to click, find one further down a long page, and fill in a field's text directly. A password field is
+  still never filled in, and a Pay or Send button still asks first.
 
 ---
 

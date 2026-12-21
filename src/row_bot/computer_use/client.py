@@ -47,6 +47,7 @@ ACTION_TOOLS = frozenset({
     "double_click",
     "right_click",
     "type_text",
+    "set_value",
     "press_key",
     "hotkey",
     "scroll",
@@ -77,6 +78,8 @@ class CuaElement:
     # In a dialog open inside the window (a XAML app's "Save your work?", a Mac sheet), or listed after it: Cua
     # leaves unnamed containers out, so where the dialog ends doesn't always show.
     in_dialog: bool = False
+    # Cua marks a password field itself (``is_password``), whatever its label says.
+    password: bool = False
 
 
 @dataclass(frozen=True)
@@ -294,6 +297,7 @@ def parse_cua_result(result: Any) -> CuaResponse:
             enabled=_flag(item, "enabled"),
             in_web_content=bool(item.get("in_web_content")),
             in_dialog=index in in_dialogs,
+            password=item.get("is_password") is True,
         ))
     controls = [element for element in elements if element.role.casefold().removeprefix("ax") not in _PLAIN_TEXT]
     if not dialog_rows and len(controls) <= _MESSAGE_CONTROLS and not any(item.in_web_content for item in elements):
