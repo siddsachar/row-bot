@@ -438,26 +438,31 @@ def _watch_windows(watch: InputWatch) -> None:  # pragma: no cover - needs a rea
         pass
 
 
-def _watch_macos(watch: InputWatch, stop: threading.Event) -> None:  # pragma: no cover - needs a Mac
+def _watch_macos(watch: InputWatch, stop: threading.Event, graphics: Any = None, interval: float = 0.05) -> None:
+    """macOS: poll CoreGraphics (*graphics*) for the person's input and Esc until *stop*."""
+
     import ctypes
     import ctypes.util
 
-    path = ctypes.util.find_library("CoreGraphics") or "/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics"
-    graphics = ctypes.CDLL(path)
+    if graphics is None:  # pragma: no cover - needs a Mac
+        path = (ctypes.util.find_library("CoreGraphics")
+                or "/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
+        graphics = ctypes.CDLL(path)
     graphics.CGEventSourceSecondsSinceLastEventType.argtypes = [ctypes.c_int32, ctypes.c_uint32]
     graphics.CGEventSourceSecondsSinceLastEventType.restype = ctypes.c_double
     graphics.CGEventSourceKeyState.argtypes = [ctypes.c_int32, ctypes.c_uint16]
     graphics.CGEventSourceKeyState.restype = ctypes.c_bool
-    hid, any_input, key_down, escape = 1, 0xFFFFFFFF, 10, 53
+    # Esc from a remote desktop (DeskIn, Screen Sharing) shows in the session's key state only, not the HID system's.
+    session, hid, any_input, key_down, escape = 0, 1, 0xFFFFFFFF, 10, 53
     poll = HidPoll(watch)
     try:
         on_pill = _MacPillArea()
     except Exception:
         logger.debug("The pill's place can't be read", exc_info=True)
         on_pill = None
-    while not stop.wait(0.05):
+    while not stop.wait(interval):
         poll.step(time.monotonic(), graphics.CGEventSourceSecondsSinceLastEventType(hid, any_input),
-                  bool(graphics.CGEventSourceKeyState(hid, escape)),
+                  bool(graphics.CGEventSourceKeyState(hid, escape) or graphics.CGEventSourceKeyState(session, escape)),
                   keys_since=graphics.CGEventSourceSecondsSinceLastEventType(hid, key_down),
                   on_pill=on_pill is not None and on_pill())
 
