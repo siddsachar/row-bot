@@ -319,7 +319,7 @@ def test_veo_takes_reference_pictures_at_eight_seconds_and_a_last_frame_with_a_f
 
     result = media.video_tool._animate_image("she turns", "last", 8, shot=_shot(last_frame=LAST, references=[MAYA]))
     request = google.veo[1]
-    assert request["image"].image_bytes == FIRST and request["config"].last_frame.image_bytes == LAST
+    assert request["source"].image.image_bytes == FIRST and request["config"].last_frame.image_bytes == LAST
     assert request["config"].reference_images is None
     assert "not both" in result
 

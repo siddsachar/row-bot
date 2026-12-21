@@ -761,9 +761,9 @@ def _generate_video_google(
     )
 
     try:
-        kwargs: dict = {"model": model, "prompt": prompt, "config": config}
-        if image_bytes is not None:
-            kwargs["image"] = picture(image_bytes)
+        source = types.GenerateVideosSource(
+            prompt=prompt, image=picture(image_bytes) if image_bytes is not None else None)
+        kwargs: dict = {"model": model, "source": source, "config": config}
 
         _validate_generation()
         operation = client.models.generate_videos(**kwargs)
