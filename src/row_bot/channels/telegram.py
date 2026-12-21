@@ -21,7 +21,6 @@ import hashlib
 import inspect
 import logging
 import os
-import queue
 import re
 import secrets
 import threading
@@ -883,87 +882,6 @@ class TelegramStreamTransport:
         if self.message_thread_id:
             return {"message_thread_id": self.message_thread_id}
         return {}
-
-
-# ──────────────────────────────────────────────────────────────────────
-# Streaming: rate-limited edit consumer
-# ──────────────────────────────────────────────────────────────────────
-_STREAM_EDIT_INTERVAL = 1.5  # seconds between message edits
-
-
-async def _tg_edit_consumer(chat, sent_msg, event_queue: queue.Queue,
-                            loop) -> str | None:
-    """Read events from *event_queue* and edit *sent_msg* progressively.
-
-    Returns the final assembled display text (or None if nothing came).
-    """
-    accumulated = ""
-    tool_lines: list[str] = []
-    last_edit = 0.0
-    overflow = False  # set when text exceeds MAX_TG_MESSAGE_LEN
-    last_sent_display = ""
-
-    while True:
-        try:
-            event = await loop.run_in_executor(None, lambda: event_queue.get(timeout=0.2))
-        except Exception:
-            # queue.Empty — just loop and try again
-            continue
-        if event is None:
-            break  # sentinel
-
-        event_type, payload = event
-        if event_type == "token":
-            accumulated += payload
-        elif event_type == "tool_call":
-            tool_lines.append(f"🔧 Using {payload}…")
-        elif event_type == "tool_done":
-            name = payload['name'] if isinstance(payload, dict) else payload
-            tool_lines.append(f"✅ {name} done")
-
-        # Rate-limited edit
-        now = time.monotonic()
-        if now - last_edit >= _STREAM_EDIT_INTERVAL and not overflow:
-            display = _build_stream_display(tool_lines, accumulated)
-            if len(display) > MAX_TG_MESSAGE_LEN:
-                overflow = True
-                continue
-            try:
-                html = _md_to_html(display) if display else "⏳"
-                await sent_msg.edit_text(html, parse_mode="HTML")
-                last_sent_display = display
-            except Exception:
-                try:
-                    await sent_msg.edit_text(display or "⏳")
-                    last_sent_display = display
-                except Exception:
-                    pass
-            last_edit = now
-
-    # Final edit
-    display = _build_stream_display(tool_lines, accumulated)
-    if display and not overflow:
-        try:
-            html = _md_to_html(display)
-            await sent_msg.edit_text(html, parse_mode="HTML")
-            last_sent_display = display
-        except Exception:
-            try:
-                await sent_msg.edit_text(display)
-                last_sent_display = display
-            except Exception:
-                pass
-    return display if not overflow and last_sent_display == display else None
-
-
-def _build_stream_display(tool_lines: list[str], accumulated: str) -> str:
-    """Assemble tool status lines + accumulated tokens into display text."""
-    parts = []
-    if tool_lines:
-        parts.append("\n".join(tool_lines))
-    if accumulated:
-        parts.append(accumulated)
-    return ("\n\n".join(parts)) if parts else ""
 
 
 # ──────────────────────────────────────────────────────────────────────

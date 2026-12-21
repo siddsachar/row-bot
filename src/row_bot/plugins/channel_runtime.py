@@ -679,7 +679,7 @@ async def _consume_stream_events(
     update_interval_seconds: float = 1.5,
     min_update_chars: int = 40,
 ) -> _AgentTurn:
-    from row_bot.channels.agent_output import assemble_agent_answer
+    from row_bot.channels.agent_output import assemble_agent_answer, break_before_tool
     from row_bot.channels.media_capture import left_out_note
 
     stream_active = bool(use_stream and callbacks.start_stream and callbacks.update_stream)
@@ -742,6 +742,7 @@ async def _consume_stream_events(
             if event_type == "token":
                 answer_tokens.append(str(payload))
             elif event_type == "tool_call":
+                break_before_tool(answer_tokens)
                 label = str(payload)
                 tool_reports.append(f"Using {label}...")
             elif event_type == "tool_done":
