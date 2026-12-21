@@ -116,6 +116,8 @@ class _Deletes(CommandPaths):
         self.protected = protected
         self.hit = ""
         self.moving = False
+        # A recursive delete whose target can't be read: refused on Hands-off, said on the card elsewhere.
+        self.unread = False
 
     def _protected(self, path: str) -> bool:
         key = _text(path)
@@ -139,9 +141,14 @@ class _Deletes(CommandPaths):
     def _in(self, command: str, places: list[str], powershell: bool, depth: int) -> str:
         if depth > _MAX_DEPTH:
             return ""
+        command, inners = _without_substitutions(command, powershell=powershell)
+        for inner in inners:  # What a $(…) runs runs too.
+            found = self._in(inner, places, powershell, depth + 1)
+            if found:
+                return found
         self.powershell = powershell
         for _before, words in command_words(command, powershell=powershell):
-            words = _unwrapped(words)
+            words, fed = _unwrapped(words)
             if not words:
                 continue
             name = _program(words[0])
@@ -149,13 +156,13 @@ class _Deletes(CommandPaths):
                 named = [word for word in words[1:] if not word.startswith("-") and word.lower() != "/d"]
                 target = self._expanded(named[0] if named else "~", places)
                 if target is None:
-                    places = []  # Where it leads can't be said: relative paths after it aren't followed.
+                    places = [_LOST]  # Where it leads can't be said: a relative path after it can't be read.
                     continue
                 moved: list[str] = []
                 self.moving = True
                 try:
                     for path in self._paths(target):
-                        _reached, ends = self._follow(path, places)
+                        _reached, ends = self._follow(path, [place for place in places if place != _LOST])
                         moved += ends
                 finally:
                     self.moving = False
@@ -168,14 +175,34 @@ class _Deletes(CommandPaths):
                 if found:
                     return found
                 continue
-            for target, what in _targets(name, words, powershell=powershell):
+            recursive = _recursive(name, words)
+            targets = _targets(name, words, powershell=powershell)
+            # Where it lands: find's start folders whatever its tests, any other command's targets.
+            lands = _find_starts(words) if name == "find" else [target for target, _what in targets]
+            if recursive and (fed or not lands):
+                self.unread = True  # xargs or a pipe gives it its targets: nothing here says which.
+            if recursive and any(self._unreadable(word, places) for word in lands):
+                self.unread = True
+            for target, what in targets:
+                if self._expanded(target, [place for place in places if place != _LOST]) is None:
+                    continue
                 found = self._takes(target, places)
                 if found:
                     return what + found.removeprefix("everything in ") if what else found
         return ""
 
+    def _unreadable(self, word: str, places: list[str]) -> bool:
+        """Whether where a delete of *word* lands can't be read: a command's output, a variable not set, or a
+        relative path after a "cd" that couldn't be read."""
+        word = self._expanded(word, places)
+        if word is None:
+            return True
+        relative = not (word.startswith(("/", "\\", "~")) or re.match(r"[A-Za-z]:", word))
+        return relative and _LOST in places
+
     def _takes(self, word: str, places: list[str]) -> str:
         """The protected folder a delete of *word* takes or empties, or ``""``."""
+        places = [place for place in places if place != _LOST]
         word = self._expanded(word, places)
         if word is None:
             return ""
@@ -197,10 +224,12 @@ class _Deletes(CommandPaths):
 
     def _expanded(self, word: str, places: list[str]) -> str | None:
         """*word* with its variables read; None when one can't be (a command's output, a variable not set)."""
-        here = places[0] if places else os.getcwd()
+        here = places[0] if places and places[0] != _LOST else ""
 
         def value(name: str) -> str:
             if name.lower() in {"pwd", "cd"}:
+                if not here:
+                    raise KeyError(name)
                 return here
             if name.lower() in {"home"}:
                 return str(Path.home())
@@ -222,13 +251,93 @@ class _Deletes(CommandPaths):
         return None if _UNREAD.search(word) else word
 
 
+# A command's output in a word ($(…), or sh's `…`): read as a variable that is never set.
+_SUBSTITUTED = "$__row_bot_unread__"
+
+
+def _without_substitutions(command: str, *, powershell: bool) -> tuple[str, list[str]]:
+    """*command* with each ``$(…)`` (and in sh each ```…```) outside single quotes as one word that can't be read,
+    and the commands they run."""
+    inners: list[str] = []
+    out: list[str] = []
+    i, quoted = 0, False
+    while i < len(command):
+        char = command[i]
+        if char == "'":
+            quoted = not quoted
+        if not quoted and command.startswith("$(", i):
+            depth, j = 1, i + 2
+            while j < len(command) and depth:
+                depth += {"(": 1, ")": -1}.get(command[j], 0)
+                j += 1
+            inners.append(command[i + 2:j - 1])
+            out.append(_SUBSTITUTED)
+            i = j
+            continue
+        if not quoted and not powershell and char == "`":
+            end = command.find("`", i + 1)
+            if end > i:
+                inners.append(command[i + 1:end])
+                out.append(_SUBSTITUTED)
+                i = end + 1
+                continue
+        out.append(char)
+        i += 1
+    return "".join(out), inners
+
+
+def _find_starts(words: list[str]) -> list[str]:
+    """The folders find starts from: the words before its expression, or "."."""
+    starts = []
+    for word in words[1:]:
+        if word.startswith("-") or word in {"(", "!", ")"}:
+            break
+        starts.append(word)
+    return starts or ["."]
+
+
+# Where a "cd" that couldn't be read leads: a place that matches no path.
+_LOST = "\0lost"
+
+
+def _recursive(name: str, words: list[str]) -> bool:
+    """A delete that takes a folder with all it holds: rm -r, rd or rmdir /s, del /s, Remove-Item -Recurse (and its
+    aliases), rimraf, find with -delete, git clean -fdx."""
+    rest = [word.lower() for word in words[1:]]
+    if name == "rimraf":
+        return True
+    if name == "find":
+        return "-delete" in rest or any(part in {"-exec", "-execdir"} for part in rest)
+    if name == "git":
+        return bool(_git_clean_targets(words[1:]))
+    if name not in _DELETERS:
+        return False
+    if name in _CMD_DELETERS and "/s" in rest:
+        return True
+    for word in rest:
+        if word == "--":
+            break
+        if word.startswith("--"):
+            if word == "--recursive":
+                return True
+        elif word.startswith("-") and len(word) > 1:
+            option = word.split(":", 1)[0]
+            if len(option) > 2 and "-recurse".startswith(option):  # PowerShell's -Recurse, -Rec, -r
+                return True
+            if option == "-r" or (name == "rm" and re.fullmatch(r"-[a-z]{0,3}r[a-z]{0,3}", option)):
+                return True
+    return False
+
+
 def _program(word: str) -> str:
     return word.replace("\\", "/").rsplit("/", 1)[-1].lower().removesuffix(".exe")
 
 
-def _unwrapped(words: list[str]) -> list[str]:
-    """The command a line runs, past ``sudo``, ``env NAME=value``, ``xargs`` and the like."""
+def _unwrapped(words: list[str]) -> tuple[list[str], bool]:
+    """The command a line runs, past ``sudo``, ``env NAME=value``, ``xargs`` and the like, and whether ``xargs``
+    gives it more words from its input."""
     index = 0
+    fed = False
     while index < len(words):
         word = words[index]
         if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", word, re.S):
@@ -237,6 +346,7 @@ def _unwrapped(words: list[str]) -> list[str]:
         name = _program(word)
         if name not in _WRAPPERS:
             break
+        fed = fed or name == "xargs"
         index += 1
         if name == "timeout":
             while index < len(words) and words[index].startswith("-"):
@@ -248,7 +358,7 @@ def _unwrapped(words: list[str]) -> list[str]:
             index += 2 if words[index].lower() in values else 1
             if index <= len(words) and words[index - 1] == "--":
                 break
-    return words[index:]
+    return words[index:], fed
 
 
 def _inner_command(name: str, words: list[str]) -> tuple[str, bool] | None:
@@ -353,18 +463,30 @@ def _git_clean_targets(rest: list[str]) -> list[str]:
     return [os.path.join(base, path) if folder else path for path in paths] or [base]
 
 
-def workspace_delete_refusal(command: str, cwd: str | os.PathLike[str] | None = None, *,
-                             powershell: bool = _IS_WINDOWS) -> str:
+UNREAD_DELETE_REFUSAL = ("BLOCKED: Row-Bot can't tell where this delete lands; write the folder's path out in "
+                         "full.")
+# On the card under Ask, and for the reviewer under Auto.
+UNREAD_DELETE_RISK = "deletes a folder and all it holds, and where it lands can't be read before it runs"
+
+
+def delete_check(command: str, cwd: str | os.PathLike[str] | None = None, *,
+                 powershell: bool = _IS_WINDOWS) -> tuple[str, bool]:
     """The refusal when *command*, run in *cwd*, would delete or empty the workspace, the home folder or a folder
-    that holds either; ``""`` for any other command. Without *cwd*, only paths that don't count from a folder are
-    read."""
+    that holds either (``""`` for any other command), and whether a recursive delete in it has a target that can't
+    be read. Without *cwd*, a relative target is read only after a "cd" that names its folder in full."""
     lowered = command.lower()
     if not any(word in lowered for word in (*_DELETERS, "find", "clean", "-e")):
-        return ""
+        return "", False
     deletes = _Deletes(protected_folders(), powershell=powershell)
     what = deletes.deleted(command, cwd)
     if not what:
-        return ""
+        return "", deletes.unread
     return (f"BLOCKED: this command would delete {what}. Row-Bot never deletes its workspace, the home folder or a "
             "folder that holds them, at any approval level. Delete the files or folders you mean by name inside "
-            "it instead.")
+            "it instead."), deletes.unread
+
+
+def workspace_delete_refusal(command: str, cwd: str | os.PathLike[str] | None = None, *,
+                             powershell: bool = _IS_WINDOWS) -> str:
+    """The refusal when *command* would delete or empty the workspace or a folder holding it (:func:`delete_check`)."""
+    return delete_check(command, cwd, powershell=powershell)[0]

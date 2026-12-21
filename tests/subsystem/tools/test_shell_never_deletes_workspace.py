@@ -46,6 +46,9 @@ def shell(request, tmp_path, monkeypatch, reload_for_data_dir):
     monkeypatch.setattr(approval_gate, "current_approval_mode", lambda: request.param)
     session = _Session(workspace)
     monkeypatch.setattr(shell_tool._session_manager, "get_session", lambda _key, _working_dir: session)
+    from row_bot.developer import runtime
+
+    monkeypatch.setattr(runtime, "launch_tracked_process", lambda *_a, **_kw: pytest.fail("a process started"))
     cards: list[dict] = []
     reviews: list[dict] = []
     monkeypatch.setattr("langgraph.types.interrupt", lambda payload: cards.append(payload) or True)
@@ -152,12 +155,61 @@ def test_a_link_to_a_folder_outside_that_holds_nothing_of_ours_takes_the_usual_a
     assert shell.session.ran == ["rm -rf data"]
 
 
-def test_a_target_that_cant_be_read_is_left_to_the_usual_approval(shell):
-    """A command's output or a variable that isn't set can't be resolved: the delete asks as before (never
-    unasked but under Hands-off), rather than guessing."""
-    result = shell.tool.execute("rm -rf $(cat target.txt)")
+UNREAD_LINE = "Where this delete lands couldn't be read before it runs."
 
-    assert "would delete" not in result
+
+@pytest.mark.parametrize("command", [
+    "rm -rf $(cat folder.txt)",
+    'rm -rf "$ROW_BOT_NO_SUCH_VAR"',
+    "Remove-Item -Recurse -Force $(Get-Content folder.txt)",
+    "Remove-Item -Recurse $env:ROW_BOT_NO_SUCH_VAR",
+    "rd /s /q %ROW_BOT_NO_SUCH_VAR%",
+    "find $(cat folder.txt) -delete",
+    'git -C "$ROW_BOT_NO_SUCH_VAR" clean -fdx',
+    "cd $(cat folder.txt); rm -rf build",
+    "cat folders.txt | xargs rm -rf",
+    "Get-Content folders.txt | Remove-Item -Recurse",
+])
+def test_a_recursive_delete_whose_target_cant_be_read_is_refused_on_hands_off_and_asked_elsewhere(
+        shell, command, monkeypatch):
+    """A command's output, a variable that isn't set, a folder a cd can't say, or targets from a pipe: Row-Bot can't
+    tell where it lands. Nobody is asked under Hands-off, so it doesn't run; on Ask and Auto it asks, saying so."""
+    monkeypatch.delenv("ROW_BOT_NO_SUCH_VAR", raising=False)
+
+    result = shell.tool.execute(command)
+
+    if shell.level == "full":
+        assert result == "BLOCKED: Row-Bot can't tell where this delete lands; write the folder's path out in full."
+        assert shell.session.ran == []
+    else:
+        assert shell.session.ran == [command]  # Everyone asked says yes here.
+    if shell.level == "approve":
+        [card] = shell.cards
+        assert UNREAD_LINE in card["description"]
+    assert shell.cards == [] or shell.level == "approve"
+
+
+@pytest.mark.parametrize("command", ["rm $(cat file.txt)", "Remove-Item $env:ROW_BOT_NO_SUCH_VAR"])
+def test_a_single_file_delete_whose_target_cant_be_read_keeps_the_usual_approval(shell, command, monkeypatch):
+    monkeypatch.delenv("ROW_BOT_NO_SUCH_VAR", raising=False)
+
+    result = shell.tool.execute(command)
+
+    assert "BLOCKED" not in result
+    assert shell.session.ran == [command]
+    assert all(UNREAD_LINE not in card["description"] for card in shell.cards)
+
+
+def test_a_delete_inside_a_commands_output_is_read_too(shell):
+    assert shell.tool.execute("echo $(rm -rf ~)").startswith("BLOCKED: this command would delete the home folder")
+    assert shell.session.ran == []
+
+
+@pytest.mark.parametrize("shell", ["full"], indirect=True)
+def test_a_background_recursive_delete_whose_target_cant_be_read_never_starts_on_hands_off(shell):
+    result = shell.tool.start_process("rm -rf $(cat folder.txt)")
+
+    assert result == "BLOCKED: Row-Bot can't tell where this delete lands; write the folder's path out in full."
 
 
 # ── The file tools ───────────────────────────────────────────────────────────────────────────────────────────────

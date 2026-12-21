@@ -53,7 +53,8 @@ from row_bot.tools.base import BaseTool
 from row_bot.tools import registry
 from row_bot.tools import approval_gate
 from row_bot.tools.command_paths import CommandPaths, Reach
-from row_bot.tools.workspace_delete import workspace_delete_refusal
+from row_bot.tools.workspace_delete import (UNREAD_DELETE_REFUSAL, UNREAD_DELETE_RISK, delete_check,
+                                            workspace_delete_refusal)
 from row_bot.tools.approval_gate import (
     APPROVAL_DENIED,
     APPROVAL_NOT_NEEDED_SAFE,
@@ -760,6 +761,18 @@ def shell_argv(command: str, *, report_cwd: bool = True) -> list[str]:
     return [os.environ.get("SHELL", "/bin/bash"), "-c", wrapped]
 
 
+# On the card when a recursive delete's target can't be read (5.6 Shell-b).
+_UNREAD_DELETE_LINE = "\nWhere this delete lands couldn't be read before it runs."
+
+
+def _unread_delete_refusal(unread: bool) -> str:
+    """A recursive delete whose target can't be read is refused on Hands-off, where nobody is asked; on Ask and
+    Auto it asks, and the card says the target couldn't be read (5.6 Shell-b)."""
+    if unread and normalize_approval_mode(approval_gate.current_approval_mode()) == "full":
+        return UNREAD_DELETE_REFUSAL
+    return ""
+
+
 def _split_cwd(output: str) -> tuple[str, str]:
     """(output without the folder marker, the folder the command ended in or '')."""
     if _CWD_MARKER not in output:
@@ -1431,9 +1444,12 @@ class ShellTool(BaseTool):
             )
         # From the folder this conversation's shell is in now: a relative path counts from there (F5).
         thread_id, session_key, session = self._session_for(runtime_config)
-        deletes_workspace = workspace_delete_refusal(command, session.cwd)
+        deletes_workspace, unread_delete = delete_check(command, session.cwd)
         if deletes_workspace:
             return deletes_workspace
+        unread_refusal = _unread_delete_refusal(unread_delete)
+        if unread_refusal:
+            return unread_refusal
         if classification != "private_data":
             reach = private_data_reach(command, session.cwd)
             if reach is Reach.YES:
@@ -1441,7 +1457,7 @@ class ShellTool(BaseTool):
             elif reach is Reach.UNSURE:
                 classification = "needs_approval"
 
-        risks: tuple[str, ...] = (COMMAND_RISK,)
+        risks: tuple[str, ...] = (COMMAND_RISK, *((UNREAD_DELETE_RISK,) if unread_delete else ()))
         if background:
             risks += (_BACKGROUND_RISK,)
         if _sets_git_identity(command):
@@ -1456,7 +1472,7 @@ class ShellTool(BaseTool):
             payload={
                 "tool": "run_command",
                 "label": "Run shell command",
-                "description": f"Run shell command: {command}",
+                "description": f"Run shell command: {command}" + (_UNREAD_DELETE_LINE if unread_delete else ""),
                 "approval_reason": approval_reason,
                 "args": {"command": command},
                 # Where it runs, by the folder's name only, as Settings names it (U7).
@@ -1577,12 +1593,20 @@ class ShellTool(BaseTool):
         if classification != "blocked" and is_private_data_path(where):
             classification = "private_data"
         label = " ".join(str(name or "").split())[: processes.MAX_NAME_CHARS]
+        unread_delete = delete_check(whole, where)[1]
+        unread_refusal = _unread_delete_refusal(unread_delete)
+        if unread_refusal:
+            return unread_refusal
+        payload = start_process_approval(command, str(where), variables, label, approval_reason)
+        if unread_delete:
+            payload["description"] = str(payload.get("description") or "") + _UNREAD_DELETE_LINE
         refusal, approval = self._gate(
             command=command,
             classification=classification,
-            payload=start_process_approval(command, str(where), variables, label, approval_reason),
+            payload=payload,
             risks=(
                 COMMAND_RISK,
+                *((UNREAD_DELETE_RISK,) if unread_delete else ()),
                 _BACKGROUND_RISK,
                 *((approval_gate.GIT_IDENTITY_RISK,) if _sets_git_identity(command) else ()),
             ),
