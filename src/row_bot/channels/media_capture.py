@@ -26,6 +26,34 @@ def forget_earlier_media(config: dict | None) -> None:
     grab_generated_videos(config)
 
 
+def left_out_note(config: dict | None) -> str:
+    """One plain line when this turn made more pictures or clips than its reply carries, else "" (R17)."""
+    thread_id = _thread_id(config)
+    if not thread_id:
+        return ""
+    from row_bot.tool_outputs import ConversationLists
+    from row_bot.tools.image_gen_tool import made_images_left_out
+    from row_bot.tools.video_gen_tool import made_videos_left_out
+
+    pictures, clips = made_images_left_out(thread_id), made_videos_left_out(thread_id)
+    counted = [f"{count} more {noun}{'' if count == 1 else 's'}"
+               for count, noun in ((pictures, "picture"), (clips, "clip")) if count]
+    if not counted:
+        return ""
+    verb = "was" if pictures + clips == 1 else "were"
+    return (f"\n\n{' and '.join(counted)} {verb} made but not sent: a chat-app reply carries at most "
+            f"{ConversationLists.MOST} of each.")
+
+
+def note_left_out(config: dict | None, answer: list[str], event_queue=None) -> None:
+    """End a chat-app turn's text with ``left_out_note``, streamed too, when there is one."""
+    note = left_out_note(config)
+    if note:
+        answer.append(note)
+        if event_queue is not None:
+            event_queue.put(("token", note))
+
+
 def grab_vision_capture(config: dict | None) -> bytes | None:
     """The frame this conversation's vision tool last looked at, if any."""
     thread_id = _thread_id(config)

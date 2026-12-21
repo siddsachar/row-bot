@@ -418,6 +418,11 @@ def take_made_videos(thread_id: str) -> list[dict]:
     return _last_generated_videos.take_all(thread_id)
 
 
+def made_videos_left_out(thread_id: str) -> int:
+    """How many clips *thread_id*'s turn made past what its reply carries (R17)."""
+    return _last_generated_videos.left_out(thread_id)
+
+
 # ── Provider resolution ──────────────────────────────────────────────────
 
 def _parse_model_config(value: str) -> tuple[str, str]:

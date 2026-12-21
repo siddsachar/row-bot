@@ -589,12 +589,36 @@ def test_a_plugin_channel_attaches_every_picture_and_clip_in_order(chat_app_chat
     assert [Path(path).read_bytes() for path in files[:2]] == _PICTURES and files[2:] == ["clip-one.mp4"]
 
 
-def test_a_chat_app_turn_keeps_at_most_ten_pictures_the_newest(monkeypatch, chat_app_chat):
+@pytest.mark.parametrize("channel_name", ["telegram", "slack", "discord", "whatsapp"])
+def test_a_chat_app_reply_sends_the_newest_ten_pictures_and_says_how_many_were_left_out(
+        monkeypatch, chat_app_chat, channel_name):
+    import importlib
+    import queue
+
+    adapter = importlib.import_module(
+        f"row_bot.channels.{'discord_channel' if channel_name == 'discord' else channel_name}")
+    pictures = [b"\x89PNG\r\n\x1a\n%d" % index for index in range(12)]
+    monkeypatch.setattr(adapter, "_agent_mod",
+                        lambda: _making(chat_app_chat, [("image", picture) for picture in pictures]))
+    streamed: queue.Queue = queue.Queue()
+
+    answer, _interrupt, images, _videos = adapter._run_agent_sync(
+        "twelve", {"configurable": {"thread_id": chat_app_chat}}, event_queue=streamed)
+
+    left_out = "2 more pictures were made but not sent: a chat-app reply carries at most 10 of each."
+    assert images == pictures[-10:]
+    assert answer.rstrip().endswith(left_out)
+    tokens = []
+    while (event := streamed.get_nowait()) is not None:
+        if event[0] == "token":
+            tokens.append(event[1])
+    assert tokens[-1].strip() == left_out  # A streamed reply ends with it too.
+
+
+def test_a_reply_within_the_limit_says_nothing_more(monkeypatch, chat_app_chat):
     from row_bot.channels import telegram
 
-    pictures = [b"\x89PNG\r\n\x1a\n%d" % index for index in range(12)]
-    monkeypatch.setattr(telegram, "_agent_mod",
-                        lambda: _making(chat_app_chat, [("image", picture) for picture in pictures]))
-    _answer, _interrupt, images, _videos = telegram._run_agent_sync("twelve", {"configurable": {"thread_id": chat_app_chat}})
+    monkeypatch.setattr(telegram, "_agent_mod", lambda: _making(chat_app_chat, [("image", _PICTURES[0])]))
+    answer, _interrupt, _images, _videos = telegram._run_agent_sync("one", {"configurable": {"thread_id": chat_app_chat}})
 
-    assert images == pictures[-10:]
+    assert "not sent" not in answer

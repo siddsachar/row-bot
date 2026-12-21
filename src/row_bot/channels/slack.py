@@ -326,6 +326,10 @@ def _run_agent_sync(user_text: str, config: dict,
         if event_queue is not None:
             event_queue.put((event_type, payload))
 
+    from row_bot.channels.media_capture import note_left_out
+
+    note_left_out(config, full_answer, event_queue)
+
     from row_bot.channels.agent_output import assemble_agent_answer
 
     answer = assemble_agent_answer("".join(full_answer), tool_reports, reasoning_notices,
@@ -403,6 +407,10 @@ def _resume_agent_sync(
                 full_answer.append(payload)
         if event_queue is not None:
             event_queue.put((event_type, payload))
+
+    from row_bot.channels.media_capture import note_left_out
+
+    note_left_out(config, full_answer, event_queue)
 
     from row_bot.channels.agent_output import assemble_agent_answer
 

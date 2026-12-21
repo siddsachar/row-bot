@@ -537,6 +537,10 @@ def _run_agent_sync(user_text: str, config: dict,
             if payload and not full_answer:
                 full_answer.append(payload)
 
+    from row_bot.channels.media_capture import note_left_out
+
+    note_left_out(config, full_answer, event_queue)
+
     if event_queue is not None:
         event_queue.put(None)  # sentinel
 
@@ -614,6 +618,10 @@ def _resume_agent_sync(
         elif event_type == "done":
             if payload and not full_answer:
                 full_answer.append(payload)
+
+    from row_bot.channels.media_capture import note_left_out
+
+    note_left_out(config, full_answer, event_queue)
 
     if event_queue is not None:
         event_queue.put(None)

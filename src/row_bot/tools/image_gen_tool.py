@@ -220,6 +220,11 @@ def take_made_images(thread_id: str) -> list[str]:
     return _last_generated_images.take_all(thread_id)
 
 
+def made_images_left_out(thread_id: str) -> int:
+    """How many pictures *thread_id*'s turn made past what its reply carries (R17)."""
+    return _last_generated_images.left_out(thread_id)
+
+
 def _save_image_to_disk(b64_str: str, prefix: str = "gen") -> str | None:
     """Persist generated/edited image to the per-thread media directory.
 

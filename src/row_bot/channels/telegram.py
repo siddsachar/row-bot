@@ -453,6 +453,10 @@ def _run_agent_sync(user_text: str, config: dict,
         if event_queue is not None:
             event_queue.put((event_type, payload))
 
+    from row_bot.channels.media_capture import note_left_out
+
+    note_left_out(config, full_answer, event_queue)
+
     answer = _assemble_telegram_agent_answer("".join(full_answer), tool_reports, setting_audits,
                                              paused=interrupt_data is not None)
 
@@ -529,6 +533,10 @@ def _resume_agent_sync(
                 full_answer.append(payload)
         if event_queue is not None:
             event_queue.put((event_type, payload))
+
+    from row_bot.channels.media_capture import note_left_out
+
+    note_left_out(config, full_answer, event_queue)
 
     answer = _assemble_telegram_agent_answer("".join(full_answer), tool_reports, setting_audits,
                                              paused=interrupt_data is not None)
