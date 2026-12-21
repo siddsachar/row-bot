@@ -5033,13 +5033,23 @@ def _continues_after_empty_reply(state: Mapping[str, Any]) -> AIMessage | None:
 
 # A computer-use turn on the person's list (numbered items, a checklist) that ends with items its replies never
 # named, and with no question to the person, goes on once (5.6 S20; the 21 Dec Studio review's I7: a reply after
-# two of four items ended the turn). Once per turn: a second final reply ends it. A declined approval or a stop
-# (Esc, Stop) ends it as before. The note is request-only like PROGRESS_NOTE.
+# two of four items ended the turn). Once per turn: a second final reply ends it. A refused action or a stop since
+# the last reply ends it as before. The note is request-only like PROGRESS_NOTE.
 OPEN_ITEMS_KEY = "row_bot_open_items"
 _LIST_ITEM = re.compile(r"^\s*(?:\d{1,2}[.)]|[-*\u2022]|\[ \])\s+(\S.*)$")
 _COMMON = frozenset({"that", "this", "with", "from", "into", "then", "them", "they", "there", "their", "your",
                      "have", "will", "make", "sure", "each", "also", "just", "what", "when", "please", "about"})
-_ENDED_BY_PERSON = ("Approval: asked; denied", "Cancelled: ")
+_STEP_STEMS = frozenset({"open", "clic", "type"})  # Every computer step names them: they say nothing of an item.
+
+
+def _refused_or_stopped(message: Any) -> bool:
+    """A tool result that says the action didn't run because it was refused, or that the person stopped the work:
+    every approval line ending "did not run" (declined, changed since, nobody to ask in a headless run, the
+    script changed after the review; the reviewer under Auto asks the person rather than refusing), a workflow's
+    own refusal, Block mode, and Esc or Stop. A nudge there would only make the model try again."""
+    first = _text_of(message).split("\n", 1)[0].strip()
+    return (first.startswith(("Cancelled: ", "BLOCKED:", PERSON_RULE_REFUSAL))
+            or (first.startswith("Approval: ") and "did not run" in first))
 
 
 def _list_items(text: str) -> list[str]:
@@ -5049,7 +5059,8 @@ def _list_items(text: str) -> list[str]:
 
 
 def _words(text: str) -> set[str]:
-    return {word[:4] for word in re.findall(r"[a-z0-9]{4,}", text.casefold()) if word not in _COMMON}
+    return {word[:4] for word in re.findall(r"[a-z0-9]{4,}", text.casefold())
+            if word not in _COMMON and word[:4] not in _STEP_STEMS}
 
 
 def _open_items(state: Mapping[str, Any]) -> list[str]:
@@ -5072,7 +5083,12 @@ def _open_items(state: Mapping[str, Any]) -> list[str]:
     from row_bot.application.conversation_followups import hands_over
 
     reply = _text_of(last)
-    if not reply or hands_over(reply) or str(_text_of(results[-1])).startswith(_ENDED_BY_PERSON):
+    latest: list = []  # Every result since the model's last reply: in a parallel batch a refusal may not be last.
+    for message in reversed(messages[:-1]):
+        if not isinstance(message, ToolMessage):
+            break
+        latest.append(message)
+    if not reply or hands_over(reply) or any(_refused_or_stopped(message) for message in latest):
         return []
     said = _words(" ".join([*(_text_of(message) for message in turn if isinstance(message, AIMessage)),
                             *(str(call.get("args") or "") for message in turn if isinstance(message, AIMessage)

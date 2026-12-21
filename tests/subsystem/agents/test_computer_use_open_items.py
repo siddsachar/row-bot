@@ -8,6 +8,7 @@ the person, a declined approval or a stop ends the turn as before, and a second 
 
 from __future__ import annotations
 
+import pytest
 from langchain_core.messages import AIMessage, HumanMessage
 
 from tests.subsystem.agents.test_interactive_progress_contract import _fresh_agent, _quiet_prompt_dependencies
@@ -98,12 +99,56 @@ def test_a_question_to_the_person_ends_the_turn(tmp_path, monkeypatch, reload_fo
         assert len(sent) == 2 and stored[-1].content == reply, reply
 
 
-def test_a_declined_approval_or_a_stop_ends_the_turn(tmp_path, monkeypatch, reload_for_data_dir):
+def _refusal(agent, kind: str) -> str:
+    from row_bot.tools import approval_gate
+
+    return {
+        "declined": approval_gate.APPROVAL_DENIED,
+        # Under Auto the reviewer doesn't refuse: it asks the person, and their no carries its reason.
+        "declined after the reviewer asked": approval_gate.after_review(approval_gate.APPROVAL_DENIED,
+                                                                        "It sends mail."),
+        "changed since": approval_gate.APPROVAL_CHANGED,
+        "script changed after the review": approval_gate.APPROVAL_REVIEWED_SCRIPT_CHANGED,
+        "a workflow's own rule": agent.PERSON_RULE_REFUSAL,
+        "Block mode": "BLOCKED: computer use is blocked in this chat.",
+        "Esc or Stop": "Cancelled: you stopped computer use.",
+    }[kind]
+
+
+@pytest.mark.parametrize("kind", ["declined", "declined after the reviewer asked", "changed since",
+                                  "script changed after the review", "a workflow's own rule", "Block mode",
+                                  "Esc or Stop"])
+def test_a_refused_or_stopped_action_ends_the_turn(tmp_path, monkeypatch, reload_for_data_dir, kind):
     agent = _agent(tmp_path, monkeypatch, reload_for_data_dir)
-    for result in ("Approval: asked; denied by you — did not run", "Cancelled: you stopped computer use."):
-        stored, sent = _run(agent, LIST, [_call(0, action="open_app", app="Paint"), AIMessage(content="Stopped."),
-                                          AIMessage(content="unused")], results=[result])
-        assert len(sent) == 2 and stored[-1].content == "Stopped.", result
+    result = _refusal(agent, kind)
+    stored, sent = _run(agent, LIST, [_call(0, action="open_app", app="Paint"), AIMessage(content="Stopped."),
+                                      AIMessage(content="unused")], results=[f"{result}\nMore detail."])
+    assert len(sent) == 2 and stored[-1].content == "Stopped."
+
+
+def test_a_headless_run_with_nobody_to_approve_gets_no_nudge(tmp_path, monkeypatch, reload_for_data_dir):
+    """``row-bot run`` answers every approval no: a nudge would only make the model retry what was refused."""
+    from row_bot.tools import approval_gate
+
+    agent = _agent(tmp_path, monkeypatch, reload_for_data_dir)
+    with approval_gate.nobody_to_ask():
+        stored, sent = _run(agent, LIST, [_call(0, action="open_app", app="Paint"),
+                                          AIMessage(content="Paint needs an approval nobody can give here."),
+                                          AIMessage(content="unused")], results=[approval_gate.NO_PERSON_REFUSAL])
+    assert len(sent) == 2 and stored[-1].content == "Paint needs an approval nobody can give here."
+
+
+def test_a_refusal_anywhere_in_a_parallel_batch_ends_the_turn(tmp_path, monkeypatch, reload_for_data_dir):
+    from row_bot.tools import approval_gate
+
+    agent = _agent(tmp_path, monkeypatch, reload_for_data_dir)
+    batch = AIMessage(content="", tool_calls=[
+        {"id": "c0", "name": "computer", "args": {"action": "open_app", "app": "Paint"}, "type": "tool_call"},
+        {"id": "c1", "name": "computer", "args": {"action": "screenshot"}, "type": "tool_call"}])
+    stored, sent = _run(agent, LIST, [batch, AIMessage(content="Paint wasn't opened."), AIMessage(content="unused")],
+                        results=[approval_gate.APPROVAL_DENIED, "Done: screenshot."])
+    assert [message.content for message in stored if message.type == "tool"][-1] == "Done: screenshot."
+    assert len(sent) == 2 and stored[-1].content == "Paint wasn't opened."
 
 
 def test_a_list_whose_items_were_all_named_ends_the_turn(tmp_path, monkeypatch, reload_for_data_dir):
