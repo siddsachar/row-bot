@@ -1581,6 +1581,9 @@ class ComputerUseService:
         )
         if consequence is not None:
             consequence = replace(consequence, app=window.asked_as)
+            if consequence.kind == "send":  # The card says who it goes to and what it says (S18).
+                consequence = replace(consequence, **policy.what_is_sent(
+                    window.app, shot.elements, typed=text if action == "type" else "", field=session.last_control))
             self._ask_first(session, consequence, point)
 
         arguments: dict[str, Any] = {"pid": window.pid, "window_id": window.window_id, "delivery_mode": "foreground"}
