@@ -332,8 +332,7 @@ def excerpt(text: object, *, lines: int = 4, max_chars: int = 320) -> str:
         shown = shown[:max_chars].rstrip()
     if len(shown) >= len(whole):
         return shown
-    # Cut at a line's end, the line is whole: the mark stands apart from its full stop.
-    return shown + (" …" if whole[len(shown):][:1].isspace() else "…")
+    return shown.rstrip(" .,;:!?") + "…"  # "good…", never "good.…"
 
 
 def plain_tool_call(tool: str, args: object, *, label: str = "", max_chars: int = 220) -> str:

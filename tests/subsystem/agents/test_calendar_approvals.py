@@ -268,8 +268,8 @@ def test_a_send_card_says_who_it_goes_to_and_how_the_message_opens(google, monke
     lines = card["description"].splitlines()
     assert "To: Amy Chen <amy@example.test>" in lines and "Subject: Re: Q1 budget draft" in lines
     assert "In reply to: “Q1 budget draft” from Amy Chen <amy@example.test>" in lines
-    assert "I'll review it by Thursday." in card["description"] and "Thanks" not in card["description"]
-    assert card["description"].rstrip().endswith("…"), "the opening lines, cut"
+    assert "Thanks" not in card["description"]
+    assert card["description"].endswith("I'll review it by Thursday…"), "the opening lines, cut, no stop before …"
     assert not any(mark in card["question"] + card["description"] for mark in ("**", "`", "send_message",
                                                                                 "reply_to_message_id"))
 
