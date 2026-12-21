@@ -1522,6 +1522,11 @@ class ComputerUseService:
                 self._no_input_while_asking(session)
                 if pressed is not None and shot.scaling is not None:
                     self._check_window_at(session, window, shot.to_screen(*pressed), bar)
+                if parsed_keys is not None and _closes_a_window(*parsed_keys) and not self._closes_only(window):
+                    raise ComputerError(
+                        f"{policy.key_words(*parsed_keys)} closes the window in front, and that isn't {window.shown} "
+                        "or a window of its own, so nothing was done.", code="foreground",
+                        fix=f"Take a screenshot of {window.shown} and try again.")
                 if not by_token and self._sends_itself(action, shot, window, terminal, point):
                     self._send_itself(session, window, shot, action, point, end, text, bar, parsed_keys,
                                       (arguments["direction"], arguments["amount"]) if action == "scroll" else None)
@@ -1789,6 +1794,16 @@ class ComputerUseService:
             if owner == front[0]:
                 return True
         return False
+
+    def _closes_only(self, window: Window) -> bool:
+        """Windows: whether a key that closes the window in front would close *window* or a window of its own (its
+        dialog), checked just before the key: never the person's other app, nor Row-Bot. Off Windows the app was
+        just brought to the front, which Cua checks."""
+
+        front = self._real_input.foreground()
+        if front is None:
+            return platform.system() != "Windows"
+        return front[0] == window.window_id or bool(self._own_popup(window, front))
 
     def _in_front(self, window: Window) -> bool:
         front = self._real_input.foreground()
@@ -2375,6 +2390,12 @@ def _no_foreground(window: Window) -> ComputerError:
 
 # Cua's words when a newer (XAML) app offers no such shortcut to press for it; nothing was sent then.
 _NO_SHORTCUT = "acceleratorkey"
+
+
+def _closes_a_window(modifiers: tuple[str, ...], key: str) -> bool:
+    """Alt+F4, Ctrl+W and Ctrl+F4: keys that close whatever window or document is in front."""
+
+    return (set(modifiers) == {"alt"} and key == "f4") or (set(modifiers) == {"ctrl"} and key in {"w", "f4"})
 
 
 _EDGES = {"down": "bottom", "up": "top", "left": "left edge", "right": "right edge"}
