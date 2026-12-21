@@ -435,3 +435,74 @@ def test_a_payment_card_already_answered_in_the_app_reads_as_expired_as_before(
 
     assert sent == [expired]
     assert status(token) == "approved"
+
+
+# ── A workflow's card says how it ended only once the store answered (L2) ─────────────────────────────────────
+# Telegram, Slack and Discord edit the card they showed. A press the store takes reads as the answer; a press it
+# refuses (answered elsewhere first, or out of time) reads how the request really ended, never the press.
+
+_ORDINARY_CARD = {"__interrupt_id": "send", "tool": "send_email", "args": {"to": "pat@example.test"}}
+CARD_CHANNELS = {name: answers for name, (answers, _expired, buttons) in CHAT_APP_ANSWERS.items() if buttons}
+
+
+def _card(channel_name: str, words: str) -> str:
+    return f"{words} {'-' if channel_name == 'discord' else '—'} Weekly shop"
+
+
+@pytest.fixture
+def held_card(held_payment):
+    """A workflow's ordinary approval card in the same fresh store: *settle* answers it elsewhere first, or lets
+    it run out of time."""
+    from row_bot import tasks
+
+    _hold, status = held_payment
+
+    def hold(*, settle: str = "") -> str:
+        token, approval_id = tasks.create_approval_request(
+            run_id="run-2", task_id="", step_id="agent_interrupt", message="Send the weekly shop list?",
+            timeout_minutes=5 if settle == "timed_out" else 0, agent_run_id="run-2", resume_kind="agent_run",
+            source_label="Weekly shop", approval_payload_json={"kind": "agent_run", "interrupts": [_ORDINARY_CARD]})
+        if settle == "approved":
+            assert tasks.respond_to_approval(token, True, source="web") is True
+        elif settle == "timed_out":
+            conn = tasks._get_conn()
+            conn.execute("UPDATE approval_requests SET timeout_at = '2000-01-01T00:00:00' WHERE id = ?",
+                         (approval_id,))
+            conn.commit()
+            conn.close()
+        return token
+
+    return hold, status
+
+
+@pytest.mark.parametrize("approved", [True, False])
+@pytest.mark.parametrize("channel_name", sorted(CARD_CHANNELS))
+def test_a_card_the_store_takes_reads_as_the_answer(monkeypatch, held_card, channel_name, approved):
+    hold, status = held_card
+    token = hold()
+
+    sent, card = CARD_CHANNELS[channel_name](monkeypatch, token, approved)
+
+    assert sent == []
+    assert card == [_card(channel_name, "✅ Approved" if approved else "❌ Denied")]
+    assert status(token) == ("approved" if approved else "denied")
+
+
+@pytest.mark.parametrize(("settle", "words"), [("approved", "✅ Approved"), ("timed_out", "⌛ No answer in time")])
+@pytest.mark.parametrize("channel_name", sorted(CARD_CHANNELS))
+def test_a_refused_press_shows_how_the_request_really_ended(monkeypatch, held_card, channel_name, settle, words):
+    hold, status = held_card
+    token = hold(settle=settle)
+
+    sent, card = CARD_CHANNELS[channel_name](monkeypatch, token, False)  # Deny, after it ended elsewhere.
+
+    assert card == [_card(channel_name, words)]  # Never "Denied": that press wasn't taken.
+    assert len(sent) == 1 and "Could not process approval" in sent[0]
+    assert status(token) == settle
+
+
+@pytest.mark.parametrize("channel_name", sorted(CARD_CHANNELS))
+def test_a_card_row_bot_no_longer_has_says_it_is_no_longer_pending(monkeypatch, held_card, channel_name):
+    _sent, card = CARD_CHANNELS[channel_name](monkeypatch, "f" * 32, True)
+
+    assert card == [_card(channel_name, "This approval is no longer pending.")]

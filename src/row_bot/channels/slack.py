@@ -1777,21 +1777,16 @@ async def _handle_approval_button(body: dict, client, *, approved: bool) -> None
 
     from row_bot.channels import approval as approval_helpers
 
-    # A payment's card is answered only in the app (D3): it is never marked answered here.
-    in_app = approval_helpers.waits_for_app(info["resume_token"])
-    if not in_app:
-        task_name = info.get("task_name", "Task")
-        status_text = f"{'Approved ✅' if approved else 'Denied ❌'} — {task_name}"
+    task_name = info.get("task_name", "Task")
 
-        # Edit the message to show resolution (remove buttons)
+    async def show(text: str) -> None:
+        # The card's buttons go and it says how the request ended.
         try:
-            await client.chat_update(
-                channel=channel_id, ts=msg_ts,
-                text=status_text, blocks=[],
-            )
+            await client.chat_update(channel=channel_id, ts=msg_ts, text=text, blocks=[])
         except Exception as exc:
             log.warning("Failed to update Slack approval message: %s", exc)
 
+    # The card says what happened only once the store answered (L2): a refused press never reads "Approved".
     # Run respond_to_approval in executor to avoid blocking
     try:
         from row_bot.tasks import respond_to_approval
@@ -1804,15 +1799,14 @@ async def _handle_approval_button(body: dict, client, *, approved: bool) -> None
                 source="slack",
             ),
         )
-        if not result:
+        if result:
+            await show(f"{approval_helpers.resolution_words('approved' if approved else 'denied')} — {task_name}")
+        else:
             reply = approval_helpers.not_taken_text(
                 info["resume_token"], "⚠️ Could not process approval — it may have expired.")
-            if in_app and reply == approval_helpers.PAYMENT_IN_APP:
-                try:
-                    await client.chat_update(channel=channel_id, ts=msg_ts,
-                                             text=approval_helpers.PAYMENT_CARD_WAITS, blocks=[])
-                except Exception:
-                    log.debug("Could not edit a Slack payment card", exc_info=True)
+            card = approval_helpers.card_after_refusal(info["resume_token"])
+            if card is not None:
+                await show(card if card == approval_helpers.PAYMENT_CARD_WAITS else f"{card} — {task_name}")
             try:
                 await client.chat_postMessage(
                     channel=channel_id,

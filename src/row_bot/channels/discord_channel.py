@@ -1036,15 +1036,16 @@ async def _handle_discord_task_approval_button(channel, message, *, approved: bo
 
     from row_bot.channels import approval as approval_helpers
 
-    # A payment's card is answered only in the app (D3): it is never marked answered here.
-    in_app = approval_helpers.waits_for_app(info["resume_token"])
-    if not in_app:
-        task_name = info.get("task_name", "Task")
-        action = "Approved" if approved else "Denied"
+    task_name = info.get("task_name", "Task")
+
+    async def show(text: str) -> None:
+        # The card's buttons go and it says how the request ended.
         try:
-            await message.edit(content=f"{action} - {task_name}", view=None)
+            await message.edit(content=text, view=None)
         except Exception:
             log.debug("Failed to update Discord task approval message", exc_info=True)
+
+    # The card says what happened only once the store answered (L2): a refused press never reads "Approved".
     try:
         from row_bot.tasks import respond_to_approval
 
@@ -1057,14 +1058,14 @@ async def _handle_discord_task_approval_button(channel, message, *, approved: bo
                 source="discord",
             ),
         )
-        if not result:
+        if result:
+            await show(f"{approval_helpers.resolution_words('approved' if approved else 'denied')} - {task_name}")
+        else:
             reply = approval_helpers.not_taken_text(
                 info["resume_token"], "Could not process approval - it may have expired.")
-            if in_app and reply == approval_helpers.PAYMENT_IN_APP:
-                try:
-                    await message.edit(content=approval_helpers.PAYMENT_CARD_WAITS, view=None)
-                except Exception:
-                    log.debug("Could not edit a Discord payment card", exc_info=True)
+            card = approval_helpers.card_after_refusal(info["resume_token"])
+            if card is not None:
+                await show(card if card == approval_helpers.PAYMENT_CARD_WAITS else f"{card} - {task_name}")
             await channel.send(reply)
     except Exception as exc:
         log.error("Task approval error (button): %s", exc)

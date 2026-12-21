@@ -4600,6 +4600,17 @@ def waits_for_app(resume_token: str) -> bool:
     return row is not None and app_only_card(row[0])
 
 
+def approval_status(resume_token: str) -> str:
+    """An approval request's status (``pending``, ``approved``, ``timed_out``…), or "" when there is none."""
+
+    conn = _get_conn()
+    try:
+        row = conn.execute("SELECT status FROM approval_requests WHERE resume_token = ?", (resume_token,)).fetchone()
+    finally:
+        conn.close()
+    return str(row[0]) if row is not None else ""
+
+
 @_publishes_live("approvals", "conversations")
 @_schema_retry
 def create_approval_request(

@@ -2080,13 +2080,8 @@ async def _handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             return
         from row_bot.channels import approval as approval_helpers
 
-        # A payment's card is answered only in the app (D3): it is never marked answered here.
-        in_app = approval_helpers.waits_for_app(info["resume_token"])
-        if not in_app:
-            action = "Approved ✅" if approved else "Denied ❌"
-            await query.edit_message_text(
-                f"{action} — {_escape_html(info['task_name'])}"
-            )
+        task_name = _escape_html(info["task_name"])
+        # The card says what happened only once the store answered (L2): a refused press never reads "Approved".
         # Respond to approval in a thread pool — respond_to_approval
         # calls _resolve_approval_on_channels which may block on
         # other channels' send_outbound (e.g. Slack's fut.result()).
@@ -2101,14 +2096,19 @@ async def _handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -
                     source="telegram",
                 ),
             )
-            if not result:
+            if result:
+                words = approval_helpers.resolution_words("approved" if approved else "denied")
+                await query.edit_message_text(f"{words} — {task_name}")
+            else:
                 reply = approval_helpers.not_taken_text(
                     info["resume_token"], "⚠️ Could not process approval — request may have expired.")
-                if in_app and reply == approval_helpers.PAYMENT_IN_APP:
+                card = approval_helpers.card_after_refusal(info["resume_token"])
+                if card is not None:
                     try:
-                        await query.edit_message_text(approval_helpers.PAYMENT_CARD_WAITS)
+                        await query.edit_message_text(
+                            card if card == approval_helpers.PAYMENT_CARD_WAITS else f"{card} — {task_name}")
                     except Exception:
-                        log.debug("Could not edit a Telegram payment card", exc_info=True)
+                        log.debug("Could not edit a Telegram approval card", exc_info=True)
                 await update.effective_chat.send_message(reply)
         except Exception as exc:
             log.error("Task approval error: %s", exc)
