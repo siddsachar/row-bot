@@ -26,31 +26,20 @@ self.addEventListener('install', () => {
   void self.skipWaiting();
 });
 
-// A cache under an older name goes only once no window of Row-Bot is open:
-// a page of an older build may still read its parts from it (`cachedCopy`).
 self.addEventListener('activate', (event) => {
   event.waitUntil(
-    self.clients
-      .claim()
-      .then(() =>
-        self.clients.matchAll({ type: 'window', includeUncontrolled: true }),
+    caches
+      .keys()
+      .then((names) =>
+        Promise.all(
+          names
+            .filter(
+              (name) => name.startsWith(CACHE_PREFIX) && name !== CACHE_NAME,
+            )
+            .map((name) => caches.delete(name)),
+        ),
       )
-      .then((windows) =>
-        windows.length
-          ? undefined
-          : caches
-              .keys()
-              .then((names) =>
-                Promise.all(
-                  names
-                    .filter(
-                      (name) =>
-                        name.startsWith(CACHE_PREFIX) && name !== CACHE_NAME,
-                    )
-                    .map((name) => caches.delete(name)),
-                ),
-              ),
-      ),
+      .then(() => self.clients.claim()),
   );
 });
 
@@ -86,29 +75,11 @@ const unavailable = (request) =>
     },
   });
 
-async function cachedCopy(cache, request) {
-  const copy = await cache?.match(request).catch(() => undefined);
-  if (copy) return copy;
-  // Under an older name, kept while a page of that build is open.
-  const names = await Promise.resolve()
-    .then(() => caches.keys())
-    .catch(() => []);
-  for (const name of names) {
-    if (!name.startsWith(CACHE_PREFIX) || name === CACHE_NAME) continue;
-    const older = await caches
-      .open(name)
-      .then((kept) => kept.match(request))
-      .catch(() => undefined);
-    if (older) return older;
-  }
-  return undefined;
-}
-
 // The cache only saves a download: one that can't be opened, read or written
 // leaves the asset to the network, and the answer never waits for its copy.
 async function asset(event, request) {
   const cache = await caches.open(CACHE_NAME).catch(() => null);
-  const cached = await cachedCopy(cache, request);
+  const cached = await cache?.match(request).catch(() => undefined);
   if (cached) return cached;
   let response;
   try {
