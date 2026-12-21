@@ -313,7 +313,7 @@ class _TaskId(BaseModel):
 
 class GoogleTasksTool(GoogleProductTool):
     product, icon = "google_tasks", "✅"
-    untrusted = frozenset({"tasks_list"})
+    untrusted = frozenset({"tasks_list", "tasks_list_lists"})
     operations = {
         "tasks_list": ("list_tasks", _TasksList,
                        lambda a: {"filter": {"state": a.get("state") or "UNCOMPLETED",

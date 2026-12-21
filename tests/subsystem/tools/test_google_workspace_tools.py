@@ -36,7 +36,10 @@ def test_risky_actions_start_off_and_every_change_asks(google, monkeypatch):
     assert set(_tools(tasks, monkeypatch)) == {"tasks_list", "tasks_list_lists", "tasks_create", "tasks_complete"}
     assert drive.destructive_tool_names == {"drive_create_file", "drive_share_file", "drive_trash_file"}
     assert GoogleDocsTool().destructive_tool_names == {"docs_append_text", "docs_replace_text"}
+    # Everything read from Google is outside content: memory never takes facts from the answer it feeds.
     assert GoogleSheetsTool().untrusted_tool_names == {"sheets_get_values"}
+    assert tasks.untrusted_tool_names == {"tasks_list", "tasks_list_lists"}
+    assert drive.untrusted_tool_names == {"drive_search_files", "drive_read_file"}
 
 
 def test_a_product_the_sign_in_left_out_offers_nothing(tmp_path, monkeypatch):
