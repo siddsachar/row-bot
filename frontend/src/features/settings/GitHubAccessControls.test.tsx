@@ -155,7 +155,7 @@ function fake(current: GitHubAccessSnapshot, here = true) {
       account,
       action: 'start' as const,
       phase: 'cancelled' as const,
-      message: 'Authentication cancelled.',
+      message: 'Sign-in stopped.',
       snapshot: signIn(),
     })),
   };
@@ -322,7 +322,7 @@ it('signs in with GitHub with a code, the CLI and a token folded away', async ()
     screen.getByRole('button', { name: 'Sign in with GitHub' }),
   ).not.toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
-  expect(await screen.findByText('Authentication cancelled.')).toBeVisible();
+  expect(await screen.findByText('Sign-in stopped.')).toBeVisible();
   expect(
     screen.getByRole('button', { name: 'Sign in with GitHub' }),
   ).toBeVisible();

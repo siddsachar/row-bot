@@ -622,12 +622,12 @@ def _finish_auth(job_key: str) -> None:
                 job["validate"]()
                 saved = _save_sign_in(account, token)
         phase = "cancelled" if cancelled else "completed"
-        message = "Authentication cancelled." if cancelled else saved
+        message = "Sign-in stopped." if cancelled else saved
     except Exception as error:
         with _LOCK:
             cancelled = job["cancelled"]
         phase = "cancelled" if cancelled else "failed"
-        message = "Authentication cancelled." if cancelled else _failed_message(account, error)
+        message = "Sign-in stopped." if cancelled else _failed_message(account, error)
         logger.info("A %s sign-in did not finish (%s)", _NAMES[account], getattr(error, "code", type(error).__name__))
     with _LOCK:
         try:
@@ -682,7 +682,7 @@ def _finish_device(job_key: str) -> None:
                     getattr(error, "code", type(error).__name__))
     with _LOCK:
         if job["cancelled"] and phase != "completed":
-            phase, message = "cancelled", "Authentication cancelled."
+            phase, message = "cancelled", "Sign-in stopped."
         try:
             if job["receipt"]["phase"] == "running":
                 job["receipt"] = _receipt(job["command_id"], account, "start", phase, message, device=job["device"])
@@ -898,7 +898,7 @@ def accept_callback(*, account: str, state: str, code: str = "", error: str = ""
         logger.info("A %s sign-in through Row-Bot's public address did not finish (%s)", name, type(exc).__name__)
     with _LOCK:
         if job["cancelled"] and phase != "completed":
-            phase, message = "cancelled", "Authentication cancelled."
+            phase, message = "cancelled", "Sign-in stopped."
         job["link"] = {"state": link["state"], "used": True}  # Its verifier and client are no longer needed.
         try:
             job["receipt"] = _receipt(job["command_id"], account, "start", phase, message, device=job["device"])
@@ -930,13 +930,13 @@ def cancel_account_auth(*, owner_id: str, command_id: str) -> dict[str, Any]:
             link = job.get("link")
             if job.get("device_code"):
                 # Nothing more is asked of Microsoft; a code allowed meanwhile is never saved.
-                job["receipt"] = _receipt(command_id, job["account"], "start", "cancelled", "Authentication cancelled.",
+                job["receipt"] = _receipt(command_id, job["account"], "start", "cancelled", "Sign-in stopped.",
                                           device=job["device"])
                 _ACTIVE.discard(job["account"])
             elif link and not link["used"]:
                 # Nothing runs until the callback, which can no longer use the state.
                 link["used"] = True
-                job["receipt"] = _receipt(command_id, job["account"], "start", "cancelled", "Authentication cancelled.",
+                job["receipt"] = _receipt(command_id, job["account"], "start", "cancelled", "Sign-in stopped.",
                                           device=job["device"])
                 _ACTIVE.discard(job["account"])
             else:
