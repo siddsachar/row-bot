@@ -191,3 +191,22 @@ def test_save_as_on_a_mac_says_to_use_the_sheet_step_by_step(turn, desktop, monk
     said = turn.call("save_as", path=str(tmp_path / "notes.txt"))
 
     assert "save_as works with Windows' Save As and Open windows so far" in said
+
+
+@pytest.mark.parametrize("front", [(7101, 7001, "Inbox - Mailer"), (8101, 8001, "Row-Bot")],
+                         ids=["the person's other app", "Row-Bot itself"])
+def test_close_never_sends_alt_f4_while_another_window_is_in_front(turn, desktop, front):
+    """Alt+F4 goes to whatever window is in front: checked just before the key, after Notepad was raised."""
+    _notepad(desktop)
+    desktop.windows.append(FakeWindow(front[1], front[0], "other.exe", front[2], (0, 0, 800, 600)))
+    _ready(turn)
+    real = desktop.foreground
+    desktop.foreground = lambda: (front[0], front[1], 0)  # It took the front as the key was about to go.
+    try:
+        said = turn.call("close")
+    finally:
+        desktop.foreground = real
+
+    assert said.startswith("Error: Alt+F4 closes the window in front, and that isn't Notepad or a window of its own,")
+    assert not [entry for entry in desktop.inputs if entry["kind"] == "key"]
+    assert {window.window_id for window in desktop.windows} >= {NOTEPAD, front[0]}
