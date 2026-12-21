@@ -36,9 +36,14 @@
   a window in one step, through the app's own Save As and Open windows, and checks the file is really there. It
   never answers a "replace the file?" or "save changes?" question for you, and never saves into Row-Bot's own
   private data folder.
-- **Open a web page in your own browser** - Row-Bot can open a web address in your default browser, after asking as
-  it does for any app, with the whole address on the card. It opens only http and https addresses, never files,
+- **Open a web page in your own browser** - Row-Bot can open a web address in your default browser. It asks for
+  each new site in a chat, with the whole address on the card. It opens only http and https addresses, never files,
   scripts, settings pages or addresses with a password in them.
+- **Menus and Settings pages** - Row-Bot can choose a command from an app's menu bar by its name ("File > Export >
+  PDF"), and open this computer's Settings at a page such as Bluetooth or Display. A menu command that deletes or
+  sends asks first, as its button does, and Row-Bot never uses the Mac's Apple menu.
+- **Save, open and upload on a Mac too** - Save as and open now work with a Mac's Save and Open windows. Row-Bot can
+  also put files on a web page through its upload button, after asking you and naming the files.
 
 ---
 

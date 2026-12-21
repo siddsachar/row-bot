@@ -58,7 +58,8 @@ class ComputerInput(BaseModel):
         "show (when the person asks where or how to do something themselves: marks the place on their screen, "
         "clicks nothing), find (controls named with text, anywhere in the window, with their ids), zoom (a closer "
         "look at x,y to to_x,to_y), steps, or a whole chore: save_as or open_file (the file's full path in path), "
-        "close (the window; a prompt about unsaved changes comes back to you)"))
+        "close (the window; a prompt about unsaved changes comes back to you), upload_files (id: the page's "
+        "upload button; path: the files, one a line)"))
     app: str | None = Field(default=None, description=(
         "For screenshot or open_app: the app's name, or words from its window's title. Later actions use that "
         "window."))
@@ -299,7 +300,7 @@ def computer(
                     done, shot = _run_steps(service, plans, thread_id)
                 elif action in recipes.RECIPES:
                     done, shot = recipes.run(service, lambda step, **rest: _act(service, thread_id, action=step, **rest),
-                                             action, str(path or ""))
+                                             action, str(path or ""), id)
                 elif action == "menu":
                     done, shot = _act(service, thread_id, action=action, menu=path)
                 else:
