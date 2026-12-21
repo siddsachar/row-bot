@@ -21,6 +21,7 @@
       "enum": [
         "none",
         "environment",
+        "github_sign_in",
         "keyring",
         "github_cli"
       ],

@@ -1449,21 +1449,21 @@ export interface ClientTransport {
     signal?: AbortSignal,
   ): Promise<Wire.GitHubAccessReceipt>;
   accountAuth?(
-    account: 'google' | 'x' | 'microsoft',
+    account: 'google' | 'x' | 'microsoft' | 'github',
     signal?: AbortSignal,
   ): Promise<Wire.AccountAuthSnapshot>;
   accountAuthCommand?(
-    account: 'google' | 'x' | 'microsoft',
+    account: 'google' | 'x' | 'microsoft' | 'github',
     command: Wire.AccountAuthCommand,
     signal?: AbortSignal,
   ): Promise<Wire.AccountAuthReceipt>;
   accountAuthReceipt?(
-    account: 'google' | 'x' | 'microsoft',
+    account: 'google' | 'x' | 'microsoft' | 'github',
     commandId: string,
     signal?: AbortSignal,
   ): Promise<Wire.AccountAuthReceipt>;
   cancelAccountAuth?(
-    account: 'google' | 'x' | 'microsoft',
+    account: 'google' | 'x' | 'microsoft' | 'github',
     commandId: string,
     signal?: AbortSignal,
   ): Promise<Wire.AccountAuthReceipt>;

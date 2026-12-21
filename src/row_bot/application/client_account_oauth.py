@@ -35,14 +35,16 @@ from typing import Any, Callable, Iterable
 from urllib.parse import parse_qs, urlencode, urlparse
 from uuid import UUID
 
-from row_bot import account_tokens, google_mcp, microsoft_account
+from row_bot import account_tokens, github_sign_in, google_mcp, microsoft_account
 from row_bot.application.client_platform import ClientPlatformError
 
 logger = logging.getLogger(__name__)
 _LOCK = RLock()
 _JOBS: dict[str, dict[str, Any]] = {}
 _ACTIVE: set[str] = set()
-_NAMES = {"google": "Google", "x": "X", "microsoft": "Microsoft"}
+_NAMES = {"google": "Google", "x": "X", "microsoft": "Microsoft", "github": "GitHub"}
+# The sign-ins made with a code entered on the provider's own page (RFC 8628), and who runs them.
+_DEVICE_FLOWS = {"microsoft": microsoft_account, "github": github_sign_in}
 CALLBACK_PATH = "/api/v1/accounts/{account}/auth/callback"
 LINK_TTL = 300  # Seconds a sign-in through Row-Bot's public address waits for its callback.
 LOOPBACK_TTL = 300  # Seconds a sign-in on this computer waits for the browser to come back.
@@ -107,6 +109,8 @@ def sign_in_route(account: str, device: Device) -> dict[str, str | None]:
     if _account(account) == "microsoft":
         return {"sign_in": "this_computer" if device.on_this_computer else "device", "sign_in_blocker": None,
                 "callback_url": None}
+    if account == "github":  # Always GitHub's code, on this computer too: its OAuth app keeps no secret (GH1).
+        return {"sign_in": "device", "sign_in_blocker": None, "callback_url": None}
     callback = public_callback(account, device.public_origins)
     client = account_tokens.google_client() if account == "google" else None
     kind = _google_kind(client)
@@ -145,6 +149,14 @@ def read_account_auth(*, account: str, device: Device = Device()) -> dict[str, A
         signed_in = account_tokens.digest(account)
         state = microsoft_account.state()  # A sign-in made with another app registration needs a new one.
         saved = int(bool(signed_in))
+    elif account == "github":
+        configured = github_sign_in.client() is not None
+        app = "row_bot" if configured else None
+        signed_in = account_tokens.digest(account)
+        # A sign-in made with another app than Row-Bot's (or before it was registered) isn't used.
+        state = (account_tokens.state(account) if github_sign_in.saved_token()
+                 else "not_authenticated" if not configured or not signed_in else "invalid")
+        saved = int(bool(signed_in))
     else:
         from row_bot import x_accounts
         from row_bot.api_keys import get_key
@@ -163,7 +175,8 @@ def read_account_auth(*, account: str, device: Device = Device()) -> dict[str, A
         "token_files": saved,  # Saved sign-ins (in the keychain); the name predates that.
         "sign_in": route["sign_in"], "sign_in_blocker": route["sign_in_blocker"],
         # Who is signed in, for the account's row ("you@yourdomain.com"); Microsoft's only.
-        "address": (microsoft_account.address() or None) if account == "microsoft" and signed_in else None,
+        "address": ((microsoft_account.address() or None) if account == "microsoft" and signed_in
+                    else (github_sign_in.login() or None) if account == "github" and signed_in else None),
         # Which Microsoft app Outlook signs in with: Row-Bot's, or the person's own (Microsoft's only).
         "app": app,
         # When Google said this sign-in ends (a client in Testing); None when it said nothing.
@@ -530,9 +543,19 @@ _MICROSOFT_FAILED = {
 }
 
 
+_GITHUB_FAILED = {
+    "denied": "GitHub didn't allow the sign-in. Your existing sign-in was kept.",
+    "expired": "The code ran out before it was used. Sign in again for a new one.",
+    "client": "GitHub doesn't accept Row-Bot's app for a sign-in with a code right now. Try again later, or use a "
+              "token or the GitHub CLI.",
+}
+
+
 def _failed_message(account: str, error: BaseException | None) -> str:
     if account == "microsoft" and isinstance(error, microsoft_account.SignInError) and error.code in _MICROSOFT_FAILED:
         return _MICROSOFT_FAILED[error.code]
+    if account == "github" and isinstance(error, github_sign_in.SignInError) and error.code in _GITHUB_FAILED:
+        return _GITHUB_FAILED[error.code]
     return "Authentication failed. Existing tokens were kept. Retry from this account."
 
 
@@ -554,6 +577,10 @@ def _save_sign_in(account: str, token: dict) -> str:
         before = account_tokens.google_granted() if account == "google" and not first else set()
         account_tokens.write(account, token)  # Keychain only; a failure keeps the old sign-in.
         account_tokens.record_check(account, "valid")  # The provider has just issued it.
+        if account == "github":
+            from row_bot import github_account
+
+            github_account.remember_sign_in(token["login"])  # The token in use from now on; GitHub just named it.
         if first or account == "google":
             _turn_on(account, keep=before)
         message = "Account authorization saved."
@@ -615,47 +642,52 @@ def _pause(job: dict[str, Any], seconds: float) -> None:
 
 
 def _finish_device(job_key: str) -> None:
-    """Ask Microsoft, as often as it allows, until the person entered the code and allowed it on their device,
-    declined, or the code ran out."""
+    """Ask the provider (Microsoft or GitHub), as often as it allows, until the person entered the code and allowed
+    it on their device, declined, or the code ran out."""
     with _LOCK:
         job = _JOBS.get(job_key)
     if not job:
         return
+    account = job["account"]
+    flow = _DEVICE_FLOWS[account]
     code, found = job["device_code"], job["client"]
-    every, phase, message = code["start"].interval, "failed", _failed_message("microsoft", None)
+    every, phase, message = code["start"].interval, "failed", _failed_message(account, None)
     try:
-        with microsoft_account._http() as http:
+        with flow._http() as http:
             while True:
                 _pause(job, every)
                 if job["cancelled"]:
                     raise InterruptedError
                 if time.monotonic() >= code["deadline"]:
-                    raise microsoft_account.SignInError("expired")
-                answer = microsoft_account.device_poll(found, code["start"], http)
+                    raise flow.SignInError("expired")
+                answer = flow.device_poll(found, code["start"], http)
                 if answer == "slow_down":
                     every = min(every + 5, 60)
                 if isinstance(answer, dict):
                     break
-            token = microsoft_account.finish_sign_in(found, answer, http)
+            token = flow.finish_sign_in(found, answer, http)
         with _LOCK:
             if job["cancelled"]:
                 raise InterruptedError
-            if microsoft_account.client() != found:
+            if flow.client() != found:
                 raise ValueError("the app registration changed during the sign-in")
             job["validate"]()
-            _save_sign_in("microsoft", token)
-        phase, message = "completed", "Account authorization saved."
+            message = _save_sign_in(account, token)
+        phase = "completed"
+        if account == "github":
+            message = f"Signed in to GitHub as {token['login']}."
     except Exception as error:
-        message = _failed_message("microsoft", error)
-        logger.info("A Microsoft sign-in with a code did not finish (%s)", getattr(error, "code", type(error).__name__))
+        message = _failed_message(account, error)
+        logger.info("A %s sign-in with a code did not finish (%s)", _NAMES[account],
+                    getattr(error, "code", type(error).__name__))
     with _LOCK:
         if job["cancelled"] and phase != "completed":
             phase, message = "cancelled", "Authentication cancelled."
         try:
             if job["receipt"]["phase"] == "running":
-                job["receipt"] = _receipt(job["command_id"], "microsoft", "start", phase, message, device=job["device"])
+                job["receipt"] = _receipt(job["command_id"], account, "start", phase, message, device=job["device"])
         finally:
-            _ACTIVE.discard("microsoft")
+            _ACTIVE.discard(account)
 
 
 def execute_account_auth(
@@ -728,19 +760,20 @@ def execute_account_auth(
                                           device=device, authorization_url=url)
             return job["receipt"]
         if action == "start" and current["sign_in"] == "device":
-            # From another device: Microsoft's code, entered on its own page on any device.
-            found = microsoft_account.client()
-            with microsoft_account._http() as http:
-                start = microsoft_account.device_start(found, http)
+            # A code entered on the provider's own page on any device: Microsoft's from another device, GitHub's always.
+            flow = _DEVICE_FLOWS[account]
+            found = flow.client()
+            with flow._http() as http:
+                start = flow.device_start(found, http)
             with _LOCK:
                 job["client"] = found
                 job["device_code"] = {"start": start, "user_code": start.user_code,
                                       "verification_uri": start.verification_uri,
                                       "deadline": time.monotonic() + start.expires_in}
                 job["receipt"] = _receipt(command_id, account, action, "running",
-                                          "Enter the code on Microsoft's page, then allow access.", device=device,
-                                          code=job["device_code"])
-            Thread(target=_finish_device, args=(key,), daemon=True, name="row-bot-microsoft-code").start()
+                                          f"Enter the code on {_NAMES[account]}'s page, then allow access.",
+                                          device=device, code=job["device_code"])
+            Thread(target=_finish_device, args=(key,), daemon=True, name=f"row-bot-{account}-code").start()
             return job["receipt"]
         if action == "start":
             job["receipt"] = _receipt(command_id, account, action, "running", "Complete sign-in in the browser on this computer.",
@@ -771,6 +804,10 @@ def execute_account_auth(
             else:
                 account_tokens.delete(account)
             message = "Local account tokens removed. Provider authorization may still exist."
+            if account == "github":
+                from row_bot import github_account
+
+                github_account.clear_github_caches()  # A pasted token or the GitHub CLI's sign-in is used again.
             if account == "google":
                 from row_bot.google_content import forget_google_data
 
@@ -786,6 +823,15 @@ def execute_account_auth(
                 statuses = [account_tokens.check_google()[0]]  # Gmail and Calendar share one sign-in.
             elif account == "microsoft":
                 statuses = [microsoft_account.check()[0]]  # Outlook's mail and calendar share one sign-in.
+            elif account == "github":
+                from row_bot import github_account
+
+                checked = github_account.check_github_access()
+                # Only GitHub refusing the token fails it; offline or rate-limited says nothing about it.
+                verdict = ("valid" if checked.connected and checked.source == "github_sign_in"
+                           else "expired" if checked.state == github_account.GITHUB_STATE_INVALID_TOKEN else "error")
+                account_tokens.record_check(account, verdict)
+                statuses = [verdict]
             else:
                 from row_bot.tools.x_tool import XTool
                 statuses = [XTool().check_token_health()[0]]
@@ -797,11 +843,11 @@ def execute_account_auth(
                 phase, message = "failed", "The account token could not be checked. Try again later."
         job["receipt"] = _receipt(command_id, account, action, phase, message, device=device)
         return job["receipt"]
-    except microsoft_account.SignInError as error:
+    except (microsoft_account.SignInError, github_sign_in.SignInError) as error:
         with _LOCK:
             _JOBS.pop(key, None)
             _ACTIVE.discard(account)
-        logger.info("Microsoft gave no sign-in code (%s)", error.code)
+        logger.info("%s gave no sign-in code (%s)", _NAMES[account], error.code)
         raise ClientPlatformError("account_device_code_unavailable") from None
     except Exception:
         with _LOCK:

@@ -5298,27 +5298,121 @@ function GitHubAccount({
   account,
   mutation,
   access,
+  auth,
 }: {
   account: AccountItem;
   mutation: SettingsMutationIO;
   access: GitHubAccess | null;
+  /** Sign in with GitHub (GH1), once Row-Bot's GitHub app is registered. */
+  auth: AccountAuth | null;
 }) {
   const state = accountState([account.authentication_state]);
   const place = usePlace();
   const usable = access && access.snapshot;
   const source = access?.snapshot?.credential_source;
+  // Row-Bot's own GitHub app: a code entered on GitHub's page, nothing to install or paste.
+  const withCode = auth?.snapshot?.configured === true;
+  const login = auth?.snapshot?.address ?? '';
   const how =
-    source === 'github_cli'
-      ? `Through the GitHub CLI on ${place.name}`
-      : account.credential?.source === 'environment' || source === 'environment'
-        ? 'With a token from your environment'
-        : account.credential?.configured || source === 'keyring'
-          ? 'With a token in your keychain'
-          : '';
+    source === 'github_sign_in'
+      ? login
+        ? `Signed in as ${login}`
+        : 'Signed in with GitHub'
+      : source === 'github_cli'
+        ? `Through the GitHub CLI on ${place.name}`
+        : account.credential?.source === 'environment' ||
+            source === 'environment'
+          ? 'With a token from your environment'
+          : account.credential?.configured || source === 'keyring'
+            ? 'With a token in your keychain'
+            : '';
   // Without the CLI a sign-in that stopped working is fixed in the guide.
   // Its sign-in opens a console on the computer Row-Bot runs on: the desktop
   // app there offers it, other devices use a token.
   const cli = access?.snapshot?.cli_installed === true && access.onThisComputer;
+  const signIn: ConnectStep | null =
+    withCode && auth
+      ? {
+          id: 'sign-in',
+          text: 'Sign in to GitHub with a code: Row-Bot shows it here, and you enter it on GitHub’s page on this device or any other.',
+          done: source === 'github_sign_in' && signedIn(state),
+          children: (
+            <div className="action-cluster">
+              <Button
+                variant="primary"
+                className="small"
+                disabled={auth.locked || access?.locked}
+                onClick={auth.start}
+              >
+                Sign in with GitHub
+              </Button>
+            </div>
+          ),
+        }
+      : null;
+  const otherWays: ConnectStep[] = [
+    {
+      id: 'token',
+      text: `Sign in with the GitHub CLI ${place.on}, or create a fine-grained token for the repositories Row-Bot should use.`,
+      link: {
+        href: ACCOUNT_LINKS.githubToken,
+        label: 'Create a token',
+      },
+      children: usable && cli && (
+        <div className="action-cluster">
+          <Button
+            className="small"
+            disabled={access.locked}
+            onClick={() => access.send('cli_login')}
+          >
+            Sign in with the GitHub CLI
+          </Button>
+        </div>
+      ),
+    },
+    {
+      id: 'paste',
+      text: 'If you made a token, paste it here. It stays in your keychain.',
+      done: account.credential?.configured === true,
+      children: (
+        <SecretSetting
+          mutation={mutation}
+          field="github.credential"
+          label="GitHub token"
+          configured={account.credential?.configured ?? false}
+          source={account.credential?.source}
+          fingerprint={account.credential?.fingerprint}
+        />
+      ),
+    },
+  ];
+  const check: ConnectStep = {
+    id: 'check',
+    text: 'Check that Row-Bot can reach GitHub. No account? Public repositories work without one.',
+    done: state === 'connected',
+    children: usable && (
+      <div className="action-cluster">
+        {!signedIn(state) && (
+          <Button
+            className="small"
+            disabled={access.locked}
+            onClick={() => access.send('check')}
+          >
+            Check GitHub
+          </Button>
+        )}
+        <Button
+          variant="ghost"
+          className="small"
+          disabled={access.locked}
+          onClick={() => access.send('anonymous')}
+        >
+          Use public access only
+        </Button>
+      </div>
+    ),
+  };
+  const signedInHere = source === 'github_sign_in';
   return (
     <AccountRow
       anchor="github"
@@ -5338,76 +5432,55 @@ function GitHubAccount({
           <AccountActions
             name="GitHub"
             state={state}
-            locked={access.locked}
+            locked={access.locked || Boolean(auth?.locked)}
             onCheck={() => access.send('check')}
-            onReconnect={cli ? () => access.send('cli_refresh') : undefined}
+            onReconnect={
+              signedInHere && withCode && auth
+                ? auth.start
+                : cli
+                  ? () => access.send('cli_refresh')
+                  : undefined
+            }
+            reconnectLabel={
+              signedInHere && withCode ? 'Sign in again' : undefined
+            }
+            onDisconnect={signedInHere && auth ? auth.disconnect : undefined}
           />
         )
       }
-      feedback={access?.feedback}
-      guideOpen={state === 'reconnect' && !cli}
-      guide={[
-        {
-          id: 'token',
-          text: `Sign in with the GitHub CLI ${place.on}, or create a fine-grained token for the repositories Row-Bot should use.`,
-          link: {
-            href: ACCOUNT_LINKS.githubToken,
-            label: 'Create a token',
-          },
-          children: usable && cli && (
-            <div className="action-cluster">
-              <Button
-                className="small"
-                disabled={access.locked}
-                onClick={() => access.send('cli_login')}
-              >
-                Sign in with the GitHub CLI
-              </Button>
-            </div>
-          ),
-        },
-        {
-          id: 'paste',
-          text: 'If you made a token, paste it here. It stays in your keychain.',
-          done: account.credential?.configured === true,
-          children: (
-            <SecretSetting
-              mutation={mutation}
-              field="github.credential"
-              label="GitHub token"
-              configured={account.credential?.configured ?? false}
-              source={account.credential?.source}
-              fingerprint={account.credential?.fingerprint}
-            />
-          ),
-        },
-        {
-          id: 'check',
-          text: 'Check that Row-Bot can reach GitHub. No account? Public repositories work without one.',
-          done: state === 'connected',
-          children: usable && (
-            <div className="action-cluster">
-              {!signedIn(state) && (
-                <Button
-                  className="small"
-                  disabled={access.locked}
-                  onClick={() => access.send('check')}
-                >
-                  Check GitHub
-                </Button>
-              )}
-              <Button
-                variant="ghost"
-                className="small"
-                disabled={access.locked}
-                onClick={() => access.send('anonymous')}
-              >
-                Use public access only
-              </Button>
-            </div>
-          ),
-        },
-      ]}
+      feedback={
+        <>
+          {auth?.feedback}
+          {access?.feedback}
+        </>
+      }
+      guideOpen={state === 'reconnect' && !cli && !withCode}
+      guide={
+        signIn
+          ? [
+              {
+                ...signIn,
+                children: (
+                  <>
+                    {signIn.children}
+                    <Disclosure
+                      className="settings-group-disclosure"
+                      summary="Use a token or the GitHub CLI instead"
+                      meta="Optional"
+                    >
+                      <ConnectSheet
+                        title="Connect GitHub with a token or the GitHub CLI"
+                        titleHidden
+                        steps={otherWays}
+                      />
+                    </Disclosure>
+                  </>
+                ),
+              },
+              check,
+            ]
+          : [...otherWays, check]
+      }
     />
   );
 }
@@ -6335,11 +6408,16 @@ export function AccountsSnapshotPanel({
         {!shown('github') ? null : showActions ? (
           <ConnectedGitHubAccess onChanged={changed}>
             {(access) => (
-              <GitHubAccount
-                account={snapshot.github}
-                mutation={mutation}
-                access={access}
-              />
+              <ConnectedAccountAuth account="github" onChanged={changed}>
+                {(auth) => (
+                  <GitHubAccount
+                    account={snapshot.github}
+                    mutation={mutation}
+                    access={access}
+                    auth={auth}
+                  />
+                )}
+              </ConnectedAccountAuth>
             )}
           </ConnectedGitHubAccess>
         ) : (
@@ -6347,6 +6425,7 @@ export function AccountsSnapshotPanel({
             account={snapshot.github}
             mutation={mutation}
             access={null}
+            auth={null}
           />
         )}
         {!shown('google') ? null : showActions ? (

@@ -19,7 +19,7 @@ import { useRuntime } from '../../runtime';
 import { Button } from '../../ui/primitives';
 import SignInWait from '../apps/SignInWait';
 
-type Account = 'google' | 'x' | 'microsoft';
+type Account = 'google' | 'x' | 'microsoft' | 'github';
 type Owner = {
   load: (account: Account) => Promise<AccountAuthSnapshot>;
   send: (
@@ -43,6 +43,7 @@ const NAMES: Record<Account, string> = {
   google: 'Google',
   x: 'X',
   microsoft: 'Microsoft',
+  github: 'GitHub',
 };
 /** Where the person takes Row-Bot's access away at the service itself (H1). */
 const REVOKE: Record<Account, { href: string; label: string }[]> = {
@@ -64,6 +65,12 @@ const REVOKE: Record<Account, { href: string; label: string }[]> = {
       label: 'Microsoft’s app permissions',
     },
     { href: 'https://myapps.microsoft.com', label: 'My Apps (work or school)' },
+  ],
+  github: [
+    {
+      href: 'https://github.com/settings/applications',
+      label: 'GitHub’s authorized apps',
+    },
   ],
 };
 

@@ -37,7 +37,8 @@ logger = logging.getLogger(__name__)
 NAMESPACE = "accounts"
 # Account sign-in -> the files earlier versions kept it in (inside the data folder).
 LEGACY = {"google": ("gmail/token.json", "calendar/token.json"), "google_client": ("gmail/credentials.json",),
-          "x": ("x/token.json",), "microsoft": (), "microsoft_client": ()}  # Microsoft's were never files.
+          "x": ("x/token.json",), "microsoft": (), "microsoft_client": (),  # Microsoft's were never files.
+          "github": ()}  # Sign in with GitHub (GH1): never a file either.
 MAX_BYTES = 64 * 1024
 # One X account's sign-in: ``x:`` and its numeric user ID.
 X_ACCOUNT = re.compile(r"^x:[0-9]{1,20}$")
