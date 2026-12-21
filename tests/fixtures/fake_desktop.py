@@ -131,6 +131,8 @@ class FakeDesktop:
     no_shortcut: bool = False
     # macOS switches to an app's desktop when the app is activated.
     switches_space: bool = True
+    # ... and to a window's when it is raised through Accessibility (None: the window isn't found).
+    raises_window: bool | None = None
     # Real drag: a window (window_id, pid, screen rect) comes over the start as the pointer gets there.
     cover_on_press: tuple[int, int, tuple[int, int, int, int]] | None = None
 
@@ -139,6 +141,7 @@ class FakeDesktop:
         self.inputs: list[dict[str, Any]] = []
         self.typed: list[tuple[int, str]] = []
         self.activated: list[int] = []
+        self.raised: list[int] = []
         self.ratios: dict[int, float] = {}
         self.focused: FakeControl | None = None
         self.pointer: tuple[int, int] | None = None
@@ -277,6 +280,15 @@ class FakeDesktop:
 
     def press_keys(self, modifiers: tuple[str, ...], key: str) -> bool:
         self.inputs.append({"kind": "key", "keys": [*modifiers, key], "window_id": self.front, "delivery": "real"})
+        return True
+
+    def raise_window(self, pid: int, window_id: int) -> bool:
+        if self.raises_window is None:
+            return False
+        self.raised.append(window_id)
+        window = self.window(window_id)
+        if self.raises_window and window.pid == pid:
+            window.elsewhere, self.front = False, window_id
         return True
 
     def activate_app(self, pid: int) -> bool:

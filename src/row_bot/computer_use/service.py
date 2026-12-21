@@ -1113,17 +1113,20 @@ class ComputerUseService:
         return in_front
 
     def _switch_space(self, session: _Session, window: Window) -> bool:
-        """A Mac app in full screen, or on another desktop: Cua can't raise its window from here. Activating the
-        app, as a click on it in the Dock does, makes macOS switch to it, unless the app has a window on this
-        desktop too. Whether its window is on screen then."""
+        """A Mac app in full screen, or on another desktop: Cua can't raise its window from here. Raising that window
+        through Accessibility makes macOS switch to it; activating the app, as a click on it in the Dock does, only
+        when the app has no window at all on this desktop, hidden and minimized ones included. Whether its window is
+        on screen then."""
 
         def there() -> bool:
             return any(item.window_id == window.window_id and item.on_screen for item in self.windows(session))
 
         # As the windows are now: the person may have left its desktop since the last picture.
         app = [item for item in self.windows(session) if item.pid == window.pid and not item.minimized]
-        if (window.window_id not in {item.window_id for item in app} or any(item.on_screen for item in app)
-                or not self._real_input.activate_app(window.pid)):
+        if window.window_id not in {item.window_id for item in app} or any(item.on_screen for item in app):
+            return False
+        if not (self._real_input.raise_window(window.pid, window.window_id)
+                or self._real_input.activate_app(window.pid)):
             return False
         deadline = self._clock() + self.SPACE_WAIT_SECONDS
         while self._clock() < deadline:

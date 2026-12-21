@@ -65,10 +65,11 @@ once.
 - **File windows of Edge and Chrome (Windows)** - when a page's upload button opens Windows' own Open window, Row-Bot
   now sees it, types the file's path there and goes back to the page when it closes. Before, it looked for the window
   in the wrong place and went on pressing the page behind it.
-- **Apps in full screen on a Mac** - Row-Bot switches to an app that is in full screen or on another desktop, and
-  Buddy's pill and marks show there too. If macOS doesn't switch, Row-Bot says why and what to do. When the app also
-  has a window on the desktop you're on, Row-Bot uses that one and says which. A Stop button always shows on the
-  desktop Row-Bot works on; if it can't, Row-Bot does nothing there. (#1511, #1525)
+- **Apps in full screen on a Mac** - Row-Bot switches to an app that is in full screen or on another desktop, also
+  when the app has minimized windows on your desktop, and Buddy's pill and marks show there too. If macOS doesn't
+  switch, Row-Bot says why and what to do. When the app also has a window on the desktop you're on, Row-Bot uses that
+  one and says which. A Stop button always shows on the desktop Row-Bot works on; if it can't, Row-Bot does nothing
+  there. (#1511, #1525)
 - **Esc stops Row-Bot on a Mac you control remotely** - Esc pressed through a remote desktop such as Screen Sharing
   now stops computer use, as Esc on the Mac's own keyboard does. Before, it only paused it.
 - **macOS permissions, easier to follow** - Restart to finish, pressed in Settings, brings you back to Computer use

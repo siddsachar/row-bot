@@ -563,6 +563,75 @@ def activate_app(pid: int) -> bool:
         return False
 
 
+_raise_failed_said = False
+
+
+def raise_window(pid: int, window_id: int) -> bool:
+    """Raise one Mac window through Accessibility, as a click on it in Mission Control does: macOS switches to its
+    desktop (its own, in full screen) even when the app has hidden or minimized windows on this one, where activating
+    the app doesn't (M1). Whether macOS was asked: False off a Mac, and when the window isn't found or the private
+    call is missing or fails, so the caller goes on to activating the app (said once in the log)."""
+
+    global _raise_failed_said
+    if sys.platform != "darwin":
+        return False
+    try:
+        element = _mac_window(pid, window_id)
+        if element is not None:
+            ax, cf, text = element[1], element[2], element[3]
+            try:
+                if ax.AXUIElementPerformAction(element[0], text("AXRaise")) == 0:
+                    return True
+            finally:
+                cf.CFRelease(element[0])
+        reason = "the window wasn't found" if element is None else "AXRaise failed"
+    except Exception as error:  # A private call: whatever it does, activating the app still follows.
+        reason = f"{type(error).__name__}: {error}"
+    if not _raise_failed_said:
+        _raise_failed_said = True
+        logger.info("Raising a window through Accessibility didn't work (%s); activating its app instead", reason)
+    return False
+
+
+def _mac_window(pid: int, window_id: int) -> tuple[Any, Any, Any, Callable[[str], Any]] | None:  # pragma: no cover
+    # needs a Mac
+    """The window's Accessibility element. An app's AXWindows lists only the windows on this desktop, so a window on
+    another one (or in full screen) is looked up by its element number, as window switchers do."""
+
+    import ctypes
+    import ctypes.util
+
+    pointer, number = ctypes.c_void_p, ctypes.c_uint32
+    ax = ctypes.CDLL("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices")
+    cf = ctypes.CDLL(ctypes.util.find_library("CoreFoundation"))
+    cf.CFStringCreateWithCString.restype, cf.CFStringCreateWithCString.argtypes = pointer, [pointer, ctypes.c_char_p,
+                                                                                            number]
+    cf.CFDataCreate.restype, cf.CFDataCreate.argtypes = pointer, [pointer, ctypes.c_char_p, ctypes.c_long]
+    cf.CFRelease.argtypes = [pointer]
+    ax.AXUIElementPerformAction.restype, ax.AXUIElementPerformAction.argtypes = ctypes.c_int32, [pointer, pointer]
+    ax._AXUIElementGetWindow.restype = ctypes.c_int32
+    ax._AXUIElementGetWindow.argtypes = [pointer, ctypes.POINTER(number)]
+    ax._AXUIElementCreateWithRemoteToken.restype = pointer
+    ax._AXUIElementCreateWithRemoteToken.argtypes = [pointer]
+
+    def text(value: str) -> Any:
+        return cf.CFStringCreateWithCString(None, value.encode(), 0x08000100)  # UTF-8
+
+    for element_id in range(2000):
+        token = (int(pid).to_bytes(4, "little") + bytes(4) + (0x636F636F).to_bytes(4, "little")
+                 + element_id.to_bytes(8, "little"))
+        data = cf.CFDataCreate(None, token, len(token))
+        element = ax._AXUIElementCreateWithRemoteToken(data)
+        cf.CFRelease(data)
+        if not element:
+            continue
+        found = number(0)
+        if ax._AXUIElementGetWindow(element, ctypes.byref(found)) == 0 and found.value == window_id:
+            return element, ax, cf, text
+        cf.CFRelease(element)
+    return None
+
+
 def cursor_position() -> tuple[int, int] | None:
     """Where the pointer is on screen (physical pixels), or None off Windows."""
 

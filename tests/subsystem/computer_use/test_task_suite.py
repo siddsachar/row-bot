@@ -374,6 +374,21 @@ def test_an_app_in_full_screen_on_a_mac_comes_forward_by_activating_it(turn, des
     assert 'asking the person: "Please click Notepad in the Dock' in refused and len(desktop.inputs) == sent
 
 
+def test_a_full_screen_window_comes_forward_though_its_app_has_hidden_windows_on_this_desktop(turn, desktop,
+                                                                                            monkeypatch):
+    """Activating the app doesn't switch desktops while it has minimized or closed-but-kept windows here; raising its
+    window through Accessibility does (M1, T26 on RC11)."""
+
+    turn.mode = "full"
+    monkeypatch.setattr("platform.system", lambda: "Darwin")
+    desktop.window(701).elsewhere, desktop.switches_space, desktop.raises_window = True, False, True
+    desktop.windows.append(FakeWindow(pid=desktop.window(701).pid, window_id=702, process="Notepad.exe",
+                                      title="list.txt - Notepad", bounds=(300, 300, 800, 600), minimized=True))
+
+    assert "\nNotepad · " in turn.call("screenshot", app="notes.txt")
+    assert desktop.raised == [701] and desktop.activated == [] and desktop.front == 701
+
+
 @pytest.fixture
 def full_screen(turn, desktop, monkeypatch) -> FakeWindow:
     """Notepad in full screen on a Mac: a desktop of its own, where Cua never says it raised the window (T26)."""
