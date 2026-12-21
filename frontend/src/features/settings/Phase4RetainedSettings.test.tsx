@@ -999,7 +999,7 @@ it('asks for no notice: Install says which Cua Driver and that its telemetry is 
         enabled: true,
         runtime_state: 'version_mismatch',
         status_message:
-          'Row-Bot now uses Cua Driver 0.64.4. Install it to carry on.',
+          'Row-Bot now uses a newer Cua Driver. Install it to carry on.',
       })}
       mutation={mutation}
     />,
@@ -1009,7 +1009,7 @@ it('asks for no notice: Install says which Cua Driver and that its telemetry is 
   });
   expect(
     within(steps).getByText(
-      `Row-Bot now uses Cua Driver 0.64.4. Install it to carry on. ${INSTALL_NOTE}`,
+      `Row-Bot now uses a newer Cua Driver. Install it to carry on. ${INSTALL_NOTE}`,
     ),
   ).toBeVisible();
 });

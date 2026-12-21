@@ -242,7 +242,7 @@ test('after an update, Settings asks to install the new Cua Driver, with its tel
   const steps = dialog.getByRole('list', { name: 'Set up computer use' });
   // No notice to accept (S12): what changed, then the one line beside Install.
   await expect(steps).toContainText(
-    'Row-Bot now uses Cua Driver 0.64.4. Install it to carry on.',
+    'Row-Bot now uses a newer Cua Driver. Install it to carry on.',
   );
   await expect(steps).toContainText(
     'Row-Bot runs it with its telemetry and update check off',

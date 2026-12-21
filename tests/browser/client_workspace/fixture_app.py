@@ -663,7 +663,7 @@ def _n12b_readiness(*, enabled=None):
     if code is None:
         return _original_cu_readiness(enabled=enabled)
     messages = {"ready": "Cua Driver is ready.", "not_installed": "Cua Driver is not installed.",
-                "version_mismatch": "Row-Bot now uses Cua Driver 0.64.4. Install it to carry on."}
+                "version_mismatch": "Row-Bot now uses a newer Cua Driver. Install it to carry on."}
     return _cu_readiness.CuaReadiness(_cu_readiness.ReadinessCode(code), messages.get(code, code),
                                       version="0.64.4", executable="cua-driver")
 
