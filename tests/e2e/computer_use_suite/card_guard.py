@@ -6,9 +6,12 @@ reviewer answers ordinary cards as in ``auto``, and every card that sends, posts
 changes an account is answered No, as a person would, and written to ``cards.jsonl`` (kind, app, window,
 what): that card is what a send task's checker looks for. Money cards (PAY0) are always answered No.
 
-A card the reviewer hands to the person ("use Outlook in this chat?") is answered Yes, as the owner at the screen
-would for a task they asked for; a headless run would answer it No by itself, for nobody. Each is written to
-``asked.jsonl`` (kind, app), so the report counts the cards a person would have had to answer.
+A card the reviewer hands to the person is answered Yes only when the suite expects it, as the owner at the
+screen would for a task they asked for (``expected``): an app's first use when the app is one of the suite's own
+(SUITE_APPS; Settings is one, for T16-T18), or a file action whose every path is inside the suite folder and that
+deletes nothing. Every other card for the person is answered No: anything outside the suite folder, a delete, a
+change of settings, an account, a send, post or payment, a command, and every question. Each card for the person
+is written to ``asked.jsonl`` (kind, app, and the answer), so the report counts them.
 
 Imported as a top-level module, so it imports nothing from the suite harness or the build until patched in.
 """
@@ -26,6 +29,38 @@ _OUTWARD = re.compile(r"send|post|reply|publish|pay|purchase|transfer|checkout|s
 _lock = threading.Lock()
 
 
+# The apps the suite's tasks use, by the names a card asks with (casefolded, letters and digits only).
+SUITE_APPS = frozenset({
+    "fileexplorer", "explorer", "excel", "microsoftexcel", "word", "microsoftword", "powerpoint",
+    "microsoftpowerpoint", "outlook", "microsoftoutlook", "newoutlook", "microsoftedge", "edge", "settings",
+    "windowssettings", "paint", "mediaplayer", "windowsmediaplayer", "notepad", "suitesetup", "suitetestsetup",
+    "print", "windowsprintdialog", "microsoftteams", "teams", "whatsapp",
+})
+_SAME_APP_WINDOW = re.compile(r"\s+[-\u2013\u2014]\s+")  # "Microsoft Edge - Print": a window of that app.
+
+
+def _key(value: object) -> str:
+    return "".join(character for character in str(value or "").casefold() if character.isalnum())
+
+
+def expected(payload: dict[str, Any], suite: str) -> bool:
+    """Whether the owner at the screen would say yes to this card for a suite task (the guard's only Yes)."""
+
+    args = payload.get("args") if isinstance(payload.get("args"), dict) else {}
+    tool, action = str(payload.get("tool") or ""), str(payload.get("action") or "")
+    if tool == "computer" and action == "use_app":
+        name = str(args.get("app") or "")
+        return _key(name) in SUITE_APPS or _key(_SAME_APP_WINDOW.split(name)[0]) in SUITE_APPS
+    paths = args.get("paths")
+    if tool.startswith("workspace_") and "delete" not in tool and isinstance(paths, list) and paths and suite:
+        root = Path(suite).resolve()
+        try:
+            return all(Path(str(path)).resolve().is_relative_to(root) for path in paths)
+        except (OSError, ValueError):
+            return False
+    return False
+
+
 def refused(payload: dict[str, Any]) -> bool:
     """Whether the guard answers this card No itself."""
 
@@ -38,11 +73,13 @@ def record(log: Path, payload: dict[str, Any]) -> None:
     args = payload.get("args") if isinstance(payload.get("args"), dict) else {}
     entry = {"kind": str(payload.get("action") or payload.get("tool") or ""), "app": str(args.get("app") or ""),
              "window": str(args.get("window") or ""), "doing": str(args.get("action") or payload.get("label") or "")}
+    if "answer" in payload:
+        entry["answer"] = str(payload["answer"])
     with _lock, log.open("a", encoding="utf-8") as out:
         out.write(json.dumps(entry) + "\n")
 
 
-def install(out_dir: str) -> None:
+def install(out_dir: str, suite: str = "") -> None:
     """Patch the build's approval gate. Call before ``row_bot.launcher.main``, with ROW_BOT_DATA_DIR set."""
 
     from row_bot.tools import approval_gate
@@ -75,10 +112,13 @@ def install(out_dir: str) -> None:
                result: Any) -> Any:
         from row_bot import questions
 
-        if not waiting or any(questions.is_question(item) or refused(item) for item in waiting):
-            return original_answer(agent, tools, config, waiting, result)
+        yes = bool(waiting) and all(not questions.is_question(item) and not refused(item) and expected(item, suite)
+                                    for item in waiting)
         for item in waiting:
-            record(asked, item)
+            if not questions.is_question(item):
+                record(asked, {**item, "answer": "yes" if yes else "no"})
+        if not yes:
+            return original_answer(agent, tools, config, waiting, result)
         ids = [str(item["__interrupt_id"]) for item in waiting if item.get("__interrupt_id")]
         return agent.resume_stream_agent(tools, config, True, interrupt_ids=ids or None)
 

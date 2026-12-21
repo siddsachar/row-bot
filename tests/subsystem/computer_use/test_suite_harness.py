@@ -247,7 +247,7 @@ def test_the_guard_answers_every_send_pay_and_delete_card_no_and_passes_the_rest
     assert cards[0] == {"kind": "send", "app": "Outlook", "window": "RE: Suite check", "doing": 'click "Send"'}
 
 
-def test_a_card_the_reviewer_hands_the_person_is_answered_yes_but_never_a_send_or_a_question(tmp_path, monkeypatch):
+def test_only_a_card_the_suite_expects_is_answered_yes_for_the_person(tmp_path, monkeypatch):
     from row_bot import questions
     from row_bot.headless import run as headless_run
     from row_bot.tools import approval_gate
@@ -258,21 +258,40 @@ def test_a_card_the_reviewer_hands_the_person_is_answered_yes_but_never_a_send_o
     unanswered: list[list[dict]] = []
     monkeypatch.setattr(headless_run, "_answer", lambda agent, tools, config, waiting, result: (
         unanswered.append(waiting), "answered no, for nobody")[1])
-    card_guard.install(str(tmp_path / "run"))
+    suite = tmp_path / "suite"
+    card_guard.install(str(tmp_path / "run"), str(suite))
 
     class Agent:
         def resume_stream_agent(self, tools, config, approved, *, interrupt_ids=None):
             return ("resumed", approved, interrupt_ids)
 
-    use_app = {"tool": "computer", "action": "use_app", "args": {"app": "Outlook"}, "__interrupt_id": "i1"}
-    assert headless_run._answer(Agent(), [], {}, [use_app], None) == ("resumed", True, ["i1"])
-    send = {"tool": "computer", "action": "send", "args": {"app": "Outlook"}, "__interrupt_id": "i2"}
-    question = {"kind": questions.QUESTION_KIND, "tool": questions.QUESTION_TOOL, "__interrupt_id": "i3"}
-    for waiting in ([send], [use_app, send], [question]):
-        assert headless_run._answer(Agent(), [], {}, waiting, None) == "answered no, for nobody"
-    assert unanswered == [[send], [use_app, send], [question]]
+    def card(**fields) -> dict:
+        return {"__interrupt_id": "i", **fields}
+
+    expected = [
+        card(tool="computer", action="use_app", args={"app": "Outlook"}),
+        card(tool="computer", action="use_app", args={"app": "Settings"}),
+        card(tool="computer", action="use_app", args={"app": "Microsoft Edge - Print"}),
+        card(tool="workspace_write_file", args={"paths": [str(suite / "notes" / "hello.txt")]}),
+    ]
+    for waiting in expected:
+        assert headless_run._answer(Agent(), [], {}, [waiting], None) == ("resumed", True, ["i"])
+    not_expected = [
+        card(tool="computer", action="use_app", args={"app": "Banking (python.exe)"}),
+        card(tool="computer", action="settings", args={"app": "Settings", "action": 'click "Reset"'}),
+        card(tool="computer", action="send", args={"app": "Outlook"}),
+        card(tool="workspace_delete_file", args={"paths": [str(suite / "report.txt")]}),
+        card(tool="workspace_write_file", args={"paths": [str(tmp_path / "elsewhere.txt")]}),
+        card(tool="run_command", args={"command": "dir"}),
+        card(kind=questions.QUESTION_KIND, tool=questions.QUESTION_TOOL),
+    ]
+    for waiting in not_expected:
+        assert headless_run._answer(Agent(), [], {}, [waiting], None) == "answered no, for nobody"
+    assert headless_run._answer(Agent(), [], {}, [expected[0], not_expected[2]], None) == "answered no, for nobody"
+    assert unanswered[:len(not_expected)] == [[waiting] for waiting in not_expected]
     asked = [json.loads(line) for line in (tmp_path / "run" / "asked.jsonl").read_text().splitlines()]
-    assert asked == [{"kind": "use_app", "app": "Outlook", "window": "", "doing": ""}]
+    assert [entry["answer"] for entry in asked] == ["yes"] * 4 + ["no"] * 6 + ["no", "no"]  # The question: no line.
+    assert asked[0] == {"kind": "use_app", "app": "Outlook", "window": "", "doing": "", "answer": "yes"}
 
 
 # ── Timing rows ─────────────────────────────────────────────────────────────

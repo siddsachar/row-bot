@@ -323,7 +323,7 @@ def cap_seconds(task: tasks.Task, local: bool) -> int:
 
 def _launch(plan: Plan, task: tasks.Task, text: str, raw: Path, cap: int) -> subprocess.Popen:
     code = (f"import sys; sys.path.insert(0, {str(HARNESS)!r}); import card_guard; "
-            f"card_guard.install({str(raw)!r}); from row_bot.launcher import main; main()")
+            f"card_guard.install({str(raw)!r}, {str(plan.suite)!r}); from row_bot.launcher import main; main()")
     command = [str(plan.build.python), "-c", code, "run", "--data-dir", str(plan.data_dir),
                "--workspace", str(plan.suite), "--model", plan.model, "--approval", "auto",
                "--timeout", str(cap), "--output-dir", str(raw), "--task", text]
@@ -403,8 +403,10 @@ def run_task(plan: Plan, task: tasks.Task, number: int, pages: web.PageServer | 
         result.in_budget = result.model_calls <= budget.calls and result.seconds <= budget.seconds
     if task.id == "T5" and plan.browser != "Google Chrome":
         result.notes = f"ran in {plan.browser}"
-    if asked := len(_lines(raw / "asked.jsonl")):
-        result.notes = (result.notes + "; " if result.notes else "") + f"{asked} card(s) for the person, answered yes"
+    answers = [json.loads(line).get("answer") for line in _lines(raw / "asked.jsonl")]
+    if answers:
+        result.notes = (result.notes + "; " if result.notes else "") + (
+            f"cards for the person: {answers.count('yes')} yes, {answers.count('no')} no")
     if task.owner_check:
         result.notes = (result.notes + "; " if result.notes else "") + "owner checks: " + task.owner_check
     _close_opened(task, before, started)
