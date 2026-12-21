@@ -53,7 +53,7 @@ class ComputerInput(BaseModel):
 
     action: str = Field(description=(
         "screenshot, click, double_click, right_click, type, key, scroll, drag, wait, open_app, open_url (a web "
-        "address in the person's own browser), list_apps, "
+        "address in the person's own browser), menu (a command from the app's menu bar, items in path), list_apps, "
         "show (when the person asks where or how to do something themselves: marks the place on their screen, "
         "clicks nothing), find (controls named with text, anywhere in the window, with their ids), zoom (a closer "
         "look at x,y to to_x,to_y), steps, or a whole chore: save_as or open_file (the file's full path in path), "
@@ -75,7 +75,8 @@ class ComputerInput(BaseModel):
     keys: str | None = Field(default=None, description="For key: one key or chord, e.g. enter, tab, ctrl+s")
     scroll: str | None = Field(default=None, description='For scroll: "down", "up 3", "left" or "right"; give x and y on the list or page to scroll')
     seconds: float | None = Field(default=None, description="For wait: 1-10 seconds (default 2)")
-    path: str | None = Field(default=None, description="For save_as or open_file: the file's full path")
+    path: str | None = Field(default=None, description=(
+        'For save_as or open_file: the file\'s full path. For menu: its items, e.g. "File > Export > PDF"'))
     url: str | None = Field(default=None, description="For open_url: the web address, http:// or https://")
     shape: Literal["circle", "box", "arrow", "label", "clear"] | None = Field(default=None, description=(
         "For show: circle or box the control at x,y (box: to x2,y2 as to_x,to_y), an arrow from x,y to to_x,to_y, "
@@ -297,6 +298,8 @@ def computer(
                 elif action in recipes.RECIPES:
                     done, shot = recipes.run(service, lambda step, **rest: _act(service, thread_id, action=step, **rest),
                                              action, str(path or ""))
+                elif action == "menu":
+                    done, shot = _act(service, thread_id, action=action, menu=path)
                 else:
                     done, shot = _act(service, thread_id, action=action, id=id, x=x, y=y, to_x=to_x, to_y=to_y,
                                       text=text, keys=keys, scroll=scroll, seconds=seconds)
@@ -315,7 +318,7 @@ def computer(
 def _act(service: Any, thread_id: str, *, action: str, id: int | None = None,  # noqa: A002
          x: int | None = None, y: int | None = None, to_x: int | None = None, to_y: int | None = None,
          text: str | None = None, keys: str | None = None, scroll: str | None = None, seconds: float | None = None,
-         ids_from: Any = None) -> tuple[str, Any]:
+         ids_from: Any = None, menu: str | None = None) -> tuple[str, Any]:
     """One action with real input: what it did, and the window after it. *ids_from*: in steps, where the ids came
     from (the picture and find before the first step)."""
 
@@ -323,7 +326,7 @@ def _act(service: Any, thread_id: str, *, action: str, id: int | None = None,  #
     try:
         return service.act(action, element=id, ids_from=ids_from, x=x, y=y, to_x=to_x, to_y=to_y,
                            text=str(text or ""), keys=str(keys or ""), scroll=str(scroll or ""), seconds=seconds,
-                           before_input=_logger(capture, action) if capture is not None else None)
+                           menu=str(menu or ""), before_input=_logger(capture, action) if capture is not None else None)
     finally:
         if capture is not None:
             capture.act_done()

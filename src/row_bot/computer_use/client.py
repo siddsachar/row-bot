@@ -52,6 +52,7 @@ ACTION_TOOLS = frozenset({
     "hotkey",
     "scroll",
     "drag",
+    "invoke_menu",
 })
 INTERNAL_TOOLS = frozenset({"health_report", "check_permissions", "start_session", "end_session"})
 # Reading windows has a deadline of its own: with Paint's colour dialog open, Cua's get_window_state didn't answer

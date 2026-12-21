@@ -95,6 +95,8 @@ class FakeWindow:
     scroll_areas: list[FakeScrollArea] = field(default_factory=list)
     # What a key or chord does in this window, by its keys joined with "+" ("ctrl+shift+s", "return").
     on_keys: dict[str, Callable[["FakeDesktop", "FakeWindow"], None]] = field(default_factory=dict)
+    # Its menu bar's commands by path ("File > Export > PDF"): what each does, or None when it is greyed out.
+    menu: dict[str, Callable[["FakeDesktop", "FakeWindow"], None] | None] = field(default_factory=dict)
     owner: int = 0  # the window it is a modal dialog of, which takes no input meanwhile
     # A flyout of its owner (a colour picker, a menu): its owner still takes input, and it closes as soon as
     # another window comes to the front.
@@ -718,6 +720,18 @@ class FakeDesktop:
                             "delivery": args.get("delivery_mode")})
         self._keys_did([args.get("key")])
         return self._result({"effect": "unverifiable"})
+
+    def _invoke_menu(self, args: dict[str, Any]) -> RawCallResult:
+        window = self.window(args["window_id"])
+        path = " > ".join(args.get("path") or [])
+        if window.menu.get(path) is None:
+            return self._error("menu_path_unavailable", f"menu path unavailable: {path}")
+        self._activate(args)
+        self.inputs.append({"kind": "menu", "path": list(args["path"]), "window_id": window.window_id})
+        does = window.menu[path]
+        assert does is not None
+        does(self, window)
+        return self._result({"invoked": True})
 
     def _hotkey(self, args: dict[str, Any]) -> RawCallResult:
         if self.no_shortcut:
