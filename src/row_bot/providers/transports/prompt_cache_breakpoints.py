@@ -70,11 +70,16 @@ _CACHE_ERROR = re.compile(r"cache_control|\bttl\b|auto_cache", re.IGNORECASE)
 # ── Direct Claude API ───────────────────────────────────────────────────────
 
 
-def place_anthropic_breakpoints(payload: Mapping[str, Any], *, ttl: str) -> dict[str, Any]:
+def place_anthropic_breakpoints(payload: Mapping[str, Any], *, ttl: str, request_only_blocks: int = 0) -> dict[str, Any]:
     """Top-level automatic caching for the tail, plus one breakpoint for long appends.
 
     ``ttl`` is the lifetime the conversation asked for. The tail never outlives a
     breakpoint before it (the system breakpoint, an intermediate one).
+
+    ``request_only_blocks`` blocks at the end are gone from the next request (the latest
+    picture after a computer or browser action, a note): automatic caching would put its
+    entry on them, where no later request reads it, so the last block before them gets an
+    explicit breakpoint instead (5.6 S6).
     """
     result = dict(payload)
     messages = _messages_without_markers(result.get("messages"))
@@ -85,6 +90,8 @@ def place_anthropic_breakpoints(payload: Mapping[str, Any], *, ttl: str) -> dict
     explicit = len(earlier_ttls)
 
     positions = _positions(messages)
+    if request_only_blocks and _ends_with_request_only(messages, positions, request_only_blocks):
+        return _place_before_request_only(result, messages, positions[:-request_only_blocks], tail_ttl, explicit)
     digests = _prefix_digests(result, messages, positions)
     previous = _latest_remembered(digests)
     if (
@@ -96,6 +103,38 @@ def place_anthropic_breakpoints(payload: Mapping[str, Any], *, ttl: str) -> dict
         explicit += 1
     if explicit < MAX_BREAKPOINTS and positions:
         result.setdefault("cache_control", cache_marker(tail_ttl))
+    result["messages"] = messages
+    if digests:
+        _remember(digests[-1])
+    return result
+
+
+def _ends_with_request_only(messages: list[Any], positions: list[list[tuple[int, int | None]]], count: int) -> bool:
+    """Whether the last *count* positions are single text or image blocks of the last message, after a stable one."""
+    if len(positions) <= count:
+        return False
+    last = len(messages) - 1
+    for position in positions[-count:]:
+        if len(position) != 1 or position[0][0] != last or position[0][1] is None:
+            return False
+        block = messages[last]["content"][position[0][1]]
+        if not isinstance(block, dict) or block.get("type") not in {"text", "image"}:
+            return False
+    return True
+
+
+def _place_before_request_only(result: dict[str, Any], messages: list[Any], stable: list[list[tuple[int, int | None]]],
+                               tail_ttl: str, explicit: int) -> dict[str, Any]:
+    """The tail breakpoint on the last stable block, explicit; an intermediate one as for any long append."""
+    digests = _prefix_digests(result, messages, stable)
+    previous = _latest_remembered(digests)
+    if (previous is not None and len(stable) - 1 - previous > INTERMEDIATE_BREAKPOINT_GAP
+            and explicit + 2 <= MAX_BREAKPOINTS and _mark_near(messages, stable, previous, tail_ttl)):
+        explicit += 1
+    message_index, block_index = stable[-1][-1]
+    if explicit < MAX_BREAKPOINTS and not (block_index is not None
+                                           and _mark_block(messages, message_index, block_index, tail_ttl)):
+        result.setdefault("cache_control", cache_marker(tail_ttl))  # Nothing stable to mark: as before.
     result["messages"] = messages
     if digests:
         _remember(digests[-1])

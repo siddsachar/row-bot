@@ -210,6 +210,8 @@ once.
 
 ### Fixes
 
+- **Computer use on a Claude API key caches the chat again** - each step with a picture of the window sent the whole
+  chat at full price; it is cached again, so each step costs less and starts sooner. (#1647)
 - **Apps you switched off stay off** - a chat that another chat starts now keeps the apps you switched off in the first
   one, as helper agents already did.
 - **No more freezes** - on Windows, writing its own memory use to the log once a minute could stop the whole app for
