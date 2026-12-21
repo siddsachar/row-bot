@@ -208,6 +208,8 @@ once.
 
 ### Fixes
 
+- **Apps you switched off stay off** - a chat that another chat starts now keeps the apps you switched off in the first
+  one, as helper agents already did.
 - **No more freezes** - on Windows, writing its own memory use to the log once a minute could stop the whole app for
   seconds, at worst nearly a minute. (#1601)
 - **Answers appear as they're written** - with models run on this computer by Row-Bot, LM Studio, vLLM and other
