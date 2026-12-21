@@ -891,7 +891,10 @@ class LearningStore:
                 handle.write(data)
                 handle.flush()
                 os.fsync(handle.fileno())
-            os.replace(temporary, path)
+            # A damaged copy may be open in read_blob while its good copy goes in.
+            from row_bot.learning import atomic
+
+            atomic.replace(temporary, path)
         finally:
             temporary.unlink(missing_ok=True)
 

@@ -31,11 +31,9 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import shutil
 import threading
 import time
-import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -154,10 +152,10 @@ class Downloads:
             engine_module._tidy(self._root)
             gate.changed()
             return
-        path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
-        temporary.write_text(json.dumps({"state": state, "at": time.time(), **fields}), encoding="utf-8")
-        os.replace(temporary, path)
+        # The download's view reads this file while a surface shows it.
+        from row_bot.learning import atomic
+
+        atomic.write_text(path, json.dumps({"state": state, "at": time.time(), **fields}))
         gate.changed()
 
     def _model(self) -> weights.PinnedModel:

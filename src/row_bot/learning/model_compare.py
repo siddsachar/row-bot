@@ -849,7 +849,7 @@ class Comparer:
 
         from dataclasses import replace
 
-        from row_bot.learning import contracts
+        from row_bot.learning import atomic, contracts
         from row_bot.learning.training import releases
 
         ids = tuple(run for part in (result.get("runs") or {}).values() for run in part.get("test_runs") or ())
@@ -860,7 +860,7 @@ class Comparer:
             self.store.put(updated)
             folder = releases.version_dir(state.version, self._root)
             try:
-                (folder / releases.MANIFEST_FILE).write_text(contracts.to_manifest(updated), encoding="utf-8")
+                atomic.write_text(folder / releases.MANIFEST_FILE, contracts.to_manifest(updated))
                 card = folder / releases.MODEL_CARD_FILE
                 if card.is_file():
                     text = card.read_text(encoding="utf-8")
