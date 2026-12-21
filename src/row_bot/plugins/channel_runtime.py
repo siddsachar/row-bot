@@ -795,8 +795,8 @@ def _capture_generated_files(
     files: list[str] = []
     try:
         from row_bot.channels.media_capture import (
-            grab_generated_image,
-            grab_generated_video,
+            grab_generated_images,
+            grab_generated_videos,
             grab_vision_capture,
         )
 
@@ -805,13 +805,9 @@ def _capture_generated_files(
             if image:
                 files.append(_save_channel_output(image, "vision.png"))
         if used_image_gen:
-            image = grab_generated_image(config)
-            if image:
-                files.append(_save_channel_output(image, "generated-image.png"))
+            files.extend(_save_channel_output(image, "generated-image.png") for image in grab_generated_images(config))
         if used_video_gen:
-            video_path = grab_generated_video(config)
-            if video_path:
-                files.append(str(video_path))
+            files.extend(grab_generated_videos(config))
     except Exception:
         log.debug("Plugin channel media capture skipped", exc_info=True)
     return files

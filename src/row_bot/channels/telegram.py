@@ -55,8 +55,8 @@ from row_bot.channels.base import Channel, ChannelCapabilities, ConfigField
 from row_bot.channels.auth_store import get_channel_secret
 from row_bot.channels.media import AttachmentCoalescer, InboundAttachment
 from row_bot.channels.media_capture import grab_vision_capture as _grab_vision_capture
-from row_bot.channels.media_capture import grab_generated_image as _grab_generated_image
-from row_bot.channels.media_capture import grab_generated_video as _grab_generated_video
+from row_bot.channels.media_capture import grab_generated_images as _grab_generated_images
+from row_bot.channels.media_capture import grab_generated_videos as _grab_generated_videos
 from row_bot.channels.thread_repair import is_corrupt_thread_error as _is_corrupt_thread_error
 from row_bot.channels import voice_replies
 from row_bot.channels.streaming import (
@@ -466,13 +466,9 @@ def _run_agent_sync(user_text: str, config: dict,
         if img:
             captured_images.append(img)
     if used_image_gen:
-        img = _grab_generated_image(config)
-        if img:
-            captured_images.append(img)
+        captured_images.extend(_grab_generated_images(config))
     if used_video_gen:
-        vid_path = _grab_generated_video(config)
-        if vid_path:
-            captured_video_paths.append(vid_path)
+        captured_video_paths.extend(_grab_generated_videos(config))
     return answer or ("" if interrupt_data else "_(No response)_"), interrupt_data, captured_images, captured_video_paths
 
 
@@ -547,13 +543,9 @@ def _resume_agent_sync(
         if img:
             captured_images.append(img)
     if used_image_gen:
-        img = _grab_generated_image(config)
-        if img:
-            captured_images.append(img)
+        captured_images.extend(_grab_generated_images(config))
     if used_video_gen:
-        vid_path = _grab_generated_video(config)
-        if vid_path:
-            captured_video_paths.append(vid_path)
+        captured_video_paths.extend(_grab_generated_videos(config))
     return answer or ("" if interrupt_data else "_(No response)_"), interrupt_data, captured_images, captured_video_paths
 
 

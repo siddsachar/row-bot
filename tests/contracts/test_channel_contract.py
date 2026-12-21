@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 
 import pytest
 
@@ -506,3 +507,94 @@ def test_a_card_row_bot_no_longer_has_says_it_is_no_longer_pending(monkeypatch, 
     _sent, card = CARD_CHANNELS[channel_name](monkeypatch, "f" * 32, True)
 
     assert card == [_card(channel_name, "This approval is no longer pending.")]
+
+
+# ── Every picture and clip a chat-app turn made goes with its reply, once each, in order (R17) ────────────────
+# The agent is a fake that makes them as the image and video tools do outside a client turn's caches; nothing is
+# sent anywhere: each adapter's turn returns what its reply attaches.
+
+_PICTURES = [b"\x89PNG\r\n\x1a\nfirst", b"\x89PNG\r\n\x1a\nsecond"]
+
+
+@pytest.fixture
+def chat_app_chat(tmp_path, reload_for_data_dir):
+    (threads,) = reload_for_data_dir(tmp_path / "data", "row_bot.threads")
+    return threads.create_thread("Pictures on a chat app", seed_default_skills=False)
+
+
+def _making(thread_id: str, made: list[tuple[str, object]]):
+    """A fake agent whose turn makes *made* (("image", bytes) or ("video", path)), in that order."""
+    import base64
+    from types import SimpleNamespace
+
+    from row_bot import agent
+    from row_bot.tools import image_gen_tool, video_gen_tool
+
+    def stream_agent(_text, _enabled, _config):
+        token = agent._current_thread_id_var.set(thread_id)
+        try:
+            for kind, value in made:
+                if kind == "image":
+                    image_gen_tool._set_pending_image(base64.b64encode(value).decode())
+                    yield "tool_done", {"name": "Image", "raw_name": "generate_image"}
+                else:
+                    video_gen_tool._set_pending_video({"path": value})
+                    yield "tool_done", {"name": "Video", "raw_name": "generate_video"}
+            yield "token", "Here you go."
+        finally:
+            agent._current_thread_id_var.reset(token)
+
+    return SimpleNamespace(stream_agent=stream_agent)
+
+
+@pytest.mark.parametrize("channel_name", ["telegram", "slack", "discord", "whatsapp"])
+def test_two_pictures_and_a_clip_from_one_chat_app_turn_all_go_once_in_order(
+        monkeypatch, chat_app_chat, channel_name):
+    import importlib
+
+    adapter = importlib.import_module(
+        f"row_bot.channels.{'discord_channel' if channel_name == 'discord' else channel_name}")
+    config = {"configurable": {"thread_id": chat_app_chat}}
+
+    made = [("image", _PICTURES[0]), ("video", "clip-one.mp4"), ("image", _PICTURES[1])]
+    monkeypatch.setattr(adapter, "_agent_mod", lambda: _making(chat_app_chat, made))
+    _answer, interrupt, images, videos = adapter._run_agent_sync("two pictures and a clip", config)
+
+    assert interrupt is None
+    assert (images, videos) == (_PICTURES, ["clip-one.mp4"])
+
+    monkeypatch.setattr(adapter, "_agent_mod", lambda: _making(chat_app_chat, []))
+    _answer, _interrupt, images, videos = adapter._run_agent_sync("and now nothing", config)
+    assert (images, videos) == ([], [])  # Sent once: the next turn attaches nothing of them.
+
+
+def test_a_plugin_channel_attaches_every_picture_and_clip_in_order(chat_app_chat):
+    import base64
+
+    from row_bot import agent
+    from row_bot.plugins.channel_runtime import _capture_generated_files
+    from row_bot.tools import image_gen_tool, video_gen_tool
+
+    token = agent._current_thread_id_var.set(chat_app_chat)
+    try:
+        for picture in _PICTURES:
+            image_gen_tool._set_pending_image(base64.b64encode(picture).decode())
+        video_gen_tool._set_pending_video({"path": "clip-one.mp4"})
+    finally:
+        agent._current_thread_id_var.reset(token)
+
+    files = _capture_generated_files({"configurable": {"thread_id": chat_app_chat}},
+                                     used_vision=False, used_image_gen=True, used_video_gen=True)
+
+    assert [Path(path).read_bytes() for path in files[:2]] == _PICTURES and files[2:] == ["clip-one.mp4"]
+
+
+def test_a_chat_app_turn_keeps_at_most_ten_pictures_the_newest(monkeypatch, chat_app_chat):
+    from row_bot.channels import telegram
+
+    pictures = [b"\x89PNG\r\n\x1a\n%d" % index for index in range(12)]
+    monkeypatch.setattr(telegram, "_agent_mod",
+                        lambda: _making(chat_app_chat, [("image", picture) for picture in pictures]))
+    _answer, _interrupt, images, _videos = telegram._run_agent_sync("twelve", {"configurable": {"thread_id": chat_app_chat}})
+
+    assert images == pictures[-10:]

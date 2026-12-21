@@ -41,7 +41,7 @@ from pydantic import BaseModel, Field
 
 from row_bot.providers.minimax import H3_IMAGE_MODELS
 from row_bot.tools.base import BaseTool
-from row_bot.tool_outputs import ConversationSlots
+from row_bot.tool_outputs import ConversationLists
 from row_bot.tools import registry
 
 logger = logging.getLogger(__name__)
@@ -132,7 +132,7 @@ def _map_google_params(size: str, quality: str) -> tuple[str, str | None]:
 # ── Side-channel for generated images ────────────────────────────────────
 # Outside a client turn's caches (a chat app's turn), the picture is kept under its conversation and only that
 # conversation's reply takes it (R17). Base64-encoded image data.
-_last_generated_images = ConversationSlots()
+_last_generated_images = ConversationLists()
 _strict_output: ContextVar[tuple[str, Callable[[], None], Callable[[bytes], str]] | None] = ContextVar(
     "strict_image_generation_output", default=None)
 
@@ -212,6 +212,12 @@ def get_and_clear_last_image(thread_id: str | None = None) -> str | None:
         caches.pending_image, caches.pending_image_name, caches.pending_image_role = None, "", "final"
         return img
     return _last_generated_images.take(thread_id)
+
+
+def take_made_images(thread_id: str) -> list[str]:
+    """Every picture *thread_id*'s tools made outside a client turn's caches (a chat app's turn), oldest first,
+    removed (R17)."""
+    return _last_generated_images.take_all(thread_id)
 
 
 def _save_image_to_disk(b64_str: str, prefix: str = "gen") -> str | None:

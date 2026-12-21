@@ -153,6 +153,32 @@ class ConversationSlots:
             return self._items.pop(key, None)
 
 
+class ConversationLists(ConversationSlots):
+    """Every item each conversation's tools made (pictures, clips), in order, for its own reply only (R17): a chat
+    app's turn that made two pictures sends both. ``take`` is the newest (and clears the rest); ``take_all`` is
+    every one, oldest first. At most ``MOST`` per conversation: the newest are kept."""
+
+    MOST = 10
+
+    def put(self, value: Any) -> None:
+        thread_id = current_thread_id()
+        with self._lock:
+            items = self._items.pop(thread_id, [])
+            self._items[thread_id] = (items + [value])[-self.MOST:]
+            while len(self._items) > self._KEEP:
+                self._items.pop(next(iter(self._items)))
+
+    def take(self, thread_id: str | None = None) -> Any:
+        items = self.take_all(thread_id)
+        return items[-1] if items else None
+
+    def take_all(self, thread_id: str | None = None) -> list:
+        """This conversation's items (``None``: the running one's), oldest first, removed; never another's."""
+        key = current_thread_id() if thread_id is None else str(thread_id)
+        with self._lock:
+            return list(self._items.pop(key, None) or [])
+
+
 def _thread_folder(thread_id: str | None) -> Path:
     tid = current_thread_id() if thread_id is None else thread_id
     return outputs_root() / thread_folder_name(tid)
