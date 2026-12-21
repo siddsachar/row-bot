@@ -18,9 +18,11 @@ function worker(
     addEventListener: (type: string, listener: Listener) =>
       listeners.set(type, listener),
     registration: { showNotification: vi.fn().mockResolvedValue(undefined) },
+    skipWaiting: vi.fn().mockResolvedValue(undefined),
     clients: {
       matchAll: vi.fn().mockResolvedValue(windows),
       openWindow: vi.fn().mockResolvedValue(null),
+      claim: vi.fn().mockResolvedValue(undefined),
     },
   };
   new Function('self', 'caches', 'fetch', 'Response', 'URL', source)(
@@ -276,4 +278,10 @@ it('answers once the whole asset is here, and a download cut off half-way as una
   ).answer!;
   expect(response.status).toBe(503);
   expect(response.headers.get('Content-Type')).toBe('text/javascript');
+});
+
+it('takes over as soon as it is installed: no page has to ask for it', async () => {
+  const sw = worker([{ url: `${ORIGIN}/app-v2/` }]);
+  await sw.fire('install', {});
+  expect(sw.scope.skipWaiting).toHaveBeenCalledTimes(1);
 });

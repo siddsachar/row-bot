@@ -145,7 +145,6 @@ function pwa(installAvailable = false) {
     origin: window.location.origin,
     online: () => true,
     userActivation: () => true,
-    reload: vi.fn(),
     addEventListener: vi.fn(),
     removeEventListener: vi.fn(),
   };
