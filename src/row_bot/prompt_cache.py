@@ -382,6 +382,29 @@ def conversation_cache_ttl(messages: Any) -> str | None:
     return normalize_cache_ttl(request.get("ttl"))
 
 
+def conversation_cache_request(messages: Any) -> tuple[str | None, int]:
+    """The tail lifetime a conversation request asked for, and how many content blocks follow its tagged message.
+
+    Request-only messages may follow the tagged one: the latest picture of a browser or computer action, a note
+    the turn goes on with. Each is marked ``ephemeral`` and is gone from the next request, so the tail to cache
+    ends before them (5.6 S6). Anything else after the tag, or no tag, is answered as ``conversation_cache_ttl``.
+    """
+    if not isinstance(messages, (list, tuple)) or not messages:
+        return None, 0
+    after = 0
+    for message in reversed(messages):
+        additional = getattr(message, "additional_kwargs", None)
+        additional = additional if isinstance(additional, dict) else {}
+        request = additional.get(CONVERSATION_CACHE_KEY)
+        if isinstance(request, dict):
+            return normalize_cache_ttl(request.get("ttl")), after
+        if not additional.get("ephemeral"):
+            return conversation_cache_ttl(messages), 0
+        content = getattr(message, "content", "")
+        after += len(content) if isinstance(content, list) else 1
+    return None, 0
+
+
 def _copy_message(message: BaseMessage, **updates: Any) -> BaseMessage:
     try:
         return message.model_copy(update=updates)
