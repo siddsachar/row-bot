@@ -350,6 +350,19 @@ _MESSAGING_APPS = frozenset({
     "discord", "whatsapp", "telegram", "telegramdesktop", "signal", "messages", "messenger", "skype", "zoom",
     "spark", "airmail", "mailspring", "element", "wechat", "line", "viber",
 })
+# Mail apps send with Ctrl+Enter (Cmd+Enter), Alt+S or Cmd+Shift+D, never with Enter alone: Enter in the main
+# window opens the selected mail, and in a message it starts a new line.
+_MAIL_APPS = frozenset({"outlook", "newoutlook", "olk", "mail", "thunderbird", "spark", "airmail", "mailspring"})
+_MAIL_SEND_KEYS = frozenset({
+    (frozenset({"ctrl"}), "return"), (frozenset({"cmd"}), "return"), (frozenset({"alt"}), "s"),
+    (frozenset({"cmd", "shift"}), "d"),
+})
+_TO_FIELD = re.compile(r"^(?:to|to:|to recipients|recipients?|add recipients|send to)(?:\W|$)", re.IGNORECASE)
+_SUBJECT_FIELD = re.compile(r"^(?:subject|add a subject)(?:\W|$)", re.IGNORECASE)
+_OTHER_ADDRESS_FIELD = re.compile(r"^(?:cc|bcc)(?:\W|$)", re.IGNORECASE)
+_MESSAGE_FIELD = re.compile(r"message|body|reply|compose|write|type a|chat", re.IGNORECASE)
+_FIELD_ROLES = frozenset({"edit", "textfield", "textarea", "combobox", "document", "text"})
+_SENT_TO_CHARS, _SENT_SUBJECT_CHARS, _SENT_MESSAGE_CHARS = 100, 80, 160  # The card keeps 600 characters.
 _PRICE = re.compile(r"[£$€¥₹]\s?\d|\d\s?(?:£|€|usd|gbp|eur)(?!\w)", re.IGNORECASE)
 _SEARCH_FIELD = re.compile(r"search|find", re.IGNORECASE)
 
@@ -407,13 +420,22 @@ class Consequence:
     app: str
     window: str
     doing: str  # 'click "Confirm and pay £60"', 'press Enter'
+    # A send: who it goes to, its subject and its words, as the window shows them (S18); and what couldn't be read.
+    to: str = ""
+    subject: str = ""
+    message: str = ""
+    unread: str = ""
 
     def question(self) -> str:
         return _QUESTIONS[self.kind].format(app=self.app)
 
     def description(self) -> str:
         where = f'{self.app} ("{self.window[:80]}")' if self.window else self.app
-        return f"Row-Bot will {self.doing} in {where}. {_WHAT[self.kind]}"
+        sent = "".join([f" To: {self.to}." if self.to else "",
+                        f' Subject: "{self.subject}".' if self.subject else "",
+                        f' It says: "{self.message}".' if self.message else "",
+                        f" Row-Bot couldn't read {self.unread}: check the window." if self.unread else ""])
+        return f"Row-Bot will {self.doing} in {where}.{sent} {_WHAT[self.kind]}"
 
     @property
     def risk(self) -> str:
@@ -512,7 +534,10 @@ def _classify(
     if action == "key" and keys is not None:
         modifiers, key = keys
         pressed = f"press {key_words(modifiers, key)}"
-        if app_key in _MESSAGING_APPS and key == "return" and set(modifiers) <= {"ctrl", "cmd"}:
+        if app_key in _MAIL_APPS:
+            if (frozenset(modifiers), key) in _MAIL_SEND_KEYS:
+                return Consequence("send", app, title, pressed)
+        elif app_key in _MESSAGING_APPS and key == "return" and set(modifiers) <= {"ctrl", "cmd"}:
             return Consequence("send", app, title, pressed)
         if app_key in _FILE_MANAGERS and (
             (key == "delete" and set(modifiers) <= {"shift"})
@@ -524,11 +549,59 @@ def _classify(
         return None
     if action == "type":
         field = _words(control.label if control else "")
-        if app_key in _MESSAGING_APPS and "\n" in text:
+        if app_key in _MESSAGING_APPS and app_key not in _MAIL_APPS and "\n" in text:
             return Consequence("send", app, title, "type a message ending with Enter")
         if app_key in _SETTINGS_APPS and not _SEARCH_FIELD.search(field):
             return Consequence("settings", app, title, f'type into "{field}"' if field else "type there")
     return None
+
+
+def _cut(text: str, most: int) -> str:
+    text = _words(text)
+    return text if len(text) <= most else text[:most - 1].rstrip() + "…"
+
+
+def what_is_sent(app: str, elements: Iterable[Any], *, typed: str = "", field: Control | None = None) -> dict[str, str]:
+    """Who a send goes to, its subject and its words, from the window's own fields (S18): ``to``, ``subject``,
+    ``message`` and ``unread``, for a :class:`Consequence`. *elements* have ``role``, ``label``, ``value`` and
+    ``bounds`` (x, y, width, height); *typed* is what Row-Bot is about to type, *field* the field it clicked last.
+    A password, code or card field is never read.
+    """
+
+    fields = [element for element in elements
+              if role_of(element.role) in _FIELD_ROLES and not secret_field(element.role, element.label)]
+    labelled = [(element, _words(element.label)) for element in fields]
+
+    def inside(outer: Any, inner: Any) -> bool:
+        ox, oy, ow, oh = outer.bounds
+        ix, iy, iw, ih = inner.bounds
+        return inner is not outer and ox <= ix and oy <= iy and ix + iw <= ox + ow and iy + ih <= oy + oh
+
+    to = ""
+    for element, label in labelled:
+        if _TO_FIELD.match(label):
+            # A field's text, or the names it shows as items inside it (Outlook's recipients).
+            to = _words(element.value) or "; ".join(
+                _words(item.label) for item in elements
+                if inside(element, item) and _words(item.label) and not secret_field(item.role, item.label))
+            if to:
+                break
+    subject = next((_words(element.value) for element, label in labelled
+                    if _SUBJECT_FIELD.match(label) and _words(element.value)), "")
+    message = typed.rstrip("\r\n")
+    if not message and field is not None:
+        message = next((element.value for element, label in labelled
+                        if label and label == _words(field.label) and _words(element.value)), "")
+    if not message:
+        bodies = [element for element, label in labelled
+                  if _MESSAGE_FIELD.search(label) and _words(element.value)
+                  and not (_TO_FIELD.match(label) or _SUBJECT_FIELD.match(label) or _OTHER_ADDRESS_FIELD.match(label))]
+        if bodies:
+            message = max(bodies, key=lambda element: element.bounds[2] * element.bounds[3]).value
+    unread = [part for part, missing in (("who it goes to", _key(app) in _MAIL_APPS and not to),
+                                         ("what it says", not _words(message))) if missing]
+    return {"to": _cut(to, _SENT_TO_CHARS), "subject": _cut(subject, _SENT_SUBJECT_CHARS),
+            "message": _cut(message, _SENT_MESSAGE_CHARS), "unread": " or ".join(unread)}
 
 
 def approval_request(consequence: Consequence) -> dict[str, Any]:
@@ -541,5 +614,7 @@ def approval_request(consequence: Consequence) -> dict[str, Any]:
         "question": consequence.question(),
         "description": consequence.description(),
         "risk_class": "high" if consequence.kind in {"pay", "delete", "settings", "unknown"} else "medium",
-        "args": {"app": consequence.app, "window": consequence.window[:160], "action": consequence.doing[:200]},
+        "args": {"app": consequence.app, "window": consequence.window[:160], "action": consequence.doing[:200],
+                 **{name: value for name, value in (("to", consequence.to), ("subject", consequence.subject),
+                                                    ("message", consequence.message)) if value}},
     }

@@ -1161,7 +1161,7 @@ def test_a_yes_for_another_payment_never_clicks_this_one(turn, desktop):
 
 
 @pytest.mark.parametrize(("window", "keys", "question"), [
-    (FakeWindow(7001, 7101, "Mail.exe", "Inbox – Mail", (0, 0, 800, 600)), "enter", "Send from Mail?"),
+    (FakeWindow(7001, 7101, "Mail.exe", "New message – Mail", (0, 0, 800, 600)), "ctrl+enter", "Send from Mail?"),
     (FakeWindow(7002, 7102, "explorer.exe", "Downloads - File Explorer", (0, 0, 800, 600)), "shift+delete",
      "Delete in File Explorer?"),
 ])
