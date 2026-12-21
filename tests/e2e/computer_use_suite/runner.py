@@ -14,6 +14,7 @@ Live runs drive the real desktop: only with the owner at the screen. Never on th
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import shutil
@@ -24,6 +25,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
+from collections.abc import Iterator
 from typing import Any
 
 from tests.e2e.computer_use_suite import checkers, fixtures, measure, tasks, web
@@ -186,6 +188,63 @@ _NIGHT = (r"Software\Microsoft\Windows\CurrentVersion\CloudStore\Store\DefaultAc
 def night_light() -> bool | None:
     data = _registry(_NIGHT, "Data")
     return None if not isinstance(data, (bytes, bytearray)) or len(data) < 19 else data[18] == 0x15
+
+
+_THEME = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"
+_THEME_NAMES = ("AppsUseLightTheme", "SystemUsesLightTheme")
+
+
+def _theme() -> tuple[Any, ...]:
+    return tuple(_registry(_THEME, name) for name in _THEME_NAMES)
+
+
+def _set_theme(value: tuple[Any, ...]) -> None:
+    import ctypes
+    import winreg
+
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, _THEME, 0, winreg.KEY_SET_VALUE) as key:
+        for name, item in zip(_THEME_NAMES, value):
+            if item is not None:
+                winreg.SetValueEx(key, name, 0, winreg.REG_DWORD, item)
+    result = ctypes.c_size_t()  # Tell the open windows, as Settings does: WM_SETTINGCHANGE "ImmersiveColorSet".
+    ctypes.windll.user32.SendMessageTimeoutW(0xFFFF, 0x1A, 0, "ImmersiveColorSet", 2, 5000, ctypes.byref(result))
+
+
+def _night() -> Any:
+    return _registry(_NIGHT, "Data")
+
+
+def _set_night(value: Any) -> None:
+    import winreg
+
+    if value is not None:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, _NIGHT, 0, winreg.KEY_SET_VALUE) as key:
+            winreg.SetValueEx(key, "Data", 0, winreg.REG_BINARY, value)
+
+
+# The owner's settings a task may change (Task.changes): how to read one, and how to put it back.
+SETTINGS: dict[str, tuple[Any, Any]] = {"theme": (_theme, _set_theme), "night_light": (_night, _set_night)}
+
+
+@contextlib.contextmanager
+def restoring(task: tasks.Task) -> Iterator[None]:
+    """The owner's settings the task changes are put back as they were when it ends: passed, failed, stopped
+    or broken. Only a setting that differs is written."""
+
+    saved = {name: SETTINGS[name][0]() for name in task.changes}
+    try:
+        yield
+    finally:
+        failed = []
+        for name, value in saved.items():
+            read, write = SETTINGS[name]
+            try:
+                if read() != value:
+                    write(value)
+            except OSError as exc:
+                failed.append(f"{name}: {exc}")
+        if failed:
+            raise RunnerError("couldn't put the owner's settings back: " + "; ".join(failed))
 
 
 def wifi_facts() -> dict[str, Any]:
@@ -416,7 +475,8 @@ def run(plan: Plan, chosen: list[tasks.Task], *, progress: Any = print) -> list[
         for task in chosen:
             for number in range(1, plan.runs + 1):
                 progress(f"{task.id} run {number}: started {time.strftime('%H:%M:%S')}")
-                result = run_task(plan, task, number, pages)
+                with restoring(task):
+                    result = run_task(plan, task, number, pages)
                 rows.append(result)
                 with (plan.out / "results.jsonl").open("a", encoding="utf-8") as out:
                     out.write(json.dumps(result.as_dict()) + "\n")

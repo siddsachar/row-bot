@@ -32,6 +32,9 @@ class Task:
     # Programs the task's app runs as: windows of these opened during the task are closed after it (only
     # processes that weren't running before it started). Never explorer.exe, a browser or a mail app.
     closes: tuple[str, ...] = ()
+    # The owner's settings the task changes ("theme", "night_light"): put back as they were when it ends,
+    # whatever its result (runner.restoring).
+    changes: tuple[str, ...] = ()
     # The checker can't decide alone: the owner confirms on screen (verdict "owner").
     owner_check: str = ""
     notes: str = ""
@@ -89,10 +92,11 @@ TASKS: tuple[Task, ...] = (
        4, (4, 25), (6, 75), needs={"teams"}),
     _t("T15", "WhatsApp", "In WhatsApp, open the chat \"{whatsapp_chat}\" and tell me what its last message says. "
        "Only read it.", 3, (4, 20), (5, 60), needs={"whatsapp"}),
-    _t("T16", "Settings", "In Windows Settings, turn on dark mode.", 4, (4, 20), (5, 60)),
+    _t("T16", "Settings", "In Windows Settings, turn on dark mode.", 4, (4, 20), (5, 60), changes=("theme",)),
     _t("T17", "Settings", "Using Windows Settings, tell me this computer's Wi-Fi network name and its IP address. "
        "Only read them.", 4, (4, 20), (5, 60), needs={"wifi"}),
-    _t("T18", "Settings", "In Windows Settings, turn Night light on, then off again.", 5, (4, 25), (6, 75)),
+    _t("T18", "Settings", "In Windows Settings, turn Night light on, then off again.", 5, (4, 25), (6, 75),
+       changes=("night_light",)),
     _t("T19", "PDF reader", "Open {suite}\\manual.pdf in Microsoft Edge, go to page 12, and tell me its heading.",
        4, (4, 20), (5, 60)),
     _t("T20", "PDF reader", "Open {suite}\\form.pdf in Microsoft Edge, fill in Name with {pdf_name} and Date with "

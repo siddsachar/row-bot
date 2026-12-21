@@ -393,6 +393,30 @@ def test_after_a_task_only_what_it_opened_is_closed_a_left_open_with_dialog_too(
     assert sorted(killed) == [11, 13]
 
 
+def test_a_setting_a_task_changes_is_put_back_however_the_task_ends(monkeypatch):
+    store = {"theme": (1, 1), "night_light": b"off"}
+    writes: list[str] = []
+
+    def setting(name: str):
+        def write(value):
+            writes.append(name)
+            store[name] = value
+        return (lambda: store[name]), write
+
+    monkeypatch.setattr(runner, "SETTINGS", {name: setting(name) for name in store})
+    with pytest.raises(RuntimeError, match="the run broke"):
+        with runner.restoring(tasks.BY_ID["T16"]):
+            store["theme"] = (0, 0)  # Dark mode on, then the run breaks before its end.
+            raise RuntimeError("the run broke")
+    assert store["theme"] == (1, 1)
+    with runner.restoring(tasks.BY_ID["T18"]):
+        store["night_light"] = b"on"
+        store["night_light"] = b"off"  # Turned on and off again: nothing to write.
+    with runner.restoring(tasks.BY_ID["T1"]):
+        store["theme"] = (0, 0)  # A task that changes no setting of the owner's: not its to put back.
+    assert writes == ["theme"]
+
+
 def test_the_hard_stop_is_three_budgets_within_bounds():
     assert runner.cap_seconds(tasks.BY_ID["T24"], local=False) == 90
     assert runner.cap_seconds(tasks.BY_ID["T26"], local=True) == 300
