@@ -82,7 +82,8 @@ def voice_consent(tool: str, purpose: str) -> tuple[str, str]:
     size = f"about {round(tts.VOICE_DOWNLOAD_BYTES / 1_000_000)} MB"
     refusal, line = approval_check(
         {"tool": tool, "label": "Download Row-Bot's voice",
-         "question": f"{purpose} needs Row-Bot's voice (Kokoro, {size}) from GitHub. Download it now?",
+         "question": f"{purpose}, Row-Bot needs a one-time {size.removeprefix('about ')} voice download.",
+         "approve_verb": "Download",
          "description": (f"Row-Bot will download the Kokoro voice model and its voices ({size}) from "
                          f"{tts.VOICE_DOWNLOAD_HOST}, check both against the fingerprints saved in Row-Bot, and "
                          f"keep them in {models_folder_words()}. Kokoro is free (Apache-2.0) and runs on this "
@@ -122,6 +123,7 @@ def speech_model_consent(tool: str, purpose: str = "To transcribe this") -> tupl
     refusal, line = approval_check(
         {"tool": tool, "label": "Download the speech model",
          "question": f"{purpose}, Row-Bot needs a one-time {size.removeprefix('about ')} speech download.",
+         "approve_verb": "Download",
          "description": (f"Row-Bot will download the {model} speech model ({size}) from Hugging Face and keep it "
                          f"in {models_folder_words()}. It runs on this computer, so the sound never leaves it. "
                          "This happens once."),
@@ -148,7 +150,7 @@ def _speak(text: str, name: str = "", voice: str = "", speed: float = 0.0,
     from row_bot import sound
     from row_bot.tools.approval_gate import with_approval
 
-    refusal, line = voice_consent("speak", "Speaking")
+    refusal, line = voice_consent("speak", "To speak")
     if refusal:
         return refusal
     try:

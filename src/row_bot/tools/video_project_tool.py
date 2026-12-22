@@ -247,8 +247,8 @@ def _both_downloads_consent() -> tuple[str, str] | None:
         also=(f"It also downloads Row-Bot's voice (Kokoro and its voices, {voice}) from {tts.VOICE_DOWNLOAD_HOST}, "
               "checked against the fingerprints saved in Row-Bot, to read the lines aloud on this computer."))
     request["label"] = "Download ffmpeg and Row-Bot's voice"
-    request["question"] = (f"Making this video needs ffmpeg (about {ffmpeg_runtime.size_words(wheel.size)}) and "
-                           f"Row-Bot's voice (Kokoro, {voice}). Download both now?")
+    request["question"] = (f"To make this video, Row-Bot needs two one-time downloads: a video tool "
+                           f"({ffmpeg_runtime.size_words(wheel.size)}) and a voice ({voice.removeprefix('about ')}).")
     request["args"] = {**request["args"], "voice": f"Kokoro voice ({voice}) from {tts.VOICE_DOWNLOAD_HOST}"}
     refusal, line = approval_check(
         request,
@@ -303,7 +303,7 @@ def _make(project, number: int | None, approved: list[str] | None = None) -> str
         if narrated:
             from row_bot.tools.sound_tool import voice_consent
 
-            refusal, voiced = voice_consent("video", "Narrating this video")
+            refusal, voiced = voice_consent("video", "To narrate this video")
             if refusal:
                 return refusal
             line = "\n".join(part for part in (line, voiced) if part)

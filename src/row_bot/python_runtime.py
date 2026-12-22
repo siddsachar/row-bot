@@ -115,6 +115,7 @@ def consent_request(tool: str) -> dict[str, Any]:
         "tool": tool,
         "label": "Install Python",
         "question": "Install Python for your projects?",
+        "approve_verb": "Install",
         "description": (
             f"This command needs Python, and this computer has none. Row-Bot downloads Python {VERSION} ({size}), "
             "checks it, and keeps it in its models folder. You can remove it in Settings › Storage. "

@@ -160,7 +160,12 @@ export default function Surface({
   // The browser suite's storyboard: the approval Row-Bot would read, answered nowhere.
   const approval: PillApproval | null =
     source.kind === 'storyboard' && scene.state === 'waiting'
-      ? { words: 'Send from Outlook?', busy: false, decide: () => undefined }
+      ? {
+          words: 'Send from Outlook?',
+          answers: { approve: 'Approve', reject: 'Deny' },
+          busy: false,
+          decide: () => undefined,
+        }
       : live;
 
   if (surface === 'stage')

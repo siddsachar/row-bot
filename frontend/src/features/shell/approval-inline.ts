@@ -19,6 +19,35 @@ export function actionWords(view: ApprovalView): string {
 }
 
 /**
+ * The two buttons' words. A one-time download's card says what its button
+ * does, "Download" (or "Install"), and "Not now"; every other card Approve and
+ * Deny.
+ */
+export function answerWords(view: ApprovalView | null | undefined): {
+  approve: string;
+  reject: string;
+} {
+  return view?.approve_verb
+    ? { approve: view.approve_verb, reject: 'Not now' }
+    : { approve: 'Approve', reject: 'Deny' };
+}
+
+/** What a card says once answered: "Downloading…" or "Not downloaded." for a download. */
+export function answeredWords(
+  view: ApprovalView | null | undefined,
+  decision: 'approve' | 'reject',
+  approved = 'Approved.',
+  denied = 'Denied.',
+): string {
+  if (!view?.approve_verb) return decision === 'approve' ? approved : denied;
+  if (decision === 'reject')
+    return view.approve_verb === 'Install'
+      ? 'Not installed.'
+      : 'Not downloaded.';
+  return view.approve_verb === 'Install' ? 'Installing…' : 'Downloading…';
+}
+
+/**
  * Whether Deny and Approve may sit outside the card (phone Home, Buddy's
  * pill). Anything that needs more than yes or no (a question, a folder to
  * pick, a post or a long text to read, several actions, a sandbox's request) or

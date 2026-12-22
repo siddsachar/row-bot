@@ -650,6 +650,16 @@
       "title": "App Only",
       "type": "boolean"
     },
+    "approve_verb": {
+      "default": "",
+      "enum": [
+        "",
+        "Download",
+        "Install"
+      ],
+      "title": "Approve Verb",
+      "type": "string"
+    },
     "changed": {
       "default": false,
       "title": "Changed",

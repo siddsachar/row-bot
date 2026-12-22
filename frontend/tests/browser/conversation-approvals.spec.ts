@@ -449,3 +449,26 @@ test('a paid picture asks with its price, or says the price is unknown (D4)', as
     await expect(card).toHaveCount(0);
   }
 });
+
+test('a one-time download asks in plain words, with Download and Not now', async ({
+  page,
+}, info) => {
+  const card = page.getByRole('complementary', {
+    name: /^Approval required/,
+  });
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await newConversation(page);
+  await send(page, 'Transcribe interview.mp4 speech download fixture');
+  await expect(card).toContainText(
+    'To transcribe this, Row-Bot needs a one-time 486 MB speech download.',
+  );
+  await expect(card.getByRole('button', { name: 'Download' })).toBeVisible();
+  await expect(card.getByRole('button', { name: 'Not now' })).toBeVisible();
+  await expect(card.getByRole('button', { name: 'Approve' })).toHaveCount(0);
+  await views(page, info, 'download-card');
+  await page.setViewportSize({ width: 375, height: 812 });
+  await expect(card.getByRole('button', { name: 'Download' })).toBeVisible();
+  await views(page, info, 'download-card-phone');
+  await card.getByRole('button', { name: 'Not now' }).click();
+  await expect(card).toHaveCount(0);
+});

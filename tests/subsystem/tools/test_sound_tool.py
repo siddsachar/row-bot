@@ -228,7 +228,7 @@ def test_without_rowbots_voice_speaking_asks_once_to_download_it(chat, voice, mo
 
     assert _speak("Hello").startswith("The person didn't allow downloading Row-Bot's voice")
     assert downloads == [] and voice == []
-    assert cards[0]["question"] == "Speaking needs Row-Bot's voice (Kokoro, about 206 MB) from GitHub. Download it now?"
+    assert cards[0]["question"] == "To speak, Row-Bot needs a one-time 206 MB voice download."
     assert "check both against the fingerprints saved in Row-Bot" in cards[0]["description"]
 
     answer["value"] = (None, "Approval: asked; approved by you")

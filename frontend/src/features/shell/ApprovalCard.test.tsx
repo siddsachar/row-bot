@@ -1270,3 +1270,45 @@ it.each([
   render(<ApprovalCard id="approval-a" conversationId="conversation-a" />);
   expect(await screen.findByText(line)).toBeVisible();
 });
+
+it('says what a one-time download does on its buttons: Download and Not now', async () => {
+  approval.mockResolvedValue({
+    ...view,
+    action_label: 'watch_video',
+    question:
+      "To hear what's said in videos, Row-Bot needs a one-time 486 MB speech download.",
+    approve_verb: 'Download',
+  });
+  render(<ApprovalCard id="approval-a" />);
+  expect(
+    await screen.findByText(
+      "To hear what's said in videos, Row-Bot needs a one-time 486 MB speech download.",
+    ),
+  ).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Download' })).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Deny' })).toBeNull();
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Not now' }));
+  });
+  expect(intent).toHaveBeenCalledWith(
+    'approval-a',
+    'approval.resolve',
+    { decision: 'reject', nonce: 'nonce-a' },
+    '3',
+  );
+  expect(await screen.findByRole('status')).toHaveTextContent(
+    'Not downloaded.',
+  );
+});
+
+it('sets a download card aside on Home as Later, never a second Not now', async () => {
+  approval.mockResolvedValue({ ...view, approve_verb: 'Install' });
+  const later = vi.fn();
+  render(<ApprovalCard id="approval-a" onLater={later} shortcut={false} />);
+  expect(await screen.findByRole('button', { name: 'Install' })).toBeVisible();
+  await userEvent.click(screen.getByRole('button', { name: 'More choices' }));
+  expect(screen.getAllByText('Not now')).toHaveLength(1);
+  await userEvent.click(await screen.findByText('Later'));
+  expect(later).toHaveBeenCalled();
+});

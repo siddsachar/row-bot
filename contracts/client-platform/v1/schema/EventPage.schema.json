@@ -415,6 +415,16 @@
           "default": null,
           "title": "Approval Id"
         },
+        "approve_verb": {
+          "default": "",
+          "enum": [
+            "",
+            "Download",
+            "Install"
+          ],
+          "title": "Approve Verb",
+          "type": "string"
+        },
         "changed": {
           "default": false,
           "title": "Changed",
