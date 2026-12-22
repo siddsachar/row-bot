@@ -52,7 +52,7 @@ def _files(root: Path) -> set[str]:
 
 
 @pytest.mark.parametrize("kind", ["windows", "posix"])
-def test_trim_leaves_out_tests_headers_link_libraries_discovery_documents_and_launchers(
+def test_trim_leaves_out_tests_headers_link_libraries_and_launchers(
     tmp_path: Path, kind: str
 ) -> None:
     python, site, scripts, prefix, stdlib = _runtime(tmp_path, kind)
@@ -60,9 +60,6 @@ def test_trim_leaves_out_tests_headers_link_libraries_discovery_documents_and_la
         "pkg/__init__.py", "pkg/core.py", "pkg/testing/__init__.py", "pkg/data/table.csv",
         "numpy/_core/tests/_natype.py",
         "torch/__init__.py", "torch/lib/torch_cpu.dll", "torch/lib/libtorch_cpu.so",
-        "googleapiclient/discovery_cache/documents/gmail.v1.json",
-        "googleapiclient/discovery_cache/documents/calendar.v3.json",
-        "googleapiclient/discovery_cache/__init__.py",
         "pkg-1.0.dist-info/METADATA", "pkg-1.0.dist-info/RECORD", "pkg-1.0.dist-info/LICENSE",
         "pkg-1.0.dist-info/entry_points.txt", "pkg-1.0.dist-info/licenses/NOTICE",
     }
@@ -73,8 +70,6 @@ def test_trim_leaves_out_tests_headers_link_libraries_discovery_documents_and_la
         "torch/include/c10/core/Device.h", "torch/share/cmake/Torch/TorchConfig.cmake",
         "torch/lib/torch_cpu.lib", "torch/lib/torch_cpu.pdb", "torch/lib/c10.exp", "numpy/_core/lib/libnpymath.a",
         "PyObjCTest/helper.so.dSYM/Contents/Resources/DWARF/helper.so",
-        "googleapiclient/discovery_cache/documents/drive.v3.json",
-        "googleapiclient/discovery_cache/documents/youtube.v3.json",
     }
     for relative in keep | gone:
         _write(site / relative)
@@ -102,7 +97,7 @@ def test_trim_leaves_out_tests_headers_link_libraries_discovery_documents_and_la
     assert report.files == len(gone) + len(launchers) + len(stdlib_gone)
     assert set(report.removed) == {
         "test suites", "link libraries and debug symbols", "debug symbols", "headers and build files",
-        "Google API discovery documents", "console-script launchers", "standard library tests",
+        "console-script launchers", "standard library tests",
     }
 
     # A second run (an update staging an already trimmed runtime) changes nothing.

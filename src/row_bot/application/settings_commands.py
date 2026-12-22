@@ -23,7 +23,7 @@ import tempfile
 from typing import Any
 from uuid import UUID
 
-from row_bot import file_replace, learning
+from row_bot import file_replace, google_mcp, learning
 from row_bot.data_paths import get_row_bot_data_dir
 from row_bot.voice import cloud_speech
 from row_bot.runtime import admissions
@@ -148,6 +148,7 @@ _BOOL_FIELDS = {
     ("documents", "embedding.auto_unload"),
     ("accounts", "gmail.enabled"),
     ("accounts", "calendar.enabled"),
+    *(("accounts", f"{product}.enabled") for product in google_mcp.OPERATIONS),
     ("accounts", "x.enabled"),
     ("accounts", "outlook_mail.enabled"),
     ("accounts", "outlook_calendar.enabled"),
@@ -254,9 +255,9 @@ _LIST_FIELDS = {
         "create_calendar_event",
         "create_calendar_events",
         "update_calendar_event",
-        "move_calendar_event",
         "delete_calendar_event",
     },
+    **{("accounts", f"{product}.operations"): set(operations) for product, operations in google_mcp.OPERATIONS.items()},
     ("accounts", "x.read_operations"): {
         "x_search",
         "x_read_tweet",
@@ -810,7 +811,7 @@ def _write_tool_setting(root: Path, page: str, field: str, value: Any) -> None:
             tools[field.removesuffix(".enabled")] = value
         elif page == "accounts" and (page, field) in _LIST_FIELDS:
             identity, name = field.split(".", 1)
-            key = "selected_operations" if identity in {"gmail", "calendar"} else name
+            key = "selected_operations" if identity in {"gmail", "calendar", *google_mcp.OPERATIONS} else name
             configs.setdefault(identity, {})[key] = value
         else:
             raise SettingsCommandError("settings_action_unavailable")

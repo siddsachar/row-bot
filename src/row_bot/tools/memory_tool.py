@@ -296,11 +296,15 @@ def _save_memory(category: str, subject: str, content: str, tags: str = "") -> s
     held = _payment_hold(subject, content, tags)
     if held is not None:
         return held
+    from row_bot.google_content import saved_memory_source
+
+    # Google's when it is saved in a chat Google's data came into (A1): disconnecting Google deletes it.
+    source = saved_memory_source(lambda: bool(_ASKED_TO_REMEMBER.search(_persons_own_words())))
     try:
         manual_props = memory_evo.merge_properties(
             {},
             {"status": "active"},
-            source="live",
+            source=source,
             entity_type=category,
             actor="manual",
             source_context={"actor": "manual"},
@@ -308,7 +312,7 @@ def _save_memory(category: str, subject: str, content: str, tags: str = "") -> s
         )
         import row_bot.memory_reconcile as memory_reconcile
 
-        memory = memory_reconcile.NewMemory(category, subject.strip(), content.strip(), tags=tags, source="live",
+        memory = memory_reconcile.NewMemory(category, subject.strip(), content.strip(), tags=tags, source=source,
                                             properties=manual_props)
         try:
             outcome = memory_reconcile.reconcile([memory], actor="manual")[0]

@@ -6000,8 +6000,18 @@ _DESTRUCTIVE_LABELS: dict[str, str] = {
     "create_calendar_events": "Create events",
     "update_calendar_event": "Change an event",
     "delete_calendar_event": "Delete an event",
-    "move_calendar_event": "Move an event",
     "send_gmail_message": "Send email",
+    # Google's other products (G2).
+    "drive_create_file": "Add a Drive file",
+    "drive_share_file": "Share a Drive file",
+    "drive_trash_file": "Move a Drive file to the bin",
+    "docs_append_text": "Add text to a document",
+    "docs_replace_text": "Replace text in a document",
+    "sheets_update_values": "Change spreadsheet cells",
+    "sheets_append_rows": "Add spreadsheet rows",
+    "tasks_create": "Add a task",
+    "tasks_complete": "Complete a task",
+    "tasks_delete": "Delete a task",
     "outlook_send_mail": "Send email",
     "outlook_reply_mail": "Reply to email",
     "outlook_forward_mail": "Forward email",
@@ -6092,14 +6102,10 @@ def _tells_guests(value) -> bool:
 def _own_approval_card(tool_name: str, given: dict) -> tuple[str, str, bool] | None:
     """A calendar or Outlook action's own card: its question, what it will do, and whether it invites other people
     or tells an event's guests; None for other tools, or when it can't be written (the call itself asks)."""
-    from row_bot.tools import calendar_tool
-
     if tool_name.startswith("outlook_"):
         from row_bot.tools.outlook_tool import approval_card
-    elif tool_name in calendar_tool.CHANGE_OPERATIONS:
-        approval_card = calendar_tool.approval_card
     else:
-        return None
+        from row_bot.tools.google_workspace_tool import own_card as approval_card  # None for any other tool
     try:
         return approval_card(tool_name, given)
     except Exception:
@@ -6549,7 +6555,9 @@ LOCAL_MIDDLE_CONTEXT_TOKENS = 131_072
 # The middle tier (64K or less, or local up to 128K) also offers Row-Bot's self-management on demand.
 ON_DEMAND_TOOL_GROUPS = frozenset({"row_bot_status"})
 # Rarely used on any window: offered through tool search (and by name), not bound to every call.
-# Pages, questions, helpers, processes, tasks, memory and web stay bound: Row-Bot uses them unasked.
+# Pages, questions, helpers, processes, tasks, memory and web stay bound: Row-Bot uses them unasked. Their
+# follow-ups are bound only once their state exists (_state_tools_here, tools audit WP2); copying and moving a
+# file are on demand too.
 # B1: the plain-chat tool block stays within its budget (tests/subsystem/agents/test_default_tool_budget.py).
 RARELY_USED_TOOL_GROUPS = frozenset({
     "row_bot_updater", "custom_tool_builder", "video_editing", "file_delivery", "tracker", "wiki", "goal",
@@ -6564,6 +6572,8 @@ RARELY_USED_TOOLS = frozenset({
     "row_bot_update_setting", "agent_message", "agent_stop", "read_terminal", "clone_repository",
     "link_memories", "explore_connections", "list_memories", "task_run_now", "task_delete", "export_to_pdf",
     "list_conversations",
+    "page_update", "page_read", "check_process", "stop_process", "waits", "wait_stop",
+    "workspace_copy_file", "workspace_move_file", "agent_status", "agent_wait",
 })
 # M7: a chat that makes media keeps its media tools bound for the rest of it. Deferred, one video chat
 # reached them through 552 tool_invoke calls, and the delivery step was the one forgotten.
@@ -6638,9 +6648,17 @@ def _sticky_media_for_this_chat(*, small: bool) -> StickyMedia:
     return sticky_media_for(used, small=small)
 
 
-# J6: while a helper this chat started can still be stopped, agent_stop is bound rather than offered on
-# demand, so "stop it" is one call. The tool list changes when the first starts and after the last ends.
-HELPER_STOP_TOOLS = frozenset({"agent_stop"})
+# J6: while a helper this chat started can still be stopped, its follow-ups are bound rather than offered on
+# demand, so "stop it" or "is it done?" is one call. The tool list changes when the first starts and after the
+# last ends (the helper's status and wait join the stop at that same change: tools audit WP2).
+HELPER_TOOLS = frozenset({"agent_stop", "agent_status", "agent_wait"})
+# Tools audit WP2: offered on demand, qwen reached a page's update, a process's check and a wait's stop through
+# tool_search, a call more each time. So, like a helper's, they are bound while their state exists: a page's
+# update and read once this chat has a page (one tool-list change), a process's check and stop while it has one
+# on record, the waits' list and stop while one waits.
+PAGE_TOOLS = frozenset({"page_update", "page_read"})
+PROCESS_TOOLS = frozenset({"check_process", "stop_process"})
+WAIT_TOOLS = frozenset({"waits", "wait_stop"})
 
 
 def _helper_running_here() -> bool:
@@ -6652,6 +6670,24 @@ def _helper_running_here() -> bool:
 
     live = agent_runs.AGENT_RUN_STATUSES - agent_runs.TERMINAL_STATUSES - {"stopping"}
     return bool(agent_runs.list_agent_runs(parent_thread_id=thread_id, statuses=live, limit=1))
+
+
+def _state_tools_here() -> frozenset[str]:
+    """The follow-ups this chat binds because their state exists: a helper running (J6), a page, a process, a
+    wait."""
+    thread_id = _current_thread_id_var.get("")
+    if not thread_id:
+        return frozenset()
+    from row_bot import background_processes, pages, waits
+
+    bound = set(HELPER_TOOLS) if _helper_running_here() else set()
+    if pages.list_pages(thread_id):
+        bound |= PAGE_TOOLS
+    if background_processes.list_processes(thread_id):
+        bound |= PROCESS_TOOLS
+    if waits.waiting(thread_id):
+        bound |= WAIT_TOOLS
+    return frozenset(bound)
 
 
 def _note_media_tool_call(call: Any) -> None:
@@ -7144,10 +7180,12 @@ def get_agent_graph(enabled_tool_names: list[str] | None = None,
     small_profile = _small_context_profile(effective_context)
     defer_to_core = small_profile and normalized_allowlist is None
     # Once this chat makes media its media tools stay bound (M7): one tool-list change, then stable. While
-    # one of its helpers runs, agent_stop is bound too (J6).
+    # one of its helpers runs, its stop, status and wait are bound too (J6), and so are a page's, a process's and
+    # a wait's follow-ups once the chat has one (tools audit WP2).
     kept_bound = _sticky_media_for_this_chat(small=small_window) if defer_rarely_used else StickyMedia()
-    if defer_rarely_used and _helper_running_here():
-        kept_bound = StickyMedia(groups=kept_bound.groups, tools=kept_bound.tools | HELPER_STOP_TOOLS)
+    state_tools = _state_tools_here() if defer_rarely_used else frozenset()
+    if state_tools:
+        kept_bound = StickyMedia(groups=kept_bound.groups, tools=kept_bound.tools | state_tools)
     has_code_folder = _has_code_folder()
     # A chat whose project instructions the prompt cut reads the rest with project_info (5.6 Projects P3).
     from row_bot.chat_project_prompt import block_for as _project_block_for

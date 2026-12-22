@@ -45,6 +45,22 @@
           "title": "Configured",
           "type": "boolean"
         },
+        "products": {
+          "items": {
+            "enum": [
+              "gmail",
+              "calendar",
+              "google_drive",
+              "google_docs",
+              "google_sheets",
+              "google_tasks"
+            ],
+            "type": "string"
+          },
+          "maxItems": 6,
+          "title": "Products",
+          "type": "array"
+        },
         "revision": {
           "pattern": "^[0-9a-f]{64}$",
           "title": "Revision",

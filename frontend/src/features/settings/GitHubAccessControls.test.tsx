@@ -38,6 +38,10 @@ function accounts(github: Partial<Accounts['github']>): Accounts {
     x: item({ account_id: 'x' }),
     outlook_mail: item({ account_id: 'outlook_mail' }),
     outlook_calendar: item({ account_id: 'outlook_calendar' }),
+    google_drive: item({ account_id: 'google_drive' }),
+    google_docs: item({ account_id: 'google_docs' }),
+    google_sheets: item({ account_id: 'google_sheets' }),
+    google_tasks: item({ account_id: 'google_tasks' }),
   };
 }
 const snapshot: GitHubAccessSnapshot = {

@@ -7458,6 +7458,8 @@ def create_router(
             validate=dispatch_validation(request, current),
             device=await account_device(request),
             x_account=body.x_account,
+            products=body.products,
+            keep_memories=body.keep_memories,
         )
         return await respond(request, dto.AccountAuthReceipt, result)
 

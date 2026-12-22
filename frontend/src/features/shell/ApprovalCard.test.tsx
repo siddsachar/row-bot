@@ -491,10 +491,15 @@ it('reads an app tool’s call as labelled fields with their own line breaks, ne
     within(card).getByText('Allow Linear to save an issue?'),
   ).toBeVisible();
   // Real line breaks, as the server wrote them: nothing re-read, escaped or repeated.
-  expect(
-    within(card).getByText(/^Title: Daily summary crashes/).textContent,
-  ).toBe(reason);
+  const fields = card.querySelector('.approval-card-reason');
+  expect(fields?.textContent).toBe(reason);
   expect(within(card).getAllByText(/Daily summary crashes/)).toHaveLength(1);
+  // Each label stands apart from its value.
+  expect(
+    [...card.querySelectorAll('.approval-card-field-label')].map(
+      (node) => node.textContent,
+    ),
+  ).toEqual(['Title:', 'Team:', 'Description:']);
   expect(card).not.toHaveTextContent(/mcp_|\\n/);
   fireEvent.click(within(card).getByRole('button', { name: 'Details' }));
   const details = open.mock.calls[0][0];
@@ -505,7 +510,7 @@ it('reads an app tool’s call as labelled fields with their own line breaks, ne
     screen
       .getAllByText(/^Title: Daily summary crashes/)
       .map((node) => node.textContent),
-  ).toEqual([reason, reason]);
+  ).toEqual([reason]); // Details, in full; the card above has its labels apart
 });
 
 it('titles an app tool Row-Bot never named with the app and the action, keeping its raw name under Details (B388)', async () => {

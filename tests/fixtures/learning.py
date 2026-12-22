@@ -160,6 +160,18 @@ class FakeThreads:
         info = self.threads.get(thread_id)
         return bool(info is not None and info.payment)
 
+    def google(self, thread_id: str) -> bool:
+        info = self.threads.get(thread_id)
+        return bool(info is not None and info.google)
+
+    def read_google(self, thread_id: str) -> FakeThreads:
+        """A Google tool returned in the chat (A1)."""
+
+        from dataclasses import replace
+
+        self.threads[thread_id] = replace(self.threads[thread_id], google=True)
+        return self
+
 
 def all_blob_text(root: Path) -> str:
     """Every blob in a data folder's Learning store, as text (to look for what must not be there)."""

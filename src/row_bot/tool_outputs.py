@@ -317,6 +317,30 @@ def copy_saved_outputs(source_thread_id: str, target_thread_id: str, handles: It
     return copied
 
 
+def forget_outputs_from(tools: Iterable[str], *, before: float | None = None) -> int:
+    """Remove every saved output that came from one of *tools* (all, or those saved before *before*), in every
+    conversation: a service's results that may be kept only so long, or not after it is disconnected (Google's,
+    A1). Returns how many went."""
+    names = {str(tool) for tool in tools}
+    root = outputs_root()
+    if not names or not root.exists():
+        return 0
+    removed = 0
+    for record in root.glob("*/out_*.json"):
+        text = record.with_suffix(".txt")
+        try:
+            if not names & set((_read_source(record) or {}).get("tools", [])):
+                continue
+            if before is not None and text.exists() and text.stat().st_mtime >= before:
+                continue
+            text.unlink(missing_ok=True)
+            record.unlink(missing_ok=True)
+            removed += 1
+        except OSError:
+            logger.warning("Could not remove a saved tool output %s", record.name, exc_info=True)
+    return removed
+
+
 def sweep_orphaned_outputs(thread_ids: Iterable[str], *, older_than: float | None = None) -> int:
     """Remove saved outputs of conversations that no longer exist.
 
