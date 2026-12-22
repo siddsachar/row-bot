@@ -25,9 +25,12 @@ _CLOSE_ENOUGH = 0.5
 # tool's old name says which part it was: wikipedia is web_search with source="wikipedia", tools audit WP3).
 RENAMED = {"workspace_file_delete": "workspace_delete_file",
            "duckduckgo": "web_search", "wikipedia": "web_search", "arxiv": "web_search", "youtube_search": "web_search",
-           "row_bot_docs": "row_bot_status"}
+           "row_bot_docs": "row_bot_status", "create_code_folder": "code_folder", "use_code_folder": "code_folder",
+           "clone_repository": "code_folder"}
 PRESET = {"duckduckgo": {"source": "web"}, "wikipedia": {"source": "wikipedia"}, "arxiv": {"source": "arxiv"},
-          "youtube_search": {"source": "youtube"}, "row_bot_docs": {"category": "docs"}}
+          "youtube_search": {"source": "youtube"}, "row_bot_docs": {"category": "docs"},
+          "create_code_folder": {"action": "create"}, "use_code_folder": {"action": "use"},
+          "clone_repository": {"action": "clone"}}
 
 
 def _words(name: str) -> set[str]:

@@ -175,6 +175,8 @@ const EXACT: Record<string, Verb> = {
     'Cloning a repository',
     GitBranch,
   ),
+  // code_folder reads by its action (the server names it as the tool it replaced); this is its fallback.
+  code_folder: verb('Used a code folder', 'Using a code folder', FolderCode),
   request_connection: verb('Asked to connect', 'Asking to connect', Plug),
   suggest_apps: verb('Suggested apps', 'Looking for apps', Plug),
   ask_person: verb(

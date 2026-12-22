@@ -21,6 +21,9 @@ and reviewed ``resource.setup`` path as Add resource. Their answer resumes the
 turn, which captures the new binding when it starts again, so the work goes on
 in the folder at once. A tool re-runs from the top when its turn resumes, so a
 folder already bound is always read first.
+
+The model reaches the three as one ``code_folder(action=create|use|clone)`` (tools audit WP3); their old names
+still run it, with their action.
 """
 
 from __future__ import annotations
@@ -51,7 +54,7 @@ _DESIGN_WORDS = {
 
 _GUIDANCE = (
     "CREATING A DESIGN OR CODE FOLDER: when the person asks you to build, make or write an app, "
-    "website, script, program or other code project, call create_code_folder first (name it from "
+    "website, script, program or other code project, call code_folder with action create first (name it from "
     "the request); for a deck, slides, a presentation, a document or poster to design, a landing page, a "
     "mockup or a storyboard, call create_design. Not for questions, explanations, a short snippet, "
     "an image, a video or its storyboard (the video tool's), a workflow, results wanted in the chat or the "
@@ -59,8 +62,9 @@ _GUIDANCE = (
     "(there already or asked for there): work on it where it is. If the conversation already has the "
     "code folder or design they mean, keep working in it. {after} "
     "Never write a project's files loosely into the workspace folder. EXISTING FOLDERS AND "
-    "REPOSITORIES: for a folder or project they already have, call use_code_folder (with its name if "
-    "they gave one); for a Git repository to clone or work on, call clone_repository with its URL. "
+    "REPOSITORIES: for a folder or project they already have, call code_folder with action use (with its "
+    "name if they gave one); for a Git repository to clone or work on, call code_folder with action clone "
+    "and its URL. "
     "Never run git clone in the shell and never ask for a folder path: the person chooses the folder "
     "on a card, and you work only in the conversation's code folder."
 )
@@ -568,22 +572,25 @@ class _DesignInput(BaseModel):
     brief: str = Field(default="", description="What it should contain.")
 
 
-class _CodeFolderInput(BaseModel):
-    name: str = Field(default="", description="Short, from the request, e.g. “Tiny date app”.")
-
-
 class _AppsInput(BaseModel):
     need: str = Field(max_length=200, description="The work or the service named, e.g. 'read my calendar', 'Notion'.")
     changes: bool = Field(default=False, description="True when it creates, edits, sends or deletes in the app.")
 
 
-class _UseFolderInput(BaseModel):
-    name: str = Field(default="", description="As the person calls it, e.g. “tide-app”; empty: they choose. Never a path.")
+class _CodeFolderInput(BaseModel):
+    action: Literal["create", "use", "clone"]
+    name: str = Field(default="", description="create: short, from the request. use: as the person calls it; "
+                                              "empty: they choose. Never a path.")
+    repo_url: str = Field(default="", description="clone: its https://, ssh:// or git@ address.")
 
 
-class _CloneInput(BaseModel):
-    repo_url: str = Field(description="The repository's address, e.g. "
-                                      "“https://github.com/owner/project.git” or “git@github.com:owner/project.git”.")
+def code_folder(action: str, name: str = "", repo_url: str = "") -> str:
+    """This conversation's code folder: a new one (create), one the person has (use) or a clone (clone)."""
+    if action == "create":
+        return create_code_folder(name)
+    if action == "use":
+        return use_code_folder(name)
+    return clone_repository(repo_url)
 
 
 class ConversationSetupTool(BaseTool):
@@ -605,8 +612,7 @@ class ConversationSetupTool(BaseTool):
         return True
 
     def execute(self, query: str) -> str:
-        return ("Use create_design, create_code_folder, use_code_folder, clone_repository or "
-                "suggest_apps.")
+        return "Use create_design, code_folder or suggest_apps."
 
     def as_langchain_tools(self) -> list:
         return [
@@ -620,34 +626,16 @@ class ConversationSetupTool(BaseTool):
                 args_schema=_DesignInput,
             ),
             StructuredTool.from_function(
-                func=create_code_folder,
-                name="create_code_folder",
+                func=code_folder,
+                name="code_folder",
+                # When to use each action, and how the work goes on, is in guidance() (the system prompt).
                 description=(
-                    "Create a code folder (in Drafts) when the person asks you to build an app, site, script "
-                    "or other code project: a card with Open, Rename and Undo; building goes on by itself next "
-                    "step."
+                    "This conversation's code folder. create: a new one, in Drafts. use: one the person has; a "
+                    "name they added before is used at once, else they pick it on a card. clone: a Git "
+                    "repository (not git clone in the shell); they choose where on a card, and it uses this "
+                    "computer's Git sign-in."
                 ),
                 args_schema=_CodeFolderInput,
-            ),
-            StructuredTool.from_function(
-                func=use_code_folder,
-                name="use_code_folder",
-                description=(
-                    "Work on a folder or project the person already has. One they added before with exactly "
-                    "that name is used at once; otherwise they pick it on a card."
-                ),
-                args_schema=_UseFolderInput,
-            ),
-            StructuredTool.from_function(
-                func=clone_repository,
-                name="clone_repository",
-                description=(
-                    "Clone a Git repository the person names (an https://, ssh:// or git@ address) and "
-                    "work in it in this conversation. They get a card with the address and choose where "
-                    "it goes; the clone uses this computer's own Git sign-in and the work goes on in it. "
-                    "Use this instead of git clone in the shell."
-                ),
-                args_schema=_CloneInput,
             ),
             StructuredTool.from_function(
                 func=suggest_apps,
