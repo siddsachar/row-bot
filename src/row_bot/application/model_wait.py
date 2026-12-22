@@ -14,15 +14,14 @@ from __future__ import annotations
 
 import logging
 import threading
-import time
 from typing import Callable
 
 _LOG = logging.getLogger(__name__)
 
+# Said at every poll while the wait lasts, not only when it changes: a client that reads the chat after an event
+# (a new chat's first read, a reconnect) never hears that event, and a new chat's client first read the real
+# model's wait 3 s in when it was said every 3 s (P1-6c's check on Ollama).
 POLL_SECONDS = 1.0
-# The phase is said again while it lasts: a client that reads the chat after it was first said (a new chat's first
-# read, a reconnect) otherwise never hears it.
-REPEAT_SECONDS = 3.0
 
 
 def _ollama_loaded(model_id: str) -> bool | None:
@@ -64,9 +63,9 @@ def _probe(model_ref: str) -> Callable[[], str] | None:
 
 def watch(model_ref: str, publish: Callable[[str], None], done: threading.Event, *,
           poll: float | None = None) -> None:
-    """Publish the wait's phase each time it changes, and again every :data:`REPEAT_SECONDS` while it lasts, from a
-    thread of its own, until ``done`` is set (at the model's first output, or when the turn ends). Publishes
-    nothing for a model whose server tells nothing."""
+    """Publish the wait's phase every :data:`POLL_SECONDS` while it lasts, from a thread of its own, until ``done`` is
+    set (at the model's first output, or when the turn ends). Publishes nothing for a model whose server tells
+    nothing."""
 
     every = POLL_SECONDS if poll is None else poll
 
@@ -76,16 +75,14 @@ def watch(model_ref: str, publish: Callable[[str], None], done: threading.Event,
         except Exception:  # noqa: BLE001
             _LOG.debug("The local model's wait can't be read", exc_info=True)
             return
-        last, said = "", 0.0
+        last = ""
         while probe is not None and not done.is_set():
             try:
-                phase = probe() or last  # a moment that shows neither keeps what was said
+                last = probe() or last  # a moment that shows neither keeps what was said
             except Exception:  # noqa: BLE001
                 _LOG.debug("Reading the local model's wait failed", exc_info=True)
-                phase = last
-            if phase and (phase != last or time.monotonic() - said >= REPEAT_SECONDS) and not done.is_set():
-                publish(phase)
-                last, said = phase, time.monotonic()
+            if last and not done.is_set():
+                publish(last)
             if done.wait(every):
                 return
 

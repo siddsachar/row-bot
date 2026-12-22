@@ -45,7 +45,6 @@ def test_an_ollama_model_loads_when_it_was_not_in_memory_and_reads_when_it_was(m
 
 
 def test_the_wait_is_said_again_while_it_lasts_for_a_client_that_reads_the_chat_later(monkeypatch):
-    monkeypatch.setattr(model_wait, "REPEAT_SECONDS", 0.05)
     monkeypatch.setattr(model_wait, "_probe", lambda model_ref: lambda: "loading")
     phases: list[str] = []
     again = threading.Event()
@@ -74,7 +73,7 @@ def test_a_model_whose_server_tells_nothing_keeps_the_plain_waiting_line(monkeyp
 
 def test_a_turn_says_the_wait_before_the_first_word_and_never_after_it(platform, monkeypatch):  # noqa: F811
     phases = iter(["loading", "loading", "reading"])
-    monkeypatch.setattr(model_wait, "POLL_SECONDS", 0.01)
+    monkeypatch.setattr(model_wait, "POLL_SECONDS", 0.05)
     monkeypatch.setattr(model_wait, "_probe", lambda model_ref: lambda: next(phases, "reading"))
     before = platform.snapshot("conversation-a")["cursor"]
     waiting, answered = StreamBarrier(), StreamBarrier()
@@ -82,25 +81,24 @@ def test_a_turn_says_the_wait_before_the_first_word_and_never_after_it(platform,
     fake = ScriptedAgentStream((waiting, ("token", "Hello."), answered,
                                 CheckpointCommit((AIMessage(content="Hello.", id=answer),), answer), ("done", "Hello.")))
 
-    def kinds() -> list[tuple[str, dict]]:
+    def seen() -> list[str]:
         events = platform.events_since("conversation-a", before)["events"]
-        return [(event["type"], event["payload"]) for event in events
-                if event["type"] in {"generation.wait", "transcript.delta"}]
+        return [event["payload"]["phase"] if event["type"] == "generation.wait" else "word"
+                for event in events if event["type"] in {"generation.wait", "transcript.delta"}]
 
     receipt = submit(platform, fake, "wait")
     handle = platform.registry.get(receipt["execution_id"])
     assert waiting.entered.wait(10)
-    for _ in range(500):  # the model is silent: its server says it loads, then reads
-        if len(kinds()) >= 2:
+    for _ in range(200):  # the model is silent: its server says it loads, then reads, at every poll
+        if seen().count("reading") >= 2:
             break
-        threading.Event().wait(0.01)
-    assert kinds() == [("generation.wait", {"phase": "loading"}), ("generation.wait", {"phase": "reading"})]
+        threading.Event().wait(0.05)
+    assert seen()[:3] == ["loading", "loading", "reading"] and set(seen()[3:]) == {"reading"}
 
     waiting.release.set()
     assert answered.entered.wait(10)
-    threading.Event().wait(0.1)  # time for a wait the watcher might still have said
+    threading.Event().wait(0.2)  # time for a wait the watcher might still say
     answered.release.set()
     assert handle.producer_done.wait(10)
-    seen = kinds()
-    assert seen[-1][0] == "transcript.delta"
-    assert [kind for kind, _ in seen].count("generation.wait") == 2
+    after_first_word = seen()[seen().index("word"):]
+    assert set(after_first_word) == {"word"}
