@@ -64,6 +64,15 @@ _OPEN_REQUEST = re.compile(
     r"|should i|what (?:can|could|should) i|help me (?:choose|pick|decide|plan|find)|do you think (?:i|we) should"
     r"|do you think (?:it|that) (?:might|could) be|(?:could|might) there be a reason)\b",
     re.IGNORECASE)
+# A request to find, book or buy something is planned around the person's standing preferences ("I only travel by
+# train"), which the request rarely resembles in meaning: "the cheapest flight to Edinburgh" scored 0.41 against that
+# preference on qwen and Sol (R10, 12 Dec), and 0.26 on a new profile's local embedder (F6, 22 Dec). The best of
+# the preferences retrieved for it come in whatever their score: a capped block, not a lower bar.
+PLAN_PREFERENCES_MAX = 2
+_PLAN_REQUEST = re.compile(
+    r"\b(?:find|get|book|order|reserve) (?:me|us)\b|\bbook (?:a|an|the|my|our)\b|\b(?:buy|cheapest|reserve)\b"
+    r"|\b(?:look|search|shop) for\b|\bplan (?:a|an|the|my|our)\b|\bwhere (?:can|should) (?:i|we) (?:buy|get|stay)\b",
+    re.IGNORECASE)
 FOLLOW_UP_TERMS = 3  # A latest message with fewer words than this is read with the one before it.
 RUNTIME_REQUEST_MAX_TERMS = 6
 
@@ -520,6 +529,7 @@ def build_auto_recall(
             return _finish(False, "no_memories", [], 0, gating_ms=gating_ms, retrieve_ms=retrieve_ms)
         retrieval_diagnostics: dict[str, object] = {}
         open_request = bool(_OPEN_REQUEST.search(latest))
+        plan_request = not open_request and bool(_PLAN_REQUEST.search(latest))
         candidates = kg.retrieve_memory_candidates(
             query,
             top_k=AUTO_RECALL_OPEN_TOP_K if open_request else 10,
@@ -554,6 +564,7 @@ def build_auto_recall(
     is_broad = len(query_terms) <= 2 and not bool(query_terms & _PERSONAL_ANCHORS) and not open_request
     wants_history = bool(query_terms & _HISTORY_WORDS)
     scored: list[tuple[float, dict, dict]] = []
+    standing: list[tuple[float, dict, dict]] = []  # A plan request's preferences (PLAN_PREFERENCES_MAX).
     rejected: list[dict] = []
 
     semantic_ran = retrieval_diagnostics.get("semantic_status") in {"used", "no_matches"}
@@ -576,6 +587,9 @@ def build_auto_recall(
         if not _resource_is_anchored(candidate, query, tier):
             rejected.append({**debug, "reason": "resource_not_anchored"})
             continue
+        if plan_request and str(candidate.get("entity_type") or candidate.get("category") or "") == "preference":
+            standing.append((rank, candidate, {**debug, "standing_preference": True}))
+            continue
         min_score = (AUTO_RECALL_OPEN_MIN_SCORE if open_request and tier != "resource"
                      else AUTO_RECALL_BROAD_MIN_SCORE if is_broad else AUTO_RECALL_MIN_SCORE)
         if _is_weak_description_match(candidate, score, min_score):
@@ -594,6 +608,10 @@ def build_auto_recall(
             if debug["relevance"] < best - AUTO_RECALL_RELATIVE_CUTOFF:
                 rejected.append({**debug, "reason": "far_below_best"})
         scored = [item for item in scored if item[2]["relevance"] >= best - AUTO_RECALL_RELATIVE_CUTOFF]
+    standing.sort(key=lambda item: item[0], reverse=True)
+    for item in standing[PLAN_PREFERENCES_MAX:]:
+        rejected.append({**item[2], "reason": "standing_preference_limit"})
+    scored += standing[:PLAN_PREFERENCES_MAX]
     if not scored:
         trace.update({
             "candidates_seen": len(candidates),
@@ -660,6 +678,7 @@ def build_auto_recall(
         "candidates_seen": len(candidates),
         "selected_count": len(selected),
         "open_request": open_request,
+        "plan_request": plan_request,
         "top_scores": [debug for _score, _cand, debug in scored[:5]],
         "rejected": rejected[:8],
     })
