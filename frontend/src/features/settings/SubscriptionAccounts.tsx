@@ -751,8 +751,7 @@ export default function SubscriptionAccounts(props: SubscriptionAccountsProps) {
             )}
             {active && provider !== 'codex' && !pasteShown && (
               <Button
-                variant="ghost"
-                className="subscription-flow-paste"
+                className="settings-link subscription-flow-paste"
                 onClick={() => setPasting(true)}
               >
                 Didn’t work? Paste the code
