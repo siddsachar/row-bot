@@ -6084,18 +6084,22 @@ def _wrap_with_interrupt_gate(tool, *, always_ask: bool = False, money: bool = F
         refused = refuses_first(dict(kwargs)) if callable(refuses_first) else ""
         if refused:
             return refused, ""
+        # A tool may word its own card for this call: a workspace folder's delete says "Delete folder" and how
+        # much goes with it, on one card.
+        own_words = getattr(sync_target, "row_bot_card", None)
+        words = own_words(dict(kwargs)) if callable(own_words) else None
+        named, question = words if words else (label, "")
         mode = get_approval_mode()
         decision = decision_for_action(mode)
         if decision == "block":
             # Noted as Block's decision, for the activity log.
-            resolve_approval_line({"tool": tool.name, "label": label, "args": kwargs}, approval_mode=mode)
-            return (f"{BLOCKED_PREFIX}'{label}' is unavailable while this "
+            resolve_approval_line({"tool": tool.name, "label": named, "args": kwargs}, approval_mode=mode)
+            return (f"{BLOCKED_PREFIX}'{named}' is unavailable while this "
                     "thread is in Block approval mode. Do NOT retry this "
                     "tool. Inform the user that this action was skipped "
                     "and move on."), ""
         # What the person reads names what was given: an option left unset (None) is not part of the action.
         given = {key: value for key, value in kwargs.items() if value is not None}
-        question = ""
         if tool.name.startswith("mcp_"):
             # An app's tool: its card names the app and the tool's own title, so this says only what is sent,
             # as labelled fields with their own line breaks; never its internal name or an escaped dump (B332).
@@ -6114,7 +6118,7 @@ def _wrap_with_interrupt_gate(tool, *, always_ask: bool = False, money: bool = F
                 args_str = _argument(args[0]) if len(args) == 1 else _argument(args)
                 if given:
                     args_str += ", " + ", ".join(f"{key}={_argument(value)}" for key, value in given.items())
-            description = _enrich_description(tool.name, label, args_str, kwargs)
+            description = _enrich_description(tool.name, named, args_str, kwargs)
         # Outlook's and Google Calendar's own cards name who it goes to and what it says, or the event's time,
         # guests and place; without one, the call's own arguments say whether it reaches other people.
         card = _own_approval_card(tool.name, given)
@@ -6128,7 +6132,7 @@ def _wrap_with_interrupt_gate(tool, *, always_ask: bool = False, money: bool = F
         except Exception:
             external_discovery_active = False
         payload = {
-            "tool": tool.name, "label": label, "description": description,
+            "tool": tool.name, "label": named, "description": description,
             "args": kwargs or (args[0] if args else {}),
             "external_discovery_active": external_discovery_active,
             **({"question": question} if question else {}),
