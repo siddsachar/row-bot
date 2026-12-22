@@ -114,7 +114,8 @@ class _Deletes(CommandPaths):
     def __init__(self, protected: dict[str, str], *, powershell: bool) -> None:
         super().__init__(sorted(protected), self._protected, powershell=powershell)
         self.protected = protected
-        self.hit = ""
+        # The protected folder a path reached, or None: "" is a key too (the root, "/", off Windows).
+        self.hit: str | None = None
         self.moving = False
         # A recursive delete whose target can't be read: refused on Hands-off, said on the card elsewhere.
         self.unread = False
@@ -216,9 +217,9 @@ class _Deletes(CommandPaths):
             candidates.insert(0, (folder or ".", "everything in "))
         for candidate, emptied in candidates:
             for path in self._paths(candidate):
-                self.hit = ""
+                self.hit = None
                 reached, _ends = self._follow(path, places)
-                if reached is Reach.YES and self.hit:
+                if reached is Reach.YES and self.hit is not None:
                     return emptied + self.protected[self.hit]
         return ""
 
