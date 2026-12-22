@@ -292,6 +292,27 @@
   font-size: var(--type-size-label);
   font-weight: var(--weight-semibold);
 }
+.project-text-action {
+  display: inline-flex;
+  gap: 2px;
+  align-items: center;
+  margin-top: var(--space-2);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-link);
+  font: inherit;
+  font-size: var(--type-size-metadata);
+  cursor: pointer;
+}
+.project-text-action:hover {
+  text-decoration: underline;
+}
+.project-text-action:focus-visible {
+  border-radius: 4px;
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
 .project-section-head .input {
   max-width: 220px;
   min-height: 28px;

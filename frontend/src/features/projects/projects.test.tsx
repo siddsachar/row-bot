@@ -267,6 +267,21 @@ it('the Projects index shows when a project was used as the chat list does', asy
   expect(row).not.toHaveTextContent('ago');
 });
 
+it("an empty project's Instructions card offers Add instructions", async () => {
+  const user = userEvent.setup();
+  await setup(
+    (fixture) => {
+      fixture.projectsData.push(project('p-writing', 'Writing'));
+    },
+    { path: '/projects/p-writing' },
+  );
+  const card = await screen.findByRole('region', { name: 'Instructions' });
+  await user.click(
+    within(card).getByRole('button', { name: 'Add instructions' }),
+  );
+  expect(within(card).getByRole('textbox')).toHaveFocus();
+});
+
 it('Undo puts each moved chat back in the project it came from', async () => {
   const user = userEvent.setup();
   const { transport } = await setup(

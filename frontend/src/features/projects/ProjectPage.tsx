@@ -396,9 +396,22 @@ function Instructions({ project }: { project: ProjectView }) {
       ) : project.instructions ? (
         <p className="project-instructions">{project.instructions}</p>
       ) : (
-        <p className="project-empty">
-          What every chat in this project should know or follow.
-        </p>
+        <>
+          <p className="project-empty">
+            What every chat in this project should know or follow.
+          </p>
+          {/* An empty project's one obvious next step, besides the pencil. */}
+          <button
+            type="button"
+            className="project-text-action"
+            onClick={() => {
+              setText('');
+              setEditing(true);
+            }}
+          >
+            Add instructions
+          </button>
+        </>
       )}
     </section>
   );
