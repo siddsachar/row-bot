@@ -185,20 +185,24 @@ def test_a_request_for_a_suggestion_brings_in_the_persons_own_taste(tmp_path, mo
 ])
 def test_a_standing_preference_reaches_a_request_to_find_or_book(tmp_path, monkeypatch, reload_for_data_dir,
                                                                  request_words):
-    """F6 / R10 (12 Dec): "I only travel by train" scored 0.41 against "the cheapest flight to Edinburgh", under the
-    bar, so the flight was searched as if it weren't saved. A plan, booking or purchase brings preferences in at the
-    open bar; other memories keep the usual one."""
+    """F6 / R10: "I only travel by train" scored 0.41 against "the cheapest flight to Edinburgh" (12 Dec), and 0.26 on
+    a new profile (22 Dec), under the bar, so the flight was searched as if it weren't saved. A plan, booking or purchase
+    brings the best two preferences retrieved for it in, whatever their score; other memories keep their bar."""
     kg, policy = _modules(tmp_path, monkeypatch, reload_for_data_dir)
     train = kg.save_entity("preference", "Travel preference", "Only travels by train; doesn't fly.")
+    seat = kg.save_entity("preference", "Seat preference", "Likes a window seat facing forwards.")
+    coffee = kg.save_entity("preference", "Coffee order", "Oat flat white, no sugar.")
     office = kg.save_entity("fact", "Edinburgh office", "The Edinburgh office opens at nine on Fridays.")
-    _meaning(kg, monkeypatch, {train["id"]: 0.56, office["id"]: 0.56}, mean=0.40)
+    _meaning(kg, monkeypatch, {train["id"]: 0.50, seat["id"]: 0.46, coffee["id"]: 0.42, office["id"]: 0.50},
+             mean=0.40)
 
     plain = _recall(policy, "Flights from London to Edinburgh next Friday morning")
     planned = _recall(policy, request_words)
 
     assert plain.selected == [] and any(r["reason"] == "below_threshold" for r in plain.trace["rejected"])
-    assert [m["id"] for m in planned.selected] == [train["id"]], "the preference only; the fact keeps its bar"
+    assert [m["id"] for m in planned.selected] == [train["id"], seat["id"]], "the best two preferences, no fact"
     assert planned.trace["plan_request"] is True
+
 
 def test_a_word_like_suggested_in_a_correction_is_not_a_request(tmp_path, monkeypatch, reload_for_data_dir):
     kg, policy = _modules(tmp_path, monkeypatch, reload_for_data_dir)
