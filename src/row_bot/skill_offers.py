@@ -44,6 +44,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
+from row_bot.refusals import BLOCKED_PREFIX
 from row_bot import file_replace
 from row_bot.data_paths import get_row_bot_data_dir
 
@@ -215,7 +216,7 @@ def _denied(message: Any) -> bool:
     """A step the approval gate or Block mode stopped: never a turn that ended well."""
 
     first = _text(getattr(message, "content", "")).lstrip().split("\n", 1)[0].strip()
-    return first.startswith("BLOCKED:") or (first.startswith("Approval: ") and "did not run" in first)
+    return first.startswith(BLOCKED_PREFIX) or (first.startswith("Approval: ") and "did not run" in first)
 
 
 def _is_person(message: Any) -> bool:

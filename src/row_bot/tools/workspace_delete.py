@@ -21,6 +21,7 @@ import os
 import re
 from pathlib import Path
 
+from row_bot.refusals import BLOCKED_PREFIX
 from row_bot.tools.command_paths import CommandPaths, Reach, command_words
 
 logger = logging.getLogger(__name__)
@@ -464,7 +465,7 @@ def _git_clean_targets(rest: list[str]) -> list[str]:
     return [os.path.join(base, path) if folder else path for path in paths] or [base]
 
 
-UNREAD_DELETE_REFUSAL = ("BLOCKED: Row-Bot can't tell where this delete lands; write the folder's path out in "
+UNREAD_DELETE_REFUSAL = (f"{BLOCKED_PREFIX}Row-Bot can't tell where this delete lands; write the folder's path out in "
                          "full.")
 # On the card under Ask, and for the reviewer under Auto.
 UNREAD_DELETE_RISK = "deletes a folder and all it holds, and where it lands can't be read before it runs"
@@ -482,7 +483,7 @@ def delete_check(command: str, cwd: str | os.PathLike[str] | None = None, *,
     what = deletes.deleted(command, cwd)
     if not what:
         return "", deletes.unread
-    return (f"BLOCKED: this command would delete {what}. Row-Bot never deletes its workspace, the home folder or a "
+    return (f"{BLOCKED_PREFIX}this command would delete {what}. Row-Bot never deletes its workspace, the home folder or a "
             "folder that holds them, at any approval level. Delete the files or folders you mean by name inside "
             "it instead."), deletes.unread
 

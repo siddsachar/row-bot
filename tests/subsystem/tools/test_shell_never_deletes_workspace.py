@@ -238,10 +238,10 @@ def test_the_file_tools_refuse_the_whole_workspace_before_their_card(level, tmp_
 
     for path in (".", str(workspace), str(tmp_path), "sub/../.."):
         result = tools["workspace_delete_file"].invoke({"file_path": path})
-        assert result == "Error: You can't delete the whole workspace; delete the files you mean by name.", path
+        assert result == "BLOCKED: You can't delete the whole workspace; delete the files you mean by name.", path
     result = tools["workspace_move_file"].invoke({"source_path": ".", "destination_path": str(tmp_path / "x")})
 
-    assert result == "Error: You can't move the whole workspace; move the files you mean by name."
+    assert result == "BLOCKED: You can't move the whole workspace; move the files you mean by name."
     assert cards == []
     assert (workspace / "sub" / "a.txt").is_file()
 

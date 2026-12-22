@@ -159,7 +159,7 @@ def test_a_blocked_command_is_refused_at_every_level(tools, monkeypatch, mode):
     # The plain reason (5.6 Shell-b) names what it would delete.
     assert _start(tools, "rm -rf /").startswith("BLOCKED: this command would delete the root of a drive")
     # Its environment counts as part of the command.
-    assert _start(tools, "sh -c \"$TASK\"", env={"TASK": "mkfs /dev/sda1"}).startswith("🚫 BLOCKED")
+    assert _start(tools, "sh -c \"$TASK\"", env={"TASK": "mkfs /dev/sda1"}).startswith("BLOCKED: ")
     assert tools.started == []
 
 

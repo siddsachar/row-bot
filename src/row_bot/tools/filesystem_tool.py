@@ -13,6 +13,7 @@ from langchain_community.tools.file_management.utils import (
 from langchain_core.tools import BaseTool as LangChainTool
 from pydantic import BaseModel, Field
 
+from row_bot.refusals import BLOCKED_PREFIX, is_blocked
 from row_bot import text_files
 from row_bot.data_paths import is_private_data_path
 from row_bot.tools.base import BaseTool
@@ -225,8 +226,8 @@ PRIVATE_DATA_PATH_REFUSAL = (
 # The workspace itself is never deleted or moved away, at any approval level: not by ".", "", its own path or a
 # folder holding it. Its files and folders, named, are.
 _WHOLE_WORKSPACE_REFUSALS = {
-    "file_delete": ("file_path", "Error: You can't delete the whole workspace; delete the files you mean by name."),
-    "move_file": ("source_path", "Error: You can't move the whole workspace; move the files you mean by name."),
+    "file_delete": ("file_path", f"{BLOCKED_PREFIX}You can't delete the whole workspace; delete the files you mean by name."),
+    "move_file": ("source_path", f"{BLOCKED_PREFIX}You can't move the whole workspace; move the files you mean by name."),
 }
 
 
@@ -276,7 +277,7 @@ def outside_workspace_refusal(operation: str, paths: list[Path], *, tool: str = 
     return approval_check(
         payload,
         risks=("reaches files outside the workspace",),
-        blocked_message=f"BLOCKED: {', '.join(names)} is outside the workspace, and this chat is on Block.",
+        blocked_message=f"{BLOCKED_PREFIX}{', '.join(names)} is outside the workspace, and this chat is on Block.",
         cancelled_message="Cancelled: nothing outside the workspace was read or changed.",
     )
 
@@ -391,7 +392,7 @@ def _where_saved(operation: str, result, kwargs: dict, target: Path, root_dir: s
     """
     from row_bot.data_paths import display_path
 
-    if not isinstance(result, str) or result.startswith("Error") or not target.is_file():
+    if not isinstance(result, str) or result.startswith("Error") or is_blocked(result) or not target.is_file():
         return result
     inside = _within(target, root_dir)
     shown = os.path.relpath(target, Path(root_dir).resolve()).replace("\\", "/") if inside else target.name

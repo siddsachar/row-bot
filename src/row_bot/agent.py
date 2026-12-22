@@ -14,6 +14,7 @@ from collections import OrderedDict
 from collections.abc import Iterable, Mapping
 from typing import Any, Iterator
 
+from row_bot.refusals import BLOCKED_PREFIX, is_blocked
 from row_bot.models import get_llm, get_llm_for, get_context_policy, get_context_size, get_current_model, is_model_local, is_cloud_model, is_local_custom_endpoint, get_cloud_provider, set_active_model_override, _active_model_override
 from row_bot.api_keys import apply_keys
 from row_bot.prompts import get_agent_system_prompt, get_chat_only_system_prompt
@@ -6078,7 +6079,7 @@ def _wrap_with_interrupt_gate(tool, *, always_ask: bool = False, money: bool = F
         if decision == "block":
             # Noted as Block's decision, for the activity log.
             resolve_approval_line({"tool": tool.name, "label": label, "args": kwargs}, approval_mode=mode)
-            return (f"BLOCKED: '{label}' is unavailable while this "
+            return (f"{BLOCKED_PREFIX}'{label}' is unavailable while this "
                     "thread is in Block approval mode. Do NOT retry this "
                     "tool. Inform the user that this action was skipped "
                     "and move on."), ""
@@ -8221,7 +8222,7 @@ def _activity_tool_call(request: Any, decisions: list, *, result: Any = None,
         else:
             failed = getattr(result, "status", "success") == "error"
             content = getattr(result, "content", None)
-            blocked = isinstance(content, str) and content.lstrip().startswith(("BLOCKED", "🚫 BLOCKED"))
+            blocked = is_blocked(content)
         call = dict(request.tool_call or {})
         args = call.get("args")
         activity_log.record(activity_log.ToolCall(

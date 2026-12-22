@@ -37,6 +37,7 @@ from typing import Any
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, Field
+from row_bot.refusals import BLOCKED_PREFIX
 from row_bot.approval_policy import normalize_approval_mode
 from row_bot.approval_rules import COMMAND_RISK
 from row_bot.brand import APP_DATA_DIR_ENV, DEFAULT_DATA_DIR_NAME
@@ -424,12 +425,12 @@ _HOME_REFERENCES = re.compile(r"(\$env:userprofile|\$env:home|%userprofile%|\$\{
 # folder further down a path is not the data folder.
 _DATA_DIR_SEGMENT = re.compile(r"(^|[\s\"'=:])" + re.escape(DEFAULT_DATA_DIR_NAME.lower()) + r"($|[/\s\"'*])")
 PRIVATE_DATA_REFUSAL = (
-    "BLOCKED: this command reads Row-Bot's private data folder (conversations, settings, keys), which agents "
+    f"{BLOCKED_PREFIX}this command reads Row-Bot's private data folder (conversations, settings, keys), which agents "
     "can't read. The person can allow it, with approval each time, in Settings › System › Advanced. Connected "
     "MCP servers are used through their tools, never through their configuration files."
 )
 SANDBOX_PRIVATE_DATA_REFUSAL = (
-    "BLOCKED: this command reads Row-Bot's private data folder (conversations, settings, keys), which a sandbox "
+    f"{BLOCKED_PREFIX}this command reads Row-Bot's private data folder (conversations, settings, keys), which a sandbox "
     "never does, whatever its settings say."
 )
 
@@ -450,7 +451,7 @@ _THIS_COMPUTER = re.compile(
     r"|\[::ffff:127\.[\d.]+\]", re.IGNORECASE)
 _CONTAINERS_COMPUTER = re.compile(r"(?<![\w.-])host\.docker\.internal(?![\w-]|\.\w)", re.IGNORECASE)
 OUTSIDE_REFUSAL = (
-    "BLOCKED: this command reaches the Row-Bot this sandbox belongs to, or another of its sandboxes, which a "
+    f"{BLOCKED_PREFIX}this command reaches the Row-Bot this sandbox belongs to, or another of its sandboxes, which a "
     "sandbox never does, whatever anyone approves. Work with what is in this sandbox."
 )
 
@@ -1377,7 +1378,7 @@ class ShellTool(BaseTool):
                 return refused, ""
             mode = normalize_approval_mode(approval_gate.current_approval_mode())
             if mode == "block":
-                return f"BLOCKED: this command reads Row-Bot's private data folder: {command}", ""
+                return f"{BLOCKED_PREFIX}this command reads Row-Bot's private data folder: {command}", ""
             # Asked under Ask; under Auto the reviewer approves it only when the person clearly asked
             # for it; Hands-off allows it (the setting above still has to be on).
             outcome, approval = resolve_approval_line(
@@ -1439,7 +1440,7 @@ class ShellTool(BaseTool):
 
         if classification == "blocked":
             return outside_refusal(command) or workspace_delete_refusal(command) or (
-                f"🚫 BLOCKED: This command matches a blocked pattern and "
+                f"{BLOCKED_PREFIX}This command matches a blocked pattern and "
                 f"cannot be executed: {command}"
             )
         # From the folder this conversation's shell is in now: a relative path counts from there (F5).
@@ -1488,7 +1489,7 @@ class ShellTool(BaseTool):
                 f"{command}"
             ),
             blocked_message=(
-                f"BLOCKED: This command requires approval and cannot run "
+                f"{BLOCKED_PREFIX}This command requires approval and cannot run "
                 f"in Block approval mode: {command}"
             ),
         )
@@ -1587,7 +1588,7 @@ class ShellTool(BaseTool):
         classification = classify_command(whole, self._get_extra_blocked(), cwd=where)
         if classification == "blocked":
             return outside_refusal(whole) or workspace_delete_refusal(whole, where) or (
-                f"🚫 BLOCKED: This command matches a blocked pattern and "
+                f"{BLOCKED_PREFIX}This command matches a blocked pattern and "
                 f"cannot be executed: {command}"
             )
         if classification != "blocked" and is_private_data_path(where):
@@ -1615,7 +1616,7 @@ class ShellTool(BaseTool):
                 f"(conversations, settings, keys): {command}"
             ),
             blocked_message=(
-                f"BLOCKED: This command requires approval and cannot start "
+                f"{BLOCKED_PREFIX}This command requires approval and cannot start "
                 f"in Block approval mode: {command}"
             ),
         )
