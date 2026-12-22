@@ -269,7 +269,7 @@ it('labels Gmail and Calendar access and keeps their actions behind Choose', asy
   expect(screen.getByText('1 of 6 actions')).toBeVisible();
   expect(screen.queryByRole('checkbox', { name: 'Search email' })).toBeNull();
   fireEvent.click(
-    screen.getByRole('button', { name: 'Choose gmail access actions' }),
+    screen.getByRole('button', { name: 'Choose Gmail access actions' }),
   );
   const dialog = screen.getByRole('dialog', { name: 'Gmail access: actions' });
   expect(

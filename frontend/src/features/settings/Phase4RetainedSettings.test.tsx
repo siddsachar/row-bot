@@ -2457,7 +2457,7 @@ it('renders System, Tracker, Accounts, and Utilities controls from one snapshot'
     expect.stringContaining('/auth/overview/personal?'),
   );
   fireEvent.click(
-    screen.getByRole('button', { name: 'Choose x access actions' }),
+    screen.getByRole('button', { name: 'Choose X access actions' }),
   );
   expect(screen.getByText('Search posts')).toBeVisible();
   accounts.unmount();

@@ -5214,7 +5214,7 @@ function AccessSwitch({
       action={
         <Button
           className="settings-link"
-          aria-label={`Choose ${label.toLowerCase()} actions`}
+          aria-label={`Choose ${label} actions`}
           onClick={() => setChoosing(true)}
         >
           Choose
