@@ -24,6 +24,8 @@ from dataclasses import dataclass, field
 from datetime import date
 from typing import Any, Callable
 
+from row_bot.google_content import MEMORY_SOURCE as GOOGLE_SOURCE
+
 logger = logging.getLogger(__name__)
 
 RECONCILE_CANDIDATES = 4  # Saved memories a new fact is compared with.
@@ -417,9 +419,13 @@ def apply(planned: list[tuple[str, NewMemory, dict | None, str]], *, actor: str 
             high_authority=actor == "manual",
         )
         text = value if action == "update" else (target.get("description") or "")
+        # A memory known only from Google that the person (or another source) now states too is theirs from now
+        # on: disconnecting Google no longer deletes it (A1).
+        owned = ({"source": memory.source} if target.get("source") == GOOGLE_SOURCE and memory.source != GOOGLE_SOURCE
+                 else {})
         memory_db.update_memory(target["id"], text, properties=properties,
                                 **({"aliases": aliases} if aliases != (target.get("aliases") or "") else {}),
-                                **strict)
+                                **owned, **strict)
         outcomes.append(Outcome(action, memory, target["id"], target, text))
     return outcomes
 

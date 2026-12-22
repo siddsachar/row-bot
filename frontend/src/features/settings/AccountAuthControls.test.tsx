@@ -366,6 +366,41 @@ it('confirms a disconnect before removing the local sign-in', async () => {
   );
 });
 
+it('deletes what Row-Bot kept from Google on disconnect, its memories too unless kept', async () => {
+  const { controller } = page();
+  const disconnect = async () => {
+    fireEvent.click(
+      await within(row('Google')).findByRole('button', {
+        name: 'Disconnect Google',
+      }),
+    );
+    return screen.getByRole('checkbox', {
+      name: 'Also delete memories saved from Google',
+    });
+  };
+  const choice = await disconnect();
+  expect(choice).toBeChecked();
+  fireEvent.click(screen.getByRole('button', { name: 'Remove sign-in' }));
+  await waitFor(() =>
+    expect(controller.accountAuthCommand).toHaveBeenCalledTimes(1),
+  );
+  expect(controller.accountAuthCommand.mock.calls[0][1]).not.toHaveProperty(
+    'keep_memories',
+  );
+
+  // Keeping them is the person's choice each time; the next disconnect deletes them again.
+  fireEvent.click(await disconnect());
+  fireEvent.click(screen.getByRole('button', { name: 'Remove sign-in' }));
+  await waitFor(() =>
+    expect(controller.accountAuthCommand).toHaveBeenCalledTimes(2),
+  );
+  expect(controller.accountAuthCommand.mock.calls[1][1]).toMatchObject({
+    action: 'disconnect',
+    keep_memories: true,
+  });
+  expect(await disconnect()).toBeChecked();
+});
+
 it('reconnects an expired Google sign-in in the browser', async () => {
   const { controller } = page();
   fireEvent.click(

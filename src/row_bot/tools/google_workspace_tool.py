@@ -18,7 +18,7 @@ from typing import Any, Callable
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, Field
 
-from row_bot import account_tokens, google_mcp
+from row_bot import account_tokens, google_content, google_mcp
 from row_bot.tools import registry
 from row_bot.tools.base import BaseTool, NullMeansUnset
 
@@ -77,7 +77,9 @@ def google_call(product: str, google_tool: str, arguments: dict[str, Any], *, to
     """One call to Google's server for ``product`` on behalf of Row-Bot's ``tool_name``; ``card`` is the tool's own
     arguments, which word the card if Google wants the person to confirm. Raises GoogleError."""
     given = {key: value for key, value in arguments.items() if value is not None}
-    return google_mcp.call(product, google_tool, given, confirm=_confirm(tool_name, given, gated, card))
+    result = google_mcp.call(product, google_tool, given, confirm=_confirm(tool_name, given, gated, card))
+    google_content.note_google_result()  # Google's data is in this chat from now on (A1)
+    return result
 
 
 def result_text(value: Any, *, tool_name: str) -> str:
@@ -367,6 +369,7 @@ def _lookup(product: str, google_tool: str, arguments: dict[str, Any]) -> dict[s
         found = google_mcp.call(product, google_tool, arguments)
     except google_mcp.GoogleError:
         return {}
+    google_content.note_google_result()  # the card shows what Google said
     return found if isinstance(found, dict) else {}
 
 
