@@ -1428,6 +1428,22 @@ def _select_app_port(preferred: int = _PORT, max_tries: int = 50) -> int:
 # ── Server subprocess management ───────────────────────────────────────────
 
 
+def _keep_link_handler(layout: install_layout.InstallLayout) -> None:
+    """Windows: row-bot:// install links reach this install, after background updates too (F14).
+
+    Setup registers them; an install updated in the background since before install links never ran Setup again.
+    ``link_handler`` writes Setup's own command for this install's Row-Bot.exe, and only when no handler works.
+    """
+    if layout.kind is not install_layout.InstallKind.WINDOWS or layout.root is None:
+        return
+    try:
+        from row_bot import link_handler
+
+        link_handler.keep(layout.root / "Row-Bot.exe")
+    except Exception:
+        logger.debug("Could not register row-bot:// install links", exc_info=True)
+
+
 def _verify_install_when_ready(port: int, server: object) -> threading.Thread | None:
     """Clear the install's ``pending_verification`` once this server answers ``/readyz``.
 
@@ -1442,6 +1458,7 @@ def _verify_install_when_ready(port: int, server: object) -> threading.Thread | 
         return None
     if not layout.self_updating:
         return None
+    _keep_link_handler(layout)
     thread = threading.Thread(
         target=install_layout.verify_when_ready,
         args=(layout, port),
