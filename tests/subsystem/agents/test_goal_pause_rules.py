@@ -139,9 +139,9 @@ def test_two_failed_progress_checks_in_a_row_pause_the_goal_and_say_so(goals, no
     assert second.should_continue is False
     assert current["status"] == "paused"
     assert "couldn't check this goal's progress 2 times in a row" in current["last_reason"]
-    assert [(item["title"], item["toast_type"], item["requested"]) for item in notified] == [
-        ("Keep going: handed back", "warning", True)]
-    assert "Migrate the notes" in notified[0]["message"]
+    assert [(item["title"], item["toast_type"], item["requested"], item["conversation_id"])
+            for item in notified] == [("Handed back", "warning", True, "thread")]
+    assert notified[0]["message"].startswith("Migrate the notes · Row-Bot couldn't check its progress")
 
 
 def test_a_working_progress_check_or_resume_starts_the_count_again(goals, notified):
@@ -172,8 +172,8 @@ def test_a_goal_pauses_when_its_token_budget_is_used_and_resume_gives_it_another
     assert decision.should_continue is False
     assert (current["status"], current["last_reason"]) == (
         "paused", "Used its budget of 1,000 tokens. Resume to keep going.")
-    assert [item["title"] for item in notified] == ["Keep going: handed back"]
-    assert "used its budget of 1,000 tokens" in notified[0]["message"]
+    assert [item["title"] for item in notified] == ["Handed back"]
+    assert notified[0]["message"] == "Summarise the inbox · Used its budget of 1,000 tokens. Resume it to keep going."
 
     goals.resume_goal("thread")
     assert judge(goals, "thread", 3, progress="progress").should_continue

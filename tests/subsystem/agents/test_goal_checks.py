@@ -107,8 +107,13 @@ def _turn(goals, number):
 # ── The gate ────────────────────────────────────────────────────────────────
 
 
-def test_goal_update_done_waits_for_the_check_and_exit_0_completes_it(owners):
+def test_goal_update_done_waits_for_the_check_and_exit_0_completes_it(owners, monkeypatch):
     goals, _threads, _commands, checks = owners
+    from row_bot import notifications
+
+    notified: list[tuple[str, str, str]] = []
+    monkeypatch.setattr(notifications, "notify", lambda title, message, *_a, **kw: notified.append(
+        (title, message, kw.get("conversation_id", ""))))
     goal = _start(owners, done_means="The docs build with no broken links")
     assert (goal["done_means"], goal["check_command"]) == ("The docs build with no broken links", "npm test")
 
@@ -133,6 +138,8 @@ def test_goal_update_done_waits_for_the_check_and_exit_0_completes_it(owners):
     assert runner.calls == [("npm test", _runs_in(), "approve")]
     assert runner.timeout == 600, "a check gets a fixed ten minutes"
     assert decision.should_continue is False
+    # One plain notice, about this chat: a window showing the chat shows its row instead.
+    assert notified == [("Done", "Make the docs build · Verified by npm test", CONVERSATION)]
 
 
 def test_a_failed_check_keeps_the_goal_going_with_its_fenced_output(owners):

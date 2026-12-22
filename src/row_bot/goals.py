@@ -845,7 +845,7 @@ def finish_check(goal_id: str, *, state: str, result: Mapping[str, Any],
         done = set_goal_status(goal_id, "completed", reason=f"Verified by `{command}`.", verdict="complete",
                                finish_run_status="completed", expected_revision=revision) or latest
         if done.get("status") == "completed":
-            _notify_goal(done, "Keep going: done", f"is done: verified by `{command}`.")
+            _notify_goal(done, "Done", f"Verified by {command}")
         return GoalContinuationDecision(done, False, reason="check passed", status=str(done.get("status") or ""))
     if state == "error":
         return _pause_for_check(latest, reason or f"Row-Bot couldn't run `{command}`.", revision)
@@ -864,7 +864,7 @@ def _pause_for_check(goal: Mapping[str, Any], reason: str, revision: int) -> Goa
     paused = set_goal_status(str(goal["id"]), "paused", reason=reason, verdict="paused", expected_revision=revision)
     latest = paused or get_goal(str(goal["id"])) or dict(goal)
     if paused:
-        _notify_goal_paused(latest, f"paused: {reason}", warning=True)
+        _notify_goal_paused(latest, reason, warning=True)
     return GoalContinuationDecision(latest, False, reason="check paused the goal", status=str(latest.get("status")))
 
 
@@ -1162,20 +1162,22 @@ def _post_paused_at_start_notice(count: int) -> None:
 
 def _notify_goal_paused(goal: Mapping[str, Any], why: str, *, warning: bool = False) -> None:
     """Tell the person a goal paused by itself (D4), in every open client and on the desktop."""
-    _notify_goal(goal, "Keep going: handed back", why, warning=warning)
+    _notify_goal(goal, "Handed back", why, warning=warning)
 
 
 def _notify_goal(goal: Mapping[str, Any], title: str, why: str, *, warning: bool = False) -> None:
-    """Tell the person what a goal did by itself, in every open client and on the desktop."""
+    """Tell the person what Keep going did by itself: "Done: <what> · Verified by <check>". The
+    in-app notice names its chat, so a window showing that chat shows the row instead (5.6 K1)."""
     try:
         from row_bot.notifications import notify
 
         notify(
             title,
-            f"\u201c{_short_objective(str(goal.get('objective') or ''))}\u201d {why}",
+            f"{_short_objective(str(goal.get('objective') or ''))} \u00b7 {why}",
             toast_type="warning" if warning else "positive",
             source="goals",
             requested=True,
+            conversation_id=str(goal.get("thread_id") or ""),
         )
     except Exception:
         logger.debug("The goal notification was not sent", exc_info=True)
@@ -1284,7 +1286,7 @@ def after_turn(
         )
         goal = paused or get_goal(goal["id"]) or goal
         if paused:
-            _notify_goal_paused(goal, f"paused: Row-Bot couldn't check its progress {failures} times in a row. "
+            _notify_goal_paused(goal, f"Row-Bot couldn't check its progress {failures} times in a row. "
                                       "Resume it to try again.", warning=True)
         return GoalContinuationDecision(goal, False, reason="verifier failing", status=str(goal["status"]))
     verdict, progress, reason, failing_step = _judgement(verifier_result)
@@ -1364,7 +1366,7 @@ def _pause_at_limit(goal: Mapping[str, Any]) -> GoalContinuationDecision | None:
             verdict="paused",
         )
         if paused:
-            _notify_goal_paused(paused, f"used its budget of {budget:,} tokens. Resume it to keep going.")
+            _notify_goal_paused(paused, f"Used its budget of {budget:,} tokens. Resume it to keep going.")
         return GoalContinuationDecision(paused or goal, False, reason="token budget reached", status="paused")
     return None
 
