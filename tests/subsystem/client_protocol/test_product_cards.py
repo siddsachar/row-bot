@@ -186,3 +186,43 @@ def test_an_untitled_product_interface_is_named_by_the_product_not_its_link(monk
     assert steps["title"] == "1. Preheat the oven"
     linked = untitled({"id": "a", "component": "Text", "text": "See [the recipe](https://cook.example/r) first"})
     assert linked["title"] == "See the recipe first"
+
+
+@pytest.mark.parametrize("read_first", [False, True])
+def test_show_me_pictures_in_a_chat_with_products_carries_no_media_turn_note(service, monkeypatch, read_first):
+    """F1: after products are read, "Show me pictures." means their photos, which the card shows. The turn
+    leaves no media tool out, so no note about media tools sends the model off to fetch pictures."""
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    from langchain_core.messages import AIMessage
+
+    from row_bot.tools import registry
+    from tests.helpers.client_platform_fakes import CheckpointCommit, ScriptedAgentStream
+    from tests.subsystem.client_protocol.test_protocol_application import _command
+
+    monkeypatch.setattr(registry, "get_enabled_tools",
+                        lambda: [SimpleNamespace(name=name) for name in ("image_gen", "video_gen", "filesystem")])
+    fake = ScriptedAgentStream((CheckpointCommit((AIMessage(id="answer", content="Here they are."),), "answer"),
+                                ("done", None)))
+    seen = []
+
+    def stream(text, enabled, config, *, stop_event=None):
+        seen.append(config["configurable"].get("app_scope"))
+        yield from fake.stream(text, enabled, config, stop_event=stop_event)
+    service.stream_factory = stream
+    with _client(service) as client:
+        _, headers = bootstrap(client)
+        created = _command(client, headers, "conversation.create", {"title": "Jackets"})
+        conversation = created.json()["conversation_id"]
+        if read_first:
+            _read(conversation)
+        submitted = _command(client, headers, "conversation.submit", {
+            "submission_id": str(uuid4()), "text": "Show me pictures.", "attachment_refs": [],
+            "model_selection": {"provider_id": "fixture", "model_ref": "fixture::model"}},
+            target=conversation, revision=service.get_conversation(conversation)["revision"])
+        assert submitted.status_code == 202, submitted.text
+        assert service.registry.get(submitted.json()["execution_id"]).producer_done.wait(5)
+
+    left_out = (seen[-1] or {}).get("exclude_tools", [])
+    assert left_out == ([] if read_first else ["video_gen"])

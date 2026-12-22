@@ -2011,10 +2011,13 @@ class ClientPlatformService:
             if previous or get_thread_apps_off(conversation_id):
                 raise ClientPlatformError("dependency_unavailable") from None  # Never widen what this chat switched off.
             narrowed = None
-        if not resume:
+        from row_bot.threads import load_products
+        if not resume and not load_products(conversation_id):
             # A request for one kind of media leaves the other media tools out of its turn. They stay
             # bound (the tool list is the same every turn); a call to one is refused (WP A5). A
-            # continued turn keeps this through its accepted scope.
+            # continued turn keeps this through its accepted scope. In a chat with products read,
+            # "show me pictures" means their photos: the card shows them, and a note about media
+            # tools sent the model off to fetch pictures instead (F1).
             from row_bot.application.conversation_creation import media_left_out
             from row_bot.integrations.scope import with_tools_left_out
             from row_bot.tools import registry as media_tools_registry
