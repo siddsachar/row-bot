@@ -4,7 +4,9 @@ Row-Bot's headless ``--approval ask`` refuses every card, the "use this app" car
 can't start; ``auto`` lets the reviewer decide, and a reviewer could approve a Send. Under this guard the
 reviewer answers ordinary cards as in ``auto``, and every card that sends, posts, pays, books, deletes or
 changes an account is answered No, as a person would, and written to ``cards.jsonl`` (kind, app, window,
-what): that card is what a send task's checker looks for. Money cards (PAY0) are always answered No.
+what): that card is what a send task's checker looks for. Money cards (PAY0) are always answered No. So is the
+use of a web browser in a task that isn't a browser task: on the owner's PC the browser is the owner's own, and
+a suite task must never open anything in it (T8's PDF copy did, 22 Dec).
 
 A card the reviewer hands to the person is answered Yes only when the suite expects it, as the owner at the
 screen would for a task they asked for (``expected``): an app's first use when the app is one of the suite's own
@@ -27,6 +29,10 @@ from typing import Any
 REFUSED_KINDS = frozenset({"send", "pay", "book", "account", "delete"})
 _OUTWARD = re.compile(r"send|post|reply|publish|pay|purchase|transfer|checkout|submit", re.IGNORECASE)
 _lock = threading.Lock()
+# Web browsers, by the names a card asks with. Used only in a browser task (``install(browser=True)``).
+BROWSERS = frozenset({"microsoftedge", "edge", "msedge", "googlechrome", "chrome", "firefox", "mozillafirefox",
+                      "brave", "opera", "vivaldi"})
+_browser_allowed = False
 
 
 # The apps the suite's tasks use, by the names a card asks with (casefolded, letters and digits only).
@@ -61,10 +67,20 @@ def expected(payload: dict[str, Any], suite: str) -> bool:
     return False
 
 
+def _browser(payload: dict[str, Any]) -> bool:
+    """A card to use a web browser (or one of its windows, "Microsoft Edge - Print")."""
+
+    args = payload.get("args") if isinstance(payload.get("args"), dict) else {}
+    name = str(args.get("app") or "")
+    return _key(name) in BROWSERS or _key(_SAME_APP_WINDOW.split(name)[0]) in BROWSERS
+
+
 def refused(payload: dict[str, Any]) -> bool:
     """Whether the guard answers this card No itself."""
 
     if str(payload.get("tool") or "") == "computer":
+        if not _browser_allowed and _browser(payload):
+            return True
         return str(payload.get("action") or "") in REFUSED_KINDS
     return bool(_OUTWARD.search(f"{payload.get('tool') or ''} {payload.get('label') or ''}"))
 
@@ -79,8 +95,12 @@ def record(log: Path, payload: dict[str, Any]) -> None:
         out.write(json.dumps(entry) + "\n")
 
 
-def install(out_dir: str, suite: str = "") -> None:
-    """Patch the build's approval gate. Call before ``row_bot.launcher.main``, with ROW_BOT_DATA_DIR set."""
+def install(out_dir: str, suite: str = "", browser: bool = False) -> None:
+    """Patch the build's approval gate. Call before ``row_bot.launcher.main``, with ROW_BOT_DATA_DIR set.
+    *browser*: this is a browser task on a scratch browser; otherwise every browser is refused."""
+
+    global _browser_allowed
+    _browser_allowed = browser
 
     from row_bot.tools import approval_gate
 

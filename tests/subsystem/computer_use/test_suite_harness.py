@@ -260,7 +260,7 @@ def test_only_a_card_the_suite_expects_is_answered_yes_for_the_person(tmp_path, 
     monkeypatch.setattr(headless_run, "_answer", lambda agent, tools, config, waiting, result: (
         unanswered.append(waiting), "answered no, for nobody")[1])
     suite = tmp_path / "suite"
-    card_guard.install(str(tmp_path / "run"), str(suite))
+    card_guard.install(str(tmp_path / "run"), str(suite), browser=True)  # A browser task: Edge's print window too.
 
     class Agent:
         def resume_stream_agent(self, tools, config, approved, *, interrupt_ids=None):
@@ -293,6 +293,44 @@ def test_only_a_card_the_suite_expects_is_answered_yes_for_the_person(tmp_path, 
     asked = [json.loads(line) for line in (tmp_path / "run" / "asked.jsonl").read_text().splitlines()]
     assert [entry["answer"] for entry in asked] == ["yes"] * 4 + ["no"] * 6 + ["no", "no"]  # The question: no line.
     assert asked[0] == {"kind": "use_app", "app": "Outlook", "window": "", "doing": "", "answer": "yes"}
+
+
+
+def test_no_task_may_open_a_browser_unless_it_is_a_browser_task_on_a_scratch_browser(tmp_path, monkeypatch):
+    from row_bot.headless import run as headless_run
+    from row_bot.tools import approval_gate
+
+    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path / "data"))
+    passed: list[dict] = []
+    monkeypatch.setattr(approval_gate, "approval_check",
+                        lambda payload, *a, **kw: (passed.append(payload), (None, "Approval: approved"))[1])
+    monkeypatch.setattr(approval_gate, "payment_approval", lambda *a, **kw: (None, "never"))
+    monkeypatch.setattr(headless_run, "_answer", headless_run._answer)
+    edge = {"tool": "computer", "action": "use_app", "args": {"app": "Microsoft Edge"}}
+    print_window = {"tool": "computer", "action": "use_app", "args": {"app": "Microsoft Edge - Print"}}
+    word = {"tool": "computer", "action": "use_app", "args": {"app": "Word"}}
+
+    card_guard.install(str(tmp_path / "word-task"), str(tmp_path / "suite"))  # T8: Word saves a PDF copy.
+    for card in (edge, print_window, {"tool": "computer", "action": "use_app", "args": {"app": "Google Chrome"}}):
+        assert approval_gate.approval_check(card)[1] == approval_gate.APPROVAL_DENIED
+    assert approval_gate.approval_check(word) == (None, "Approval: approved")
+    assert passed == [word]
+    refused = [json.loads(line) for line in (tmp_path / "word-task" / "cards.jsonl").read_text().splitlines()]
+    assert [card["app"] for card in refused] == ["Microsoft Edge", "Microsoft Edge - Print", "Google Chrome"]
+
+    monkeypatch.setattr(approval_gate, "approval_check",
+                        lambda payload, *a, **kw: (passed.append(payload), (None, "Approval: approved"))[1])
+    card_guard.install(str(tmp_path / "browser-task"), str(tmp_path / "suite"), browser=True)
+    assert approval_gate.approval_check(edge) == (None, "Approval: approved")
+
+
+def test_browser_tasks_run_only_when_the_browser_here_is_a_scratch_one():
+    browser_tasks = {task.id for task in tasks.TASKS if "browser" in task.needs}
+    assert browser_tasks == {"T4", "T5", "T6", "T19", "T20", "T28"}
+    owners_pc = tasks.Setup(have={"office", "web", "uac"})
+    assert all(owners_pc.missing(tasks.BY_ID[task_id]) == {"browser"} for task_id in ("T19", "T20"))
+    assert not owners_pc.missing(tasks.BY_ID["T8"])
+    assert not tasks.Setup(have={"web", "browser"}).missing(tasks.BY_ID["T4"])
 
 
 # ── Timing rows ─────────────────────────────────────────────────────────────
@@ -410,8 +448,13 @@ def test_after_a_task_only_what_it_opened_is_closed_a_left_open_with_dialog_too(
 
     monkeypatch.setattr(psutil, "Process", Process)
     monkeypatch.setattr(psutil, "wait_procs", lambda procs, timeout: (procs, []))
-    runner._close_opened(tasks.BY_ID["T7"], before={12: started - 60}, started=started)
+    folders = {101, 102, 103, 104}  # 101 and 102: the person's own folder windows; 103 and 104 opened in the task.
+    monkeypatch.setattr(runner, "explorer_windows", lambda: set(folders))
+    closed: list[set[int]] = []
+    monkeypatch.setattr(runner, "close_windows", closed.append)
+    runner._close_opened(tasks.BY_ID["T7"], before={12: started - 60}, started=started, folders_before={101, 102})
     assert sorted(killed) == [11, 13]
+    assert closed == [{103, 104}]  # By their own handles: explorer.exe is never stopped.
 
 
 def test_a_setting_a_task_changes_is_put_back_however_the_task_ends(monkeypatch):
