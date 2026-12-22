@@ -2975,9 +2975,9 @@ def _tool_guides_prompt() -> str:
 
 def _small_profile_tool_guides() -> str:
     """The tool guides on a small window (WP A5): one line per guide, read in full with skill_load
-    where the skill bridges are bound; the TASKS and MEMORY guidance in full when those tools are
-    bound. It names every tool group the conversation offers, bound or on demand, so it never
-    changes when a group is first used."""
+    where the skill bridges are bound; the TASKS guidance and a short MEMORY guidance (P1-6b) when
+    those tools are bound. It names every tool group the conversation offers, bound or on demand, so
+    it never changes when a group is first used."""
     from row_bot.prompts import ROOT_TOOL_GUIDES
     from row_bot.skills import get_tool_guide_index
 
