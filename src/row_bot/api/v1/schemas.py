@@ -10168,6 +10168,12 @@ class GenerationActivity(WireModel):
     bytes: int = Field(default=0, ge=0)
 
 
+class GenerationWait(WireModel):
+    """Before a local model's first word: it is loading into memory, or reading the message (P1-6c)."""
+
+    phase: Literal["loading", "reading"]
+
+
 class SandboxAsking(WireModel):
     name: str = Field(min_length=1, max_length=80)
     hint: str = Field(default="", max_length=160)
@@ -10476,6 +10482,7 @@ EVENT_PAYLOADS["media.error"] = MediaError
 EVENT_PAYLOADS["steering.queued"] = SteeringActivity
 EVENT_PAYLOADS["steering.consumed"] = SteeringActivity
 EVENT_PAYLOADS["queue.changed"] = QueueChanged
+EVENT_PAYLOADS["generation.wait"] = GenerationWait
 
 
 class Event(WireModel):
@@ -10509,6 +10516,7 @@ class Event(WireModel):
         "steering.queued",
         "steering.consumed",
         "queue.changed",
+        "generation.wait",
     ]
     payload: dict
 

@@ -124,7 +124,8 @@ tags: []
   say so, and call edit_video with action status and its edit_id to wait.
 - The first edit may ask to download ffmpeg; if the person says no or the
   chat is on Block, say what happened and stop.
-- action frames saves stills (count, or times) as one contact sheet; to look
-  at many pictures or a video's frames, use analyze_image with files and
-  contact_sheet. action save copies a finished edit into the workspace
-  (replacing a file there asks first).
+- To see what happens in a video, when, and what's said, use watch_video.
+  action frames saves stills (count, or times) as one contact sheet; to look
+  at many pictures at once, use analyze_image with files and contact_sheet.
+  action save copies a finished edit into the workspace (replacing a file
+  there asks first).

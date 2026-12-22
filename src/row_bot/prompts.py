@@ -322,6 +322,11 @@ def for_a_command_line_run() -> Iterator[None]:
         _command_line_run = earlier
 
 
+def in_a_command_line_run() -> bool:
+    """Whether ``row-bot run`` is driving this turn."""
+    return _command_line_run
+
+
 def get_agent_system_prompt(*, small_context: bool = False) -> str:
     """Build the agent system prompt with the user's configured identity.
 

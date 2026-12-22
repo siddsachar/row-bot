@@ -590,9 +590,9 @@ def review_settings_update(
         summary = "Restart Row-Bot so it can use the permissions macOS gave it"
     elif (page, field) == ("system", "computer_use.disclosure_acknowledged"):
         summary = (
-            "Accept the reviewed Cua Driver telemetry notice"
+            "Accept the Cua Driver notice"
             if intent["value"]
-            else "Withdraw Cua Driver telemetry acceptance"
+            else "Withdraw acceptance of the Cua Driver notice"
         )
     elif (page, field) == ("system", "tunnel.check"):
         summary = "Check saved ngrok configuration without opening a tunnel"

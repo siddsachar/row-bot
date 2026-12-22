@@ -104,6 +104,15 @@ class CuaResponse:
     error_code: str = ""
 
 
+# Cua's own usage reporting and update check are always off (5.6): set after the copy below, so neither the
+# person's own environment nor Cua's global setting turns them back on. DO_NOT_TRACK wins over Cua's other switches.
+CUA_TELEMETRY_OFF = {
+    "CUA_DRIVER_RS_TELEMETRY_ENABLED": "false",
+    "DO_NOT_TRACK": "1",
+    "CUA_DRIVER_RS_UPDATE_CHECK": "0",
+}
+
+
 def build_cua_environment(
     session_id: str, environ: dict[str, str] | None = None, *, path_prefix: str = "",
 ) -> dict[str, str]:
@@ -119,11 +128,8 @@ def build_cua_environment(
     desktop = {"DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"}
     allowed = common | windows | desktop
     result = {key: str(value) for key, value in source.items() if key in allowed and value is not None}
-    result["CUA_DRIVER_RS_UPDATE_CHECK"] = "0"
+    result.update(CUA_TELEMETRY_OFF)
     result["ROW_BOT_CUA_SESSION_ID"] = str(session_id)
-    for name in ("CUA_DRIVER_EMBEDDED", "CUA_DRIVER_PARENT_LIVENESS_STDIN", "CUA_DRIVER_HOST_BUNDLE_ID",
-                 "CUA_DRIVER_RS_TELEMETRY_ENABLED", "CUA_DRIVER_RS_TELEMETRY_DEBUG"):
-        result.pop(name, None)
     if path_prefix:
         key = next((name for name in ("PATH", "Path") if name in result), "PATH")
         result[key] = path_prefix + (os.pathsep + result[key] if result.get(key) else "")

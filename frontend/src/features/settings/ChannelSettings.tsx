@@ -497,6 +497,21 @@ export default function ChannelSettings({
     };
   }, [load, session, state.refresh, state.active]);
 
+  // An account with one number to choose (SMS1's Twilio numbers): it is picked for the person, and the list
+  // still shows it to change (F7).
+  useEffect(() => {
+    for (const channel of state.page?.items ?? [])
+      for (const field of channel.fields) {
+        const key = `${channel.channel_id}:${field.key}`;
+        if (
+          field.choices?.length === 1 &&
+          field.configured !== true &&
+          state.drafts[key] === undefined
+        )
+          session.setDraft(key, field.choices[0]);
+      }
+  }, [state.page, state.drafts, session]);
+
   const requestReview = async (
     channel: ChannelStatus,
     operation: ChannelOperation,
@@ -838,6 +853,23 @@ export default function ChannelSettings({
     );
   };
 
+  /** Get a pairing code: only once the channel runs, since a code goes to its bot (F5). */
+  const pairButton = (channel: ChannelStatus) => (
+    <div className="stack">
+      <div className="actions">
+        <Button
+          disabled={locked || channel.running !== true}
+          onClick={() => void requestReview(channel, 'pair')}
+        >
+          Get pairing code for {channel.display_name}
+        </Button>
+      </div>
+      {channel.running !== true && (
+        <p className="settings-help">Connect {channel.display_name} first.</p>
+      )}
+    </div>
+  );
+
   /** Fields no guide step fills (a channel without a guide has none). */
   const extraFields = (channel: ChannelStatus) => {
     const guide = CHANNEL_GUIDES[channel.channel_id];
@@ -923,6 +955,7 @@ export default function ChannelSettings({
             {findable && (
               <div className="actions">
                 <Button
+                  variant="primary"
                   disabled={locked}
                   onClick={() => void saveDrafts(channel, finder.fields)}
                 >
@@ -937,14 +970,7 @@ export default function ChannelSettings({
                   <summary>{step.pairInstead.summary}</summary>
                   <div className="stack">
                     <p className="settings-help">{step.pairInstead.text}</p>
-                    <div className="actions">
-                      <Button
-                        disabled={locked}
-                        onClick={() => void requestReview(channel, 'pair')}
-                      >
-                        Get pairing code for {channel.display_name}
-                      </Button>
-                    </div>
+                    {pairButton(channel)}
                   </div>
                 </details>
               )}
@@ -974,6 +1000,14 @@ export default function ChannelSettings({
         state.notes[`${channel.channel_id}:${field.key}`]?.tone === 'danger',
     );
     const running = channel.running === true || linking;
+    // A number still to choose (SMS1): Find leads, and Connect waits beside it (F9).
+    const choosing = (guide ?? []).some(
+      (step) =>
+        step.choicesFrom !== undefined &&
+        step.field !== undefined &&
+        fields.get(step.field)?.configured !== true &&
+        !state.drafts[`${channel.channel_id}:${step.field}`],
+    );
     const more: MenuAction[] = [
       ...(running
         ? [
@@ -1016,7 +1050,7 @@ export default function ChannelSettings({
           >
             {(!running || changes) && (
               <Button
-                variant="primary"
+                variant={choosing ? 'secondary' : 'primary'}
                 // A channel not set up yet can't start until its fields are
                 // saved, so what was entered is enough to connect it.
                 disabled={
@@ -1074,29 +1108,45 @@ export default function ChannelSettings({
     const known = pairing ? fields.get(pairing.known.field) : undefined;
     // Folded under the step that says who the person is (SMS), it isn't a step of its own.
     const pairedInStep = (guide ?? []).some((step) => step.pairInstead);
+    const paired = channel.paired_identities;
+    const knownKey = known ? `${channel.channel_id}:${known.key}` : '';
     if (channel.availability.pairing === 'available' && !pairedInStep)
       steps.push({
         id: 'pair',
         text:
           pairing?.text ??
           'Or approve your account from the chat app: get a code and send it to the bot.',
+        // It worked once someone is paired (F6).
+        done: paired.length > 0,
         children: (
           <div className="stack">
-            <div className="actions">
-              <Button
-                disabled={locked}
-                onClick={() => void requestReview(channel, 'pair')}
-              >
-                Get pairing code for {channel.display_name}
-              </Button>
-            </div>
+            {paired.length > 0 && (
+              <FieldStatus
+                note={{
+                  text: `Paired: ${paired.map((identity) => identity.display_name || 'your account').join(', ')}`,
+                  tone: 'success',
+                }}
+              />
+            )}
+            {pairButton(channel)}
             {pairing && known && (
               <details
                 className="settings-plugin-details"
                 open={known.configured === true || undefined}
               >
                 <summary>{pairing.known.summary}</summary>
-                {fieldEditor(channel, known)}
+                <div className="stack">
+                  {fieldEditor(channel, known)}
+                  {/* Saved right here, not by a button above the fold (F4). */}
+                  <div className="actions">
+                    <Button
+                      disabled={locked || !state.drafts[knownKey]}
+                      onClick={() => void saveDrafts(channel, [known.key])}
+                    >
+                      Save
+                    </Button>
+                  </div>
+                </div>
               </details>
             )}
           </div>
