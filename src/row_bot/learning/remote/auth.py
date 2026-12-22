@@ -19,6 +19,8 @@ environment, short timeouts); tests give it a fake transport.
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import logging
 import threading
@@ -41,6 +43,9 @@ NAMESPACE = "learning"
 SECRET = "hugging_face"
 CLIENT_NAME = "Row-Bot"
 REFRESH_MARGIN_SECONDS = 600.0
+# Hugging Face's answers that refuse this refresh token for good. Anything else (429, 5xx, an unnamed error) is
+# Hugging Face having a problem: nothing is known about the sign-in, so it is kept as it is and tried again.
+REFUSED_REFRESH = frozenset({"invalid_grant", "invalid_token", "invalid_client", "unauthorized_client"})
 TIMEOUT_SECONDS = 20.0
 
 
@@ -78,6 +83,17 @@ def _client(transport: Any = None) -> Any:
 
     return httpx.Client(base_url=ENDPOINT, timeout=TIMEOUT_SECONDS, trust_env=False, transport=transport,
                         headers={"User-Agent": "Row-Bot", "Accept": "application/json"})
+
+
+def _fingerprint(refresh_token: str) -> str:
+    """Which refresh token Hugging Face refused, without keeping it a second time."""
+    return hashlib.sha256(refresh_token.encode("utf-8")).hexdigest()[:32]
+
+
+def _refused(saved: dict[str, Any]) -> bool:
+    """Hugging Face refused the refresh token this sign-in still holds: it needs signing in again."""
+    mark, refresh = str(saved.get("refused_refresh") or ""), str(saved.get("refresh_token") or "")
+    return bool(mark and refresh) and hmac.compare_digest(mark, _fingerprint(refresh))
 
 
 def _error_code(response: Any) -> str:
@@ -276,7 +292,7 @@ class HuggingFaceSignIn:
             if float(saved.get("expires_at") or 0) - self._clock() > max(REFRESH_MARGIN_SECONDS, valid_for):
                 return access
             refresh = str(saved.get("refresh_token") or "")
-            if not refresh:
+            if not refresh or _refused(saved):
                 raise SignInError("expired")
             try:
                 with _client(self._transport) as http:
@@ -286,8 +302,17 @@ class HuggingFaceSignIn:
                 raise SignInError("network") from error
             body = _json(response)
             if response.status_code != 200 or not body.get("access_token"):
-                self._write({key: value for key, value in saved.items() if key in ("client_id", "user")})
-                raise SignInError("expired")
+                # Never wiped: only Hugging Face refusing this very token marks it (the person signs in again);
+                # a 429 or a 5xx keeps everything and is tried again. Another Row-Bot that renewed meanwhile wins.
+                refused = response.status_code in (400, 401) and _error_code(response) in REFUSED_REFRESH
+                current = self._read()
+                if refused and str(current.get("refresh_token") or "") == refresh:
+                    self._write({**current, "refused_refresh": _fingerprint(refresh)})
+                    raise SignInError("expired")
+                if refused and current.get("access_token") and float(current.get("expires_at") or 0) - self._clock() > max(
+                        REFRESH_MARGIN_SECONDS, valid_for):
+                    return str(current["access_token"])
+                raise SignInError("network")
             self._save_tokens(body)
             return str(body["access_token"])
 
@@ -296,7 +321,7 @@ class HuggingFaceSignIn:
             if self._pending is not None:
                 return SignInState("signing_in", code=self._pending[0])
             saved = self._read()
-            if saved.get("access_token"):
+            if saved.get("access_token") and not _refused(saved):
                 return SignInState("signed_in", user=str(saved.get("user") or ""))
             if saved.get("user"):
                 return SignInState("expired", user=str(saved.get("user") or ""), failure=self._failure)
