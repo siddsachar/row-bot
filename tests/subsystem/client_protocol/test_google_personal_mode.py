@@ -153,7 +153,13 @@ def test_a_grant_google_let_the_person_narrow_keeps_what_was_allowed_and_turns_o
         _, headers = bootstrap(local)
         accounts = local.get("/api/v1/settings/snapshot", headers=headers).json()["accounts"]
     assert accounts["gmail"]["authentication_state"] == "connected"
-    assert accounts["calendar"]["authentication_state"] == "not_authenticated"  # Its "Allow Calendar too".
+    assert accounts["calendar"]["authentication_state"] == "not_authenticated"  # Its "Turn on".
+    assert accounts["gmail"]["server_off"] is False
+    monkeypatch.setattr(google_mcp, "_OFF", {"gmail"})  # Google said Gmail's server is off in the project.
+    with local:
+        _, headers = bootstrap(local)
+        accounts = local.get("/api/v1/settings/snapshot", headers=headers).json()["accounts"]
+    assert (accounts["gmail"]["server_off"], accounts["calendar"]["server_off"]) == (True, False)
 
 
 def test_one_sign_in_asks_for_the_products_chosen_and_adding_one_keeps_the_rest_as_they_were(

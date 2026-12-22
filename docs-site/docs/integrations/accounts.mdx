@@ -34,18 +34,20 @@ Row-Bot has no Google sign-in of its own. You make a Google client for your own 
 
 1. **Open Quick setup**: Google's page for a client in **Personal mode**, which works only for your own Google account, so Google doesn't need to verify it and shows no "unverified app" warning. Keep the project Google suggests, **Desktop app** and **Use this client for an AI-powered agent**, agree to Google's policy and choose **Continue**. To sign in from another device, choose **Web application** instead and add the redirect URI the guide shows (see [Sign In From Another Device](#sign-in-from-another-device)).
 2. **Paste the client**: copy the **Client ID** and **Client secret** Google shows into Row-Bot and choose **Save**. They stay in your keychain. A client file you already have works too: **Choose file…** beside **Save**.
-3. **Choose what Row-Bot may use** (Gmail and Calendar unless you choose otherwise), then **Turn on in Google Cloud**: Google's page that turns on the servers for what you chose in your own project. Choose **Enable**.
-4. **Sign in with Google**, then allow what you chose in your browser.
+3. **Turn on in Google Cloud**: Google's page that turns on all of Google's servers for Row-Bot in your own project at once. Choose **Enable**. A server that is on gives Row-Bot no access by itself: only your sign-in does.
+4. **Choose what Row-Bot may use** (Gmail and Calendar unless you choose otherwise), then **Sign in with Google** and allow it in your browser.
 
 Once Google is connected, each product has its own access switch and actions: Row-Bot can search, read and draft email, but sending always asks first; it can see events, and adding, changing or deleting one asks first; it can search, read and add Drive files, edit Docs and Sheets, and add and finish tasks, each change asking first. Sharing a Drive file, moving one to the bin and deleting a task are off until you tick them, and always ask. An event that invites guests, or emails them a change, is yours to approve even under Auto.
 
 When Google's own server wants a step confirmed (sending, sharing, deleting), your yes on Row-Bot's card is that confirmation, for that one step: you're asked once. Where nobody asked you first (under Hands-off, or when Auto's reviewer approved it), Row-Bot asks you on a card of its own. Row-Bot never tells Google to allow anything "always".
 
-Google lets you untick any product when you sign in. Row-Bot then uses only what you allowed: a product left out says **Not in your Google sign-in**, with **Allow** to sign in again with it added. Adding a product is one more sign-in that asks for everything you use.
+Google lets you untick any product when you sign in. Row-Bot then uses only what you allowed: a product left out reads **Off**, with **Turn on**, which opens Google's page to allow it, keeping everything you use. If Google says a product's server is off in your project, its row says so, with **Turn on** for Google's page that turns it on; then choose **Check**.
+
+Google doesn't ask to confirm every step itself: it confirms deleting an event, for example, but not sending an email. Under Hands-off, a step Google doesn't confirm runs without a card, like any other action.
 
 ### Reconnect Google After Updating To 5.6
 
-A sign-in from before 5.6 keeps working for Gmail and Calendar. If Google refuses one of them, Row-Bot says so in words: turn on the servers (step 3) and sign in again. Google's servers also need a client made with **Quick setup** (one with **Use this client for an AI-powered agent**); an older client in Testing needs replacing with one (step 1).
+A sign-in from before 5.6 keeps working for Gmail and Calendar. If their servers aren't on in your project yet, the first time Row-Bot uses one (or you choose **Check**) its row says so, with **Turn on** for Google's page that turns it on. Google's servers also need a client made with **Quick setup** (one with **Use this client for an AI-powered agent**); an older client in Testing needs replacing with one (step 1).
 
 Each Google product has a daily allowance in your own Google project. If it's used up, Row-Bot says so and nothing is changed; it comes back the next day.
 

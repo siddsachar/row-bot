@@ -25,6 +25,7 @@ logger = logging.getLogger(__name__)
 
 PROTOCOL = "2026-07-28"
 _LIMIT = 8 * 1024 * 1024  # The most of one reply read.
+_OFF: set[str] = set()  # Products whose server Google last said is off in the person's project.
 _G = "https://www.googleapis.com/auth/"
 
 
@@ -123,7 +124,8 @@ def enable_link(products: Iterable[str]) -> str:
 
 class GoogleError(RuntimeError):
     """A call that didn't happen, in words for the person and the model. ``code``: ``signed_out`` (sign in again),
-    ``refused`` (Google refused Row-Bot's access to the product), ``quota`` (Google's daily allowance is used up),
+    ``refused`` (Google refused Row-Bot's access to the product), ``off`` (its server is off in the person's Google
+    project), ``quota`` (Google's daily allowance is used up),
     ``unreachable``, ``denied`` (the person said no), ``blocked`` (their admin blocks it) or ``failed``."""
 
     def __init__(self, code: str, words: str):
@@ -149,6 +151,9 @@ def _words(code: str, product: Product) -> str:
                 f"{product.name} server, which needs three things in your Google project: its services turned on "
                 f"({enable_link([product.key])}), a client made for an AI agent (Quick setup, in Settings › Apps › "
                 f"Google), and a sign-in that allowed {product.name}. Reconnect Google there to fix it.")
+    if code == "off":
+        return (f"Google's {product.name} server is off in your Google project. Turn it on ({enable_link([product.key])}"
+                "), then try again: nothing was changed.")
     if code == "quota":
         return (f"Google's daily allowance for {product.name} in your Google project is used up (about 5,000 "
                 "requests a day on Google's free tier). It comes back tomorrow; nothing was changed.")
@@ -239,6 +244,9 @@ def _post(product: Product, method: str, params: dict[str, Any], request_id: int
         raise GoogleError("signed_out", _words("signed_out", product))
     if status == 429 or "RESOURCE_EXHAUSTED" in text or (status == 403 and "quota" in text.lower()):
         raise GoogleError("quota", _words("quota", product))
+    if status == 403 and ("SERVICE_DISABLED" in text or "has not been used in project" in text):
+        _OFF.add(product.key)  # Settings › Apps shows it on the product's row, with the page that turns it on.
+        raise GoogleError("off", _words("off", product))
     if status == 403:
         raise GoogleError("refused", _words("refused", product))
     if status >= 500:
@@ -255,7 +263,22 @@ def _post(product: Product, method: str, params: dict[str, Any], request_id: int
         raise GoogleError("failed", f"Google's {product.name} server refused the request: {said[:300]}".rstrip(": "))
     if status >= 400 or not isinstance(answer.get("result"), dict):
         raise GoogleError("failed", f"Google's {product.name} server refused the request (HTTP {status}).")
+    _OFF.discard(product.key)
     return answer["result"]
+
+
+def servers_off() -> set[str]:
+    """The products whose server Google last said is off in the person's project (until one answers again)."""
+    return set(_OFF)
+
+
+def check_servers(products: Iterable[str]) -> None:
+    """Ask each product's server for its tools, so Settings knows which are off; any other failure says nothing."""
+    for key in chosen(products):
+        try:
+            list_tools(key)
+        except GoogleError:
+            pass
 
 
 def _approval_request(result: dict[str, Any]) -> dict[str, Any] | None:

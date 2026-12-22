@@ -764,12 +764,16 @@ def _check(client, headers, account):
 def test_a_healthy_check_is_what_accounts_reports_until_the_sign_in_changes(tmp_path, monkeypatch, keychain):
     # The access token has not run out, so Check passes without a refresh.
     _google_ready(tmp_path, monkeypatch, token=_google_token(_FUTURE))
+    from row_bot import google_mcp
+    servers: list[set[str]] = []
+    monkeypatch.setattr(google_mcp, "check_servers", lambda products: servers.append(set(products)))
     local, _, _ = client_app()
     with local:
         _, headers = bootstrap(local)
         assert _states(local, headers, "gmail", "calendar") == ("saved_unchecked", "saved_unchecked")
         receipt = _check(local, headers, "google")
         assert receipt["phase"] == "completed"
+        assert servers == [account_tokens.google_granted()]  # Check also asks which of their servers are off.
         assert receipt["snapshot"]["state"] == "connected"
         assert _states(local, headers, "gmail", "calendar") == ("connected", "connected")
         # Anything that replaces the saved sign-in makes it unchecked again.

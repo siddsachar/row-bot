@@ -127,6 +127,22 @@ def test_refused_access_says_what_google_needs_with_the_link_that_turns_it_on(go
     assert google.checks == [], "a refusal of one product is not a lapsed sign-in"
 
 
+def test_a_server_off_in_the_project_is_said_with_its_page_and_remembered_until_it_answers(google, monkeypatch):
+    monkeypatch.setattr(google_mcp, "_OFF", set())
+    google.fail["list_events"] = (403, '{"error": {"code": 403, "message": "Google Calendar MCP API has not been used '
+                                       'in project 12 before or it is disabled.", "status": "PERMISSION_DENIED", '
+                                       '"details": [{"reason": "SERVICE_DISABLED"}]}}')
+
+    with pytest.raises(google_mcp.GoogleError) as raised:
+        google_mcp.call("calendar", "list_events", {"calendarId": "primary"})
+
+    assert raised.value.code == "off"
+    assert "enableapi?apiid=calendarmcp.googleapis.com" in raised.value.words
+    assert google_mcp.servers_off() == {"calendar"}  # Settings › Apps shows it on Calendar's row.
+    google_mcp.check_servers(["gmail", "calendar"])  # Check: it answers now.
+    assert google_mcp.servers_off() == set()
+
+
 @pytest.mark.parametrize("fail", [
     (429, "Too many requests"),
     (403, '{"error": {"status": "RESOURCE_EXHAUSTED", "message": "Quota exceeded for quota metric"}}'),

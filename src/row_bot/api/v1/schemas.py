@@ -1368,6 +1368,8 @@ class AccountSettingsItem(WireModel):
     address: str | None = Field(default=None, max_length=256)
     # X only (N7): each connected account, first added first. Never a token.
     x_accounts: list[XAccountSummary] = Field(default_factory=list, max_length=17)
+    # Google's products only: Google last said this product's server is off in the person's project.
+    server_off: bool = False
 
 
 class AccountSettingsSnapshot(WireModel):

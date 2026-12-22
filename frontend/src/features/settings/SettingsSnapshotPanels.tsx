@@ -5706,13 +5706,31 @@ function GoogleAccount({
         },
         {
           id: 'products',
-          text: 'Choose what Row-Bot may use, then turn on Google’s servers for it in your project.',
-          note: 'Row-Bot reaches Google only through Google’s own servers for these.',
+          text: 'Turn on Google’s servers for Row-Bot in your project: one page, then Enable.',
+          // All of them at once: a server on gives no access by itself, and adding Drive later is then one press.
+          note: 'Row-Bot reaches Google only through them, and only for what you allow when you sign in.',
           done: signedIn(state) && !ended,
-          // The choice first, then the page that turns on what was chosen.
           children: (
-            <>
-              {usable && (
+            <a
+              className="button small connect-step-link"
+              href={googleServicesLink(GOOGLE_PRODUCTS.map(({ key }) => key))}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              Turn on in Google Cloud
+              <ExternalLink size={12} aria-hidden />
+            </a>
+          ),
+        },
+        {
+          id: 'authenticate',
+          text: 'Choose what Row-Bot may use, then sign in with Google and allow it.',
+          note: 'You can turn on more later, from each one’s row.',
+          done: signedIn(state) && !ended,
+          children:
+            usable &&
+            (auth.canSignIn ? (
+              <div className="stack">
                 <div
                   className="settings-choice-grid settings-choice-columns"
                   aria-label="Google products"
@@ -5729,37 +5747,16 @@ function GoogleAccount({
                     </label>
                   ))}
                 </div>
-              )}
-              {asking.length > 0 && (
-                <a
-                  className="button small connect-step-link"
-                  href={googleServicesLink(asking)}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >
-                  Turn on in Google Cloud
-                  <ExternalLink size={12} aria-hidden />
-                </a>
-              )}
-            </>
-          ),
-        },
-        {
-          id: 'authenticate',
-          text: 'Sign in with Google in your browser, and allow what you chose.',
-          done: signedIn(state) && !ended,
-          children:
-            usable &&
-            (auth.canSignIn ? (
-              <div className="action-cluster">
-                <Button
-                  variant={ended && !newClient ? undefined : 'primary'}
-                  className="small"
-                  disabled={auth.locked || !configured || !asking.length}
-                  onClick={() => auth.signInFor(asking)}
-                >
-                  Sign in with Google
-                </Button>
+                <div className="action-cluster">
+                  <Button
+                    variant={ended && !newClient ? undefined : 'primary'}
+                    className="small"
+                    disabled={auth.locked || !configured || !asking.length}
+                    onClick={() => auth.signInFor(asking)}
+                  >
+                    Sign in with Google
+                  </Button>
+                </div>
               </div>
             ) : (
               <p className="muted">{auth.blocked}</p>
@@ -5779,7 +5776,33 @@ function GoogleAccount({
               item.enabled,
           )
           .map((product) =>
-            allowedKeys.includes(product.key) || !signedIn(state) ? (
+            product.item.server_off && allowedKeys.includes(product.key) ? (
+              <SettingsItem
+                key={product.key}
+                sub
+                label={`${product.name} access`}
+                help={product.help}
+                status={
+                  <StatusLine
+                    tone="warning"
+                    action={
+                      <a
+                        className="settings-link"
+                        href={googleServicesLink([product.key])}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        aria-label={`Turn on Google’s ${product.name} server in Google Cloud`}
+                      >
+                        Turn on
+                        <ExternalLink size={12} aria-hidden />
+                      </a>
+                    }
+                  >
+                    {`Google’s ${product.name} server is off in your project. Turn it on, then press Check.`}
+                  </StatusLine>
+                }
+              />
+            ) : allowedKeys.includes(product.key) || !signedIn(state) ? (
               <AccessSwitch
                 key={product.key}
                 mutation={mutation}
@@ -5809,16 +5832,16 @@ function GoogleAccount({
                       auth.canSignIn && (
                         <Button
                           className="settings-link"
-                          aria-label={`Allow ${product.name} in your Google sign-in`}
+                          aria-label={`Turn on ${product.name}: Google asks you to allow it`}
                           disabled={auth.locked || !configured}
                           onClick={() => allow(product.key)}
                         >
-                          Allow
+                          Turn on
                         </Button>
                       )
                     }
                   >
-                    Not in your Google sign-in
+                    Off · Google asks you once to allow it
                   </StatusLine>
                 }
               />

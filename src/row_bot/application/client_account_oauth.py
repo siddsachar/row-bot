@@ -774,6 +774,10 @@ def execute_account_auth(
             # Each check remembers its verdict for Settings › Apps.
             if account == "google":
                 statuses = [account_tokens.check_google()[0]]  # Gmail and Calendar share one sign-in.
+                if statuses[0] in {"valid", "refreshed"}:
+                    from row_bot import google_mcp
+
+                    google_mcp.check_servers(account_tokens.google_granted())  # Which servers are off, per row.
             elif account == "microsoft":
                 statuses = [microsoft_account.check()[0]]  # Outlook's mail and calendar share one sign-in.
             else:

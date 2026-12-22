@@ -587,10 +587,11 @@ it('says which Google products the sign-in left out, and signs in again for one 
   expect(screen.queryByRole('switch', { name: /Calendar access/ })).toBeNull();
   expect(
     screen.getByText('Calendar access').closest('.settings-item, li, div'),
-  ).toHaveTextContent('Not in your Google sign-in');
+  ).toHaveTextContent('Off · Google asks you once to allow it');
+  // One press: Google's own page asks for Drive, with what is allowed now kept.
   fireEvent.click(
     await screen.findByRole('button', {
-      name: 'Allow Drive in your Google sign-in',
+      name: 'Turn on Drive: Google asks you to allow it',
     }),
   );
   await waitFor(() =>
@@ -604,7 +605,7 @@ it('says which Google products the sign-in left out, and signs in again for one 
   );
 });
 
-it('signs in to Google for the products chosen, with the link that turns on their servers (G2)', async () => {
+it('signs in to Google for the products chosen, after one link turns on all of Google’s servers (G2)', async () => {
   const { controller } = page({
     ...accounts,
     gmail: { ...accounts.gmail, authentication_state: 'not_authenticated' },
@@ -623,12 +624,19 @@ it('signs in to Google for the products chosen, with the link that turns on thei
   ).toBeChecked();
   fireEvent.click(within(products).getByRole('checkbox', { name: 'Calendar' }));
   fireEvent.click(within(products).getByRole('checkbox', { name: 'Tasks' }));
-  expect(
-    screen.getByRole('link', { name: /Turn on in Google Cloud/ }),
-  ).toHaveAttribute(
-    'href',
-    'https://console.cloud.google.com/flows/enableapi?apiid=gmailmcp.googleapis.com,gmail.googleapis.com,tasksmcp.googleapis.com',
-  );
+  // Every server at once, whatever is chosen: adding one later is then only a sign-in.
+  const servers = screen
+    .getByRole('link', { name: /Turn on in Google Cloud/ })
+    .getAttribute('href');
+  for (const server of [
+    'gmailmcp',
+    'calendarmcp',
+    'drivemcp',
+    'docsmcp',
+    'sheetsmcp',
+    'tasksmcp',
+  ])
+    expect(servers).toContain(`${server}.googleapis.com`);
   fireEvent.click(screen.getByRole('button', { name: 'Sign in with Google' }));
   await waitFor(() =>
     expect(controller.accountAuthCommand).toHaveBeenCalledWith(
@@ -638,6 +646,32 @@ it('signs in to Google for the products chosen, with the link that turns on thei
         products: ['gmail', 'google_tasks'],
       }),
     ),
+  );
+});
+
+it('says on its row when Google’s server for a product is off, with the page that turns it on (G2)', async () => {
+  page({
+    ...accounts,
+    gmail: { ...accounts.gmail, authentication_state: 'connected' },
+    calendar: {
+      ...accounts.calendar,
+      authentication_state: 'connected',
+      server_off: true,
+    },
+  });
+  expect(
+    await screen.findByRole('switch', { name: /Gmail access/ }),
+  ).toBeVisible();
+  expect(
+    screen.getByText('Calendar access').closest('.settings-item, li, div'),
+  ).toHaveTextContent('Google’s Calendar server is off in your project.');
+  expect(
+    screen.getByRole('link', {
+      name: 'Turn on Google’s Calendar server in Google Cloud',
+    }),
+  ).toHaveAttribute(
+    'href',
+    'https://console.cloud.google.com/flows/enableapi?apiid=calendarmcp.googleapis.com,calendar-json.googleapis.com',
   );
 });
 
@@ -691,7 +725,7 @@ it('says when Google ended a Testing client’s sign-in, and opens the guide (G1
   for (const step of [
     /Open Google’s Quick setup/,
     /Paste the Client ID/,
-    /Sign in with Google in your browser/,
+    /then sign in with Google and allow it/,
   ])
     expect(screen.getByText(step).closest('li')).not.toHaveAttribute(
       'data-done',

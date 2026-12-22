@@ -281,7 +281,7 @@ def test_under_hands_off_google_asks_you_on_a_card_of_its_own(google, monkeypatc
     events = turns.send(f"Email {GUEST} the agenda")
 
     card = _card(events)
-    assert (card["label"], card["question"]) == ("Gmail", "Send this email?")
+    assert (card["label"], card["question"]) == ("Send email", "Send this email?")
     # Who it goes to and what it says, in words, never Google's Markdown for its own client.
     assert f"To: {GUEST}" in card["description"] and "Subject: Agenda" in card["description"]
     assert "Here it is." in card["description"]
