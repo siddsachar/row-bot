@@ -6556,8 +6556,8 @@ LOCAL_MIDDLE_CONTEXT_TOKENS = 131_072
 ON_DEMAND_TOOL_GROUPS = frozenset({"row_bot_status"})
 # Rarely used on any window: offered through tool search (and by name), not bound to every call.
 # Pages, questions, helpers, processes, tasks, memory and web stay bound: Row-Bot uses them unasked. Their
-# follow-ups are bound only once their state exists (STATE_TOOLS), and the waits' list and stop are named in
-# wait_for's result (tools audit WP2); copying and moving a file are on demand too.
+# follow-ups are bound only once their state exists (_state_tools_here, tools audit WP2); copying and moving a
+# file are on demand too.
 # B1: the plain-chat tool block stays within its budget (tests/subsystem/agents/test_default_tool_budget.py).
 RARELY_USED_TOOL_GROUPS = frozenset({
     "row_bot_updater", "custom_tool_builder", "video_editing", "file_delivery", "tracker", "wiki", "goal",
@@ -6652,11 +6652,13 @@ def _sticky_media_for_this_chat(*, small: bool) -> StickyMedia:
 # demand, so "stop it" or "is it done?" is one call. The tool list changes when the first starts and after the
 # last ends (the helper's status and wait join the stop at that same change: tools audit WP2).
 HELPER_TOOLS = frozenset({"agent_stop", "agent_status", "agent_wait"})
-# Tools audit WP2: offered on demand, qwen reached a page's update and a process's check through tool_search, a
-# call more each time. So, like a helper's, they are bound while their state exists: a page's update and read
-# once this chat has a page (one tool-list change), a process's check and stop while it has one on record.
+# Tools audit WP2: offered on demand, qwen reached a page's update, a process's check and a wait's stop through
+# tool_search, a call more each time. So, like a helper's, they are bound while their state exists: a page's
+# update and read once this chat has a page (one tool-list change), a process's check and stop while it has one
+# on record, the waits' list and stop while one waits.
 PAGE_TOOLS = frozenset({"page_update", "page_read"})
 PROCESS_TOOLS = frozenset({"check_process", "stop_process"})
+WAIT_TOOLS = frozenset({"waits", "wait_stop"})
 
 
 def _helper_running_here() -> bool:
@@ -6671,17 +6673,20 @@ def _helper_running_here() -> bool:
 
 
 def _state_tools_here() -> frozenset[str]:
-    """The follow-ups this chat binds because their state exists: a helper running (J6), a page, a process."""
+    """The follow-ups this chat binds because their state exists: a helper running (J6), a page, a process, a
+    wait."""
     thread_id = _current_thread_id_var.get("")
     if not thread_id:
         return frozenset()
-    from row_bot import background_processes, pages
+    from row_bot import background_processes, pages, waits
 
     bound = set(HELPER_TOOLS) if _helper_running_here() else set()
     if pages.list_pages(thread_id):
         bound |= PAGE_TOOLS
     if background_processes.list_processes(thread_id):
         bound |= PROCESS_TOOLS
+    if waits.waiting(thread_id):
+        bound |= WAIT_TOOLS
     return frozenset(bound)
 
 
@@ -7175,8 +7180,8 @@ def get_agent_graph(enabled_tool_names: list[str] | None = None,
     small_profile = _small_context_profile(effective_context)
     defer_to_core = small_profile and normalized_allowlist is None
     # Once this chat makes media its media tools stay bound (M7): one tool-list change, then stable. While
-    # one of its helpers runs, its stop, status and wait are bound too (J6), and so are a page's and a process's
-    # follow-ups once the chat has one (tools audit WP2).
+    # one of its helpers runs, its stop, status and wait are bound too (J6), and so are a page's, a process's and
+    # a wait's follow-ups once the chat has one (tools audit WP2).
     kept_bound = _sticky_media_for_this_chat(small=small_window) if defer_rarely_used else StickyMedia()
     state_tools = _state_tools_here() if defer_rarely_used else frozenset()
     if state_tools:

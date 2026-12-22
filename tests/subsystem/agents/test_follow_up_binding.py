@@ -1,9 +1,11 @@
-"""A page's and a process's follow-ups are one call away once there is something to follow up (tools audit WP2).
+"""A page's, a process's and a wait's follow-ups are one call away once there is something to follow up (tools
+audit WP2).
 
-page_update, page_read, check_process and stop_process are offered on demand in a chat with nothing of theirs;
-once the chat has a page, or a process on record, they are bound, so "add passport to the page" or "is it done
-yet?" is not a tool search first. Another chat's page or process changes nothing. These tests build Row-Bot's
-real tool assembly over its default tools (the plain chat of the B1 budget test); the process is a fake one.
+page_update, page_read, check_process, stop_process, waits and wait_stop are offered on demand in a chat with
+nothing of theirs; once the chat has a page, a process on record or a wait, they are bound, so "add passport to
+the page", "is it done yet?" or "stop that wait" is not a tool search first. Another chat's changes nothing.
+These tests build Row-Bot's real tool assembly over its default tools (the plain chat of the B1 budget test); the
+process is a fake one.
 """
 from __future__ import annotations
 
@@ -16,6 +18,7 @@ pytestmark = [pytest.mark.subsystem, pytest.mark.platform]
 
 PAGE = {"page_update", "page_read"}
 PROCESS = {"check_process", "stop_process"}
+WAIT = {"waits", "wait_stop"}
 
 
 @pytest.fixture
@@ -72,3 +75,28 @@ def test_a_processs_check_and_stop_are_bound_while_this_chat_has_one_on_record(c
 
     assert PROCESS <= set(bound) and not PROCESS & set(on_demand)
     assert not PAGE & set(bound)
+
+
+def _in_half_an_hour():
+    from datetime import datetime, timedelta
+
+    return datetime.now() + timedelta(minutes=30)
+
+
+def test_the_waits_list_and_stop_are_bound_while_this_chat_waits(chat):
+    from row_bot import waits
+
+    bound, on_demand = chat.graph()
+    assert WAIT <= set(on_demand) and not WAIT & set(bound)
+
+    waits.create("another-chat", "time", "a reminder", spec={}, at=_in_half_an_hour())
+    assert WAIT <= set(chat.graph()[1])  # another chat's wait changes nothing here
+
+    wait = waits.create(chat.thread_id, "time", "ask about the stretch", spec={}, at=_in_half_an_hour())
+    bound, on_demand = chat.graph()
+    assert WAIT <= set(bound) and not WAIT & set(on_demand)
+
+    waits.stop(wait["id"])
+    bound, on_demand = chat.graph()
+
+    assert WAIT <= set(on_demand) and not WAIT & set(bound)  # nothing waits: back to on demand
