@@ -18,7 +18,6 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from langchain_core.utils.function_calling import convert_to_openai_tool
 
 from tests.helpers.snapshots import assert_matches_snapshot
 
@@ -44,7 +43,10 @@ MODEL = "anthropic:claude-test"
 
 
 def _chars(tool) -> int:
-    return len(json.dumps(convert_to_openai_tool(tool), ensure_ascii=False, sort_keys=True))
+    """A tool's size as the provider is sent it."""
+    from row_bot.providers.tool_schema import provider_tool
+
+    return len(json.dumps(provider_tool(tool), ensure_ascii=False, sort_keys=True))
 
 
 class PlainChat:

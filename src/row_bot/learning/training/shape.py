@@ -381,9 +381,10 @@ def _bridge(records: Sequence[Any], context: int) -> tuple[Any, Any]:
 
 
 def _openai_tool(tool: Any) -> dict[str, Any]:
-    from langchain_core.utils.function_calling import convert_to_openai_tool
+    """A tool as serving sends it to the provider."""
+    from row_bot.providers.tool_schema import provider_tool
 
-    return dict(convert_to_openai_tool(tool))
+    return provider_tool(tool)
 
 
 def _record(name: str, description: str, schema: Mapping[str, Any], envelope: Envelope) -> Any:
