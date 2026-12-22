@@ -680,6 +680,7 @@ async def _consume_stream_events(
     min_update_chars: int = 40,
 ) -> _AgentTurn:
     from row_bot.channels.agent_output import assemble_agent_answer
+    from row_bot.channels.media_capture import left_out_note
 
     stream_active = bool(use_stream and callbacks.start_stream and callbacks.update_stream)
     used_vision = False
@@ -719,6 +720,9 @@ async def _consume_stream_events(
                 async for event_type, payload in events:
                     _track_generated_media(event_type, payload)
                     yield event_type, payload
+            note = left_out_note(config)
+            if note:
+                yield "token", note
 
         delivery = await consumer.consume_events(_tracked_events())
         if delivery.error == "cancelled":
@@ -749,6 +753,7 @@ async def _consume_stream_events(
                 answer_tokens.append(f"\nWarning: Error: {payload}")
             elif event_type == "done" and payload and not answer_tokens:
                 answer_tokens.append(str(payload))
+        answer_tokens.append(left_out_note(config))
         answer = assemble_agent_answer("".join(answer_tokens), tool_reports).strip()
 
     if not answer and not interrupt_data:
@@ -795,8 +800,8 @@ def _capture_generated_files(
     files: list[str] = []
     try:
         from row_bot.channels.media_capture import (
-            grab_generated_image,
-            grab_generated_video,
+            grab_generated_images,
+            grab_generated_videos,
             grab_vision_capture,
         )
 
@@ -805,13 +810,9 @@ def _capture_generated_files(
             if image:
                 files.append(_save_channel_output(image, "vision.png"))
         if used_image_gen:
-            image = grab_generated_image(config)
-            if image:
-                files.append(_save_channel_output(image, "generated-image.png"))
+            files.extend(_save_channel_output(image, "generated-image.png") for image in grab_generated_images(config))
         if used_video_gen:
-            video_path = grab_generated_video(config)
-            if video_path:
-                files.append(str(video_path))
+            files.extend(grab_generated_videos(config))
     except Exception:
         log.debug("Plugin channel media capture skipped", exc_info=True)
     return files

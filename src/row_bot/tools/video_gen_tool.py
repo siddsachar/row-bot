@@ -58,7 +58,7 @@ from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, Field
 
 from row_bot.tools.base import BaseTool
-from row_bot.tool_outputs import ConversationSlots
+from row_bot.tool_outputs import ConversationLists
 from row_bot.tools import registry
 
 logger = logging.getLogger(__name__)
@@ -340,7 +340,7 @@ def _normalize_xai_params(
 # ── Side-channel for generated videos ────────────────────────────────────
 # Outside a client turn's caches (a chat app's turn, Designer), the video is kept under its conversation and only
 # that conversation takes it (R17). {path, filename, provider, model, duration, mode}
-_last_generated_videos = ConversationSlots()
+_last_generated_videos = ConversationLists()
 _strict_output: contextvars.ContextVar[tuple[str, Callable[[], None], Callable[[bytes], str]] | None] = contextvars.ContextVar(
     "strict_video_generation_output", default=None)
 
@@ -410,6 +410,17 @@ def get_and_clear_last_video(thread_id: str | None = None) -> dict | None:
         caches.pending_video = None
         return vid
     return _last_generated_videos.take(thread_id)
+
+
+def take_made_videos(thread_id: str) -> list[dict]:
+    """Every clip *thread_id*'s tools made outside a client turn's caches (a chat app's turn), oldest first,
+    removed (R17)."""
+    return _last_generated_videos.take_all(thread_id)
+
+
+def made_videos_left_out(thread_id: str) -> int:
+    """How many clips *thread_id*'s turn made past what its reply carries (R17)."""
+    return _last_generated_videos.left_out(thread_id)
 
 
 # ── Provider resolution ──────────────────────────────────────────────────
