@@ -763,7 +763,7 @@ def shell_argv(command: str, *, report_cwd: bool = True) -> list[str]:
 
 
 # On the card when a recursive delete's target can't be read (5.6 Shell-b).
-_UNREAD_DELETE_LINE = "\nWhere this delete lands couldn't be read before it runs."
+_UNREAD_DELETE_LINE = "\nRow-Bot can't tell which folder this deletes."
 
 
 def _unread_delete_refusal(unread: bool) -> str:
