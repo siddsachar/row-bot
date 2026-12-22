@@ -5193,6 +5193,9 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
     if "steering fixture" in text:
         yield from steering_stream(config, stop_event=stop_event)
         return
+    if "model wait fixture" in text:
+        yield from silent_wait_stream(config, stop_event=stop_event, phase="loading")
+        return
     if "silent wait fixture" in text:
         yield from silent_wait_stream(config, stop_event=stop_event)
         return
@@ -5267,14 +5270,21 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
         call["quiesced"] = True
 
 
-def silent_wait_stream(config: dict, *, stop_event=None):
-    """A local model's first wait (launch P1-6): nothing at all comes back until the spec releases it."""
+def silent_wait_stream(config: dict, *, stop_event=None, phase: str = ""):
+    """A local model's first wait (launch P1-6): nothing at all comes back until the spec releases it. With a
+    ``phase``, the model's server says what the wait is first, as Row-Bot's model wait does (P1-6c)."""
     from row_bot.threads import append_checkpoint_messages, get_latest_checkpoint_revision
     call = predecessor._record("submit", config, "silent-wait")
     try:
+        said = 0.0
         while not predecessor._barriers[call["barrier_id"]].wait(0.05):
             if stop_event is not None and stop_event.is_set():
                 return
+            if phase and time.monotonic() - said >= 1.0:  # said again while it lasts, as the model wait is
+                from row_bot.application.client_platform import client_platform_service
+                client_platform_service.projection.publish(call["conversation_id"], "generation.wait",
+                                                           {"phase": phase})
+                said = time.monotonic()
         text = "Loaded and read; here is the answer."
         native = fixture_id("silent-wait-final:" + call["generation_id"])
         append_checkpoint_messages(call["conversation_id"], [AIMessage(id=native, content=text)])
