@@ -14,6 +14,8 @@ from collections import OrderedDict
 from collections.abc import Iterable, Mapping
 from typing import Any, Iterator
 
+from langchain_core.runnables import RunnableConfig
+
 from row_bot.refusals import BLOCKED_PREFIX, is_blocked
 from row_bot.models import get_llm, get_llm_for, get_context_policy, get_context_size, get_current_model, is_model_local, is_cloud_model, is_local_custom_endpoint, get_cloud_provider, set_active_model_override, _active_model_override
 from row_bot.api_keys import apply_keys
@@ -4979,7 +4981,9 @@ def _continues_after_empty_reply(state: Mapping[str, Any]) -> AIMessage | None:
     return last.model_copy(update={"additional_kwargs": {**(last.additional_kwargs or {}), EMPTY_REPLY_KEY: True}})
 
 
-def _post_model_hook(state: dict, config: dict | None = None) -> Any:
+# LangGraph passes the hooks their config only when it is typed RunnableConfig; typed otherwise, config was None and
+# the request was built with no thread, so the browser or computer picture never went with it.
+def _post_model_hook(state: dict, config: RunnableConfig | None = None) -> Any:
     """After each model call: charge the turn's budget, then go on after a progress line that ended the reply,
     or after an empty reply to a tool result."""
     update = post_model_budget_hook(state, config)
@@ -5011,7 +5015,7 @@ def _with_progress_note(messages: list, conversation: list) -> list:
                                     additional_kwargs={"ephemeral": True, "row_bot_note": "progress"})]
 
 
-def _pre_model_trim(state: dict, config: dict | None = None) -> dict:
+def _pre_model_trim(state: dict, config: RunnableConfig | None = None) -> dict:
     """Prepare every Agent model/tool-loop call through one accounting path."""
     from row_bot.runtime.executions import current_execution, generation_registry
     execution = current_execution()
