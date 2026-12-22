@@ -527,6 +527,46 @@ it("a project's board puts its coordinator first and stops a working chat (5.6 P
   expect(stopOther).toHaveBeenCalledWith(working.id);
 });
 
+it("a project's board shows a chat writing its reply as Working, and one asking as Waiting for you (5.6 P10)", async () => {
+  const generation = (id: string, status: 'running' | 'waiting_approval') => ({
+    execution_id: `execution-${id}`,
+    conversation_id: id,
+    generation_id: `generation-${id}`,
+    pass_id: `pass-${id}`,
+    segment_id: null,
+    status,
+    revision: '1',
+    cancel_requested: false,
+    quiesced: false,
+    cleanup_complete: false,
+    external_outcome: 'not_applicable' as const,
+    approval_id: null,
+    can_stop: true,
+  });
+  const { transport } = await setup(
+    (fixture) => {
+      fixture.projectsData.push(project('p-writing', 'Writing', 2));
+      const [, writing, asking] = fixture.conversations;
+      writing.project_id = 'p-writing';
+      asking.project_id = 'p-writing';
+      // A started chat writing its reply: no agent work, only its generation.
+      writing.generation_state = [generation(writing.id, 'running')];
+      asking.generation_state = [generation(asking.id, 'waiting_approval')];
+    },
+    { path: '/projects/p-writing' },
+  );
+  const [, writing, asking] = transport.conversations;
+  const chats = await screen.findByRole('region', { name: 'Chats' });
+  const row = (title: string) =>
+    within(chats)
+      .getByRole('link', { name: new RegExp(`^${title}`) })
+      .closest('li')!;
+  await waitFor(() =>
+    expect(within(row(writing.title)).getByText('Working')).toBeVisible(),
+  );
+  expect(within(row(asking.title)).getByText('Waiting for you')).toBeVisible();
+});
+
 it('deletes a project keeping its chats unless asked, and Undo brings it back', async () => {
   const user = userEvent.setup();
   const { transport, nav } = await setup(

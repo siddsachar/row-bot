@@ -268,6 +268,15 @@ function ProjectChats({
       );
   }, [chats.rows, filter, coordinator]);
   const waiting = useWaitingResults(coordinator);
+  // While a chat works, the board reads again every few seconds, so it shows
+  // each one finishing even if no live update arrives (as the sidebar does).
+  const busy = chats.rows.some((row) => boardState(row) !== null);
+  const { reload } = chats;
+  useEffect(() => {
+    if (!busy) return;
+    const timer = setInterval(reload, 5000);
+    return () => clearInterval(timer);
+  }, [busy, reload]);
   const stop = async (row: ConversationView) => {
     try {
       await controller.stopOther(row.id);
@@ -411,8 +420,21 @@ function ProjectChats({
 
 /** What a chat on the board is doing: working, waiting for the person, or nothing to show. */
 function boardState(row: ConversationView): AgentState | null {
-  if (row.activity_state === 'active') return 'working';
-  if (row.activity_state === 'attention') return 'waiting';
+  // A reply being written is in generation_state, as the sidebar reads it;
+  // agent work is in activity_state.
+  const live = (row.generation_state ?? []).filter((item) => !item.quiesced);
+  if (
+    live.some((item) => item.status === 'waiting_approval') ||
+    row.activity_state === 'attention'
+  )
+    return 'waiting';
+  if (
+    live.some(
+      (item) => item.status === 'running' || item.status === 'stopping',
+    ) ||
+    row.activity_state === 'active'
+  )
+    return 'working';
   return null;
 }
 

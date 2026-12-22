@@ -421,6 +421,11 @@ def test_run_from_one_chat_makes_the_projects_coordinator_once(service):
         coordinator = made.json()["conversation_id"]
         opened = client.get(f"/api/v1/conversations/{coordinator}", headers=headers).json()
         assert (opened["title"], opened["project_id"]) == ("Writing coordinator", writing["id"])
+        # Its first message names a plain chat, but the coordinator keeps its role's name.
+        from row_bot.application.conversation_naming import name_first_message
+        name_first_message(coordinator, "Coordinate this: a short essay on tides in three sections")
+        opened = client.get(f"/api/v1/conversations/{coordinator}", headers=headers).json()
+        assert opened["title"] == "Writing coordinator"
         listed = client.get("/api/v1/projects", headers=headers).json()["items"]
         assert [item["coordinator_id"] for item in listed] == [coordinator]
 

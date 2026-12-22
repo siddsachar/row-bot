@@ -1483,6 +1483,8 @@ class ClientPlatformService:
                 chat_project_id=project_id,
                 model_override=starts.model_ref,
                 approval_mode=starts.approval_mode,
+                # A coordinator keeps its role's name: its first message never renames it (P9).
+                **({"name_source": threads.THREAD_NAME_SOURCE_MANUAL} if coordinator else {}),
             )
             bind_default_folder(conversation_id, starts.workspace_id)
             if coordinator:
