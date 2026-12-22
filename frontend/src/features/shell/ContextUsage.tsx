@@ -69,6 +69,7 @@ const PARTS = [
   ['instructions', "Row-Bot's instructions"],
   ['tools', 'Tools'],
   ['skills', 'Skills and guides'],
+  ['project', 'Project instructions'],
   ['memory', 'Memories'],
   ['conversation', 'Conversation'],
 ] as const;
@@ -80,7 +81,8 @@ function share(value: number, total: number) {
 
 /**
  * What fills the context after the last reply: Row-Bot's instructions, the
- * tools, skills and guides, memories and the conversation, as a thin bar and
+ * tools, skills and guides, a project's instructions, memories and the
+ * conversation, as a thin bar and
  * one row each. Estimates, counted once a reply settles; empty parts are left
  * out. A live count past that reply marks the parts "As of the last reply".
  */
@@ -94,7 +96,7 @@ export function ContextBreakdownSection({
   const parts = PARTS.map(([key, label]) => ({
     key,
     label: key === 'tools' ? `${label} (${breakdown.tool_count})` : label,
-    value: breakdown[key],
+    value: breakdown[key] ?? 0,
   })).filter((part) => part.value > 0);
   const total = parts.reduce((sum, part) => sum + part.value, 0);
   if (total <= 0) return null;

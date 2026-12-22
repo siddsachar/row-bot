@@ -1577,6 +1577,7 @@ def _account(
     callback_url: str | None = None,
     address: str | None = None,
     x_accounts: list[dict[str, str]] | None = None,
+    server_off: bool = False,
 ) -> dict[str, Any]:
     return {
         "account_id": account_id,
@@ -1591,6 +1592,7 @@ def _account(
         "callback_url": callback_url,
         "address": address,
         "x_accounts": x_accounts or [],
+        "server_off": server_off,
     }
 
 
@@ -1638,6 +1640,7 @@ def _accounts(
     google_state = account_tokens.state("google")
     # Google lets the person untick Gmail or Calendar: the one not allowed reads as not signed in.
     google_granted = account_tokens.google_granted()
+    google_off = google_mcp.servers_off()  # Each shows on its row, with the page that turns it on.
 
     def _google(tool: str) -> str:
         signed_in = google_state in {"connected", "saved_unchecked"}
@@ -1679,6 +1682,7 @@ def _accounts(
             configured=google_client,
             authentication_state=_google("gmail"),
             operations=gmail_ops,
+            server_off="gmail" in google_off,
         ),
         "calendar": _account(
             account_id="calendar",
@@ -1686,6 +1690,7 @@ def _accounts(
             configured=google_client,
             authentication_state=_google("calendar"),
             operations=calendar_ops,
+            server_off="calendar" in google_off,
         ),
         # Google's other products: their actions are Google MCP tools, the risky ones off until chosen.
         **{
@@ -1694,6 +1699,7 @@ def _accounts(
                 enabled=_enabled(product, tools, registered),
                 configured=google_client,
                 authentication_state=_google(product),
+                server_off=product in google_off,
                 operations=[
                     name
                     for name in _strings(

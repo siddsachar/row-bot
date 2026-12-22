@@ -18,6 +18,8 @@ import {
   Code2,
   FileText,
   FlaskConical,
+  FolderInput,
+  SlidersHorizontal,
   HatGlasses,
   Home,
   Hourglass,
@@ -89,6 +91,10 @@ import {
 import { absoluteTime, ariaKeyShortcut } from '../../ui/format';
 import { useLearningChatMenu } from '../learning/chat-learning';
 import { sandboxesOpenHere } from '../settings/TryInSandbox';
+import NavProjects, { chatDragProps } from '../projects/NavProjects';
+import { ProjectDot } from '../projects/ProjectMark';
+import { useProjectActions } from '../projects/project-actions';
+import { useProjects } from '../projects/projects-store';
 
 const PREVIEW_COUNT = 10;
 const PINNED_PREVIEW_COUNT = 5;
@@ -426,6 +432,8 @@ export default function Navigation({
   );
   const sectionId = useId();
   const sectionHeadingId = `${sectionId}-heading`;
+  const projects = useProjects(backgroundReady);
+  const projectActions = useProjectActions();
   // A type filter lists that type from the server, older matches included.
   const group = type === 'all' ? null : TYPE_GROUPS[type];
   useEffect(() => {
@@ -669,6 +677,7 @@ export default function Navigation({
         ? { label: 'Activity status unavailable', spin: false, attention: true }
         : observed;
     const timestamp = shortTime(conversation.updated_at, now);
+    const project = projects.byId(conversation.project_id);
     return (
       <li
         key={conversation.id}
@@ -678,8 +687,9 @@ export default function Navigation({
         }
       >
         {heading && <h4 className="nav-date-heading">{heading}</h4>}
-        <Hint label={title}>
+        <Hint label={project ? `${title} · ${project.name}` : title}>
           <Button
+            {...chatDragProps(conversation)}
             variant="ghost"
             className="nav-conversation-link"
             aria-label={
@@ -723,6 +733,7 @@ export default function Navigation({
             )}
             <span className="nav-conversation-text">
               <span className="conversation-title">{title}</span>
+              {project && <ProjectDot colour={project.colour} />}
               {timestamp && (
                 <time
                   className="nav-conversation-date"
@@ -772,6 +783,40 @@ export default function Navigation({
                 icon: <PencilLine size={16} />,
                 onSelect: () => openActions(conversation),
               },
+              ...(conversation.incognito
+                ? []
+                : [
+                    {
+                      label: 'Move to project…',
+                      icon: <FolderInput size={16} />,
+                      onSelect: (opener: HTMLButtonElement | null) =>
+                        projectActions.moveChats(
+                          [
+                            {
+                              id: conversation.id,
+                              title,
+                              project_id: conversation.project_id,
+                            },
+                          ],
+                          opener,
+                        ),
+                    },
+                  ]),
+              // In a project: this chat's settings become what its new chats start with (5.6 P3).
+              ...(project && !project.archived && !conversation.incognito
+                ? [
+                    {
+                      label: "Use this chat's settings for new chats",
+                      description: `Model, agent, approval and code folder, for new chats in ${project.name}`,
+                      icon: <SlidersHorizontal size={16} />,
+                      onSelect: () =>
+                        void projectActions.adoptChatSettings(
+                          project,
+                          conversation.id,
+                        ),
+                    },
+                  ]
+                : []),
               incognitoAction(conversation, turnIncognito),
               {
                 label: 'Export as Markdown',
@@ -999,6 +1044,7 @@ export default function Navigation({
         conversations={state.conversations}
         onNavigate={openRoute}
       />
+      <NavProjects onOpen={() => overlay.close()} />
       <div className="nav-section-header">
         <Button
           id={sectionHeadingId}

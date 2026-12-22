@@ -107,7 +107,10 @@ def folders(tmp_path, monkeypatch):
     """--scratch and --out, and the process environment put back after the script changes it."""
 
     for name in ("ROW_BOT_DESKTOP_NOTIFICATIONS", "ROW_BOT_AUTO_START_OLLAMA"):
-        monkeypatch.delenv(name, raising=False)
+        # setenv first: delenv records nothing for a name that isn't set, and the script sets these itself, so
+        # without it they outlived the test (later tests on the worker saw desktop notifications off).
+        monkeypatch.setenv(name, "")
+        monkeypatch.delenv(name)
     import os
 
     monkeypatch.setenv("ROW_BOT_DATA_DIR", os.environ["ROW_BOT_DATA_DIR"])

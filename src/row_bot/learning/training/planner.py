@@ -212,8 +212,9 @@ class Planner:
                 return cached  # counted meanwhile
             if not self.jobs.store.exists():
                 return cached
-            recipe = self.recipe()
             try:
+                # The Hugging Face recipe needs the chosen model, which can go while a count waits (no_model).
+                recipe = self.recipe()
                 compiled = dataset_module.compile_dataset(self.jobs.store, recipe, lookup=self._lookup,
                                                           workspace_roots=self._roots(), refresh_vault=False)
             except dataset_module.DatasetError:
@@ -243,6 +244,14 @@ class Planner:
             self._count_started = float(self.clock())
             self._counting = threading.Thread(target=self._count, name="learning-examples-count", daemon=True)
             self._counting.start()
+
+    def wait_for_count(self, timeout: float) -> bool:
+        """Row-Bot is quitting: wait up to ``timeout`` seconds for a count under way; True when none is left."""
+
+        thread = self._counting
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(timeout)
+        return not self.counting()
 
     def _count(self) -> None:
         try:

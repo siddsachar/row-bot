@@ -1,7 +1,12 @@
 """Computer use: Row-Bot works in an app on this computer with the real mouse and keyboard, in view.
 
 One session at a time (there is one mouse): it belongs to the chat whose turn
-is using the computer and ends with that turn. The session:
+is using the computer and ends with that turn. While the turn does other work
+(a tool that isn't ``computer`` still running after ``OTHER_WORK_SECONDS``, or
+the person's hand on the mouse when Row-Bot hasn't used it for
+``ASIDE_SECONDS``) it is set aside: the Stop bar goes, the
+person's input isn't watched and nothing says Row-Bot is using the computer;
+the next ``computer`` call takes it up again, with no new card. The session:
 
 - brings the chosen window to the front and acts on it with real input
   (Cua Driver's foreground delivery), one action at a time;
@@ -139,6 +144,11 @@ def _stop_turn(thread_id: str) -> None:
     client_platform_service.stop_conversation(thread_id)
 
 
+# How Cua says a read ran out of time: 0.20's "timed out after 4s", 0.64's "timeout budget ran out" for the controls
+# and "did not finish within 4s" for the picture.
+_TIMED_OUT = ("timed out", "timeout budget", "did not finish within")
+
+
 @dataclass
 class _Session:
     thread_id: str
@@ -152,7 +162,7 @@ class _Session:
     # The window the chosen one belongs to (a dialog's), or 0.
     owner: int = 0
     live: tuple[bytes, float] | None = None
-    state: str = "working"  # working | waiting_approval | waiting_person | paused
+    state: str = "working"  # working | waiting_approval | waiting_person | paused | aside
     doing: str = ""
     # The app an approval asks about: it has no picture yet, and the last app's isn't it.
     asking: str = ""
@@ -176,6 +186,8 @@ class _Session:
     # A browser titled as a Row-Bot page whose address couldn't be read: it may be this Row-Bot, so its
     # approval cards are never decided from here (R15).
     maybe_own: bool = False
+    # Apps Row-Bot started itself in this run (open_app on an app that wasn't open): it closes them when done.
+    started: set[str] = field(default_factory=set)
     # The person pressed Stop or Esc: the pill says so when the run ends.
     stopped: bool = False
     # "Show again", after the run: a look at its window, not a run of its own.
@@ -184,6 +196,9 @@ class _Session:
     front_told: bool = False
     # Apps whose windows couldn't be read because they don't respond: how often in a row, and when last.
     frozen: dict[int, tuple[int, float]] = field(default_factory=dict)
+    # Apps that stopped responding right after Row-Bot read them, and the turn that did: left alone until the
+    # person's next message (Paint with its colour picker open froze for good on a read, 22 Dec).
+    left_frozen: dict[int, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -293,6 +308,10 @@ class ComputerUseService:
     """The one computer use session, the chats' app approvals, and what went wrong last."""
 
     SETTLE_SECONDS = 0.5
+    # A busy app takes typed keys from Windows' queue at its own pace (a web editor that works on every key, a file
+    # dialog's name box): how long its field has to show them all, read again this often while it still changes.
+    READ_BACK_SECONDS = 6.0
+    READ_BACK_STEP = 0.5
     # How long a busy app gets to answer before its window is read, and how long one that didn't, twice, is let be.
     ANSWER_SECONDS = 5.0
     FROZEN_SECONDS = 60.0
@@ -314,6 +333,12 @@ class ComputerUseService:
     MARKS_KEPT_SECONDS = 40.0
     # An action waits this long at most for the person to stop, then says nothing was done.
     LONGEST_PAUSE_SECONDS = 60.0
+    # This long without a computer call, the person's own input sets the computer aside instead of pausing a
+    # Row-Bot that isn't using it (the owner, 22 Dec: "paused" and "using" in turn while it rendered a video).
+    ASIDE_SECONDS = 30.0
+    # Another tool still running this long after Row-Bot last used the computer sets the computer aside: a quick
+    # read between two clicks leaves the Stop bar be.
+    OTHER_WORK_SECONDS = 5.0
 
     def __init__(
         self,
@@ -362,6 +387,11 @@ class ComputerUseService:
         self._problems: dict[str, tuple[ComputerError, str]] = {}
         # The session's steps so far, timed (CU-WP0): its closing log line.
         self._totals = timing.Totals()
+        # The computer calls running now, and when Row-Bot last used the computer (a call ended, a picture).
+        self._calls = 0
+        self._call_ended = -math.inf
+        # Other tools running now in the session's turn.
+        self._others = 0
 
     # ── The session ──────────────────────────────────────────────────────────
 
@@ -370,9 +400,16 @@ class ComputerUseService:
 
         with self._lock:
             session = self._session
+            set_aside_elsewhere = session is not None and session.thread_id != thread_id and session.state == "aside"
+        if set_aside_elsewhere:
+            self.stop()  # Another chat's turn isn't using the computer now: this one may.
+        with self._lock:
+            session = self._session
             if session is not None and session.thread_id != thread_id:
                 raise ComputerError("Row-Bot is using the computer in another chat.",
                                     fix="Wait for it to finish there, or stop it with Esc.", code="busy")
+            taken_up = session is not None and session.state == "aside"
+            self._call_ended = max(self._call_ended, self._clock())
             if session is None:
                 self._cancel.clear()
                 self._session = _Session(thread_id, generation_id)
@@ -383,6 +420,63 @@ class ComputerUseService:
                     # The turn before ended on a card nobody answered: that question is over.
                     session.asking, session.mark = "", None
                 session.generation_id = generation_id
+                if taken_up:
+                    session.state = "working"
+                    self._revision += 1
+        if taken_up:
+            logger.info("Computer use taken up again after other work")
+        if taken_up and session.window is not None:
+            # Back to the app it was working in: the Stop bar and the pill say so again.
+            self._bar(session)
+            self._show(session)
+
+    @contextmanager
+    def other_work(self, thread_id: str) -> Iterator[None]:
+        """Another tool runs in *thread_id*'s turn; still running ``OTHER_WORK_SECONDS`` after Row-Bot last used the
+        computer, it sets the computer aside."""
+
+        with self._lock:
+            session = self._session
+            watched = session is not None and session.thread_id == thread_id and session.state in {"working", "paused"}
+            self._others += 1
+        if watched:
+            self._spawn(lambda: self._aside_if_still_elsewhere(session))
+        try:
+            yield
+        finally:
+            with self._lock:
+                self._others -= 1
+
+    def _aside_if_still_elsewhere(self, session: _Session) -> None:
+        if self._wait(self.OTHER_WORK_SECONDS):
+            return  # Computer use stopped meanwhile.
+        with self._lock:
+            due = (self._session is session and self._others > 0 and not self._calls
+                   and self._clock() - self._call_ended >= self.OTHER_WORK_SECONDS)
+        if due:
+            self.set_aside(session.thread_id)
+
+    def set_aside(self, thread_id: str) -> None:
+        """The turn goes on with other work: the computer is given back until its next ``computer`` call.
+
+        The Stop bar goes, the person's input isn't watched, and the pill and the chat no longer say Row-Bot is
+        using the computer. The apps the chat may use, the window and its picture stay, so the next call takes
+        it up again with no new card. A session waiting for the person's OK or step keeps it.
+        """
+
+        with self._lock:
+            session = self._session
+            if session is None or session.thread_id != thread_id or session.state not in {"working", "paused"}:
+                return
+            bar, session.bar = session.bar, None
+            session.state, session.thinking, session.doing = "aside", False, ""
+            session.paused_since, session.paused_seconds = None, 0.0
+            session.armed_after = math.inf
+            self._revision += 1
+        logger.info("Computer use set aside while the turn does other work")
+        if bar is not None:
+            bar.close()
+        self._publish(presence.state("done", conversation_id=thread_id))
 
     def _current(self) -> _Session:
         with self._lock:
@@ -400,10 +494,15 @@ class ComputerUseService:
         """Time one ``computer`` call and log it as one line (CU-WP0); the caller sets its outcome."""
 
         step: timing.Step | None = None
+        with self._lock:
+            self._calls += 1
         try:
             with timing.step(action, self._clock) as step:
                 yield step
         finally:
+            with self._lock:
+                self._calls -= 1
+                self._call_ended = self._clock()
             if step is not None:
                 with self._lock:
                     number = self._totals.add(step)
@@ -496,6 +595,15 @@ class ComputerUseService:
             if (session is None or session.thread_id != thread_id or session.state not in {"working", "paused"}
                     or self._clock() < session.armed_after):
                 return
+            idle = (session.state == "working" and not self._calls
+                    and self._clock() - self._call_ended >= self.ASIDE_SECONDS)
+        if idle:
+            # Row-Bot hasn't used the computer for a while: it gives it back rather than pause.
+            self.set_aside(thread_id)
+            return
+        with self._lock:
+            if session.state not in {"working", "paused"}:
+                return
             session.person_last = self._clock()
             session.moved = True
             starts = session.state == "working"
@@ -563,6 +671,13 @@ class ComputerUseService:
         self._arm(session)
         return paused, shot, False
 
+    def started(self, app: str) -> bool:
+        """Row-Bot itself started *app* in this run (it wasn't open when open_app was called)."""
+
+        with self._lock:
+            session = self._session
+            return session is not None and _key(" ".join(str(app or "").split())) in session.started
+
     def also_elsewhere(self, app: str) -> str:
         """macOS: only the app was named, and it also has a document in full screen or on another desktop: a
         sentence that says so, or ""."""
@@ -590,6 +705,7 @@ class ComputerUseService:
 
         with self._lock:
             session.armed_after = max(self._clock(), session.answered + self.PERSON_GRACE_SECONDS)
+            self._call_ended = max(self._call_ended, self._clock())  # It just used the window.
 
     def _show(self, session: _Session, words: str = "") -> None:
         window = session.window
@@ -1058,6 +1174,7 @@ class ComputerUseService:
                     with self._lock:
                         self._allowed.setdefault(session.thread_id, {}).setdefault(
                             _key(window.allowed_as), self._allowed[session.thread_id].get(_key(name), "person"))
+                        session.started.add(_key(name))
                     return self._select(session, window)
             if self._clock() >= deadline:
                 raise ComputerError(f"{name} started, but no window of it showed up.", code="no_window",
@@ -1180,7 +1297,11 @@ class ComputerUseService:
             "pid": current.pid, "window_id": current.window_id, "include_screenshot": True,
             "max_elements": 1500 if controls else 1, "max_depth": 25 if controls else 1,
         })
-        if response.is_error and "timed out" in response.text.casefold():
+        if not self._real_input.answers(current.window_id):
+            # It answered just before the read and doesn't now: the read left it stuck, in Cua 0.20 and 0.64
+            # alike. Nothing more goes to it this turn, and the person is told what to do.
+            raise self._left_frozen(session, current)
+        if response.is_error and any(words in response.text.casefold() for words in _TIMED_OUT):
             raise self._not_responding(session, current)
         if response.is_error or response.image_bytes is None:
             raise ComputerError(f"Row-Bot couldn't take a picture of {current.shown}.", code="no_picture",
@@ -1222,6 +1343,8 @@ class ComputerUseService:
         no answer stays with the app, and the next ones pile up behind it. *ours*: the small live picture, which
         nobody waits for."""
 
+        if session.left_frozen.get(window.pid) == session.generation_id:
+            raise self._left_frozen(session, window)
         tries, last = session.frozen.get(window.pid, (0, 0.0))
         if tries >= 2 and self._clock() - last < self.FROZEN_SECONDS:
             raise self._not_responding(session, window, again=False)
@@ -1232,6 +1355,19 @@ class ComputerUseService:
             if self._clock() >= until:
                 raise self._not_responding(session, window)
             self._pause(0.25, "answer")
+
+    def _left_frozen(self, session: _Session, window: Window) -> ComputerError:
+        """The app stopped responding as Row-Bot read it: stop at once, and the person hears it in plain words."""
+
+        session.left_frozen[window.pid] = session.generation_id
+        app = window.shown
+        return ComputerError(
+            f"{app} stopped responding while Row-Bot was looking at it, so Row-Bot has stopped and won't touch it "
+            "again unless the person asks.", code="not_responding",
+            fix=(f'Stop here and tell the person: "{app} stopped responding while I was looking at it. I\'ve stopped '
+                 f"and won't touch {app} again unless you ask. Give it a minute; if it stays frozen, close {app} "
+                 f'from the taskbar (anything unsaved in it may be lost)." Don\'t try it again or look at the '
+                 "screen another way."))
 
     def _not_responding(self, session: _Session, window: Window, *, again: bool = True) -> ComputerError:
         """Paint froze, was called minimized, and the model went on trying for two minutes (18 Dec)."""
@@ -1339,6 +1475,8 @@ class ComputerUseService:
         consequence = policy.classify(
             action, app=window.app, window=policy.window_facts(_title_of(window), shot.labels()),
             control=control if action != "type" else session.last_control, keys=parsed_keys, text=text,
+            # No controls read at all: an unknown click asks, as a Send does. A terminal's commands have their own check.
+            unread=not shot.elements and not terminal,
         )
         if consequence is not None:
             consequence = replace(consequence, app=window.asked_as)
@@ -1446,32 +1584,51 @@ class ComputerUseService:
         self._arm(session)
         self._think(session, True)
         if action == "type" and after is not None and after.window.window_id == window.window_id:
-            done += self._read_back(shot, after, text)
+            read, after = self._read_back(session, shot, after, text)
+            done += read
         return done + note, after
 
-    @staticmethod
-    def _read_back(before: Shot, after: Shot, text: str) -> str:
+    def _read_back(self, session: _Session, before: Shot, after: Shot, text: str) -> tuple[str, Shot]:
         """After a type: the field shows the words (nothing to add), shows something else (an error), or can't be
-        read back (said so). Cua's type can say done when the app dropped or changed the keys."""
+        read back (said so), and the latest picture. Cua's type can say done when the app dropped or changed the
+        keys; a busy app may still be taking them when its window is first read (YouTube Studio's description box,
+        Edge's file dialog, 21 Dec), so a changed field is read again until it holds the words or stops changing."""
 
         def words(value: str) -> str:
             return " ".join(value.split())
 
         typed = words(text)
-        fields = [element for element in after.elements if policy.role_of(element.role) in _HOLDS_WORDS]
-        if not typed or any(typed in words(element.value) for element in fields):
-            return ""
+        if not typed:
+            return "", after
+        unread = " Row-Bot couldn't read the field back, so check the picture to see that the words are there."
         earlier = {(element.role, element.label, element.value) for element in before.elements}
-        # A field whose value changed, and whole: Cua keeps a value's first MAX_FIELD_CHARS characters.
-        changed = [element for element in fields if element.value
-                   and (element.role, element.label, element.value) not in earlier
-                   and len(element.value) < MAX_FIELD_CHARS]
-        if changed:
-            raise ComputerError(
-                f"Typed {len(text)} characters, but the field shows something else: the app dropped or changed "
-                "some of the keys.",
-                code="driver", fix="Take a screenshot to see what the field holds, then put it right before going on.")
-        return " Row-Bot couldn't read the field back, so check the picture to see that the words are there."
+        until = self._clock() + self.READ_BACK_SECONDS
+        last: tuple[str, ...] | None = None
+        while True:
+            fields = [element for element in after.elements if policy.role_of(element.role) in _HOLDS_WORDS]
+            if any(typed in words(element.value) for element in fields):
+                return "", after
+            # A field whose value changed, and whole: Cua keeps a value's first MAX_FIELD_CHARS characters.
+            changed = tuple(element.value for element in fields if element.value
+                            and (element.role, element.label, element.value) not in earlier
+                            and len(element.value) < MAX_FIELD_CHARS)
+            if not changed:
+                return unread, after
+            if changed == last:
+                raise ComputerError(
+                    f"Typed {len(text)} characters, but the field shows something else: the app dropped or changed "
+                    "some of the keys.",
+                    code="driver",
+                    fix="Take a screenshot to see what the field holds, then put it right before going on.")
+            if self._clock() >= until:
+                return (" The app was still taking the keys when Row-Bot last read the field, so take a screenshot to "
+                        "see that all the words are there before going on."), after
+            last = changed
+            self._pause(self.READ_BACK_STEP, "read back")
+            try:
+                after = self._capture(session, window=after.window)
+            except ComputerError:
+                return unread, after
 
     def _sends_itself(self, action: str, shot: Shot, window: Window, terminal: bool) -> bool:
         """Windows: Row-Bot drags with real mouse input, and types with real keys into the app in front.
@@ -1874,12 +2031,15 @@ class ComputerUseService:
         with self._lock:
             session = self._session
             window = session.window if session and not session.asking else None
+            using = session is not None and session.state != "aside"
             return {
                 "engine": "computer",
-                "active": session is not None,
+                # Set aside, the session isn't using the computer: the chat shows it as it does after the turn.
+                "active": using,
+                "holds": session is not None,
                 "thread_id": session.thread_id if session else "",
                 "generation_id": session.generation_id if session else "",
-                "state": session.state if session else "ready",
+                "state": session.state if using else "ready",
                 "app": session.asking if session and session.asking else window.shown if window else "",
                 "window": _title_of(window) if window else "",
                 "doing": session.doing if session else "",

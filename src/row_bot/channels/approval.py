@@ -294,7 +294,7 @@ _RESOLUTION_WORDS = {
     "answered": "✅ Answered",
     "skipped": "⏭️ Skipped",
     "timed_out": "⌛ No answer in time",
-    "cancelled": "Withdrawn",
+    "cancelled": "↩️ Withdrawn",
 }
 
 
@@ -312,13 +312,48 @@ def waits_for_app(resume_token: str) -> bool:
     return pending_payment_card(resume_token)
 
 
-def not_taken_text(resume_token: str, fallback: str) -> str:
-    """What a chat app says when its answer to an approval wasn't taken: for a payment's card, that it waits in
-    the app; otherwise the channel's own words (*fallback*)."""
+_ANSWERED_ELSEWHERE = ("approved", "denied", "answered", "skipped")
 
-    return PAYMENT_IN_APP if waits_for_app(resume_token) else fallback
+
+def not_taken_text(resume_token: str) -> str:
+    """What every chat app says when its answer to an approval wasn't taken, from the same status its card shows
+    (F1): a payment's card waits in the app; one answered elsewhere says how; one out of time or withdrawn, that it
+    wasn't run; one Row-Bot no longer has, that it is no longer pending."""
+
+    from row_bot.tasks import approval_status
+
+    if waits_for_app(resume_token):
+        return PAYMENT_IN_APP
+    status = approval_status(resume_token)
+    if status in _ANSWERED_ELSEWHERE:
+        return f"Already answered in Row-Bot: {status}."
+    if status == "timed_out":
+        return "⌛ No answer in time, so it wasn't run."
+    if status == "cancelled":
+        return "↩️ Withdrawn, so it wasn't run."
+    if status == "pending":
+        return "That answer didn't go through. Try again, or answer in Row-Bot."
+    return NO_LONGER_PENDING
 
 
 def resolution_words(status: str) -> str:
     """How a resolved request reads in a chat: "✅ Approved", "✅ Answered", "⏭️ Skipped"…"""
     return _RESOLUTION_WORDS.get(str(status or ""), "❌ Denied")
+
+
+NO_LONGER_PENDING = "This approval is no longer pending."
+
+
+def card_after_refusal(resume_token: str) -> str | None:
+    """What a chat app's approval card reads when the approvals store didn't take a press on it (L2): a payment's
+    card waits in the app; one answered or ended elsewhere reads how it ended ("✅ Approved", "⌛ No answer in
+    time"); one Row-Bot no longer has, that it is no longer pending. ``None``: still pending, left as it is."""
+
+    from row_bot.tasks import approval_status
+
+    if waits_for_app(resume_token):
+        return PAYMENT_CARD_WAITS
+    status = approval_status(resume_token)
+    if status == "pending":
+        return None
+    return resolution_words(status) if status in _RESOLUTION_WORDS else NO_LONGER_PENDING

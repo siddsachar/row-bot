@@ -1,0 +1,143 @@
+# The apps' own UI words that a recorded shape (tests/e2e/computer_use_suite/shapes.py) keeps. One per line,
+# exactly as the app shows it. Anything not listed becomes a placeholder. Add a word only after reading it in a
+# recording's review file and checking it is the app's own label, never a person's text (a name, a file, a mail).
+File
+Edit
+View
+Home
+Insert
+Draw
+Design
+Layout
+References
+Mailings
+Review
+Help
+Format
+Tools
+Window
+Options
+Settings
+Search
+Open
+Save
+Save as
+Save As
+Print
+Share
+Export
+Close
+Exit
+New
+Undo
+Redo
+Cut
+Copy
+Paste
+Delete
+Rename
+Select all
+Find
+Replace
+Go to
+OK
+Cancel
+Yes
+No
+Apply
+Next
+Back
+Finish
+Install
+Browse
+Don't save
+Don't Save
+Minimize
+Maximize
+Restore
+Close Tab
+New tab
+Address and search bar
+Refresh
+Forward
+Favorites
+Extensions
+Downloads
+Bold
+Italic
+Underline
+Font
+Font Size
+Paragraph
+Styles
+Clipboard
+Sort
+Filter
+Sort & Filter
+AutoSum
+Name Box
+Formula Bar
+Slide
+New Slide
+Title
+Reply
+Reply all
+Forward
+Send
+Discard
+Calendar
+Mail
+Chat
+Teams
+Activity
+System
+Display
+Personalization
+Colors
+Network & internet
+Bluetooth & devices
+Apps
+Accounts
+Time & language
+Gaming
+Accessibility
+Privacy & security
+Windows Update
+Night light
+Dark
+Light
+Custom
+Choose your mode
+Rotate
+Crop
+Play
+Pause
+Repeat
+Shuffle
+Previous
+File name:
+Save as type:
+File name
+Save as type
+Hide Folders
+Navigation pane
+Details pane
+Preview pane
+Up
+Recent locations
+Notepad
+Paint
+Word
+Excel
+PowerPoint
+Outlook
+Microsoft Edge
+File Explorer
+Photos
+Media Player
+Calculator
+Suite Test Setup
+Untitled
+Document
+Book1
+Presentation1

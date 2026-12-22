@@ -566,10 +566,13 @@ export default function TaskEditor({
                       {row.label}
                     </label>
                   ))}
-                  {/* Only a sandbox has made-up targets (X5): say what they do. */}
-                  {channelRows.some((row) => row.id.startsWith('made-up-')) && (
+                  {/* Only a sandbox has outbox targets (X5): say what they do. */}
+                  {channelRows.some((row) =>
+                    /^(outbox|made-up)-/.test(row.id),
+                  ) && (
                     <p className="field-hint">
-                      In this sandbox, sending writes a file to outbox/ instead.
+                      In this sandbox nothing is sent: each message is saved in
+                      the outbox folder for you to read.
                     </p>
                   )}
                   <p className="field-hint">

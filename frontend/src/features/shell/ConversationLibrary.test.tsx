@@ -802,7 +802,7 @@ describe('on a phone (D10)', () => {
     element.dispatchEvent(press);
   }
 
-  it('lists chats with labelled chips and no checkboxes; a long-press offers Pin, Rename and Delete, and Pin runs the reviewed command', async () => {
+  it('lists chats with labelled chips and no checkboxes; a long-press offers Pin, Rename, Move to project and Delete, and Pin runs the reviewed command', async () => {
     const { controller } = await phoneSetup();
     const { execute } = reviewedActions(controller);
     expect(screen.queryAllByRole('checkbox')).toHaveLength(0);
@@ -820,7 +820,7 @@ describe('on a phone (D10)', () => {
       within(menu)
         .getAllByRole('menuitem')
         .map((entry) => entry.textContent),
-    ).toEqual(['Pin', 'Rename', 'Delete…']);
+    ).toEqual(['Pin', 'Rename', 'Move to project…', 'Delete…']);
     fireEvent.click(within(menu).getByRole('menuitem', { name: 'Pin' }));
     await waitFor(() =>
       expect(execute).toHaveBeenCalledWith(

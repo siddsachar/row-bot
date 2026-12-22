@@ -33,7 +33,7 @@ _MAX_LINK_CODE = 4096
 _TEST_MESSAGE = (
     "Row-Bot test message: {name} is connected. Reply here to talk to Row-Bot."
 )
-_PAIRING_CHANNELS = frozenset({"discord", "slack", "sms", "whatsapp"})
+_PAIRING_CHANNELS = frozenset({"discord", "slack", "sms", "telegram", "whatsapp"})
 _MAX_CHANNELS = 128
 _MAX_FIELDS = 64
 _MAX_IDENTITIES = 100
@@ -235,6 +235,12 @@ def _field_status(
                     if type(checked) is dict and checked.get("fingerprint") == fingerprint
                     else None
                 ),
+                # Values it offers another field to pick from (SMS1), handed to that field below.
+                "_offers": (
+                    _offers(checked.get("choices"))
+                    if type(checked) is dict and checked.get("fingerprint") == fingerprint
+                    else {}
+                ),
                 "externally_managed": external,
                 "writable": (
                     not getattr(channel, "passive_only", False)
@@ -396,12 +402,21 @@ def _snapshot(
         raise ChannelControlError("channel_status_unavailable")
     public_fields: list[dict[str, Any]] = []
     field_proof: list[dict[str, Any]] = []
+    offered: dict[str, list[str]] = {}
     for field in fields:
         public, private = _field_status(
             channel, field, config_owner=config_owner, secret_owner=secret_owner
         )
+        for key, choices in public.pop("_offers", {}).items():
+            merged = offered.setdefault(key, [])
+            merged.extend(choice for choice in choices if choice not in merged)
         public_fields.append(public)
         field_proof.append(private)
+    for public in public_fields:
+        # What a checked secret offers this field to pick from (the Twilio account's numbers), while it's writable.
+        choices = offered.get(public["key"])
+        if choices and public["storage"] == "env" and public["writable"]:
+            public["choices"] = choices[:_MAX_CHOICES]
     public_fields.sort(key=lambda item: item["key"])
     field_proof.sort(key=lambda item: item["key"])
     passive_only = getattr(channel, "passive_only", False) is True
@@ -797,6 +812,23 @@ def review_channel_command(
     )[0]
 
 
+_MAX_CHOICES = 50
+_CHOICE = re.compile(r"[^\x00-\x1f\x7f]{1,64}")
+
+
+def _offers(value: Any) -> dict[str, list[str]]:
+    """A checked secret's offered values, by field key: bounded, and only plain short text."""
+    if type(value) is not dict:
+        return {}
+    offers: dict[str, list[str]] = {}
+    for key, choices in list(value.items())[:_MAX_FIELDS]:
+        if type(key) is str and _CHANNEL_ID.fullmatch(key) and type(choices) in {list, tuple}:
+            kept = [choice for choice in choices[:_MAX_CHOICES] if type(choice) is str and _CHOICE.fullmatch(choice)]
+            if kept:
+                offers[key] = kept
+    return offers
+
+
 def _checked_key(key: str) -> str:
     """Where a channel's config keeps what its service said a saved secret reaches."""
     return f"_checked_{key}"
@@ -813,23 +845,27 @@ def _setup_link(channel: Any, key: str, value: str) -> str | None:
     return _setup_link_text(_safe_call(lambda: builder(key, value), None)) if callable(builder) else None
 
 
-async def _check_secret(channel: Any, key: str, value: str) -> tuple[str | None, str | None]:
-    """The channel's own check of a secret being saved (its one network call, on Save): ``(code, detail)``.
-    A refused secret is ``channel_secret_rejected`` with why; one the service couldn't check is saved
-    unchecked; a working one names what it reaches."""
+async def _check_secret(
+    channel: Any, key: str, value: str
+) -> tuple[str | None, str | None, dict[str, list[str]]]:
+    """The channel's own check of a secret being saved (its one network call, on Save): ``(code, detail,
+    choices)``. A refused secret is ``channel_secret_rejected`` with why; one the service couldn't check is saved
+    unchecked; a working one names what it reaches, and may offer values another field picks from (SMS1)."""
     checker = getattr(channel, "check_secret", None)
     if not callable(checker):
-        return None, None
-    from row_bot.channels.base import ChannelSecretRejected
+        return None, None, {}
+    from row_bot.channels.base import ChannelSecretRejected, CheckedSecret
 
     try:
         found = await asyncio.to_thread(checker, key, value)
     except ChannelSecretRejected as refused:
-        return "channel_secret_rejected", _bounded_text(str(refused), 300) or None
+        return "channel_secret_rejected", _bounded_text(str(refused), 300) or None, {}
     except Exception as error:
         logger.info("A %s secret was saved unchecked (%s)", channel.name, type(error).__name__)
-        return "channel_secret_unchecked", None
-    return None, (_bounded_text(found, 200) or None) if type(found) is str else None
+        return "channel_secret_unchecked", None, {}
+    if isinstance(found, CheckedSecret):
+        return None, _bounded_text(found.reaches, 200) or None, _offers(found.choices)
+    return None, (_bounded_text(found, 200) or None) if type(found) is str else None, {}
 
 
 def _public_receipt(value: dict[str, Any]) -> dict[str, Any]:
@@ -951,14 +987,19 @@ async def execute_channel_command(
                 if normalized is None:
                     owners[3].delete_channel_secret(channel_id, env_key)
                 else:
-                    code, detail = await _check_secret(channel, field_key, normalized)
+                    code, detail, choices = await _check_secret(channel, field_key, normalized)
                     if code != "channel_secret_rejected":
                         owners[3].set_channel_secret(channel_id, env_key, normalized)
                         status = _safe_call(lambda: owners[3].channel_secret_status(channel_id, env_key), {})
                         fingerprint = status.get("fingerprint") if type(status) is dict else None
                         link = _setup_link(channel, field_key, normalized)
-                        if (detail or link) and type(fingerprint) is str and fingerprint:
-                            checked = {"fingerprint": fingerprint, "checked_as": detail, "link": link}
+                        if (detail or link or choices) and type(fingerprint) is str and fingerprint:
+                            checked = {
+                                "fingerprint": fingerprint,
+                                "checked_as": detail,
+                                "link": link,
+                                "choices": choices,
+                            }
                 # What the service said a secret reaches is kept with it, and forgotten with it.
                 if (
                     owners[1] is not None

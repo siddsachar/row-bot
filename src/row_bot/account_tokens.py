@@ -49,6 +49,11 @@ GOOGLE_SCOPES = ("https://www.googleapis.com/auth/gmail.readonly", "https://www.
 # When Google said a sign-in's refresh token ends (its ``refresh_token_expires_in``, given for a client in Testing),
 # kept beside the grant; absent when Google said nothing.
 GOOGLE_ENDS = "row_bot_refresh_ends_at"
+# Who signed in ("you@gmail.com", from Google's id_token), kept beside the grant; absent for a sign-in from
+# before 5.6, which didn't ask Google for it.
+GOOGLE_ADDRESS = "row_bot_address"
+# What every Google sign-in asks for besides its products: who signed in, for Settings to name the account.
+GOOGLE_IDENTITY = ("openid", "email")
 _LOCK = threading.RLock()
 _GOOGLE_REFRESH = threading.Lock()  # One refresh at a time; others use the token it saved.
 _CHECKS: dict[str, tuple[str, bool]] = {}  # Account -> (digest of the sign-in checked, whether it passed).
@@ -307,6 +312,25 @@ def google_granted() -> set[str]:
     return set(_granted(info)) if info is not None else set()
 
 
+def google_address() -> str:
+    """Who the saved Google sign-in is ("you@gmail.com"), or "" when there is none or it didn't say."""
+    return str((read("google") or {}).get(GOOGLE_ADDRESS) or "")
+
+
+def id_token_email(id_token: object) -> str:
+    """The verified email in an id_token Google's token endpoint just returned over TLS (shown, never trusted
+    for access), or ""."""
+    import base64
+
+    try:
+        part = str(id_token).split(".")[1]
+        claims = json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)))
+    except (IndexError, ValueError, TypeError):
+        return ""
+    email = claims.get("email") if isinstance(claims, dict) and claims.get("email_verified") is True else None
+    return email[:256] if isinstance(email, str) and "@" in email else ""
+
+
 def google_sign_in_ends_at() -> str | None:
     """When Google said the saved sign-in ends (ISO, UTC), or None when it said nothing."""
     info = read("google") or {}
@@ -409,8 +433,9 @@ def google_credentials() -> Any:
         if not credentials.valid:
             raise RuntimeError("Refreshing the Google sign-in did not produce valid credentials")
         refreshed = json.loads(credentials.to_json())
-        if GOOGLE_ENDS in info:
-            refreshed[GOOGLE_ENDS] = info[GOOGLE_ENDS]  # A refresh doesn't move when the refresh token ends.
+        for kept in (GOOGLE_ENDS, GOOGLE_ADDRESS):  # A refresh changes neither when it ends nor who it is.
+            if kept in info:
+                refreshed[kept] = info[kept]
         try:
             write("google", refreshed)
         except AccountTokenError:

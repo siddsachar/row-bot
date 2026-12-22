@@ -7,6 +7,7 @@ OS sandbox, nor a promise that observational tools never update local caches.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from row_bot.refusals import BLOCKED_PREFIX
 import inspect
 import sys
 import typing
@@ -61,7 +62,7 @@ _MAIL_CALENDAR_READS = {
     "outlook_calendar": {"outlook_list_events", "outlook_find_free_times"},
 }
 READ_ONLY_SURFACE_REFUSAL = (
-    "BLOCKED: This is Row-Bot's background preparation, which only reads: this action can't run here. "
+    f"{BLOCKED_PREFIX}This is Row-Bot's background preparation, which only reads: this action can't run here. "
     "Don't try another way; write what you would suggest instead."
 )
 
@@ -171,11 +172,11 @@ def dispatch_refusal(
             source.split(":")[1] if source.startswith(("plugin:", "custom:")) else ""
         )
         if name not in allowed and parent not in allowed and plugin not in allowed:
-            return "BLOCKED: This tool is outside the current runtime tool allowlist."
+            return f"{BLOCKED_PREFIX}This tool is outside the current runtime tool allowlist."
     if not profile:
         return None
     if profile.get("enabled", True) is not True:
-        return "BLOCKED: The selected Agent Profile is unavailable."
+        return f"{BLOCKED_PREFIX}The selected Agent Profile is unavailable."
     # A profile lists no tools (F31): what it may do is its capability and the approval level.
     policy = profile.get("tool_policy_json")
     policy = policy if isinstance(policy, Mapping) else {}
@@ -184,7 +185,7 @@ def dispatch_refusal(
         and source == "core"
         and not policy.get("allow_delegation")
     ):
-        return "BLOCKED: This Agent Profile does not allow delegation."
+        return f"{BLOCKED_PREFIX}This Agent Profile does not allow delegation."
     capability = policy.get("capability", "read_only")
     if capability in {"write_capable", "orchestrator"}:
         return None
@@ -192,5 +193,5 @@ def dispatch_refusal(
         capability != "read_only"
         or action_effect(name, arguments, source=source, parent=parent) != "read_only"
     ):
-        return "BLOCKED: This action is unavailable in a read-only Agent Profile."
+        return f"{BLOCKED_PREFIX}This action is unavailable in a read-only Agent Profile."
     return None

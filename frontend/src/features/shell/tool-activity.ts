@@ -152,6 +152,7 @@ const EXACT: Record<string, Verb> = {
   animate_image: verb('Animated an image', 'Animating an image', Clapperboard),
   generate_video: verb('Generated a video', 'Generating a video', Clapperboard),
   edit_video: verb('Edited a video', 'Editing a video', Scissors),
+  watch_video: verb('Watched a video', 'Watching a video', Clapperboard),
   video: verb('Worked on a video', 'Working on a video', Clapperboard),
   send_file: verb('Sent files', 'Sending files', Send),
   present: verb('Presented the result', 'Presenting the result', BadgeCheck),

@@ -43,6 +43,7 @@ import logging
 from collections.abc import Iterable, Iterator, Mapping
 from typing import Any, Callable, Literal
 
+from row_bot.refusals import BLOCKED_PREFIX
 from row_bot.approval_policy import decision_for_action, normalize_approval_mode
 
 logger = logging.getLogger(__name__)
@@ -958,7 +959,7 @@ def approval_check(
     label = str(payload.get("label") or payload.get("tool") or "Action")
     if decision == "block":
         return blocked_message or (
-            f"BLOCKED: {label} is unavailable while this thread is in Block approval mode."
+            f"{BLOCKED_PREFIX}{label} is unavailable while this thread is in Block approval mode."
         ), ""
     return with_approval(line, cancelled_message), line
 

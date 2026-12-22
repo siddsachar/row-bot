@@ -16,6 +16,7 @@ from row_bot.access.launcher_control import (
     request_launcher_relaunch,
     request_launcher_restart,
     request_open_browser,
+    request_open_link,
     request_open_window,
     request_quit,
     request_stage,
@@ -284,6 +285,84 @@ def test_open_window_is_unavailable_without_a_window_and_fails_with_nobody_liste
     finally:
         server.stop()
     assert request_open_window(port, "t" * 43, timeout=0.5) is LauncherControlStatus.ERROR
+
+
+_ADD_APP = "row-bot://add-app?url=https%3A%2F%2Fmcp.example.com%2Fmcp"
+
+
+def test_an_install_link_goes_with_the_open_token_and_only_opens_the_link() -> None:
+    """EC-M1: a second start opened with a row-bot:// link hands the link to the running launcher."""
+    links: list[str] = []
+    windowed = threading.Event()
+    server = LauncherControlServer(
+        lambda: None,
+        open_window=lambda: windowed.set() or True,
+        open_link=lambda link: links.append(link) or True,
+        secret="s" * 43,
+    )
+    port = server.start()
+    try:
+        assert request_open_link(port, server.open_token, _ADD_APP) is LauncherControlStatus.ACCEPTED
+        assert links == [_ADD_APP] and not windowed.is_set()
+        assert request_open_link(port, server.secret, _ADD_APP) is LauncherControlStatus.REJECTED
+        assert links == [_ADD_APP]
+    finally:
+        server.stop()
+
+
+@pytest.mark.parametrize(
+    "link",
+    [
+        "row-bot://add-app?url=http%3A%2F%2Fmcp.example.com",
+        "row-bot://add-app?url=https%3A%2F%2Fmcp.example.com&command=calc",
+        "row-bot://run?command=calc",
+        "https://mcp.example.com",
+    ],
+)
+def test_the_running_launcher_refuses_a_link_it_wouldnt_open(link: str) -> None:
+    links: list[str] = []
+    server = LauncherControlServer(lambda: None, open_link=lambda value: links.append(value) or True)
+    port = server.start()
+    try:
+        assert request_open_link(port, server.open_token, link) is LauncherControlStatus.REJECTED
+        assert links == []
+    finally:
+        server.stop()
+
+
+def test_an_install_link_needs_its_body_and_nothing_else_in_it() -> None:
+    links: list[str] = []
+    server = LauncherControlServer(lambda: None, open_link=lambda value: links.append(value) or True)
+    port = server.start()
+    try:
+        for index, body in enumerate((b"", b"{}", b'{"link": "%s", "run": true}' % _ADD_APP.encode(), b"x" * 9000)):
+            request = urllib.request.Request(
+                f"http://127.0.0.1:{port}/v1/open-link",
+                data=body,
+                method="POST",
+                headers={"Authorization": f"Bearer {server.open_token}", LAUNCHER_CONTROL_NONCE_HEADER: f"{index}" * 24},
+            )
+            with pytest.raises(urllib.error.HTTPError) as refused:
+                urllib.request.urlopen(request, timeout=2)
+            assert refused.value.code == 400
+        assert links == []
+    finally:
+        server.stop()
+
+
+def test_an_install_link_is_unavailable_without_a_window_and_refused_while_quitting() -> None:
+    server = LauncherControlServer(lambda: None)
+    port = server.start()
+    try:
+        assert request_open_link(port, server.open_token, _ADD_APP) is LauncherControlStatus.UNAVAILABLE
+    finally:
+        server.stop()
+    quitting = LauncherControlServer(lambda: None, open_link=lambda _link: False)
+    port = quitting.start()
+    try:
+        assert request_open_link(port, quitting.open_token, _ADD_APP) is LauncherControlStatus.REJECTED
+    finally:
+        quitting.stop()
 
 
 def test_launcher_control_loopback_check_is_exact() -> None:

@@ -17,6 +17,8 @@ MAX_SPEAK_CHARS = 20_000
 # A voice file's own speed stays near normal: Kokoro sounds harsh dragged out or rushed.
 SPEAK_SPEEDS = (0.9, 1.5)
 MAX_TRANSCRIBE_SECONDS = 2 * 60 * 60
+# A file's sound is decoded within a minute, and a second more for each ten decoded: two hours in at most 13 minutes.
+DECODE_MIN_SECONDS = 60
 
 
 class SoundError(ValueError):
@@ -202,35 +204,19 @@ def speak(text: str, *, voice: str = "", speed: float = 0.0, pronunciations: dic
 
 def decoded_speech(path: Path, start: float = 0.0, end: float | None = None) -> bytes:
     """The first two hours of a file's sound (from *start* to *end* seconds when given) as 16 kHz mono 16-bit PCM,
-    read with PyAV (the decoder Whisper itself uses), so transcribing needs no ffmpeg."""
-    import av
+    read with PyAV (the decoder Whisper itself uses), so transcribing needs no ffmpeg. It is decoded in a process of
+    its own: a broken or hostile file (a chat app's voice note, a file to transcribe) can at worst stall or crash
+    that process, never Row-Bot."""
+    from row_bot.voice.decoding import DecodeError, decoded_apart
 
     seconds = MAX_TRANSCRIBE_SECONDS if end is None else max(0.0, min(end - start, MAX_TRANSCRIBE_SECONDS))
-    limit = int(16000 * seconds) * 2
-    decoded = bytearray()
     try:
-        with av.open(str(path), metadata_errors="ignore") as container:
-            if not container.streams.audio:
-                raise SoundError("That file has no sound Row-Bot can read.")
-            if start > 0:
-                container.seek(int(start * av.time_base), backward=True)
-            resampler = av.AudioResampler(format="s16", layout="mono", rate=16000)
-            for frame in container.decode(audio=0):
-                if frame.time is not None and frame.time + frame.samples / (frame.sample_rate or 1) <= start:
-                    continue  # Before the part asked for (a seek lands on the frame before it).
-                for piece in resampler.resample(frame):
-                    samples = piece.to_ndarray().tobytes()
-                    if not decoded and frame.time is not None and frame.time < start:
-                        samples = samples[int(round(float(start - frame.time) * 16000)) * 2:]
-                    decoded += samples
-                if len(decoded) >= limit:
-                    break
-            else:
-                for piece in resampler.resample(None):
-                    decoded += piece.to_ndarray().tobytes()
-    except (av.error.FFmpegError, OSError, ValueError):
+        return decoded_apart(Path(path), rate=16000, seconds=seconds, start=start,
+                             timeout=DECODE_MIN_SECONDS + seconds / 10)
+    except DecodeError as error:
+        if error.code == "timeout":
+            raise SoundError("Reading that file's sound took too long.") from None
         raise SoundError("That file has no sound Row-Bot can read.") from None
-    return bytes(decoded[:limit])
 
 
 # A peak below this is silence: nothing a viewer would hear.

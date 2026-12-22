@@ -250,6 +250,17 @@ def can_start() -> bool:
     return bool(_installed_channel()) or check_packaged_browser_runtime().ready or check_managed_browser_runtime().ready
 
 
+def _disabled_features(attempt: dict[str, Any]) -> list[str]:
+    """The browser features Row-Bot turns off, as one --disable-features flag: Chromium keeps only the last one.
+
+    Edge's msImplicitSignin signs a new profile in to the Microsoft account Windows or Edge already uses, by
+    itself. In Row-Bot's browser the person signs in to sites themselves. It stops only that automatic sign-in: an
+    account already in the profile stays signed in.
+    """
+    features = ["msImplicitSignin"] if attempt.get("channel") == "msedge" else []
+    return [f"--disable-features={','.join(features)}"] if features else []
+
+
 def _installed_channel() -> str | None:
     """The person's installed Chrome or Edge, read-only (never launches a probe)."""
 
@@ -626,6 +637,7 @@ class BrowserEngine:
                 "--no-pings",
                 "--no-first-run",
                 "--no-default-browser-check",
+                *_disabled_features(attempt),
             ],
             **attempt,
         }

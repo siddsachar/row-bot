@@ -14,7 +14,9 @@ import { useNotify, useOverlay } from '../../ui/overlays';
 import { announceSaved } from './save-file';
 import { Button, IconButton } from '../../ui/primitives';
 import { readAhead, resumed } from '../video/media-urls';
+import SafeMarkdown from './chat-parity-markdown';
 import { CodeBlock, languageForFile } from './CodeBlock';
+import { resolveLanguage } from './syntax-languages';
 
 type PreviewKind = 'image' | 'audio' | 'video' | 'pdf' | 'text' | 'download';
 const images = new Set([
@@ -485,6 +487,11 @@ export const MediaPreview = memo(function MediaPreview({
     );
 
   const decodeFailed = failedUrl === current.url;
+  const language = languageForFile(downloadName, current.mime);
+  // A picture in a message has its download among its tools, and a text file
+  // in its code block's header: neither gets a second one below.
+  const actions =
+    decodeFailed || (current.kind === 'image' ? fill : current.kind !== 'text');
   const onError = () => setFailedUrl(current.url);
   const webmKey = `${attempt} ${current.url}`;
   const copy = webm?.key === webmKey ? webm : null;
@@ -517,6 +524,17 @@ export const MediaPreview = memo(function MediaPreview({
     const link = event.currentTarget;
     if (link.dataset.browser) return;
     event.preventDefault();
+    saveThrough(link);
+  };
+  // A text file's one download is its code block's icon: it saves the file
+  // itself, as the link does, never the text as shown.
+  const saveFile = () => {
+    const link = document.createElement('a');
+    link.href = saveUrl(current.url);
+    link.download = downloadName;
+    saveThrough(link);
+  };
+  const saveThrough = (link: HTMLAnchorElement) => {
     void platform.discover().then(async (found) => {
       if (found.status === 'ok' && found.value.kind === 'pywebview')
         void platform.save(reference, downloadName).then((result) => {
@@ -552,7 +570,12 @@ export const MediaPreview = memo(function MediaPreview({
           link.href = file;
         }
         link.dataset.browser = 'true';
-        link.click();
+        if (link.isConnected) link.click();
+        else {
+          document.body.append(link);
+          link.click();
+          link.remove();
+        }
         if (isAddress || file) delete link.dataset.browser;
         if (file) setTimeout(() => URL.revokeObjectURL(file), 60_000);
       }
@@ -695,8 +718,14 @@ export const MediaPreview = memo(function MediaPreview({
       {!decodeFailed && current.kind === 'text' && (
         <CodeBlock
           text={current.text ?? ''}
-          language={languageForFile(downloadName, current.mime)}
+          language={language}
           title={label}
+          download={{ label: `Download ${displayLabel}`, save: saveFile }}
+          rendered={
+            resolveLanguage(language) === 'markdown' ? (
+              <SafeMarkdown text={current.text ?? ''} />
+            ) : undefined
+          }
         />
       )}
       {!decodeFailed && current.kind === 'download' && (
@@ -719,9 +748,7 @@ export const MediaPreview = memo(function MediaPreview({
           {retry}
         </div>
       )}
-      {(current.kind !== 'image' || fill || decodeFailed) && (
-        <div className="media-preview-actions">{download}</div>
-      )}
+      {actions && <div className="media-preview-actions">{download}</div>}
     </div>
   );
 });
@@ -993,13 +1020,20 @@ export function AttachmentThumbnail({
 
 /** A picture or video by its reference, opened in the media viewer: as large
  * as the window allows, with its player and download (a post's files are
- * checked there before they go out). */
+ * checked there before they go out). *title*: the viewer's heading when it
+ * should read as words, not the file's name ("Slack outbox"). */
 export function openMediaViewer(
   overlay: ReturnType<typeof useOverlay>,
-  media: { reference: string; mime: string; name: string; size?: number },
+  media: {
+    reference: string;
+    mime: string;
+    name: string;
+    size?: number;
+    title?: string;
+  },
 ) {
   overlay.open({
-    title: media.name,
+    title: media.title ?? media.name,
     description: '',
     className: 'media-lightbox',
     content: (

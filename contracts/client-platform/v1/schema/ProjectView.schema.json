@@ -1,0 +1,183 @@
+{
+  "$defs": {
+    "ProjectDefaultNames": {
+      "additionalProperties": false,
+      "description": "The names of a project's default agent and code folder, as the person knows them (\"\" if gone).",
+      "properties": {
+        "agent": {
+          "default": "",
+          "maxLength": 120,
+          "title": "Agent",
+          "type": "string"
+        },
+        "folder": {
+          "default": "",
+          "maxLength": 120,
+          "title": "Folder",
+          "type": "string"
+        }
+      },
+      "title": "ProjectDefaultNames",
+      "type": "object"
+    },
+    "ProjectDefaults": {
+      "additionalProperties": false,
+      "description": "What a new chat in a project starts with; empty means as any new chat does.",
+      "properties": {
+        "agent_profile_id": {
+          "default": "",
+          "maxLength": 256,
+          "title": "Agent Profile Id",
+          "type": "string"
+        },
+        "approval_mode": {
+          "default": "",
+          "enum": [
+            "",
+            "block",
+            "approve",
+            "auto",
+            "full"
+          ],
+          "title": "Approval Mode",
+          "type": "string"
+        },
+        "model_ref": {
+          "default": "",
+          "maxLength": 256,
+          "title": "Model Ref",
+          "type": "string"
+        },
+        "provider_id": {
+          "default": "",
+          "maxLength": 256,
+          "title": "Provider Id",
+          "type": "string"
+        },
+        "workspace_id": {
+          "default": "",
+          "maxLength": 256,
+          "title": "Workspace Id",
+          "type": "string"
+        }
+      },
+      "title": "ProjectDefaults",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "A project (5.6): a named place for related chats, with instructions and new chats' defaults.",
+  "properties": {
+    "archived": {
+      "default": false,
+      "title": "Archived",
+      "type": "boolean"
+    },
+    "chat_count": {
+      "minimum": 0,
+      "title": "Chat Count",
+      "type": "integer"
+    },
+    "colour": {
+      "default": "",
+      "enum": [
+        "",
+        "slate",
+        "red",
+        "orange",
+        "amber",
+        "green",
+        "teal",
+        "blue",
+        "indigo",
+        "violet",
+        "pink"
+      ],
+      "title": "Colour",
+      "type": "string"
+    },
+    "coordinator_id": {
+      "anyOf": [
+        {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9:_-]+$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Coordinator Id"
+    },
+    "created_at": {
+      "maxLength": 80,
+      "title": "Created At",
+      "type": "string"
+    },
+    "default_names": {
+      "$ref": "#/$defs/ProjectDefaultNames"
+    },
+    "defaults": {
+      "$ref": "#/$defs/ProjectDefaults"
+    },
+    "description": {
+      "default": "",
+      "maxLength": 200,
+      "title": "Description",
+      "type": "string"
+    },
+    "icon": {
+      "default": "",
+      "maxLength": 32,
+      "title": "Icon",
+      "type": "string"
+    },
+    "id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9:_-]+$",
+      "title": "Id",
+      "type": "string"
+    },
+    "instructions": {
+      "default": "",
+      "maxLength": 8000,
+      "title": "Instructions",
+      "type": "string"
+    },
+    "last_used_at": {
+      "default": "",
+      "maxLength": 80,
+      "title": "Last Used At",
+      "type": "string"
+    },
+    "name": {
+      "maxLength": 80,
+      "title": "Name",
+      "type": "string"
+    },
+    "revision": {
+      "pattern": "^(0|[1-9][0-9]{0,19})$",
+      "title": "Revision",
+      "type": "string"
+    },
+    "updated_at": {
+      "maxLength": 80,
+      "title": "Updated At",
+      "type": "string"
+    }
+  },
+  "required": [
+    "id",
+    "name",
+    "defaults",
+    "revision",
+    "created_at",
+    "updated_at",
+    "chat_count"
+  ],
+  "title": "ProjectView",
+  "type": "object"
+}

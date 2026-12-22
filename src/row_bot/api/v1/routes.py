@@ -254,6 +254,8 @@ _STATUS.update(
             "answer_choice_taken",
             "answer_state_full",
             "board_full",
+            "project_revision_conflict",
+            "project_archived",
         ),
         409,
     )
@@ -2941,15 +2943,16 @@ def create_router(
 
     @router.get("/conversations")
     async def conversations(
-        request: Request, limit: int = 50, cursor: str | None = None, group: str = "all"
+        request: Request, limit: int = 50, cursor: str | None = None, group: str = "all",
+        project: str = "",
     ) -> JSONResponse:
         await session(request)
-        if not 1 <= limit <= 200 or (cursor and len(cursor) > 2048):
+        if not 1 <= limit <= 200 or (cursor and len(cursor) > 2048) or len(project) > 128:
             raise ProtocolError("invalid_command", 422)
         return await respond(
             request,
             dto.ConversationPage,
-            await call(service.list_conversations, limit, cursor, group),
+            await call(service.list_conversations, limit, cursor, group, project),
         )
 
     @router.get("/conversations/{conversation_id}")
@@ -7206,6 +7209,66 @@ def create_router(
         from row_bot.application.boards import unpin
 
         return await respond(request, dto.BoardView, await call(unpin, service, pin_id[:64]))
+
+    @router.get("/projects")
+    async def project_list(request: Request, archived: bool = False) -> JSONResponse:
+        """The projects (5.6), most recently used first; archived ones too when asked."""
+        await session(request)
+        from row_bot.chat_projects import list_projects
+
+        items = await call(list_projects, include_archived=archived)
+        return await respond(request, dto.ProjectList, {"items": items})
+
+    @router.post("/projects")
+    async def project_create(request: Request) -> JSONResponse:
+        await session(request, lane="mutation")
+        body = await _body(request, dto.ProjectCreateRequest, 64 * 1024)
+        from row_bot.chat_projects import create_project
+
+        fields = body.model_dump(exclude_none=True)
+        return await respond(request, dto.ProjectView, await call(create_project, fields.pop("name"), **fields))
+
+    @router.post("/projects/moves")
+    async def project_move(request: Request) -> JSONResponse:
+        """Move chats into a project or out of any, in one write."""
+        await session(request, lane="mutation")
+        body = await _body(request, dto.ProjectMoveRequest, 160 * 1024)
+        from row_bot.chat_projects import move_conversations
+
+        moved = await call(move_conversations, body.conversation_ids, body.project_id)
+        return await respond(request, dto.ProjectMoveResult, {"moved": moved})
+
+    @router.post("/projects/{project_id}")
+    async def project_update(project_id: str, request: Request) -> JSONResponse:
+        await session(request, lane="mutation")
+        body = await _body(request, dto.ProjectUpdateRequest, 64 * 1024)
+        from row_bot.chat_projects import update_project
+
+        fields = body.model_dump(exclude_none=True)
+        source = fields.pop("defaults_from_conversation", None)
+        if source:
+            from row_bot.application.chat_project_commands import defaults_of_conversation
+
+            fields["defaults"] = await call(defaults_of_conversation, source)
+        return await respond(request, dto.ProjectView,
+                             await call(update_project, project_id[:128], **fields))
+
+    @router.post("/projects/{project_id}/delete")
+    async def project_delete(project_id: str, request: Request) -> JSONResponse:
+        await session(request, lane="mutation")
+        body = await _body(request, dto.ProjectDeleteRequest, 1024)
+        from row_bot.application.chat_project_commands import delete_project
+
+        return await respond(request, dto.ProjectDeleteResult,
+                             await call(delete_project, service, project_id[:128], delete_chats=body.delete_chats))
+
+    @router.post("/projects/{project_id}/restore")
+    async def project_restore(project_id: str, request: Request) -> JSONResponse:
+        """Undo a project's deletion, with the chats deleted with it."""
+        await session(request, lane="mutation")
+        from row_bot.application.chat_project_commands import restore_project
+
+        return await respond(request, dto.ProjectRestoreResult, await call(restore_project, project_id[:128]))
 
     @router.post("/conversations/{conversation_id}/visual-frame")
     async def visual_frame(conversation_id: str, request: Request) -> JSONResponse:

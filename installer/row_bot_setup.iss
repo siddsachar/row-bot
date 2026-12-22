@@ -180,6 +180,14 @@ Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\Row-Bot.exe"; AppUserModel
 ; The desktop shortcut comes with the first install only: an upgrade never brings back one the user removed.
 Name: "{autodesktop}\{#MyAppName}";  Filename: "{app}\Row-Bot.exe"; AppUserModelID: "{#MyAppUserModelID}"; Comment: "Launch Row-Bot"; Check: IsFirstInstall
 
+[Registry]
+; row-bot:// install links (EC-M1): a web page's "Add to Row-Bot" opens Add from link or file, filled in, for the
+; person to look up and review. The link is passed alone; launcher.py refuses one with anything beside it.
+Root: HKA; Subkey: "Software\Classes\row-bot"; ValueType: string; ValueName: ""; ValueData: "URL:Row-Bot"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\row-bot"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\row-bot\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\Row-Bot.exe"",0"
+Root: HKA; Subkey: "Software\Classes\row-bot\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\Row-Bot.exe"" --open-link ""%1"""
+
 [Run]
 ; Starts Row-Bot when Setup is done, also after /SILENT and /VERYSILENT (the
 ; 5.1 updater runs this installer silently). /NOLAUNCH skips it (CI smokes).

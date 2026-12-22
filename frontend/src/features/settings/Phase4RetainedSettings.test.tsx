@@ -188,7 +188,7 @@ const snapshot = {
       system_binary_configured: false,
       status_message: 'Computer use is off.',
       remediation: '',
-      disclosure_text: 'Cua Driver telemetry notice.',
+      disclosure_text: 'Cua Driver notice.',
     },
     file_operations: {
       available: true,
@@ -990,19 +990,21 @@ it('asks to accept Cua’s notice first: a short summary, the full reviewed text
     'data-state',
     'current',
   );
-  expect(within(steps).getByText(/not Row-Bot's/)).toBeVisible();
+  expect(
+    within(steps).getByText(/switches off Cua's own usage reporting/),
+  ).toBeVisible();
   // The reviewed notice, word for word, one click away.
   const full = within(steps).getByText('Read the full notice');
   expect(full.closest('details')).not.toHaveAttribute('open');
   fireEvent.click(full);
-  expect(within(steps).getByText('Cua Driver telemetry notice.')).toBeVisible();
+  expect(within(steps).getByText('Cua Driver notice.')).toBeVisible();
   expect(
     within(setup).queryByRole('switch', { name: 'Computer use' }),
   ).toBeNull();
   expect(mutation.review).not.toHaveBeenCalled();
   fireEvent.click(
     within(steps).getByRole('button', {
-      name: 'Accept Cua Driver telemetry notice',
+      name: 'Accept the Cua Driver notice',
     }),
   );
   await waitFor(() =>
@@ -1214,7 +1216,7 @@ it('shows the same computer use steps outside Settings, for the chat’s card', 
   );
   fireEvent.click(
     await screen.findByRole('button', {
-      name: 'Accept Cua Driver telemetry notice',
+      name: 'Accept the Cua Driver notice',
     }),
   );
   await waitFor(() =>
@@ -2444,7 +2446,9 @@ it('renders System, Tracker, Accounts, and Utilities controls from one snapshot'
     'password',
   );
   // What Row-Bot may do in Google comes once Google is connected.
-  expect(screen.queryByLabelText('Gmail access')).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole('switch', { name: 'Gmail' }),
+  ).not.toBeInTheDocument();
   expect(accounts.container.textContent).not.toMatch(
     /[A-Z]:\\|\/Users\/|\/home\//,
   );
@@ -2457,7 +2461,7 @@ it('renders System, Tracker, Accounts, and Utilities controls from one snapshot'
     expect.stringContaining('/auth/overview/personal?'),
   );
   fireEvent.click(
-    screen.getByRole('button', { name: 'Choose x access actions' }),
+    screen.getByRole('button', { name: 'Choose X access actions' }),
   );
   expect(screen.getByText('Search posts')).toBeVisible();
   accounts.unmount();

@@ -37,7 +37,7 @@ GROUPS = {
         "langchain_core",
         "langchain_classic",
         "langchain_community",
-        "langchain_google_community",
+        "google.oauth2.credentials",
         "langchain_ollama",
         "langchain_openai",
         "langchain_anthropic",

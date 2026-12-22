@@ -10,6 +10,7 @@ marker is removed, so ``pip install`` works in it. Settings › Storage shows it
 
 from __future__ import annotations
 
+from row_bot.refusals import BLOCKED_PREFIX
 import json
 import logging
 import os
@@ -142,7 +143,7 @@ def ensure(tool: str, path: str) -> tuple[dict[str, str] | None, str]:
     refusal, line = approval_check(
         consent_request(tool),
         risks=consent_risks(),
-        blocked_message=("BLOCKED: This command needs Python, which this computer doesn't have, and installing it "
+        blocked_message=(f"{BLOCKED_PREFIX}This command needs Python, which this computer doesn't have, and installing it "
                          "needs approval, but this chat is on Block. Ask the person to install Python themselves "
                          "or change the approval level."),
         cancelled_message=("The person said no: Row-Bot didn't install Python, and the command didn't run. "

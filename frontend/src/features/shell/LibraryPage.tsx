@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { useSearchParams } from 'react-router-dom';
 import {
   Clapperboard,
+  FolderPlus,
   LayoutTemplate,
   ListChecks,
   MessagesSquare,
@@ -13,6 +14,8 @@ import {
 import { usePhone } from '../../ui/on-your-computer';
 import { IconButton, Menu, Segmented } from '../../ui/primitives';
 import LibraryPages from '../pages/LibraryPages';
+import PhoneProjects from '../projects/PhoneProjects';
+import { useProjectActions } from '../projects/project-actions';
 import ConversationLibrary from './ConversationLibrary';
 import LibraryFiles from './LibraryFiles';
 import LibraryMedia from './LibraryMedia';
@@ -85,6 +88,7 @@ export default function LibraryPage() {
 function PhoneChats() {
   const [params, setParams] = useSearchParams();
   const actions = useWorkspaceActions();
+  const projectActions = useProjectActions();
   const [selecting, setSelecting] = useState(false);
   // Refresh reads the list again by mounting it afresh.
   const [reads, setReads] = useState(0);
@@ -116,11 +120,14 @@ function PhoneChats() {
           }
         />
       ) : (
-        <ConversationLibrary
-          key={reads}
-          selecting={selecting}
-          onSelectingChange={setSelecting}
-        />
+        <>
+          {!selecting && <PhoneProjects />}
+          <ConversationLibrary
+            key={reads}
+            selecting={selecting}
+            onSelectingChange={setSelecting}
+          />
+        </>
       )}
       {slot &&
         createPortal(
@@ -145,6 +152,12 @@ function PhoneChats() {
                         label: 'Select',
                         icon: <ListChecks size={16} />,
                         onSelect: () => setSelecting(true),
+                      },
+                      {
+                        label: 'New project',
+                        icon: <FolderPlus size={16} />,
+                        onSelect: (opener: HTMLButtonElement | null) =>
+                          projectActions.newProject(opener),
                       },
                     ]),
                 {

@@ -19,6 +19,7 @@ import ipaddress
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
+from row_bot.refusals import BLOCKED_PREFIX
 from row_bot.browser.addresses import is_loopback_name
 
 GrantSource = Literal["you", "reviewer", "hands_off", "row_bot_server"]
@@ -159,20 +160,20 @@ def unspecified_refusal(url: str) -> str:
         return ""
     where = f"localhost:{port}" if port else "localhost"
     return (
-        f"BLOCKED: {parsed.hostname} means every address on this computer, not one to open. "
+        f"{BLOCKED_PREFIX}{parsed.hostname} means every address on this computer, not one to open. "
         f"Open http://{where} instead."
     )
 
 
 PRIVATE_NETWORK_REFUSAL = (
-    "BLOCKED: Row-Bot's browser never opens a cloud metadata address: it hands out a computer's own "
+    f"{BLOCKED_PREFIX}Row-Bot's browser never opens a cloud metadata address: it hands out a computer's own "
     "credentials. Addresses on this computer and your network can be allowed in a chat."
 )
 
 
 def row_bot_refusal(origin: str) -> str:
     return (
-        f"BLOCKED: {address_label(origin)} is Row-Bot itself. Its browser never opens Row-Bot's own app; "
+        f"{BLOCKED_PREFIX}{address_label(origin)} is Row-Bot itself. Its browser never opens Row-Bot's own app; "
         "ask the person to look at it."
     )
 

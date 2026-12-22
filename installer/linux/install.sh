@@ -37,9 +37,12 @@ ln -sfn "$APP_HOME/current/bin/row-bot" "$BIN_HOME/row-bot"
 
 cp "$TARGET/share/applications/ai.row-bot.RowBot.desktop" "$DESKTOP_HOME/ai.row-bot.RowBot.desktop"
 sed -i "s|^Exec=.*|Exec=$BIN_HOME/row-bot|" "$DESKTOP_HOME/ai.row-bot.RowBot.desktop"
+cp "$TARGET/share/applications/ai.row-bot.RowBot.OpenLink.desktop" "$DESKTOP_HOME/ai.row-bot.RowBot.OpenLink.desktop"
+sed -i "s|^Exec=row-bot |Exec=$BIN_HOME/row-bot |" "$DESKTOP_HOME/ai.row-bot.RowBot.OpenLink.desktop"
 cp "$TARGET/share/icons/hicolor/256x256/apps/row-bot.png" "$ICON_HOME/row-bot.png" 2>/dev/null || true
 
 command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$DESKTOP_HOME" >/dev/null 2>&1 || true
+command -v xdg-mime >/dev/null 2>&1 && xdg-mime default ai.row-bot.RowBot.OpenLink.desktop x-scheme-handler/row-bot >/dev/null 2>&1 || true
 command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache "${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor" >/dev/null 2>&1 || true
 
 if [ "${ROW_BOT_SUPPRESS_INSTALL_PATH_HINT:-0}" != "1" ]; then

@@ -534,6 +534,13 @@
           "title": "Memory",
           "type": "integer"
         },
+        "project": {
+          "default": 0,
+          "maximum": 2147483647,
+          "minimum": 0,
+          "title": "Project",
+          "type": "integer"
+        },
         "skills": {
           "maximum": 2147483647,
           "minimum": 0,
@@ -1142,6 +1149,21 @@
         "pinned": {
           "title": "Pinned",
           "type": "boolean"
+        },
+        "project_id": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9:_-]+$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Project Id"
         },
         "resource_bindings": {
           "items": {

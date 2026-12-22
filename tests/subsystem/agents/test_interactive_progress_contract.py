@@ -151,6 +151,20 @@ def test_after_three_silent_tool_rounds_the_next_request_asks_for_one_line(tmp_p
     assert noted(_request(agent, _rounds(agent, 8))), "still silent: asked again"
 
 
+def test_a_command_line_run_is_never_asked_for_a_progress_line(tmp_path, monkeypatch, reload_for_data_dir):
+    """PROGRESS_NOTE (5.6): no one reads a ``row-bot run``'s lines, and a line sent alone costs a model call."""
+    from row_bot.prompts import for_a_command_line_run
+
+    agent = _fresh_agent(tmp_path, reload_for_data_dir)
+    _quiet_prompt_dependencies(agent, monkeypatch)
+
+    with for_a_command_line_run():
+        sent = [_request(agent, _rounds(agent, silent)) for silent in (3, 8)]
+
+    assert not any(message.content == agent.PROGRESS_NOTE for request in sent for message in request)
+    assert _request(agent, _rounds(agent, 3))[-1].content == agent.PROGRESS_NOTE, "the app's chats keep it"
+
+
 def _graph_run(agent, replies: list) -> tuple[list, list]:
     """A real agent graph (Row-Bot's hooks) on scripted replies: the stored messages and every request sent."""
     from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel

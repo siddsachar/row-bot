@@ -356,10 +356,11 @@ def _finish(run: Mapping[str, Any], task: Mapping[str, Any] | None, status: str,
         try:
             with sandbox_outbox.collecting() as written:
                 delivery_status, delivery_detail = tasks._deliver_to_channels(dict(task), text)
-            # In a sandbox, each made-up delivery is a line of what the run did, its file one tap away (X5).
-            done = [*done, *({"tool": "made_up_outbox", "title": "Made-up outbox",
-                              "result": sandbox_outbox.sent_line(name), "link": "",
-                              "file": sandbox_outbox.attach(thread_id, name)} for name in written)]
+            # In a sandbox, each outbox delivery is a line of what the run did, named by its outbox ("Telegram
+            # outbox"), its file one tap away (X5, F11).
+            done = [*done, *({"tool": "made_up_outbox", "title": kind, "result": sandbox_outbox.SAVED,
+                              "link": "", "file": sandbox_outbox.attach(thread_id, name)}
+                             for kind, name in written)]
         except Exception as exc:
             logger.warning("Delivering workflow run %s failed", run_id, exc_info=True)
             delivery_status, delivery_detail = "delivery_failed", f"Delivery failed: {exc}"

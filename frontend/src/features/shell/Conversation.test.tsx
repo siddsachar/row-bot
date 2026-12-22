@@ -3081,6 +3081,41 @@ it('opens the chat New chat made and nobody used instead of making another', asy
   expect(mock.navigate).toHaveBeenLastCalledWith('/conversations/made-3');
 });
 
+it('New chat never reopens an unused chat that was moved into a project (5.6)', async () => {
+  idleConversation();
+  mock.state.selectedConversationId = null;
+  mock.state.conversation = null;
+  let made = 0;
+  mock.intent.mockImplementation(
+    async (_target, _type, _payload, _revision, commandId) => ({
+      command_id: commandId,
+      conversation_id: `made-${++made}`,
+      status: 'completed',
+    }),
+  );
+  const newChat = () =>
+    act(async () =>
+      fireEvent.click(screen.getByRole('button', { name: 'New chat' })),
+    );
+  await act(async () => conversation());
+  await newChat();
+  mock.state.conversations = [
+    {
+      id: 'made-1',
+      title: 'New conversation',
+      revision: '1',
+      pinned: false,
+      updated_at: '2026-12-22',
+      project_id: 'p-writing',
+    } as ConversationRow,
+  ];
+
+  await newChat();
+  expect(mock.intent).toHaveBeenCalledTimes(2);
+  expect(mock.intent.mock.calls[1][1]).toBe('conversation.create');
+  expect(mock.navigate).toHaveBeenLastCalledWith('/conversations/made-2');
+});
+
 it('opens Find with Ctrl or Cmd+F, so the words meant for it never reach the composer', async () => {
   idleConversation();
   mock.drafts.set('conversation-a', { text: '', attachments: [] });

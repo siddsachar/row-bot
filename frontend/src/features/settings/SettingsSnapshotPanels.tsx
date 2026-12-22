@@ -3818,10 +3818,9 @@ export function ComputerUseSetup({
         {step === 'accept' && (
           <>
             <p className="settings-help">
-              Computer use runs on the open-source Cua Driver. Cua's own
-              telemetry sends it pseudonymous usage analytics, never your
-              prompts, typing, screenshots, app names, URLs or files. It is
-              Cua's telemetry, not Row-Bot's.
+              Computer use runs on the open-source Cua Driver. Row-Bot switches
+              off Cua's own usage reporting, so Cua sends nothing about how you
+              use it.
             </p>
             <Disclosure
               summary="Read the full notice"
@@ -3832,11 +3831,11 @@ export function ComputerUseSetup({
             <ReviewedSettingsAction
               mutation={mutation}
               field="computer_use.disclosure_acknowledged"
-              label="Accept Cua Driver telemetry notice"
+              label="Accept the Cua Driver notice"
               text="Accept"
               icon={<Check size={16} aria-hidden />}
               variant="primary"
-              description="Accepts the reviewed Cua Driver telemetry notice."
+              description="Accepts the Cua Driver notice."
               presentation="button"
             />
           </>
@@ -5184,7 +5183,7 @@ function AccountRow({
 }
 
 /**
- * An account's access switch as a sub-row, with "5 of 5 actions · Choose":
+ * An account's access switch as a sub-row, with "All actions · Choose" (or "3 of 5 actions"):
  * the operations are chosen in a small dialog (B263).
  */
 function AccessSwitch({
@@ -5214,14 +5213,14 @@ function AccessSwitch({
       action={
         <Button
           className="settings-link"
-          aria-label={`Choose ${label.toLowerCase()} actions`}
+          aria-label={`Choose ${label} actions`}
           onClick={() => setChoosing(true)}
         >
           Choose
         </Button>
       }
     >
-      {on} of {total} actions
+      {on === total ? 'All actions' : `${on} of ${total} actions`}
     </StatusLine>
   );
   return (
@@ -5429,7 +5428,7 @@ const GOOGLE_PRODUCTS: {
   {
     key: 'gmail',
     name: 'Gmail',
-    help: 'Search, read and draft email. Sending always asks first.',
+    help: 'Search, read and draft email. Sending asks you first.',
     options: [
       'search_gmail',
       'get_gmail_message',
@@ -5442,7 +5441,7 @@ const GOOGLE_PRODUCTS: {
   {
     key: 'calendar',
     name: 'Calendar',
-    help: 'See and add events. Changing or deleting asks first.',
+    help: 'See and add events. Changing or deleting asks you first.',
     options: [
       'get_current_datetime',
       'search_events',
@@ -5456,7 +5455,7 @@ const GOOGLE_PRODUCTS: {
   {
     key: 'google_drive',
     name: 'Drive',
-    help: 'Search, read and add files. Sharing and the bin always ask first.',
+    help: 'Search, read and add files. Sharing and the bin ask you first.',
     options: [
       'drive_search_files',
       'drive_read_file',
@@ -5469,14 +5468,14 @@ const GOOGLE_PRODUCTS: {
   {
     key: 'google_docs',
     name: 'Docs',
-    help: 'Read and edit documents. Edits ask first.',
+    help: 'Read and edit documents. Edits ask you first.',
     options: ['docs_read', 'docs_append_text', 'docs_replace_text'],
     services: ['docsmcp.googleapis.com', 'docs.googleapis.com'],
   },
   {
     key: 'google_sheets',
     name: 'Sheets',
-    help: 'Read and change spreadsheets. Changes ask first.',
+    help: 'Read and change spreadsheets. Changes ask you first.',
     options: [
       'sheets_get_values',
       'sheets_update_values',
@@ -5487,7 +5486,7 @@ const GOOGLE_PRODUCTS: {
   {
     key: 'google_tasks',
     name: 'Tasks',
-    help: 'See, add and finish tasks. Deleting always asks first.',
+    help: 'See, add and finish tasks. Deleting asks you first.',
     options: [
       'tasks_list',
       'tasks_list_lists',
@@ -5499,11 +5498,18 @@ const GOOGLE_PRODUCTS: {
   },
 ];
 
-/** "Gmail", "Gmail and Calendar", "Gmail, Calendar and Drive". */
-function listed(names: string[]): string {
-  return names.length < 2
-    ? names.join('')
-    : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+/**
+ * A signed-in account's line, then what Hands-off changes, said once: each
+ * product row says what asks you first.
+ */
+function withHandsOff(line: string) {
+  return (
+    <>
+      {line}
+      <br />
+      On Hands-off, nothing asks first.
+    </>
+  );
 }
 
 /** Google Cloud's page that turns on these products' services in the person's own project. */
@@ -5569,7 +5575,8 @@ function GoogleAccount({
   const endsOn = ends ? absoluteTime(ends) : '';
   const testing =
     'Google ends sign-ins from a client in Testing after 7 days. A Personal mode client (step 1) doesn’t need that.';
-  const names = listed(allowed.map(({ name }) => name));
+  // Who is signed in ("you@gmail.com"); a sign-in from before 5.6 didn't ask Google for it.
+  const who = auth?.snapshot?.address || 'Signed in';
   // Signing in again for one more product keeps those allowed now.
   const allow = (product: GoogleProduct) =>
     auth?.signInFor(
@@ -5590,12 +5597,14 @@ function GoogleAccount({
           : state === 'reconnect'
             ? 'Google · the sign-in expired or was turned down'
             : ends && signedIn(state)
-              ? `${names} · this sign-in ends on ${endsOn}. ${testing}`
+              ? withHandsOff(
+                  `${who} · this sign-in ends on ${endsOn}. ${testing}`,
+                )
               : state === 'unchecked'
-                ? `${names} · signed in; Check confirms it works`
+                ? withHandsOff(`${who} · Check confirms it works`)
                 : signedIn(state)
-                  ? names
-                  : 'Gmail, Calendar, Drive, Docs, Sheets and Tasks. Sending, sharing and deleting always ask first.'
+                  ? withHandsOff(who)
+                  : 'Gmail, Calendar, Drive, Docs, Sheets and Tasks. Sending, sharing and deleting ask you first.'
       }
       actions={
         usable && (
@@ -5706,13 +5715,31 @@ function GoogleAccount({
         },
         {
           id: 'products',
-          text: 'Choose what Row-Bot may use, then turn on Google’s servers for it in your project.',
-          note: 'Row-Bot reaches Google only through Google’s own servers for these.',
+          text: 'Turn on Google’s servers for Row-Bot in your project: one page, then Enable.',
+          // All of them at once: a server on gives no access by itself, and adding Drive later is then one press.
+          note: 'Row-Bot reaches Google only through them, and only for what you allow when you sign in.',
           done: signedIn(state) && !ended,
-          // The choice first, then the page that turns on what was chosen.
           children: (
-            <>
-              {usable && (
+            <a
+              className="button small connect-step-link"
+              href={googleServicesLink(GOOGLE_PRODUCTS.map(({ key }) => key))}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              Turn on in Google Cloud
+              <ExternalLink size={12} aria-hidden />
+            </a>
+          ),
+        },
+        {
+          id: 'authenticate',
+          text: 'Choose what Row-Bot may use, then sign in with Google and allow it.',
+          note: 'You can turn on more later, from each one’s row.',
+          done: signedIn(state) && !ended,
+          children:
+            usable &&
+            (auth.canSignIn ? (
+              <div className="stack">
                 <div
                   className="settings-choice-grid settings-choice-columns"
                   aria-label="Google products"
@@ -5729,37 +5756,16 @@ function GoogleAccount({
                     </label>
                   ))}
                 </div>
-              )}
-              {asking.length > 0 && (
-                <a
-                  className="button small connect-step-link"
-                  href={googleServicesLink(asking)}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >
-                  Turn on in Google Cloud
-                  <ExternalLink size={12} aria-hidden />
-                </a>
-              )}
-            </>
-          ),
-        },
-        {
-          id: 'authenticate',
-          text: 'Sign in with Google in your browser, and allow what you chose.',
-          done: signedIn(state) && !ended,
-          children:
-            usable &&
-            (auth.canSignIn ? (
-              <div className="action-cluster">
-                <Button
-                  variant={ended && !newClient ? undefined : 'primary'}
-                  className="small"
-                  disabled={auth.locked || !configured || !asking.length}
-                  onClick={() => auth.signInFor(asking)}
-                >
-                  Sign in with Google
-                </Button>
+                <div className="action-cluster">
+                  <Button
+                    variant={ended && !newClient ? undefined : 'primary'}
+                    className="small"
+                    disabled={auth.locked || !configured || !asking.length}
+                    onClick={() => auth.signInFor(asking)}
+                  >
+                    Sign in with Google
+                  </Button>
+                </div>
               </div>
             ) : (
               <p className="muted">{auth.blocked}</p>
@@ -5779,12 +5785,38 @@ function GoogleAccount({
               item.enabled,
           )
           .map((product) =>
-            allowedKeys.includes(product.key) || !signedIn(state) ? (
+            product.item.server_off && allowedKeys.includes(product.key) ? (
+              <SettingsItem
+                key={product.key}
+                sub
+                label={product.name}
+                help={product.help}
+                status={
+                  <StatusLine
+                    tone="warning"
+                    action={
+                      <a
+                        className="settings-link"
+                        href={googleServicesLink([product.key])}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        aria-label={`Turn on Google’s ${product.name} server in Google Cloud`}
+                      >
+                        Turn on
+                        <ExternalLink size={12} aria-hidden />
+                      </a>
+                    }
+                  >
+                    {`Google’s ${product.name} server is off in your project. Turn it on, then press Check.`}
+                  </StatusLine>
+                }
+              />
+            ) : allowedKeys.includes(product.key) || !signedIn(state) ? (
               <AccessSwitch
                 key={product.key}
                 mutation={mutation}
                 field={`${product.key}.enabled`}
-                label={`${product.name} access`}
+                label={product.name}
                 help={product.help}
                 value={product.item.enabled}
                 lists={[
@@ -5800,7 +5832,7 @@ function GoogleAccount({
               <SettingsItem
                 key={product.key}
                 sub
-                label={`${product.name} access`}
+                label={product.name}
                 help={product.help}
                 status={
                   <StatusLine
@@ -5809,16 +5841,16 @@ function GoogleAccount({
                       auth.canSignIn && (
                         <Button
                           className="settings-link"
-                          aria-label={`Allow ${product.name} in your Google sign-in`}
+                          aria-label={`Turn on ${product.name}: Google asks you to allow it`}
                           disabled={auth.locked || !configured}
                           onClick={() => allow(product.key)}
                         >
-                          Allow
+                          Turn on
                         </Button>
                       )
                     }
                   >
-                    Not in your Google sign-in
+                    Off · Google asks you once to allow it
                   </StatusLine>
                 }
               />
@@ -6222,12 +6254,14 @@ function OutlookAccount({
         state === 'reconnect'
           ? `${address || 'Outlook'} · sign in again to keep using it`
           : state === 'unchecked'
-            ? `${address || 'Signed in'} · Check confirms it works`
+            ? withHandsOff(
+                `${address || 'Signed in'} · Check confirms it works`,
+              )
             : signedIn(state)
-              ? address || 'Mail and calendar'
+              ? withHandsOff(address || 'Mail and calendar')
               : rowBotApp
-                ? 'Mail and calendar. Sending and invitations always ask first.'
-                : 'Mail and calendar through your own Microsoft app. Sending and invitations always ask first.'
+                ? 'Mail and calendar. Sending and invitations ask you first.'
+                : 'Mail and calendar through your own Microsoft app. Sending and invitations ask you first.'
       }
       actions={
         usable && (
@@ -6251,8 +6285,8 @@ function OutlookAccount({
         <SwitchSetting
           mutation={mutation}
           field="outlook_mail.enabled"
-          label="Outlook mail access"
-          hint="Search, read, draft and file email. Sending, replying, forwarding and deleting ask first."
+          label="Outlook mail"
+          hint="Search, read, draft and file email. Sending, replying, forwarding and deleting ask you first."
           value={mail.enabled}
           row={{ sub: true }}
         />
@@ -6261,8 +6295,8 @@ function OutlookAccount({
         <SwitchSetting
           mutation={mutation}
           field="outlook_calendar.enabled"
-          label="Outlook calendar access"
-          hint="See events and free times, and add your own. Invitations, cancelling and answers ask first."
+          label="Outlook calendar"
+          hint="See events and free times, and add your own. Invitations, cancelling and answers ask you first."
           value={calendar.enabled}
           row={{ sub: true }}
         />

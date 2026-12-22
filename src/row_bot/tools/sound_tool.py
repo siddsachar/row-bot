@@ -12,6 +12,7 @@ from typing import Literal
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, Field
 
+from row_bot.refusals import BLOCKED_PREFIX
 from row_bot import disk_space
 from row_bot.data_paths import models_folder_words
 from row_bot.tools import registry
@@ -89,7 +90,7 @@ def voice_consent(tool: str, purpose: str) -> tuple[str, str]:
          "risk_class": "medium",
          "args": {"download": f"Kokoro voice ({size})", "from": tts.VOICE_DOWNLOAD_HOST}},
         risks=(f"downloads a voice model ({size}) from GitHub and keeps it in Row-Bot's models folder",),
-        blocked_message=("BLOCKED: this needs Row-Bot's voice, and downloading it needs approval, but this chat is "
+        blocked_message=(f"{BLOCKED_PREFIX}this needs Row-Bot's voice, and downloading it needs approval, but this chat is "
                          "on Block. Install it in Settings › Voice, or change the approval level."),
         cancelled_message="The person didn't allow downloading Row-Bot's voice; nothing was downloaded.",
     )
@@ -104,9 +105,10 @@ def voice_consent(tool: str, purpose: str) -> tuple[str, str]:
     return "", line
 
 
-def speech_model_consent(tool: str) -> tuple[str, str]:
+def speech_model_consent(tool: str, purpose: str = "To transcribe this") -> tuple[str, str]:
     """(refusal, approval line): the Whisper speech model, downloaded the first time a transcript needs it after
-    the person agrees (by the approval level), as Row-Bot's voice is. Nothing to ask when it's there."""
+    the person agrees (by the approval level), as Row-Bot's voice is. Nothing to ask when it's there. purpose
+    opens the card's question in the words of what the person asked for; the model's name waits in the details."""
     from row_bot.tools.approval_gate import approval_check
     from row_bot.voice import get_voice_service
 
@@ -119,14 +121,14 @@ def speech_model_consent(tool: str) -> tuple[str, str]:
     size = whisper_size_words(voice.whisper_size)
     refusal, line = approval_check(
         {"tool": tool, "label": "Download the speech model",
-         "question": f"Transcribing needs the speech model ({model}, {size}) from Hugging Face. Download it now?",
+         "question": f"{purpose}, Row-Bot needs a one-time {size.removeprefix('about ')} speech download.",
          "description": (f"Row-Bot will download the {model} speech model ({size}) from Hugging Face and keep it "
                          f"in {models_folder_words()}. It runs on this computer, so the sound never leaves it. "
                          "This happens once."),
          "risk_class": "medium",
          "args": {"download": f"{model} ({size})", "from": "huggingface.co"}},
         risks=(f"downloads a speech model ({size}) from Hugging Face and keeps it in Row-Bot's models folder",),
-        blocked_message=("BLOCKED: transcribing needs the speech model, and downloading it needs approval, but this "
+        blocked_message=(f"{BLOCKED_PREFIX}transcribing needs the speech model, and downloading it needs approval, but this "
                          "chat is on Block. Install it in Settings › Voice, or change the approval level."),
         cancelled_message="The person didn't allow downloading the speech model; nothing was downloaded.",
     )

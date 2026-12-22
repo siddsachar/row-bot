@@ -308,7 +308,7 @@ def draft_mail(to: list[str], subject: str, body: str, cc: Optional[list[str]] =
 def send_mail(to: list[str], subject: str, body: str, cc: Optional[list[str]] = None,
               bcc: Optional[list[str]] = None, attachments: Optional[list[str]] = None) -> str:
     if sandbox_outbox.active():  # A sandbox's email is made up: written to its outbox, never sent (X5).
-        return sandbox_outbox.sent_line(sandbox_outbox.write("Made-up email", ", ".join(to), subject, body))
+        return sandbox_outbox.sent_line(sandbox_outbox.write("Email outbox", ", ".join(to), subject, body))
     message, large = _message(to, subject, body, cc, bcc, attachments)
     if large:
         # A file over 3 MB goes onto a draft through an upload session, then the draft is sent.
@@ -331,7 +331,7 @@ def reply_mail(message_id: str, body: str, reply_all: bool = False) -> str:
                             *original.get("ccRecipients", [])]) if original else ""
         subject = f"Re: {original.get('subject') or '(no subject)'}" if original else f"Reply to {message_id}"
         to = (everyone or "everyone on it") if reply_all else (sender or "the sender")
-        return sandbox_outbox.sent_line(sandbox_outbox.write("Made-up email", to, subject, body))
+        return sandbox_outbox.sent_line(sandbox_outbox.write("Email outbox", to, subject, body))
     original = _get_message(message_id)
     microsoft_account.graph("POST", f"/me/messages/{segment(message_id)}/{'replyAll' if reply_all else 'reply'}",
                             body={"comment": body})
@@ -344,7 +344,7 @@ def forward_mail(message_id: str, to: list[str], comment: str = "") -> str:
     if sandbox_outbox.active():
         original = _made_up_original(message_id)
         subject = f"Fwd: {original.get('subject') or '(no subject)'}" if original else f"Forward of {message_id}"
-        return sandbox_outbox.sent_line(sandbox_outbox.write("Made-up email", ", ".join(to), subject, comment))
+        return sandbox_outbox.sent_line(sandbox_outbox.write("Email outbox", ", ".join(to), subject, comment))
     original = _get_message(message_id)
     microsoft_account.graph("POST", f"/me/messages/{segment(message_id)}/forward",
                             body={"toRecipients": _recipients(to), "comment": comment})

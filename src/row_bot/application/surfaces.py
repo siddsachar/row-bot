@@ -704,7 +704,7 @@ def _wire_unwired_cards(settled: dict[str, dict[str, Any]], reachable: dict[str,
         wired.append(key)
     if wired:
         reachable["root"] = {**root, "children": [*root["children"], *wired]}
-        logger.info("surfaces.unwired_cards_wired count=%d", len(wired))
+        logger.debug("surfaces.unwired_cards_wired count=%d", len(wired))  # Each render: debug (F4).
 
 
 def _card_products(component: dict[str, Any]) -> list[str]:

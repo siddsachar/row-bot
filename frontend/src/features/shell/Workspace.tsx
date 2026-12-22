@@ -1922,6 +1922,11 @@ export default function Workspace() {
       void creation.newChat(draft, undefined, {
         send: false,
       }),
+    newProjectChat: (project, firstMessage = '', options) =>
+      void creation.newChat(firstMessage, undefined, {
+        project,
+        coordinator: options?.coordinator,
+      }),
     openAgentProfiles: (returnFocusTo) => {
       const session = goalProfileOwner?.get();
       if (session)
@@ -2118,7 +2123,9 @@ export default function Workspace() {
                 <>
                   {phoneTab && (
                     <span className="compact-controls-title">
-                      {PHONE_TITLES[phoneTab]}
+                      {location.pathname.startsWith('/projects')
+                        ? 'Projects'
+                        : PHONE_TITLES[phoneTab]}
                     </span>
                   )}
                   <span className="phone-header-end">

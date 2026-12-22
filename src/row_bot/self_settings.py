@@ -24,6 +24,7 @@ restore exactly what was there.
 
 from __future__ import annotations
 
+from row_bot.refusals import BLOCKED_PREFIX, is_blocked
 import json
 import logging
 import re
@@ -36,7 +37,7 @@ logger = logging.getLogger(__name__)
 Tier = Literal["preference", "capability", "security", "repair", "download"]
 TOOL = "row_bot_update_setting"
 UNDO_PREFIX = f"Undo: {TOOL} "
-BLOCKED = "BLOCKED: Changing Row-Bot settings is disabled in Block approval mode."
+BLOCKED = f"{BLOCKED_PREFIX}Changing Row-Bot settings is disabled in Block approval mode."
 
 # What the Auto reviewer is told about each tier; the security one is the person's alone under Auto.
 _PREFERENCE_RISK = "changes one of the person's Row-Bot settings, which they can undo"
@@ -1745,7 +1746,7 @@ def approve(change: Change) -> str | None:
                                     cancelled_message="")
     if refusal is None:
         return None
-    return refusal if refusal.startswith("BLOCKED") else change.cancelled
+    return refusal if is_blocked(refusal) else change.cancelled
 
 
 _UNDO_KEYS = ("setting", "value", "now")

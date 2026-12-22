@@ -84,9 +84,16 @@ export default function ConversationHeader({
   trailingMenuActions?: MenuAction[];
   /**
    * A delegated agent's conversation: the way back to its parent, and the
-   * agent's icon shown before the title on wide layouts.
+   * agent's icon shown before the title on wide layouts. A chat in a
+   * project: the project, with its mark (`lead`) in place of the arrow.
    */
-  breadcrumb?: { to: string; title: string; icon?: ReactNode };
+  breadcrumb?: {
+    to: string;
+    title: string;
+    icon?: ReactNode;
+    lead?: ReactNode;
+    label?: string;
+  };
   /**
    * Phone layout: the one tap from the chat to the deck or folder it works
    * on (D7), under the header's row.
@@ -202,9 +209,9 @@ export default function ConversationHeader({
             <AppLink
               className="conversation-breadcrumb"
               to={breadcrumb.to}
-              aria-label={`Back to ${breadcrumb.title}`}
+              aria-label={breadcrumb.label ?? `Back to ${breadcrumb.title}`}
             >
-              <ArrowLeft size={14} aria-hidden />
+              {breadcrumb.lead ?? <ArrowLeft size={14} aria-hidden />}
               <span>{breadcrumb.title}</span>
             </AppLink>
             {!phone && (

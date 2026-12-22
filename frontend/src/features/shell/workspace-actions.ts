@@ -7,6 +7,12 @@ export type WorkspaceActions = {
   startProfileChat?: (profile: ProfileSummary) => void;
   /** Start a new chat with this text waiting in the composer (never sent). */
   newChat?: (draft?: string) => void;
+  /** Start a new chat in a project, sending this first message (none: an empty chat); with `coordinator`, its coordinator (P9). */
+  newProjectChat?: (
+    project: string,
+    firstMessage?: string,
+    options?: { coordinator?: boolean },
+  ) => void;
   /** Open the sidebar's Agents dialog (the reusable agent profiles). */
   openAgentProfiles?: (returnFocusTo: HTMLElement | null) => void;
   /**

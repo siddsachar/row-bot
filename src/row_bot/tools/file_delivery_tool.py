@@ -26,6 +26,7 @@ from typing import Literal, get_args
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, Field
 
+from row_bot.refusals import BLOCKED_PREFIX
 from row_bot.tools import registry
 from row_bot.tools.base import BaseTool
 
@@ -209,7 +210,7 @@ def _send_file(files: list[str] | None = None, to: str | None = None, caption: s
     outcome, line = resolve_approval_line(channel_approval(plan, sources, caption), approval_mode=level,
                                           risks=channel_risks(plan, sources))
     if outcome == "block":
-        return (f"BLOCKED: Sending files to {plan.label} needs approval, and this chat is on Block. Nothing was "
+        return (f"{BLOCKED_PREFIX}Sending files to {plan.label} needs approval, and this chat is on Block. Nothing was "
                 "sent. Send them to the person's devices instead (to=devices), or they can change the approval "
                 "level.")
     if outcome != "allow":

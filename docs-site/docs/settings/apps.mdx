@@ -180,6 +180,22 @@ A bundle is checked as soon as you choose it: Row-Bot reads its manifest, checks
 
 Nothing is downloaded or run until you agree on the item's page.
 
+### Install Links
+
+An app's website can offer an **Add to Row-Bot** link. Your browser asks whether to open Row-Bot, and Row-Bot opens **Add from link or file** with the app's address filled in. Nothing more happens: Row-Bot looks the address up only when you press **Continue**, and you review the app's page before anything is added.
+
+A link carries only an https address and, at most, what kind of thing it is. Row-Bot refuses a link that carries anything else (a command, a sign-in or a key in its address) and says so, and it never writes the link to its logs. You can still paste the app's https address yourself.
+
+On Windows, Setup lets install links open Row-Bot. A Row-Bot that updated itself in the background does the same when it starts, for your Windows account only. It never takes over a link another program or another installed Row-Bot opens.
+
+If you make an app, the link is:
+
+```text
+row-bot://add-app?url=<the app's https address, URL-encoded>
+```
+
+Add `&kind=mcp`, `&kind=skill` or `&kind=plugin` to say what it is; without it, Row-Bot detects it. A key the app needs is asked for during setup, never put in the link.
+
 ## Advanced
 
 **Advanced** on the Apps page (`/settings/apps?view=advanced`) holds:

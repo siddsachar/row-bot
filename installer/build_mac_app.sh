@@ -310,6 +310,17 @@ cat > "$CONTENTS/Info.plist" << PLIST
     <string>Row-Bot uses the microphone for voice-to-text input.</string>
     <key>NSCameraUsageDescription</key>
     <string>Row-Bot uses the camera for the vision tool.</string>
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key>
+            <string>ai.row-bot.install-link</string>
+            <key>CFBundleURLSchemes</key>
+            <array>
+                <string>row-bot</string>
+            </array>
+        </dict>
+    </array>
 </dict>
 </plist>
 PLIST

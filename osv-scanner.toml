@@ -34,3 +34,19 @@ ecosystem = "PyPI"
 vulnerability.ignore = true
 effectiveUntil = 2027-01-31
 reason = "orjson has open advisories without a fixed release (3.13.0 is the latest, re-checked 2026-12-18). LangSmith and the LangGraph SDK require it; Row-Bot doesn't call it, and charts are written with Python's own JSON."
+
+[[PackageOverrides]]
+name = "parse5"
+version = "7.3.0"
+ecosystem = "npm"
+vulnerability.ignore = true
+effectiveUntil = 2027-01-31
+reason = "GHSA-wp8c-jm64-5g84 is fixed only in 8.1.1, with no 7.x release, and the docs site's copy is reached only through cheerio 1.0.0-rc.12, which Docusaurus's blog plugin pins exactly (3.10.2, the latest, re-checked 2026-12-22); cheerio 1.2.0 still needs parse5 7. The docs site turns the blog off (blog: false), so that code never runs, and the docs are built from Row-Bot's own pages, never a person's HTML. The rest of the docs site and the client use 8.1.1."
+
+[[PackageOverrides]]
+name = "pillow"
+version = "13.0.0"
+ecosystem = "PyPI"
+vulnerability.ignore = true
+effectiveUntil = 2027-01-05
+reason = "GHSA-rr9w-vmjp-9cg9 has no fixed release (13.0.0 is the latest, re-checked 2026-12-22). It crashes ImageMath's integer divide or modulo on a crafted mode-I image; neither Row-Bot nor any package it installs calls ImageMath (re-checked 2026-12-22), so the path is never reached. Upgrade as soon as a fix ships."

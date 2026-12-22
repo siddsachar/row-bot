@@ -5,26 +5,26 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <script>document.documentElement.classList.add('js');</script>
     <title>Row-Bot &mdash; Architecture</title>
-    <meta name="description" content="Explore Row-Bot's local-first architecture: one React client and a local server, parent-led agent orchestration, durable documents, authenticated owner access, explicit model and tool routes, workflows, design and code panels, extensions, and safety boundaries.">
+    <meta name="description" content="Row-Bot's architecture in ten simple maps: one agent on your computer, with memory, workflows, chat apps, design, code, skills and safety around it.">
     <link rel="canonical" href="https://row-bot.ai/architecture.html">
     <meta name="theme-color" content="#080b0f">
     <meta property="og:type" content="website">
     <meta property="og:url" content="https://row-bot.ai/architecture.html">
     <meta property="og:title" content="Row-Bot Architecture">
-    <meta property="og:description" content="Visual subsystem maps and 5.0 architectural principles for Row-Bot's local-first AI workbench.">
+    <meta property="og:description" content="Ten simple maps of how Row-Bot, the local-first AI agent, works: the agent, context, memory, workflows, chat apps, design, code, skills, safety and self-evolution.">
     <meta property="og:image" content="https://row-bot.ai/marketing/core-agent-architecture.png">
     <meta property="og:image:width" content="1024">
     <meta property="og:image:height" content="1024">
     <meta name="twitter:card" content="summary_large_image">
     <meta name="twitter:title" content="Row-Bot Architecture">
-    <meta name="twitter:description" content="Visual subsystem maps and 5.0 architectural principles for Row-Bot's local-first AI workbench.">
+    <meta name="twitter:description" content="Ten simple maps of how Row-Bot, the local-first AI agent, works: the agent, context, memory, workflows, chat apps, design, code, skills, safety and self-evolution.">
     <meta name="twitter:image" content="https://row-bot.ai/marketing/core-agent-architecture.png">
     <link rel="icon" href="favicon.ico">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="site.css?v=5.5.1-r1">
-    <script src="site.js?v=5.5.1-r1" defer></script>
+    <link rel="stylesheet" href="site.css?v=5.5.2-r1">
+    <script src="site.js?v=5.5.2-r1" defer></script>
 </head>
 <body class="architecture-page">
     <div class="site-progress" aria-hidden="true"></div>
@@ -53,10 +53,10 @@
         <header class="page-hero page-hero--visual architecture-page-hero">
             <div class="shell page-hero__grid">
                 <div class="page-hero__content">
-                    <a class="release-pill" href="https://github.com/siddsachar/row-bot/releases" target="_blank" rel="noopener noreferrer">Row-Bot 5.0 architecture overview</a>
+                    <a class="release-pill" href="https://github.com/siddsachar/row-bot/releases" target="_blank" rel="noopener noreferrer">Row-Bot architecture overview</a>
                     <p class="eyebrow">Architecture</p>
                     <h1>How Row-Bot stays <em>local-first.</em></h1>
-                    <p class="page-hero__copy">These high-level subsystem maps show Row-Bot's 5.0 control plane: one React client, in the desktop window, a browser, or on a phone, talks to a local FastAPI server; one checkpointed parent coordinates agent work; conversations, documents, memory, workflows, and project assets stay durable with the host; and exact-model reasoning, context metering, and recoverable compaction remain provider-aware. Designs and code folders belong to the conversation that works on them, tools and skills can load progressively without expanding approval boundaries, OpenCode routes through native model protocols, every signed-in device shares one owner authority, and models, network routes, and optional runtimes remain explicit.</p>
+                    <p class="page-hero__copy">Row-Bot is one agent with the systems around it, running on your computer. Your chats, memory, workflows and settings stay in your data folder. It works on its own with the model you choose, on this computer, a subscription or an API provider, and you decide what needs your OK.</p>
                     <div class="hero-actions">
                         <a href="#diagrams" class="button button--primary">Explore diagrams</a>
                         <a href="https://github.com/siddsachar/row-bot/blob/main/docs/ARCHITECTURE.md" class="button button--secondary" target="_blank" rel="noopener noreferrer">Read technical reference</a>
@@ -74,20 +74,20 @@
             <div class="container">
                 <div class="overview-grid">
                     <div class="overview-item">
-                        <span>Durable local state</span>
-                        <p>Conversations, orchestration checkpoints, documents, memory, tasks, access records, and project assets live with the Row-Bot host, served to one React client by a local FastAPI server.</p>
+                        <span>Your data folder</span>
+                        <p>Chats, memory, documents, workflows and settings live in Row-Bot's data folder on your computer; secrets go in the system keychain.</p>
                     </div>
                     <div class="overview-item">
-                        <span>Parent-led work</span>
-                        <p>One authoritative parent joins required results, tracks dependencies and later waves, and finalizes once across retries, approvals, and restarts.</p>
+                        <span>One agent, with helpers</span>
+                        <p>The agent plans each task, uses your tools and apps, hands parts to helper agents, and writes one answer.</p>
                     </div>
                     <div class="overview-item">
-                        <span>One owner authority</span>
-                        <p>The desktop app, a browser on another computer, and a phone expose the same owner capability behind invitations, revocable device sessions, exact saved addresses, and host checks.</p>
+                        <span>Every device, one owner</span>
+                        <p>Use it from the desktop app, a browser or your phone; another device joins with a one-time invitation and a session you can revoke.</p>
                     </div>
                     <div class="overview-item">
-                        <span>Explicit external routes</span>
-                        <p>Hosted models, tools, channels, MCP, Computer Use, Tailscale, and reverse proxies remain separately configured, reviewable, and approval-aware.</p>
+                        <span>Connections you choose</span>
+                        <p>Models, apps, chat apps, MCP servers and remote access each connect only when you set them up.</p>
                     </div>
                 </div>
             </div>
@@ -97,48 +97,48 @@
             <div class="container">
                 <div class="section-head">
                     <h2>Subsystem maps</h2>
-                    <p>Open any high-level diagram for a larger view. The gallery starts with the core-agent map, then moves through specialized subsystems; the technical reference documents the current 5.0 runtime and security contracts in detail.</p>
+                    <p>Open any diagram for a larger view. The gallery starts with the core agent, then moves through the systems around it; the technical reference documents the current runtime and security contracts in detail.</p>
                 </div>
                 <div class="diagram-grid">
                     <a class="diagram-card" href="#core-agent" data-lightbox-open>
-                        <img src="marketing/core-agent-architecture.svg" width="1024" height="1024" loading="lazy" decoding="async" alt="Row-Bot core agent architecture diagram">
-                        <div class="diagram-caption"><span>01</span><h3>Core Agent</h3><p>Interfaces, the local server, parent-led orchestration, provider routing, checkpointed budgets, context, memory, tool calls, workflows, storage, and control planes.</p></div>
+                        <img src="Core_Agent_Arch.png" width="1024" height="1024" loading="lazy" decoding="async" alt="Row-Bot core agent architecture diagram">
+                        <div class="diagram-caption"><span>01</span><h3>Core Agent</h3><p>One turn, step by step: where a message comes from, the agent loop, tools found when needed, helper agents, your choice of model, and the reply.</p></div>
                     </a>
                     <a class="diagram-card" href="#context" data-lightbox-open>
                         <img src="Context_Arch.png" width="1024" height="1024" loading="lazy" decoding="async" alt="Row-Bot context architecture diagram">
-                        <div class="diagram-caption"><span>02</span><h3>Context Assembly</h3><p>Complete next-input metering, model-aware limits, rolling compaction, durable summaries, and the current turns, skills, memories, documents, and tool results that become model-ready context.</p></div>
+                        <div class="diagram-caption"><span>02</span><h3>Context</h3><p>Complete next-input metering: a stable part first, a small turn context, only the memories and skills that fit, bounded and fenced tool results, and compaction near the limit.</p></div>
                     </a>
                     <a class="diagram-card" href="#knowledge-graph" data-lightbox-open>
                         <img src="Knowledge_Graph_Arch.png" width="1024" height="1024" loading="lazy" decoding="async" alt="Row-Bot knowledge graph architecture diagram">
-                        <div class="diagram-caption"><span>03</span><h3>Knowledge Graph</h3><p>Durable document queues, resumable extraction, atomic sharded retrieval, graph storage, wiki export, and Dream Cycle refinement.</p></div>
+                        <div class="diagram-caption"><span>03</span><h3>Knowledge Graph</h3><p>Learns as you talk, checks before it writes, recalls only what fits, tidies up overnight with Dream Cycle, and lets you see, fix and undo any memory.</p></div>
                     </a>
                     <a class="diagram-card" href="#workflows" data-lightbox-open>
-                        <img src="Workflows_Arch.png" width="1024" height="1024" loading="lazy" decoding="async" alt="Row-Bot background workflow architecture diagram">
-                        <div class="diagram-caption"><span>04</span><h3>Background Workflows</h3><p>Natural-language workflow creation, scheduling, execution, approvals, delivery, and recurring loops.</p></div>
+                        <img src="Workflows_Arch.png" width="1024" height="1024" loading="lazy" decoding="async" alt="Row-Bot workflows architecture diagram">
+                        <div class="diagram-caption"><span>04</span><h3>Workflows</h3><p>Chats that run on a schedule, a webhook or another workflow, with notes between runs, waits, goals, the same approvals as a chat, and results sent where you choose.</p></div>
                     </a>
                     <a class="diagram-card" href="#channels" data-lightbox-open>
-                        <img src="Multi_Channel_Arch.png" width="1024" height="1024" loading="lazy" decoding="async" alt="Row-Bot multi-channel architecture diagram">
-                        <div class="diagram-caption"><span>05</span><h3>Multi-Channel Runtime</h3><p>Messaging entry points, adapters, normalization, identity mapping, attachment handling, and delivery.</p></div>
+                        <img src="Multi_Channel_Arch.png" width="1024" height="1024" loading="lazy" decoding="async" alt="Row-Bot chat apps architecture diagram">
+                        <div class="diagram-caption"><span>05</span><h3>Chat Apps</h3><p>Telegram, Slack, Discord, WhatsApp and text messages: only you get in, one conversation per chat, the same approvals, voice notes and files, and replies that stream.</p></div>
                     </a>
                     <a class="diagram-card" href="#designer" data-lightbox-open>
-                        <img src="marketing/design-panel-architecture.svg" width="1024" height="1024" loading="lazy" decoding="async" alt="Row-Bot Design panel architecture diagram">
-                        <div class="diagram-caption"><span>06</span><h3>Design Panel</h3><p>Conversation-first creation, design kinds and brand, targeted edits and review in the Design panel, preview sandboxing, and present, share, and export paths.</p></div>
+                        <img src="Designer_Studio_Arch.png" width="1024" height="1024" loading="lazy" decoding="async" alt="Row-Bot Design architecture diagram">
+                        <div class="diagram-caption"><span>06</span><h3>Design</h3><p>Decks, documents, landing pages, app mockups and storyboards made in a chat, shown in Design preview, kept on brand, previewed in a sandbox, and exported to PDF, PowerPoint, PNG or HTML.</p></div>
                     </a>
                     <a class="diagram-card" href="#developer" data-lightbox-open>
-                        <img src="marketing/developer-panel-architecture.svg" width="1024" height="1024" loading="lazy" decoding="async" alt="Row-Bot Developer panel architecture diagram">
-                        <div class="diagram-caption"><span>07</span><h3>Developer Panel</h3><p>Code folders bound from the conversation, approval modes, changes, checks, and Git in the Developer panel, the terminal dock, Docker Sandbox, and Custom Tools.</p></div>
+                        <img src="Developer_Studio_Arch.png" width="1024" height="1024" loading="lazy" decoding="async" alt="Row-Bot Code architecture diagram">
+                        <div class="diagram-caption"><span>07</span><h3>Code</h3><p>A code folder per chat, on this computer or in a Docker sandbox: every command classified, your approval level (Ask, Auto, Hands-off or Block), the Workspace Inspector, and draft pull requests.</p></div>
                     </a>
                     <a class="diagram-card" href="#skills" data-lightbox-open>
-                        <img src="marketing/skills-system-architecture.svg" width="1024" height="1024" loading="lazy" decoding="async" alt="Row-Bot skills system architecture diagram">
-                        <div class="diagram-caption"><span>08</span><h3>Skills System</h3><p>Smart Skills activation, task-scoped progressive selection, child isolation, Skills Hub imports, bundled guides, slash commands, and bounded skill prompts.</p></div>
+                        <img src="Skills_System_Arch.png" width="1024" height="1024" loading="lazy" decoding="async" alt="Row-Bot skills architecture diagram">
+                        <div class="diagram-caption"><span>08</span><h3>Skills</h3><p>Plain SKILL.md files picked for each request by Smart Skills, found with skill search, added from the community after an offline check, and saved from your own repeatable work.</p></div>
                     </a>
                     <a class="diagram-card" href="#safety" data-lightbox-open>
-                        <img src="Safety_Privacy_Arch.png" width="1024" height="1024" loading="lazy" decoding="async" alt="Row-Bot safety privacy and control architecture diagram">
-                        <div class="diagram-caption"><span>09</span><h3>Safety, Privacy &amp; Control</h3><p>Local-first boundaries, owner authentication, exact trusted addresses, managed route ownership, approvals, prompt-injection defense, target-window control, encrypted credentials, and updates.</p></div>
+                        <img src="Safety_Privacy_Arch.png" width="1024" height="1024" loading="lazy" decoding="async" alt="Row-Bot safety and privacy architecture diagram">
+                        <div class="diagram-caption"><span>09</span><h3>Safety &amp; Privacy</h3><p>Data kept on this computer, every outside connection listed, actions classified by code, outside text fenced, secrets in the system keychain, exact trusted addresses for your devices, and every action recorded.</p></div>
                     </a>
                     <a class="diagram-card" href="#self-evolution" data-lightbox-open>
                         <img src="Self_Evolution_Arch.png" width="1024" height="1024" loading="lazy" decoding="async" alt="Row-Bot self-evolution architecture diagram">
-                        <div class="diagram-caption"><span>10</span><h3>Self-Evolution</h3><p>Status introspection, diagnostics, capability registry, insights, skill guidance, and controlled self-management.</p></div>
+                        <div class="diagram-caption"><span>10</span><h3>Self-Evolution</h3><p>Knows its own state and guides, checks its health, changes settings through your approval level, finds insights overnight, offers new skills, and learns from your corrections.</p></div>
                     </a>
                 </div>
             </div>
@@ -147,7 +147,7 @@
 
     <footer class="site-footer">
         <div class="shell footer-grid">
-            <span>Row-Bot &middot; v5.5.1 &middot; Apache 2.0</span>
+            <span>Row-Bot &middot; v5.5.2 &middot; Apache 2.0</span>
             <div class="footer-links">
                 <a href="index.html">Home</a>
                 <a href="features.html">Features</a>
@@ -163,15 +163,15 @@
         </div>
     </footer>
 
-    <div class="lightbox" id="core-agent" data-lightbox role="dialog" aria-modal="true" aria-labelledby="core-agent-title" tabindex="-1"><figure class="lightbox-figure"><img src="marketing/core-agent-architecture.svg" width="1024" height="1024" loading="lazy" decoding="async" alt="Row-Bot core agent architecture diagram"><figcaption><span id="core-agent-title">Core Agent Architecture</span><a class="lightbox-close" href="#diagrams" data-lightbox-close>Close</a></figcaption></figure></div>
+    <div class="lightbox" id="core-agent" data-lightbox role="dialog" aria-modal="true" aria-labelledby="core-agent-title" tabindex="-1"><figure class="lightbox-figure"><img src="Core_Agent_Arch.png" width="1024" height="1024" loading="lazy" decoding="async" alt="Row-Bot core agent architecture diagram"><figcaption><span id="core-agent-title">Core Agent Architecture</span><a class="lightbox-close" href="#diagrams" data-lightbox-close>Close</a></figcaption></figure></div>
     <div class="lightbox" id="context" data-lightbox role="dialog" aria-modal="true" aria-labelledby="context-title" tabindex="-1"><figure class="lightbox-figure"><img src="Context_Arch.png" width="1024" height="1024" loading="lazy" decoding="async" alt="Row-Bot context architecture diagram"><figcaption><span id="context-title">Context Architecture</span><a class="lightbox-close" href="#diagrams" data-lightbox-close>Close</a></figcaption></figure></div>
     <div class="lightbox" id="knowledge-graph" data-lightbox role="dialog" aria-modal="true" aria-labelledby="knowledge-graph-title" tabindex="-1"><figure class="lightbox-figure"><img src="Knowledge_Graph_Arch.png" width="1024" height="1024" loading="lazy" decoding="async" alt="Row-Bot knowledge graph architecture diagram"><figcaption><span id="knowledge-graph-title">Knowledge Graph Architecture</span><a class="lightbox-close" href="#diagrams" data-lightbox-close>Close</a></figcaption></figure></div>
-    <div class="lightbox" id="workflows" data-lightbox role="dialog" aria-modal="true" aria-labelledby="workflows-title" tabindex="-1"><figure class="lightbox-figure"><img src="Workflows_Arch.png" width="1024" height="1024" loading="lazy" decoding="async" alt="Row-Bot background workflow architecture diagram"><figcaption><span id="workflows-title">Background Workflow Architecture</span><a class="lightbox-close" href="#diagrams" data-lightbox-close>Close</a></figcaption></figure></div>
-    <div class="lightbox" id="channels" data-lightbox role="dialog" aria-modal="true" aria-labelledby="channels-title" tabindex="-1"><figure class="lightbox-figure"><img src="Multi_Channel_Arch.png" width="1024" height="1024" loading="lazy" decoding="async" alt="Row-Bot multi-channel architecture diagram"><figcaption><span id="channels-title">Multi-Channel Architecture</span><a class="lightbox-close" href="#diagrams" data-lightbox-close>Close</a></figcaption></figure></div>
-    <div class="lightbox" id="designer" data-lightbox role="dialog" aria-modal="true" aria-labelledby="designer-title" tabindex="-1"><figure class="lightbox-figure"><img src="marketing/design-panel-architecture.svg" width="1024" height="1024" loading="lazy" decoding="async" alt="Row-Bot Design panel architecture diagram"><figcaption><span id="designer-title">Design Panel Architecture</span><a class="lightbox-close" href="#diagrams" data-lightbox-close>Close</a></figcaption></figure></div>
-    <div class="lightbox" id="developer" data-lightbox role="dialog" aria-modal="true" aria-labelledby="developer-title" tabindex="-1"><figure class="lightbox-figure"><img src="marketing/developer-panel-architecture.svg" width="1024" height="1024" loading="lazy" decoding="async" alt="Row-Bot Developer panel architecture diagram"><figcaption><span id="developer-title">Developer Panel Architecture</span><a class="lightbox-close" href="#diagrams" data-lightbox-close>Close</a></figcaption></figure></div>
-    <div class="lightbox" id="skills" data-lightbox role="dialog" aria-modal="true" aria-labelledby="skills-title" tabindex="-1"><figure class="lightbox-figure"><img src="marketing/skills-system-architecture.svg" width="1024" height="1024" loading="lazy" decoding="async" alt="Row-Bot skills system architecture diagram"><figcaption><span id="skills-title">Skills System Architecture</span><a class="lightbox-close" href="#diagrams" data-lightbox-close>Close</a></figcaption></figure></div>
-    <div class="lightbox" id="safety" data-lightbox role="dialog" aria-modal="true" aria-labelledby="safety-title" tabindex="-1"><figure class="lightbox-figure"><img src="Safety_Privacy_Arch.png" width="1024" height="1024" loading="lazy" decoding="async" alt="Row-Bot safety privacy and control architecture diagram"><figcaption><span id="safety-title">Safety, Privacy &amp; Control Architecture</span><a class="lightbox-close" href="#diagrams" data-lightbox-close>Close</a></figcaption></figure></div>
+    <div class="lightbox" id="workflows" data-lightbox role="dialog" aria-modal="true" aria-labelledby="workflows-title" tabindex="-1"><figure class="lightbox-figure"><img src="Workflows_Arch.png" width="1024" height="1024" loading="lazy" decoding="async" alt="Row-Bot workflows architecture diagram"><figcaption><span id="workflows-title">Workflows Architecture</span><a class="lightbox-close" href="#diagrams" data-lightbox-close>Close</a></figcaption></figure></div>
+    <div class="lightbox" id="channels" data-lightbox role="dialog" aria-modal="true" aria-labelledby="channels-title" tabindex="-1"><figure class="lightbox-figure"><img src="Multi_Channel_Arch.png" width="1024" height="1024" loading="lazy" decoding="async" alt="Row-Bot chat apps architecture diagram"><figcaption><span id="channels-title">Chat Apps Architecture</span><a class="lightbox-close" href="#diagrams" data-lightbox-close>Close</a></figcaption></figure></div>
+    <div class="lightbox" id="designer" data-lightbox role="dialog" aria-modal="true" aria-labelledby="designer-title" tabindex="-1"><figure class="lightbox-figure"><img src="Designer_Studio_Arch.png" width="1024" height="1024" loading="lazy" decoding="async" alt="Row-Bot Design architecture diagram"><figcaption><span id="designer-title">Design Architecture</span><a class="lightbox-close" href="#diagrams" data-lightbox-close>Close</a></figcaption></figure></div>
+    <div class="lightbox" id="developer" data-lightbox role="dialog" aria-modal="true" aria-labelledby="developer-title" tabindex="-1"><figure class="lightbox-figure"><img src="Developer_Studio_Arch.png" width="1024" height="1024" loading="lazy" decoding="async" alt="Row-Bot Code architecture diagram"><figcaption><span id="developer-title">Code Architecture</span><a class="lightbox-close" href="#diagrams" data-lightbox-close>Close</a></figcaption></figure></div>
+    <div class="lightbox" id="skills" data-lightbox role="dialog" aria-modal="true" aria-labelledby="skills-title" tabindex="-1"><figure class="lightbox-figure"><img src="Skills_System_Arch.png" width="1024" height="1024" loading="lazy" decoding="async" alt="Row-Bot skills architecture diagram"><figcaption><span id="skills-title">Skills Architecture</span><a class="lightbox-close" href="#diagrams" data-lightbox-close>Close</a></figcaption></figure></div>
+    <div class="lightbox" id="safety" data-lightbox role="dialog" aria-modal="true" aria-labelledby="safety-title" tabindex="-1"><figure class="lightbox-figure"><img src="Safety_Privacy_Arch.png" width="1024" height="1024" loading="lazy" decoding="async" alt="Row-Bot safety and privacy architecture diagram"><figcaption><span id="safety-title">Safety &amp; Privacy Architecture</span><a class="lightbox-close" href="#diagrams" data-lightbox-close>Close</a></figcaption></figure></div>
     <div class="lightbox" id="self-evolution" data-lightbox role="dialog" aria-modal="true" aria-labelledby="self-evolution-title" tabindex="-1"><figure class="lightbox-figure"><img src="Self_Evolution_Arch.png" width="1024" height="1024" loading="lazy" decoding="async" alt="Row-Bot self-evolution architecture diagram"><figcaption><span id="self-evolution-title">Self-Evolution Architecture</span><a class="lightbox-close" href="#diagrams" data-lightbox-close>Close</a></figcaption></figure></div>
 </body>
 </html>

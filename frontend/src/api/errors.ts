@@ -866,6 +866,15 @@ const CATALOG: Record<string, Entry> = {
   answer_choice_taken: ['A reply was already sent from these buttons.', 'none'],
   answer_state_full: ["This chat can't keep any more of your changes.", 'none'],
   board_full: ['Your Board is full. Unpin something first.', 'none'],
+  project_revision_conflict: [
+    'This project was changed elsewhere. Check it and try again.',
+    'retry',
+    RETRY,
+  ],
+  project_archived: [
+    'This project is archived. Unarchive it to add chats.',
+    'none',
+  ],
   generation_active: [
     'Row-Bot is still answering. Wait for it to finish, or stop it first.',
     'review',
