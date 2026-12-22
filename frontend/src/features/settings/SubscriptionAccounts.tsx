@@ -229,19 +229,15 @@ export default function SubscriptionAccounts(props: SubscriptionAccountsProps) {
   const [pasting, setPasting] = useState(false);
   const pasteShown = !!props.remote || pasting;
   // Signed in here: the dialog closes, and the card behind it says Connected.
+  const closeOnConnected =
+    props.compact && !props.quiet ? props.onClose : undefined;
   const was = useRef(flow?.state);
   useEffect(() => {
     const before = was.current;
     was.current = flow?.state;
-    if (
-      props.compact &&
-      !props.quiet &&
-      before &&
-      before !== 'connected' &&
-      flow?.state === 'connected'
-    )
-      props.onClose?.();
-  }, [flow?.state, props.compact, props.quiet, props.onClose]);
+    if (before && before !== 'connected' && flow?.state === 'connected')
+      closeOnConnected?.();
+  }, [flow?.state, closeOnConnected]);
   // Waiting device-code (ChatGPT / Codex) and loopback (xAI) sign-ins are
   // checked every few seconds, so nobody has to press Check (U7). A failed
   // check stops the loop and leaves "Check now". ChatGPT's code is checked on
