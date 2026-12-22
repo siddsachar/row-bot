@@ -3280,7 +3280,7 @@ button.conversation-waiting-chip:hover {
 .media-lightbox
   .media-preview[data-fill][data-kind='text']
   > .code-block
-  .code-sample {
+  :is(.code-sample, .code-block-rendered) {
   flex: 1;
   max-height: none;
 }
@@ -3342,6 +3342,20 @@ button.conversation-waiting-chip:hover {
   font: 12.5px / 1.6 var(--font-mono);
   white-space: pre;
   tab-size: 2;
+}
+/* A Markdown file reads as a chat reply does, on the page's own surface. */
+.code-block[data-rendered] {
+  background: var(--surface);
+}
+.code-block .code-block-rendered {
+  max-width: none;
+  max-height: 560px;
+  padding: 14px 16px;
+  overflow: auto;
+}
+.code-block .code-block-rendered:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
 }
 .code-block[data-wrap] .code-sample {
   white-space: pre-wrap;
