@@ -51,6 +51,8 @@ beforeEach(() => {
 afterEach(() => unregister?.());
 
 let made = 0;
+const NEVER_READ = 'prod-0193227799';
+
 function show(components: object[], known: ProductView[] = [TEAPOT, KETTLE]) {
   const conversation = `chat-${++made}`;
   const block: Block = {
@@ -77,10 +79,12 @@ function show(components: object[], known: ProductView[] = [TEAPOT, KETTLE]) {
   const controller = {
     subscribe: () => () => {},
     getSnapshot: () => ({ earlier: [], projection: null }),
-    product: vi.fn(
-      async (_chat: string, id: string) =>
-        known.find((item) => item.id === id) ?? null,
-    ),
+    product: vi.fn(async (_chat: string, id: string) => {
+      // As the server answers an id this chat never read (F2b).
+      if (id === NEVER_READ)
+        throw Object.assign(new Error('nf'), { code: 'not_found' });
+      return known.find((item) => item.id === id) ?? null;
+    }),
     productImage: vi.fn(async () => new Blob(['png'], { type: 'image/png' })),
   } as unknown as ClientController;
   render(
@@ -370,6 +374,21 @@ it('a comparison marks the price in another currency and says it isn’t compare
   expect(
     screen.getByText('Not compared with your £149.50 budget: priced in USD'),
   ).toBeTruthy();
+
+it('a product this chat never read says Row-Bot couldn’t find it, not that it was let go (F2b)', async () => {
+  show([
+    { component: 'Product', product: NEVER_READ },
+    { component: 'Compare', products: [TEAPOT.id, NEVER_READ] },
+  ]);
+
+  expect(
+    await screen.findByText('Row-Bot couldn’t find this product.'),
+  ).toBeTruthy();
+  expect(
+    await screen.findByText('Row-Bot couldn’t find these products.'),
+  ).toBeTruthy();
+  expect(screen.queryByText(/aren’t here any more/)).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Buy' })).toBeNull();
 });
 
 it('a comparison lines the products up and marks the rows that differ', async () => {

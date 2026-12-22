@@ -34,6 +34,7 @@ logger = logging.getLogger(__name__)
 PRODUCT_ID = re.compile(r"prod-[0-9a-f]{10}")
 MAX_IMAGES = 8
 MAX_KEPT = 64  # products kept per chat; the oldest go first
+MAX_DROPPED = 256  # the ids of products a chat read and let go, so a card can say so (F2b)
 IMAGE_MAX_BYTES = 5 * 1024 * 1024
 PHOTO_PIXELS = 1600
 _PHOTO_SOURCE_PIXELS = 64_000_000  # never decoded beyond this (a decompression bomb)
@@ -123,7 +124,7 @@ def product(chat: str, product_id: str) -> Product | None:
         from row_bot import threads
 
         kept = threads.load_products(chat).get(product_id)
-        if isinstance(kept, dict):
+        if isinstance(kept, dict) and not kept.get("dropped"):
             names = {item.name for item in fields(Product)}
             found = Product(**{key: value for key, value in kept.items() if key in names})
             _PRODUCTS.put((chat, product_id), found)
@@ -139,6 +140,13 @@ def line(product_id: str) -> str:
     facts = [f"{price}" + (f" (was {found.was_price})" if price and found.was_price else ""), found.availability,
              f"at {found.retailer}, checked {found.checked}"]
     return f"[{found.name}]({found.url}): " + ", ".join(fact for fact in facts if fact)
+
+
+def was_read(chat: str, product_id: str) -> bool:
+    """Whether this chat read the product, kept or let go since: an id it never read was made up (F2b)."""
+    from row_bot import threads
+
+    return product(chat, product_id) is not None or product_id in threads.load_products(chat)
 
 
 def view(chat: str, product_id: str) -> dict[str, Any] | None:
@@ -163,8 +171,13 @@ def _keep(chat: str, found: Product) -> None:
         kept = threads.load_products(chat)
         kept.pop(found.id, None)
         kept[found.id] = asdict(found)
-        while len(kept) > MAX_KEPT:
-            kept.pop(next(iter(kept)))
+        # The oldest go first, each leaving its id behind: its card says it was let go, not that it never was.
+        live = [key for key, value in kept.items() if not value.get("dropped")]
+        for key in live[:max(0, len(live) - MAX_KEPT)]:
+            kept[key] = {"dropped": True}
+        dropped = [key for key, value in kept.items() if value.get("dropped")]
+        for key in dropped[:max(0, len(dropped) - MAX_DROPPED)]:
+            kept.pop(key)
         threads.save_products(chat, kept)
 
 

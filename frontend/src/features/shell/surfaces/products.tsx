@@ -17,6 +17,7 @@ import {
   useState,
   type KeyboardEvent,
 } from 'react';
+import { clientError } from '../../../api/errors';
 import type { ProductView } from '../../../api/types';
 import { useOptionalRuntime } from '../../../runtime';
 import { useOverlay } from '../../../ui/overlays';
@@ -32,9 +33,10 @@ import { weighted, type Context } from './context';
  */
 
 type Props = { component: SurfaceComponent; context: Context };
-type Loaded = ProductView | null | undefined; // undefined while loading, null when it isn't kept
+// undefined while loading, null when it was let go, 'unknown' when this chat never read it (a made-up id).
+type Loaded = ProductView | null | 'unknown' | undefined;
 
-const read = new Map<string, Promise<ProductView | null>>();
+const read = new Map<string, Promise<ProductView | null | 'unknown'>>();
 
 function useProduct(conversationId: string, productId: string): Loaded {
   const controller = useOptionalRuntime()?.controller;
@@ -50,7 +52,8 @@ function useProduct(conversationId: string, productId: string): Loaded {
       request = controller
         .product(conversationId, productId)
         .then((found) => found ?? null)
-        .catch(() => {
+        .catch((error: unknown) => {
+          if (clientError(error).code === 'not_found') return 'unknown';
           read.delete(key);
           return null;
         });
@@ -365,14 +368,18 @@ export function ProductCard({ component, context }: Props) {
         aria-busy
       />
     );
-  if (product === null)
+  if (product === null || product === 'unknown')
     return (
       <div
         className="genui-product"
         data-state="missing"
         style={weighted(component)}
       >
-        <p>This product’s details aren’t here any more. Ask again to see it.</p>
+        <p>
+          {product === 'unknown'
+            ? 'Row-Bot couldn’t find this product.'
+            : 'This product’s details aren’t here any more. Ask again to see it.'}
+        </p>
       </div>
     );
   const say = context.say;
@@ -565,7 +572,9 @@ export function Compare({ component, context }: Props) {
   );
   const products = ids
     .map((id) => loaded[id])
-    .filter((product): product is ProductView => !!product);
+    .filter(
+      (product): product is ProductView => !!product && product !== 'unknown',
+    );
   const say = context.say;
   const waiting = !context.ready;
   const budget = budgetOf(component.budget);
@@ -624,7 +633,9 @@ export function Compare({ component, context }: Props) {
           <p className="genui-compare-wait">
             {ids.some((id) => loaded[id] === undefined)
               ? 'Loading the products…'
-              : 'These products’ details aren’t here any more. Ask again to compare them.'}
+              : ids.some((id) => loaded[id] === 'unknown')
+                ? 'Row-Bot couldn’t find these products.'
+                : 'These products’ details aren’t here any more. Ask again to compare them.'}
           </p>
         ) : (
           <table>
