@@ -76,7 +76,7 @@ test('a sandbox’s workflow delivers to its outbox, and its run opens the file'
   ).not.toBeChecked();
   await expect(
     page.getByText(
-      'In this sandbox, sending writes a file to outbox/ instead.',
+      'In this sandbox nothing is sent: each message is saved in the outbox folder for you to read.',
     ),
   ).toBeVisible();
   await views(page, info, 'x5-outbox-targets', delivery);
@@ -94,9 +94,11 @@ test('a sandbox’s workflow delivers to its outbox, and its run opens the file'
   });
   const selected = runs.getByRole('region', { name: 'Selected run' });
   const did = selected.getByRole('list', { name: 'What it did' });
+  // Each line names its outbox and says nothing was sent (F11).
   await expect(
-    did.getByText(/^Sent to the outbox: outbox\/.+\.md$/),
+    did.getByText('Saved here, not sent', { exact: true }),
   ).toHaveCount(2);
+  await expect(did.getByText('Slack outbox', { exact: true })).toBeVisible();
   await page.mouse.move(0, 0);
   await page.evaluate(() =>
     (document.activeElement as HTMLElement | null)?.blur(),
@@ -104,11 +106,14 @@ test('a sandbox’s workflow delivers to its outbox, and its run opens the file'
   await views(page, info, 'x5-run-outbox', selected);
   // One tap reads what would have gone out.
   await did
-    .getByRole('button', { name: /^Open .+slack-outbox-order-replies\.md$/ })
+    .getByRole('button', { name: 'Open the Slack outbox message', exact: true })
     .click();
+  // Titled in words; the file keeps its name for the download (F11).
   const viewer = page.getByRole('dialog', {
-    name: /slack-outbox-order-replies\.md$/,
+    name: 'Slack outbox',
+    exact: true,
   });
+  await expect(viewer.getByText(/to you · 4 Dec 2026, 09:02/)).toBeVisible();
   await expect(
     viewer.getByText(/Order 1042: thanks, it ships Friday\./),
   ).toBeVisible();
@@ -124,16 +129,18 @@ test('a sandbox’s workflow delivers to its outbox, and its run opens the file'
     .first()
     .click();
   await expect(
-    sheet.getByText(/Sent to the outbox: outbox\//).first(),
+    sheet.getByText('Saved here, not sent', { exact: true }).first(),
   ).toBeVisible();
   await views(page, info, 'x5-run-outbox-phone', sheet);
   await sheet
     .getByRole('button', {
-      name: /^Open .+telegram-outbox-order-replies\.md$/,
+      name: 'Open the Telegram outbox message',
+      exact: true,
     })
     .click();
   const phoneViewer = page.getByRole('dialog', {
-    name: /telegram-outbox-order-replies\.md$/,
+    name: 'Telegram outbox',
+    exact: true,
   });
   await expect(
     phoneViewer.getByText(/Order 1043: the blue one is back next week\./),

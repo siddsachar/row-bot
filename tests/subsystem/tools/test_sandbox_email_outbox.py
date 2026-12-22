@@ -79,6 +79,7 @@ def test_in_a_sandbox_gmail_writes_the_email_to_the_made_up_outbox_and_sends_not
     assert said.startswith("Sent to the outbox: outbox/")
     written = (sandbox / said.split(": ", 1)[1]).read_text(encoding="utf-8")
     assert written.startswith("# Order 12") and "to ana@example.com" in written and "Your tea ships today." in written
+    assert "Email outbox · to ana@example.com" in written, "named as Outlook's are, never made up (F10)"
 
 
 def test_in_a_sandbox_outlook_sends_replies_and_forwards_only_to_the_made_up_outbox(sandbox, monkeypatch):

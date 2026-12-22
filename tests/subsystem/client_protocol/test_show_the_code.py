@@ -26,6 +26,11 @@ TAGGED = "Here it is:\n\n```rowbot-ui\n" + json.dumps(PICKS) + "\n```"
     ("Show me the jackets again.", json.dumps(PICKS), ["surface"]),
     # A tagged interface is drawn whatever was asked: the model chose to draw it.
     ("Show me the JSON and draw it too.", TAGGED, ["markdown", "surface"]),
+    ("Send it as JSON.", LOOSE, ["markdown"]),
+    # Asking for something made, where code or JSON is only the subject, is drawn (F22).
+    ("Make a checklist for reviewing the code.", LOOSE, ["markdown", "surface"]),
+    ("Turn this JSON into a table.", LOOSE, ["markdown", "surface"]),
+    ("Can you explain the source of the delay?", json.dumps(PICKS), ["surface"]),
 ])
 def test_a_reply_to_a_request_for_the_code_keeps_its_json_as_code(service, ask, reply, kinds):
     from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
