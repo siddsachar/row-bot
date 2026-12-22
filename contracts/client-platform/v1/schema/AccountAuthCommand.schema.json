@@ -41,6 +41,11 @@
       "title": "Expected Revision",
       "type": "string"
     },
+    "keep_memories": {
+      "default": false,
+      "title": "Keep Memories",
+      "type": "boolean"
+    },
     "products": {
       "items": {
         "enum": [

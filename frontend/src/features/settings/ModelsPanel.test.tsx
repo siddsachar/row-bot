@@ -115,7 +115,6 @@ const agent: AgentRuntimeSettingsState = {
   max_concurrent_children: 3,
   max_active_children_global: 8,
   child_timeout_seconds: 0,
-  goal_max_turns: 0,
 };
 const clientSnapshot = {
   handshake: { models: [], application_capabilities: [] as string[] },
@@ -821,28 +820,6 @@ it('shows Camera only under Vision while Vision is on (B229)', async () => {
   // A job that is off keeps its picker in view, but closed.
   expect(screen.getByRole('button', { name: 'Vision model' })).toBeDisabled();
   expect(await notice('Vision turned off')).toBeInTheDocument();
-});
-
-it('sets a default goal turn limit, where 0 means no limit (B243)', async () => {
-  const { controller } = show();
-  const limit = await screen.findByRole('spinbutton', {
-    name: /Most rounds for a goal/,
-  });
-  expect(limit).toHaveValue(0);
-  fireEvent.change(limit, { target: { value: '30' } });
-  fireEvent.blur(limit);
-  await waitFor(() =>
-    expect(controller.saveAgentRuntimeSettings).toHaveBeenLastCalledWith(
-      expect.objectContaining({ goal_max_turns: 30 }),
-    ),
-  );
-  fireEvent.change(limit, { target: { value: '0' } });
-  fireEvent.blur(limit);
-  await waitFor(() =>
-    expect(controller.saveAgentRuntimeSettings).toHaveBeenLastCalledWith(
-      expect.objectContaining({ goal_max_turns: 0 }),
-    ),
-  );
 });
 
 it('refreshes the catalog only from its status line and keeps its rows closed', async () => {

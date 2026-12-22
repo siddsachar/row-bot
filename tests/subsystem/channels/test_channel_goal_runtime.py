@@ -20,11 +20,18 @@ def test_channel_goal_start_runs_initial_turn_and_continuation(tmp_path, monkeyp
     assert start.objective == "finish channel parity"
     assert start.prompt.startswith("[Goal mode started]")
     ack = runtime.format_goal_started_ack(start)
-    assert "Goal started: finish channel parity" in ack
+    assert "Keeping going: finish channel parity" in ack
     assert "I'm working on it now" in ack
     assert "ask for approval" in ack
     assert runtime.prepare_channel_goal_start("/goal status", thread_id) is None
     assert runtime.prepare_channel_goal_start("/goal", thread_id) is None
+    assert runtime.prepare_channel_goal_start("/keepgoing status", thread_id) is None
+    assert runtime.prepare_channel_goal_start("/keepgoing", thread_id) is None
+    other = threads.create_thread("Keep going")
+    kept = runtime.prepare_channel_goal_start("/keepgoing tidy the notes", other)
+    assert kept is not None and kept.objective == "tidy the notes"
+    assert kept.prompt.startswith("[Goal mode started]")
+    assert goals.get_current_goal(other)["status"] == "active"
 
     verdicts = [
         {"verdict": "continue", "reason": "needs another channel turn"},

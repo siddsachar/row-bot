@@ -865,7 +865,7 @@ export default function OverviewHome({
         meta: work
           ? 'Agent work was interrupted'
           : goal
-            ? 'Goal waiting for your answer'
+            ? 'Keep going is waiting for your answer'
             : row.activity_state === 'attention' &&
                 row.activity_phase !== 'waiting_approval'
               ? 'Agent work needs your attention'

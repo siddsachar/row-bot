@@ -245,6 +245,27 @@ def test_disconnect_requires_confirmation_and_removes_only_account_tokens(tmp_pa
     assert not [value for value in keychain.values.values() if "google-token" in value]
 
 
+def test_disconnecting_google_deletes_what_was_kept_from_it_and_its_memories_unless_kept(
+        tmp_path, monkeypatch, keychain):
+    # A1: nothing of Google's is kept after it is disconnected; its memories go too unless the person keeps them.
+    from row_bot import google_content
+
+    asked: list[bool] = []
+    monkeypatch.setattr(google_content, "forget_google_data", lambda *, memories=True: asked.append(memories) or {
+        "kept_results": 2, "activity_rows": 3, "learning_chats": 1, "memories": 4 if memories else 0})
+    _google_ready(tmp_path, monkeypatch, token={"token": "google-token"})
+    receipt = owner.execute_account_auth(**_command(owner.read_account_auth(account="google"), "disconnect",
+                                                    confirmed=True))
+    assert receipt["message"].endswith("4 memories from Google deleted.")
+    _google_ready(tmp_path, monkeypatch, token={"token": "google-token"})
+    owner.execute_account_auth(**_command(owner.read_account_auth(account="google"), "disconnect", confirmed=True,
+                                          keep_memories=True))
+
+    assert asked == [True, False]
+    with pytest.raises(Exception, match="invalid_account_command"):
+        owner.execute_account_auth(**_command(owner.read_account_auth(account="google"), "check", keep_memories=True))
+
+
 def test_another_device_without_a_public_address_manages_an_account_but_cannot_sign_in(
         tmp_path, monkeypatch, keychain):
     """Every signed-in device reads, disconnects and checks. Without Row-Bot's one

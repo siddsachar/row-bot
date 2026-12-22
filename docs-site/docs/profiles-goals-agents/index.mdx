@@ -27,27 +27,28 @@ Each profile row can:
 
 To use a profile in an existing conversation, choose it from the composer's **+ › Agent**, which lists each agent with a line on what it does. Profiles do not grant capabilities by themselves. A tool must still be enabled, available, and allowed by the conversation's approvals.
 
-## Goals
+## Keep going
 
-<Screenshot id="goal-and-agents" alt="Row-Bot conversation details card with an active goal and the agents it delegated to." caption="The details card shows the conversation's goal with its turn, time and token use, and the agents it started with Message and Stop." />
+<Screenshot id="goal-and-agents" alt="Row-Bot conversation with the Keep going row above the composer." caption="While Row-Bot keeps going, one row above the composer shows how long, the tokens and what it costs, with Stop." />
 
-A goal is useful when work needs more than one turn. Set it from the conversation's details card: choose **Set a goal**, describe **What should this conversation achieve?**, and choose **Start goal**. Row-Bot starts at once and keeps going turn after turn; it stops for approvals and when it needs you.
+Keep going is for work that needs more than one turn, such as "keep going until the tests pass". Choose **∞** beside the composer and type what to do, or type `/keepgoing` and what to do (`/goal` works too). Row-Bot starts at once and carries on after each turn until it's done, you stop it, or it needs you.
 
-- **No turn limit by default.** Overnight and multi-day goals keep going while they make progress. Set an optional **Turn limit** or **Time limit (hours)** when you want one. A default turn limit for new goals is in Settings › Models › Limits › Limits for long work.
-- **Smart stop.** Row-Bot pauses the goal and says why when it stops making progress (no progress in the last 2 turns) or the same step fails 3 times. When a provider's usage limit stops a turn, the goal waits and continues by itself once the limit resets, if the provider says when.
-- **Checked every turn.** After each turn Row-Bot checks the goal's progress. If it can't check it 2 times in a row, for example because the model it uses is unavailable, the goal pauses instead of going on unchecked, and you get a notification. **Resume** tries again.
-- **Pauses when Row-Bot closes.** Goals that were working come back paused the next time you open Row-Bot, with one notice, such as "2 goals paused when Row-Bot closed". Choose **Resume** on a goal, in its conversation, to continue from its last saved turn. A goal waiting for your approval keeps waiting. A restart Row-Bot makes itself (installing an update) lets them continue by themselves.
-- **Visible usage.** The card shows the goal's state (Working, Continuing, Waiting for your approval, Paused, Needs you, Done or Stopped), the turn it is on ("Turn 7", or "Turn 7 of 30" with a limit), how long it has been running and the tokens it has used.
-- **Pause**, **Resume** and **Stop** control it. Stopping ends the goal; it does not delete the conversation or its evidence. Starting a new goal replaces the current one, and **Earlier goals** lists the ones before.
+- **No turn or time limit.** Overnight and multi-day work goes on while it makes progress. Goals from before 5.6 that had a turn or time limit lose it, and their row says so once.
+- **One row above the composer.** It says what Row-Bot is doing (Keeping going, Waiting for your approval, Needs you, Handed back or Done), how long it has been going, the tokens it has used and what that costs: **On this computer · free** for a local model, **uses your plan's allowance** for a subscription, or **about $1.20** for a paid API. **Stop** ends it at once. When it's done, the row stays with what Row-Bot found until you close it.
+- **Done when.** In its first step Row-Bot writes one line on what finished looks like. Open the row to read it, and choose the pencil to change it; your words always win.
+- **Smart stop.** Row-Bot hands back and says why when it stops making progress (no progress in the last 2 turns) or the same step fails 3 times. When a provider's usage limit stops a turn, it waits and continues by itself once the limit resets, if the provider says when. **Keep going** on the row carries on.
+- **Checked every turn.** After each turn Row-Bot checks the progress. If it can't check it 2 times in a row, for example because the model it uses is unavailable, it hands back instead of going on unchecked, and you get a notification.
+- **Pauses when Row-Bot closes.** Work that was going on comes back handed back the next time you open Row-Bot, with one notice. Choose **Keep going** on its row to continue from its last saved turn. Work waiting for your approval keeps waiting. A restart Row-Bot makes itself (installing an update) lets it continue by itself.
+- In a chat, `/keepgoing pause`, `/keepgoing resume`, `/keepgoing status` and `/keepgoing clear` control it too, and work the same from a channel such as Telegram.
 
 ### Done means and checks
 
-Open **Done means and check** in the goal form to say what "done" means in your own words, and to name a command that must pass before Row-Bot calls the goal done, such as `npm test`, `python -m pytest` or `gh pr checks 590`. In a conversation with a code folder, the project's own commands are offered to pick from. You can also type it: `/goal Ship the docs check: npm run build`.
+Name a command that must pass before Row-Bot calls the work done, such as `npm test`, `python -m pytest` or `gh pr checks 590`, after `check:`: `/keepgoing Ship the docs check: npm run build`.
 
 - **Only you set the check.** Row-Bot can suggest one in words, but its goal tool has no way to set or change it.
-- **You approve it once.** Before the goal starts, Row-Bot shows where the check runs: the conversation's code folder (in its Docker sandbox when it uses one) or Row-Bot's workspace folder, the one chosen in Settings that the file tools and the shell use, named by its path. Starting the goal approves that command, in that folder, for that goal, at every approval level. If the workspace folder changes later, the check doesn't run until you set it again. A command that can't run here, or that reads Row-Bot's own data folder, is refused. A chat on **Block** allows only checks that just read, such as `git status`.
+- **You approve it once.** Before it starts, Row-Bot shows where the check runs: the conversation's code folder (in its Docker sandbox when it uses one) or Row-Bot's workspace folder, the one chosen in Settings that the file tools and the shell use, named by its path. Choosing **Keep going** approves that command, in that folder, for that run, at every approval level. If the workspace folder changes later, the check doesn't run until you set it again. A command that can't run here, or that reads Row-Bot's own data folder, is refused. A chat on **Block** allows only checks that just read, such as `git status`.
 - **It runs when the goal looks done.** When Row-Bot says the goal is done, the turn ends and the check runs, for at most 10 minutes. Each run checks the chat's approval level and the command again: if the chat moved to Block, or the command now counts as a different kind of command, it doesn't run and the goal pauses.
-- **Exit 0 means done.** The card says **Verified by `npm test`** with the time. Any other exit code gives Row-Bot a turn to fix what the command reported, with its output in front of it; that turn counts like any other goal turn. After 3 failed checks in a row the goal pauses and says why. A check that times out or can't start pauses the goal too.
+- **Exit 0 means done.** The row says **Verified by `npm test`** with the time. Any other exit code gives Row-Bot a turn to fix what the command reported, with its output in front of it. After 3 failed checks in a row it hands back and says why. A check that times out or can't start hands back too.
 - **See the output.** The info button on the check line shows the last 2,000 characters the check printed, with Copy.
 
 ## Delegated Agents

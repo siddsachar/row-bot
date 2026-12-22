@@ -59,7 +59,7 @@ def test_row_bot_status_reports_agents_profiles_and_goals(tmp_path, reload_for_d
         thread_id="child-thread",
         workspace_path=str(tmp_path),
     )
-    goal = goals.start_goal(thread_id, "ship status coverage", max_turns=5)
+    goal = goals.start_goal(thread_id, "ship status coverage")
     goals.update_goal_progress(
         goal_id=goal["id"],
         progress="Seeded the status checks",
@@ -110,7 +110,6 @@ def test_row_bot_status_reports_agents_profiles_and_goals(tmp_path, reload_for_d
     assert "ship status coverage" in goal_status
     assert "paused" in goal_status
     assert "Seeded the status checks" in goal_status
-    assert "Default turn limit: none" in goal_status
 
 
 def test_row_bot_status_reports_plugin_tools_and_stale_plugins(tmp_path, monkeypatch, reload_for_data_dir):
@@ -172,7 +171,6 @@ def test_row_bot_status_agents_goals_empty_state_and_overview(tmp_path, reload_f
 
     goals = status_tool._row_bot_status("goals")
     assert "No Goal Mode records yet." in goals
-    assert "Default turn limit: none" in goals
 
     # The overview stays short (G8) and points to each area instead of repeating it.
     overview = status_tool._row_bot_status("overview")

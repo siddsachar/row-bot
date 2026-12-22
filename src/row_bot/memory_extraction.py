@@ -306,6 +306,7 @@ def _get_thread_messages(thread_id: str) -> list[dict]:
     after it (``threads.readable_before_payment``).
     """
     try:
+        from row_bot.google_content import is_google_tool
         from row_bot.threads import get_latest_checkpoint_messages, incognito_state, readable_before_payment
         from row_bot.turn_context import is_person_message, is_turn_context_message, turn_began
 
@@ -314,6 +315,7 @@ def _get_thread_messages(thread_id: str) -> list[dict]:
         messages = messages[:readable_before_payment(thread_id, messages)]
         result = []
         outside = False  # something in this turn, so far, came from outside
+        google = False  # a Google tool returned earlier in the chat: no later answer is trusted (A1)
         day = ""  # the date of the turn being read, from its context
         undated: list[dict] = []  # its messages said before its context (the person's)
         for index, m in enumerate(messages):
@@ -329,6 +331,7 @@ def _get_thread_messages(thread_id: str) -> list[dict]:
                 outside = False  # A new turn.
                 day, undated = "", []  # Its context, just after this message, dates it.
             outside = outside or _brings_outside_content(m)
+            google = google or (getattr(m, "type", None) == "tool" and is_google_tool(getattr(m, "name", "")))
             if index < readable_from or _is_app_event(m):
                 # Row-Bot's own events: never a source of new memories, and never something the person said.
                 continue
@@ -336,7 +339,7 @@ def _get_thread_messages(thread_id: str) -> list[dict]:
             content = _content_text(getattr(m, "content", "") or "")
             if role and content.strip():
                 entry = {"role": role, "content": content[:_PERSON_CHARS if role == "user" else _ANSWER_SCAN_CHARS]}
-                if role == "assistant" and not outside:
+                if role == "assistant" and not outside and not google:
                     entry["trusted"] = True
                 if getattr(m, "id", None):
                     entry["id"] = str(m.id)

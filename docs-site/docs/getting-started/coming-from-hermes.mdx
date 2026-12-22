@@ -44,7 +44,7 @@ The import copies `state.db` into Row-Bot's own data first, newest chats include
 - **Sign-ins** (`auth.json`, MCP tokens): sign in again in Row-Bot.
 - **Hermes plugins**: they aren't run. Row-Bot can browse the Hermes catalog in [Settings › Apps](/docs/settings/apps); a package made only for the Hermes app can't be added there.
 - **Nous Portal models**: Row-Bot doesn't connect to the Nous Portal, so the import lists such a model as not brought over. Choose a model in **Settings › Models**.
-- **Kanban and `/loop`**: Row-Bot has neither. A [goal](/docs/profiles-goals-agents/#goals) keeps working until something is done, and a workflow repeats on a schedule.
+- **Kanban and `/loop`**: Row-Bot has neither. [Keep going](/docs/profiles-goals-agents/#keep-going) works until something is done, and a workflow repeats on a schedule.
 
 Hermes's sessions, logs, cron jobs and plugins can be copied into the import's report for you to look at (tick them in the list), with secrets removed from text files. Binary files are only noted there, not copied.
 
@@ -52,7 +52,7 @@ Hermes's sessions, logs, cron jobs and plugins can be copied into the import's r
 
 | In Hermes | In Row-Bot |
 | --- | --- |
-| `/goal` | [Goals](/docs/profiles-goals-agents/#goals) |
+| `/goal` | [Keep going](/docs/profiles-goals-agents/#keep-going) (`/keepgoing`; `/goal` works too) |
 | Cron jobs | [Workflows](/docs/guides/workflows) |
 | `delegate_task` | [Delegated agents](/docs/profiles-goals-agents/#delegated-agents) (helpers) |
 | The messaging gateway | [Channels](/docs/integrations/channels) |

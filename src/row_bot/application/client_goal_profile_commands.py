@@ -25,7 +25,7 @@ from row_bot.utils.times import utc_text
 
 _PROFILE_SLUG = re.compile(r"[a-z][a-z0-9_-]{1,63}")
 _IDENTIFIER = re.compile(r"[A-Za-z0-9][A-Za-z0-9:_.@/-]{0,255}")
-_GOAL_OPERATIONS = frozenset({"start", "pause", "resume", "complete", "clear"})
+_GOAL_OPERATIONS = frozenset({"start", "pause", "resume", "complete", "clear", "edit"})
 _PROFILE_OPERATIONS = frozenset(
     {"create", "edit", "duplicate", "delete", "enable", "disable"}
 )
@@ -35,7 +35,9 @@ _CONTEXT_MODES = frozenset({"auto", "focused", "recent", "full", "empty", "resum
 _WORKSPACE_MODES = frozenset({"auto", "read_only", "single_writer", "worktree"})
 _APPROVAL_MODES = frozenset({"inherit", "block", "approve", "auto", "full"})
 _MAX_ROWS = 500
-_MAX_GOAL_MINUTES = 60 * 24 * 7
+# A Keep going run that has not finished; its row shows, with what it has cost so far, and after it is done.
+_RUNNING = frozenset({"active", "paused", "waiting_approval", "blocked"})
+_SHOWN = _RUNNING | {"completed"}
 
 
 def _profile_level(value: object) -> str:
@@ -159,6 +161,31 @@ def _cursor(cursor: str | None, revision: str, limit: int) -> int:
         raise GoalProfileCommandError("cursor_expired") from None
 
 
+def _spend(goal: Mapping[str, Any]) -> dict[str, Any] | None:
+    """What a run has cost since it started, from the usage ledger (5.6 K1): "local" when every call ran on this
+    computer, "plan" when any used a subscription's allowance, else "paid" with the approximate price where the
+    provider or catalog gives one. ``None`` before its first call."""
+    from datetime import datetime
+
+    from row_bot.providers.catalog import provider_billing
+    from row_bot.providers.usage_ledger import usage_summary
+
+    try:
+        since = datetime.fromisoformat(str(goal.get("created_at") or "")).timestamp()
+        usage = usage_summary(since=since, thread_id=str(goal.get("thread_id") or ""))
+    except (ValueError, OSError, sqlite3.Error):
+        return None
+    kinds = {kind for row in usage["by_model"] if row.get("calls") and (kind := provider_billing(row["provider"]))}
+    if not kinds:
+        return None
+    if kinds == {"local"}:
+        return {"billing": "local", "cost_usd": None}
+    if "subscription" in kinds:
+        return {"billing": "plan", "cost_usd": None}
+    cost = usage.get("cost")
+    return {"billing": "paid", "cost_usd": cost if isinstance(cost, float) and cost >= 0 else None}
+
+
 def _goal_public(goal: Mapping[str, Any], conversation_id: str) -> dict[str, Any]:
     evidence = goal.get("evidence_json")
     blockers = goal.get("blockers_json")
@@ -170,13 +197,11 @@ def _goal_public(goal: Mapping[str, Any], conversation_id: str) -> dict[str, Any
         "status": str(goal.get("status") or ""),
         "revision": str(max(0, int(goal.get("revision") or 0))),
         "turns_used": max(0, int(goal.get("turns_used") or 0)),
-        "max_turns": max(0, int(goal.get("max_turns") or 0)),
         "token_budget": max(0, int(goal.get("token_budget") or 0)),
         "tokens_used": max(0, int(goal.get("tokens_used") or 0)),
-        # Time running and the optional time limit (B244), in UTC with the offset (M11).
+        # When it started, in UTC with the offset (M11).
         "started_at": utc_text(goal.get("created_at")),
-        "window_started_at": utc_text(goal.get("window_started_at") or goal.get("created_at")),
-        "max_minutes": min(_MAX_GOAL_MINUTES, max(0, int(goal.get("max_minutes") or 0))),
+        "finished_at": utc_text(goal.get("updated_at")) if goal.get("status") == "completed" else "",
         "last_progress": _public_text(goal.get("last_progress"), 2048),
         "last_reason": _public_text(goal.get("last_reason"), 2048),
         "evidence": [
@@ -335,9 +360,8 @@ def read_goals(
         "next_cursor": (
             f"{revision}:{offset + limit}" if offset + limit < len(items) else None
         ),
-        # The turn limit a new goal starts with (Agent runtime); 0 = no limit.
-        "default_max_turns": min(1000, goal_owner.default_goal_max_turns()),
         "check_place": check_place(conversation_id),
+        "spend": _spend(current) if current and current.get("status") in _SHOWN else None,
     }
 
 
@@ -458,14 +482,13 @@ def _goal_review(
     goal_owner: Any,
 ) -> dict[str, Any]:
     validate()
-    # ``max_minutes`` (an optional time limit, B244), ``done_means`` and ``check_command`` (B3) may be left out.
-    if not isinstance(payload, dict) or set(payload) - {"max_minutes", "done_means", "check_command"} != {
+    # ``done_means`` and ``check_command`` (B3) may be left out.
+    if not isinstance(payload, dict) or set(payload) - {"done_means", "check_command"} != {
         "conversation_id",
         "goal_id",
         "revision",
         "operation",
         "objective",
-        "max_turns",
         "reason",
     }:
         raise GoalProfileCommandError("invalid_command")
@@ -479,8 +502,6 @@ def _goal_review(
     if payload["goal_id"] != current_id or payload["revision"] != current_revision:
         raise GoalProfileCommandError("goal_revision_conflict", current_revision)
     objective: str | None = None
-    max_turns: int | None = None
-    max_minutes = payload.get("max_minutes")
     done_means: str | None = None
     check_command: str | None = None
     check: dict[str, Any] | None = None
@@ -493,25 +514,25 @@ def _goal_review(
         if check_command:
             check = _check_review(conversation_id, check_command)
         objective = _text(payload["objective"], 4096, required=True)
-        # No count means no turn limit (B243), no minutes no time limit (B244).
-        if payload["max_turns"] is not None and (
-            type(payload["max_turns"]) is not int
-            or not 1 <= payload["max_turns"] <= 1000
-        ):
-            raise GoalProfileCommandError("invalid_fields")
-        if max_minutes is not None and (
-            type(max_minutes) is not int or not 1 <= max_minutes <= _MAX_GOAL_MINUTES
-        ):
-            raise GoalProfileCommandError("invalid_fields")
-        max_turns = payload["max_turns"]
         if payload["reason"] is not None:
             raise GoalProfileCommandError("invalid_command")
+    elif operation == "edit":
+        # The person's own words for what done means replace Row-Bot's draft (5.6 K1).
+        done_means = _bounded(payload.get("done_means"), goal_checks.DONE_MEANS_CHARS)
+        if (
+            not current
+            or not done_means
+            or payload["objective"] is not None
+            or payload["reason"] is not None
+            or payload.get("check_command") is not None
+        ):
+            raise GoalProfileCommandError("invalid_command")
+        if current.get("status") not in _RUNNING:
+            raise GoalProfileCommandError("goal_action_unavailable")
     else:
         if (
             not current
             or payload["objective"] is not None
-            or payload["max_turns"] is not None
-            or max_minutes is not None
             or payload.get("done_means") is not None
             or payload.get("check_command") is not None
         ):
@@ -531,8 +552,6 @@ def _goal_review(
         "revision": current_revision,
         "operation": operation,
         "objective": objective,
-        "max_turns": max_turns,
-        "max_minutes": max_minutes,
         "reason": reason,
         "done_means": done_means,
         "check_command": check_command,
@@ -798,19 +817,18 @@ def _execute_goal(
         return goal_owner.start_goal(
             conversation_id,
             review["objective"],
-            max_turns=review["max_turns"] or 0,
-            max_minutes=review["max_minutes"] or 0,
             replace=True,
             done_means=review["done_means"] or "",
             check=review["check"],
         )
     goal_id = review["goal_id"]
     revision = int(review["revision"])
+    if operation == "edit":
+        updated = goal_owner.set_done_means(goal_id, review["done_means"], expected_revision=revision)
+        if updated is None:
+            raise GoalProfileCommandError("goal_revision_conflict")
+        return updated
     if operation == "resume" and (current := goal_owner.get_goal(goal_id)):
-        if goal_owner.turn_limit_reached(current):
-            goal_owner.extend_goal_budget(goal_id)
-        if goal_owner.time_limit_reached(current):
-            goal_owner.restart_time_window(goal_id)
         if goal_owner.token_budget_reached(current):
             goal_owner.restart_token_window(goal_id)
     status, verdict, default_reason, finish = {

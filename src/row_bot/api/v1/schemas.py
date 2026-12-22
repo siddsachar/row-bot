@@ -1479,6 +1479,8 @@ class AccountAuthCommand(WireModel):
     x_account: str = Field(default="", pattern=r"^[0-9]{0,20}$")
     # Google's start: the products to sign in for (empty keeps what is allowed now).
     products: list[GoogleProduct] = Field(default_factory=list, max_length=6)
+    # Google's disconnect: keep the memories saved from Google's data (A1; they are deleted unless kept).
+    keep_memories: bool = False
 
 
 class AccountAuthReceipt(WireModel):
@@ -4268,7 +4270,7 @@ GoalStatus = Literal[
     "completed",
     "cleared",
 ]
-GoalOperation = Literal["start", "pause", "resume", "complete", "clear"]
+GoalOperation = Literal["start", "pause", "resume", "complete", "clear", "edit"]
 # A goal's check (B3): '' before the goal looks done, then pending, running, passed, failed or error.
 GoalCheckState = Literal["", "pending", "running", "passed", "failed", "error"]
 
@@ -4321,13 +4323,12 @@ class GoalSummary(WireModel):
     status: GoalStatus
     revision: str = Field(pattern=r"^(0|[1-9][0-9]{0,19})$")
     turns_used: int = Field(ge=0)
-    max_turns: int = Field(ge=0, le=1000)
     token_budget: int = Field(ge=0)
     tokens_used: int = Field(ge=0)
-    # Time running and the optional time limit (minutes, 0 = none; B244).
+    # When it started: Keep going has no turn or time limit (5.6 K1).
     started_at: str = Field(max_length=64)
-    window_started_at: str = Field(max_length=64)
-    max_minutes: int = Field(ge=0, le=10080)
+    # When it was done, for a finished run's Done row; "" while it goes on.
+    finished_at: str = Field(default="", max_length=64)
     last_progress: str = Field(max_length=2049)
     last_reason: str = Field(max_length=2049)
     evidence: list[str] = Field(max_length=10)
@@ -4336,6 +4337,14 @@ class GoalSummary(WireModel):
     # What done means in the person's words, and the check that must pass (B3).
     done_means: str = Field(max_length=4097)
     check: GoalCheck | None
+
+
+class GoalSpend(WireModel):
+    """What a Keep going run has cost since it started: free on this computer, a plan's allowance, or an
+    approximate price where the provider or catalog gives one (``None`` when unknown)."""
+
+    billing: Literal["local", "plan", "paid"]
+    cost_usd: float | None = Field(default=None, ge=0)
 
 
 class GoalPage(WireModel):
@@ -4348,9 +4357,9 @@ class GoalPage(WireModel):
     items: list[GoalSummary] = Field(max_length=50)
     total: int = Field(ge=0, le=500)
     next_cursor: str | None = Field(max_length=80)
-    # The turn limit a new goal starts with (Agent runtime); 0 = no limit.
-    default_max_turns: int = Field(ge=0, le=1000)
     check_place: GoalCheckPlace
+    # What the current run has cost so far, for its row (5.6 K1).
+    spend: GoalSpend | None = None
 
 
 class GoalDetail(WireModel):
@@ -4364,10 +4373,8 @@ class GoalCommandPayload(WireModel):
     revision: str = Field(max_length=20)
     operation: GoalOperation
     objective: str | None = Field(max_length=4096)
-    max_turns: int | None = Field(ge=1, le=1000)
-    max_minutes: int | None = Field(default=None, ge=1, le=10080)
     reason: str | None = Field(max_length=1024)
-    # A goal's start only (B3): what done means, and the command that must exit 0 first.
+    # A start (B3): what done means, and the command that must exit 0 first. An edit changes what done means.
     done_means: str | None = Field(default=None, max_length=1000)
     check_command: str | None = Field(default=None, max_length=500)
 
@@ -8338,8 +8345,6 @@ class AgentRuntimeSettingsState(WireModel):
     max_concurrent_children: int = Field(ge=1, le=1000000)
     max_active_children_global: int = Field(ge=1, le=1000000)
     child_timeout_seconds: int = Field(ge=0, le=1000000)
-    # Turns a new goal may take unless its start says otherwise; 0 = no limit.
-    goal_max_turns: int = Field(ge=0, le=1000)
 
 
 class ModelCatalogProviderSummary(WireModel):

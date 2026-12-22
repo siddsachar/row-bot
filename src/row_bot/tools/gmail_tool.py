@@ -18,7 +18,7 @@ from typing import Any, List, Optional
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, Field, field_validator
 
-from row_bot import account_tokens, google_mcp
+from row_bot import account_tokens, google_content, google_mcp
 from row_bot.data_paths import get_row_bot_data_dir
 from row_bot.tools import registry
 from row_bot.tools.base import BaseTool
@@ -177,6 +177,7 @@ def approval_card(kwargs: dict[str, Any]) -> tuple[str, str, bool]:
         try:
             found = google_mcp.call("gmail", "get_message", {"messageId": str(given["reply_to_message_id"])})
             replied = found if isinstance(found, dict) else {}
+            google_content.note_google_result()  # the card shows what Google said
         except google_mcp.GoogleError:
             replied = {}
         for item in replied.get("addressDisplayNames") or []:

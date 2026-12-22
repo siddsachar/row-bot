@@ -185,6 +185,8 @@ export function useAccountAuth(
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [confirmDisconnect, setConfirmDisconnect] = useState(false);
+  // Google's disconnect deletes the memories saved from Google's data unless the person keeps them (A1).
+  const [keepMemories, setKeepMemories] = useState(false);
   /** The X account a confirmed disconnect removes (N7); the others stay. */
   const [removing, setRemoving] = useState<{
     id: string;
@@ -266,6 +268,9 @@ export function useAccountAuth(
       credentials_json,
       ...(x_account ? { x_account } : {}),
       ...(products.length ? { products } : {}),
+      ...(action === 'disconnect' && account === 'google' && keepMemories
+        ? { keep_memories: true }
+        : {}),
     };
     sessionStorage.setItem(pendingKey(account), command.command_id);
     setPending(command.command_id);
@@ -360,6 +365,22 @@ export function useAccountAuth(
               Remove {name}’s sign-in from {place.noun}? You’ll need to sign in
               again.
             </p>
+          )}
+          {account === 'google' && (
+            <>
+              <p>
+                What Row-Bot kept of Google’s mail, events, files and tasks goes
+                too.
+              </p>
+              <label className="settings-account-confirm-choice">
+                <input
+                  type="checkbox"
+                  checked={!keepMemories}
+                  onChange={(event) => setKeepMemories(!event.target.checked)}
+                />
+                <span>Also delete memories saved from Google</span>
+              </label>
+            </>
           )}
           <p className="settings-account-revoke">
             To take Row-Bot’s access away at {name} too, open{' '}
@@ -506,6 +527,7 @@ export function useAccountAuth(
     signInFor: (products) => void send('start', '', '', products),
     disconnect: () => {
       setRemoving(null);
+      setKeepMemories(false); // each time, delete is the default
       setConfirmDisconnect(true);
     },
     removeX: (x) => {

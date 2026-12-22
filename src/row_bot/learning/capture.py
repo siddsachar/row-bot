@@ -842,20 +842,22 @@ class Capture:
         return True
 
     def _stopped_midway(self, turn: Turn, asked: dict[str, str], store: LearningStore, sink: _Sink) -> bool:
-        """The turn's chat turned incognito (N11), or a payment was asked about in it, after its scope was
-        decided. Nothing more of the turn is written, including what is queued now. What was written before
-        incognito stays (it was said openly); a payment's turn keeps nothing, since what it wrote already
-        proposed the payment, and when the writer reached it mustn't matter."""
+        """The turn's chat turned incognito (N11), a payment was asked about in it, or a Google tool returned
+        in it (A1), after its scope was decided. Nothing more of the turn is written, including what is queued
+        now. What was written before incognito stays (it was said openly); a payment's or Google's turn keeps
+        nothing, since what it wrote already proposed the payment or asked for Google's data, and when the
+        writer reached it mustn't matter."""
 
         from row_bot.learning import scope
 
         for thread in dict.fromkeys((turn.thread_id, turn.conversation_id)):
             if thread not in asked:
                 asked[thread] = ("incognito" if scope.is_incognito([thread], lookup=self._lookup) else
-                                 "payment" if scope.is_payment_chat([thread], lookup=self._lookup) else "")
+                                 "payment" if scope.is_payment_chat([thread], lookup=self._lookup) else
+                                 "google" if scope.is_google_chat([thread], lookup=self._lookup) else "")
             if asked[thread]:
                 turn.allowed = False
-                if asked[thread] == "payment":
+                if asked[thread] in ("payment", "google"):
                     store.purge_episode(turn.episode_id)
                     sink.records = [record for record in sink.records
                                     if getattr(record, "episode_id", None) != turn.episode_id]
