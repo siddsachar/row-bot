@@ -7,7 +7,7 @@ import {
 } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { ClientController } from '../../api/controller';
 import { FixtureTransport } from '../../api/fixtures';
 import type { ProjectView } from '../../api/types';
@@ -349,6 +349,9 @@ it("a project's page lists only its chats and saves its instructions", async () 
   );
   const [outside, , inside] = transport.conversations;
 
+  expect(
+    await screen.findByRole('button', { name: /^Run from one chat/ }),
+  ).toBeVisible();
   const chats = await screen.findByRole('region', { name: 'Chats' });
   expect(
     await within(chats).findByRole('link', {
@@ -463,6 +466,41 @@ it("a chat's own settings become its project's defaults, with Undo (5.6 P3)", as
 
   fireEvent.click(screen.getByRole('button', { name: 'Undo the change' }));
   await waitFor(() => expect(transport.projectsData[0].defaults).toEqual({}));
+});
+
+it("a project's board puts its coordinator first and stops a working chat (5.6 P10)", async () => {
+  const user = userEvent.setup();
+  const { transport, controller } = await setup(
+    (fixture) => {
+      fixture.projectsData.push({
+        ...project('p-writing', 'Writing', 3),
+        coordinator_id: fixture.conversations[0].id,
+      });
+      fixture.conversations.forEach((row) => (row.project_id = 'p-writing'));
+      fixture.conversations[2].activity_state = 'active';
+    },
+    { path: '/projects/p-writing' },
+  );
+  const [lead, , working] = transport.conversations;
+  const stopOther = vi.spyOn(controller, 'stopOther');
+
+  const chats = await screen.findByRole('region', { name: 'Chats' });
+  await waitFor(() =>
+    expect(within(chats).getAllByRole('link')[0]).toHaveTextContent(
+      `${lead.title}Runs the other chats`,
+    ),
+  );
+  expect(
+    screen.queryByRole('button', { name: /^Run from one chat/ }),
+  ).toBeNull();
+  const row = within(chats)
+    .getByRole('link', { name: new RegExp(`^${working.title}`) })
+    .closest('li')!;
+  expect(within(row).getByText('Working')).toBeVisible();
+  await user.click(
+    within(row).getByRole('button', { name: `Stop ${working.title}` }),
+  );
+  expect(stopOther).toHaveBeenCalledWith(working.id);
 });
 
 it('deletes a project keeping its chats unless asked, and Undo brings it back', async () => {

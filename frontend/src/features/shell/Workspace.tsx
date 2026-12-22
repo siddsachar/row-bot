@@ -1922,8 +1922,11 @@ export default function Workspace() {
       void creation.newChat(draft, undefined, {
         send: false,
       }),
-    newProjectChat: (project, firstMessage = '') =>
-      void creation.newChat(firstMessage, undefined, { project }),
+    newProjectChat: (project, firstMessage = '', options) =>
+      void creation.newChat(firstMessage, undefined, {
+        project,
+        coordinator: options?.coordinator,
+      }),
     openAgentProfiles: (returnFocusTo) => {
       const session = goalProfileOwner?.get();
       if (session)

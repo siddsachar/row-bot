@@ -12,9 +12,12 @@ import {
   Archive,
   ArchiveRestore,
   ArrowUp,
+  CircleStop,
   FolderInput,
   MoreHorizontal,
+  Network,
   Pencil,
+  Play,
   Trash2,
 } from 'lucide-react';
 import type { ConversationView, ProjectView } from '../../api/types';
@@ -33,6 +36,12 @@ import {
 } from '../../ui/primitives';
 import { ConversationGlyph } from '../shell/ConversationGlyph';
 import { shortTime } from '../shell/conversation-groups';
+import { useOverlay } from '../../ui/overlays';
+import {
+  AGENT_STATE_WORDS,
+  AgentStatus,
+  type AgentState,
+} from '../shell/agent-status';
 import { useWorkspaceActions } from '../shell/workspace-actions';
 import { ProjectDefaults } from './ProjectDefaults';
 import { ProjectMark } from './ProjectMark';
@@ -41,7 +50,8 @@ import { PhoneBack } from './PhoneProjects';
 import { useProjects } from './projects-store';
 
 /**
- * A project's page (5.6): its chats, newest first, a box that starts a new
+ * A project's page (5.6): its chats, newest first with its coordinator at the
+ * top, what each is doing and Stop (the board, P10), a box that starts a new
  * chat in it, and its instructions. Documents and memory join it later.
  */
 export default function ProjectPage() {
@@ -87,6 +97,18 @@ function Project({ project }: { project: ProjectView }) {
           {project.description && <p>{project.description}</p>}
         </div>
         <div className="project-header-actions">
+          {!project.archived && !project.coordinator_id && (
+            <IconButton
+              label="Run from one chat: it plans the work and runs the others"
+              onClick={() =>
+                workspace?.newProjectChat?.(project.id, '', {
+                  coordinator: true,
+                })
+              }
+            >
+              <Network size={16} aria-hidden />
+            </IconButton>
+          )}
           <IconButton
             label="Edit project"
             onClick={(event) =>
@@ -230,14 +252,28 @@ function ProjectChats({
   chats: ChatList;
 }) {
   const actions = useProjectActions();
+  const { controller } = useRuntime();
+  const { notify } = useOverlay();
   const headingId = useId();
   const [filter, setFilter] = useState('');
+  const coordinator = project.coordinator_id ?? '';
   const shown = useMemo(() => {
     const words = filter.trim().toLowerCase();
-    return chats.rows.filter(
-      (row) => !words || row.title.toLowerCase().includes(words),
-    );
-  }, [chats.rows, filter]);
+    return chats.rows
+      .filter((row) => !words || row.title.toLowerCase().includes(words))
+      .sort(
+        (a, b) => Number(b.id === coordinator) - Number(a.id === coordinator),
+      );
+  }, [chats.rows, filter, coordinator]);
+  const waiting = useWaitingResults(coordinator);
+  const stop = async (row: ConversationView) => {
+    try {
+      await controller.stopOther(row.id);
+      chats.reload();
+    } catch (cause) {
+      notify(clientError(cause).message, 'warning');
+    }
+  };
   return (
     <section className="project-chats" aria-labelledby={headingId}>
       <div className="project-section-head">
@@ -266,48 +302,87 @@ function ProjectChats({
         </p>
       ) : (
         <ul className="project-chat-list">
-          {shown.map((row) => (
-            <li key={row.id}>
-              <Link
-                className="project-chat"
-                to={`/conversations/${encodeURIComponent(row.id)}`}
-              >
-                <ConversationGlyph row={row} size={14} />
-                <span className="project-chat-title">{row.title}</span>
-                <time
-                  dateTime={row.updated_at}
-                  title={absoluteTime(row.updated_at)}
+          {shown.map((row) => {
+            const now = boardState(row);
+            const leads = row.id === coordinator;
+            return (
+              <li key={row.id} data-coordinator={leads || undefined}>
+                <Link
+                  className="project-chat"
+                  to={`/conversations/${encodeURIComponent(row.id)}`}
                 >
-                  {shortTime(row.updated_at)}
-                </time>
-              </Link>
-              <Menu
-                label={`Actions for ${row.title}`}
-                iconOnly
-                variant="ghost"
-                actions={[
-                  {
-                    label: 'Move to project…',
-                    icon: <FolderInput size={15} aria-hidden />,
-                    onSelect: (opener) =>
-                      actions.moveChats(
-                        [
-                          {
-                            id: row.id,
-                            title: row.title,
-                            project_id: project.id,
-                          },
-                        ],
-                        opener,
-                        chats.reload,
-                      ),
-                  },
-                ]}
-              >
-                <MoreHorizontal size={16} aria-hidden />
-              </Menu>
-            </li>
-          ))}
+                  {leads ? (
+                    <Network size={14} aria-hidden />
+                  ) : (
+                    <ConversationGlyph row={row} size={14} />
+                  )}
+                  <span className="project-chat-title">
+                    {row.title}
+                    {leads && (
+                      <span className="project-chat-meta">
+                        {waiting.words || 'Runs the other chats'}
+                      </span>
+                    )}
+                  </span>
+                  {now ? (
+                    <AgentStatus state={now} label={AGENT_STATE_WORDS[now]} />
+                  ) : (
+                    <time
+                      dateTime={row.updated_at}
+                      title={absoluteTime(row.updated_at)}
+                    >
+                      {shortTime(row.updated_at)}
+                    </time>
+                  )}
+                </Link>
+                {leads && waiting.words && (
+                  <IconButton
+                    size="sm"
+                    className="project-chat-live"
+                    label="Continue now"
+                    onClick={() => void waiting.go(row)}
+                  >
+                    <Play size={14} aria-hidden />
+                  </IconButton>
+                )}
+                {now && (
+                  <IconButton
+                    size="sm"
+                    className="project-chat-live"
+                    label={`Stop ${row.title}`}
+                    onClick={() => void stop(row)}
+                  >
+                    <CircleStop size={15} aria-hidden />
+                  </IconButton>
+                )}
+                <Menu
+                  label={`Actions for ${row.title}`}
+                  iconOnly
+                  variant="ghost"
+                  actions={[
+                    {
+                      label: 'Move to project…',
+                      icon: <FolderInput size={15} aria-hidden />,
+                      onSelect: (opener) =>
+                        actions.moveChats(
+                          [
+                            {
+                              id: row.id,
+                              title: row.title,
+                              project_id: project.id,
+                            },
+                          ],
+                          opener,
+                          chats.reload,
+                        ),
+                    },
+                  ]}
+                >
+                  <MoreHorizontal size={16} aria-hidden />
+                </Menu>
+              </li>
+            );
+          })}
         </ul>
       )}
       {chats.hasMore && (
@@ -317,6 +392,55 @@ function ProjectChats({
       )}
     </section>
   );
+}
+
+/** What a chat on the board is doing: working, waiting for the person, or nothing to show. */
+function boardState(row: ConversationView): AgentState | null {
+  if (row.activity_state === 'active') return 'working';
+  if (row.activity_state === 'attention') return 'waiting';
+  return null;
+}
+
+/** Results that came back to the coordinator while Row-Bot was closed, and Continue now (P10). */
+function useWaitingResults(coordinator: string) {
+  const { controller } = useRuntime();
+  const { notify } = useOverlay();
+  const [count, setCount] = useState({ results: 0, messages: 0 });
+  const [readAt, setReadAt] = useState(0);
+  useLiveUpdate(['links', 'conversations'], () => setReadAt(Date.now()));
+  useEffect(() => {
+    if (!coordinator) return;
+    const abort = new AbortController();
+    controller.conversationLinks(coordinator, abort.signal).then(
+      (page) => {
+        if (page && !abort.signal.aborted)
+          setCount({
+            results: page.results ?? 0,
+            messages: page.messages ?? 0,
+          });
+      },
+      () => undefined,
+    );
+    return () => abort.abort();
+  }, [controller, coordinator, readAt]);
+  const total = coordinator ? count.results + count.messages : 0;
+  const noun = count.messages ? 'message' : 'result';
+  return {
+    words: total ? `${total} ${noun}${total === 1 ? '' : 's'} waiting` : '',
+    go: async (row: ConversationView) => {
+      try {
+        await controller.intent(
+          row.id,
+          'conversation.link.continue',
+          {},
+          row.revision,
+        );
+        setReadAt(Date.now());
+      } catch (cause) {
+        notify(clientError(cause).message, 'warning');
+      }
+    },
+  };
 }
 
 /** The project's instructions: every chat in it follows them. Edited in place. */

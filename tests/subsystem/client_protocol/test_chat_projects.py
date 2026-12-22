@@ -410,3 +410,35 @@ def test_a_5_5_build_still_lists_searches_and_opens_every_chat_of_a_database_wit
             for binding in json.loads(row["resource_bindings_json"] or "[]"):
                 assert binding["kind"] in _KINDS_5_5 and binding["role"] in _ROLES_5_5, binding
     assert len(everyone) == 6
+
+
+def test_run_from_one_chat_makes_the_projects_coordinator_once(service):
+    with _client(service) as client:
+        _, headers = bootstrap(client)
+        writing = _project(client, headers, "Writing", defaults={"approval_mode": "approve"})
+        made = _command(client, headers, "conversation.create", {"project_id": writing["id"], "coordinator": True})
+        assert made.status_code == 200, made.text
+        coordinator = made.json()["conversation_id"]
+        opened = client.get(f"/api/v1/conversations/{coordinator}", headers=headers).json()
+        assert (opened["title"], opened["project_id"]) == ("Writing coordinator", writing["id"])
+        listed = client.get("/api/v1/projects", headers=headers).json()["items"]
+        assert [item["coordinator_id"] for item in listed] == [coordinator]
+
+        again = _command(client, headers, "conversation.create", {"project_id": writing["id"], "coordinator": True})
+        assert again.json()["conversation_id"] == coordinator, "pressed again, it opens the one it has"
+        alone = _command(client, headers, "conversation.create", {"coordinator": True})
+        assert alone.status_code == 422, "a coordinator is a project's"
+
+        _move(client, headers, [coordinator], "")
+        assert client.get("/api/v1/projects", headers=headers).json()["items"][0]["coordinator_id"] is None
+
+
+def test_a_profile_from_an_earlier_5_6_build_gains_the_coordinator_column(service):
+    from row_bot import chat_projects, threads
+
+    writing = chat_projects.create_project("Writing")
+    with closing(sqlite3.connect(threads.DB_PATH)) as conn, conn:
+        conn.execute("ALTER TABLE chat_projects DROP COLUMN coordinator_id")
+    threads._initialised_dbs.discard(str(threads.DB_PATH))
+    threads._ensure_thread_db()
+    assert chat_projects.get_project(writing["id"])["coordinator_id"] is None

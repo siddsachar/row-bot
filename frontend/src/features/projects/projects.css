@@ -459,6 +459,19 @@
     opacity: 1;
   }
 }
+/* The board (P10): Stop and Continue now stay in sight while a chat works. */
+.project-chat-list > li > .project-chat-live {
+  opacity: 1;
+}
+.project-chat-list > li[data-coordinator] .project-chat-title {
+  font-weight: 600;
+}
+.project-chat-title .project-chat-meta {
+  display: block;
+  color: var(--text-muted);
+  font-size: var(--type-size-metadata);
+  font-weight: 400;
+}
 .project-row-text {
   display: grid;
   flex: 1;

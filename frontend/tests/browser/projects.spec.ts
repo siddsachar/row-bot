@@ -6,7 +6,7 @@ import { composer, dismissNotices, newConversation } from './unified-helpers';
  * 5.6 Projects (P2): make a project from the sidebar, start a chat in it from
  * its page, move another chat in from its row menu (and by dragging it onto
  * the project), write its instructions, see the chat's project in its header,
- * and delete it with its chats kept, then Undo. On a phone: the projects as
+ * run it from one chat (P9, P10), and delete it with its chats kept, then Undo. On a phone: the projects as
  * chips on Chats, the page with Back, and Move in the chat's ⋯ menu. Every
  * change goes through the real server.
  */
@@ -223,6 +223,19 @@ test('a project is made from the sidebar, holds its chats and instructions, and 
   const starts = page.getByRole('region', { name: 'New chats start with' });
   await expect(starts.getByRole('term')).toHaveText(['Approval']);
   await expect(starts.getByRole('definition')).toHaveText(['Auto']);
+
+  // Run from one chat (P9): its coordinator opens, and heads the board (P10).
+  await page.getByRole('button', { name: /^Run from one chat/ }).click();
+  await expect(composer(page)).toBeVisible();
+  await expect(crumb).toBeVisible();
+  await crumb.click();
+  await expect(page).toHaveURL(projectUrl);
+  await expect(chats.getByRole('link').first()).toContainText(
+    'Writing coordinatorRuns the other chats',
+  );
+  await expect(
+    page.getByRole('button', { name: /^Run from one chat/ }),
+  ).toHaveCount(0);
   await views(page, info, 'project-page');
 
   // Delete: the chats move out and stay, unless asked; Undo brings it back.
@@ -257,7 +270,7 @@ test('a project is made from the sidebar, holds its chats and instructions, and 
     page
       .getByRole('list', { name: 'Projects', exact: true })
       .getByRole('link', { name: /^Writing/ }),
-  ).toContainText('2 chats');
+  ).toContainText('3 chats');
   await dismissNotices(page);
   await views(page, info, 'projects-index');
   await nav.getByRole('link', { name: 'Writing', exact: true }).click();

@@ -1463,6 +1463,17 @@ class ClientPlatformService:
                 # A new chat in a project starts with its defaults (5.6 P3); an agent the person picked wins.
                 starts = new_chat_defaults(project_id)
                 profile = profile or starts.profile
+            coordinator = bool(payload.get("coordinator"))
+            if coordinator:
+                from row_bot.chat_projects import ChatProjectError, get_project
+                project = get_project(project_id) if project_id else None
+                if project is None:
+                    raise ClientPlatformError("invalid_command")
+                if project["coordinator_id"]:  # One per project: pressed again, it opens.
+                    return {"conversation_id": project["coordinator_id"],
+                            "revision": str(threads.get_thread_composer_context(
+                                project["coordinator_id"])["client_revision"]), "status": "completed"}
+                payload = {**payload, "title": f"{project['name']} coordinator"}
             threads.create_thread(
                 str(payload.get("title") or "New conversation"),
                 thread_id=conversation_id,
@@ -1474,6 +1485,14 @@ class ClientPlatformService:
                 approval_mode=starts.approval_mode,
             )
             bind_default_folder(conversation_id, starts.workspace_id)
+            if coordinator:
+                from row_bot.chat_projects import make_coordinator
+                try:
+                    made = make_coordinator(project_id, conversation_id)
+                except ChatProjectError as exc:
+                    raise ClientPlatformError(exc.code) from exc
+                if made != conversation_id:  # Another window made one a moment ago: this chat is a plain one.
+                    _LOG.info("Project %s already had coordinator %s", project_id, made)
             if profile:
                 skills = profile.get("skill_policy_json") or {}
                 raw_skills = skills.get("skills_override") if isinstance(skills, dict) else None
