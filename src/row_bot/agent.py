@@ -2734,17 +2734,23 @@ def _older_computer_results(views: list[_ToolResultView], policy: Any, boundary:
 
 # A product page read on a local model (5.6 F2): in a later turn it is sent as its product facts, the page's text
 # left out. Three or four product pages filled a qwen chat to 86% by its third turn. The facts and the product's id
-# (its card) stay, and the turn that read it saw the whole page.
+# (its card) stay, and the turn that read it saw the whole page. In the turn that reads them, all but the newest
+# _PRODUCT_READS_WHOLE go the same way (F2b): qwen read up to 11 product pages in one turn, 75% of the window.
 _PRODUCT_READ = re.compile(r"\ASOURCE_URL: [^\n]*\n\nPRODUCT prod-[0-9a-f]{10}\n(?:[^\n]+\n)*?images: \d+\n")
+_PRODUCT_READS_WHOLE = 2
 
 
 def _older_product_reads(views: list[_ToolResultView], policy: Any, boundary: int,
                          newest_person: int) -> frozenset[int]:
-    """The positions of the product reads to send as their facts: those read before the newest person turn."""
+    """The positions of the product reads to send as their facts: those read before the newest person turn, and
+    this turn's but the newest few."""
     if not _on_local_model(policy):
         return frozenset()
-    return frozenset(view.position for view in views if view.name == "read_url"
-                     and boundary <= view.position < newest_person and _PRODUCT_READ.match(view.text))
+    reads = [view.position for view in views
+             if view.name == "read_url" and view.position >= boundary and _PRODUCT_READ.match(view.text)]
+    this_turn = [position for position in reads if position >= newest_person]
+    return frozenset([position for position in reads if position < newest_person]
+                     + this_turn[:max(0, len(this_turn) - _PRODUCT_READS_WHOLE)])
 
 
 # A browser page on a local model (5.6 F2b): each page a browser step showed, but the newest, is sent as what was done,
@@ -2810,7 +2816,7 @@ def _receipt(view: _ToolResultView) -> str:
     found = _PRODUCT_READ.match(view.text)
     if found is None:
         return view.text
-    return found.group(0) + "(Read in an earlier turn: the page's text is left out. Read it again for more.)"
+    return found.group(0) + "(Read earlier: the page's text is left out. Read it again for more.)"
 
 
 def _computer_receipt(text: str) -> str:
