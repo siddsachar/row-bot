@@ -69,7 +69,7 @@ export default function AddFromLink({
     >
       <form className="stack" onSubmit={(event) => void submit(event)}>
         {linked?.refused && (
-          <p role="alert">
+          <p role="alert" className="settings-dialog-error">
             Row-Bot didn't open that link. A link that adds an app gives only
             its https address, never a command or a key.
           </p>
