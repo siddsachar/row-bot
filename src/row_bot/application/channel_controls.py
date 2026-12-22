@@ -33,7 +33,7 @@ _MAX_LINK_CODE = 4096
 _TEST_MESSAGE = (
     "Row-Bot test message: {name} is connected. Reply here to talk to Row-Bot."
 )
-_PAIRING_CHANNELS = frozenset({"discord", "slack", "sms", "whatsapp"})
+_PAIRING_CHANNELS = frozenset({"discord", "slack", "sms", "telegram", "whatsapp"})
 _MAX_CHANNELS = 128
 _MAX_FIELDS = 64
 _MAX_IDENTITIES = 100

@@ -32,7 +32,12 @@ import {
   SummaryChip,
 } from './anatomy';
 import { ConnectSheet, CopyValue, type ConnectStep } from './ConnectSheet';
-import { CHANNEL_GUIDES, START_NOTES, slackAppLink } from './connect-guides';
+import {
+  CHANNEL_GUIDES,
+  PAIRING_STEPS,
+  START_NOTES,
+  slackAppLink,
+} from './connect-guides';
 
 export type ChannelFieldStatus = {
   key: string;
@@ -792,6 +797,9 @@ export default function ChannelSettings({
     const guide = CHANNEL_GUIDES[channel.channel_id];
     if (!guide) return [];
     const guided = new Set(guide.map((step) => step.field));
+    // Folded under the pairing step when it shows; otherwise here, so it's never out of reach.
+    if (channel.availability.pairing === 'available')
+      guided.add(PAIRING_STEPS[channel.channel_id]?.known.field);
     return channel.fields.filter(
       (field) => !guided.has(field.key) && field.field_type !== 'toggle',
     );
@@ -977,18 +985,33 @@ export default function ChannelSettings({
           </div>
         ),
       });
+    const pairing = PAIRING_STEPS[channel.channel_id];
+    const known = pairing ? fields.get(pairing.known.field) : undefined;
     if (channel.availability.pairing === 'available')
       steps.push({
         id: 'pair',
-        text: 'Or approve your account from the chat app: get a code and send it to the bot.',
+        text:
+          pairing?.text ??
+          'Or approve your account from the chat app: get a code and send it to the bot.',
         children: (
-          <div className="actions">
-            <Button
-              disabled={locked}
-              onClick={() => void requestReview(channel, 'pair')}
-            >
-              Get pairing code for {channel.display_name}
-            </Button>
+          <div className="stack">
+            <div className="actions">
+              <Button
+                disabled={locked}
+                onClick={() => void requestReview(channel, 'pair')}
+              >
+                Get pairing code for {channel.display_name}
+              </Button>
+            </div>
+            {pairing && known && (
+              <details
+                className="settings-plugin-details"
+                open={known.configured === true || undefined}
+              >
+                <summary>{pairing.known.summary}</summary>
+                {fieldEditor(channel, known)}
+              </details>
+            )}
           </div>
         ),
       });

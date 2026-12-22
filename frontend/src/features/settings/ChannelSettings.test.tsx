@@ -714,7 +714,7 @@ function telegramWithSwitch(on: boolean, help: string): ChannelPage {
   };
 }
 
-it('names the Telegram bot a saved token reaches, and links straight to @userinfobot for the user ID (T1)', async () => {
+it('names the Telegram bot a saved token reaches, and pairs the person’s account with no user-ID step (EC-T1)', async () => {
   const props = options();
   const [slack] = page.items;
   props.load.mockResolvedValue({
@@ -733,8 +733,7 @@ it('names the Telegram bot a saved token reaches, and links straight to @userinf
             key: 'user_id',
             label: 'Your Telegram user ID',
             field_type: 'text',
-            help_text:
-              'The number @userinfobot replies with. Only this account can talk to Row-Bot.',
+            help_text: '',
             configured: false,
             source: '',
             fingerprint: '',
@@ -748,12 +747,23 @@ it('names the Telegram bot a saved token reaches, and links straight to @userinf
   expect(
     await screen.findByText('Saved in your keychain · it’s @row_bot'),
   ).toBeVisible();
+  expect(screen.queryByRole('link', { name: /userinfobot/ })).toBeNull();
+  // Pairing is the way in, right after Connect; a known user ID folds under it.
+  const steps = screen
+    .getAllByRole('listitem')
+    .map((step) => step.textContent ?? '');
+  const connect = steps.findIndex((text) => /^\d+Connect Telegram/.test(text));
+  expect(connect).toBeGreaterThan(0);
+  expect(steps[connect + 1]).toMatch(/^\d+Get a pairing code and send it/);
   expect(
-    screen.getByRole('link', { name: /Message @userinfobot/ }),
-  ).toHaveAttribute('href', 'https://t.me/userinfobot');
-  expect(
-    screen.getByText(/it replies with your user ID, a number/),
+    screen.getByRole('button', { name: 'Get pairing code for Telegram' }),
   ).toBeVisible();
+  const known = screen
+    .getByText('I already know my Telegram user ID')
+    .closest('details')!;
+  expect(known.open).toBe(false);
+  expect(within(known).getByLabelText('Your Telegram user ID')).toBeTruthy();
+  expect(screen.queryByText('More settings')).toBeNull();
 });
 
 it('shows the voice-note reply switch with the channel and saves it on a tap', async () => {
