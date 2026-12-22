@@ -84,10 +84,6 @@ export const CHANNEL_GUIDES: Record<string, GuideStep[]> = {
       text: 'Paste the bot token it gives you. Row-Bot checks it with Telegram.',
       field: 'bot_token',
     },
-    {
-      text: 'Optional: paste your Telegram user ID so Row-Bot knows it is you without pairing.',
-      field: 'user_id',
-    },
   ],
   slack: [
     {
@@ -153,6 +149,20 @@ export const CHANNEL_GUIDES: Record<string, GuideStep[]> = {
 };
 
 /** What starting a channel does, per channel, in one sentence. */
+/**
+ * A channel whose way in is pairing (EC-T1): the pairing step's own words, and the field for someone who already
+ * knows their ID, folded under it instead of being a step of its own.
+ */
+export const PAIRING_STEPS: Record<
+  string,
+  { text: string; known: { field: string; summary: string } }
+> = {
+  telegram: {
+    text: 'Get a pairing code and send it to your bot in a private chat, so it answers only you.',
+    known: { field: 'user_id', summary: 'I already know my Telegram user ID' },
+  },
+};
+
 export const START_NOTES: Record<string, string> = {
   sms: 'Connect SMS. Twilio needs a public address, so Row-Bot opens your tunnel and points your number at it.',
   whatsapp:

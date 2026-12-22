@@ -748,12 +748,22 @@ it('names the Telegram bot a saved token reaches, and pairs the person’s accou
     await screen.findByText('Saved in your keychain · it’s @row_bot'),
   ).toBeVisible();
   expect(screen.queryByRole('link', { name: /userinfobot/ })).toBeNull();
-  expect(
-    screen.getByText(/Optional: paste your Telegram user ID/),
-  ).toBeVisible();
+  // Pairing is the way in, right after Connect; a known user ID folds under it.
+  const steps = screen
+    .getAllByRole('listitem')
+    .map((step) => step.textContent ?? '');
+  const connect = steps.findIndex((text) => /^\d+Connect Telegram/.test(text));
+  expect(connect).toBeGreaterThan(0);
+  expect(steps[connect + 1]).toMatch(/^\d+Get a pairing code and send it/);
   expect(
     screen.getByRole('button', { name: 'Get pairing code for Telegram' }),
   ).toBeVisible();
+  const known = screen
+    .getByText('I already know my Telegram user ID')
+    .closest('details')!;
+  expect(known.open).toBe(false);
+  expect(within(known).getByLabelText('Your Telegram user ID')).toBeTruthy();
+  expect(screen.queryByText('More settings')).toBeNull();
 });
 
 it('shows the voice-note reply switch with the channel and saves it on a tap', async () => {
