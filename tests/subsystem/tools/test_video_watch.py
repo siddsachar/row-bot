@@ -15,6 +15,8 @@ import pytest
 from row_bot import sound, video_watch
 from row_bot.video_watch import Plan, WatchError
 
+pytestmark = [pytest.mark.subsystem, pytest.mark.platform]
+
 QWEN_WINDOW = 32_768
 
 

@@ -18,7 +18,7 @@ from row_bot.video_editing import (
     parse_probe, parse_srt, parse_steps, progress_seconds,
 )
 
-pytestmark = pytest.mark.subsystem
+pytestmark = [pytest.mark.subsystem, pytest.mark.platform]
 
 HD = VideoInfo(duration=6.0, width=640, height=360, fps=30.0, has_audio=True)
 SILENT = VideoInfo(duration=4.0, width=320, height=240, fps=25.0, has_audio=False)
