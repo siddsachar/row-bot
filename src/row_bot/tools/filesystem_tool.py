@@ -458,6 +458,23 @@ _DESCRIPTIONS = {"file_delete": "Delete a file the person asked to delete (asks 
                                 "workspace_find."}
 
 
+def _delete_folder(target: Path, given: str) -> str | None:
+    """Delete *target* when it is an empty folder; a folder with things in it is named, not deleted. None for a
+    file: the file tool deletes it. (The file tool's os.remove can't delete a folder and said "Access is denied".)"""
+    if target.is_symlink() or not target.is_dir():
+        return None
+    count = sum(1 for _ in target.iterdir())
+    if count:
+        items = "1 item" if count == 1 else f"{count} items"
+        return (f"Error: {given} is a folder with {items} in it. Delete them first, or ask the person before "
+                "deleting the whole folder.")
+    try:
+        target.rmdir()
+    except OSError as exc:
+        return f"Error: the folder {given} couldn't be deleted: {exc}"
+    return f"Folder deleted successfully: {given}."
+
+
 def _wrap_tool_with_path_fix(tool, root_dir: str, *, card_tool: str = ""):
     """Return a copy of *tool* that:
     1. Rejects absolute paths outside the workspace with a redirect hint.
@@ -514,6 +531,10 @@ def _wrap_tool_with_path_fix(tool, root_dir: str, *, card_tool: str = ""):
             # A copy from elsewhere into a new workspace folder ("Sandbox outputs/…") makes the folder, as it does
             # from inside the workspace.
             saving.parent.mkdir(parents=True, exist_ok=True)
+        if operation == "file_delete" and "file_path" in paths:
+            folder = _delete_folder(paths["file_path"], kwargs["file_path"])
+            if folder is not None:
+                return folder
         rooted = type(tool)(root_dir=str(common))
         given = dict(kwargs)
         for key, path in paths.items():
@@ -549,6 +570,10 @@ def _wrap_tool_with_path_fix(tool, root_dir: str, *, card_tool: str = ""):
                 copied = _copy_chat_file(source, saving, root_dir, exact=in_workspace)
                 if copied is not None:
                     return copied
+        if operation == "file_delete" and isinstance(kwargs.get("file_path"), str):
+            folder = _delete_folder(Path(root_dir) / kwargs["file_path"], kwargs["file_path"])
+            if folder is not None:
+                return folder
         result = original_func(**kwargs)
         target = kwargs.get(_SAVED_TO.get(operation, ""))
         if isinstance(target, str):
