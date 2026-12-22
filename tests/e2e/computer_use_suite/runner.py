@@ -78,8 +78,10 @@ def safe_data_dir(path: Path) -> Path:
 
 def child_env(data_dir: Path) -> dict[str, str]:
     env = {key: value for key, value in os.environ.items() if not key.startswith("ROW_BOT_")}
-    env.update({"ROW_BOT_DATA_DIR": str(data_dir), "ROW_BOT_INSTALL_COUNT": "0", "PYTHONIOENCODING": "utf-8",
-                "PYTHONUTF8": "1"})
+    # ROW_BOT_CLAUDE_PLAN_OFF: a scratch build still finds the owner's own claude CLI through the real home folder,
+    # would run it with their sign-in, and its updater could replace it; the switch stops both.
+    env.update({"ROW_BOT_DATA_DIR": str(data_dir), "ROW_BOT_INSTALL_COUNT": "0", "ROW_BOT_CLAUDE_PLAN_OFF": "1",
+                "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"})
     return env
 
 

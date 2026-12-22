@@ -358,6 +358,7 @@ def test_the_child_gets_the_scratch_folder_and_no_other_row_bot_setting(tmp_path
     env = runner.child_env(tmp_path)
     assert env["ROW_BOT_DATA_DIR"] == str(tmp_path) and env["ROW_BOT_INSTALL_COUNT"] == "0"
     assert "ROW_BOT_RUN_MODEL" not in env
+    assert env["ROW_BOT_CLAUDE_PLAN_OFF"] == "1"  # Never the owner's own claude CLI or its updater.
 
 
 def test_a_file_a_closing_app_still_holds_is_tried_again_and_the_folder_stays_the_suites(built, tmp_path, monkeypatch):
