@@ -81,6 +81,12 @@ def _word(answer: str, key_word: str, choices: tuple[str, ...]) -> bool:
     on_first = [choice for choice in named if re.search(rf"\b{choice}s?\b", first)]
     if len(on_first) == 1:
         return on_first[0] == key_word
+    # "The triangle appears second (after the circle, before the square)": the choice the line says is second
+    # (22 Dec), not the first one named after the word.
+    said = re.search(rf"\b({'|'.join(named)})s?\b\W*(?:appears|is|comes|was|came|shows up)\s+(?:the\s+)?second\b",
+                     lowered)
+    if said is not None:
+        return said[1] == key_word
     pointer = re.search(r"\b(?:second|is|was|says? \"?now\"?|answer)\b", lowered)
     if pointer is None:
         return False

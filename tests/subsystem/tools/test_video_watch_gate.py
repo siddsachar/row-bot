@@ -40,6 +40,8 @@ def test_numbers_leave_times_out_and_read_words_and_thousands():
     ("clip04", "The second shape is a triangle.", CORRECT),
     ("clip04", "First a circle, second a triangle, then a square.", CORRECT),
     ("clip04", "The second shape is a square; the triangle comes first.", WRONG),
+    ("clip04", "I'll watch it.\n\nThe **triangle** appears second (after the circle, before the square).", CORRECT),
+    ("clip04", "The square comes second, after the triangle.", WRONG),
     ("clip05", 'When the voice says "now", the word on screen is harbor.', CORRECT),
     ("clip05", "The word is candle.", WRONG),
     ("clip05", '**harbor**\n\nThe voice says "now" at 12 s, and every frame in that window shows harbor.', CORRECT),
