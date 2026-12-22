@@ -993,13 +993,20 @@ export function AttachmentThumbnail({
 
 /** A picture or video by its reference, opened in the media viewer: as large
  * as the window allows, with its player and download (a post's files are
- * checked there before they go out). */
+ * checked there before they go out). *title*: the viewer's heading when it
+ * should read as words, not the file's name ("Slack outbox"). */
 export function openMediaViewer(
   overlay: ReturnType<typeof useOverlay>,
-  media: { reference: string; mime: string; name: string; size?: number },
+  media: {
+    reference: string;
+    mime: string;
+    name: string;
+    size?: number;
+    title?: string;
+  },
 ) {
   overlay.open({
-    title: media.name,
+    title: media.title ?? media.name,
     description: '',
     className: 'media-lightbox',
     content: (

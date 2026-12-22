@@ -108,7 +108,11 @@ test('a sandbox’s workflow delivers to its outbox, and its run opens the file'
   await did
     .getByRole('button', { name: 'Open the Slack outbox message', exact: true })
     .click();
-  const viewer = page.getByRole('dialog', { name: /Slack outbox/ });
+  // Titled in words; the file keeps its name for the download (F11).
+  const viewer = page.getByRole('dialog', {
+    name: 'Slack outbox',
+    exact: true,
+  });
   await expect(viewer.getByText(/to you · 4 Dec 2026, 09:02/)).toBeVisible();
   await expect(
     viewer.getByText(/Order 1042: thanks, it ships Friday\./),
@@ -134,7 +138,10 @@ test('a sandbox’s workflow delivers to its outbox, and its run opens the file'
       exact: true,
     })
     .click();
-  const phoneViewer = page.getByRole('dialog', { name: /Telegram outbox/ });
+  const phoneViewer = page.getByRole('dialog', {
+    name: 'Telegram outbox',
+    exact: true,
+  });
   await expect(
     phoneViewer.getByText(/Order 1043: the blue one is back next week\./),
   ).toBeVisible();

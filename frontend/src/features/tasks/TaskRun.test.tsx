@@ -508,6 +508,7 @@ it('opens a sandbox run’s outbox message in one tap, named by its outbox (X5, 
     reference: 'conversation-a:7d0c1a52-8a5e-4c41-9f0b-5f1b6f2f6a10',
     mime: 'text/markdown',
     name: 'Slack outbox.md',
+    title: 'Slack outbox',
   });
 });
 

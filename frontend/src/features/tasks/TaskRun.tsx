@@ -358,6 +358,7 @@ export default function TaskRun({
                       reference: action.file ?? '',
                       mime: 'text/markdown',
                       name: `${action.title}.md`,
+                      title: action.title,
                     })
                   }
                 >
