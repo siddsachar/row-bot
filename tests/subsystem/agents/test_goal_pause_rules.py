@@ -1,7 +1,7 @@
 """Goals stop by themselves only for the person to decide (decision D4, WP C3).
 
 - Goals that were working when Row-Bot closed come back paused, with one notice.
-- Two failed progress checks in a row pause the goal and say so.
+- Two failed verifier calls in a row (it runs when Row-Bot says it's done) hand the goal back and say so.
 - A goal's own token budget pauses it when used up; Resume gives it the budget again.
 - There is no turn or time limit.
 
@@ -56,6 +56,7 @@ def _failing_check(goals, thread: str, turn: int):
     def verifier(_goal, _context):
         raise RuntimeError("provider unavailable")
 
+    goals.update_goal_progress(thread_id=thread, status="completed", progress=f"Says it's done ({turn}).")
     return goals.after_turn(thread_id=thread, turn_id=f"turn-{turn}", verifier=verifier)
 
 
@@ -138,10 +139,10 @@ def test_two_failed_progress_checks_in_a_row_pause_the_goal_and_say_so(goals, no
     current = goals.get_goal(goal["id"])
     assert second.should_continue is False
     assert current["status"] == "paused"
-    assert "couldn't check this goal's progress 2 times in a row" in current["last_reason"]
+    assert "couldn't make sure it's done 2 times in a row" in current["last_reason"]
     assert [(item["title"], item["toast_type"], item["requested"], item["conversation_id"])
             for item in notified] == [("Handed back", "warning", True, "thread")]
-    assert notified[0]["message"].startswith("Migrate the notes · Row-Bot couldn't check its progress")
+    assert notified[0]["message"].startswith("Migrate the notes · Row-Bot couldn't make sure it's done")
 
 
 def test_a_working_progress_check_or_resume_starts_the_count_again(goals, notified):

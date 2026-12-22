@@ -87,16 +87,22 @@ function show(
     activity = 'a',
     onStopTurn = vi.fn(),
     onLive = vi.fn(),
+    resting = '',
     now,
   }: {
     running?: boolean;
     activity?: string;
     onStopTurn?: () => void;
     onLive?: (live: boolean) => void;
+    resting?: string;
     now?: Date;
   } = {},
 ) {
-  const element = (next: { running: boolean; activity: string }) => (
+  const element = (next: {
+    running: boolean;
+    activity: string;
+    resting?: string;
+  }) => (
     <KeepGoingRow
       conversationId="conversation-a"
       activity={next.activity}
@@ -105,13 +111,14 @@ function show(
       io={api}
       onStopTurn={onStopTurn}
       onLive={onLive}
+      resting={next.resting ?? resting}
       now={now}
     />
   );
   const view = render(element({ running, activity }));
   return {
     ...view,
-    update: (next: { running: boolean; activity: string }) =>
+    update: (next: { running: boolean; activity: string; resting?: string }) =>
       view.rerender(element(next)),
   };
 }
@@ -153,6 +160,26 @@ it('names what a run is doing, and pulses only while a turn runs (B123)', () => 
   );
   expect(keepGoingState({ status: 'blocked' }, false).label).toBe('Needs you');
   expect(keepGoingState({ status: 'paused' }, false).label).toBe('Handed back');
+});
+
+it('rests while the chat waits for something it set, and goes on when it wakes (5.6 K2)', async () => {
+  const api = io();
+  const view = show(api, { resting: 'CI on PR 590 is green' });
+
+  const row = await screen.findByRole('region', { name: 'Keep going' });
+  expect(row).toHaveTextContent('Resting');
+  expect(row).toHaveTextContent('Until CI on PR 590 is green');
+  expect(row).not.toHaveTextContent('Keeping going');
+  expect(screen.getByRole('button', { name: 'Stop' })).toBeEnabled();
+
+  // The wait wakes the chat: its turn runs and the run is going again.
+  view.update({
+    running: true,
+    activity: 'b',
+    resting: 'CI on PR 590 is green',
+  });
+  expect(row).toHaveTextContent('Keeping going');
+  expect(row).not.toHaveTextContent('Until CI on PR 590 is green');
 });
 
 it('shows time, tokens and what it costs: free here, a plan, or about a price', () => {

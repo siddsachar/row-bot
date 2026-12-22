@@ -100,16 +100,20 @@ function dismissRun(id: string) {
 
 /**
  * The run's state in words. "Keeping going" pulses only while a turn of this
- * conversation actually runs (B123); between turns it is about to go on.
+ * conversation actually runs (B123); between turns it is about to go on, or
+ * it rests while the chat waits for something it set (5.6 K2).
  */
 export function keepGoingState(
   goal: Pick<GoalSummary, 'status'>,
   running: boolean,
+  resting = '',
 ): { label: string; tone: Tone; pulse?: boolean } {
   switch (goal.status) {
     case 'active':
-      return running
-        ? { label: 'Keeping going', tone: 'accent', pulse: true }
+      if (running)
+        return { label: 'Keeping going', tone: 'accent', pulse: true };
+      return resting
+        ? { label: 'Resting', tone: 'neutral' }
         : { label: 'Keeping going', tone: 'accent' };
     case 'waiting_approval':
       return { label: 'Waiting for your approval', tone: 'warning' };
@@ -356,6 +360,7 @@ export default function KeepGoingRow({
   io,
   onStopTurn,
   onLive,
+  resting = '',
   now: suppliedNow,
 }: {
   conversationId: string;
@@ -369,6 +374,9 @@ export default function KeepGoingRow({
   onStopTurn?: () => void;
   /** Whether a run is going on in this conversation, for the composer. */
   onLive?: (live: boolean) => void;
+  /** What this chat waits for, from a wait it set ('' for none): the run
+   * rests until it happens, at no cost (5.6 K2). */
+  resting?: string;
   /** The clock for "time running"; it advances by itself when not given. */
   now?: Date;
 }) {
@@ -517,7 +525,8 @@ export default function KeepGoingRow({
         {message}
       </p>
     ) : null;
-  const state = keepGoingState(shown, running);
+  const restingOn = shown.status === 'active' && !running ? resting : '';
+  const state = keepGoingState(shown, running, restingOn);
   const usage = keepGoingUsage(shown, page?.spend, now);
   const handedBack = shown.status === 'paused' || shown.status === 'blocked';
   // Done with a check that passed: the check line says so, so the row says
@@ -528,7 +537,9 @@ export default function KeepGoingRow({
       ? shown.check?.state === 'passed'
         ? shown.last_progress
         : shown.last_reason || shown.last_progress
-      : '';
+      : restingOn
+        ? `Until ${restingOn}`
+        : '';
   const checkLine = goalCheckLine(shown);
   const done = doneWhen(shown.done_means);
   return (

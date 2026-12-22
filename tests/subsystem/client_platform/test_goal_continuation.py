@@ -1,7 +1,9 @@
 """Goals keep working on the client-platform path (B148, decision 16).
 
 Real admission, checkpoint, goal and approval owners; the model and the goal
-verifier are scripted, so nothing calls a provider.
+verifier are scripted, so nothing calls a provider. Each scripted verdict is what
+the model reported with ``goal_update`` during that turn; the verifier judges only
+a turn that said the goal is done (5.6 K2).
 """
 from __future__ import annotations
 
@@ -45,12 +47,37 @@ def goal_setup(platform, monkeypatch):  # noqa: F811
         connection.execute("UPDATE thread_meta SET model_override='fixture/model' WHERE thread_id=?",
                            (CONVERSATION,))
     verdicts: list[dict] = []
+    judged: list[dict] = []
     monkeypatch.setattr(goals, "_invoke_goal_verifier",
-                        lambda goal, context: verdicts.pop(0) if verdicts else
+                        lambda goal, context: judged.pop(0) if judged else
                         {"verdict": "continue", "reason": "More to do."})
+    turn_ends, reported = goals.after_turn, set()
+
+    def after_turn(*, thread_id, turn_id, pending_approval=False, **kwargs):
+        goal = goals.get_current_goal(thread_id)
+        if verdicts and not pending_approval and turn_id not in reported and goal and goal["status"] == "active":
+            reported.add(turn_id)
+            report(goals, thread_id, verdicts.pop(0), len(reported), judged)
+        return turn_ends(thread_id=thread_id, turn_id=turn_id, pending_approval=pending_approval, **kwargs)
+
+    monkeypatch.setattr(goals, "after_turn", after_turn)
     for key in list(conversation_followups._PENDING):
         conversation_followups._PENDING.pop(key, None)
     return platform, verdicts
+
+
+def report(goals, thread_id: str, verdict: dict, step: int, judged: list[dict]) -> None:
+    """What the scripted model said with goal_update in its turn: done (the verifier then judges), blocked,
+    a step forward, or nothing new."""
+    said = str(verdict.get("progress") or verdict.get("verdict") or "")
+    reason = str(verdict.get("reason") or "")
+    if said in {"done", "complete"}:
+        judged.append(verdict)
+        goals.update_goal_progress(thread_id=thread_id, status="completed", progress=reason)
+    elif said == "blocked":
+        goals.update_goal_progress(thread_id=thread_id, status="blocked", blockers=[reason], progress=reason)
+    elif said != "no_progress":
+        goals.update_goal_progress(thread_id=thread_id, progress=f"{reason} (step {step})")
 
 
 def start(platform, fake):  # noqa: F811
@@ -97,17 +124,18 @@ def test_a_goal_keeps_going_past_many_turns_until_it_is_done(goal_setup):
 
 
 def test_a_goal_that_stops_making_progress_pauses_with_the_reason(goal_setup):
-    """B244: two turns in a row without progress pause the goal for the person."""
+    """B244, 5.6 K2: three steps in a row that record nothing new hand the goal back in one line."""
     from row_bot import goals
     platform, verdicts = goal_setup
-    verdicts.extend([{"progress": "no_progress", "reason": "Searched the same folder again."}] * 2)
-    fake = Recording(*(completed(f"step {index}") for index in range(4)))
+    verdicts.extend([{"progress": "no_progress", "reason": "Searched the same folder again."}] * 3)
+    fake = Recording(*(completed(f"step {index}") for index in range(5)))
     goal = start(platform, fake)
-    wait_idle(platform, fake, 2)
+    wait_idle(platform, fake, 3)
     latest = goals.get_goal(goal["id"])
-    assert len(fake.calls) == 2, "nothing runs after the goal stalls"
+    assert len(fake.calls) == 3, "nothing runs after the goal stalls"
     assert latest["status"] == "paused"
-    assert latest["last_reason"] == "No progress in the last 2 turns: Searched the same folder again."
+    assert latest["last_reason"] == (
+        "Stuck: no progress in the last 3 steps. Tell me what to try, or press Keep going.")
 
 
 def test_a_usage_limit_waits_for_the_reset_and_then_continues(goal_setup, monkeypatch):
@@ -383,13 +411,13 @@ def test_answering_the_goals_question_resumes_it_and_the_verifier_judges_the_ans
 def test_a_paused_goal_stays_paused_when_the_person_chats(goal_setup):
     from row_bot import goals
     platform, verdicts = goal_setup
-    verdicts.extend([{"progress": "no_progress", "reason": "Nothing new."}] * 2)
-    fake = Recording(completed("step 0"), completed("step 1"), completed("chat"))
+    verdicts.extend([{"progress": "no_progress", "reason": "Nothing new."}] * 3)
+    fake = Recording(completed("step 0"), completed("step 1"), completed("step 2"), completed("chat"))
     goal = start(platform, fake)
-    wait_idle(platform, fake, 2)
+    wait_idle(platform, fake, 3)
     assert goals.get_goal(goal["id"])["status"] == "paused"
     answer(platform, "What did you do so far?", "goal-chat")
-    wait_idle(platform, fake, 3)
+    wait_idle(platform, fake, 4)
     assert goals.get_goal(goal["id"])["status"] == "paused"
 
 
