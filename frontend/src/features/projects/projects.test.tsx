@@ -438,7 +438,15 @@ it("a chat's own settings become its project's defaults, with Undo (5.6 P3)", as
   const card = await screen.findByRole('region', {
     name: 'New chats start with',
   });
-  expect(within(card).getByText(/^Your usual settings/)).toBeVisible();
+  expect(within(card).getByText('Your usual settings')).toBeVisible();
+  // How to change them is one quiet line, shown on request.
+  const how = within(card).getByText(/^In a chat in this project, choose/);
+  expect(how).not.toBeVisible();
+  await user.click(within(card).getByRole('button', { name: 'Change' }));
+  expect(how).toBeVisible();
+  expect(how).toHaveTextContent(
+    "In a chat in this project, choose ⋯ › Use this chat's settings for new chats.",
+  );
 
   render(
     <MemoryRouter>

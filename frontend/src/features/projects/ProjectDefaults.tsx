@@ -1,5 +1,5 @@
 import { useId, useState } from 'react';
-import { X } from 'lucide-react';
+import { ChevronRight, X } from 'lucide-react';
 import type { ProjectView } from '../../api/types';
 import { clientError } from '../../api/errors';
 import { useRuntime } from '../../runtime';
@@ -36,12 +36,15 @@ function shown(project: ProjectView, key: DefaultKey): string {
 /**
  * What a new chat in the project starts with (5.6 P3). Set from a chat in the
  * project ("Use this chat's settings for new chats" in its menu), so the
- * settings are chosen where they're tried; each can be cleared here.
+ * settings are chosen where they're tried; each can be cleared here. Change ›
+ * says how in one quiet line, shown on request (5.6 P9 review).
  */
 export function ProjectDefaults({ project }: { project: ProjectView }) {
   const { controller } = useRuntime();
   const projects = useProjects();
   const headingId = useId();
+  const hintId = useId();
+  const [howOpen, setHowOpen] = useState(false);
   const [error, setError] = useState('');
   const set = ROWS.filter((row) => project.defaults[row.key]);
   const clear = async (key: DefaultKey) => {
@@ -80,11 +83,22 @@ export function ProjectDefaults({ project }: { project: ProjectView }) {
           ))}
         </dl>
       ) : (
-        <p className="project-empty">
-          Your usual settings. To change them, open a chat in this project and
-          choose ⋯ › <em>Use this chat's settings for new chats</em>.
-        </p>
+        <p className="project-empty">Your usual settings</p>
       )}
+      <button
+        type="button"
+        className="project-text-action"
+        aria-expanded={howOpen}
+        aria-controls={hintId}
+        onClick={() => setHowOpen((open) => !open)}
+      >
+        Change
+        <ChevronRight size={14} aria-hidden />
+      </button>
+      <p id={hintId} className="project-hint" hidden={!howOpen}>
+        In a chat in this project, choose ⋯ ›{' '}
+        <em>Use this chat's settings for new chats</em>.
+      </p>
       {error && (
         <p className="project-error" role="alert">
           {error}
