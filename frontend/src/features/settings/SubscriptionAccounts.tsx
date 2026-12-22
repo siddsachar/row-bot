@@ -53,6 +53,8 @@ export class SubscriptionAccountsSession extends ProviderSettingsSession {
 export type SubscriptionAccountsProps = {
   collapsedAtRest?: boolean;
   compact?: boolean;
+  /** The dialog around it already names the account: no second heading. */
+  titled?: boolean;
   initialProvider?: SubscriptionFlowSnapshot['provider_id'];
   initialAction?: 'connect' | 'manage' | 'disconnect';
   /** The saved sign-in can't be used any more: it says so and offers Reconnect (B342). */
@@ -667,7 +669,7 @@ export default function SubscriptionAccounts(props: SubscriptionAccountsProps) {
         aria-label={`${labels[provider]} account`}
         aria-busy={!!busy}
       >
-        {!props.quiet && <h2>{labels[provider]}</h2>}
+        {!props.quiet && !props.titled && <h2>{labels[provider]}</h2>}
         {busy === 'load' && <Skeleton label="Loading account" />}
         {error && <p role="alert">{error}</p>}
         {notice && !props.quiet && <p role="status">{notice}</p>}
@@ -725,7 +727,7 @@ export default function SubscriptionAccounts(props: SubscriptionAccountsProps) {
             )}
             {active && login && (
               <a
-                className="button subscription-flow-open"
+                className="button primary subscription-flow-open"
                 href={login}
                 target="_blank"
                 rel="noopener noreferrer"
@@ -846,7 +848,8 @@ export default function SubscriptionAccounts(props: SubscriptionAccountsProps) {
               Check again
             </Button>
           )}
-          {!props.quiet && (
+          {/* One way out: Cancel sign-in while it waits, Close otherwise. */}
+          {!props.quiet && !active && (
             <Button disabled={!!busy || !!pending} onClick={props.onClose}>
               {props.closeLabel ?? 'Close'}
             </Button>

@@ -324,6 +324,14 @@ it('an expired Grok sign-in that reconnects closes on Connected, with pasting on
     expect(await screen.findByText('Sign-in expired')).toBeVisible();
     fireEvent.click(await screen.findByRole('button', { name: 'Reconnect' }));
     await screen.findByText('Waiting for you to sign in');
+    // One thing to press, and one way out while it waits: Cancel sign-in, no Close beside it.
+    expect(screen.getByRole('link', { name: /Open sign-in page/ })).toHaveClass(
+      'primary',
+    );
+    expect(
+      screen.getByRole('button', { name: 'Cancel sign-in' }),
+    ).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Close' })).toBeNull();
     // Grok's own page finishes here by itself: pasting is only the way out when it doesn't.
     const field = 'Authorization code or callback URL';
     expect(screen.queryByLabelText(field)).toBeNull();
