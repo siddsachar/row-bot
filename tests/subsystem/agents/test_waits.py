@@ -122,6 +122,18 @@ def test_a_stopped_wait_starts_nothing_and_limits_are_said_in_words(waits, platf
     assert "already waits for 5 things" in _set(kind="time", label="one more", in_minutes=5)
 
 
+def test_a_wait_names_its_own_stop_so_it_is_one_call_away_though_offered_on_demand(waits, platform):  # noqa: F811
+    """waits and wait_stop are on demand (tools audit WP2): the result that sets a wait names the call that stops it."""
+    from row_bot.tools.waits_tool import _wait_stop
+
+    said = _set(kind="time", label="a reminder", in_minutes=5)
+    [record] = waits.waiting("conversation-a")
+
+    stop = f'wait_stop(wait_id="{record["id"]}")'
+    assert stop in said and "waits lists" in said and said.endswith("End this turn now.")
+    assert _wait_stop(record["id"]) == "Stopped: nothing starts for it." and waits.waiting("conversation-a") == []
+
+
 def test_a_check_command_asks_once_by_the_approval_level_and_never_reads_private_data(waits, platform,  # noqa: F811
                                                                                      monkeypatch):
     from row_bot.tools import approval_gate
