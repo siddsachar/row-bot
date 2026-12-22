@@ -82,6 +82,9 @@ _THREAD_META_COLUMNS = {
     # A fork (Edit and resend, Fork from here): the conversation it was copied from, and the message it was cut at.
     "forked_from_id": "TEXT NOT NULL DEFAULT ''",
     "forked_at_message_id": "TEXT NOT NULL DEFAULT ''",
+    # The project the chat is in (chat_projects.py), or ''. Never in resource_bindings_json: 5.5.x refuses kinds
+    # it doesn't know there, and the launcher may roll back to it by itself.
+    "chat_project_id": "TEXT NOT NULL DEFAULT ''",
 }
 
 THREAD_NAME_SOURCE_AUTO = "auto"
@@ -212,6 +215,31 @@ def _init_thread_db(*, raise_on_error: bool = False):
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_thread_events_thread_order "
                 "ON thread_events(thread_id, id)"
+            )
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_thread_meta_chat_project ON thread_meta(chat_project_id)")
+            # Projects (5.6). 5.5.x never reads these, so a rollback shows every chat as before.
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS chat_projects ("
+                "id TEXT PRIMARY KEY, "
+                "name TEXT NOT NULL, "
+                "icon TEXT NOT NULL DEFAULT '', "
+                "colour TEXT NOT NULL DEFAULT '', "
+                "description TEXT NOT NULL DEFAULT '', "
+                "instructions TEXT NOT NULL DEFAULT '', "
+                "defaults_json TEXT NOT NULL DEFAULT '{}', "
+                "created_at TEXT NOT NULL, "
+                "updated_at TEXT NOT NULL, "
+                "archived_at TEXT NOT NULL DEFAULT '', "
+                "deleted_at TEXT NOT NULL DEFAULT '', "
+                "revision INTEGER NOT NULL DEFAULT 1)"
+            )
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS chat_project_documents ("
+                "project_id TEXT NOT NULL, "
+                "document_id TEXT NOT NULL, "
+                "always_include INTEGER NOT NULL DEFAULT 0, "
+                "added_at TEXT NOT NULL, "
+                "PRIMARY KEY (project_id, document_id))"
             )
             conn.commit()
         _initialised_dbs.add(str(DB_PATH))
@@ -560,10 +588,12 @@ def create_thread(
     name_source: str = THREAD_NAME_SOURCE_AUTO,
     seed_default_skills: bool = True,
     incognito: bool = False,
+    chat_project_id: str = "",
 ) -> str:
     """Create or replace the metadata row for a conversation thread.
 
     Replacing a row never turns incognito off: only ``set_thread_incognito`` does, recording where.
+    ``chat_project_id`` places a new chat in a project; replacing a row keeps the project it has.
     """
     _ensure_thread_db()
     tid = str(thread_id or uuid.uuid4().hex[:12])
@@ -621,6 +651,8 @@ def create_thread(
                 1 if incognito else 0,
             ),
         )
+        if not existed and chat_project_id:
+            conn.execute("UPDATE thread_meta SET chat_project_id = ? WHERE thread_id = ?", (str(chat_project_id), tid))
         if not existed:
             # A new conversation starts on the Thinking choice the person last made for each model.
             from row_bot.providers.reasoning import remembered_reasoning_choices
@@ -3000,6 +3032,7 @@ def _write_fork(source: str, new_id: str, meta: dict, messages: list, cut: int, 
         agent_profile_id=str(meta.get("agent_profile_id") or ""),
         agent_profile_slug=str(meta.get("agent_profile_slug") or ""),
         seed_default_skills=False, incognito=bool(meta.get("incognito")),
+        chat_project_id=str(meta.get("chat_project_id") or ""),
     )
     references: set[str] = set()
     kept = [_with_references(message, source, new_id, references) for message in messages[:cut]]

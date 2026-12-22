@@ -1,0 +1,15 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "moved": {
+      "minimum": 0,
+      "title": "Moved",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "moved"
+  ],
+  "title": "ProjectMoveResult",
+  "type": "object"
+}

@@ -1,0 +1,330 @@
+"""Projects (5.6 P1): made, edited, archived and deleted with Undo; chats moved in and out; the list filtered.
+
+Real stores in an isolated data folder, through the client's HTTP API. The rollback contract at the end keeps
+what a 5.5.x build (which the launcher may go back to by itself) reads working on a database with projects.
+"""
+
+# ruff: noqa: F401, F811 -- imported pytest fixtures are requested by name.
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from contextlib import closing
+from datetime import datetime, timedelta, timezone
+
+import pytest
+from langchain_core.messages import AIMessage, HumanMessage
+
+from tests.subsystem.client_protocol.test_protocol_application import _client, _command, service
+from tests.subsystem.client_protocol.test_protocol_security import bootstrap
+
+pytestmark = pytest.mark.subsystem
+
+
+@pytest.fixture(autouse=True)
+def _no_purge_timer(monkeypatch):
+    """Undo's end is played by ``_after_undo``, not a timer left running past the test."""
+    from row_bot import thread_cleanup
+
+    monkeypatch.setattr(thread_cleanup, "_start_purge_timer", lambda _delay: None)
+
+
+def _chats(*names: str) -> list[str]:
+    from row_bot import threads
+
+    return [threads.create_thread(name, seed_default_skills=False) for name in names]
+
+
+def _listed(client, headers, **query) -> list[str]:
+    page = client.get("/api/v1/conversations", headers=headers, params={"limit": 200, **query})
+    assert page.status_code == 200, page.text
+    return [item["id"] for item in page.json()["items"]]
+
+
+def _project(client, headers, name: str, **fields) -> dict:
+    made = client.post("/api/v1/projects", headers=headers, json={"name": name, **fields})
+    assert made.status_code == 200, made.text
+    return made.json()
+
+
+def _move(client, headers, chats: list[str], project: str) -> int:
+    moved = client.post("/api/v1/projects/moves", headers=headers,
+                        json={"conversation_ids": chats, "project_id": project})
+    assert moved.status_code == 200, moved.text
+    return moved.json()["moved"]
+
+
+def _after_undo() -> None:
+    """Undo's window ends (as the purge timer would, 30 s on)."""
+    from row_bot.thread_cleanup import finish_held_deletions
+
+    finish_held_deletions(now=datetime.now(timezone.utc) + timedelta(minutes=5))
+
+
+def test_a_project_is_made_edited_archived_and_listed_by_last_use(service):
+    with _client(service) as client:
+        _, headers = bootstrap(client)
+        writing = _project(client, headers, "  Writing  ", colour="violet", description="Essays and posts",
+                           instructions="Answer in British English.\n\nKeep it short.",
+                           defaults={"approval_mode": "approve", "model_ref": "qwen3.8:27b"})
+        assert (writing["name"], writing["colour"], writing["chat_count"]) == ("Writing", "violet", 0)
+        assert writing["instructions"] == "Answer in British English.\n\nKeep it short."
+        assert writing["defaults"] == {"model_ref": "qwen3.8:27b", "approval_mode": "approve"}
+        garden = _project(client, headers, "Garden")
+        [chat] = _chats("Roses")
+        assert _move(client, headers, [chat], writing["id"]) == 1
+        listed = client.get("/api/v1/projects", headers=headers).json()["items"]
+        # A chat moved in counts as using the project: it comes first.
+        assert [(item["name"], item["chat_count"]) for item in listed] == [("Writing", 1), ("Garden", 0)]
+
+        renamed = client.post(f"/api/v1/projects/{garden['id']}", headers=headers,
+                              json={"expected_revision": garden["revision"], "name": "Allotment"})
+        assert renamed.status_code == 200 and renamed.json()["name"] == "Allotment"
+        # Another window still holding the old revision is refused, never silently overwritten.
+        stale = client.post(f"/api/v1/projects/{garden['id']}", headers=headers,
+                            json={"expected_revision": garden["revision"], "description": "Veg"})
+        assert stale.status_code == 409 and stale.json()["code"] == "project_revision_conflict"
+        for refused in ({"name": ""}, {"colour": "plaid"}, {"instructions": "x" * 8001}):
+            answer = client.post(f"/api/v1/projects/{garden['id']}", headers=headers,
+                                 json={"expected_revision": renamed.json()["revision"], **refused})
+            assert answer.status_code == 422, refused
+
+        archived = client.post(f"/api/v1/projects/{writing['id']}", headers=headers,
+                               json={"expected_revision": writing["revision"], "archived": True})
+        assert archived.status_code == 200 and archived.json()["archived"]
+        assert [item["name"] for item in client.get("/api/v1/projects", headers=headers).json()["items"]] == [
+            "Allotment"]
+        assert {item["name"] for item in client.get("/api/v1/projects", headers=headers,
+                                                    params={"archived": "true"}).json()["items"]} == {
+            "Allotment", "Writing"}
+        # An archived project keeps its chats and still marks them, but takes no new ones.
+        assert client.get(f"/api/v1/conversations/{chat}", headers=headers).json()["project_id"] == writing["id"]
+        [other] = _chats("Tulips")
+        refused = client.post("/api/v1/projects/moves", headers=headers,
+                              json={"conversation_ids": [other], "project_id": writing["id"]})
+        assert refused.status_code == 409 and refused.json()["code"] == "project_archived"
+
+
+def test_chats_move_in_and_out_and_the_list_shows_one_project_or_none(service):
+    with _client(service) as client:
+        _, headers = bootstrap(client)
+        essay, notes, roses = _chats("Essay", "Notes", "Roses")
+        writing = _project(client, headers, "Writing")
+        first = client.get("/api/v1/conversations", headers=headers, params={"limit": 1}).json()
+
+        assert _move(client, headers, [essay, notes, "no-such-chat"], writing["id"]) == 2
+        # Moving a chat where it already is changes nothing.
+        assert _move(client, headers, [essay], writing["id"]) == 0
+        assert set(_listed(client, headers, project=writing["id"])) == {essay, notes}
+        assert _listed(client, headers, project="none") == [roses]
+        assert set(_listed(client, headers)) == {essay, notes, roses}
+        view = client.get(f"/api/v1/conversations/{essay}", headers=headers).json()
+        assert view["project_id"] == writing["id"] and view["revision"] == "1"
+        # The list a page was read from changed: its next page starts afresh rather than skip or repeat.
+        stale = client.get("/api/v1/conversations", headers=headers,
+                           params={"limit": 1, "cursor": first["next_cursor"]})
+        assert stale.status_code == 410 and stale.json()["code"] == "cursor_expired"
+
+        assert _move(client, headers, [notes], "") == 1
+        assert _listed(client, headers, project=writing["id"]) == [essay]
+        assert client.get(f"/api/v1/conversations/{notes}", headers=headers).json()["project_id"] is None
+        missing = client.post("/api/v1/projects/moves", headers=headers,
+                              json={"conversation_ids": [roses], "project_id": "no-such-project"})
+        assert missing.status_code == 404
+
+
+def test_five_hundred_chats_move_in_one_request(service):
+    from row_bot import threads
+
+    threads._ensure_thread_db()
+    chats = [f"bulk-{index:03d}" for index in range(500)]
+    with closing(sqlite3.connect(threads.DB_PATH)) as conn, conn:
+        conn.executemany("INSERT INTO thread_meta (thread_id, name, created_at, updated_at) VALUES (?, ?, ?, ?)",
+                         [(chat, chat, "2026-12-01T10:00:00", f"2026-12-01T10:{index // 60:02d}:{index % 60:02d}")
+                          for index, chat in enumerate(chats)])
+    with _client(service) as client:
+        _, headers = bootstrap(client)
+        writing = _project(client, headers, "Writing")
+        assert _move(client, headers, chats, writing["id"]) == 500
+        assert len(_listed(client, headers, project=writing["id"])) == 200
+        assert client.get("/api/v1/projects", headers=headers).json()["items"][0]["chat_count"] == 500
+        too_many = client.post("/api/v1/projects/moves", headers=headers,
+                               json={"conversation_ids": [f"x{n}" for n in range(1001)], "project_id": ""})
+        assert too_many.status_code == 422
+
+
+def test_a_page_filtered_by_project_takes_the_same_reads_for_200_chats_as_for_20(service, monkeypatch):
+    from row_bot import chat_projects, threads
+
+    threads._ensure_thread_db()
+    with closing(sqlite3.connect(threads.DB_PATH)) as conn, conn:
+        conn.executemany("INSERT INTO thread_meta (thread_id, name, created_at, updated_at) VALUES (?, ?, ?, ?)",
+                         [(f"chat-{index:03d}", f"Chat {index}", "2026-12-01", f"2026-12-01T{index:04d}")
+                          for index in range(260)])
+    writing = chat_projects.create_project("Writing")
+    chat_projects.move_conversations([f"chat-{index:03d}" for index in range(0, 260, 2)], writing["id"])
+    monkeypatch.setattr(threads, "get_latest_checkpoint_messages",
+                        lambda *_args, **_kwargs: pytest.fail("The list read a checkpoint"))
+    opened = []
+    connect = sqlite3.connect
+
+    def counted(*args, **kwargs):
+        opened.append(args[0] if args else kwargs.get("database"))
+        return connect(*args, **kwargs)
+
+    service.list_conversations(limit=20, project=writing["id"])  # The first read sets up what it reads.
+    monkeypatch.setattr(sqlite3, "connect", counted)
+    small = service.list_conversations(limit=20, project=writing["id"])
+    reads_for_small = len(opened)
+    opened.clear()
+    large = service.list_conversations(limit=200, project=writing["id"])
+
+    assert len(small["items"]) == 20 and len(large["items"]) == 130 and not large["has_more"]
+    assert len(opened) == reads_for_small, "Each chat on the page opened its own reads"
+    assert {item["project_id"] for item in large["items"]} == {writing["id"]}
+
+
+def test_deleting_a_project_keeps_its_chats_and_undo_brings_it_back(service):
+    from row_bot import chat_projects, threads
+
+    with _client(service) as client:
+        _, headers = bootstrap(client)
+        essay, notes = _chats("Essay", "Notes")
+        writing = _project(client, headers, "Writing")
+        _move(client, headers, [essay, notes], writing["id"])
+
+        deleted = client.post(f"/api/v1/projects/{writing['id']}/delete", headers=headers, json={})
+        assert deleted.status_code == 200
+        assert deleted.json() == {"project_id": writing["id"], "deleted_chats": 0, "blocked_chats": 0}
+        # Gone from every list at once; its chats stay, showing no project.
+        assert client.get("/api/v1/projects", headers=headers).json()["items"] == []
+        assert set(_listed(client, headers)) == {essay, notes}
+        assert _listed(client, headers, project=writing["id"]) == []
+        assert set(_listed(client, headers, project="none")) == {essay, notes}
+        assert client.get(f"/api/v1/conversations/{essay}", headers=headers).json()["project_id"] is None
+
+        restored = client.post(f"/api/v1/projects/{writing['id']}/restore", headers=headers)
+        assert restored.status_code == 200 and restored.json()["restored_chats"] == 0
+        assert set(_listed(client, headers, project=writing["id"])) == {essay, notes}
+
+        client.post(f"/api/v1/projects/{writing['id']}/delete", headers=headers, json={"delete_chats": False})
+        _after_undo()
+        late = client.post(f"/api/v1/projects/{writing['id']}/restore", headers=headers)
+        assert late.status_code == 409 and late.json()["code"] == "restore_expired"
+        assert set(_listed(client, headers)) == {essay, notes}
+    assert chat_projects.memberships() == {}
+    with closing(sqlite3.connect(threads.DB_PATH)) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM chat_projects").fetchone()[0] == 0
+        assert {row[0] for row in conn.execute("SELECT chat_project_id FROM thread_meta")} == {""}
+
+
+def test_deleting_a_project_with_its_chats_holds_them_for_undo_too(service):
+    with _client(service) as client:
+        _, headers = bootstrap(client)
+        essay, notes, earlier, roses = _chats("Essay", "Notes", "Earlier", "Roses")
+        writing = _project(client, headers, "Writing")
+        _move(client, headers, [essay, notes, earlier], writing["id"])
+        # Deleted alone before the project was: Undo of the project doesn't bring it back.
+        assert _command(client, headers, "conversation.delete", {"undo": True}, target=earlier,
+                        revision="1").status_code == 200
+
+        deleted = client.post(f"/api/v1/projects/{writing['id']}/delete", headers=headers,
+                              json={"delete_chats": True})
+        assert deleted.json() == {"project_id": writing["id"], "deleted_chats": 2, "blocked_chats": 0}
+        assert _listed(client, headers) == [roses]
+
+        restored = client.post(f"/api/v1/projects/{writing['id']}/restore", headers=headers)
+        assert restored.json() == {"project_id": writing["id"], "restored_chats": 2}
+        assert set(_listed(client, headers, project=writing["id"])) == {essay, notes}
+        assert set(_listed(client, headers)) == {essay, notes, roses}
+
+        client.post(f"/api/v1/projects/{writing['id']}/delete", headers=headers, json={"delete_chats": True})
+        _after_undo()
+        assert _listed(client, headers) == [roses]
+        assert client.get(f"/api/v1/conversations/{essay}", headers=headers).status_code == 404
+
+
+def test_a_new_chat_a_fork_and_a_helper_chat_start_in_their_project(service):
+    from row_bot import threads
+
+    with _client(service) as client:
+        _, headers = bootstrap(client)
+        writing = _project(client, headers, "Writing")
+        created = _command(client, headers, "conversation.create", {"title": "Draft", "project_id": writing["id"]})
+        assert created.status_code == 200, created.text
+        chat = created.json()["conversation_id"]
+        assert client.get(f"/api/v1/conversations/{chat}", headers=headers).json()["project_id"] == writing["id"]
+        missing = _command(client, headers, "conversation.create", {"title": "Lost", "project_id": "nowhere"})
+        assert missing.status_code == 404
+
+        assert threads.append_checkpoint_messages(chat, [HumanMessage(id="h1", content="Hello"),
+                                                         AIMessage(id="a1", content="Hi")])
+        fork = threads.fork_conversation(chat, at_message_id="a1", include_message=True).conversation_id
+        assert client.get(f"/api/v1/conversations/{fork}", headers=headers).json()["project_id"] == writing["id"]
+    # Replacing a chat's row (as a channel or a workflow does) never takes it out of its project.
+    threads.create_thread("Draft, renamed", thread_id=chat)
+    with closing(sqlite3.connect(threads.DB_PATH)) as conn:
+        assert conn.execute("SELECT chat_project_id FROM thread_meta WHERE thread_id=?", (chat,)).fetchone()[0] \
+            == writing["id"]
+
+
+# What 5.5.x reads, copied from the v5.5.1 tag (src/row_bot/conversation_resources.py and
+# application/client_platform.py). A 5.5.x build refuses a binding outside these, and then lists no chat at all.
+_KINDS_5_5 = {"workspace", "artifact"}
+_ROLES_5_5 = {"context", "primary", "reference", "output"}
+_BOUND_5_5 = ("EXISTS(SELECT 1 FROM json_each(CASE WHEN json_valid(resource_bindings_json) "
+              "THEN resource_bindings_json ELSE '[]' END) WHERE json_extract(value,'$.kind')='{}')")
+_CODE_THREAD_5_5 = "(COALESCE(thread_type,'')='code' OR COALESCE(developer_workspace_id,'')<>'')"
+_DESIGN_5_5 = f"(COALESCE(project_id,'')<>'' OR {_BOUND_5_5.format('artifact')})"
+_CODE_5_5 = (f"((COALESCE(project_id,'')='' AND {_CODE_THREAD_5_5}) OR {_BOUND_5_5.format('workspace')} "
+             "OR (COALESCE(resource_bindings_json,'')='' AND (COALESCE(developer_workspace_id,'')<>'' "
+             "OR COALESCE(project_workspace_id,'')<>'')))")
+_WORKFLOW_5_5 = (f"(COALESCE(project_id,'')='' AND NOT {_CODE_THREAD_5_5} "
+                 "AND thread_id IN (SELECT value FROM json_each(:workflows)))")
+_GROUPS_5_5 = {"all": "1=1", "pinned": "COALESCE(pinned_at,'')<>''", "artifact": _DESIGN_5_5,
+               "workspace": _CODE_5_5, "workflow": _WORKFLOW_5_5,
+               "chat": f"NOT {_DESIGN_5_5} AND NOT {_CODE_5_5} AND NOT {_WORKFLOW_5_5}"}
+_LIST_5_5 = ("SELECT thread_id,CASE WHEN COALESCE(pinned_at,'')<>'' THEN 1 ELSE 0 END AS pinned,"
+             "COALESCE(updated_at,'') AS recent FROM thread_meta "
+             "WHERE COALESCE(deleted_at,'')='' AND COALESCE(thread_type,'')<>'proactive' AND ({}) "
+             "ORDER BY pinned DESC,recent DESC,thread_id DESC LIMIT :limit")
+_SEARCH_5_5 = ("SELECT thread_id,name FROM thread_meta WHERE COALESCE(thread_type,'')<>'proactive' "
+               "ORDER BY CASE WHEN COALESCE(pinned_at,'')<>'' THEN 1 ELSE 0 END DESC,"
+               "COALESCE(updated_at,'') DESC,thread_id DESC")
+
+
+def test_a_5_5_build_still_lists_searches_and_opens_every_chat_of_a_database_with_projects(service):
+    from row_bot import chat_projects, threads
+
+    plain, design, code, kept, deleted = _chats("Plain", "Design", "Code", "Kept", "Deleted")
+    with closing(sqlite3.connect(threads.DB_PATH)) as conn, conn:
+        for chat, kind, role in ((design, "artifact", "reference"), (code, "workspace", "primary")):
+            conn.execute("UPDATE thread_meta SET resource_bindings_json=? WHERE thread_id=?", (json.dumps([
+                {"binding_id": f"binding-{kind}", "kind": kind, "resource_id": f"{kind}-1", "role": role,
+                 "revision": "1"}]), chat))
+    writing = chat_projects.create_project("Writing", instructions="Short answers.",
+                                           defaults={"workspace_id": "workspace-1", "approval_mode": "auto"})
+    garden = chat_projects.create_project("Garden")
+    chat_projects.move_conversations([plain, design, code], writing["id"])
+    chat_projects.move_conversations([kept, deleted], garden["id"])
+    chat_projects.update_project(garden["id"], expected_revision=garden["revision"], archived=True)
+    with _client(service) as client:
+        _, headers = bootstrap(client)
+        assert _command(client, headers, "conversation.create",
+                        {"title": "New", "project_id": writing["id"]}).status_code == 200
+    chat_projects.hold_deletion(garden["id"])
+
+    with closing(sqlite3.connect(threads.DB_PATH)) as conn:
+        conn.row_factory = sqlite3.Row
+        everyone = {row["thread_id"] for row in conn.execute("SELECT thread_id FROM thread_meta")}
+        for group, condition in _GROUPS_5_5.items():
+            conn.execute(_LIST_5_5.format(condition), {"limit": 201, "workflows": "[]"}).fetchall()
+        assert {row[0] for row in conn.execute(_LIST_5_5.format("1=1"), {"limit": 201, "workflows": "[]"})} \
+            == everyone
+        assert {row[0] for row in conn.execute(_SEARCH_5_5)} == everyone
+        # Opening a chat reads its whole row by name; every binding stays one 5.5.x knows.
+        for row in conn.execute("SELECT * FROM thread_meta"):
+            for binding in json.loads(row["resource_bindings_json"] or "[]"):
+                assert binding["kind"] in _KINDS_5_5 and binding["role"] in _ROLES_5_5, binding
+    assert len(everyone) == 6

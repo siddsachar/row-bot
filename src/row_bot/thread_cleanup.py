@@ -760,19 +760,25 @@ def _start_purge_timer(delay: float) -> None:
     timer.start()
 
 
-@_publishes_live("conversations", "runs", "approvals")
-def hold_thread_deletion(thread_id: str) -> None:
-    """Delete a conversation now with Undo on offer (the caller has stopped its work)."""
+def start_purge_timer() -> None:
+    """Remove what was deleted with Undo on offer (chats and projects) once Undo has ended."""
+    _start_purge_timer(UNDO_DELETE_SECONDS + 1)
 
-    clean = normalize_thread_id(thread_id)
+
+@_publishes_live("conversations", "runs", "approvals")
+def hold_thread_deletion(*thread_ids: str) -> None:
+    """Delete conversations now with Undo on offer (the caller has stopped their work)."""
+
+    clean = [normalize_thread_id(thread_id) for thread_id in thread_ids]
     from contextlib import closing
     from datetime import timezone
     from row_bot import threads
 
     threads._ensure_thread_db()  # noqa: SLF001
+    now = datetime.now(timezone.utc).isoformat()
     with _deletion_lock, closing(sqlite3.connect(threads.DB_PATH)) as conn, conn:
-        conn.execute("UPDATE thread_meta SET deleted_at=? WHERE thread_id=? AND COALESCE(deleted_at, '')=''",
-                     (datetime.now(timezone.utc).isoformat(), clean))
+        conn.executemany("UPDATE thread_meta SET deleted_at=? WHERE thread_id=? AND COALESCE(deleted_at, '')=''",
+                         [(now, thread_id) for thread_id in clean])
     _start_purge_timer(UNDO_DELETE_SECONDS + 1)
 
 
@@ -831,6 +837,9 @@ def finish_held_deletions(*, now: datetime | None = None) -> int:
         finally:
             with _deletion_lock:
                 _purging.discard(thread_id)
+    from row_bot.chat_projects import finish_held_deletions as finish_held_projects
+
+    finish_held_projects(now=now)
     return removed
 
 
@@ -841,9 +850,11 @@ def resume_held_deletions() -> None:
     from row_bot import threads
 
     threads._ensure_thread_db()  # noqa: SLF001
+    from row_bot.chat_projects import has_held
+
     with closing(sqlite3.connect(threads.DB_PATH)) as conn:
         held = _held_rows(conn)
-    if held:
+    if held or has_held():
         _start_purge_timer(UNDO_DELETE_SECONDS + 1)
 
 

@@ -1,0 +1,109 @@
+{
+  "$defs": {
+    "ProjectDefaults": {
+      "additionalProperties": false,
+      "description": "What a new chat in a project starts with; empty means as any new chat does.",
+      "properties": {
+        "agent_profile_id": {
+          "default": "",
+          "maxLength": 256,
+          "title": "Agent Profile Id",
+          "type": "string"
+        },
+        "approval_mode": {
+          "default": "",
+          "enum": [
+            "",
+            "block",
+            "approve",
+            "auto",
+            "full"
+          ],
+          "title": "Approval Mode",
+          "type": "string"
+        },
+        "model_ref": {
+          "default": "",
+          "maxLength": 256,
+          "title": "Model Ref",
+          "type": "string"
+        },
+        "provider_id": {
+          "default": "",
+          "maxLength": 256,
+          "title": "Provider Id",
+          "type": "string"
+        },
+        "workspace_id": {
+          "default": "",
+          "maxLength": 256,
+          "title": "Workspace Id",
+          "type": "string"
+        }
+      },
+      "title": "ProjectDefaults",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "colour": {
+      "default": "",
+      "enum": [
+        "",
+        "slate",
+        "red",
+        "orange",
+        "amber",
+        "green",
+        "teal",
+        "blue",
+        "indigo",
+        "violet",
+        "pink"
+      ],
+      "title": "Colour",
+      "type": "string"
+    },
+    "defaults": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ProjectDefaults"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "description": {
+      "default": "",
+      "maxLength": 200,
+      "title": "Description",
+      "type": "string"
+    },
+    "icon": {
+      "default": "",
+      "maxLength": 32,
+      "title": "Icon",
+      "type": "string"
+    },
+    "instructions": {
+      "default": "",
+      "maxLength": 8000,
+      "title": "Instructions",
+      "type": "string"
+    },
+    "name": {
+      "maxLength": 80,
+      "minLength": 1,
+      "title": "Name",
+      "type": "string"
+    }
+  },
+  "required": [
+    "name"
+  ],
+  "title": "ProjectCreateRequest",
+  "type": "object"
+}
