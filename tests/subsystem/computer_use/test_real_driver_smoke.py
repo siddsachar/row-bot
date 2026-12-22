@@ -202,8 +202,14 @@ def test_a_short_task_on_a_real_window_with_real_input(tmp_path, monkeypatch, ca
     finally:
         service.stop()
         app.stdin.close()
-        app.wait(timeout=10)
+        try:
+            app.wait(timeout=15)
+        except subprocess.TimeoutExpired:
+            app.kill()  # This test's own window, by its own handle.
+            app.wait(timeout=10)
     assert stopped == []
+    # 3: the fixture's window had stopped handling its own events, and the fixture ended itself.
+    assert app.returncode == 0, f"Smoke Notes didn't close by itself after the session (exit {app.returncode})."
 
 
 @pytest.mark.skipif(not Path(DRIVER).is_file(), reason="set ROW_BOT_CUA_DRIVER to a reviewed cua-driver")
