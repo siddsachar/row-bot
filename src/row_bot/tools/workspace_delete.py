@@ -79,6 +79,19 @@ def _real(path: Path) -> Path | None:
         return None
 
 
+def _drive_roots() -> list[Path]:
+    """Every drive's root on Windows (``C:\\``, ``D:\\``…), so a drive that holds neither the workspace nor the home
+    folder is protected too; ``[]`` elsewhere, where ``/`` holds them both."""
+    listdrives = getattr(os, "listdrives", None)
+    if listdrives is None:
+        return []
+    try:
+        return [Path(drive) for drive in listdrives()]
+    except OSError:
+        logger.debug("Could not list the drives", exc_info=True)
+        return []
+
+
 def protected_folders() -> dict[str, str]:
     """Each folder no command may delete, compared by :func:`_text`, and what it is called in a refusal."""
     from row_bot.data_paths import own_workspaces, workspace_folder
@@ -106,6 +119,8 @@ def protected_folders() -> dict[str, str]:
             above_name = "the root of a drive" if above.parent == above else (
                 "the home folder" if home is not None and above == home else f"a folder that holds {name}")
             named.setdefault(_text(str(above)), above_name)
+    for root in _drive_roots():
+        named.setdefault(_text(str(root)), "the root of a drive")
     return named
 
 

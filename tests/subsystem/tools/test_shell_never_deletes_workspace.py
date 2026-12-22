@@ -58,6 +58,19 @@ def shell(request, tmp_path, monkeypatch, reload_for_data_dir):
                            reviews=reviews, level=request.param, tmp=tmp_path)
 
 
+def test_the_root_of_a_drive_that_holds_neither_is_never_deleted(shell, monkeypatch):
+    """A second drive (D:, E:…) holds neither the workspace nor the home folder; its root is refused all the same."""
+    other = shell.tmp / "OtherDrive"
+    other.mkdir()
+    monkeypatch.setattr("row_bot.tools.workspace_delete._drive_roots", lambda: [other])
+
+    for command in (f"Remove-Item -Recurse -Force '{other}'", f"rd /s /q '{other}'", f"rm -rf '{other}'/*"):
+        result = shell.tool.execute(command)
+        assert result.startswith("BLOCKED: this command would delete"), (command, result)
+        assert "root of a drive" in result, result
+    assert shell.session.ran == [] and shell.cards == [] and shell.reviews == []
+
+
 def _filled(command: str, shell) -> str:
     root = Path(shell.workspace.anchor or "/")
     return command.format(ws=shell.workspace, home=Path.home(), root=root, above=shell.tmp)
