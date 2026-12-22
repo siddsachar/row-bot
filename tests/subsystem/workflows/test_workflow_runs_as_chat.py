@@ -781,20 +781,58 @@ def test_in_a_sandbox_a_run_delivers_to_its_made_up_outbox_and_says_which_file(
     monkeypatch.setenv("ROW_BOT_WORKSPACE", str(workspace))
     monkeypatch.setenv("ROW_BOT_SANDBOX_OF", str(tmp_path / "host"))
     assert sandbox_outbox.register_channels()
-    assert [item["label"] for item in _snapshot()["channels"]] == ["Made-up email", "Made-up Telegram", "Telegram"]
+    assert [item["label"] for item in _snapshot()["channels"]] == ["Email outbox", "Telegram", "Telegram outbox"]
     task_id = workflows.create_task("Daily read", prompts=["Read what's new."],
-                                    channels=["made-up-slack", "telegram"], apply_default_skills=False)
-    assert "Made-up Slack" in [item["label"] for item in _snapshot()["channels"]], "made when a workflow needs it"
+                                    channels=["outbox-slack", "telegram"], apply_default_skills=False)
+    assert "Slack outbox" in [item["label"] for item in _snapshot()["channels"]], "made when a workflow needs it"
 
     report = run(workflows, platform, Recording(reply("Two new posts.")), workflows.get_task(task_id))
 
     assert report["status"] == "completed" and real.messages == [], "nothing reaches anyone"
     actions = json.loads(report["actions_json"])
     assert [item["result"].split(" ", 1)[0] for item in actions] == ["Sent", "Sent"]
-    slack = next(item for item in actions if "made-up-slack" in item["result"])
-    name = slack["result"].removeprefix("Sent to the made-up outbox: ")
+    slack = next(item for item in actions if "slack-outbox" in item["result"])
+    name = slack["result"].removeprefix("Sent to the outbox: ")
     assert name.startswith("outbox/") and name.endswith(".md")
     written = (workspace / name).read_text(encoding="utf-8")
-    assert written.startswith("# Daily read") and "Made-up Slack" in written and "Two new posts." in written
+    assert written.startswith("# Daily read") and "Slack outbox" in written and "Two new posts." in written
     metadata, data = read_attachment(slack["file"])  # One tap from the run: the file itself, in its chat.
     assert data.decode("utf-8") == written and metadata["mime_type"] == "text/markdown"
+    # Telegram, set up here, is the Telegram outbox there too: its file says so, as a model reads it (F5).
+    assert any("telegram-outbox" in item["result"] for item in actions), actions
+    # So is a workflow's single delivery target ("Every morning at 8, a reminder on Telegram"); the outbox itself
+    # needs no one to address, where qwen was refused for want of a chat id.
+    for channel in ("telegram", "outbox-telegram"):
+        reminder = workflows.create_task("Drink water", prompts=["Drink some water."], delivery_channel=channel,
+                                         delivery_target="owner" if channel == "telegram" else None,
+                                         apply_default_skills=False)
+        status, said = real_delivery(workflows.get_task(reminder), "Drink some water.")
+        assert status == "delivered" and "telegram-outbox-drink-water" in said, said
+    assert real.messages == []
+
+
+def test_a_sandbox_workflow_saved_with_a_made_up_target_keeps_delivering_to_its_outbox(
+        platform, real_delivery, workflows, tmp_path, monkeypatch):  # noqa: F811
+    """F5: outbox targets were named "made-up-…" before 5.6, which a model read as fake data. A sandbox's
+    workflow saved then moves to the outbox name when the sandbox starts, and its delivery still lands there."""
+    from row_bot import sandbox_outbox
+    from row_bot.application.task_delivery_controls import _snapshot
+    from row_bot.channels import registry
+
+    monkeypatch.setattr(workflows, "_deliver_to_channels", real_delivery)
+    monkeypatch.setattr(registry, "_channels", {})
+    monkeypatch.setattr(registry, "_channel_sources", {})
+    workspace = tmp_path / "box" / "workspace"
+    monkeypatch.setenv("ROW_BOT_WORKSPACE", str(workspace))
+    monkeypatch.setenv("ROW_BOT_SANDBOX_OF", str(tmp_path / "host"))
+    task_id = workflows.create_task("Order replies", prompts=["Answer the new orders."],
+                                    channels=["made-up-slack", "made-up-telegram"], apply_default_skills=False)
+
+    assert sandbox_outbox.register_channels()
+
+    assert workflows.get_task(task_id)["channels"] == ["outbox-slack", "outbox-telegram"]
+    labels = [item["label"] for item in _snapshot()["channels"]]
+    assert labels == ["Email outbox", "Slack outbox", "Telegram outbox"], "one of each, no made-up names left"
+    report = run(workflows, platform, Recording(reply("Two replies sent.")), workflows.get_task(task_id))
+    sent = [item["result"] for item in json.loads(report["actions_json"])]
+    assert len(sent) == 2 and all(line.startswith("Sent to the outbox: outbox/") for line in sent), sent

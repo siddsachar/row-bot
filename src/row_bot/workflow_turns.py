@@ -356,8 +356,8 @@ def _finish(run: Mapping[str, Any], task: Mapping[str, Any] | None, status: str,
         try:
             with sandbox_outbox.collecting() as written:
                 delivery_status, delivery_detail = tasks._deliver_to_channels(dict(task), text)
-            # In a sandbox, each made-up delivery is a line of what the run did, its file one tap away (X5).
-            done = [*done, *({"tool": "made_up_outbox", "title": "Made-up outbox",
+            # In a sandbox, each outbox delivery is a line of what the run did, its file one tap away (X5).
+            done = [*done, *({"tool": "made_up_outbox", "title": "Outbox",
                               "result": sandbox_outbox.sent_line(name), "link": "",
                               "file": sandbox_outbox.attach(thread_id, name)} for name in written)]
         except Exception as exc:
