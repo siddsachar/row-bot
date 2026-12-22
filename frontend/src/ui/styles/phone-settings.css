@@ -147,6 +147,12 @@
 .settings-shell[data-mode='page'] .settings-page-content {
   padding: 4px 16px 32px;
 }
+/* The install notice floats over the page's foot: its last row scrolls clear. */
+html[data-pwa-status] .settings-shell[data-mode='page'] .settings-page-content {
+  padding-bottom: calc(
+    var(--pwa-status-height, 0px) + 32px + env(safe-area-inset-bottom)
+  );
+}
 .settings-shell[data-mode='page'] .settings-pane-header {
   grid-template-columns: minmax(0, 1fr);
   gap: 10px;

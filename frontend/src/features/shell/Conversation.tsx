@@ -81,6 +81,7 @@ import {
   TriangleAlert,
   X,
   FolderInput,
+  SlidersHorizontal,
 } from 'lucide-react';
 import SearchConversations from './SearchConversations';
 import ConversationActions, {
@@ -4174,7 +4175,18 @@ export default function Conversation({
                         ),
                     }
                   : null;
-              return [move, item].filter(
+              // In a project: this chat's settings become what its new chats start with (5.6 P3).
+              const adopt: MenuAction | null =
+                id && project && !project.archived
+                  ? {
+                      label: "Use this chat's settings for new chats",
+                      description: `Model, agent, approval and code folder, for new chats in ${project.name}`,
+                      icon: <SlidersHorizontal size={16} />,
+                      onSelect: () =>
+                        void projectActions.adoptChatSettings(project, id),
+                    }
+                  : null;
+              return [move, adopt, item].filter(
                 (entry): entry is MenuAction => entry !== null,
               );
             })()}

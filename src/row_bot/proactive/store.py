@@ -366,6 +366,68 @@ def prune_drafts(now: float) -> int:
     return int(removed)
 
 
+def forget_sources(sources: Iterable[str], *, before: float | None = None) -> dict[str, Any]:
+    """What Proactive holds from the watchers' *sources* (Google's ``gmail`` and ``google_calendar``, A1): their
+    moments (all, or those created before *before*) with their drafts, the person's edits to those drafts and their
+    Activity rows, and the drafts prepared ahead for them. Without *before* (the source was disconnected) the
+    watchers' cursor entries from them go too. Returns ``{"moments", "drafts", "threads"}``: the hidden preparation
+    threads that held them, for the caller to delete."""
+
+    names = {str(source) for source in sources}
+    done: dict[str, Any] = {"moments": 0, "drafts": 0, "threads": set()}
+    if not names or not exists():
+        return done
+    with closing(_conn()) as conn, conn:
+        row = conn.execute("SELECT cursor FROM cursors WHERE watcher = 'calendar'").fetchone()
+        events: dict[str, Any] = (json.loads(row[0]) if row else {}).get("events") or {}
+        moments = {str(moment_id) for moment_id, evidence, created in conn.execute(
+            "SELECT id, evidence, created_at FROM moments")
+            if (before is None or created < before)
+            and names & {str(item.get("source") or "") for item in json.loads(evidence or "[]")}}
+        drafts = [(str(draft_id), str(thread_id)) for draft_id, moment_id, ref, thread_id, created in conn.execute(
+            "SELECT id, moment_id, ref, thread_id, created_at FROM drafts")
+            if moment_id in moments or (not moment_id and (before is None or created < before)
+                                        and _ref_from(str(ref or ""), names, events))]
+        for table, column, values in (("moments", "id", moments), ("activity", "moment_id", moments),
+                                      ("draft_edits", "draft_id", [draft for draft, _ in drafts]),
+                                      ("drafts", "id", [draft for draft, _ in drafts])):
+            if values and (table != "draft_edits" or _has_table(conn, table)):
+                marks = ", ".join("?" for _ in values)
+                conn.execute(f"DELETE FROM {table} WHERE {column} IN ({marks})", list(values))  # noqa: S608
+        if before is None:
+            _forget_cursor_entries(conn, names)
+    done.update(moments=len(moments), drafts=len(drafts), threads={thread for _, thread in drafts if thread})
+    if moments or drafts:
+        _publish()
+    return done
+
+
+def _ref_from(ref: str, names: set[str], events: dict[str, Any]) -> bool:
+    """Whether a draft prepared ahead (keyed by its candidate's dedupe key) came from *names*: a mail thread's key
+    names its source; a meeting's names its event, whose source the calendar watcher's cursor keeps."""
+    kind, _, rest = ref.partition(":")
+    if kind == "meeting":
+        event_id = rest.rpartition(":")[0]
+        return str((events.get(event_id) or {}).get("source") or "") in names
+    return rest.partition(":")[0] in names
+
+
+def _forget_cursor_entries(conn: sqlite3.Connection, names: set[str]) -> None:
+    rows = dict(conn.execute("SELECT watcher, cursor FROM cursors WHERE watcher IN ('mail', 'calendar')").fetchall())
+    for watcher, raw in rows.items():
+        value = json.loads(raw or "{}")
+        if watcher == "mail":
+            value["emitted"] = [key for key in value.get("emitted") or [] if not _ref_from(str(key), names, {})]
+        else:
+            value["events"] = {event_id: event for event_id, event in (value.get("events") or {}).items()
+                               if str(event.get("source") or "") not in names}
+        conn.execute("UPDATE cursors SET cursor = ? WHERE watcher = ?", (json.dumps(value), watcher))
+
+
+def _has_table(conn: sqlite3.Connection, table: str) -> bool:
+    return conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (table,)).fetchone() is not None
+
+
 def draft_threads() -> set[str]:
     """The hidden preparation threads a draft still links to."""
     with closing(_conn()) as conn:

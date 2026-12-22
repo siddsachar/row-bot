@@ -7245,6 +7245,11 @@ def create_router(
         from row_bot.chat_projects import update_project
 
         fields = body.model_dump(exclude_none=True)
+        source = fields.pop("defaults_from_conversation", None)
+        if source:
+            from row_bot.application.chat_project_commands import defaults_of_conversation
+
+            fields["defaults"] = await call(defaults_of_conversation, source)
         return await respond(request, dto.ProjectView,
                              await call(update_project, project_id[:128], **fields))
 
@@ -7453,6 +7458,8 @@ def create_router(
             validate=dispatch_validation(request, current),
             device=await account_device(request),
             x_account=body.x_account,
+            products=body.products,
+            keep_memories=body.keep_memories,
         )
         return await respond(request, dto.AccountAuthReceipt, result)
 

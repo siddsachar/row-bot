@@ -69,9 +69,9 @@ test('Outlook signs in with Row-Bot’s app in one step, keeps your own app fold
     name: 'Connect Outlook with your own Microsoft app',
   });
   await expect(own).toBeHidden(); // Optional, folded away.
-  await expect(
-    page.getByRole('switch', { name: 'Outlook mail access' }),
-  ).toHaveCount(0); // Its switches come once signed in.
+  await expect(page.getByRole('switch', { name: 'Outlook mail' })).toHaveCount(
+    0,
+  ); // Its switches come once signed in.
   await everywhere(page, info, 'outlook-setup-guide');
   await page.getByText('Use your own Microsoft app').click();
   await expect(own).toContainText('Name it Row-Bot');
@@ -86,10 +86,10 @@ test('Outlook signs in with Row-Bot’s app in one step, keeps your own app fold
     page.getByText('Connected', { exact: true }).filter({ visible: true }),
   ).toBeVisible();
   await expect(
-    page.getByRole('switch', { name: 'Outlook mail access' }),
+    page.getByRole('switch', { name: 'Outlook mail' }),
   ).toBeChecked();
   await expect(
-    page.getByRole('switch', { name: 'Outlook calendar access' }),
+    page.getByRole('switch', { name: 'Outlook calendar' }),
   ).toBeChecked();
   await everywhere(page, info, 'outlook-signed-in');
 });

@@ -95,9 +95,19 @@ def test_start_up_sweeps_with_learning_off_leave_no_learning_files(tmp_path, rel
     cleanup.sweep_data_dir_leftovers(data_dir)
     stats = cleanup.sweep_orphaned_thread_artifacts(now=datetime.now())
 
-    assert stats["learning_threads"] == 0
+    assert stats["learning_threads"] == 0 and stats["google_data"] == 0
     assert learning_files(data_dir) == OFF_FILES
     assert _learning_modules() in ([], ["row_bot.learning"])
+
+
+def test_disconnecting_google_with_learning_off_touches_nothing_of_learning(data_dir, no_learning_modules):
+    from row_bot import google_content
+
+    removed = google_content.forget_google_data(memories=False)
+
+    assert removed["learning_chats"] == 0
+    assert learning_files(data_dir) == OFF_FILES
+    assert _learning_modules() == ["row_bot.learning"]
 
 
 def test_model_lists_and_local_models_load_nothing_of_learning(data_dir, no_learning_modules):

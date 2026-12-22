@@ -1309,6 +1309,14 @@ button.conversation-waiting-chip:hover {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+/* A field's label is muted, its value reads as the card's text. */
+.approval-card-reason:has(.approval-card-field-label) {
+  color: var(--text-primary);
+  font-weight: var(--weight-regular);
+}
+.approval-card-field-label {
+  color: var(--text-muted);
+}
 .approval-card-reason[data-long] {
   display: -webkit-box;
   overflow: hidden;
@@ -2181,6 +2189,24 @@ button.conversation-waiting-chip:hover {
 }
 .transcript-card[data-state='removed'] {
   background: none;
+}
+/* A started conversation's card is itself the way there (5.6 P9). */
+.transcript-card.linked-conversation-link {
+  grid-template-columns: 20px minmax(0, 1fr) 16px;
+  color: inherit;
+  text-decoration: none;
+}
+.transcript-card.linked-conversation-link:hover {
+  background: var(--surface-hover);
+}
+.transcript-card.linked-conversation-link:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+.linked-conversation-chevron {
+  width: 16px;
+  height: 16px;
+  color: var(--text-muted);
 }
 .transcript-card[data-state='removed'] .transcript-card-icon {
   color: var(--text-muted);
@@ -3280,7 +3306,7 @@ button.conversation-waiting-chip:hover {
 .media-lightbox
   .media-preview[data-fill][data-kind='text']
   > .code-block
-  .code-sample {
+  :is(.code-sample, .code-block-rendered) {
   flex: 1;
   max-height: none;
 }
@@ -3342,6 +3368,20 @@ button.conversation-waiting-chip:hover {
   font: 12.5px / 1.6 var(--font-mono);
   white-space: pre;
   tab-size: 2;
+}
+/* A Markdown file reads as a chat reply does, on the page's own surface. */
+.code-block[data-rendered] {
+  background: var(--surface);
+}
+.code-block .code-block-rendered {
+  max-width: none;
+  max-height: 560px;
+  padding: 14px 16px;
+  overflow: auto;
+}
+.code-block .code-block-rendered:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
 }
 .code-block[data-wrap] .code-sample {
   white-space: pre-wrap;
@@ -4717,6 +4757,9 @@ button.attachment-tile-face:hover {
 }
 .context-breakdown [data-part='skills'] {
   --part: var(--chart-series-3);
+}
+.context-breakdown [data-part='project'] {
+  --part: var(--chart-series-6);
 }
 .context-breakdown [data-part='memory'] {
   --part: var(--chart-series-4);

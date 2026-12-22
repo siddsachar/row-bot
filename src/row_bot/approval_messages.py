@@ -323,6 +323,18 @@ def approval_fields(args: Mapping[str, object], *, max_chars: int = 1000) -> str
     return text if len(text) <= max_chars else text[: max_chars - 1].rstrip() + "…"
 
 
+def excerpt(text: object, *, lines: int = 4, max_chars: int = 320) -> str:
+    """The opening of a long text for a card (an email's body): its first lines, cut with "…" when there's more.
+    The whole text stays in the card's details."""
+    whole = str(text or "").replace("\r\n", "\n").replace("\r", "\n").strip()
+    shown = "\n".join(whole.split("\n")[:lines]).rstrip()
+    if len(shown) > max_chars:
+        shown = shown[:max_chars].rstrip()
+    if len(shown) >= len(whole):
+        return shown
+    return shown.rstrip(" .,;:!?") + "…"  # "good…", never "good.…"
+
+
 def plain_tool_call(tool: str, args: object, *, label: str = "", max_chars: int = 220) -> str:
     """A tool call in words for an approval message, never a Python dump of its arguments (B312).
 

@@ -445,6 +445,11 @@
   gap: 0;
   min-width: 0;
 }
+/* A plain row after a saved control: the control's row is a grid item, which paints over the plain row's
+   overlapping (-1px) hairline, so the plain row starts below it and keeps its divider. */
+.settings-page-content .settings-saved-control + .settings-row {
+  margin-top: 0;
+}
 .settings-page-content .settings-saved-control > .field:not(.is-row) {
   padding: 11px 0 4px;
 }
@@ -1890,6 +1895,16 @@
   min-height: 32px;
   padding: 4px 0;
   color: var(--text-primary);
+}
+/* A short set of choices (Google's products) side by side: three across, two on a phone. */
+.settings-page-content .settings-choice-grid.settings-choice-columns {
+  grid-template-columns: repeat(3, minmax(0, 9rem));
+  column-gap: 16px;
+}
+@media (max-width: 560px) {
+  .settings-page-content .settings-choice-grid.settings-choice-columns {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 .settings-page-content .settings-choice-grid input[type='radio'],
 .settings-page-content .settings-choice-grid input[type='checkbox'] {
@@ -5733,6 +5748,13 @@ button.settings-mcp-server-name:hover {
 }
 .settings-account-confirm > p {
   margin: 0;
+}
+/* Google's disconnect: also delete the memories saved from Google (A1), ticked by default. */
+.settings-account-confirm-choice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: var(--weight-medium);
 }
 /* Where Row-Bot's access is taken away at the service itself (H1). */
 .settings-account-revoke {

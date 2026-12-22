@@ -6,6 +6,7 @@ nothing calls a provider and nothing is posted or sent.
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import threading
 from contextlib import closing
@@ -790,16 +791,18 @@ def test_in_a_sandbox_a_run_delivers_to_its_made_up_outbox_and_says_which_file(
 
     assert report["status"] == "completed" and real.messages == [], "nothing reaches anyone"
     actions = json.loads(report["actions_json"])
-    assert [item["result"].split(" ", 1)[0] for item in actions] == ["Sent", "Sent"]
-    slack = next(item for item in actions if "slack-outbox" in item["result"])
-    name = slack["result"].removeprefix("Sent to the outbox: ")
-    assert name.startswith("outbox/") and name.endswith(".md")
-    written = (workspace / name).read_text(encoding="utf-8")
+    # Each line says which outbox and that nothing was sent, not a file's path (F11).
+    assert sorted((item["title"], item["result"]) for item in actions) == [
+        ("Slack outbox", "Saved here, not sent"), ("Telegram outbox", "Saved here, not sent")]
+    slack = next(item for item in actions if item["title"] == "Slack outbox")
+    (written,) = [path.read_text(encoding="utf-8") for path in (workspace / "outbox").glob("*slack-outbox*.md")]
     assert written.startswith("# Daily read") and "Slack outbox" in written and "Two new posts." in written
     metadata, data = read_attachment(slack["file"])  # One tap from the run: the file itself, in its chat.
     assert data.decode("utf-8") == written and metadata["mime_type"] == "text/markdown"
+    # The file says when in words, as the person reads it: "4 Dec 2026, 09:02" (F21).
+    assert re.search(r"Slack outbox · to you · \d{1,2} [A-Z][a-z]{2} \d{4}, \d\d:\d\d\n", written), written
     # Telegram, set up here, is the Telegram outbox there too: its file says so, as a model reads it (F5).
-    assert any("telegram-outbox" in item["result"] for item in actions), actions
+    assert list((workspace / "outbox").glob("*telegram-outbox*.md"))
     # So is a workflow's single delivery target ("Every morning at 8, a reminder on Telegram"); the outbox itself
     # needs no one to address, where qwen was refused for want of a chat id.
     for channel in ("telegram", "outbox-telegram"):
@@ -834,5 +837,5 @@ def test_a_sandbox_workflow_saved_with_a_made_up_target_keeps_delivering_to_its_
     labels = [item["label"] for item in _snapshot()["channels"]]
     assert labels == ["Email outbox", "Slack outbox", "Telegram outbox"], "one of each, no made-up names left"
     report = run(workflows, platform, Recording(reply("Two replies sent.")), workflows.get_task(task_id))
-    sent = [item["result"] for item in json.loads(report["actions_json"])]
-    assert len(sent) == 2 and all(line.startswith("Sent to the outbox: outbox/") for line in sent), sent
+    sent = sorted((item["title"], item["result"]) for item in json.loads(report["actions_json"]))
+    assert sent == [("Slack outbox", "Saved here, not sent"), ("Telegram outbox", "Saved here, not sent")], sent
