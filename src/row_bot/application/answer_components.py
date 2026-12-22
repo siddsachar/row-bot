@@ -650,14 +650,28 @@ def _bare_surface_spans(text: str) -> list[Span]:
     return spans
 
 
-def component_spans(text: str) -> list[Span]:
+# The person asked to see the code itself ("Show me the JSON", "what's its source?") (F3).
+_ASKS_FOR_CODE_RE = re.compile(r"\b(json|a2ui)\b|\b(the|its|your|this|that)\s+(code|source|markup|raw)\b",
+                               re.IGNORECASE)
+
+
+def asks_for_code(text: str) -> bool:
+    """Whether a person's message asks for code or JSON, so the reply's untagged JSON is shown, not drawn (F3)."""
+    return bool(_ASKS_FOR_CODE_RE.search(text or ""))
+
+
+def component_spans(text: str, *, loose: bool = True) -> list[Span]:
     """Every answer component in a reply as (start, end, block type, fields), in order.
 
     A ```rowbot-<tag> fence is read by its tag. A ```json or untagged fence, or a reply that is nothing
     but one JSON object, is a component only when ``infer_component`` finds exactly one that fits (W14).
     An interface written bare after some words is read only when it passes whole (``_bare_surface_spans``).
+    Without *loose* (a reply to a request for the code) only tagged fences are read: the rest stays code.
     """
 
+    if not loose:
+        return [(match.start(), match.end(), *component) for match in FENCE_RE.finditer(text)
+                if (component := parse_component(match.group(1), match.group(2))) is not None]
     stripped = text.strip()
     if stripped.startswith("{") and stripped.endswith("}"):
         component = infer_component(stripped)
