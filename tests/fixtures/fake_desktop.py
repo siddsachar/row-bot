@@ -314,9 +314,27 @@ class FakeDesktop:
         return self.browser
 
     def open_uri(self, uri: str) -> bool:
-        """The system's handler for a Settings address: the Settings window, at that page."""
+        """The system's handler: a web address opens in the default browser as a link does (a new tab in its
+        window in front, whose title becomes the page's, or its first window); a Settings address, the Settings
+        window at that page."""
 
         self.opened_urls.append(uri)
+        if uri.startswith(("http://", "https://")):
+            make = self.launchable.get(self.browser)
+            if make is None:
+                return False
+            title = f"{uri.split('://', 1)[1]} - {self.browser}"
+            process = make(self).process
+            open_already = [window for window in self.windows if window.process == process]
+            if open_already:  # Like Edge: the last window in front gets the tab.
+                window = max(open_already, key=lambda each: each.window_id == self.front)
+                window.title = title
+            else:
+                window = make(self)
+                window.title = title
+                self.windows.append(window)
+            self.bring_forward(window.window_id)
+            return True
         make = self.launchable.get("Settings")
         if make is None:
             return False

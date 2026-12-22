@@ -39,6 +39,33 @@ def test_open_url_opens_the_address_in_the_default_browser_after_the_card(turn, 
     assert said.startswith(f"Opened {ADDRESS} in Microsoft Edge.")
 
 
+
+def test_with_the_browser_open_the_window_showing_the_page_is_the_one_used(turn, desktop):
+    """21 Dec suite run: Edge open already put the page in a tab of the window in front and Row-Bot picked a
+    blank window of Edge's; the model typed the address into a search box and made up the page's number."""
+    _browsers(desktop)
+    desktop.apps[8801] = "Microsoft Edge"
+    desktop.open_window(FakeWindow(8801, 7001, "msedge.exe", "New tab - Microsoft Edge", (0, 0, 900, 600)))
+    desktop.open_window(FakeWindow(8801, 7002, "msedge.exe", "Inbox - Microsoft Edge", (50, 50, 900, 600)))
+    turn.mode, turn.answers = "approve", [True]
+    edge_windows = [window.window_id for window in desktop.windows if window.process == "msedge.exe"]
+
+    said = turn.call("open_url", url=ADDRESS)
+
+    assert f'"{ADDRESS.split("://")[1]} - Microsoft Edge"' in said.splitlines()[1]
+    assert turn.service._current().window.window_id == 7002
+    assert [window.window_id for window in desktop.windows if window.process == "msedge.exe"] == edge_windows
+
+
+def test_an_address_the_system_couldnt_hand_over_is_said(turn, desktop):
+    _browsers(desktop)
+    del desktop.launchable["Microsoft Edge"]
+    turn.mode, turn.answers = "approve", [True]
+
+    said = turn.call("open_url", url=ADDRESS)
+
+    assert said.startswith("Error: Row-Bot couldn't open the address in Microsoft Edge.")
+
 def test_the_browser_is_the_computers_choice_not_the_models(turn, desktop):
     _browsers(desktop)
     desktop.browser = "Firefox"
