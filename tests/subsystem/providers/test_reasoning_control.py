@@ -434,3 +434,32 @@ def test_fallback_failure_does_not_recurse(monkeypatch) -> None:
 )
 def test_fallback_classifier_rejects_broad_or_non_validation_errors(error) -> None:
     assert should_retry_reasoning_error(error) is False
+
+
+@pytest.mark.parametrize("provider", ["anthropic", "claude_subscription"])
+@pytest.mark.parametrize(("model", "efforts"), [
+    # Claude Opus and Sonnet 5.6 came out after models.dev's copy: their five levels don't wait for it.
+    ("claude-opus-5-6", ("low", "medium", "high", "xhigh", "max")),
+    ("claude-sonnet-5-6", ("low", "medium", "high", "xhigh", "max")),
+    # Claude 4.7 and later take xhigh (Anthropic's effort docs); Opus and Sonnet 4.6 don't.
+    ("claude-opus-5-5", ("low", "medium", "high", "xhigh", "max")),
+    ("claude-opus-4-7", ("low", "medium", "high", "xhigh", "max")),
+    ("claude-opus-4-6", ("low", "medium", "high", "max")),
+    ("claude-sonnet-4-6", ("low", "medium", "high", "max")),
+])
+def test_each_claude_offers_the_effort_levels_anthropic_documents(provider, model, efforts) -> None:
+    from row_bot.providers.reasoning import resolve_reasoning_capabilities
+
+    caps = resolve_reasoning_capabilities(provider, model)
+    assert caps is not None
+    assert caps.supported_efforts == efforts
+    assert caps.thinking_mode == "adaptive" and caps.request_style == "anthropic"
+    assert not caps.can_disable  # thinking: disabled is a 400 on these models
+
+
+def test_a_claude_plan_model_run_at_1m_has_the_same_levels() -> None:
+    from row_bot.providers.claude_subscription import _model_info
+
+    info = _model_info("claude-opus-5-6[1m]")
+    assert info.context_window == 1_000_000
+    assert info.reasoning["supported_efforts"] == ["low", "medium", "high", "xhigh", "max"]

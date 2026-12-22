@@ -181,7 +181,7 @@ it('lists what else Row-Bot contacts, one line each, even while dormant', async 
     'Catalogs',
   ]);
   expect(privacy).toHaveTextContent(
-    'Anthropic, about once a day while your Claude plan is set up',
+    'Anthropic, every six hours while your Claude plan is set up',
   );
   expect(privacy).toHaveTextContent(
     'every six hours while a cloud provider is connected',
