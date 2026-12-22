@@ -885,6 +885,20 @@ button.genui-product-photo:focus-visible {
 .genui-product-stock[data-tone='bad'] {
   color: var(--status-danger-text);
 }
+/* A price in another currency than the person's budget: marked, never converted (Fx). */
+.genui-product-apart {
+  color: var(--text-muted);
+  font-size: var(--text-12);
+}
+.genui-compare td .genui-product-apart {
+  display: block;
+}
+.genui-product-uncompared {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--text-12);
+  line-height: var(--leading-12);
+}
 .genui-product-rating,
 .genui-product-checked {
   display: inline-flex;
