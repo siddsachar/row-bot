@@ -259,19 +259,15 @@ it('shows each account as one row with one status and labelled actions', async (
   expect(controller.githubAccessCommand).not.toHaveBeenCalled();
 });
 
-it('labels Gmail and Calendar access and keeps their actions behind Choose', async () => {
+it('labels Gmail and Calendar by name and keeps their actions behind Choose', async () => {
   page();
-  expect(screen.getByRole('switch', { name: 'Gmail access' })).toBeChecked();
-  expect(
-    screen.getByRole('switch', { name: 'Calendar access' }),
-  ).not.toBeChecked();
+  expect(screen.getByRole('switch', { name: 'Gmail' })).toBeChecked();
+  expect(screen.getByRole('switch', { name: 'Calendar' })).not.toBeChecked();
   expect(screen.getByText('1 of 5 actions')).toBeVisible();
   expect(screen.getByText('1 of 6 actions')).toBeVisible();
   expect(screen.queryByRole('checkbox', { name: 'Search email' })).toBeNull();
-  fireEvent.click(
-    screen.getByRole('button', { name: 'Choose Gmail access actions' }),
-  );
-  const dialog = screen.getByRole('dialog', { name: 'Gmail access: actions' });
+  fireEvent.click(screen.getByRole('button', { name: 'Choose Gmail actions' }));
+  const dialog = screen.getByRole('dialog', { name: 'Gmail: actions' });
   expect(
     within(dialog).getByRole('checkbox', { name: 'Search email' }),
   ).toBeChecked();
@@ -581,12 +577,10 @@ it('says which Google products the sign-in left out, and signs in again for one 
     }),
   });
   // Gmail's access is there to use; Calendar's can't be turned on until Google allows it.
+  expect(await screen.findByRole('switch', { name: 'Gmail' })).toBeVisible();
+  expect(screen.queryByRole('switch', { name: 'Calendar' })).toBeNull();
   expect(
-    await screen.findByRole('switch', { name: /Gmail access/ }),
-  ).toBeVisible();
-  expect(screen.queryByRole('switch', { name: /Calendar access/ })).toBeNull();
-  expect(
-    screen.getByText('Calendar access').closest('.settings-item, li, div'),
+    screen.getByText(/^See and add events/).closest('.settings-row'),
   ).toHaveTextContent('Off · Google asks you once to allow it');
   // One press: Google's own page asks for Drive, with what is allowed now kept.
   fireEvent.click(
@@ -659,11 +653,9 @@ it('says on its row when Google’s server for a product is off, with the page t
       server_off: true,
     },
   });
+  expect(await screen.findByRole('switch', { name: 'Gmail' })).toBeVisible();
   expect(
-    await screen.findByRole('switch', { name: /Gmail access/ }),
-  ).toBeVisible();
-  expect(
-    screen.getByText('Calendar access').closest('.settings-item, li, div'),
+    screen.getByText(/^See and add events/).closest('.settings-row'),
   ).toHaveTextContent('Google’s Calendar server is off in your project.');
   expect(
     screen.getByRole('link', {

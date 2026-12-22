@@ -236,7 +236,7 @@ it('signs in with Row-Bot’s Microsoft app: nothing to register, and your own a
   });
   expect(start).toBeEnabled();
   expect(outlookRow()).toHaveTextContent(
-    'Mail and calendar. Sending and invitations always ask first.',
+    'Mail and calendar. Sending and invitations need approval first, unless you chose Hands-off.',
   );
   expect(screen.getByText('1 step')).toBeVisible(); // Signing in is all there is.
   // The registration is folded away under the sign-in, not a step to do.
@@ -280,9 +280,7 @@ it('shows who is signed in, and a sign-in that stopped working asks to sign in a
     await within(outlookRow()).findByRole('button', { name: 'Check Outlook' }),
   ).toBeVisible();
   expect(screen.getByText('How to set up Outlook')).toBeVisible(); // Folded, done.
-  expect(
-    screen.getByRole('switch', { name: 'Outlook mail access' }),
-  ).toBeChecked();
+  expect(screen.getByRole('switch', { name: 'Outlook mail' })).toBeChecked();
 });
 
 it('a revoked sign-in reads Needs reconnecting with Sign in again', async () => {

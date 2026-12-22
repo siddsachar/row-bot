@@ -162,8 +162,9 @@ def read_account_auth(*, account: str, device: Device = Device()) -> dict[str, A
         "configured": configured, "state": state,
         "token_files": saved,  # Saved sign-ins (in the keychain); the name predates that.
         "sign_in": route["sign_in"], "sign_in_blocker": route["sign_in_blocker"],
-        # Who is signed in, for the account's row ("you@yourdomain.com"); Microsoft's only.
-        "address": (microsoft_account.address() or None) if account == "microsoft" and signed_in else None,
+        # Who is signed in, for the account's row ("you@yourdomain.com"); Google's and Microsoft's.
+        "address": ((microsoft_account.address() if account == "microsoft" else account_tokens.google_address()
+                     if account == "google" else "") or None) if signed_in else None,
         # Which Microsoft app Outlook signs in with: Row-Bot's, or the person's own (Microsoft's only).
         "app": app,
         # When Google said this sign-in ends (a client in Testing); None when it said nothing.
@@ -270,7 +271,7 @@ def google_products(asked: Iterable[str] = ()) -> list[str]:
 
 
 def _google_scope(job: dict[str, Any]) -> str:
-    return " ".join(google_mcp.scopes_for(job.get("products") or google_products()))
+    return " ".join((*account_tokens.GOOGLE_IDENTITY, *google_mcp.scopes_for(job.get("products") or google_products())))
 
 
 def _google_flow(job: dict[str, Any]) -> dict:
@@ -459,6 +460,8 @@ def _google_tokens(link: dict[str, Any], code: str, http: Any) -> dict[str, Any]
     lasts = payload.get("refresh_token_expires_in")
     if isinstance(lasts, int) and not isinstance(lasts, bool) and 0 < lasts <= 400 * 86400:
         kept[account_tokens.GOOGLE_ENDS] = (now + timedelta(seconds=lasts)).isoformat() + "Z"
+    if address := account_tokens.id_token_email(payload.get("id_token")):
+        kept[account_tokens.GOOGLE_ADDRESS] = address
     return kept
 
 
@@ -556,7 +559,8 @@ def _save_sign_in(account: str, token: dict) -> str:
         account_tokens.record_check(account, "valid")  # The provider has just issued it.
         if first or account == "google":
             _turn_on(account, keep=before)
-        message = "Account authorization saved."
+        who = token.get(account_tokens.GOOGLE_ADDRESS if account == "google" else "address")
+        message = f"Signed in as {who}." if isinstance(who, str) and who else "Signed in."
     recheck_account(account)  # Monitor's kept check of this sign-in follows at once, not at the next diagnosis.
     return message
 
@@ -643,8 +647,8 @@ def _finish_device(job_key: str) -> None:
             if microsoft_account.client() != found:
                 raise ValueError("the app registration changed during the sign-in")
             job["validate"]()
-            _save_sign_in("microsoft", token)
-        phase, message = "completed", "Account authorization saved."
+            message = _save_sign_in("microsoft", token)
+        phase = "completed"
     except Exception as error:
         message = _failed_message("microsoft", error)
         logger.info("A Microsoft sign-in with a code did not finish (%s)", getattr(error, "code", type(error).__name__))

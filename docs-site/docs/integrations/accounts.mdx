@@ -37,7 +37,7 @@ Row-Bot has no Google sign-in of its own. You make a Google client for your own 
 3. **Turn on in Google Cloud**: Google's page that turns on all of Google's servers for Row-Bot in your own project at once. Choose **Enable**. A server that is on gives Row-Bot no access by itself: only your sign-in does.
 4. **Choose what Row-Bot may use** (Gmail and Calendar unless you choose otherwise), then **Sign in with Google** and allow it in your browser.
 
-Once Google is connected, each product has its own access switch and actions: Row-Bot can search, read and draft email, but sending always asks first; it can see events, and adding, changing or deleting one asks first; it can search, read and add Drive files, edit Docs and Sheets, and add and finish tasks, each change asking first. Sharing a Drive file, moving one to the bin and deleting a task are off until you tick them, and always ask. An event that invites guests, or emails them a change, is yours to approve even under Auto.
+Once Google is connected, its row names the account you signed in with, and each product (**Gmail**, **Calendar**, **Drive**, **Docs**, **Sheets**, **Tasks**) has its own switch and actions, with **All actions** or a count such as **3 of 5 actions**, and **Choose**. Row-Bot can search, read and draft email; see and add events; search, read and add Drive files; edit Docs and Sheets; and add and finish tasks. Sending, changing, sharing and deleting need approval first, by you or under Auto by its reviewer, unless you chose Hands-off. Sharing a Drive file, moving one to the bin and deleting a task are off until you tick them. An event that invites guests, or emails them a change, is yours to approve even under Auto.
 
 When Google's own server wants a step confirmed (sending, sharing, deleting), your yes on Row-Bot's card is that confirmation, for that one step: you're asked once. Where nobody asked you first (under Hands-off, or when Auto's reviewer approved it), Row-Bot asks you on a card of its own. Row-Bot never tells Google to allow anything "always".
 
@@ -74,11 +74,11 @@ To sign in through an app you register yourself instead, open **Use your own Mic
 5. Paste the **Application (client) ID** from the app's Overview. Add the **Directory (tenant) ID** only to keep sign-in to your own organisation.
 6. Sign in again. A sign-in made with Row-Bot's app needs a new one once you save your own, and an app you saved before keeps being used.
 
-**Outlook mail access** and **Outlook calendar access** choose what Row-Bot may do. Row-Bot can:
+**Outlook mail** and **Outlook calendar** choose what Row-Bot may do. Row-Bot can:
 - search, read, draft, move and flag email;
 - list events, find free times, and create and change events.
 
-Sending, replying, forwarding and deleting email, and creating, changing, cancelling or answering an event, always ask first. An event with attendees sends them its invitation and every change, so it's yours to approve even under Auto.
+Sending, replying, forwarding and deleting email, and creating, changing, cancelling or answering an event, need approval first, unless you chose Hands-off. An event with attendees sends them its invitation and every change, so it's yours to approve even under Auto.
 
 Microsoft's hosted Microsoft 365 server (Work IQ) is listed on Outlook's page as another way to connect. It needs your tenant ID, an administrator's consent and Copilot Credits.
 

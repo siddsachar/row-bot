@@ -290,7 +290,7 @@ _WEB = {"web": {"client_id": "fixture-web-client", "client_secret": "fixture-web
 # What Google grants an earlier sign-in (full Gmail and Calendar), which still serves both; and what a first sign-in
 # asks for now: Gmail's and Calendar's own fewest scopes (G2).
 _GOOGLE_SCOPES = "https://mail.google.com/ https://www.googleapis.com/auth/calendar"
-_GOOGLE_ASKED = " ".join(account_tokens.GOOGLE_SCOPES)
+_GOOGLE_ASKED = " ".join((*account_tokens.GOOGLE_IDENTITY, *account_tokens.GOOGLE_SCOPES))
 
 
 def _phone(origins=(_ORIGIN,)):
@@ -409,6 +409,54 @@ def test_a_phone_signs_in_to_google_through_the_public_address(tmp_path, monkeyp
     from google.oauth2.credentials import Credentials
     assert Credentials.from_authorized_user_info(saved).valid  # What Gmail and Calendar load.
     assert _no_files(profile) and "fixture-refresh" not in json.dumps(finished)
+
+
+def _id_token(**claims):
+    import base64
+
+    part = base64.urlsafe_b64encode(json.dumps(claims).encode()).decode().rstrip("=")
+    return f"e30.{part}.c2ln"
+
+
+@pytest.mark.parametrize("claims, said, address", [
+    ({"email": "you@gmail.com", "email_verified": True}, "Signed in as you@gmail.com.", "you@gmail.com"),
+    ({"email": "you@gmail.com", "email_verified": False}, "Signed in.", None),  # Never an unverified address.
+    (None, "Signed in.", None),  # A grant without an id_token.
+])
+def test_a_google_sign_in_says_who_signed_in_and_a_refresh_keeps_it(tmp_path, monkeypatch, keychain, claims, said,
+                                                                    address):
+    import httpx
+    from google.oauth2.credentials import Credentials
+
+    def grant(request):
+        answer = _google_grant(request).json()
+        if claims is not None:
+            answer["id_token"] = _id_token(**claims)
+        return httpx.Response(200, json=answer)
+
+    _web_client_ready(tmp_path, monkeypatch)
+    _provider(monkeypatch, grant)
+    phone, browser, _ = _phone()
+    with phone, browser:
+        _, headers = bootstrap(phone)
+        snapshot = phone.get("/api/v1/accounts/google/auth", headers=headers).json()
+        receipt = _start(phone, headers, snapshot).json()
+        page = _query(receipt["authorization_url"])
+        assert page["scope"].split()[:2] == ["openid", "email"]  # Who signed in, for Settings to name the account.
+        browser.get("/api/v1/accounts/google/auth/callback", params={"state": page["state"], "code": "fixture-code"})
+        finished = phone.get(f"/api/v1/accounts/google/auth/commands/{receipt['command_id']}", headers=headers).json()
+        assert (finished["phase"], finished["message"]) == ("completed", said)
+        assert finished["snapshot"]["address"] == address
+
+        def refreshed(self, request):
+            self.token, self.expiry = "fixture-access-new", datetime(2099, 1, 1)
+        saved = account_tokens.read("google")
+        account_tokens.write("google", {**saved, "expiry": _PAST})
+        monkeypatch.setattr(Credentials, "refresh", refreshed)
+        account_tokens.google_credentials()
+        assert account_tokens.read("google")["token"] == "fixture-access-new"
+        again = phone.get("/api/v1/accounts/google/auth", headers=headers).json()
+    assert again["address"] == address  # A refresh changes neither who it is nor when it ends.
 
 
 def test_a_phone_signs_in_to_x_through_the_public_address(tmp_path, monkeypatch, keychain):

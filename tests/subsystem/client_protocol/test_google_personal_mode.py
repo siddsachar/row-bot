@@ -171,14 +171,14 @@ def test_one_sign_in_asks_for_the_products_chosen_and_adding_one_keeps_the_rest_
     for product in google_mcp.PRODUCTS:
         registry.set_enabled(product, False)
     finished, pages, _ = _sign_in_here(monkeypatch, _grant(f"{GMAIL} {DRIVE}"), products=["google_drive", "gmail"])
-    assert _query(pages[0])["scope"] == f"{GMAIL} {DRIVE}"
+    assert _query(pages[0])["scope"] == f"openid email {GMAIL} {DRIVE}"
     assert finished["snapshot"]["products"] == ["gmail", "google_drive"]
     assert {product for product in google_mcp.PRODUCTS if registry.is_enabled(product)} == {"gmail", "google_drive"}
 
     registry.set_enabled("gmail", False)  # The person turned Gmail off.
     again, pages, _ = _sign_in_here(monkeypatch, _grant(f"{GMAIL} {DRIVE} {TASKS}"),
                                     products=["gmail", "google_drive", "google_tasks"])
-    assert _query(pages[0])["scope"] == f"{GMAIL} {DRIVE} {TASKS}"
+    assert _query(pages[0])["scope"] == f"openid email {GMAIL} {DRIVE} {TASKS}"
     assert again["snapshot"]["products"] == ["gmail", "google_drive", "google_tasks"]
     assert {product for product in google_mcp.PRODUCTS if registry.is_enabled(product)} == {
         "google_drive", "google_tasks"}
