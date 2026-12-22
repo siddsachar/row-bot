@@ -75,6 +75,8 @@ describe('tool activity', () => {
   it('speaks human verbs for running, finished and failed steps', () => {
     expect(stepVerb('web_search', 'pending')).toBe('Searching the web');
     expect(stepVerb('duckduckgo_search', 'succeeded')).toBe('Searched the web');
+    expect(stepVerb('watch_video', 'pending')).toBe('Watching a video');
+    expect(stepVerb('watch_video', 'succeeded')).toBe('Watched a video');
     // Failed or denied steps never read as done.
     expect(stepVerb('read_file', 'failed')).toBe("Couldn't read a file");
     expect(stepVerb('workspace_file_delete', 'cancelled')).toBe(

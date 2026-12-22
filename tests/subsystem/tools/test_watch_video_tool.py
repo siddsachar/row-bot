@@ -64,8 +64,9 @@ def watching(tmp_path, monkeypatch):
         words = tuple(word for word in said if start <= word[0] < end)
         return ([sound.Segment(words[0][0], words[-1][1], "", words)] if words else []), "en"
 
-    def consent(tool):
+    def consent(tool, purpose="Transcribing"):
         state["asked"].append(tool)
+        state["purpose"] = purpose
         return state.get("refuse", ""), ""
 
     monkeypatch.setattr("row_bot.media_sources.resolve",
@@ -81,6 +82,12 @@ def watching(tmp_path, monkeypatch):
     monkeypatch.setattr("row_bot.vision_runtime.get_vision_service", lambda: state["vision"])
     monkeypatch.setattr(model_view, "model_sees_images", lambda model=None: state["sees"])
     monkeypatch.setattr(watch_video_tool, "_chat_window", lambda: 32_768)
+    monkeypatch.setattr(watch_video_tool, "_SPEECH_DECLINED", set())
+    state["chat"] = "chat-1"
+    monkeypatch.setattr("row_bot.tool_outputs.current_thread_id", lambda: state["chat"])
+    state["installed"] = False
+    monkeypatch.setattr("row_bot.voice.get_voice_service",
+                        lambda: type("Voice", (), {"whisper_model_available": lambda self: state["installed"]})())
     return state
 
 
@@ -172,6 +179,52 @@ def test_without_the_speech_model_the_speech_isnt_transcribed(watching):
 
     assert watching["asked"] == ["watch_video"]
     assert "The speech wasn't transcribed: the Whisper speech model isn't on this computer" in said
+
+
+def test_a_no_to_the_speech_model_holds_for_the_chat_until_it_is_installed(watching):
+    """An overview and then closer looks ask once; another chat asks for itself; installed in Settings, it hears."""
+    watching["refuse"] = "The person didn't allow downloading the speech model; nothing was downloaded."
+    with model_view.collect_frames():
+        first = watch_video_tool.watch_video("clip.mp4")
+        closer = watch_video_tool.watch_video("clip.mp4", start=12, end=14)
+    assert watching["asked"] == ["watch_video"]
+    assert "The speech wasn't transcribed" in first and "The speech wasn't transcribed" in closer
+
+    watching["chat"] = "chat-2"
+    with model_view.collect_frames():
+        watch_video_tool.watch_video("clip.mp4", start=12, end=14)
+    assert watching["asked"] == ["watch_video", "watch_video"]
+
+    watching["chat"], watching["installed"], watching["refuse"] = "chat-1", True, ""
+    with model_view.collect_frames():
+        heard = watch_video_tool.watch_video("clip.mp4", start=12, end=14)
+    assert "[0:12.4] Now press it." in heard
+
+
+def test_a_chat_on_block_is_asked_again_once_its_level_allows(watching):
+    watching["refuse"] = "BLOCKED: transcribing needs the speech model"
+    with model_view.collect_frames():
+        watch_video_tool.watch_video("clip.mp4", start=12, end=14)
+        watching["refuse"] = ""
+        heard = watch_video_tool.watch_video("clip.mp4", start=12, end=14)
+    assert watching["asked"] == ["watch_video", "watch_video"] and "[0:12.4] Now press it." in heard
+
+
+def test_the_speech_models_card_says_what_the_person_asked_for(monkeypatch):
+    from row_bot.tools import sound_tool
+
+    cards = []
+    monkeypatch.setattr("row_bot.voice.get_voice_service", lambda: type("Voice", (), {
+        "whisper_model_available": lambda self: False, "whisper_size": "small"})())
+    monkeypatch.setattr("row_bot.voice.setup.whisper_size_words", lambda size: "about 460 MB")
+    monkeypatch.setattr("row_bot.tools.approval_gate.approval_check",
+                        lambda payload, **_: (cards.append(payload) or "No.", ""))
+
+    sound_tool.speech_model_consent("watch_video", "Hearing what's said in the video")
+    sound_tool.speech_model_consent("transcribe")
+
+    assert [card["question"].split(" needs ")[0] for card in cards] == ["Hearing what's said in the video",
+                                                                         "Transcribing"]
 
 
 def test_a_video_that_isnt_there_is_said_plainly(watching):

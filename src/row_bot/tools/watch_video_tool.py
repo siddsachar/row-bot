@@ -22,6 +22,8 @@ logger = logging.getLogger(__name__)
 # (8 pictures, or two sheets of 12).
 DEFAULT_WINDOW = 32_768
 VISION_ROUTE_WINDOW = 32_768
+# Chats where the person said No to the speech model: later watches there don't ask again.
+_SPEECH_DECLINED: set[str] = set()
 
 DESCRIPTION = ("Watch a video from start to end (seconds) at fps: frames with their times, and what's said. "
                "First without times for an overview, then the moments that matter, closer.")
@@ -138,10 +140,18 @@ def _speech(key: str, heard_from: tuple[Path | None, bytes, str], watch: Any, in
 
     if not info.has_audio:
         return [], ""
+    from row_bot.tool_outputs import current_thread_id
+    from row_bot.refusals import BLOCKED_PREFIX
     from row_bot.tools.sound_tool import speech_model_consent
+    from row_bot.voice import get_voice_service
 
-    refusal, _line = speech_model_consent("watch_video")
+    chat = str(current_thread_id() or "")
+    if chat in _SPEECH_DECLINED and not get_voice_service().whisper_model_available():
+        return [], video_watch.NOT_TRANSCRIBED  # One "No" a chat: a closer look doesn't ask again.
+    refusal, _line = speech_model_consent("watch_video", "Hearing what's said in the video")
     if refusal:
+        if not refusal.startswith(BLOCKED_PREFIX):
+            _SPEECH_DECLINED.add(chat)
         return [], video_watch.NOT_TRANSCRIBED
     return video_watch.transcript(key, heard_from, watch.start, watch.end, info.duration)
 

@@ -105,9 +105,10 @@ def voice_consent(tool: str, purpose: str) -> tuple[str, str]:
     return "", line
 
 
-def speech_model_consent(tool: str) -> tuple[str, str]:
+def speech_model_consent(tool: str, purpose: str = "Transcribing") -> tuple[str, str]:
     """(refusal, approval line): the Whisper speech model, downloaded the first time a transcript needs it after
-    the person agrees (by the approval level), as Row-Bot's voice is. Nothing to ask when it's there."""
+    the person agrees (by the approval level), as Row-Bot's voice is. Nothing to ask when it's there. purpose
+    opens the card's question, in the words of what the person asked for."""
     from row_bot.tools.approval_gate import approval_check
     from row_bot.voice import get_voice_service
 
@@ -120,7 +121,7 @@ def speech_model_consent(tool: str) -> tuple[str, str]:
     size = whisper_size_words(voice.whisper_size)
     refusal, line = approval_check(
         {"tool": tool, "label": "Download the speech model",
-         "question": f"Transcribing needs the speech model ({model}, {size}) from Hugging Face. Download it now?",
+         "question": f"{purpose} needs the speech model ({model}, {size}) from Hugging Face. Download it now?",
          "description": (f"Row-Bot will download the {model} speech model ({size}) from Hugging Face and keep it "
                          f"in {models_folder_words()}. It runs on this computer, so the sound never leaves it. "
                          "This happens once."),
