@@ -236,6 +236,7 @@ def run_phase(phase: str, out: Path) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     if argv[:1] == ["_phase"]:
         run_phase(argv[1], Path(argv[2]))
         return 0
