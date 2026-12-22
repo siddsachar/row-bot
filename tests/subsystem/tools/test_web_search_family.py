@@ -105,6 +105,72 @@ def test_an_old_name_still_runs_its_search(plain_chat, searched, old, engine):  
     assert searched == [(engine, "Ada Lovelace")] and f"{engine} results" in str(reply.content)
 
 
+@pytest.mark.parametrize("where", ["a read-only Agent Profile", "Proactive Row-Bot's preparation"])
+@pytest.mark.parametrize("tavily", [False, True])
+def test_a_search_is_a_read_where_only_reads_may_run(plain_chat, searched, where, tavily):  # noqa: F811
+    """Security: a read-only Agent Profile, and Proactive Row-Bot's background preparation, run only reviewed reads;
+    each search source was one, and every source of the one web_search still is."""
+    if tavily:
+        plain_chat.enabled.append("web_search")
+
+    def search_every_source(graph, _on_demand):
+        import row_bot.agent as agent
+
+        if where == "a read-only Agent Profile":
+            agent._current_agent_profile_snapshot_var.set(
+                {"id": "reader", "enabled": True, "tool_policy_json": {"capability": "read_only"}})
+        else:
+            agent._current_runtime_surface_var.set("proactive")
+        search = graph.tools.tools_by_name["web_search"]
+        return [search.invoke({"query": "Ada", "source": source}) for source in ("web", "wikipedia", "arxiv", "youtube")]
+
+    assert plain_chat.run(search_every_source) == [
+        "tavily results" if tavily else "duckduckgo results", "wikipedia results", "arxiv results", "youtube results"]
+
+
+def test_tavily_switched_off_in_this_chat_leaves_the_other_sources(plain_chat, searched):  # noqa: F811
+    """Tavily is an app a chat can switch off: its search goes, the web is DuckDuckGo's, and the rest stay."""
+    plain_chat.enabled.append("web_search")
+
+    plain_chat.app_scope = {"off_tools": ["web_search"], "exclude_tools": ["web_search"]}
+    search = plain_chat.graph()[0]["web_search"]
+
+    assert _schema(search)["source"]["enum"] == ["web", "wikipedia", "arxiv", "youtube"]
+    assert search.invoke({"query": "rain in Leeds"}) == "duckduckgo results"
+
+
+def test_a_turn_that_leaves_tavily_out_searches_the_web_with_duckduckgo_and_refuses_nothing_else(
+        plain_chat, searched):  # noqa: F811
+    """An @mention of another app leaves Tavily out of that turn only: the tool list stays, the web is searched
+    with DuckDuckGo, and Wikipedia is never refused for Tavily's sake."""
+    plain_chat.enabled.append("web_search")
+
+    def turn(graph, _on_demand):
+        import row_bot.agent as agent
+
+        agent._current_app_scope_var.set({"exclude_tools": ["web_search"]})
+        search = graph.tools.tools_by_name["web_search"]
+        return [search.invoke({"query": "Ada", "source": source}) for source in ("web", "wikipedia")]
+
+    assert plain_chat.run(turn) == ["duckduckgo results", "wikipedia results"]
+    assert searched == [("duckduckgo", "Ada"), ("wikipedia", "Ada")]
+
+
+def test_a_turn_that_leaves_out_the_only_web_source_is_refused_and_searches_nothing(
+        plain_chat, searched):  # noqa: F811
+    plain_chat.enabled.remove("duckduckgo")
+    plain_chat.enabled.append("web_search")
+
+    def turn(graph, _on_demand):
+        import row_bot.agent as agent
+
+        agent._current_app_scope_var.set({"exclude_tools": ["web_search"]})
+        return graph.tools.tools_by_name["web_search"].invoke({"query": "Ada", "source": "web"})
+
+    assert plain_chat.run(turn).startswith("BLOCKED: web_search is not part of this turn.")
+    assert searched == []
+
+
 def test_web_search_results_stay_untrusted_with_tavily_off():
     import row_bot.agent as agent
 

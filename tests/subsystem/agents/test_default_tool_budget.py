@@ -61,6 +61,7 @@ class PlainChat:
         self.enabled = enabled
         self.approval = "approve"
         self.allowlist: tuple[str, ...] | None = None
+        self.app_scope: dict | None = None  # this chat's apps switched off, as integrations.scope gives it
         self.thread_id = f"plain-chat-{uuid.uuid4().hex[:8]}"
         self.asked: list[str] = []
         readiness = SimpleNamespace(provider_id="anthropic", runtime_model="claude-test", capability_source="test",
@@ -90,6 +91,7 @@ class PlainChat:
                 thread_id=self.thread_id, runtime_surface="normal_chat", requested_runtime_mode="agent",
                 selected_runtime_mode="agent", approval_mode=self.approval, generation_id=f"{self.thread_id}-turn",
                 model_override=MODEL, enabled_tool_names=tuple(self.enabled), tool_allowlist=self.allowlist,
+                app_scope=self.app_scope,
             )
             graph = self.agent.get_agent_graph(list(self.enabled), tool_allowlist=self.allowlist)
             return work(graph, dict(self.agent._current_on_demand_tools_var.get()))

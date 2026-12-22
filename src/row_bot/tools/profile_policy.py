@@ -37,7 +37,12 @@ _READ_OPERATIONS = {
     "calculator": {"calculate"},
     "system_info": {"get_system_info"},
     "wiki": {"wiki_read", "wiki_stats"},
-    "youtube": {"youtube_search", "youtube_transcript"},
+    "youtube": {"youtube_search", "youtube_transcript", "web_search"},
+    # The one web_search runs under the parent of the first source this chat has (tools audit WP3); every
+    # source is a search.
+    "duckduckgo": {"web_search"},
+    "wikipedia": {"web_search"},
+    "arxiv": {"web_search"},
     "url_reader": {"read_url"},
     "agents": {"agent_status", "agent_wait", "agent_profiles"},
     "weather": {"get_current_weather", "get_weather_forecast"},

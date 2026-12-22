@@ -6538,10 +6538,7 @@ def _collect_agent_tool_candidates(
         except Exception as exc:
             logger.debug("Channel tool injection skipped: %s", exc)
 
-    from row_bot.tools.web_search_family import merge as merge_web_search
-
-    # The search sources the person keeps on are one web_search for the model (tools audit WP3).
-    return merge_web_search(eager_core), external, destructive_names
+    return eager_core, external, destructive_names
 
 
 # Small windows (F11): a first local turn on a 64k model spent half its window on tool schemas and guides.
@@ -6937,8 +6934,11 @@ def _bind_profile_tool(tool: Any, *, source: str, parent: str,
 
     def refusal(function, args, kwargs):
         try:
-            # This turn's scope first: a call it leaves out never reaches an approval.
-            out_of_turn = _turn_scope_refusal(tool.name, source=source, parent=parent)
+            # This turn's scope first: a call it leaves out never reaches an approval. The one web_search checks
+            # the group of the source it runs instead (web_search_family): leaving Tavily out of a turn leaves
+            # Wikipedia in.
+            merged_search = source == "core" and tool.name == "web_search"
+            out_of_turn = None if merged_search else _turn_scope_refusal(tool.name, source=source, parent=parent)
             if out_of_turn is not None:
                 return out_of_turn
             if _current_runtime_surface_var.get("") == "proactive":
@@ -7208,6 +7208,12 @@ def get_agent_graph(enabled_tool_names: list[str] | None = None,
     # when called (_turn_scope_refusal), so the tool list is the same on every turn (WP A5).
     app_scope = _current_app_scope_var.get(None) or {}
     eager_core_entries, external_entries = _apply_app_scope(eager_core_entries, external_entries, app_scope)
+    from row_bot.tools.web_search_family import merge as merge_web_search
+
+    # The search sources this chat has are one web_search for the model; a source this turn leaves out (Tavily,
+    # an app) is checked when it is called (tools audit WP3).
+    eager_core_entries = merge_web_search(eager_core_entries, left_out=lambda parent: _turn_scope_refusal(
+        "web_search", source="core", parent=parent))
     # App tools their app's access says to ask about (a routine change unless the app has Full access or that
     # tool may run without asking; high-impact and unknown ones always): the reviewer is told so under Auto.
     # Standalone connections ("mcp") and those a plugin brings ("plugin:<id>:mcp:<server>") alike.

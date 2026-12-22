@@ -5,10 +5,14 @@ allowlist still names them. The model gets one ``web_search(query, source)``: ``
 this chat has, and each runs its own tool, with its own error handling and limits. ``web`` is Tavily when it is on
 (it falls back to the keyless search by itself), else DuckDuckGo. The four old names still run, as
 ``web_search`` with their source (``ROUTED``). Every result stays untrusted, as each source's was.
+
+Tavily is an app a chat can switch off, or a message leave out for one turn: switched off, it is gone before the
+merge; left out, each call checks the tool group of the source it runs (``left_out``), so the web is searched with
+DuckDuckGo that turn and Wikipedia is never refused for Tavily's sake.
 """
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Any, Callable, Literal
 
 from langchain_core.tools import StructuredTool
 from pydantic import Field, create_model
@@ -30,8 +34,10 @@ def _description(sources: list[str]) -> str:
     return lead + (" source: " + ", ".join(others) + "." if others else "")
 
 
-def build(runners: dict[str, Any]) -> StructuredTool:
-    """The one web_search over *runners* (source -> the tool that searches it)."""
+def build(runners: dict[str, list[tuple[str, Any]]], left_out: Callable[[str], str | None] | None = None
+          ) -> StructuredTool:
+    """The one web_search over *runners* (source -> its ``(tool group, tool)``s, best first). *left_out* gives
+    the refusal for a tool group this turn leaves out, or None."""
     sources = [source for source, _names in _RUNNERS if source in runners]
     default = sources[0]
     fields: dict[str, Any] = {"query": (str, ...)}
@@ -40,13 +46,18 @@ def build(runners: dict[str, Any]) -> StructuredTool:
     schema = create_model("WebSearchInput", **fields)
 
     def search(query: str, source: str = default) -> str:
-        return str(runners[source].invoke({"query": query}))
+        refusal = ""
+        for parent, tool in runners[source]:
+            refusal = left_out(parent) if left_out else None
+            if refusal is None:
+                return str(tool.invoke({"query": query}))
+        return str(refusal)
 
     return StructuredTool.from_function(func=search, name="web_search", description=_description(sources),
                                         args_schema=schema)
 
 
-def merge(entries: list[dict]) -> list[dict]:
+def merge(entries: list[dict], left_out: Callable[[str], str | None] | None = None) -> list[dict]:
     """*entries* (the agent's own tools, ``{"tool", "source", "parent"}``) with the search tools made one.
 
     The merged tool takes the place, and the group, of its best source: the web's when there is one, so it is
@@ -54,15 +65,15 @@ def merge(entries: list[dict]) -> list[dict]:
     """
     by_name = {str(getattr(entry["tool"], "name", "")): entry for entry in entries
                if entry.get("source") == "core" and str(getattr(entry["tool"], "name", "")) in MERGED}
-    runners: dict[str, Any] = {}
+    runners: dict[str, list[tuple[str, Any]]] = {}
     lead: dict | None = None
     for source, names in _RUNNERS:
-        found = next((by_name[name] for name in names if name in by_name), None)
-        if found is not None:
-            runners[source] = found["tool"]
-            lead = lead or found
+        found = [by_name[name] for name in names if name in by_name]
+        if found:
+            runners[source] = [(str(entry["parent"]), entry["tool"]) for entry in found]
+            lead = lead or found[0]
     if lead is None:
         return entries
-    merged = {"tool": build(runners), "source": "core", "parent": lead["parent"]}
+    merged = {"tool": build(runners, left_out), "source": "core", "parent": lead["parent"]}
     kept = {id(entry) for entry in by_name.values()}
     return [merged if entry is lead else entry for entry in entries if entry is lead or id(entry) not in kept]
