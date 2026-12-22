@@ -81,8 +81,8 @@ export function ProjectDefaults({ project }: { project: ProjectView }) {
         </dl>
       ) : (
         <p className="project-empty">
-          Like any new chat. To change that, choose{' '}
-          <em>Use this chat's settings for new chats</em> in a chat's menu.
+          Your usual settings. To change them, open a chat in this project and
+          choose ⋯ › <em>Use this chat's settings for new chats</em>.
         </p>
       )}
       {error && (
