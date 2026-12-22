@@ -22,21 +22,13 @@ from row_bot.data_paths import get_row_bot_data_dir
 NOTICE_VERSION = 2
 RUNTIME_ID = "cua-driver"
 DISCLOSURE_TEXT = (
-    "Computer Use is powered by the open-source Cua Driver 0.20.0. Cua telemetry "
-    "is enabled upstream by default and sends pseudonymous product analytics to "
-    "Cua's EU PostHog endpoint. Events can include random installation and "
-    "process-session identifiers; Cua/platform/architecture/transport versions; "
-    "bounded client, provider, model, and agent categories; tool/operation, "
-    "success, refusal/error class, duration bucket, output type/size bucket; "
-    "aggregate session counts and window/desktop modality, capture-scope/browser/"
-    "cursor/recording/config usage flags; permission-gate state; and install/update "
-    "lifecycle events. "
-    "Row-Bot disables Cua update checks and does not expose Cua recording, browser, "
-    "desktop-wide, updater, autostart, clipboard, or arbitrary execution tools. "
-    "Based on the reviewed tagged source, telemetry does not receive prompts, "
-    "tool arguments or results, typed text, screenshots, accessibility trees, "
-    "app/window names, URLs, filenames/paths, raw cursor/config values, or raw "
-    "errors. This is Cua telemetry, not Row-Bot telemetry."
+    "Computer Use is powered by the open-source Cua Driver 0.20.0, downloaded from "
+    "GitHub when you choose Install. Cua has its own usage reporting (telemetry), "
+    "on by default upstream. Row-Bot switches it off every time it starts Cua, "
+    "whatever your own environment or Cua's settings say, so Cua sends no usage "
+    "data. Row-Bot also turns off Cua's update check, and does not expose Cua "
+    "recording, browser, desktop-wide, updater, autostart, clipboard, or arbitrary "
+    "execution tools. Your prompts, typing, screenshots and files stay with Row-Bot."
 )
 
 
@@ -133,7 +125,7 @@ def cancel_disclosure() -> None:
 def require_cua_disclosure() -> None:
     if not disclosure_acknowledged():
         raise CuaDisclosureRequired(
-            "Cua telemetry disclosure must be accepted before any Cua executable invocation."
+            "The Cua Driver notice must be accepted before any Cua executable invocation."
         )
 
 
@@ -202,8 +194,11 @@ def verify_system_cua() -> CuaReadiness:
         return CuaReadiness(
             ReadinessCode.NOT_INSTALLED, "No valid system Cua override is selected."
         )
+    from row_bot.computer_use.client import build_cua_environment
+
     completed = subprocess.run(
         [str(path), "--version"],
+        env=build_cua_environment("version-check"),
         capture_output=True,
         text=True,
         timeout=15,
@@ -278,7 +273,7 @@ def readiness(*, enabled: bool | None = None) -> CuaReadiness:
     if not disclosure_acknowledged():
         return CuaReadiness(
             ReadinessCode.DISCLOSURE_REQUIRED,
-            "Review the Cua telemetry warning to continue.",
+            "Read the Cua Driver notice to continue.",
             version=str(manifest["version"]),
             remediation="Continue or Cancel the disclosure.",
         )
@@ -311,7 +306,7 @@ def readiness(*, enabled: bool | None = None) -> CuaReadiness:
                 "System Cua must be verified against the reviewed version.",
                 version=system_version,
                 executable=executable,
-                remediation="Run Verify system Cua after reviewing the telemetry warning.",
+                remediation="Run Verify system Cua after reading the Cua Driver notice.",
             )
         if gap := _permission_gap(system_version, executable, "system-override"):
             return gap

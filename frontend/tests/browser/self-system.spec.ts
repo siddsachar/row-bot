@@ -279,7 +279,7 @@ async function showComputerUseCard(page: Page, testInfo: TestInfo) {
     await expect(card).toContainText('Only you can do these steps');
     // Settings' own first step, waiting for the person: Cua's notice and Accept.
     await expect(
-      card.getByRole('button', { name: 'Accept Cua Driver telemetry notice' }),
+      card.getByRole('button', { name: 'Accept the Cua Driver notice' }),
     ).toBeVisible({ timeout: 30_000 });
     await expect(card.getByText('Read the full notice')).toBeVisible();
     await bothThemes(page, testInfo, `computer-use-card-${size}`);
