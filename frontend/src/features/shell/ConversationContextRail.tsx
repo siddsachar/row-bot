@@ -6,8 +6,6 @@ import type {
   WorkspaceProjectNote,
 } from '../../api/types';
 import { useRuntime } from '../../runtime';
-import { useShellSettled } from '../../shell-settled';
-import ContextGoal from './ContextGoal';
 import { ContextLive } from './ContextLive';
 import ContextOutputs from './ContextOutputs';
 import type { OutputView } from '../../api/types';
@@ -43,13 +41,10 @@ type ResourceSummary = {
 type Props = {
   conversationId: string;
   conversationRevision: string;
-  /** Changes when a turn of this conversation starts or ends (goal refresh). */
+  /** Changes when a turn of this conversation starts or ends. */
   turnActivity?: string;
   /** The latest of the conversation's agent events; the workspace summary is read again on it (B302). */
   agentActivity?: string;
-  /** A turn of this conversation is running now. */
-  turnRunning?: boolean;
-  onStopTurn?: () => void;
   resources: ResourceView[];
   suggestions: ClientPanelSuggestion[];
   ready: boolean;
@@ -95,8 +90,6 @@ export default function ConversationContextRail({
   conversationRevision,
   turnActivity = '',
   agentActivity = '',
-  turnRunning = false,
-  onStopTurn,
   resources,
   suggestions,
   ready,
@@ -125,10 +118,6 @@ export default function ConversationContextRail({
   contextLine,
 }: Props) {
   const { controller } = useRuntime();
-  // Goals are read after the open settles so they never compete with it (B29).
-  const settled = useShellSettled();
-  const [composeGoal, setComposeGoal] = useState(false);
-  useEffect(() => setComposeGoal(false), [conversationId]);
   const [summaries, setSummaries] = useState<Record<string, ResourceSummary>>(
     {},
   );
@@ -280,7 +269,7 @@ export default function ConversationContextRail({
           ? 'resources'
           : suggestions.length || outputs.length || workingCount
             ? 'outputs'
-            : 'goal';
+            : 'live';
   const firstMark = (section: typeof first) =>
     first === section ? 'true' : undefined;
   return (
@@ -490,29 +479,12 @@ export default function ConversationContextRail({
           </section>
         )}
 
-        <div className="context-goal-host" data-first={firstMark('goal')}>
-          <ContextGoal
-            conversationId={conversationId}
-            activity={turnActivity}
-            running={turnRunning}
-            onStopTurn={onStopTurn}
-            ready={ready && settled}
-            compose={composeGoal}
-            onCompose={() => setComposeGoal(true)}
-            onComposeDone={() => setComposeGoal(false)}
-            io={{
-              load: (conversation, signal) =>
-                controller.goals(conversation, '', undefined, signal),
-              review: controller.reviewGoal,
-              execute: controller.executeGoal,
-            }}
-          />
-        </div>
-
         {/* What it waits for, what runs for it, its workflow and linked
-            conversations; after the goal, which always shows, so none of these
-            takes the first section's heading row. */}
-        <ContextLive conversationId={conversationId} />
+            conversations. With nothing else to show it takes the first
+            section's heading row. */}
+        <div className="context-live-host" data-first={firstMark('live')}>
+          <ContextLive conversationId={conversationId} />
+        </div>
 
         {/* Kept mounted while empty so delegated work can reveal it; live
             work (or a child's own agent) moves it to the top by order,

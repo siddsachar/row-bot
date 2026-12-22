@@ -72,13 +72,6 @@ def _now() -> str:
     return datetime.now().isoformat()
 
 
-def default_goal_max_turns() -> int:
-    """The turn limit a goal gets when its start names none; 0 = no limit (B243)."""
-    from row_bot.agent_settings import load_agent_runtime_settings
-
-    return load_agent_runtime_settings().goal_max_turns
-
-
 def turn_words(goal: Mapping[str, Any]) -> str:
     """"7 of 30" with a limit, "7" without."""
     used = int(goal.get("turns_used") or 0)
@@ -375,20 +368,17 @@ def start_goal(
     thread_id: str,
     objective: str,
     *,
-    max_turns: int | None = None,
-    max_minutes: int = 0,
     replace: bool = True,
     done_means: str = "",
     check: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Create or replace the active goal for a thread.
+    """Create or replace the thread's Keep going run (its goal).
 
-    ``max_turns`` is the goal's turn limit: ``None`` takes the Agent runtime
-    default, ``0`` means no limit. ``max_minutes`` is an optional time limit
-    (B244), checked between turns. ``done_means`` says what done means in the
-    person's words; ``check`` is the command they set and approved in the
-    goal's review (``goal_checks.review_check``), which must exit 0 before the
-    goal counts as done (B3).
+    It has no turn or time limit: it keeps going until it is done, the person
+    stops it, or it needs them (5.6 K1). ``done_means`` says what done means;
+    without one, Row-Bot drafts it in the first turn. ``check`` is the command
+    the person set and approved in the review (``goal_checks.review_check``),
+    which must exit 0 before it counts as done (B3).
     """
     _ensure_goal_schema()
     thread_id = str(thread_id or "").strip()
@@ -397,7 +387,6 @@ def start_goal(
         raise GoalError("A thread id is required to start a goal.")
     if not objective:
         raise GoalError("A goal objective is required.")
-    max_turns = max(0, int(default_goal_max_turns() if max_turns is None else max_turns))
     now = _now()
     goal_id = uuid.uuid4().hex[:12]
     done_means = str(done_means or "").strip()
@@ -430,7 +419,7 @@ def start_goal(
         profile_id=profile_ref,
         display_name=f"Goal: {_short_objective(objective)}",
         prompt=objective,
-        max_turns=max_turns,
+        max_turns=0,
         turns_used=0,
     )
     conn = _get_conn()
@@ -441,7 +430,7 @@ def start_goal(
             "last_verdict, last_reason, last_progress, evidence_json, subgoals_json, blockers_json, "
             "active_run_id, last_turn_id, continuation_key, max_minutes, window_started_at, "
             "done_means, check_command, check_workspace_id, check_approval, check_state, check_result_json) "
-            "VALUES (?, ?, ?, 'active', ?, ?, 0, ?, 'continue', ?, '', '[]', '[]', '[]', ?, '', '', ?, ?, "
+            "VALUES (?, ?, ?, 'active', ?, ?, 0, 0, 'continue', ?, '', '[]', '[]', '[]', ?, '', '', 0, ?, "
             "?, ?, ?, ?, '', '')",
             (
                 goal_id,
@@ -449,10 +438,8 @@ def start_goal(
                 objective,
                 now,
                 now,
-                max_turns,
                 "Goal started.",
                 run_id,
-                max(0, int(max_minutes or 0)),
                 now,
                 done_means,
                 check_command,
@@ -466,7 +453,7 @@ def start_goal(
     append_agent_event(
         run_id,
         "goal.started",
-        {"goal_id": goal_id, "objective": objective, "max_turns": max_turns},
+        {"goal_id": goal_id, "objective": objective},
         visibility="parent_summary",
     )
     goal = get_goal(goal_id)
@@ -492,11 +479,6 @@ def resume_goal(thread_id: str) -> dict[str, Any] | None:
         verdict="continue",
         source_statuses=("paused", "blocked", "waiting_approval"),
     )
-    if goal and turn_limit_reached(goal):
-        extend_goal_budget(goal["id"])
-        goal = get_goal(goal["id"])
-    if goal and time_limit_reached(goal):
-        goal = restart_time_window(goal["id"])
     if goal and token_budget_reached(goal):
         goal = restart_token_window(goal["id"])
     return goal
@@ -510,39 +492,6 @@ def resume_goal_for_answer(thread_id: str) -> dict[str, Any] | None:
     if not newest or newest.get("status") != "blocked":
         return None
     return resume_goal(thread_id)
-
-
-def turn_limit_reached(goal: Mapping[str, Any]) -> bool:
-    """Only a limit someone set stops a goal for turns (B243)."""
-    limit = int(goal.get("max_turns") or 0)
-    return bool(limit) and int(goal.get("turns_used") or 0) >= limit
-
-
-def time_limit_reached(goal: Mapping[str, Any]) -> bool:
-    """Whether the goal's optional time limit has run out for this window (B244)."""
-    limit = int(goal.get("max_minutes") or 0)
-    if not limit:
-        return False
-    from datetime import datetime
-
-    began = str(goal.get("window_started_at") or goal.get("created_at") or "")
-    try:
-        elapsed = datetime.fromisoformat(_now()) - datetime.fromisoformat(began)
-    except ValueError:
-        return False
-    return elapsed.total_seconds() >= limit * 60
-
-
-def restart_time_window(goal_id: str) -> dict[str, Any] | None:
-    """Resume at the time limit gives the goal its time limit again, from now."""
-    _ensure_goal_schema()
-    conn = _get_conn()
-    try:
-        conn.execute("UPDATE thread_goals SET window_started_at = ? WHERE id = ?", (_now(), str(goal_id)))
-        conn.commit()
-    finally:
-        conn.close()
-    return get_goal(goal_id)
 
 
 def token_budget_reached(goal: Mapping[str, Any]) -> bool:
@@ -586,14 +535,6 @@ def record_goal_tokens(goal_id: str, tokens: int, counted_through: str) -> None:
         conn.close()
 
 
-def duration_words(minutes: int) -> str:
-    """"8 hours", "90 minutes", "1 hour"."""
-    if minutes % 60:
-        return f"{minutes} minute{'' if minutes == 1 else 's'}"
-    hours = minutes // 60
-    return f"{hours} hour{'' if hours == 1 else 's'}"
-
-
 def clear_goal(thread_id: str, *, reason: str = "Cleared by user.") -> dict[str, Any] | None:
     return _set_current_goal_status(
         thread_id,
@@ -625,28 +566,6 @@ def block_goal(thread_id: str, *, reason: str = "Goal blocked.") -> dict[str, An
         finish_run_status="blocked",
         source_statuses=("active", "paused", "waiting_approval"),
     )
-
-
-def extend_goal_budget(goal_id: str, *, turns: int | None = None) -> dict[str, Any] | None:
-    """Give a goal at its limit another window: the Agent runtime default, else
-    as many turns as its limit again."""
-    _ensure_goal_schema()
-    goal = get_goal(goal_id)
-    if not goal or not int(goal.get("max_turns") or 0):
-        return goal
-    turns = max(1, int(turns or default_goal_max_turns() or goal["max_turns"]))
-    now = _now()
-    conn = _get_conn()
-    try:
-        conn.execute(
-            "UPDATE thread_goals SET max_turns = COALESCE(max_turns, 0) + ?, updated_at = ? WHERE id = ?",
-            (turns, now, str(goal_id)),
-        )
-        changed = conn.total_changes
-        conn.commit()
-    finally:
-        conn.close()
-    return get_goal(goal_id) if changed else None
 
 
 def _set_current_goal_status(
@@ -724,8 +643,12 @@ def update_goal_progress(
     blockers: list[Any] | str | None = None,
     next_step: str = "",
     verdict: str = "",
+    done_means: str = "",
 ) -> dict[str, Any]:
     """Record structured progress from the Goal tool.
+
+    ``done_means`` is Row-Bot's one-line draft of what done looks like (5.6 K1): it is kept only while the goal
+    has none, so the person's own words always win.
 
     "completed" goes through the completion gate (``request_completion``):
     a goal with a check stays active until its check passes.
@@ -762,7 +685,9 @@ def update_goal_progress(
         conn.execute(
             "UPDATE thread_goals SET status = ?, updated_at = ?, last_verdict = ?, "
             "last_reason = ?, last_progress = ?, evidence_json = ?, blockers_json = ?, "
-            "last_blocker = ?, blocker_count = ?, revision=revision+1 WHERE id = ? AND revision=?",
+            "last_blocker = ?, blocker_count = ?, "
+            "done_means = CASE WHEN COALESCE(done_means, '') = '' THEN ? ELSE done_means END, "
+            "revision=revision+1 WHERE id = ? AND revision=?",
             (
                 written_status,
                 now,
@@ -773,6 +698,7 @@ def update_goal_progress(
                 _json_text(blockers_list, list_ok=True),
                 blocker_text or previous_blocker,
                 blocker_count,
+                " ".join(str(done_means or "").split())[:DONE_MEANS_DRAFT_CHARS],
                 str(goal["id"]),
                 int(goal.get("revision") or 0),
             ),
@@ -919,7 +845,7 @@ def finish_check(goal_id: str, *, state: str, result: Mapping[str, Any],
         done = set_goal_status(goal_id, "completed", reason=f"Verified by `{command}`.", verdict="complete",
                                finish_run_status="completed", expected_revision=revision) or latest
         if done.get("status") == "completed":
-            _notify_goal(done, "Goal done", f"is done: verified by `{command}`.")
+            _notify_goal(done, "Keep going: done", f"is done: verified by `{command}`.")
         return GoalContinuationDecision(done, False, reason="check passed", status=str(done.get("status") or ""))
     if state == "error":
         return _pause_for_check(latest, reason or f"Row-Bot couldn't run `{command}`.", revision)
@@ -1002,27 +928,25 @@ def handle_goal_command(thread_id: str | None, arg: str = "") -> str:
     command = token.lower()
     if command == "pause":
         goal = pause_goal(thread_id)
-        return _goal_action_response(goal, "Goal paused.", "No active goal to pause.")
+        return _goal_action_response(goal, "Paused.", "Nothing is keeping going here.")
     if command == "resume":
         goal = resume_goal(thread_id)
-        return _goal_action_response(goal, "Goal resumed.", "No paused goal to resume.")
+        return _goal_action_response(goal, "Keeping going.", "Nothing here is paused.")
     if command == "clear":
         goal = clear_goal(thread_id)
-        return _goal_action_response(goal, "Goal cleared.", "No goal to clear.")
+        return _goal_action_response(goal, "Stopped.", "Nothing is keeping going here.")
     if command == "done":
         reason = rest.strip() or "Marked complete by user."
         goal = complete_goal(thread_id, reason=reason)
-        return _goal_action_response(goal, "Goal marked complete.", "No goal to complete.")
+        return _goal_action_response(goal, "Marked done.", "Nothing is keeping going here.")
     if CHECK_MARKER.search(raw):
         # A check is approved in the goal's review, which only the app shows (B3).
-        return "A goal's check is set in Row-Bot's goal form, where you review where it runs. Start the goal there."
+        return ("A check is set in the Row-Bot app, where you confirm where it runs: type "
+                "`/keepgoing what to do check: command` there.")
     goal = start_goal(thread_id, raw)
-    limit = int(goal.get("max_turns") or 0)
     return (
-        f"Goal started: **{goal['objective']}**\n\n"
-        + (f"Turn limit: {limit}. " if limit else "")
-        + "Row-Bot will continue after each turn until the goal completes, pauses or blocks"
-        + (", or reaches the limit." if limit else ".")
+        f"Keeping going: **{goal['objective']}**\n\n"
+        "Row-Bot carries on after each turn until it's done, you stop it, or it needs you."
     )
 
 
@@ -1036,7 +960,7 @@ def is_goal_start_argument(arg: str) -> bool:
 def format_goal_status(thread_id: str) -> str:
     goal = get_current_goal(thread_id, include_terminal=True)
     if not goal:
-        return "No goal is active for this thread. Use `/goal <objective>` to start one."
+        return "Nothing is keeping going here. Use `/keepgoing <what to do>` to start."
     lines = [
         "**Goal**",
         f"Status: `{goal.get('status')}`",
@@ -1075,10 +999,14 @@ def _done_lines(goal: Mapping[str, Any]) -> list[str]:
 def build_initial_goal_prompt(goal: Mapping[str, Any]) -> str:
     objective = str(goal.get("objective") or "").strip()
     done = "".join(f"{line}\n" for line in _done_lines(goal))
+    # Keep going has no form: Row-Bot says in one line what done looks like, and the person sees it (5.6 K1).
+    draft = ("" if str(goal.get("done_means") or "").strip() else
+             "First call `goal_update` with `done_means`: one short line saying what finished looks like, "
+             "starting \"Done when\".\n")
     return (
         "[Goal mode started]\n"
         f"Objective: {objective}\n"
-        f"{done}\n"
+        f"{done}{draft}\n"
         "Work toward this objective now. Use the `goal_update` tool when you make meaningful progress, "
         "collect evidence, hit a blocker, choose a next step, or believe the goal is complete. "
         "Do not claim completion without evidence."
@@ -1119,8 +1047,6 @@ def build_continuation_prompt(goal: Mapping[str, Any]) -> str:
     ]
     if has_check(goal) and goal.get("check_state") == "failed":
         parts.append(f"Last check: `{goal.get('check_command')}` exited {check_result(goal).get('exit_code')}.")
-    if int(goal.get("max_turns") or 0):
-        parts.append(f"Turn budget: {goal.get('turns_used', 0)}/{goal.get('max_turns')}")
     if progress:
         parts.append(f"Last progress: {progress}")
     if reason:
@@ -1173,7 +1099,48 @@ def settle_interrupted_goals() -> int:
             settled += 1
     if settled:
         _post_paused_at_start_notice(settled)
+    drop_goal_limits()
     return settled
+
+
+DONE_MEANS_DRAFT_CHARS = 300
+LIMITS_DROPPED = "Now keeps going until done; no turn or time limit."
+
+
+def set_done_means(goal_id: str, done_means: str, *, expected_revision: int | None = None) -> dict[str, Any] | None:
+    """The person's own words for what done means (5.6 K1); ``None`` when the goal changed meanwhile."""
+    _ensure_goal_schema()
+    conn = _get_conn()
+    try:
+        changed = conn.execute(
+            "UPDATE thread_goals SET done_means = ?, updated_at = ?, revision = revision + 1 "
+            "WHERE id = ? AND (? IS NULL OR revision = ?)",
+            (str(done_means or "").strip(), _now(), str(goal_id), expected_revision, expected_revision),
+        ).rowcount
+        conn.commit()
+    finally:
+        conn.close()
+    return get_goal(goal_id) if changed else None
+
+
+def drop_goal_limits() -> int:
+    """Keep going has no turn or time limit (5.6 K1): a goal from an earlier build that is not finished loses
+    its limits, and its row says so once. 0 already means "no limit" to 5.5.x, so a rollback reads it the same."""
+    _ensure_goal_schema()
+    conn = _get_conn()
+    try:
+        changed = conn.execute(
+            # Added to the goal's reason, never over it: why it waits or needs the person stays.
+            "UPDATE thread_goals SET max_turns = 0, max_minutes = 0, last_reason = CASE "
+            "WHEN COALESCE(last_reason, '') = '' THEN ? ELSE last_reason || ' ' || ? END, updated_at = ?, "
+            "revision = revision + 1 WHERE status IN ('active', 'paused', 'waiting_approval', 'blocked') "
+            "AND (COALESCE(max_turns, 0) > 0 OR COALESCE(max_minutes, 0) > 0)",
+            (LIMITS_DROPPED, LIMITS_DROPPED, _now()),
+        ).rowcount
+        conn.commit()
+    finally:
+        conn.close()
+    return int(changed or 0)
 
 
 def _post_paused_at_start_notice(count: int) -> None:
@@ -1195,7 +1162,7 @@ def _post_paused_at_start_notice(count: int) -> None:
 
 def _notify_goal_paused(goal: Mapping[str, Any], why: str, *, warning: bool = False) -> None:
     """Tell the person a goal paused by itself (D4), in every open client and on the desktop."""
-    _notify_goal(goal, "Goal paused", why, warning=warning)
+    _notify_goal(goal, "Keep going: handed back", why, warning=warning)
 
 
 def _notify_goal(goal: Mapping[str, Any], title: str, why: str, *, warning: bool = False) -> None:
@@ -1386,23 +1353,8 @@ def after_turn(
 
 
 def _pause_at_limit(goal: Mapping[str, Any]) -> GoalContinuationDecision | None:
-    """Pause a goal that reached its turn limit, time limit or token budget; ``None`` while it has room."""
-    if turn_limit_reached(goal):
-        paused = set_goal_status(
-            goal["id"],
-            "paused",
-            reason=f"Reached its limit of {goal['max_turns']} turns. Resume to keep going.",
-            verdict="paused",
-        ) or goal
-        return GoalContinuationDecision(paused, False, reason="turn limit reached", status="paused")
-    if time_limit_reached(goal):
-        paused = set_goal_status(
-            goal["id"],
-            "paused",
-            reason=f"Reached its time limit of {duration_words(goal['max_minutes'])}. Resume to keep going.",
-            verdict="paused",
-        ) or goal
-        return GoalContinuationDecision(paused, False, reason="time limit reached", status="paused")
+    """Pause a goal that used up a token budget; ``None`` while it has room. Nothing in the app sets a budget
+    now, and there is no turn or time limit (5.6 K1)."""
     if token_budget_reached(goal):
         budget = int(goal.get("token_budget") or 0)
         paused = set_goal_status(

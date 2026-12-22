@@ -102,7 +102,8 @@ BOT_COMMANDS = [
     BotCommand("profile", "Show or set Agent Profile"),
     BotCommand("agents", "Show agent runs"),
     BotCommand("agent", "Start a child Agent"),
-    BotCommand("goal", "Start or control Goal Mode"),
+    BotCommand("keepgoing", "Keep going until it's done"),
+    BotCommand("goal", "Same as /keepgoing"),
     BotCommand("stop", "Stop the current generation"),
     BotCommand("skill", "Use a skill in this conversation"),
     BotCommand("skills", "Show this conversation's skills"),
@@ -1234,7 +1235,7 @@ async def _cmd_agent(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
 
 
 async def _cmd_goal(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """Handle /goal for this Telegram conversation."""
+    """Handle /keepgoing (and /goal) for this Telegram conversation."""
     if not _is_authorised(update):
         return
     thread_id = _thread_id_for_command(update, context)
@@ -2656,7 +2657,7 @@ async def start_bot() -> bool:
     _app.add_handler(CommandHandler("profile", _cmd_profile))
     _app.add_handler(CommandHandler("agents", _cmd_agents))
     _app.add_handler(CommandHandler("agent", _cmd_agent))
-    _app.add_handler(CommandHandler("goal", _cmd_goal))
+    _app.add_handler(CommandHandler(["keepgoing", "goal"], _cmd_goal))
     _app.add_handler(CommandHandler("status", _cmd_status))
     _app.add_handler(CommandHandler("stop", _cmd_stop))
     _app.add_handler(CommandHandler("skill", _cmd_skill))

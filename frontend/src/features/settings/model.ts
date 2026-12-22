@@ -463,7 +463,7 @@ export const settingsRows: SettingsRow[] = [
     leaf: 'models',
     anchor: 'long-work',
     label: 'Limits for long work',
-    keywords: 'helpers helper levels agents time limit goal turns',
+    keywords: 'helpers helper levels agents time limit',
   },
   {
     leaf: 'models',

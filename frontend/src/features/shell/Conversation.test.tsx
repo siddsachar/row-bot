@@ -1402,14 +1402,7 @@ it('keeps the context rail quiet: empty Working on and Agents sections stay hidd
   expect(
     within(rail).getByText('Agents', { selector: 'summary' }),
   ).not.toBeVisible();
-  // No goal: a small Set a goal, not a Goal row; Find and the terminal live
-  // in the header (B223).
-  expect(
-    within(rail).queryByText('Goal', { selector: 'summary' }),
-  ).not.toBeInTheDocument();
-  expect(
-    within(rail).getByRole('button', { name: 'Set a goal' }),
-  ).toBeVisible();
+  // Find and the terminal live in the header (B223).
   expect(
     within(rail).getByRole('button', { name: 'Add resource' }),
   ).toBeVisible();
@@ -4700,7 +4693,12 @@ function slashCommands() {
     skill_id: null,
   });
   return [
-    command('goal', 'Goal'),
+    // Keep going (5.6 K1): /keepgoing, with /goal as its alias.
+    {
+      ...command('goal', 'Keep going'),
+      token: '/keepgoing',
+      aliases: ['/goal'],
+    },
     command('reasoning', 'Reasoning'),
     command('profile', 'Agent Profile'),
     command('agent', 'Start Agent'),
@@ -4896,13 +4894,12 @@ it('starts a helper at a level this model offers with /agent --reasoning (B386)'
   );
 });
 
-it('starts a goal at once with /goal and no turn limit unless Agent runtime sets one (B243)', async () => {
+function withKeepGoing() {
   withCommands();
   mock.goals.mockResolvedValue({
     conversation_id: 'conversation-a',
     current_goal_id: null,
     current_revision: 'none',
-    default_max_turns: 0,
     items: [],
   });
   mock.reviewGoal.mockImplementation(async (_id: string, payload) => ({
@@ -4910,20 +4907,66 @@ it('starts a goal at once with /goal and no turn limit unless Agent runtime sets
     review_id: 'review-1',
   }));
   mock.executeGoal.mockResolvedValue({ status: 'completed' });
-  await sendText('/goal Draft three posts about tides');
-  expect(mock.reviewGoal).toHaveBeenCalledWith(
-    'conversation-a',
-    expect.objectContaining({
-      operation: 'start',
-      objective: 'Draft three posts about tides',
-      max_turns: null,
-    }),
-  );
-  expect(mock.executeGoal.mock.calls[0][1]).toMatchObject({
-    type: 'goal.control',
-    payload: { operation: 'start', review_id: 'review-1' },
+}
+
+it.each(['/keepgoing', '/goal'])(
+  'keeps going at once with %s, with no turn or time limit (5.6 K1)',
+  async (slash) => {
+    withKeepGoing();
+    await sendText(`${slash} Draft three posts about tides`);
+    expect(mock.reviewGoal).toHaveBeenCalledWith(
+      'conversation-a',
+      expect.objectContaining({
+        operation: 'start',
+        objective: 'Draft three posts about tides',
+      }),
+    );
+    expect(mock.reviewGoal.mock.calls[0][1]).not.toHaveProperty('max_turns');
+    expect(mock.executeGoal.mock.calls[0][1]).toMatchObject({
+      type: 'goal.control',
+      payload: { operation: 'start', review_id: 'review-1' },
+    });
+    expect(mock.intent).not.toHaveBeenCalled();
+    expect(mock.drafts.get('conversation-a')?.text).toBe('');
+  },
+);
+
+it('makes the next message the aim with ∞ on, then turns ∞ off (5.6 K1)', async () => {
+  withKeepGoing();
+  mock.drafts.set('conversation-a', {
+    text: 'Fix the two failing tests',
+    attachments: [],
   });
-  expect(mock.drafts.get('conversation-a')?.text).toBe('');
+  conversation();
+  const infinity = screen.getByRole('button', {
+    name: "Keep going until it's done",
+  });
+  expect(infinity).toHaveAttribute('aria-pressed', 'false');
+  fireEvent.click(infinity);
+  expect(infinity).toHaveAttribute('aria-pressed', 'true');
+  expect(screen.getByRole('textbox', { name: /message/i })).toHaveAttribute(
+    'placeholder',
+    expect.stringMatching(/keep going/i),
+  );
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+  });
+  await waitFor(() =>
+    expect(mock.reviewGoal).toHaveBeenCalledWith(
+      'conversation-a',
+      expect.objectContaining({
+        operation: 'start',
+        objective: 'Fix the two failing tests',
+      }),
+    ),
+  );
+  // Not sent as an ordinary message: the run's first turn carries it.
+  expect(mock.intent).not.toHaveBeenCalled();
+  await waitFor(() =>
+    expect(
+      screen.getByRole('button', { name: "Keep going until it's done" }),
+    ).toHaveAttribute('aria-pressed', 'false'),
+  );
 });
 
 it('asks before /goal … check: starts, saying where the check runs (B3)', async () => {
@@ -4932,13 +4975,12 @@ it('asks before /goal … check: starts, saying where the check runs (B3)', asyn
     conversation_id: 'conversation-a',
     current_goal_id: null,
     current_revision: 'none',
-    default_max_turns: 0,
     items: [],
   });
   mock.reviewGoal.mockImplementation(async (_id: string, payload) => ({
     ...payload,
     disclosures: [
-      "Each time Row-Bot thinks the goal is done, it runs `npm run build` in Row-Bot's workspace. The goal counts as done only when it exits 0.",
+      "Each time Row-Bot thinks it's done, it runs `npm run build` in Row-Bot's workspace. It counts as done only when that exits 0.",
     ],
     review_id: 'review-check',
   }));
@@ -4953,7 +4995,7 @@ it('asks before /goal … check: starts, saying where the check runs (B3)', asyn
   );
   const asked = mock.open.mock.lastCall?.[0];
   expect(asked).toMatchObject({
-    title: 'Start this goal with a check?',
+    title: 'Keep going with a check?',
     description: 'Ship the docs',
   });
   expect(mock.executeGoal).not.toHaveBeenCalled();
@@ -4963,7 +5005,7 @@ it('asks before /goal … check: starts, saying where the check runs (B3)', asyn
   );
   await act(async () =>
     fireEvent.click(
-      within(shown.container).getByRole('button', { name: 'Start goal' }),
+      within(shown.container).getByRole('button', { name: 'Keep going' }),
     ),
   );
   await waitFor(() => expect(mock.executeGoal).toHaveBeenCalledOnce());

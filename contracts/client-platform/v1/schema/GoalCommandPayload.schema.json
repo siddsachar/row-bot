@@ -45,33 +45,6 @@
       ],
       "title": "Goal Id"
     },
-    "max_minutes": {
-      "anyOf": [
-        {
-          "maximum": 10080,
-          "minimum": 1,
-          "type": "integer"
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "default": null,
-      "title": "Max Minutes"
-    },
-    "max_turns": {
-      "anyOf": [
-        {
-          "maximum": 1000,
-          "minimum": 1,
-          "type": "integer"
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "title": "Max Turns"
-    },
     "objective": {
       "anyOf": [
         {
@@ -90,7 +63,8 @@
         "pause",
         "resume",
         "complete",
-        "clear"
+        "clear",
+        "edit"
       ],
       "title": "Operation",
       "type": "string"
@@ -119,7 +93,6 @@
     "revision",
     "operation",
     "objective",
-    "max_turns",
     "reason"
   ],
   "title": "GoalCommandPayload",

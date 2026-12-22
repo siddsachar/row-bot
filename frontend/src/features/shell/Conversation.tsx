@@ -53,6 +53,7 @@ import {
 import {
   Button,
   Hint,
+  IconButton,
   Menu,
   Skeleton,
   type MenuAction,
@@ -82,6 +83,7 @@ import {
   X,
   FolderInput,
   SlidersHorizontal,
+  Infinity as KeepGoingIcon,
 } from 'lucide-react';
 import SearchConversations from './SearchConversations';
 import ConversationActions, {
@@ -126,7 +128,7 @@ import {
   watchRequest,
   type SlashArgument,
 } from './slash-arguments';
-import { GoalCheckConfirm, resetContextGoals } from './ContextGoal';
+import KeepGoingRow, { GoalCheckConfirm, resetKeepGoing } from './KeepGoing';
 import {
   currentProfileChoice,
   openAgentProfiles,
@@ -861,6 +863,14 @@ export default function Conversation({
   const touchFirst = useTouchFirst();
   const slashPaletteRef = useRef<SlashPaletteHandle>(null);
   const mentionPaletteRef = useRef<SlashPaletteHandle>(null);
+  // Keep going (5.6 K1): the ∞ switch makes the next message the aim; while a
+  // run goes on its row shows instead.
+  const [keepGoing, setKeepGoing] = useState(false);
+  const [keepGoingLive, setKeepGoingLive] = useState(false);
+  useEffect(() => {
+    setKeepGoing(false);
+    setKeepGoingLive(false);
+  }, [id]);
   const [composerCursor, setComposerCursor] = useState(0);
   const [composerSnapshot, setComposerSnapshot] =
     useState<ConversationComposer | null>(null);
@@ -1469,7 +1479,7 @@ export default function Conversation({
         if (!page) throw { code: 'capability_unavailable' };
         if (request.operation !== 'start' && !page.current_goal_id) {
           setError(
-            'This conversation has no goal yet. Type /goal and what it should achieve.',
+            'Nothing is keeping going here. Type /keepgoing and what to do.',
           );
           return;
         }
@@ -1477,7 +1487,7 @@ export default function Conversation({
         const check = start ? request.check : undefined;
         const objective = start ? request.objective : '';
         if (start && !objective) {
-          setError('Say what the goal should achieve before “check:”.');
+          setError('Say what to do before “check:”.');
           return;
         }
         const payload = {
@@ -1486,8 +1496,6 @@ export default function Conversation({
           revision: page.current_revision,
           operation: request.operation,
           objective: start ? objective : null,
-          // The Agent runtime default, else no limit (B243).
-          max_turns: start ? page.default_max_turns || null : null,
           reason: start ? null : '',
           ...(check ? { check_command: check } : {}),
         };
@@ -1500,26 +1508,28 @@ export default function Conversation({
             payload: { ...payload, review_id: review.review_id },
           });
           if (receipt.status !== 'completed') {
-            setError("The goal change wasn't confirmed. Try again.");
+            setError("That change wasn't confirmed. Try again.");
             return;
           }
-          resetContextGoals(target);
+          resetKeepGoing(target);
           clear();
-          overlay.notify(
-            start
-              ? 'Goal set. Row-Bot is working on it.'
-              : {
-                  pause: 'Goal paused.',
-                  resume: 'Goal resumed.',
-                  clear: 'Goal stopped.',
-                  complete: 'Goal marked done.',
-                }[request.operation],
-          );
+          // Starting needs no notice: the Keep going row shows it at once.
+          if (start) setKeepGoing(false);
+          else
+            overlay.notify(
+              {
+                pause: 'Paused.',
+                resume: 'Keeping going.',
+                clear: 'Stopped.',
+                complete: 'Marked done.',
+                edit: 'Done when changed.',
+              }[request.operation] ?? '',
+            );
         };
         if (check) {
           // The person's Confirm of where the check runs is its approval (B3).
           overlay.open({
-            title: 'Start this goal with a check?',
+            title: 'Keep going with a check?',
             description: objective,
             content: (
               <GoalCheckConfirm
@@ -2118,6 +2128,21 @@ export default function Conversation({
       return;
     if (withArgument) {
       void runSlashArgument(withArgument);
+      return;
+    }
+    // With ∞ on, the message is what to keep going on (5.6 K1).
+    const keepGoingCommand = composerSnapshot?.commands.find(
+      (command) => command.handler_kind === 'goal',
+    );
+    if (
+      keepGoing &&
+      keepGoingCommand &&
+      !outgoing.text.trim().startsWith('/')
+    ) {
+      void runSlashArgument({
+        command: keepGoingCommand,
+        argument: outgoing.text.trim(),
+      });
       return;
     }
     const commandText = outgoing.text.trim().toLocaleLowerCase();
@@ -2977,8 +3002,6 @@ export default function Conversation({
       conversationRevision={state.workspace?.revision ?? '0'}
       turnActivity={`${generation?.generation_id ?? ''}:${generation?.status ?? ''}`}
       agentActivity={lastAgentEvent ?? ''}
-      turnRunning={Boolean(running)}
-      onStopTurn={() => void action('conversation.stop')}
       resources={resources}
       suggestions={(state.suggestions ?? []).filter(
         (suggestion) => suggestion.conversation_id === id,
@@ -4723,6 +4746,20 @@ export default function Conversation({
               send();
             }}
           >
+            <KeepGoingRow
+              conversationId={id}
+              activity={`${generation?.generation_id ?? ''}:${generation?.status ?? ''}`}
+              running={Boolean(running)}
+              ready={contextReady && shellSettled}
+              onStopTurn={() => void action('conversation.stop')}
+              onLive={setKeepGoingLive}
+              io={{
+                load: (conversation, signal) =>
+                  controller.goals(conversation, '', undefined, signal),
+                review: controller.reviewGoal,
+                execute: controller.executeGoal,
+              }}
+            />
             <WaitingMessages
               items={waitingItems}
               running={turnInFlight}
@@ -4866,9 +4903,13 @@ export default function Conversation({
                       ? singleLine
                         ? 'Message (incognito)'
                         : INCOGNITO_PLACEHOLDER
-                      : singleLine
-                        ? 'Message'
-                        : 'Message Row-Bot…'
+                      : keepGoing
+                        ? singleLine
+                          ? 'What to keep going on'
+                          : 'What should Row-Bot keep going on until it’s done?'
+                        : singleLine
+                          ? 'Message'
+                          : 'Message Row-Bot…'
                 }
                 enterKeyHint={touchFirst ? 'enter' : 'send'}
                 aria-describedby={
@@ -5151,6 +5192,21 @@ export default function Conversation({
                     </Button>
                   )}
                   {!singleLine && needsModel && setupModelButton}
+                  {!isRunning && !keepGoingLive && !incognito && (
+                    <IconButton
+                      label="Keep going until it's done"
+                      hint={
+                        keepGoing
+                          ? 'Keep going is on: send what to do'
+                          : "Keep going until it's done"
+                      }
+                      className="composer-keep-going"
+                      pressed={keepGoing}
+                      onClick={() => setKeepGoing((value) => !value)}
+                    >
+                      <KeepGoingIcon size={18} aria-hidden />
+                    </IconButton>
+                  )}
                   <span className="composer-primary-slot">
                     {/* One button morphs between Send and Stop, so focus and
                       position hold while a response starts and ends. */}

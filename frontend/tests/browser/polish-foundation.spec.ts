@@ -293,15 +293,12 @@ test('the context rail hides empty sections and keeps Connected quiet (B7)', asy
     0,
   );
   await expect(rail.locator('summary', { hasText: 'Agents' })).toBeHidden();
-  // No Utilities (B223): Find and the terminal live in the header. Without a
-  // goal there is no Goal row, only a small Set a goal.
+  // No Utilities (B223): Find and the terminal live in the header. Keep going
+  // lives above the composer, not here (5.6 K1).
   await expect(rail.locator('summary', { hasText: 'Utilities' })).toHaveCount(
     0,
   );
   await expect(rail.locator('summary', { hasText: 'Goal' })).toHaveCount(0);
-  await expect(
-    rail.getByRole('button', { name: 'Set a goal', exact: true }),
-  ).toBeVisible();
   const status = page.locator('.connection-status.connected');
   await expect(status).toHaveText('Connected');
   expect(

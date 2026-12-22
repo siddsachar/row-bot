@@ -51,7 +51,7 @@ def test_a_check_in_a_code_folder_runs_in_its_docker_sandbox(owners, tmp_path, m
     with pytest.raises(goal_checks.CheckRefused, match="network"):
         goal_checks.review_check(thread, "curl https://example.com")
 
-    goal = goals.start_goal(thread, "Make the tests pass", max_turns=0,
+    goal = goals.start_goal(thread, "Make the tests pass",
                             check=goal_checks.review_check(thread, "npm test"))
     _claim_done(goals, thread)
     goal_checks.run_check(goal["id"])
@@ -66,7 +66,7 @@ def test_a_check_runs_a_real_command_in_row_bots_workspace(owners):
     python = f'& "{sys.executable}"' if os.name == "nt" else f'"{sys.executable}"'
     for code, state in ((3, "failed"), (0, "passed")):
         command = f'{python} -c "print(\'checked\'); raise SystemExit({code})"'
-        goal = goals.start_goal(thread, f"Exit {code}", max_turns=0,
+        goal = goals.start_goal(thread, f"Exit {code}",
                                 check=goal_checks.review_check(thread, command))
         _claim_done(goals, thread)
         goal_checks.run_check(goal["id"])
