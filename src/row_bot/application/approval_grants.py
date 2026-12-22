@@ -40,6 +40,9 @@ def _kind(item: Any) -> str | None:
     tool = str(item.get("tool") or "")
     if not tool:
         return None
+    if item.get("action") == "use_app":
+        # Approving an app already covers it for the chat; allowing every app would be more than the card says.
+        return None
     if tool in _COMMAND_TOOLS:
         from row_bot.developer.runtime import classify_command_action
 

@@ -1,11 +1,9 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { expect, it, vi } from 'vitest';
 import type { ConversationComposer } from '../../api/types';
-import ComposerSkills, {
-  ComposerSkillChips,
-  SkillsAnchor,
-} from './ComposerSkills';
+import ComposerSkills, { SkillsAnchor } from './ComposerSkills';
 
 const composer: ConversationComposer = {
   schema_version: 1,
@@ -25,218 +23,103 @@ const composer: ConversationComposer = {
       removable: true,
     },
   ],
-  suggestions: [
-    {
-      id: 'suggest-write',
-      skill_id: 'write',
-      display_name: 'Clear writing',
-      icon: '✍️',
-      description: 'Write clearly.',
-      reason: 'The draft asks for a rewrite.',
-    },
-  ],
-  commands: [
-    {
-      id: 'skill:write',
-      token: '/clear-writing',
-      aliases: [],
-      label: 'Clear writing',
-      description: 'Write clearly.',
-      icon: '✍️',
-      category: 'Skills',
-      argument_mode: 'none',
-      argument_hint: '',
-      handler_kind: 'activate_skill',
-      skill_id: 'write',
-    },
-  ],
-  command_total: 1,
+  commands: ['review', 'write'].map((id) => ({
+    id: `skill:${id}`,
+    token: `/${id}`,
+    aliases: [],
+    label: id === 'review' ? 'Careful review' : 'Clear writing',
+    description: id === 'review' ? 'Review carefully.' : 'Write clearly.',
+    icon: '✍️',
+    category: 'Skills',
+    argument_mode: 'none',
+    argument_hint: '',
+    handler_kind: 'activate_skill',
+    skill_id: id,
+  })),
+  command_total: 2,
   commands_truncated: false,
 };
 
-it('performs activate, dismiss, and remove actions', async () => {
-  const action = vi.fn().mockResolvedValue(undefined);
-  render(
-    <ComposerSkillChips composer={composer} disabled={false} action={action} />,
-  );
-  await act(async () =>
-    fireEvent.click(screen.getByRole('button', { name: /Use Clear writing/ })),
-  );
-  expect(action).toHaveBeenCalledWith('activate', 'write');
-  await act(async () =>
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Dismiss Clear writing suggestion' }),
-    ),
-  );
-  expect(action).toHaveBeenCalledWith('dismiss', 'write');
-  await act(async () =>
-    fireEvent.click(
-      screen.getByRole('button', {
-        name: 'Remove Careful review from this chat',
-      }),
-    ),
-  );
-  expect(action).toHaveBeenCalledWith('remove', 'review');
-});
-
-it('gives a default skill a chip with only its name, whose × removes it from this chat (B236)', async () => {
-  const action = vi.fn().mockResolvedValue(undefined);
-  const seeded = {
-    ...composer,
-    suggestions: [],
-    active_skills: composer.active_skills.map((skill) => ({
-      ...skill,
-      source: 'default' as const,
-    })),
-  };
-  render(
-    <ComposerSkillChips composer={seeded} disabled={false} action={action} />,
-  );
-  const chips = screen.getByLabelText('Smart Skills');
-  expect(chips).toHaveTextContent('Careful review');
-  expect(chips).not.toHaveTextContent('default');
-  // It says it is on, then what it does: not mistaken for a suggestion (U23).
-  expect(
-    screen.getByTitle('Careful review is on in this chat: Review carefully.'),
-  ).toHaveTextContent('Careful review');
-  await act(async () =>
-    fireEvent.click(
-      screen.getByRole('button', {
-        name: 'Remove Careful review from this chat',
-      }),
-    ),
-  );
-  expect(action).toHaveBeenCalledExactlyOnceWith('remove', 'review');
-});
-
-it("shows no remove button on a skill the chat can't drop (an agent profile's)", () => {
-  const profiled = {
-    ...composer,
-    suggestions: [],
-    active_skills: composer.active_skills.map((skill) => ({
-      ...skill,
-      source: 'thread' as const,
-      removable: false,
-    })),
-  };
-  render(
-    <ComposerSkillChips
-      composer={profiled}
-      disabled={false}
-      action={vi.fn()}
-    />,
-  );
-  expect(screen.getByLabelText('Smart Skills')).toHaveTextContent(
-    'Careful review',
-  );
-  expect(screen.queryByRole('button', { name: /Remove/ })).toBeNull();
-});
-
-function Anchored(
-  props: Omit<Parameters<typeof ComposerSkills>[0], 'children'>,
+async function openPicker(
+  props: Partial<Omit<Parameters<typeof ComposerSkills>[0], 'children'>> = {},
 ) {
-  const [open, setOpen] = useState(false);
-  return (
-    <ComposerSkills {...props} open={open} onOpenChange={setOpen}>
-      <SkillsAnchor asChild>
-        <button type="button" onClick={() => setOpen(true)}>
-          Add files and more
-        </button>
-      </SkillsAnchor>
-    </ComposerSkills>
-  );
+  const user = userEvent.setup();
+  const action = vi.fn().mockResolvedValue(undefined);
+  function Anchored() {
+    const [open, setOpen] = useState(false);
+    return (
+      <ComposerSkills
+        composer={composer}
+        disabled={false}
+        action={action}
+        {...props}
+        open={open}
+        onOpenChange={setOpen}
+      >
+        <SkillsAnchor asChild>
+          <button type="button" onClick={() => setOpen(true)}>
+            Add files and more
+          </button>
+        </SkillsAnchor>
+      </ComposerSkills>
+    );
+  }
+  render(<Anchored />);
+  await user.click(screen.getByRole('button', { name: 'Add files and more' }));
+  return { user, action, menu: within(screen.getByRole('dialog')) };
 }
 
-it('filters the picker and mutates only the current conversation', async () => {
-  const action = vi.fn().mockResolvedValue(undefined);
-  render(<Anchored composer={composer} disabled={false} action={action} />);
-  await act(async () =>
-    fireEvent.click(screen.getByRole('button', { name: 'Add files and more' })),
-  );
-  expect(
-    screen.getByRole('dialog', { name: 'Smart Skills' }),
-  ).toHaveTextContent('1 active');
-  const menu = within(screen.getByRole('dialog', { name: 'Smart Skills' }));
-  fireEvent.change(
-    menu.getByRole('textbox', { name: 'Search available skills' }),
-    {
-      target: { value: 'clear' },
-    },
-  );
-  await act(async () =>
-    fireEvent.click(menu.getByRole('button', { name: /Clear writing/ })),
-  );
-  expect(action).toHaveBeenCalledWith('activate', 'write');
+it('lists what is on first, once, and turns skills on and off', async () => {
+  const { user, action, menu } = await openPicker();
+  const on = within(menu.getByRole('group', { name: 'On in this chat' }));
+  const all = within(menu.getByRole('group', { name: 'All skills' }));
+  expect(all.queryByRole('switch', { name: 'Careful review' })).toBeNull();
 
-  await act(async () =>
-    fireEvent.click(screen.getByRole('button', { name: 'Add files and more' })),
-  );
-  await act(async () =>
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Reset Skills for this chat' }),
-    ),
-  );
-  expect(action).toHaveBeenCalledWith('reset');
+  await user.click(on.getByRole('switch', { name: 'Careful review' }));
+  expect(action).toHaveBeenLastCalledWith('remove', 'review');
+  await user.click(all.getByRole('switch', { name: 'Clear writing' }));
+  expect(action).toHaveBeenLastCalledWith('activate', 'write');
+  await user.click(menu.getByRole('button', { name: 'Reset' }));
+  expect(action).toHaveBeenLastCalledWith('reset');
+});
+
+it('searches names and what skills do', async () => {
+  const { menu } = await openPicker();
+  const box = menu.getByRole('searchbox', { name: 'Search skills' });
+  fireEvent.change(box, { target: { value: 'write clearly' } });
+  expect(menu.getAllByRole('switch')).toHaveLength(1);
+  fireEvent.change(box, { target: { value: 'nothing like it' } });
+  expect(menu.getByRole('status')).toHaveTextContent('No skills match.');
+});
+
+it("can't turn off a skill the chat's agent brings, and says where it's from", async () => {
+  const { menu } = await openPicker({
+    composer: {
+      ...composer,
+      active_skills: [{ ...composer.active_skills[0], removable: false }],
+    },
+  });
+  const kept = menu.getByRole('switch', { name: 'Careful review' });
+  expect(kept).toBeDisabled();
+  expect(kept).toHaveTextContent('From this chat’s agent');
 });
 
 it('reports unavailable libraries truthfully', async () => {
-  render(
-    <ComposerSkills
-      composer={{
-        ...composer,
-        library: { availability: 'unavailable', revision: 'unavailable' },
-      }}
-      disabled={false}
-      action={vi.fn()}
-      open
-    >
-      <SkillsAnchor asChild>
-        <button type="button">Add files and more</button>
-      </SkillsAnchor>
-    </ComposerSkills>,
-  );
-  expect(screen.getByRole('status')).toHaveTextContent(
+  const { menu } = await openPicker({
+    composer: {
+      ...composer,
+      library: { availability: 'unavailable', revision: 'unavailable' },
+    },
+  });
+  expect(menu.getByRole('status')).toHaveTextContent(
     'The Skills library is unavailable.',
   );
 });
 
 it('leads to the Skills library to find more', async () => {
-  const findMore = vi.fn();
-  render(
-    <Anchored
-      composer={composer}
-      disabled={false}
-      action={vi.fn().mockResolvedValue(undefined)}
-      onFindMore={findMore}
-    />,
-  );
-  await act(async () =>
-    fireEvent.click(screen.getByRole('button', { name: 'Add files and more' })),
-  );
-  await act(async () =>
-    fireEvent.click(screen.getByRole('button', { name: 'Find more skills' })),
-  );
-  expect(findMore).toHaveBeenCalledOnce();
-  expect(screen.queryByRole('dialog', { name: 'Smart Skills' })).toBeNull();
-});
-
-it('says what a suggested skill does, never why it matched', () => {
-  render(
-    <ComposerSkillChips
-      composer={{
-        ...composer,
-        suggestions: [
-          {
-            ...composer.suggestions[0],
-            reason: 'matched heading terms check',
-          },
-        ],
-      }}
-      disabled={false}
-      action={vi.fn()}
-    />,
-  );
-  const suggestion = screen.getByRole('button', { name: /Use Clear writing/ });
-  expect(suggestion).toHaveAttribute('title', 'Write clearly.');
-  expect(document.body.innerHTML).not.toContain('matched heading terms');
+  const onFindMore = vi.fn();
+  const { user, menu } = await openPicker({ onFindMore });
+  await user.click(menu.getByRole('button', { name: 'Find more skills' }));
+  expect(onFindMore).toHaveBeenCalledOnce();
+  expect(screen.queryByRole('dialog')).toBeNull();
 });

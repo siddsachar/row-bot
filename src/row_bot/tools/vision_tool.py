@@ -260,6 +260,20 @@ def _analyze_image(
     return with_approval(line, _get_vision_service().capture_and_analyze(question, source=source))
 
 
+def pictures_unseen() -> str:
+    """What a result says in place of "look at it with analyze_image" where that can't be done; empty where it can.
+
+    It can't when this run isn't offered analyze_image (a helper or a headless run with fewer tools, Vision switched
+    off), or when Vision says itself that it can't see.
+    """
+    from row_bot.agent import tool_offered
+
+    why = "" if tool_offered("analyze_image", parent="vision") else "analyze_image isn't available"
+    why = why or _get_vision_service().cannot_see().rstrip(".")
+    return (f"Pictures can't be looked at here ({why}). Nobody has seen what they show, so say that wasn't checked and "
+            "claim nothing about how it looks") if why else ""
+
+
 # ── Registration ─────────────────────────────────────────────────────────────
 
 class VisionTool(BaseTool):

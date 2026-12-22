@@ -33,6 +33,7 @@ BLOCKING = {
     "cleanup_incomplete": ("attention", "retry"),
     "source_removed": ("attention", "fix"),
     "source_blocked": ("attention", "fix"),
+    "package_unreadable": ("attention", "fix"),
     "package_failed": ("attention", "fix"),
     "included_attention": ("attention", "fix"),
     "missing_runtime": ("needs_runtime", "install_runtime"),
@@ -320,13 +321,13 @@ def _static(validate: Callable[[], None]) -> tuple[list[dict], list[dict]]:
                 blockers=[blocker("source_blocked", blocked)] if blocked else [], app=app,
                 **({"attributions": [featured_attribution(featured)], "publisher": featured["publisher"]} if featured else {})))
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        errors.append({"source": "skills", "status": "error", "message": "The skill inventory is unavailable; other integrations remain available.", "fetched_at": None})
+        errors.append({"source": "skills", "status": "error", "message": "Row-Bot couldn't read your skills, so they aren't listed.", "fetched_at": None})
     try:
         for plugin in plugin_commands.read_integration_packages(validate=validate):
             if plugin["installed"] or plugin.get("retained"):
                 rows.append(_package(plugin, validate))
     except (OSError, ValueError, KeyError, TypeError):
-        errors.append({"source": "plugins", "status": "error", "message": "The package inventory is unavailable; other integrations remain available.", "fetched_at": None})
+        errors.append({"source": "plugins", "status": "error", "message": "Row-Bot couldn't read your packages, so they aren't listed.", "fetched_at": None})
     try:
         from row_bot.application.capability_configuration_controls import _revision, _server_id
         saved = config.read_saved_configuration()
@@ -337,7 +338,7 @@ def _static(validate: Callable[[], None]) -> tuple[list[dict], list[dict]]:
                 target={"kind": "standalone"}, source_url=public_url(source.get("url")),
                 app=_app(_mcp_refs(cfg)), _mcp={"name": name, "cfg": cfg, "active": saved.document.get("enabled") is True}))
     except (OSError, ValueError, KeyError, TypeError):
-        errors.append({"source": "mcp", "status": "error", "message": "The MCP inventory is unavailable; other integrations remain available.", "fetched_at": None})
+        errors.append({"source": "mcp", "status": "error", "message": "Row-Bot couldn't read your connections, so they aren't listed.", "fetched_at": None})
     return rows, errors
 
 
@@ -354,13 +355,15 @@ def _package(plugin: dict, validate: Callable[[], None]) -> dict:
     app = _app(apps.repository_refs(plugin.get("source_identity", "")))
     blockers = []
     for item in plugin.get("diagnostics", [])[:16]:
-        code = "source_removed" if item.get("component") == "source" else "diagnostic"
+        code = {"source": "source_removed", "unreadable": "package_unreadable"}.get(str(item.get("component")), "diagnostic")
         blockers.append(blocker(code, str(item.get("message", item.get("reason", "Unsupported component")))))
     if plugin.get("capabilities", {}).get("enable", {}).get("code") == "package_source_removed":
         blockers.append(blocker("source_removed"))
     if plugin.get("publication_pending"):
         blockers.append(blocker("change_unconfirmed", "Check the interrupted package operation before making another change."))
-    if plugin.get("health") in {"failed", "error", "load_failed"}:
+    if any(item["code"] == "package_unreadable" for item in blockers):
+        pass  # It says what to do; "failed to load" would add nothing.
+    elif plugin.get("health") in {"failed", "error", "load_failed"}:
         blockers.append(blocker("package_failed"))
     elif plugin["installed"] and (not plugin.get("setup_complete") or plugin.get("health") != "passed"):
         blockers.append(blocker("package_setup"))

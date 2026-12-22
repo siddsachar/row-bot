@@ -1,4 +1,5 @@
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -525,8 +526,8 @@ it('Voice says what runs where: this computer, or only the speech model on the R
     ),
   ).toBeVisible();
   expect(
-    screen.getByText(
-      'Downloads once from Hugging Face (Systran), then runs on your server.',
+    within(screen.getByRole('region', { name: 'Set up voice' })).getByText(
+      'Each downloads once to your Row-Bot server at PikaPods.',
     ),
   ).toBeVisible();
   expect(document.body).not.toHaveTextContent(/private|offline/);
@@ -549,11 +550,18 @@ it('renders real voice controls without probing a device or provider', async () 
   expect(
     screen.getAllByRole('option', { name: 'Whisper · on this computer' }),
   ).toHaveLength(2);
-  // The speech model isn't downloaded here: the header says what to do, not that it's ready.
+  // The speech model isn't downloaded here: the header says what to do, and Set up voice is the one place to install.
   expect(
     screen.getByText('Download the speech model to talk on this computer'),
   ).toBeVisible();
+  // The size is picked under Speech models; Set up voice is the one place to install it.
   expect(screen.getByLabelText('Speech model')).toHaveValue('base');
+  expect(
+    screen.getByText('Set up voice, above, installs the size picked here.'),
+  ).toBeVisible();
+  expect(
+    screen.getAllByRole('button', { name: /^Install Whisper/ }),
+  ).toHaveLength(1);
   // Listen with offers speech-to-text only: OpenAI Realtime is Live voice's.
   expect(
     within(screen.getByLabelText('Listen with'))
@@ -571,13 +579,22 @@ it('renders real voice controls without probing a device or provider', async () 
     ),
   ).toBeVisible();
   expect(screen.getByLabelText('Voice')).toHaveValue('af_heart');
-  expect(screen.getByLabelText('Speech speed')).toHaveValue(1);
+  // Speech speed in steps, Normal at 1.
+  const speed = screen.getByRole('radiogroup', { name: 'Speech speed' });
+  expect(within(speed).getByRole('radio', { name: 'Normal' })).toBeChecked();
+  expect(
+    within(speed)
+      .getAllByRole('radio')
+      .map((radio) => radio.textContent),
+  ).toEqual(['0.75×', 'Normal', '1.25×', '1.5×']);
   expect(screen.queryByLabelText('Read replies aloud')).toBeNull();
   expect(screen.queryByLabelText('Auto-speak voice responses')).toBeNull();
   fireEvent.click(screen.getByText('Advanced'));
-  expect(screen.getByText('Whisper base')).toBeVisible();
-  expect(screen.getByText('SenseVoice')).toBeVisible();
+  // Advanced lists what is downloaded, to remove: Kokoro here, not the Whisper still to install.
   expect(screen.getByText('Kokoro')).toBeVisible();
+  expect(screen.queryByText('Whisper base')).toBeNull();
+  // SenseVoice, not installed, is a model row like Moonshine's.
+  expect(screen.getByText('SenseVoice Small')).toBeVisible();
   // Live voice: each front's price, who hears the audio, and whether its key is saved.
   expect(screen.getByText('Key saved')).toBeVisible();
   expect(screen.getByText('Needs your Google API key')).toBeVisible();
@@ -586,7 +603,6 @@ it('renders real voice controls without probing a device or provider', async () 
       /About \$0\.02 a minute \(Google’s prices, 22 Nov 2026\)\. Your voice, the chat’s recent messages, the agent profile’s name and a few related memories go to Google \(no memories in an incognito chat\)\./,
     ),
   ).toBeVisible();
-  expect(screen.getAllByText(/Not checked/).length).toBeGreaterThan(0);
   expect(
     screen.queryByRole('button', {
       name: /OpenAI Realtime API key/,
@@ -635,9 +651,9 @@ it('keeps OpenAI Realtime’s voice under Live voice and hides uninstalled local
     ).getByRole('radio', { name: 'Balanced' }),
   ).toBeChecked();
   expect(screen.getByLabelText('Realtime voice')).toHaveValue('alloy');
-  // Kokoro's install is a text action in the Read aloud row's status line.
-  expect(screen.getByText('Kokoro isn’t installed yet')).toBeVisible();
-  expect(screen.getByText('Kokoro voice')).toBeVisible();
+  // Kokoro's install waits in Set up voice at the top, not in Read aloud.
+  const setup = screen.getByRole('region', { name: 'Set up voice' });
+  expect(within(setup).getByText('Voice')).toBeVisible();
   expect(screen.queryByLabelText('Speech speed')).toBeNull();
   const install = screen.getByRole('button', { name: 'Install Kokoro TTS' });
   expect(install).toHaveTextContent('Install');
@@ -650,6 +666,51 @@ it('keeps OpenAI Realtime’s voice under Live voice and hides uninstalled local
     }),
     expect.any(AbortSignal),
   );
+});
+
+it('Set up voice installs what Talk and Read aloud still need, then goes away (audit #1)', () => {
+  mutation.page = 'voice';
+  const voice = (whisper: boolean, kokoro: boolean) => (
+    <MemoryRouter>
+      <VoiceSnapshotPanel
+        snapshot={{
+          ...snapshot.voice,
+          local: { ...snapshot.voice.local, whisper_installed: whisper },
+          tts: { ...snapshot.voice.tts, installed: kokoro },
+        }}
+        conversationId="conversation-a"
+        mutation={mutation}
+      />
+    </MemoryRouter>
+  );
+  const view = render(voice(false, false));
+  const setup = screen.getByRole('region', { name: 'Set up voice' });
+  // One place to install both, and not again further down.
+  expect(
+    within(setup).getByRole('button', { name: /^Install Whisper/ }),
+  ).toBeVisible();
+  expect(
+    screen.getAllByRole('button', { name: /^Install Whisper/ }),
+  ).toHaveLength(1);
+  expect(
+    screen.getAllByRole('button', { name: 'Install Kokoro TTS' }),
+  ).toHaveLength(1);
+  fireEvent.click(
+    within(setup).getByRole('button', { name: /^Install Whisper/ }),
+  );
+  expect(mutation.review).toHaveBeenCalledWith(
+    expect.objectContaining({ page: 'voice', field: 'whisper.install' }),
+    expect.any(AbortSignal),
+  );
+  view.rerender(voice(true, false));
+  expect(
+    within(screen.getByRole('region', { name: 'Set up voice' })).queryByRole(
+      'button',
+      { name: /^Install Whisper/ },
+    ),
+  ).toBeNull();
+  view.rerender(voice(true, true));
+  expect(screen.queryByRole('region', { name: 'Set up voice' })).toBeNull();
 });
 
 function renderVoiceWith(speechTest: (signal: AbortSignal) => Promise<Blob>) {
@@ -1006,6 +1067,98 @@ it('walks computer use from Turn on to Install to Check, then shows the switch',
   expect(done).toHaveBeenCalledTimes(1);
 });
 
+it('a Mac step finished by Restart leaves the chat to Row-Bot, which carries it on once', () => {
+  mutation.page = 'system';
+  const done = vi.fn();
+  const step = (
+    patch: Partial<SettingsSnapshot['system']['computer_use']>,
+    chat = 'chat-waiting',
+  ) => (
+    <ComputerUseSetup
+      computer={{
+        ...snapshot.system.computer_use,
+        platform: 'macos',
+        enabled: true,
+        ...patch,
+      }}
+      mutation={mutation}
+      onDone={done}
+      conversationId={chat}
+    />
+  );
+  const finishing = {
+    runtime_state: 'permission_missing',
+    mac_permissions: {
+      accessibility: true,
+      screen_recording: true,
+      restart_needed: true,
+      asked: true,
+      can_restart: true,
+      other_copy: '',
+    },
+  } as const;
+  // Restart to finish: Row-Bot itself carries the chat on after the restart.
+  const view = render(step(finishing));
+  view.rerender(step({ runtime_state: 'ready', mac_permissions: null }));
+  expect(done).not.toHaveBeenCalled();
+  view.unmount();
+  // No restart needed any more (Check passed): the card carries the chat on.
+  const again = render(step(finishing));
+  again.rerender(
+    step({
+      ...finishing,
+      mac_permissions: { ...finishing.mac_permissions, restart_needed: false },
+    }),
+  );
+  again.rerender(step({ runtime_state: 'ready', mac_permissions: null }));
+  expect(done).toHaveBeenCalledTimes(1);
+});
+
+it('ticks the check Row-Bot runs after a restart, and leaves the chat to Row-Bot', async () => {
+  vi.useFakeTimers();
+  try {
+    mutation.page = 'system';
+    const done = vi.fn();
+    const waiting = {
+      ...snapshot.system.computer_use,
+      platform: 'macos' as const,
+      enabled: true,
+      runtime_state: 'degraded',
+    };
+    const checked = {
+      ...snapshot,
+      system: {
+        ...snapshot.system,
+        computer_use: { ...waiting, runtime_state: 'ready' },
+      },
+    };
+    mutation.refreshSnapshot = vi.fn(async () => checked);
+    function Live() {
+      const [current, setCurrent] = useState(waiting);
+      return (
+        <ComputerUseSetup
+          computer={current}
+          mutation={{
+            ...mutation,
+            onSnapshot: (next) =>
+              setCurrent(next.system.computer_use as typeof waiting),
+          }}
+          onDone={done}
+          conversationId="chat-waiting"
+        />
+      );
+    }
+    render(<Live />);
+    expect(screen.getByRole('button', { name: 'Check setup' })).toBeVisible();
+    await act(() => vi.advanceTimersByTimeAsync(2000));
+    expect(screen.getByRole('switch', { name: 'Computer use' })).toBeChecked();
+    // Row-Bot carries the chat on after the restart: the card doesn't as well.
+    expect(done).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it('calls nothing when computer use was already set up as the steps open', () => {
   mutation.page = 'system';
   const done = vi.fn();
@@ -1120,6 +1273,218 @@ it('runs Computer Use diagnostics only after the explicit click', async () => {
   ).toBeVisible();
 });
 
+it.each([
+  ['Kokoro', 'Install Kokoro TTS', 'Downloading Kokoro…'],
+  ['SenseVoice', 'Install SenseVoice Small', 'Downloading…'],
+  ['Cua Driver', 'Install Cua Driver', 'Installing Cua Driver…'],
+])(
+  'the %s install says what it does until it is done, and runs once however often it is pressed',
+  async (what, name, words) => {
+    let finish = () => {};
+    const run = mutation.execute;
+    mutation.execute = vi.fn(async (...sent: Parameters<typeof run>) => {
+      await new Promise<void>((resolve) => (finish = resolve));
+      return run(...sent);
+    });
+    if (what === 'Cua Driver') {
+      mutation.page = 'system';
+      render(
+        <SystemSnapshotPanel
+          snapshot={systemWithComputer({
+            enabled: true,
+            runtime_state: 'not_installed',
+          })}
+          mutation={mutation}
+        />,
+      );
+      openSetup();
+    } else
+      render(
+        <MemoryRouter>
+          <VoiceSnapshotPanel
+            snapshot={{
+              ...snapshot.voice,
+              tts: { ...snapshot.voice.tts, installed: false },
+            }}
+            conversationId="conversation-a"
+            mutation={mutation}
+          />
+        </MemoryRouter>,
+      );
+    const install = screen.getByRole('button', { name });
+    fireEvent.click(install);
+    fireEvent.click(install);
+    await waitFor(() => expect(mutation.execute).toHaveBeenCalledTimes(1));
+    const busy = screen.getByRole('button', { name: words });
+    expect(busy).toBeDisabled();
+    fireEvent.click(busy);
+    // Nothing is in doubt yet, so there is nothing to check.
+    expect(screen.queryByRole('button', { name: /^Check/ })).toBeNull();
+    await act(async () => finish());
+    expect(await screen.findByText(`${name}: done.`)).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Check again' })).toBeNull();
+    expect(mutation.review).toHaveBeenCalledTimes(1);
+    expect(mutation.execute).toHaveBeenCalledTimes(1);
+  },
+);
+
+const voicePanel = () => (
+  <MemoryRouter>
+    <VoiceSnapshotPanel
+      snapshot={{
+        ...snapshot.voice,
+        tts: { ...snapshot.voice.tts, installed: false },
+      }}
+      conversationId="conversation-a"
+      mutation={mutation}
+    />
+  </MemoryRouter>
+);
+const kokoroAt = (done_bytes: number, running = true) => ({
+  schema_version: 1 as const,
+  downloads: [
+    {
+      field: 'tts.install' as const,
+      total_bytes: 205_679_185,
+      done_bytes,
+      running,
+    },
+  ],
+});
+
+it('a voice download shows how far it is, then that it is finishing (N19)', async () => {
+  let finish = () => {};
+  const run = mutation.execute;
+  let now = kokoroAt(0, false);
+  mutation.downloads = vi.fn(async () => now);
+  mutation.execute = vi.fn(async (...sent: Parameters<typeof run>) => {
+    now = kokoroAt(88_500_000);
+    await new Promise<void>((resolve) => (finish = resolve));
+    now = kokoroAt(0, false);
+    return run(...sent);
+  });
+  render(voicePanel());
+  fireEvent.click(screen.getByRole('button', { name: 'Install Kokoro TTS' }));
+  expect(
+    await screen.findByText('43% of 206 MB', undefined, { timeout: 3000 }),
+  ).toBeVisible();
+  expect(
+    screen.getByRole('progressbar', { name: 'Downloading Kokoro…' }),
+  ).toHaveAttribute('value', '43');
+  expect(screen.queryByRole('button', { name: /Kokoro/ })).toBeNull();
+  now = kokoroAt(205_679_185);
+  expect(
+    await screen.findByText('Finishing…', undefined, { timeout: 3000 }),
+  ).toBeVisible();
+  await act(async () => finish());
+  expect(await screen.findByText('Install Kokoro TTS: done.')).toBeVisible();
+  await waitFor(() => expect(screen.queryByRole('progressbar')).toBeNull());
+});
+
+it('a download another page started shows here too, and Settings reads the result (N19)', async () => {
+  let now = kokoroAt(20_567_919);
+  mutation.downloads = vi.fn(async () => now);
+  mutation.refreshSnapshot = vi.fn(async () => ({
+    ...snapshot,
+    revision: 'settings-after',
+  }));
+  render(voicePanel());
+  expect(await screen.findByText('10% of 206 MB')).toBeVisible();
+  now = kokoroAt(0, false);
+  await waitFor(
+    () =>
+      expect(mutation.onSnapshot).toHaveBeenCalledWith(
+        expect.objectContaining({ revision: 'settings-after' }),
+      ),
+    { timeout: 3000 },
+  );
+  expect(mutation.refreshSnapshot).toHaveBeenCalledTimes(1);
+  expect(mutation.execute).not.toHaveBeenCalled();
+});
+
+it('Cua Driver says its size before Install, and that it can take a minute when nothing tells how far (N19)', async () => {
+  mutation.page = 'system';
+  const panel = () => (
+    <SystemSnapshotPanel
+      snapshot={systemWithComputer({
+        enabled: true,
+        runtime_state: 'not_installed',
+      })}
+      mutation={mutation}
+    />
+  );
+  mutation.downloads = vi.fn(async () => ({
+    schema_version: 1 as const,
+    downloads: [
+      {
+        field: 'computer_use.install' as const,
+        total_bytes: 27_036_874,
+        done_bytes: 0,
+        running: false,
+      },
+    ],
+  }));
+  const { unmount } = render(panel());
+  openSetup();
+  expect(await screen.findByText('27 MB download')).toBeVisible();
+  expect(mutation.execute).not.toHaveBeenCalled();
+  unmount();
+
+  mutation.downloads = undefined;
+  mutation.execute = vi.fn(
+    () => new Promise<SettingsMutationReceipt>(() => {}),
+  );
+  render(panel());
+  openSetup();
+  fireEvent.click(screen.getByRole('button', { name: 'Install Cua Driver' }));
+  expect(await screen.findByText('This can take a minute.')).toBeVisible();
+  expect(screen.queryByRole('progressbar')).toBeNull();
+});
+
+it('an install whose answer was lost can only be checked, never sent again', async () => {
+  let lose = () => {};
+  mutation.execute = vi.fn(
+    () =>
+      new Promise<SettingsMutationReceipt>((_, reject) => {
+        lose = () => reject(new Error('synthetic response lost'));
+      }),
+  );
+  mutation.receipt = vi.fn(
+    async (commandId): Promise<SettingsMutationReceipt> => ({
+      command_id: commandId,
+      status: 'completed',
+      settings_revision: 'settings-b',
+      snapshot: { ...snapshot, revision: 'settings-b' },
+    }),
+  );
+  render(
+    <MemoryRouter>
+      <VoiceSnapshotPanel
+        snapshot={{
+          ...snapshot.voice,
+          tts: { ...snapshot.voice.tts, installed: false },
+        }}
+        conversationId="conversation-a"
+        mutation={mutation}
+      />
+    </MemoryRouter>,
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Install Kokoro TTS' }));
+  await screen.findByRole('button', { name: 'Downloading Kokoro…' });
+  await waitFor(() => expect(mutation.execute).toHaveBeenCalledTimes(1));
+  await act(async () => lose());
+  const check = await screen.findByRole('button', { name: 'Check again' });
+  expect(screen.queryByRole('button', { name: /Kokoro/ })).toBeNull();
+  fireEvent.click(check);
+  expect(
+    await screen.findByText('Install Kokoro TTS confirmed.'),
+  ).toBeVisible();
+  expect(mutation.receipt).toHaveBeenCalledWith(
+    vi.mocked(mutation.execute).mock.calls[0][2],
+  );
+  expect(mutation.execute).toHaveBeenCalledTimes(1);
+});
+
 it('says a failed Computer Use install failed, and what to do (B377)', async () => {
   mutation.page = 'system';
   mutation.execute = vi.fn(async (_request, _review, commandId) => ({
@@ -1165,18 +1530,22 @@ it('sets up Computer Use from another device, leaving its screen actions to the 
       mutation={mutation}
     />
   );
-  const view = render(away('permission_missing'));
+  const view = render(away('degraded'));
   openSetup();
   // Every signed-in device has the owner's authority over its setup.
   expect(screen.getByRole('button', { name: 'Check setup' })).toBeVisible();
-  // The macOS panes open on that computer's own screen.
+  view.rerender(away('permission_missing'));
+  // The macOS permissions are switched on at the Mac's own screen.
   expect(
-    screen.getByText(
-      /The macOS privacy settings open on the computer Row-Bot runs on/,
-    ),
+    screen.getByText(/Allow Row-Bot on the Mac it runs on, in the Row-Bot app/),
   ).toBeVisible();
   expect(
     screen.queryByRole('button', { name: 'Open Accessibility settings' }),
+  ).toBeNull();
+  expect(
+    screen.queryByRole('button', {
+      name: "Ask macOS for Row-Bot's permissions",
+    }),
   ).toBeNull();
   view.rerender(away('ready'));
   expect(screen.getByRole('switch', { name: 'Computer use' })).toBeVisible();
@@ -1276,41 +1645,235 @@ it('requires confirmation only for removing the managed Computer Use runtime', a
   );
 });
 
-it('offers one-click macOS permission recovery only on the local Mac host', async () => {
+const macPermissions = (
+  patch: Partial<
+    NonNullable<SettingsSnapshot['system']['computer_use']['mac_permissions']>
+  > = {},
+) => ({
+  accessibility: false,
+  screen_recording: false,
+  restart_needed: false,
+  asked: false,
+  can_restart: true,
+  other_copy: '',
+  ...patch,
+});
+
+it('asks macOS for each missing permission on its own, until it is on', async () => {
   mutation.page = 'system';
-  const view = render(
-    <SystemSnapshotPanel
-      snapshot={systemWithComputer({
+  const mac = (
+    permissions: ReturnType<typeof macPermissions>,
+    platform: 'macos' | 'windows' = 'macos',
+  ) => (
+    <ComputerUseSetup
+      computer={{
+        ...snapshot.system.computer_use,
+        platform,
         enabled: true,
         runtime_state: 'permission_missing',
-      })}
+        mac_permissions: permissions,
+      }}
       mutation={mutation}
-    />,
+    />
   );
-  openSetup();
+  const view = render(mac(macPermissions()));
   expect(
-    screen.queryByRole('button', { name: 'Open Accessibility settings' }),
-  ).toBeNull();
-  view.rerender(
-    <SystemSnapshotPanel
-      snapshot={systemWithComputer({
-        platform: 'macos',
-        enabled: true,
-        runtime_state: 'permission_missing',
-      })}
-      mutation={mutation}
-    />,
-  );
+    screen.getByRole('heading', { name: 'Allow on this Mac' }),
+  ).toBeVisible();
+  expect(screen.getByRole('status')).toHaveTextContent('0 of 2 allowed');
+  expect(mutation.review).not.toHaveBeenCalled();
   fireEvent.click(
-    screen.getByRole('button', { name: 'Open Accessibility settings' }),
+    screen.getByRole('button', { name: 'Allow Screen Recording' }),
+  );
+  await waitFor(() => expect(mutation.execute).toHaveBeenCalledTimes(1));
+  expect(mutation.execute).toHaveBeenCalledWith(
+    expect.objectContaining({
+      field: 'computer_use.ask_screen_recording',
+      value: true,
+    }),
+    expect.anything(),
+    expect.any(String),
+  );
+  // One is on: its row has nothing left to press. The other was denied, and can still be asked for.
+  view.rerender(mac(macPermissions({ asked: true, accessibility: true })));
+  expect(
+    screen.getByText('1 of 2 allowed', { selector: '[role="status"]' }),
+  ).toBeVisible();
+  expect(
+    screen.queryByRole('button', { name: 'Allow Accessibility' }),
+  ).toBeNull();
+  fireEvent.click(
+    await screen.findByRole('button', { name: 'Allow Screen Recording' }),
+  );
+  await waitFor(() => expect(mutation.execute).toHaveBeenCalledTimes(2));
+  // On in the list but not here: macOS gave it to another copy with the same id.
+  view.rerender(
+    mac(
+      macPermissions({
+        asked: true,
+        accessibility: true,
+        other_copy: '/Applications/Row-Bot.app',
+      }),
+    ),
+  );
+  expect(
+    screen.getByText(/macOS gave it to another copy of Row-Bot/),
+  ).toHaveTextContent('/Applications/Row-Bot.app');
+  // Row-Bot missing from a list: the app, to drag in from Finder.
+  fireEvent.click(screen.getByText('Row-Bot isn’t in the list?'));
+  fireEvent.click(
+    screen.getByRole('button', { name: 'Show Row-Bot in Finder' }),
   );
   await waitFor(() =>
     expect(mutation.execute).toHaveBeenCalledWith(
-      expect.objectContaining({ field: 'computer_use.open_accessibility' }),
+      expect.objectContaining({ field: 'computer_use.show_app' }),
       expect.anything(),
       expect.any(String),
     ),
   );
+  // Windows needs no permissions: no Mac step at all.
+  view.rerender(mac(macPermissions(), 'windows'));
+  expect(
+    screen.queryByRole('heading', { name: 'Allow on this Mac' }),
+  ).toBeNull();
+  expect(screen.queryByRole('status')).toBeNull();
+});
+
+it('ticks each Mac permission as it lands, looking only while it is shown', async () => {
+  vi.useFakeTimers();
+  let hidden = false;
+  const visibility = vi
+    .spyOn(document, 'visibilityState', 'get')
+    .mockImplementation(() => (hidden ? 'hidden' : 'visible'));
+  try {
+    mutation.page = 'system';
+    const computer: SettingsSnapshot['system']['computer_use'] = {
+      ...snapshot.system.computer_use,
+      platform: 'macos',
+      enabled: true,
+      runtime_state: 'permission_missing',
+      mac_permissions: macPermissions({ asked: true }),
+    };
+    let landed = {
+      ...snapshot,
+      system: {
+        ...snapshot.system,
+        computer_use: {
+          ...computer,
+          mac_permissions: macPermissions({ asked: true, accessibility: true }),
+        },
+      },
+    };
+    mutation.refreshSnapshot = vi.fn(async () => landed);
+    function Live() {
+      const [current, setCurrent] = useState(computer);
+      return (
+        <ComputerUseSetup
+          computer={current}
+          mutation={{
+            ...mutation,
+            onSnapshot: (next) => setCurrent(next.system.computer_use),
+          }}
+        />
+      );
+    }
+    render(<Live />);
+    expect(screen.getByRole('status')).toHaveTextContent('0 of 2 allowed');
+    expect(screen.queryByRole('button', { name: 'Check setup' })).toBeNull();
+    await act(() => vi.advanceTimersByTimeAsync(2000));
+    expect(mutation.refreshSnapshot).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('status')).toHaveTextContent('1 of 2 allowed');
+    // Hidden, it doesn't look; shown again, it does.
+    hidden = true;
+    act(() => document.dispatchEvent(new Event('visibilitychange')));
+    await act(() => vi.advanceTimersByTimeAsync(6000));
+    expect(mutation.refreshSnapshot).toHaveBeenCalledTimes(1);
+    hidden = false;
+    act(() => document.dispatchEvent(new Event('visibilitychange')));
+    landed = {
+      ...landed,
+      system: {
+        ...landed.system,
+        computer_use: {
+          ...computer,
+          mac_permissions: macPermissions({
+            asked: true,
+            accessibility: true,
+            screen_recording: true,
+            restart_needed: true,
+          }),
+        },
+      },
+    };
+    await act(() => vi.advanceTimersByTimeAsync(2000));
+    expect(mutation.refreshSnapshot).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole('status')).toHaveTextContent('2 of 2 allowed');
+    // Both allowed: nothing left to look for.
+    await act(() => vi.advanceTimersByTimeAsync(6000));
+    expect(mutation.refreshSnapshot).toHaveBeenCalledTimes(2);
+  } finally {
+    visibility.mockRestore();
+    vi.useRealTimers();
+  }
+});
+
+it('restarts Row-Bot to finish the permissions, naming the chat that waits', async () => {
+  mutation.page = 'system';
+  const step = (permissions: ReturnType<typeof macPermissions>) => (
+    <ComputerUseSetup
+      computer={{
+        ...snapshot.system.computer_use,
+        platform: 'macos',
+        enabled: true,
+        runtime_state: 'permission_missing',
+        mac_permissions: permissions,
+      }}
+      mutation={mutation}
+      conversationId="chat-waiting"
+    />
+  );
+  const restart = macPermissions({
+    asked: true,
+    accessibility: true,
+    screen_recording: true,
+    restart_needed: true,
+  });
+  // Accessibility still off: the restart waits for it, so the chat can carry on after.
+  const view = render(step({ ...restart, accessibility: false }));
+  expect(
+    screen.queryByRole('button', { name: 'Restart Row-Bot to finish' }),
+  ).toBeNull();
+  view.rerender(step(restart));
+  expect(screen.getByRole('status')).toHaveTextContent('2 of 2 allowed');
+  // Both are in their lists: nothing left to drag in.
+  expect(screen.queryByText('Row-Bot isn’t in the list?')).toBeNull();
+  expect(screen.getByText(/Your chat carries on after it/)).toBeVisible();
+  fireEvent.click(
+    screen.getByRole('button', { name: 'Restart Row-Bot to finish' }),
+  );
+  await waitFor(() =>
+    expect(mutation.execute).toHaveBeenCalledWith(
+      expect.objectContaining({
+        field: 'computer_use.restart',
+        value: 'chat-waiting',
+      }),
+      expect.anything(),
+      expect.any(String),
+    ),
+  );
+  // Both on with nothing to restart for, and something still waiting: Check is the way on.
+  view.rerender(step({ ...restart, restart_needed: false }));
+  expect(
+    screen.queryByRole('button', { name: 'Restart Row-Bot to finish' }),
+  ).toBeNull();
+  expect(screen.getByText(/Both permissions are on/)).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Check setup' })).toBeVisible();
+  // Run from source, nothing would start Row-Bot again: the person does.
+  view.rerender(step({ ...restart, can_restart: false }));
+  expect(
+    screen.queryByRole('button', { name: 'Restart Row-Bot to finish' }),
+  ).toBeNull();
+  expect(screen.getByText(/quit it and open it again/)).toBeVisible();
 });
 
 it('says the browser runtime is installed once it is, and offers Install only before', () => {
@@ -1514,13 +2077,7 @@ it('recovers an interrupted tunnel command from its original receipt after remou
   mutation.execute = vi.fn(async () => {
     throw new Error('synthetic response lost');
   });
-  mutation.receipt = vi.fn(async (commandId) => ({
-    command_id: commandId,
-    status: 'partial' as const,
-    code: 'settings_save_unconfirmed',
-    settings_revision: null,
-    snapshot: null,
-  }));
+  mutation.receipt = vi.fn().mockRejectedValue({ code: 'operation_cut_short' });
   mutation.refreshSnapshot = vi.fn(async () => snapshot);
   const first = render(
     <SystemSnapshotPanel
@@ -1554,22 +2111,9 @@ it('recovers an interrupted tunnel command from its original receipt after remou
   ).toBeInTheDocument();
   expect(vi.mocked(mutation.review).mock.calls.length).toBe(priorReviews);
   fireEvent.click(screen.getByRole('button', { name: 'Check again' }));
-  expect(
-    await screen.findByRole('button', { name: 'Inspect current tunnel state' }),
-  ).toBeInTheDocument();
-  fireEvent.click(
-    screen.getByRole('button', { name: 'Inspect current tunnel state' }),
-  );
-  expect(
-    await screen.findByRole('button', { name: 'Try another tunnel action' }),
-  ).toBeInTheDocument();
-  expect(
-    screen.getByText(/Current saved restart choice: disabled/),
-  ).toBeInTheDocument();
+  expect(await screen.findByText(/This was cut short/)).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Check again' })).toBeNull();
   expect(mutation.refreshSnapshot).toHaveBeenCalledTimes(1);
-  fireEvent.click(
-    screen.getByRole('button', { name: 'Try another tunnel action' }),
-  );
   expect(
     screen.getByRole('button', { name: 'Start public link' }),
   ).toBeInTheDocument();
@@ -1708,6 +2252,23 @@ it('checks the original receipt instead of replaying an uncertain save', async (
   expect(execute).toHaveBeenCalledTimes(1);
   expect(mutation.onSnapshot).toHaveBeenCalledWith(
     expect.objectContaining({ revision: 'settings-b' }),
+  );
+});
+
+it('stops waiting for a save that was cut short and shows what is saved now', async () => {
+  mutation.execute = vi.fn().mockRejectedValue({ code: 'operation_uncertain' });
+  mutation.receipt = vi.fn().mockRejectedValue({ code: 'operation_cut_short' });
+  mutation.refreshSnapshot = vi.fn(async () => snapshot);
+  renderSetting('system');
+  const field = screen.getByLabelText('Blocked commands');
+  fireEvent.change(field, { target: { value: 'medium' } });
+  fireEvent.keyDown(field, { key: 'Enter' });
+  fireEvent.click(await screen.findByRole('button', { name: 'Check again' }));
+  expect(await screen.findByText(/This was cut short/)).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Check again' })).toBeNull();
+  expect(screen.getByLabelText('Blocked commands')).toBeEnabled();
+  await waitFor(() =>
+    expect(mutation.onSnapshot).toHaveBeenCalledWith(snapshot),
   );
 });
 
@@ -1878,12 +2439,19 @@ it('renders System, Tracker, Accounts, and Utilities controls from one snapshot'
     'type',
     'password',
   );
-  expect(screen.getByLabelText('Gmail access')).toBeChecked();
-  expect(screen.getByLabelText('Calendar access')).not.toBeChecked();
+  // What Row-Bot may do in Google comes once Google is connected.
+  expect(screen.queryByLabelText('Gmail access')).not.toBeInTheDocument();
   expect(accounts.container.textContent).not.toMatch(
     /[A-Z]:\\|\/Users\/|\/home\//,
   );
-  expect(screen.getByText('Google sign-in file')).toBeVisible();
+  // Google's guide starts at Google's Quick setup for personal use (G1).
+  fireEvent.click(screen.getByText('How to set up Google'));
+  expect(
+    screen.getByRole('link', { name: /Open Quick setup/ }),
+  ).toHaveAttribute(
+    'href',
+    expect.stringContaining('/auth/overview/personal?'),
+  );
   fireEvent.click(
     screen.getByRole('button', { name: 'Choose x access actions' }),
   );
@@ -1994,6 +2562,141 @@ it('updates the Accounts header after Check without reloading the page (B263)', 
   expect(refreshSnapshot).toHaveBeenCalledTimes(1);
 });
 
+it('the search model says its size, then how far its download is (N28)', async () => {
+  let finish = () => {};
+  const run = mutation.execute;
+  const at = (done_bytes: number, running: boolean) => ({
+    schema_version: 1 as const,
+    downloads: [
+      {
+        field: 'local_model.download' as const,
+        total_bytes: 671_401_370,
+        done_bytes,
+        running,
+      },
+    ],
+  });
+  let now = at(0, false);
+  mutation.page = 'documents';
+  mutation.downloads = vi.fn(async () => now);
+  mutation.execute = vi.fn(async (...sent: Parameters<typeof run>) => {
+    now = at(335_700_685, true);
+    await new Promise<void>((resolve) => (finish = resolve));
+    now = at(0, false);
+    return run(...sent);
+  });
+  render(
+    <DocumentEmbeddingSnapshot
+      snapshot={{
+        ...snapshot.documents,
+        local_runtime: { state: 'missing', detail: 'Not downloaded.' },
+      }}
+      mutation={mutation}
+    />,
+  );
+  fireEvent.click(screen.getByText('Advanced'));
+  expect(await screen.findByText('671 MB download')).toBeVisible();
+  fireEvent.click(
+    screen.getByRole('button', { name: 'download search model' }),
+  );
+  expect(
+    await screen.findByText('50% of 671 MB', undefined, { timeout: 3000 }),
+  ).toBeVisible();
+  await act(async () => finish());
+  expect(await screen.findByText('download search model: done.')).toBeVisible();
+});
+
+it.each([
+  ['missing', ['Download']],
+  ['loading', []],
+  ['failed', ['Retry', 'Repair']],
+  ['cached', ['Repair']],
+  ['ready', ['Repair']],
+] as const)(
+  'a search model that is %s offers only what fits',
+  (state, offered) => {
+    mutation.page = 'documents';
+    render(
+      <DocumentEmbeddingSnapshot
+        snapshot={{
+          ...snapshot.documents,
+          local_runtime: { state, detail: "It didn't load." },
+        }}
+        mutation={mutation}
+      />,
+    );
+    fireEvent.click(screen.getByText('Advanced'));
+    const row = screen
+      .getByText('Search model files')
+      .closest<HTMLElement>('[data-setting-anchor]')!;
+    expect(
+      within(row)
+        .queryAllByRole('button')
+        .map((button) => button.textContent),
+    ).toEqual(offered);
+    expect(row).not.toHaveTextContent(/cache|recall|index/);
+  },
+);
+
+it('while the search model is repaired, its row shows only the progress', async () => {
+  mutation.page = 'documents';
+  mutation.downloads = vi.fn(async () => ({
+    schema_version: 1 as const,
+    downloads: [
+      {
+        field: 'local_model.repair' as const,
+        total_bytes: 671_401_370,
+        done_bytes: 335_700_685,
+        running: true,
+      },
+    ],
+  }));
+  render(
+    <DocumentEmbeddingSnapshot
+      snapshot={{
+        ...snapshot.documents,
+        local_runtime: { state: 'failed', detail: "It didn't load." },
+      }}
+      mutation={mutation}
+    />,
+  );
+  fireEvent.click(screen.getByText('Advanced'));
+  expect(await screen.findByText('50% of 671 MB')).toBeVisible();
+  const row = screen
+    .getByText('Search model files')
+    .closest<HTMLElement>('[data-setting-anchor]')!;
+  expect(within(row).queryByRole('button')).toBeNull();
+  expect(within(row).queryByText("Couldn't load")).toBeNull();
+});
+
+it('a search model that loads is followed until it is ready', async () => {
+  vi.useFakeTimers();
+  try {
+    mutation.page = 'documents';
+    const ready = {
+      ...snapshot,
+      documents: {
+        ...snapshot.documents,
+        local_runtime: { state: 'ready' as const, detail: 'Loaded.' },
+      },
+    };
+    mutation.refreshSnapshot = vi.fn(async () => ready);
+    render(
+      <DocumentEmbeddingSnapshot
+        snapshot={{
+          ...snapshot.documents,
+          local_runtime: { state: 'loading', detail: '' },
+        }}
+        mutation={mutation}
+      />,
+    );
+    await act(() => vi.advanceTimersByTimeAsync(2000));
+    expect(mutation.onSnapshot).toHaveBeenCalledWith(ready);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it('says to download the search model rather than show documents as searchable', () => {
   mutation.page = 'documents';
   render(
@@ -2007,9 +2710,7 @@ it('says to download the search model rather than show documents as searchable',
     />,
   );
   expect(
-    screen.getByText(
-      'Download the search model to search documents (Advanced › Search model files)',
-    ),
+    screen.getByText('Download the search model to search documents'),
   ).toBeVisible();
   expect(screen.queryByText('0 searchable')).toBeNull();
 });
@@ -2121,7 +2822,7 @@ it('renders editable document, tool, and preference owners', async () => {
     screen.getByRole('button', { name: 'Rebuild document index' }),
   ).toBeEnabled();
   expect(
-    screen.getByRole('button', { name: 'repair local model' }),
+    screen.getByRole('button', { name: 'repair search model' }),
   ).toBeEnabled();
   fireEvent.click(
     screen.getByRole('button', { name: 'Rebuild document index' }),
@@ -2522,7 +3223,7 @@ it('installs the chosen Whisper size from Voice settings (B140)', () => {
           ...snapshot.voice,
           local: { ...snapshot.voice.local, whisper_model: 'base' },
           whisper_options: [
-            { value: 'base', label: 'Base (~74 MB, balanced)' },
+            { value: 'base', label: 'Base (~148 MB, balanced)' },
           ],
         }}
         conversationId="conversation-a"
@@ -2530,16 +3231,17 @@ it('installs the chosen Whisper size from Voice settings (B140)', () => {
       />
     </MemoryRouter>,
   );
-  expect(screen.getByText('Not installed')).toBeVisible();
+  // The size row says where it installs; Set up voice holds the one Install.
+  expect(screen.queryByText('Not installed')).toBeNull();
   expect(
-    screen.getByText(/Downloads once from Hugging Face \(Systran\)/),
+    screen.getByText('Set up voice, above, installs the size picked here.'),
   ).toBeVisible();
-  // The size reads "Base · 74 MB"; Install sits beside it.
+  // The size reads "Base · 148 MB"; Install sits beside it.
   expect(
-    screen.getByRole('option', { name: 'Base · 74 MB' }),
+    screen.getByRole('option', { name: 'Base · 148 MB' }),
   ).toBeInTheDocument();
   const install = screen.getByRole('button', {
-    name: 'Install Whisper Base (~74 MB)',
+    name: 'Install Whisper Base (~148 MB)',
   });
   expect(install).toHaveTextContent('Install');
   fireEvent.click(install);
@@ -2558,7 +3260,7 @@ it('installs the chosen Whisper size from Voice settings (B140)', () => {
           ...snapshot.voice,
           local: { ...snapshot.voice.local, whisper_installed: true },
           whisper_options: [
-            { value: 'base', label: 'Base (~74 MB, balanced)' },
+            { value: 'base', label: 'Base (~148 MB, balanced)' },
           ],
         }}
         conversationId="conversation-a"
@@ -2566,7 +3268,7 @@ it('installs the chosen Whisper size from Voice settings (B140)', () => {
       />
     </MemoryRouter>,
   );
-  expect(screen.getByText('Whisper Base (~74 MB) installed')).toBeVisible();
+  expect(screen.getByText('Whisper Base (~148 MB) installed')).toBeVisible();
   expect(screen.getByText('Talk and dictation on this computer')).toBeVisible();
   expect(screen.queryByRole('button', { name: /Install Whisper/ })).toBeNull();
 });
@@ -3666,4 +4368,21 @@ it('says a research tool needs a key, and opens its key field on Add key', () =>
     'open',
   );
   expect(screen.queryByRole('button', { name: 'Add key' })).toBeNull();
+});
+
+it('Listen with names the speech model Talk uses, not always Whisper', () => {
+  showLanguage({
+    runtime: {
+      ...snapshot.voice.runtime,
+      talk_model: 'local-funasr-sensevoice',
+    },
+    local: { ...snapshot.voice.local, sensevoice_path_configured: true },
+  });
+  const chosen = screen.getByLabelText<HTMLSelectElement>('Listen with');
+  expect(chosen.selectedOptions[0]).toHaveTextContent(
+    'SenseVoice · on this computer',
+  );
+  expect(screen.getByLabelText('Talk listens with')).toHaveDisplayValue(
+    'SenseVoice',
+  );
 });

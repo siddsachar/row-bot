@@ -23,7 +23,9 @@ they map into the model's picture by the inverse of the same mapping.
 from __future__ import annotations
 
 import io
+import re
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from row_bot.computer_use.client import CuaElement
@@ -32,6 +34,12 @@ from row_bot.computer_use.policy import Control, role_of, secret_field
 MODEL_MAX_WIDTH = 1280
 MODEL_MAX_HEIGHT = 800
 THUMB_MAX_WIDTH = 640
+
+# Roles a person types into.
+_FIELD_ROLES = frozenset({"edit", "textfield", "textbox", "textarea", "combobox", "searchfield"})
+# The controls list leads with fields and ends with list items, so a long file list never hides a dialog's
+# File name box (K3); the same group goes top to bottom, left to right.
+_ORDER = {"field": 0, "search field": 0, "dropdown": 0, "number field": 0, "item": 2, "cell": 2, "option": 2}
 
 # Plain words for the roles the controls list names.
 _ROLE_WORDS = {
@@ -56,6 +64,30 @@ class Window:
     bounds: tuple[float, float, float, float]
     minimized: bool = False
     front: int = 0
+    # A Store or Python app's window: its process hosts other apps' windows too (ApplicationFrameHost).
+    hosted: bool = False
+    # The name people know the app by ("Paint"), for words; ``app`` ("mspaint") is what the rules go by.
+    name: str = ""
+    # Its program ("acme.exe"), when only the app itself says its name: any program can say any name.
+    program: str = ""
+    # False: on another desktop of a Mac (an app in full screen has its own), or minimized.
+    on_screen: bool = True
+
+    @property
+    def shown(self) -> str:
+        return self.name or self.app
+
+    @property
+    def asked_as(self) -> str:
+        """The app's name where the person decides: with its program when only the app itself says the name."""
+
+        return f"{self.shown[:40].rstrip()} ({self.program})" if self.program else self.shown
+
+    @property
+    def allowed_as(self) -> str:
+        """What the person's OK for the app is kept under: a title any Python program can set isn't an app."""
+
+        return self.asked_as if self.hosted else self.app
 
 
 @dataclass(frozen=True)
@@ -68,6 +100,10 @@ class Scaling:
     # The window's frame on screen less its whole rectangle's origin: the invisible border (physical pixels).
     border: tuple[float, float] = (0.0, 0.0)
 
+
+# Two pictures show the same place when this much around it (model pixels) differs less than this on average (of
+# 255): a blinking caret or a hover passes, a scrolled page doesn't.
+_ALIKE_REACH, _ALIKE_DIFFERENCE = 40, 6.0
 
 # Cua crops its bitmap one pixel inside the window's frame (its DWM_CROP_INSET_PX).
 _CUA_INSET = 1
@@ -88,6 +124,8 @@ class Shot:
     # The part of Cua's picture (width, height from its top-left) the model's picture shows: all of it, or
     # the part a window Windows scales for its display drew.
     shown: tuple[int, int] = (0, 0)
+    # What a dialog or a message box in it says (its plain text), for the model to read beside the controls.
+    says: str = field(default="", repr=False)
     _thumb: bytes | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
@@ -180,12 +218,52 @@ class Shot:
         label = chosen.label or next((element.label for element in found if element.label), "")
         return Control(role=chosen.role, label=label)
 
+    def shift_to(self, now: "Shot", point: tuple[float, float]) -> Callable[[float, float], tuple[float, float]] | None:
+        """How points around *point* move from this picture to *now*, a later one of the same window: with the
+        control there when it moved, or not at all when the place looks as it did. None: it isn't there any more."""
+
+        element = self._hits(*point)[1]
+        if element is not None and element.label and role_of(element.role) in _ROLE_WORDS:
+            left, top, right, bottom = self._box(element)
+            boxes = [now._box(item) for item in now.elements if (item.role, item.label) == (element.role, element.label)]
+            boxes = [box for box in boxes if box[2] > box[0] and box[3] > box[1]
+                     and now.contains((box[0] + box[2]) / 2, (box[1] + box[3]) / 2)]
+            if not boxes:
+                return None
+            new = min(boxes, key=lambda box: abs(box[0] - left) + abs(box[1] - top))
+            wide, high = (new[2] - new[0]) / (right - left), (new[3] - new[1]) / (bottom - top)
+            return lambda x, y: (new[0] + (x - left) * wide, new[1] + (y - top) * high)
+        return (lambda x, y: (x, y)) if self._looks_alike(now, point) else None
+
+    def _looks_alike(self, now: "Shot", point: tuple[float, float]) -> bool:
+        if now.size != self.size:
+            return False
+        from PIL import Image, ImageChops, ImageStat
+
+        x, y = point
+        around = (max(0, int(x - _ALIKE_REACH)), max(0, int(y - _ALIKE_REACH)),
+                  min(self.size[0], int(x + _ALIKE_REACH)), min(self.size[1], int(y + _ALIKE_REACH)))
+        with Image.open(io.BytesIO(self.image)) as before, Image.open(io.BytesIO(now.image)) as after:
+            difference = ImageChops.difference(before.convert("L").crop(around), after.convert("L").crop(around))
+        return ImageStat.Stat(difference).mean[0] < _ALIKE_DIFFERENCE
+
     def controls(self, budget: int) -> str:
-        """``button "Leak" 640,412; field "Postcode" 400,220`` within *budget* characters."""
+        """``button "Leak" 640,412; field "Postcode" 400,220`` within *budget* characters: an open dialog's
+        first and in their own order, as the rest of the window waits for it. Of two controls with one name the first
+        is listed, never a drop-down's own arrow: Windows calls that "Open", and the Open dialog has two."""
+
+        drops = [self._box(element) for element in self.elements if role_of(element.role) == "combobox"]
+
+        def arrow(element: CuaElement) -> bool:
+            if not drops or role_of(element.role) != "button":
+                return False
+            left, top, right, bottom = self._box(element)
+            x, y = (left + right) // 2, (top + bottom) // 2
+            return any(box[0] <= x < box[2] and box[1] <= y < box[3] for box in drops)
 
         seen: set[tuple[str, str]] = set()
-        rows: list[tuple[int, int, int, str]] = []
-        for element in self.elements:
+        rows: list[tuple[int, int, int, int, str]] = []
+        for element in sorted(self.elements, key=lambda item: (not item.in_dialog, arrow(item))):
             words = _ROLE_WORDS.get(role_of(element.role))
             label = " ".join(str(element.label or "").split())[:60]
             if not words or not label or element.enabled is False:
@@ -198,11 +276,13 @@ class Shot:
                 continue
             seen.add((words, label.casefold()))
             label = label.replace('"', "'")
-            rows.append((0 if element.in_web_content else 1, cy, cx, f'{words} "{label}" {cx},{cy}'))
-        rows.sort(key=lambda row: (row[0], row[1] // 8, row[2]))
+            place = ((0, len(rows), 0, 0) if element.in_dialog else
+                     (1 if element.in_web_content else 2, _ORDER.get(words, 1), cy // 8, cx))
+            rows.append((*place, f'{words} "{label}" {cx},{cy}'))
+        rows.sort(key=lambda row: row[:4])
         out: list[str] = []
         used = 0
-        for _web, _y, _x, line in rows:
+        for _part, _group, _y, _x, line in rows:
             if used + len(line) + 2 > budget:
                 break
             out.append(line)
@@ -210,6 +290,21 @@ class Shot:
         if len(out) < len(rows):
             out.append(f"{len(rows) - len(out)} more")
         return "; ".join(out)
+
+    def field_at(self, label: "re.Pattern[str]") -> tuple[int, int] | None:
+        """Where a text field whose label matches is in the model's picture (its centre), or None."""
+
+        for element in self.elements:
+            if role_of(element.role) not in _FIELD_ROLES or not label.match(str(element.label or "")):
+                continue
+            left, top, right, bottom = self._box(element)
+            centre = (left + right) // 2, (top + bottom) // 2
+            if right > left and bottom > top and self.contains(*centre):
+                return centre
+        return None
+
+    def has_field(self) -> bool:
+        return any(role_of(element.role) in _FIELD_ROLES for element in self.elements)
 
     def labels(self) -> list[str]:
         return [element.label for element in self.elements if element.label]
@@ -258,7 +353,7 @@ def drawn_part(window: Window, cua_size: tuple[int, int], scaling: Scaling) -> t
 
 
 def take(window: Window, png: bytes, cua_size: tuple[int, int], elements: tuple[CuaElement, ...],
-         scaling: Scaling | None = None) -> Shot:
+         scaling: Scaling | None = None, says: str = "") -> Shot:
     """The model's picture of a window: the part of the driver's the window drew, scaled to fit 1280×800
     (never up), as a JPEG.
 
@@ -278,7 +373,7 @@ def take(window: Window, png: bytes, cua_size: tuple[int, int], elements: tuple[
         picture = picture.resize(
             (max(1, round(picture.width * scale)), max(1, round(picture.height * scale))), Image.LANCZOS,
         )
-    shot = Shot(window, cua_size, b"", picture.size, elements, scaling=scaling, shown=shown)
+    shot = Shot(window, cua_size, b"", picture.size, elements, scaling=scaling, shown=shown, says=says)
     draw = ImageDraw.Draw(picture)
     for element in elements:
         if secret_field(element.role, element.label):

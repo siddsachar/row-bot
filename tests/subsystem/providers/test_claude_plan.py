@@ -120,6 +120,28 @@ def test_settings_reads_claude_code_afresh_after_a_sign_in_in_a_terminal(store, 
     assert _card()["claude_plan"]["plan"] == "Claude Pro"
 
 
+def test_claude_counts_as_used_here_only_once_the_person_used_it(store):
+    """S6 (5.5.1 real-user test): a fresh profile listed this computer's Claude models by itself, and Home then
+    said Claude "isn't signed in any more" though the person never signed in to it here."""
+    from row_bot.providers.config import update_provider_config
+
+    def listed(cfg):
+        entry = cfg.setdefault("providers", {}).setdefault(claude.CLAUDE_SUBSCRIPTION_PROVIDER_ID, {})
+        entry["catalog_cache"] = {"models": [{"id": SONNET}]}
+
+    update_provider_config(listed)
+    assert not claude.signed_in_before()
+
+    claude.remember_context_window(SONNET, 200_000)  # A Claude reply ran here.
+    assert claude.signed_in_before()
+
+
+def test_a_sign_in_in_row_bot_counts_as_used_here(store):
+    assert not claude.signed_in_before()
+    claude.note_signed_in_here()
+    assert claude.signed_in_before()
+
+
 # ── A model call ─────────────────────────────────────────────────────────────
 
 
@@ -236,6 +258,29 @@ def test_one_claude_code_runs_a_whole_turn_and_gets_the_results_row_bot_ran(stor
     ]
     assert ran == []  # Row-Bot's loop runs tools; the tool server only hands its results over
     # A finished answer ends Claude Code.
+    assert _ended(run["pid"]) and _ended(run["server_pid"])
+
+
+def test_quitting_row_bot_ends_a_claude_code_that_waits_for_the_next_step(store, tmp_path, monkeypatch):
+    """Quitting ends in os._exit, so atexit never runs: one left behind kept the installer from replacing the
+    app's files."""
+    import asyncio
+
+    import row_bot.app as app
+    from row_bot.application.lifecycle import application_lifecycle
+
+    fake = install_fake_claude(tmp_path, monkeypatch, replies=[tool_reply("read_calendar", {"day": "Friday"})])
+    _model().bind_tools([_calendar_tool([])]).invoke([HumanMessage(content="What's on Friday?")])
+    [run] = fake.model_runs()
+    assert psutil.pid_exists(run["pid"])  # it waits for the tool's result
+
+    async def still_running():
+        return {"status": "cancelling"}
+
+    monkeypatch.setattr(app, "_shutdown_cleanup_started", False)
+    monkeypatch.setattr(application_lifecycle, "shutdown", still_running)
+    asyncio.run(app._cleanup_runtime("test"))
+
     assert _ended(run["pid"]) and _ended(run["server_pid"])
 
 

@@ -37,6 +37,7 @@ from typing import Any
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, Field
+from row_bot.refusals import BLOCKED_PREFIX
 from row_bot.approval_policy import normalize_approval_mode
 from row_bot.approval_rules import COMMAND_RISK
 from row_bot.brand import APP_DATA_DIR_ENV, DEFAULT_DATA_DIR_NAME
@@ -52,6 +53,9 @@ from row_bot.secret_store import SERVER_SECRETS_DIR_ENV
 from row_bot.tools.base import BaseTool
 from row_bot.tools import registry
 from row_bot.tools import approval_gate
+from row_bot.tools.command_paths import CommandPaths, Reach
+from row_bot.tools.workspace_delete import (UNREAD_DELETE_REFUSAL, UNREAD_DELETE_RISK, delete_check,
+                                            workspace_delete_refusal)
 from row_bot.tools.approval_gate import (
     APPROVAL_DENIED,
     APPROVAL_NOT_NEEDED_SAFE,
@@ -209,8 +213,8 @@ def _shell_words(line: str) -> list[str] | None:
             word, in_word = [], False
             i = null.end()
             continue
-        if char in _OPERATOR_CHARACTERS or _VARIABLE.match(line, i):
-            return None
+        if char in _OPERATOR_CHARACTERS or _VARIABLE.match(line, i) or line[i:i + 2] in ("$'", '$"'):
+            return None  # sh reads escapes inside $'…'.
         if char in "'\"":
             close = line.find(char, i + 1)
             if close < 0:
@@ -421,33 +425,89 @@ _HOME_REFERENCES = re.compile(r"(\$env:userprofile|\$env:home|%userprofile%|\$\{
 # folder further down a path is not the data folder.
 _DATA_DIR_SEGMENT = re.compile(r"(^|[\s\"'=:])" + re.escape(DEFAULT_DATA_DIR_NAME.lower()) + r"($|[/\s\"'*])")
 PRIVATE_DATA_REFUSAL = (
-    "BLOCKED: this command reads Row-Bot's private data folder (conversations, settings, keys), which agents "
+    f"{BLOCKED_PREFIX}this command reads Row-Bot's private data folder (conversations, settings, keys), which agents "
     "can't read. The person can allow it, with approval each time, in Settings › System › Advanced. Connected "
     "MCP servers are used through their tools, never through their configuration files."
 )
+SANDBOX_PRIVATE_DATA_REFUSAL = (
+    f"{BLOCKED_PREFIX}this command reads Row-Bot's private data folder (conversations, settings, keys), which a sandbox "
+    "never does, whatever its settings say."
+)
+
+
+def private_data_refusal() -> str:
+    """Why a command may not read the private data folder, or "" when the person's setting lets it ask. A sandbox
+    never may: the folder there is the person's real one, and Row-Bot can use a sandbox's settings (``sandbox_use``)."""
+    from row_bot.sandboxes import is_sandbox
+
+    if is_sandbox():
+        return SANDBOX_PRIVATE_DATA_REFUSAL
+    return "" if registry.get_tool_config("shell", "allow_data_folder", False) is True else PRIVATE_DATA_REFUSAL
+
+
+# This computer's own names for itself, as a command writes them; from a container, the computer it runs on.
+_THIS_COMPUTER = re.compile(
+    r"(?<![\w.-])(?:127(?:\.\d{1,3}){1,3}|(?:[\w-]+\.)*localhost|0(?:\.0){1,3}|0(?=:\d)|\[::1?\]|::1)(?![\w-]|\.\w)"
+    r"|\[::ffff:127\.[\d.]+\]", re.IGNORECASE)
+_CONTAINERS_COMPUTER = re.compile(r"(?<![\w.-])host\.docker\.internal(?![\w-]|\.\w)", re.IGNORECASE)
+OUTSIDE_REFUSAL = (
+    f"{BLOCKED_PREFIX}this command reaches the Row-Bot this sandbox belongs to, or another of its sandboxes, which a "
+    "sandbox never does, whatever anyone approves. Work with what is in this sandbox."
+)
+
+
+def outside_refusal(command: str, *, container: bool = False) -> str:
+    """In a sandbox: why a command that names this computer with the port of the Row-Bot that made it, or of another
+    of its sandboxes, doesn't run, whatever anyone approves; "" for any other command, and outside a sandbox. Its own
+    port and other local servers stay open to it. A guard that reads the command as written: that Row-Bot's own
+    sign-in is what protects it."""
+    from row_bot.sandboxes import HOST_PORT_ENV, outside_ports
+
+    ports = outside_ports()
+    if not ports:
+        return ""
+    elsewhere = False
+    for found in (_CONTAINERS_COMPUTER if container else _THIS_COMPUTER).finditer(command):
+        own = re.match(r"\.?:(\d{1,5})(?!\d)", command[found.end():])
+        if own and int(own[1]) in ports:
+            return OUTSIDE_REFUSAL
+        elsewhere = elsewhere or own is None
+    # Named without a port of its own, that may stand anywhere else in the command.
+    named = HOST_PORT_ENV.lower() in command.lower() or any(
+        int(number) in ports for number in re.findall(r"(?<![\d.])\d{2,5}(?![\d.]*\d)", command))
+    return OUTSIDE_REFUSAL if elsewhere and named else ""
 
 
 def _slashes(text: str) -> str:
     return re.sub(r"/+", "/", text.lower().replace("\\", "/"))
 
 
-def names_private_data(command: str, cwd: str | os.PathLike[str] | None = None) -> bool:
-    """True when a command names a private part of Row-Bot's data folder or the server secrets folder: a
+def private_data_reach(command: str, cwd: str | os.PathLike[str] | None = None) -> Reach:
+    """``YES`` when a command names a private part of Row-Bot's data folder or the server secrets folder: a
     path in any common spelling, or its variable; with *cwd*, the folder the command runs in, a relative path
-    there too (F5).
+    there too (F5). A pattern that matches it, a link to it and a name put together from quotes or escapes name it
+    as well. ``UNSURE`` when that can't be said, or the command searches everything beneath a folder above it: such
+    a command is never safe.
 
     The data folder's shared parts (the managed ffmpeg, recordings, exports, logs) are not private: a
     command naming only them is classified like any other (5.3.1 A1).
     """
-    if _names_private_data(command):
-        return True
-    return cwd is not None and _reaches_private_data(command, cwd)
+    if _names_private_data(command) or (cwd is not None and _reaches_private_data(command, cwd)):
+        return Reach.YES
+    data_dir = _slashes(str(get_row_bot_data_dir(create=False).expanduser().resolve()))
+    owns = [_slashes(str(workspace)) for workspace in own_workspaces()]
+    folders = [_slashes(str(folder.expanduser().resolve())) for folder in private_data_dirs()]
+    return CommandPaths(folders, lambda path: _private_place(_slashes(path), folders, data_dir, owns),
+                        powershell=_IS_WINDOWS).reach(command, cwd)
 
 
 def _names_private_data(command: str) -> bool:
     """The data folder named in full, by its variable, or as a ".row-bot" word of its own."""
+    from row_bot.sandboxes import SANDBOX_OF_ENV, is_sandbox
+
     text = _slashes(command)
-    if APP_DATA_DIR_ENV.lower() in text or SERVER_SECRETS_DIR_ENV.lower() in text:
+    named = (APP_DATA_DIR_ENV, SERVER_SECRETS_DIR_ENV, *((SANDBOX_OF_ENV,) if is_sandbox() else ()))
+    if any(name.lower() in text for name in named):
         return True
     home = _slashes(str(Path.home()))
     text = _HOME_REFERENCES.sub(lambda _match: home, text)
@@ -593,6 +653,11 @@ def classify_command(
         ``'blocked'``.
     """
     cmd = command.strip()
+    if outside_refusal(cmd):
+        return "blocked"
+    # Deleting the workspace, the home folder or a folder holding them: never, at any level (5.6 Shell-b).
+    if workspace_delete_refusal(cmd, cwd):
+        return "blocked"
 
     # Multi-line commands: classify each line, take the most severe.
     if '\n' in cmd:
@@ -613,8 +678,12 @@ def classify_command(
             if worst == "blocked":
                 return "blocked"
         # A "cd" on one line moves the lines after it, which run in the same shell.
-        if cwd is not None and severities[worst] < severities["private_data"] and names_private_data(cmd, cwd):
-            return "private_data"
+        if severities[worst] < severities["private_data"]:
+            reach = private_data_reach(cmd, cwd)
+            if reach is Reach.YES:
+                return "private_data"
+            if reach is Reach.UNSURE:
+                return "needs_approval"
         return worst
 
     # Check built-in blocked patterns
@@ -628,8 +697,11 @@ def classify_command(
             if pattern.search(cmd):
                 return "blocked"
 
-    if names_private_data(cmd, cwd):
+    reach = private_data_reach(cmd, cwd)
+    if reach is Reach.YES:
         return "private_data"
+    if reach is Reach.UNSURE:
+        return "needs_approval"
 
     # Safe when the line runs one read-only program, or pipes one into read-only filters: no chaining,
     # backgrounding, redirects or substitution (operators inside quotes are plain text), and no option that
@@ -688,6 +760,18 @@ def shell_argv(command: str, *, report_cwd: bool = True) -> list[str]:
         if report_cwd else command
     )
     return [os.environ.get("SHELL", "/bin/bash"), "-c", wrapped]
+
+
+# On the card when a recursive delete's target can't be read (5.6 Shell-b).
+_UNREAD_DELETE_LINE = "\nWhere this delete lands couldn't be read before it runs."
+
+
+def _unread_delete_refusal(unread: bool) -> str:
+    """A recursive delete whose target can't be read is refused on Hands-off, where nobody is asked; on Ask and
+    Auto it asks, and the card says the target couldn't be read (5.6 Shell-b)."""
+    if unread and normalize_approval_mode(approval_gate.current_approval_mode()) == "full":
+        return UNREAD_DELETE_REFUSAL
+    return ""
 
 
 def _split_cwd(output: str) -> tuple[str, str]:
@@ -1289,11 +1373,12 @@ class ShellTool(BaseTool):
         """
         approval = APPROVAL_NOT_NEEDED_SAFE
         if classification == "private_data":
-            if self.get_config("allow_data_folder", False) is not True:
-                return PRIVATE_DATA_REFUSAL, ""
+            refused = private_data_refusal()
+            if refused:
+                return refused, ""
             mode = normalize_approval_mode(approval_gate.current_approval_mode())
             if mode == "block":
-                return f"BLOCKED: this command reads Row-Bot's private data folder: {command}", ""
+                return f"{BLOCKED_PREFIX}this command reads Row-Bot's private data folder: {command}", ""
             # Asked under Ask; under Auto the reviewer approves it only when the person clearly asked
             # for it; Hands-off allows it (the setting above still has to be on).
             outcome, approval = resolve_approval_line(
@@ -1354,16 +1439,26 @@ class ShellTool(BaseTool):
         classification = classify_command(command, extra)
 
         if classification == "blocked":
-            return (
-                f"🚫 BLOCKED: This command matches a blocked pattern and "
+            return outside_refusal(command) or workspace_delete_refusal(command) or (
+                f"{BLOCKED_PREFIX}This command matches a blocked pattern and "
                 f"cannot be executed: {command}"
             )
         # From the folder this conversation's shell is in now: a relative path counts from there (F5).
         thread_id, session_key, session = self._session_for(runtime_config)
-        if classification != "private_data" and names_private_data(command, session.cwd):
-            classification = "private_data"
+        deletes_workspace, unread_delete = delete_check(command, session.cwd)
+        if deletes_workspace:
+            return deletes_workspace
+        unread_refusal = _unread_delete_refusal(unread_delete)
+        if unread_refusal:
+            return unread_refusal
+        if classification != "private_data":
+            reach = private_data_reach(command, session.cwd)
+            if reach is Reach.YES:
+                classification = "private_data"
+            elif reach is Reach.UNSURE:
+                classification = "needs_approval"
 
-        risks: tuple[str, ...] = (COMMAND_RISK,)
+        risks: tuple[str, ...] = (COMMAND_RISK, *((UNREAD_DELETE_RISK,) if unread_delete else ()))
         if background:
             risks += (_BACKGROUND_RISK,)
         if _sets_git_identity(command):
@@ -1378,7 +1473,7 @@ class ShellTool(BaseTool):
             payload={
                 "tool": "run_command",
                 "label": "Run shell command",
-                "description": f"Run shell command: {command}",
+                "description": f"Run shell command: {command}" + (_UNREAD_DELETE_LINE if unread_delete else ""),
                 "approval_reason": approval_reason,
                 "args": {"command": command},
                 # Where it runs, by the folder's name only, as Settings names it (U7).
@@ -1394,7 +1489,7 @@ class ShellTool(BaseTool):
                 f"{command}"
             ),
             blocked_message=(
-                f"BLOCKED: This command requires approval and cannot run "
+                f"{BLOCKED_PREFIX}This command requires approval and cannot run "
                 f"in Block approval mode: {command}"
             ),
         )
@@ -1489,22 +1584,30 @@ class ShellTool(BaseTool):
             return f"Error: the folder {where} doesn't exist. Pass an existing folder, or leave it out to use {session.cwd}."
 
         # Classified exactly like run_command; the variables' values count as part of the command.
-        classification = classify_command(
-            "\n".join([command, *variables.values()]), self._get_extra_blocked(), cwd=where)
+        whole = "\n".join([command, *variables.values()])
+        classification = classify_command(whole, self._get_extra_blocked(), cwd=where)
         if classification == "blocked":
-            return (
-                f"🚫 BLOCKED: This command matches a blocked pattern and "
+            return outside_refusal(whole) or workspace_delete_refusal(whole, where) or (
+                f"{BLOCKED_PREFIX}This command matches a blocked pattern and "
                 f"cannot be executed: {command}"
             )
         if classification != "blocked" and is_private_data_path(where):
             classification = "private_data"
         label = " ".join(str(name or "").split())[: processes.MAX_NAME_CHARS]
+        unread_delete = delete_check(whole, where)[1]
+        unread_refusal = _unread_delete_refusal(unread_delete)
+        if unread_refusal:
+            return unread_refusal
+        payload = start_process_approval(command, str(where), variables, label, approval_reason)
+        if unread_delete:
+            payload["description"] = str(payload.get("description") or "") + _UNREAD_DELETE_LINE
         refusal, approval = self._gate(
             command=command,
             classification=classification,
-            payload=start_process_approval(command, str(where), variables, label, approval_reason),
+            payload=payload,
             risks=(
                 COMMAND_RISK,
+                *((UNREAD_DELETE_RISK,) if unread_delete else ()),
                 _BACKGROUND_RISK,
                 *((approval_gate.GIT_IDENTITY_RISK,) if _sets_git_identity(command) else ()),
             ),
@@ -1513,7 +1616,7 @@ class ShellTool(BaseTool):
                 f"(conversations, settings, keys): {command}"
             ),
             blocked_message=(
-                f"BLOCKED: This command requires approval and cannot start "
+                f"{BLOCKED_PREFIX}This command requires approval and cannot start "
                 f"in Block approval mode: {command}"
             ),
         )

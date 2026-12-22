@@ -43,7 +43,7 @@ import { shortTime } from '../shell/conversation-groups';
 import { announceSaved } from '../shell/save-file';
 import { editLive } from '../shell/video-edits';
 import { LivePreview } from './LivePreview';
-import { acquire, release } from './media-urls';
+import { acquire, readAhead, release, resumed } from './media-urls';
 import { PublishKit } from './PublishKit';
 import { StoryboardCard } from './StoryboardCard';
 import { useVoiceChoices, VideoBrandEditor } from './VideoBrandEditor';
@@ -75,6 +75,16 @@ import {
 /** One frame at 30 frames a second: what the frame-step buttons move. */
 const FRAME = 1 / 30;
 const POLL_MS = 1500;
+
+/** Its video, or another shape of it, is being made. */
+function beingMade(view: VideoProjectView): boolean {
+  return (
+    view.status === 'voicing' ||
+    view.status === 'rendering' ||
+    Boolean(view.exports_starting?.length) ||
+    view.exports.some((item) => editLive(item.edit))
+  );
+}
 
 type Draft = VideoDraft;
 /** Unsaved edits per project and version, so they outlive the panel moving between side and full screen. */
@@ -175,12 +185,7 @@ export default function VideoPanel({
           if (!next) return;
           setView(next);
           setFailed('');
-          if (
-            next.status === 'voicing' ||
-            next.status === 'rendering' ||
-            next.exports.some((item) => editLive(item.edit))
-          )
-            timer = window.setTimeout(read, POLL_MS);
+          if (beingMade(next)) timer = window.setTimeout(read, POLL_MS);
         },
         (cause) => {
           if (!abort.signal.aborted) setFailed(clientError(cause).message);
@@ -205,9 +210,7 @@ export default function VideoPanel({
     let live = true;
     const key = webm ? `${reference} webm` : reference;
     void acquire(key, (signal) =>
-      webm
-        ? controller.attachmentWebm(reference, signal)
-        : controller.download(reference, signal),
+      controller.mediaAddress(reference, signal, webm),
     ).then((next) => {
       if (live) setUrl(next);
     });
@@ -220,6 +223,7 @@ export default function VideoPanel({
   const scenes = view?.scenes ?? [];
   const edited = draft ?? (view ? draftOf(view) : null);
   const dirty = view && draft ? isDirty(view, draft) : false;
+  const shape = `${view?.edit?.width ?? 16} / ${view?.edit?.height ?? 9}`;
   editing.current = dirty;
   const changed = useMemo(() => new Set(view?.changed ?? []), [view]);
   const latest = view ? view.number === view.latest : true;
@@ -270,9 +274,8 @@ export default function VideoPanel({
         setView(next);
         setShown(undefined);
         setDraft(null);
-        // Being made now: read it again until it's made.
-        if (next.status === 'voicing' || next.status === 'rendering')
-          setAttempt((value) => value + 1);
+        // Being made now (the video, or another shape of it): read it again until it's made.
+        if (beingMade(next)) setAttempt((value) => value + 1);
       }
     } catch (cause) {
       setError(clientError(cause).message);
@@ -533,8 +536,18 @@ export default function VideoPanel({
             <video
               ref={player}
               src={url}
-              onError={() => setWebmFor(reference)}
+              // Its space before the video says its own size: what's below never moves under the pointer.
+              style={{ aspectRatio: `auto ${shape}` }}
+              onError={(event) => {
+                if (
+                  !resumed(event.currentTarget, () =>
+                    controller.mediaAddress(reference, undefined, webm),
+                  )
+                )
+                  setWebmFor(reference);
+              }}
               onTimeUpdate={(event) => setTime(event.currentTarget.currentTime)}
+              onSeeking={readAhead}
               onSeeked={(event) => setTime(event.currentTarget.currentTime)}
               controls
               playsInline
@@ -542,7 +555,11 @@ export default function VideoPanel({
               aria-label={`${view.title}, version ${view.number}`}
             />
           ) : (
-            <div className="video-player-empty">
+            <div
+              className="video-player-empty"
+              // The shape the video will have, while it's made or its address comes.
+              style={{ aspectRatio: shape }}
+            >
               {working ? (
                 <>
                   <span>{words.detail}</span>
@@ -560,7 +577,8 @@ export default function VideoPanel({
               )}
             </div>
           )}
-          {url && !dirty && (
+          {/* Its row is kept while the video is made or comes: the cards below never move. */}
+          {!dirty && (url || working || reference) && (
             <div
               className="video-player-tools"
               role="toolbar"
@@ -569,6 +587,7 @@ export default function VideoPanel({
               <IconButton
                 size="sm"
                 label="Back one frame"
+                disabled={!url}
                 onClick={() => step(-FRAME)}
               >
                 <StepBack size={16} aria-hidden />
@@ -576,6 +595,7 @@ export default function VideoPanel({
               <IconButton
                 size="sm"
                 label="Forward one frame"
+                disabled={!url}
                 onClick={() => step(FRAME)}
               >
                 <StepForward size={16} aria-hidden />
@@ -584,6 +604,7 @@ export default function VideoPanel({
                 size="sm"
                 label="Loop"
                 pressed={loop}
+                disabled={!url}
                 onClick={() => setLoop((value) => !value)}
               >
                 <Repeat size={16} aria-hidden />
@@ -591,6 +612,7 @@ export default function VideoPanel({
               <IconButton
                 size="sm"
                 label="Download"
+                disabled={!url}
                 onClick={() => void download(view.edit)}
               >
                 <Download size={16} aria-hidden />
@@ -933,13 +955,24 @@ export default function VideoPanel({
                 (entry) => entry.shape === item.shape,
               )?.edit;
               const hint = shapeHint(item, view.edit?.duration_seconds ?? 0);
+              const making =
+                view.exports_starting?.includes(item.shape) ||
+                Boolean(made && editLive(made));
+              const problem = view.export_problems?.find(
+                (entry) => entry.shape === item.shape,
+              );
               return (
                 <li key={item.shape} className="video-export">
                   <span className="video-export-name">
                     <strong>{item.label}</strong>
                     <small>{hint}</small>
+                    {problem && !making && (
+                      <span role="alert" className="video-panel-problem">
+                        {problem.reason}
+                      </span>
+                    )}
                   </span>
-                  {made && editLive(made) ? (
+                  {making ? (
                     <StatusDot tone="info" pulse label="Making" showLabel />
                   ) : made?.status === 'saved' ? (
                     <IconButton

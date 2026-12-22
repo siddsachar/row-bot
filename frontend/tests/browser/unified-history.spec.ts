@@ -6,6 +6,7 @@ import {
   test,
   writeEvidence,
 } from './evidence';
+import { fixtureHeaders } from './surface-helpers';
 import {
   composer,
   openCommands,
@@ -50,18 +51,61 @@ test('full-history search jumps to an exact stable row outside the loaded ten-th
     exact: true,
   });
   await expect(earlier).toBeVisible();
-  const latestIds = await rowIds();
+  // A chat draws its newest rows first and the ones above them within half a
+  // second: the live window is whole once two reads that far apart agree.
+  let latestIds: (string | null)[] = [];
+  await expect
+    .poll(
+      async () => {
+        const drawn = await rowIds();
+        const whole = drawn.length > 0 && drawn.join() === latestIds.join();
+        latestIds = drawn;
+        return whole;
+      },
+      { intervals: [600] },
+    )
+    .toBe(true);
   await earlier.click();
   await expect.poll(rowIds).not.toEqual(latestIds);
   const earlierIds = await rowIds();
   expect(earlierIds.length).toBeGreaterThan(latestIds.length);
   expect(earlierIds.slice(-latestIds.length)).toEqual(latestIds);
   await expect(early).toHaveCount(0);
-  // The floating pill returns to the live end and trims the loaded rows.
-  await page
+  // The floating pill returns to the live end and trims the loaded rows, on
+  // the newest at once: a scroll before the next frame (as when the browser
+  // keeps the first row left in place) finds the reader there, not at the top
+  // of the live window, whose button would load the earlier rows again.
+  let readsAfter = 0;
+  const countRead = (request: { url(): string }) => {
+    if (/\/conversations\/[^/]+\/history\b/.test(request.url()))
+      readsAfter += 1;
+  };
+  page.on('request', countRead);
+  const loadingAgain = await page
     .getByRole('button', { name: 'Latest messages', exact: true })
-    .click();
-  await expect.poll(rowIds).toEqual(latestIds);
+    .evaluate(async (pill: HTMLElement) => {
+      pill.click();
+      await Promise.resolve();
+      document
+        .querySelector('[role="log"][aria-label="Conversation"]')!
+        .dispatchEvent(new Event('scroll'));
+      // Two frames: the top button has said whether it was reached.
+      await new Promise((done) =>
+        requestAnimationFrame(() => requestAnimationFrame(done)),
+      );
+      return [...document.querySelectorAll('button')].some(
+        (button) => button.textContent === 'Loading earlier messages…',
+      );
+    });
+  page.off('request', countRead);
+  expect(loadingAgain).toBe(false);
+  expect(readsAfter).toBe(0);
+  expect(await rowIds()).toEqual(latestIds);
+  expect(
+    await transcript.evaluate(
+      (log) => log.scrollHeight - log.clientHeight - log.scrollTop,
+    ),
+  ).toBeLessThanOrEqual(24);
   await page.getByRole('button', { name: 'Find', exact: true }).click();
   const dialog = page.getByRole('dialog', {
     name: 'Find in conversation',
@@ -332,3 +376,69 @@ test('Search finds an older chat by its title, beyond the newest loaded page, an
     await expect(page.getByRole('heading', { name: title })).toBeVisible();
   }
 });
+
+for (const way of ['side list', 'Back'] as const)
+  test(`a chat left for Home comes back where it was read, by ${way === 'Back' ? 'the browser’s Back' : 'the side list'}`, async ({
+    page,
+  }, testInfo) => {
+    test.skip(
+      testInfo.project.name.includes('phone'),
+      'Home and the side list are beside the chat on a wider window',
+    );
+    const title = `Read up ${way === 'Back' ? 'back' : 'list'} ${testInfo.project.name} ${testInfo.retry}`;
+    const made = await page.request.post(
+      `/__p3_fixture/named-conversation/${encodeURIComponent(title)}?messages=120`,
+      { headers: fixtureHeaders() },
+    );
+    expect(made.ok()).toBe(true);
+    const { conversation_id: id } = await made.json();
+    await openConversation(page, id);
+    const transcript = page.getByRole('log', {
+      name: 'Conversation',
+      exact: true,
+    });
+    await expect(transcript.getByText(/^Message 119\./)).toBeVisible();
+    // Read up the chat, then note the message at the top and where it sits.
+    await transcript.evaluate((log) => {
+      log.scrollTop = Math.round(log.scrollHeight * 0.3);
+      log.dispatchEvent(new Event('scroll'));
+    });
+    const place = () =>
+      transcript.evaluate((log) => {
+        const top = log.getBoundingClientRect().top;
+        const row = [
+          ...log.querySelectorAll<HTMLElement>('[data-message-id]'),
+        ].find((each) => each.getBoundingClientRect().bottom > top + 40)!;
+        return {
+          message: row.dataset.messageId,
+          top: Math.round(row.getBoundingClientRect().top - top),
+        };
+      });
+    const latest = page.getByRole('button', {
+      name: 'Latest messages',
+      exact: true,
+    });
+    await expect(latest).toBeVisible();
+    const left = await place();
+
+    await page
+      .getByRole('navigation')
+      .getByRole('link', { name: 'Home', exact: true })
+      .click();
+    await expect(
+      page.getByRole('heading', { name: 'Home', exact: true }),
+    ).toBeVisible();
+    if (way === 'Back') await page.goBack();
+    else
+      await page
+        .getByRole('navigation')
+        .getByText(title, { exact: true })
+        .first()
+        .click();
+    await expect(page).toHaveURL(new RegExp(`/conversations/${id}$`));
+    await expect(transcript.getByText(/^Message 119\./)).toBeAttached();
+    await expect.poll(place).toEqual(left);
+    // Nothing arrived while away: nothing is counted as new.
+    await expect(latest).toBeVisible();
+    await expect(latest).not.toHaveAttribute('aria-description', /new/);
+  });

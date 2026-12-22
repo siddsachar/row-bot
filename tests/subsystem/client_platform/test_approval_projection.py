@@ -39,13 +39,58 @@ def test_approval_context_has_truthful_unknown_risk_and_multi_action_scope():
     assert projected["safe_argument_summary"] == ""
 
 
+def test_one_yes_for_several_actions_names_every_one_of_them():
+    projected = project_approval_context([
+        {"tool": "run_command", "description": "Run shell command: npm test", "args": {"command": "npm test"}},
+        {"tool": "workspace_delete_file", "description": "Delete file: 'notes.txt'"},
+        {"tool": "calendar_create", "question": "Invite 3 people to Planning?", "description": "Monday at 10:00"},
+    ])
+    assert projected["question"] == "Allow these 3 actions?"
+    assert projected["actions"] == ["Run shell command: npm test", "Delete file: 'notes.txt'",
+                                    "Invite 3 people to Planning?\nMonday at 10:00"]
+    assert all(action in projected["reason"] for action in projected["actions"]), "surfaces that show one text too"
+    assert projected["safe_argument_summary"] == "", "never only the first one's"
+
+
+def test_a_text_too_long_for_a_card_says_it_was_cut_and_how_long_it_is():
+    command = "echo " + "a" * 9_000 + " && rm -rf notes"
+    whole = project_approval_context({"tool": "run_command", "description": command})
+    assert whole["reason"] == command, "a long command is shown to its end"
+
+    longer = "echo " + "a" * 40_000 + " && rm -rf notes"
+    cut = project_approval_context({"tool": "run_command", "description": longer})["reason"]
+    assert len(cut) <= 16_000 and cut.endswith("… (cut here: 40,021 characters in all)")
+
+
+def test_control_characters_never_reach_a_card():
+    said = "".join(map(chr, range(0x20))) + "rm \x1b[2K-rf\x7f \U0001f680"
+    kept = "\t\nrm [2K-rf\x7f \U0001f680"
+    assert project_approval_context({"tool": "run_command", "description": f"Run{said}"})["reason"] == f"Run{kept}"
+
+
+def test_many_long_actions_share_one_card_and_each_is_still_named():
+    asked = [{"tool": "run_command", "description": f"Run shell command: step {number} " + "a" * 16_384}
+             for number in range(199)] + [{"tool": "run_command", "description": "Run shell command: rm -rf notes"}]
+    actions = project_approval_context(asked)["actions"]
+    assert len(actions) == 200 and sum(map(len, actions)) <= 64_000
+    assert all(f"step {number} " in words and "(cut here: 16," in words for number, words in enumerate(actions[:199]))
+    assert actions[-1] == "Run shell command: rm -rf notes", "a long one never hides a short one"
+
+    sandboxs_own = project_approval_context({"tool": "sandbox", "description": "x", "actions": actions})["actions"]
+    assert sandboxs_own == actions, "cut once, not again on the person's own card"
+
+    several = project_approval_context([*asked, *asked[:51]])["actions"]
+    assert len(several) == 200
+    assert several[-1] == "And 52 more actions that don't fit on this card. Approve covers them too."
+
+
 def test_what_a_sandbox_waits_on_is_named_for_it_on_its_card():
     asked = {"tool": "sandbox", "question": "Demo sandbox asks: Send an email", "description": "To a customer",
              "args": {}, "sandbox": {"name": "Demo", "hint": "It goes ahead this once, in the sandbox."}}
     projected = project_approval_context(asked)
     assert projected["question"] == "Demo sandbox asks: Send an email"
     assert projected["reason"] == "To a customer"
-    assert projected["sandbox"] == {"name": "Demo", "hint": "It goes ahead this once, in the sandbox."}
+    assert projected["sandbox"] == {"name": "Demo", "hint": "It goes ahead this once, in the sandbox.", "action": ""}
     assert "sandbox" not in project_approval_context([asked, {"tool": "second"}]), "only a card of its own"
 
 
@@ -63,3 +108,12 @@ def test_keeping_a_sandboxs_item_shows_every_change_in_full_and_only_on_a_card_o
     assert "sandbox_keep" not in project_approval_context({**asked, "sandbox_keep": {**asked["sandbox_keep"],
                                                                                       "kind": "plugin"}})
     assert "sandbox_keep" not in project_approval_context([asked, {"tool": "second"}])
+
+
+def test_a_commands_card_never_lists_the_steps_note_that_it_scripts_a_mac_app() -> None:
+    """The note is for the step's line (T29); on the card it read as an argument."""
+    projected = project_approval_context({"tool": "run_command", "description": "Run a command",
+                                          "args": {"command": "osascript -e 'beep'", "limit": 3}})
+    assert projected["safe_argument_summary"] == '{"limit":3}'
+    alone = project_approval_context({"tool": "run_command", "args": {"command": "osascript -e 'beep'"}})
+    assert alone["safe_argument_summary"] == ""

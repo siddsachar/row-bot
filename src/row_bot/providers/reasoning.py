@@ -643,6 +643,13 @@ def _caps(
 _OPENAI_EFFORTS = ("minimal", "low", "medium", "high")
 _CODEX_EFFORTS = ("low", "medium", "high", "xhigh")
 _ANTHROPIC_EFFORTS = ("low", "medium", "high", "max")
+# Claude Opus 4.7 and every later Claude take xhigh too (Anthropic's effort docs); Opus and Sonnet 4.6 don't.
+_ANTHROPIC_EFFORTS_XHIGH = ("low", "medium", "high", "xhigh", "max")
+_ANTHROPIC_XHIGH = re.compile(r"^claude-(?:opus-4-[7-9]|(?:opus|sonnet|haiku|fable|mythos)-[5-9])(?:[-.@\[]|$)")
+
+
+def _anthropic_efforts(model_id: str) -> tuple[str, ...]:
+    return _ANTHROPIC_EFFORTS_XHIGH if _ANTHROPIC_XHIGH.match(model_id) else _ANTHROPIC_EFFORTS
 
 _EXACT_REASONING_CAPABILITIES: dict[tuple[str, str], ReasoningCapabilities] = {}
 
@@ -660,9 +667,10 @@ for _provider in ("codex",):
         _EXACT_REASONING_CAPABILITIES[(_provider, _model)] = _caps(_CODEX_EFFORTS, style="openai_responses")
 
 for _provider in ("anthropic", "claude_subscription"):
-    for _model in ("claude-sonnet-4-6", "claude-opus-4-8"):
+    # Claude Opus and Sonnet 5.6 came out after models.dev's last copy: their controls don't wait for it.
+    for _model in ("claude-sonnet-4-6", "claude-opus-4-8", "claude-opus-5-6", "claude-sonnet-5-6"):
         _EXACT_REASONING_CAPABILITIES[(_provider, _model)] = _caps(
-            _ANTHROPIC_EFFORTS,
+            _anthropic_efforts(_model),
             style="anthropic",
             thinking_mode="adaptive",
         )
@@ -752,6 +760,8 @@ def _catalogue_reasoning_capabilities(provider_id: str, model_id: str) -> Reason
         return None
     if provider_id == "openai":
         return _catalogue_caps(_openai_efforts(model_id), style="openai")
+    if provider_id in {"anthropic", "claude_subscription"}:
+        return _catalogue_caps(_anthropic_efforts(model_id), style="anthropic", thinking_mode="adaptive")
     return caps
 
 
@@ -777,7 +787,7 @@ def _with_default_request_style(caps: ReasoningCapabilities, provider_id: str) -
 # ``chat_template_kwargs: {"enable_thinking": true | false}``: llama.cpp (``tools/server/server-common.cpp``
 # at the pinned b12359 sets it over the server's default), vLLM and SGLang. LM Studio's chat API lists no
 # such field and ignores it (lmstudio-bug-tracker#1990), so its models get no control that would do nothing.
-CHAT_TEMPLATE_THINKING_PROFILES = frozenset({"llama_cpp", "vllm", "sglang"})
+CHAT_TEMPLATE_THINKING_PROFILES = frozenset({"llama_cpp", "vllm", "sglang", "rapid_mlx"})
 # Models whose template turns thinking on or off with ``enable_thinking``: the hybrid Qwen3 generations, by
 # family and size ("qwen3.5-9b", "Qwen3.8-27B-UD-Q4_K_M.gguf", "qwen/qwen3-30b-a3b"). Their Instruct and
 # Thinking variants only ever answer one way, and Qwen3-Coder and Qwen3-VL are other models.

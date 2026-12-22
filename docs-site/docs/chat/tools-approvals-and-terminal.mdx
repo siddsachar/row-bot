@@ -63,6 +63,8 @@ A new conversation, workflow or Developer workspace starts at the level you last
 
 No level changes these limits: payments, which only you can approve (apart from an allowance you set yourself in the Payments preview), blocked commands, **Block**, capabilities switched off in Settings (such as the data-folder setting, or an app turned off in the chat), plugin isolation, the Developer sandbox's checks and network setting, a read-only helper's refusals, and secrets never being shown. Conversations, profiles and workflows saved with the old **Auto** use the reviewed Auto; nothing moves to Hands-off unless you choose it.
 
+**A sandbox** (a separate Row-Bot for trying things) has its own approvals. The first time Row-Bot needs to approve or change something in one, it asks **Let Row-Bot use the “…” sandbox for you?** and lists what that sandbox is connected to. Say yes and, in that conversation, Row-Bot clicks and approves things there by itself; commands it approves there run on this computer. Say no and each request comes to you as its own card until you write again; then it may ask once more. Row-Bot asks again when the sandbox gains a new connection, and real payments always ask you. To take a yes back, choose **More actions** › **Stop Row-Bot using it** on the sandbox in Settings › Data.
+
 For the whole safety design in one place, and what is not a boundary, see [How Row-Bot Keeps An Agent In Bounds](/docs/privacy-safety/agent-in-bounds).
 
 An app's tools also follow the access you chose for it in [Settings › Apps](/docs/settings/apps): **Read only**, **Ask before changes** or **Full access**. Deleting, sending, paying, publishing, running code and unknown actions ask first whichever access you choose. An approval card for an app's action shows the app's logo and name above the question, with **Details**, **Deny** and **Approve**. Under **Auto**, these go to the reviewer, which is told the app's access says to ask. Turning an app on or off for a chat, or mentioning it, never skips an approval; see [Apps in a chat](/docs/chat/#apps-in-a-chat).
@@ -90,10 +92,10 @@ Before approving, check:
 
 Approving lets Row-Bot continue that action. Denying stops that action and returns control to the conversation.
 
-An approval card offers **Details**, **Deny** and **Approve** (⌘/Ctrl+Enter), and in a chat also:
+An approval card offers **Deny** and **Approve** (⌘/Ctrl+Enter), with **Details** beside them. A high or critical risk is named on the card; any other is in the details. In a chat, **More** holds the other choices, each with a line saying what it does:
 
 - **Allow in this chat**: approves this, and later actions of the same kind in this conversation, without asking again (commands count by what they do, so allowing `npm test` doesn't allow `git push`). It also covers the conversation's helper agents and, in a workflow's own chat, the workflow's later runs, and under **Auto** those actions skip the reviewer. It ends when the conversation is deleted or Row-Bot restarts. Sending, posting, sharing, deleting, paying, pushing or opening a pull request, reading Row-Bot's private data, high-risk app actions and anything only you can approve always ask.
-- **Always allow…** (the ∞ icon, or **More choices** on a phone): approves this now and from now on, in any of your chats, until you turn it off. Before you save it, the sheet shows what the rule would have covered in the last 30 days, with any action you said no to first.
+- **Always allow…**: approves this now and from now on, in any of your chats, until you turn it off. Before you save it, the sheet shows what the rule would have covered in the last 30 days, with any action you said no to first.
 - **Use Auto in this chat** (under **Ask**): approves this and switches the chat to reviewed **Auto**.
 
 ### Always Allow
@@ -111,6 +113,12 @@ A rule applies under **Ask** and **Auto** (it skips the reviewer), never under *
 ### Settings Row-Bot Changes
 
 A setting Row-Bot would change, such as the Dream Cycle hours or turning on a tool, asks on a card that shows what it is now and what it becomes, with **Show in Settings**. Under **Auto**, turning on Shell, file tools, Browser, Computer use or MCP apps always asks you. After the change, its card offers **Undo**. See [Ask Row-Bot About Row-Bot](/docs/chat/about-row-bot).
+
+### Changing Files In The Workspace
+
+Row-Bot changes part of a text file in place: it replaces exact text and leaves the rest of the file, its encoding and its line endings as they were. If the text isn't there, or is there more than once, nothing changes and Row-Bot is told which edit failed. Several edits of one file are all made, or none.
+
+Writing a whole file says how many lines it had and has now. A write that would drop more than a third of a long file (and at least 50 lines, or about 8,000 characters) stops and leaves the file alone, unless Row-Bot says the file is meant to be that short. Neither asks inside the workspace. Both come with **Write files**, one of the file tools' allowed operations in **Settings › System**.
 
 ### Files Outside The Workspace
 
@@ -233,11 +241,11 @@ Three tools make the pieces a video needs, on this computer, and save each in th
 
 - **Voice files** (`speak`): Row-Bot's local voice reads a script whole, never cut short like a spoken reply. Choose a voice and a speed, and say how to pronounce words (for example "Qwen" as "Kwen"). It needs the Kokoro voice from **Settings › Voice**.
 - **Music** (`make_music`): original, royalty-free background music for a video's length, made on this computer from no samples. Pick a mood (calm, upbeat, focused or warm) and the moments it should build.
-- **Transcripts** (`transcribe`): local Whisper writes down what's said in a recording or a clip, with each line's time, and saves subtitles (`.srt`). It needs the Whisper model from **Settings › Voice** and ffmpeg.
+- **Transcripts** (`transcribe`): local Whisper writes down what's said in a recording or a clip, with each line's time, and saves subtitles (`.srt`). It needs the Whisper model: Row-Bot asks to download it the first time, or install it in **Settings › Voice**. It doesn't need ffmpeg.
 
 ### ffmpeg
 
-Video editing uses [ffmpeg](https://ffmpeg.org). Row-Bot doesn't include it: it uses the ffmpeg already on this computer (on `PATH`) when there is one. Otherwise, the first time it's needed, Row-Bot asks "Video editing needs ffmpeg (about 30 MB) from PyPI. Download it now?" as a network download: **Ask** asks, **Auto**'s reviewer may approve it when you asked for an edit, **Hands-off** allows it, and **Block** refuses.
+Video editing uses [ffmpeg](https://ffmpeg.org). Row-Bot doesn't include it: it uses the ffmpeg already on this computer (on `PATH`) when there is one. Otherwise, the first time it's needed, Row-Bot asks "Video editing needs ffmpeg (about 30 MB) from PyPI. Download it now?" (about 20 MB on a Mac) as a network download: **Ask** asks, **Auto**'s reviewer may approve it when you asked for an edit, **Hands-off** allows it, and **Block** refuses.
 
 - It downloads the `imageio-ffmpeg` 0.6.0 package for this computer from PyPI (`files.pythonhosted.org`) by its exact address, checks it against fingerprints saved in Row-Bot, and keeps only its ffmpeg program in Row-Bot's data folder. Nothing is installed with pip, and Row-Bot's own files aren't changed.
 - **Licence**: these ffmpeg programs are free software under the GNU GPL (version 3 or later on Windows and Linux, version 2 or later on Macs with Apple silicon). Row-Bot runs ffmpeg as a separate program; the source is at [ffmpeg.org](https://ffmpeg.org/download.html).
@@ -246,7 +254,7 @@ Video editing uses [ffmpeg](https://ffmpeg.org). Row-Bot doesn't include it: it 
 
 ### Python For Your Projects
 
-Row-Bot's own Python never runs your code. When a command needs Python (`python`, `python3`, `pip` or `py`) and this computer has none, Row-Bot asks once: "Install Python for your projects?" (Python 3.13, about 70 MB, kept in its models folder). **Ask** asks, **Auto**'s reviewer may approve it, **Hands-off** allows it, and **Block** refuses.
+Row-Bot's own Python never runs your code. When a command needs Python (`python`, `python3`, `pip` or `py`) and this computer has none, Row-Bot asks once: "Install Python for your projects?" (Python 3.13, 22 to 35 MB, kept in its models folder). **Ask** asks, **Auto**'s reviewer may approve it, **Hands-off** allows it, and **Block** refuses.
 
 - [uv](https://docs.astral.sh/uv/), Row-Bot's own copy that app connections use too, downloads Python 3.13 from GitHub, checks it against the fingerprint uv ships with, and keeps it in the models and runtimes folder. It adds nothing to your user folder's programs or the Windows registry, and your own uv settings aren't used.
 - It's yours to use: `pip install` works in it.

@@ -802,3 +802,14 @@ def test_an_ollama_model_newer_than_the_catalog_is_judged_by_what_ollama_reports
     refused = evaluate_agent_readiness(f"model:ollama:{custom}")
     assert refused.ready is False
     assert refused.tool_calling is False
+
+
+def test_a_model_whose_provider_isnt_there_says_so_in_plain_words():
+    for model_id, provider_id, said in (("qwen3.8:27b", "ollama", "Ollama isn't running."),
+                                        ("gpt-4o", "openai", "OpenAI API isn't connected.")):
+        status = {"configured": False}
+        for check in (evaluate_agent_readiness, evaluate_chat_readiness):
+            result = check(f"model:{provider_id}:{model_id}", status=status)
+            message = result.user_message()
+            assert not result.ready and message.startswith(said), message
+            assert "Agent-ready" not in message and "credentials" not in message

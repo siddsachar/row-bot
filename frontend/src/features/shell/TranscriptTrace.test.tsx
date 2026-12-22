@@ -84,6 +84,51 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+// A disclosure says it toggled just after the click, as in a browser.
+const toggled = () => act(() => new Promise<void>((done) => setTimeout(done)));
+
+// What a test opened stays open for the next row with those steps: close it.
+afterEach(() => {
+  for (const details of document.querySelectorAll('details[open]')) {
+    (details as HTMLDetailsElement).open = false;
+    fireEvent(details, new Event('toggle'));
+  }
+});
+
+it('keeps what you opened while it ran open in the stored row that replaces it', async () => {
+  const pending = {
+    ...groups[0],
+    status: 'pending' as const,
+    items: [{ ...groups[0].items[0], status: 'pending' as const }],
+  };
+  const live = render(
+    <TranscriptTrace
+      conversation="conversation-a"
+      groups={[pending]}
+      live={{ running: true }}
+    />,
+  );
+  openRow();
+  fireEvent.click(
+    row().querySelector('.activity-step-details > summary') as HTMLElement,
+  );
+  await toggled();
+  live.unmount();
+
+  // The turn ended: its saved row takes the live row's place.
+  const saved = render(
+    <TranscriptTrace conversation="conversation-a" groups={groups} />,
+  );
+  expect(row().querySelector('details')).toHaveAttribute('open');
+  expect(step()).toHaveAttribute('open');
+  // Closed by the person, it stays closed.
+  openRow();
+  await toggled();
+  saved.unmount();
+  render(<TranscriptTrace conversation="conversation-a" groups={groups} />);
+  expect(row().querySelector('details')).not.toHaveAttribute('open');
+});
+
 it('shows one quiet collapsed line per turn with stable status hooks', () => {
   render(<TranscriptTrace conversation="conversation-a" groups={groups} />);
   expect(row()).toHaveAttribute('data-trace-status', 'succeeded');
@@ -774,6 +819,87 @@ function answer(text: string, revision: string, segment = 'one') {
   } as TranscriptRow;
 }
 
+it('a local model says it waits for the model until its first thought or word (P1-6)', () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(0);
+  const view = (live: Partial<LiveActivity> = {}) => (
+    <TranscriptTrace
+      conversation="conversation-a"
+      groups={[]}
+      live={{ running: true, startedAt: 0, local: true, ...live }}
+    />
+  );
+  const { rerender } = render(view());
+  expect(screen.getByText('Waiting for the model…')).toBeVisible();
+  expect(screen.getByRole('status')).toHaveTextContent(
+    /^Waiting for the model$/,
+  );
+
+  // Still true a minute on: nothing claims it loads or reads.
+  act(() => vi.advanceTimersByTime(60_000));
+  expect(screen.getByText('Waiting for the model…')).toBeVisible();
+
+  // Its first thought: the line says it thinks, as any model's does.
+  rerender(view({ thinking: true }));
+  expect(screen.getByText('Thinking…')).toBeVisible();
+  expect(screen.queryByText('Waiting for the model…')).toBeNull();
+});
+
+it('a command that scripts a Mac app says macOS may be asking, once it has not returned for a while (T29)', () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(0);
+  const asks = "macOS may be asking for permission on the Mac's screen";
+  const view = (
+    id: string,
+    input: string,
+    live: Partial<LiveActivity> = {},
+  ) => (
+    <TranscriptTrace
+      conversation="conversation-a"
+      groups={command({
+        call_id: id,
+        status: 'pending',
+        safe_input: input,
+      })}
+      live={{ running: true, startedAt: 0, ...live }}
+    />
+  );
+  const script = '{"scripts_app":true}'; // All the server says of it.
+  const { rerender } = render(view('call-script', script, { waiting: true }));
+  // Waiting for Row-Bot's own approval is said as that, however long it takes.
+  act(() => vi.advanceTimersByTime(30_000));
+  expect(screen.getByRole('status')).toHaveTextContent(
+    'Waiting for your approval',
+  );
+  rerender(view('call-script', script));
+  act(() => vi.advanceTimersByTime(9_000));
+  expect(screen.getAllByText('Running a command')[0]).toBeVisible();
+  act(() => vi.advanceTimersByTime(2_000));
+  expect(screen.getAllByText(asks)).toHaveLength(2); // The line, and what a screen reader hears.
+  expect(screen.queryByText('Arguments')).toBeNull(); // The server's note is no argument.
+
+  rerender(view('call-script', '{"limit":3,"scripts_app":true}'));
+  expect(screen.getByText('Arguments').nextSibling?.textContent).toBe(
+    '{\n  "limit": 3\n}',
+  );
+
+  rerender(view('call-other', ''));
+  act(() => vi.advanceTimersByTime(30_000));
+  expect(screen.queryByText(asks)).toBeNull();
+});
+
+it('a model elsewhere still says Thinking while nothing has come back (P1-6)', () => {
+  render(
+    <TranscriptTrace
+      conversation="conversation-a"
+      groups={[]}
+      live={{ running: true, startedAt: Date.now() }}
+    />,
+  );
+  expect(screen.getByText('Thinking…')).toBeVisible();
+  expect(screen.queryByText('Waiting for the model…')).toBeNull();
+});
+
 it('thinks only until the answer starts, then settles without ticking under the text (B233)', () => {
   vi.useFakeTimers();
   vi.setSystemTime(0);
@@ -1071,6 +1197,11 @@ it.each([
     'Allowed in this chat',
     'Allowed by you for this chat',
   ],
+  [
+    'Approval: allowed by you for this sandbox\n$ New-Item notes.txt',
+    'Allowed in this sandbox',
+    'Allowed by you for this sandbox',
+  ],
 ])(
   'records who let a step run without asking you (A0): %#',
   (summary, tag, line) => {
@@ -1135,7 +1266,7 @@ const browserTurn: TranscriptTraceGroup[] = [
         group_kind: 'browser',
         safe_input: '',
         safe_summary:
-          'Opened https://www.wikipedia.org/wiki/Tea.\nPage: Tea - Wikipedia (https://www.wikipedia.org/wiki/Tea)',
+          'Opened https://www.wikipedia.org/wiki/Tea.\nPage: Tea (drink) - Wikipedia (https://www.wikipedia.org/wiki/Tea_(drink))',
         specialization: null,
       },
     ],
@@ -1181,4 +1312,28 @@ it('offers the browser only on the row the turn names, never beside the live ste
     />,
   );
   expect(screen.queryByRole('button', { name: /Open the browser/ })).toBeNull();
+});
+
+it('a saved step that still waits says what it waits for, as the live line does', () => {
+  // After a reload the step is in the saved turn: it said "Running a command" over its own card.
+  const pending = command({ call_id: 'call-held', status: 'pending' });
+  const view = (held?: 'approval' | 'question', items = pending) => (
+    <TranscriptTrace conversation="conversation-a" groups={items} held={held} />
+  );
+  const { rerender } = render(view('approval'));
+  expect(within(row()).getByText('Waiting for your approval')).toBeVisible();
+  const running = 'Running a command · New-Item notes.txt';
+  expect(within(row()).queryByText(running)).toBeNull();
+  rerender(view('question'));
+  expect(within(row()).getByText('Waiting for your answer')).toBeVisible();
+  // Nothing holds the turn, or the step is over: as ever.
+  rerender(view());
+  expect(within(row()).getByText(running)).toBeVisible();
+  rerender(
+    view(
+      'approval',
+      command({ call_id: 'call-held-done', status: 'succeeded' }),
+    ),
+  );
+  expect(screen.queryByText('Waiting for your approval')).toBeNull();
 });

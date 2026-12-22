@@ -1,3 +1,5 @@
+import { currentPlace } from '../../api/place';
+
 /**
  * Plain words for saved document states. The server sends codes (never a
  * failure's raw message, which can hold local paths); people read these.
@@ -13,6 +15,28 @@ const FAILURES: Record<string, string> = {
     "Row-Bot couldn't read this file. It may be damaged, password-protected or in a format Row-Bot can't read.",
   embed_failed:
     "Row-Bot couldn't prepare this file for search. Check the search model, then try again.",
+  // The search model itself failed: the reason, and how to fix it (T34).
+  search_key_missing:
+    'Row-Bot has no API key for the search model. Save one in Settings › Models, then try again.',
+  search_key_refused:
+    "The search model's provider refused the API key saved in Row-Bot. Check it in Settings › Models, then try again.",
+  search_no_credit:
+    "Your account with the search model's provider has no credit left. Add credit there, then try again.",
+  search_rate_limited:
+    "The search model's provider says your API key has reached its limit for now. Wait a few minutes, then try again.",
+  search_unreachable:
+    "Row-Bot couldn't reach the search model's provider. Check your internet connection, then try again.",
+  search_model_missing:
+    "The search model isn't available with your API key. Choose another in Settings › Documents › Advanced, then try again.",
+  search_service_failed:
+    "The search model's provider had a problem. Wait a few minutes, then try again.",
+  // {on}: where Row-Bot runs ("on this computer", "on the computer Row-Bot runs on").
+  local_model_missing:
+    "The search model isn't {on}. Download it in Settings › Documents › Advanced, then try again.",
+  local_model_failed:
+    "The search model {on} didn't load. Repair it in Settings › Documents › Advanced, then try again.",
+  local_runtime_import_failed:
+    "The search model {on} didn't load. Try again; if this stays, restart Row-Bot.",
   index_commit_failed: "Row-Bot couldn't save this file to search. Try again.",
   compatibility_index_failed:
     "Row-Bot couldn't save this file to search. Try again.",
@@ -41,7 +65,7 @@ export function documentFailure(
     return 'Skipped: the same file is already in your documents.';
   if (status !== 'failed') return null;
   return (
-    (code && FAILURES[code]) ??
+    (code && FAILURES[code]?.replace('{on}', currentPlace().on)) ??
     'Something went wrong while adding this file. Try again, or add it again.'
   );
 }
@@ -62,6 +86,19 @@ const JOB_STATUS: Record<string, string> = {
 export function jobStatus(status: string) {
   return JOB_STATUS[status] ?? 'Unknown';
 }
+
+/** A batch with nothing left to do: finished, cancelled, or being cancelled. */
+export function finishedBatch(item: {
+  status: string;
+  cancel_requested: boolean;
+}) {
+  return terminalBatch.has(item.status) || item.cancel_requested;
+}
+export const terminalBatch = new Set([
+  'completed',
+  'completed_with_errors',
+  'cancelled',
+]);
 
 /** A batch reads as its first document, and how many more it holds. */
 export function batchTitle(item: {

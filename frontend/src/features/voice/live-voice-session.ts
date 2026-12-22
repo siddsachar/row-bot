@@ -40,6 +40,7 @@ import {
   microphoneError,
   askingForMic,
   voiceError,
+  VoiceNotices,
   type VoiceOrb,
   type VoiceSnapshot,
 } from './voice-session';
@@ -59,8 +60,8 @@ export type LiveVoiceDeps = {
   ticket(): Promise<string>;
   /** Stop the lease on the host (best effort when the socket is gone). */
   stop(): Promise<unknown>;
-  /** OpenAI: the host exchanges the call's SDP. */
-  exchange(sdp: string): Promise<string>;
+  /** OpenAI: the host exchanges the call's SDP; `signal` cancels it when the session ends first. */
+  exchange(sdp: string, signal: AbortSignal): Promise<string>;
   audio?: VoiceAudio;
   share?: ShareCapture;
   startRuntime?: typeof startRealtimeRuntime;
@@ -97,6 +98,20 @@ const ERRORS: Record<string, string> = {
   realtime_provider_unavailable:
     'The provider isn’t responding. Try again in a moment.',
   realtime_disconnected: 'Live voice disconnected.',
+  realtime_not_resumed:
+    'The provider ended its connection, and Live voice couldn’t go on in a new one.',
+};
+
+const NOTICES: Record<string, string> = {
+  voice_share_unavailable:
+    'This Live voice can’t see what you share, so nothing is sent.',
+  voice_still_refused:
+    'A picture of what you share couldn’t be sent. You can keep talking.',
+};
+const COMPANIES: Record<LiveTransport, string> = {
+  openai_realtime: 'OpenAI',
+  gemini_live: 'Google',
+  grok_voice: 'xAI',
 };
 
 /** Only the whitelisted fields of one of the call's events, checked. */
@@ -150,6 +165,7 @@ const INITIAL: VoiceSnapshot = {
   // Live voice answers approvals on their cards only.
   approval: null,
   error: '',
+  notice: '',
   heard: null,
   unspoken: null,
   share: null,
@@ -168,12 +184,17 @@ export class LiveVoiceSession {
   private generation = '';
   private ended = false;
   private reconnected = false;
+  /** OpenAI: the call itself is up. Until then nobody hears the microphone. */
+  private called = false;
+  /** OpenAI: cancels the call's SDP exchange if the session ends while it's under way. */
+  private exchanging = new AbortController();
   private ready: (() => void) | null = null;
   private levelAt = 0;
   private stopped: Promise<unknown> = Promise.resolve();
   private share: VoiceShare;
   private showing: ReturnType<typeof setInterval> | null = null;
   private presence: VoicePresence | null = null;
+  private notices = new VoiceNotices((notice) => this.set({ notice }), NOTICES);
   // OpenAI's call: its speech's loudness for Buddy, and the device choice it follows.
   private unfollowLevel: (() => void) | null = null;
   private unchoose: (() => void) | null = null;
@@ -231,7 +252,7 @@ export class LiveVoiceSession {
       audio.onPlayback({
         started: () => undefined,
         idle: () => undefined,
-        level: (level) => setBuddyVoiceLevel(level),
+        level: (level, shape) => setBuddyVoiceLevel(level, shape),
       });
       if (asking.done() && !this.ended) {
         try {
@@ -277,12 +298,16 @@ export class LiveVoiceSession {
         this.runtime = runtime;
       },
       bootstrap: async () => ({ value: null }),
-      exchange: (sdp) => this.deps.exchange(sdp),
+      exchange: (sdp) => this.deps.exchange(sdp, this.exchanging.signal),
       emit: (raw) => {
         if (this.ended) return;
         if (raw.type === 'fatal_error' || raw.type === 'disconnected') {
           this.finish('realtime_disconnected');
           return;
+        }
+        if (raw.type === 'connected') {
+          this.called = true;
+          this.set({ orb: this.snapshot.muted ? 'muted' : 'listening' });
         }
         if (raw.type === 'remote_audio_track') this.followSpeech();
         try {
@@ -301,7 +326,9 @@ export class LiveVoiceSession {
     this.unfollowLevel?.();
     this.unfollowLevel =
       stream instanceof MediaStream
-        ? followStreamLevel(stream, (level) => setBuddyVoiceLevel(level))
+        ? followStreamLevel(stream, (level, shape) =>
+            setBuddyVoiceLevel(level, shape),
+          )
         : null;
   }
 
@@ -376,7 +403,7 @@ export class LiveVoiceSession {
       if (this.socket !== socket || this.ended) return;
       this.socket = null;
       // One quiet retry with a fresh ticket covers a dropped phone connection.
-      if (!this.reconnected && this.snapshot.orb !== 'connecting') {
+      if (!this.reconnected && !this.ready) {
         this.reconnected = true;
         this.audio?.flush();
         this.set({ orb: 'connecting' });
@@ -407,9 +434,10 @@ export class LiveVoiceSession {
     }
     switch (event.type) {
       case 'ready':
+        this.notices.clear(); // A new connection tells the time left again.
         this.audio?.setOutputRate(Number(event.output_sample_rate) || 24000);
         this.set({
-          orb: 'listening',
+          orb: this.relayed || this.called ? 'listening' : 'connecting',
           canShare: event.sees_images === true ? 'yes' : 'no',
         });
         if (event.sees_images !== true) this.share.stop('', false);
@@ -420,7 +448,11 @@ export class LiveVoiceSession {
         break;
       case 'state':
         this.set({
-          orb: String(event.state) as VoiceOrb,
+          // OpenAI's call connects in the browser: until it's up nobody hears the person, whatever the host says.
+          orb:
+            this.relayed || this.called
+              ? (String(event.state) as VoiceOrb)
+              : 'connecting',
           muted: Boolean(event.muted),
         });
         break;
@@ -446,10 +478,51 @@ export class LiveVoiceSession {
       case 'event_result':
         this.result(event);
         break;
+      case 'notice': {
+        const code = String(event.code ?? '');
+        // The host took no share: the camera or screen is let go of here too.
+        if (code === 'voice_share_unavailable') {
+          this.share.stop('', false);
+          this.showStills(false);
+        }
+        this.notices.say(code);
+        break;
+      }
+      case 'ending':
+        if (event.code) this.notices.stay(this.ending(event));
+        else this.notices.clear();
+        break;
+      case 'ended':
+        this.finish('', this.over(event));
+        break;
       case 'error':
         this.finish(String(event.code ?? ''));
         break;
     }
+  }
+
+  /** Why voice stops in a minute: it is quiet, Row-Bot is left alone with it, or the provider allows no longer. */
+  private ending(event: Record<string, unknown>) {
+    if (event.code === 'voice_provider_limit')
+      return `Live voice stops in a minute. ${COMPANIES[this.deps.transport]} ends it after ${Number(event.minutes)} minutes.`;
+    const why =
+      event.code === 'voice_alone'
+        ? 'you haven’t talked for a while'
+        : 'it’s quiet';
+    return `Live voice stops in a minute because ${why}. ${
+      this.snapshot.muted ? 'Unmute' : 'Say something'
+    } to keep it on.`;
+  }
+
+  private over(event: Record<string, unknown>) {
+    const minutes = Number(event.minutes);
+    return `${
+      event.code === 'voice_provider_limit'
+        ? `${COMPANIES[this.deps.transport]} ends Live voice after ${minutes} minutes.`
+        : event.code === 'voice_alone'
+          ? `Live voice stopped after ${minutes} minutes without talking.`
+          : `Live voice stopped after ${minutes} quiet minutes.`
+    } Start it again to go on talking.`;
   }
 
   private meta(extra: Record<string, unknown> = {}) {
@@ -576,21 +649,24 @@ export class LiveVoiceSession {
   hold() {}
 
   stopSpeaking() {
-    if (this.runtime) this.runtime.cancelActiveOutput('stop_speaking');
-    else this.send({ type: 'stop_speaking' });
+    this.runtime?.cancelActiveOutput('stop_speaking');
+    this.send({ type: 'stop_speaking' });
   }
 
   async resume() {}
 
   async end() {
+    // Before the host hears of the end: an exchange still under way is cancelled, never sent to a gone session.
+    this.exchanging.abort();
     this.send({ type: 'end' });
     this.finish('');
     await this.stopped;
   }
 
-  private finish(code: string) {
+  private finish(code: string, notice = '') {
     if (this.ended) return;
     this.ended = true;
+    this.exchanging.abort();
     this.ready?.();
     this.ready = null;
     // However it ends, the host's lease goes too, so voice can start again.
@@ -612,8 +688,10 @@ export class LiveVoiceSession {
     this.share.stop('', false);
     void this.runtime?.stop();
     setBuddyVoiceLevel(0);
+    this.notices.clear();
     this.set({
       orb: 'ended',
+      notice,
       error: code ? (ERRORS[code] ?? voiceError(code)) : '',
     });
     setBuddyListening(false);

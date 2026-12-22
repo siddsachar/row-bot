@@ -15,6 +15,17 @@ vi.mock('../../runtime', () => ({
   useRuntime: () => ({ controller: {} }),
   useClientSelector: () => false,
 }));
+// The setup steps are Settings' own (tested there): here, which chat they carry on.
+vi.mock('../settings/ComputerUseSetupCard', () => ({
+  ComputerUseSetupCard: (props: {
+    conversationId?: string;
+    onDone?: () => void;
+  }) => (
+    <button type="button" onClick={props.onDone}>
+      Setup steps for {props.conversationId}
+    </button>
+  ),
+}));
 
 function snapshot(
   patch: Partial<ComputerUseSnapshot> = {},
@@ -179,19 +190,49 @@ it('says what keeps computer use from starting and opens its settings', () => {
       state: 'stopped',
       has_picture: false,
       problem: {
-        message: "Computer use isn't set up yet: Cua Driver isn't installed.",
+        message: "Computer use isn't set up yet.",
         fix: 'Open Settings › System › Browser and computer use › Set up… › Install.',
       },
     }),
   );
   const alert = screen.getByRole('alert');
-  expect(alert).toHaveTextContent(
-    "Computer use isn't set up yet: Cua Driver isn't installed.",
-  );
+  expect(alert).toHaveTextContent("Computer use isn't set up yet.");
   expect(alert).toHaveTextContent('Set up… › Install.');
   expect(
     within(alert).getByRole('link', { name: 'Open computer use settings' }),
   ).toHaveAttribute('href', '/app-v2/settings/system#browser-computer-use');
+});
+
+it('shows setup that stopped a turn as its own steps, and the chat carries on once done', async () => {
+  const onSetupDone = vi.fn();
+  step(
+    snapshot({
+      active: false,
+      state: 'stopped',
+      has_picture: false,
+      problem: {
+        message:
+          "Row-Bot doesn't have permission to see or control this computer.",
+        fix: 'Open Settings › System › Browser and computer use › Set up… › Allow on this Mac.',
+        setup: true,
+      },
+    }),
+    { onSetupDone },
+  );
+  const alert = screen.getByRole('alert');
+  expect(alert).toHaveTextContent(
+    "Row-Bot doesn't have permission to see or control this computer.",
+  );
+  expect(alert).toHaveTextContent('Only you can do these steps');
+  expect(
+    within(alert).queryByRole('link', { name: 'Open computer use settings' }),
+  ).toBeNull();
+  fireEvent.click(
+    await screen.findByRole('button', {
+      name: 'Setup steps for conversation-a',
+    }),
+  );
+  expect(onSetupDone).toHaveBeenCalledTimes(1);
 });
 
 function Follower(props: Parameters<typeof useComputerUse>[0]) {

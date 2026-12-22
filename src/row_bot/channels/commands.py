@@ -52,7 +52,7 @@ COMMANDS: list[ChannelCommand] = [
     ChannelCommand("/goal", "Start or control Goal Mode",        "cmd_goal"),
     ChannelCommand("/incognito", "Keep this chat out of memory (on or off)", "cmd_incognito"),
     ChannelCommand("/skill",  "Use a skill in this conversation", "cmd_skill"),
-    ChannelCommand("/skills", "Show active and suggested skills", "cmd_skill"),
+    ChannelCommand("/skills", "Show this conversation's skills", "cmd_skill"),
     ChannelCommand("/skill-reset", "Reset skills in this conversation", "cmd_skill"),
     ChannelCommand("/noskill", "Disable a skill in this conversation", "cmd_skill"),
     ChannelCommand("/stop",   "Stop the current generation",     "cmd_stop"),
@@ -455,16 +455,9 @@ def cmd_skill(
     text: str,
     *,
     thread_id: str | None = None,
-    enabled_tool_names: list[str] | None = None,
 ) -> str:
     """Handle Smart Skills commands for channel conversations."""
-    result = cmd_skill_result(
-        channel_name,
-        text,
-        thread_id=thread_id,
-        enabled_tool_names=enabled_tool_names,
-    )
-    return result.text
+    return cmd_skill_result(channel_name, text, thread_id=thread_id).text
 
 
 def cmd_skill_result(
@@ -472,7 +465,6 @@ def cmd_skill_result(
     text: str,
     *,
     thread_id: str | None = None,
-    enabled_tool_names: list[str] | None = None,
 ):
     """Handle Smart Skills commands and return a structured result."""
     if not thread_id:
@@ -484,17 +476,9 @@ def cmd_skill_result(
         )
     try:
         from row_bot.skills_activation import SkillCommandResult, apply_channel_skill_command
-        if enabled_tool_names is None:
-            try:
-                from row_bot.tools.registry import get_enabled_tools
-                enabled_tool_names = [t.name for t in get_enabled_tools()]
-            except Exception:
-                enabled_tool_names = []
-
         result = apply_channel_skill_command(
             thread_id,
             normalize_skill_command_text(text),
-            enabled_tool_names=enabled_tool_names or [],
         )
         return result or SkillCommandResult("error", "Smart Skills command not recognized.")
     except Exception as exc:
@@ -541,12 +525,7 @@ def dispatch(
         return cmd_new(channel_name, new_conversation)
 
     if cmd in SKILL_COMMAND_TOKENS:
-        return cmd_skill(
-            channel_name,
-            text,
-            thread_id=thread_id,
-            enabled_tool_names=enabled_tool_names,
-        )
+        return cmd_skill(channel_name, text, thread_id=thread_id)
 
     if cmd in APPROVAL_COMMAND_TOKENS:
         return cmd_approval(channel_name, arg, thread_id=thread_id)

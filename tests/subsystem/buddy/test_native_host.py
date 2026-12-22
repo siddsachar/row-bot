@@ -15,6 +15,8 @@ from row_bot.buddy.native_host import (
     valid_conversation_id,
 )
 from row_bot.buddy.overlay import ScreenArea
+from row_bot.buddy.pet import Rect
+from row_bot.buddy.pet_host import WINDOW_HEIGHT, WINDOW_WIDTH
 from row_bot.native_client import NativeClientBridge, NativeDocumentAuthority, PyWebViewDriver
 
 pytestmark = [pytest.mark.subsystem, pytest.mark.platform]
@@ -69,7 +71,7 @@ class Window:
         self.events = Hooks(self._events)
 
     def __getattr__(self, name: str):
-        if name in {"show", "hide", "restore", "destroy", "move"}:
+        if name in {"show", "hide", "restore", "destroy", "move", "resize"}:
             def call(*args):
                 self.calls.append((name, *args))
                 if name == "destroy":
@@ -84,7 +86,8 @@ class Window:
 class Harness:
     def __init__(self, *, config: dict[str, Any] | None = None, fail: int = 0,
                  screens: list[ScreenArea] | None = None, attach_error: bool = False,
-                 platform: str = "win32", on_ui_thread: Callable[..., Any] | None = None) -> None:
+                 platform: str = "win32", on_ui_thread: Callable[..., Any] | None = None,
+                 pet_native: Any = None) -> None:
         self.config: dict[str, Any] = dict(config or {})
         self.windows: list[Window] = []
         self.attached: list[Window] = []
@@ -119,6 +122,7 @@ class Harness:
             platform=platform,
             start_timer=lambda delay, callback: self.timers.append((delay, callback)),
             on_ui_thread=on_ui_thread,
+            pet_native=pet_native,
             pet_threaded=False,
         )
 
@@ -132,7 +136,7 @@ def test_overlay_url_and_window_options_never_expose_a_js_api() -> None:
     assert windows[0]["hidden"] and windows[0]["on_top"] and windows[0]["frameless"]
     assert "background_color" not in windows[1]
     assert not {"transparent", "shadow", "on_top", "hidden"} & set(windows[2])
-    assert windows[3] == {"title": "Buddy", "url": "u", "width": 168, "height": 176}
+    assert windows[3] == {"title": "Row-Bot Buddy", "url": "u", "width": 168, "height": 176}
     # With the OS helpers the Windows pet is transparent too (D11).
     assert overlay_window_options("u", platform="win32", transparent=True)[0]["transparent"] is True
 
@@ -293,6 +297,24 @@ def test_show_main_can_open_a_proactive_place_and_nothing_else() -> None:
     assert len(harness.main.scripts) == 4
 
 
+def test_show_main_opens_an_install_links_page_and_nothing_else() -> None:
+    """EC-M1: the window's control port asks without a key, so the host takes only an install link's page."""
+    harness = Harness()
+    host = harness.host
+    page = "settings/apps?add=https%3A%2F%2Fmcp.example.com%2Fmcp&kind=mcp"
+    assert host.show_main(None, None, page) is True
+    assert host.show_main(None, None, "settings/apps?add_refused=1") is True
+    assert harness.main.scripts == [
+        "window.dispatchEvent(new CustomEvent('row-bot-open-install-link', { detail: \"" + shown + "\" }));"
+        for shown in (page, "settings/apps?add_refused=1")]
+    for bad in ("settings/system", "settings/apps?add=http%3A%2F%2Fmcp.example.com", page + "&run=1",
+                "settings/apps?add=https%3A%2F%2Fa.example%3Fapi_key%3D1", "conversations/x", 7):
+        assert host.show_main(None, None, bad) is False
+    assert host.show_main("conversation-2", None, page) is False
+    assert host.show_main(None, "for-you", page) is False
+    assert len(harness.main.scripts) == 2
+
+
 @pytest.mark.parametrize("role,allowed", [
     ("main", {"status", "tear_off", "dock"}),
     ("buddy", {"status", "dock", "hide", "ready"}),
@@ -307,8 +329,8 @@ def test_placement_actions_are_limited_by_window_role(role: str, allowed: set[st
 
 
 def test_drop_and_moves_use_dips_on_a_scaled_display() -> None:
-    """At 150 % the page drops in DIPs, WinForms work areas and pywebview's
-    moved event are physical pixels, and pywebview creates windows in DIPs
+    """At 150 % the page drops in DIPs, WinForms work areas are physical
+    pixels, and pywebview creates windows and reports their moves in DIPs
     (B100). Two 3840x2088 physical monitors are 2560x1392 DIPs each."""
     screens = [ScreenArea(0, 0, 3840, 2088), ScreenArea(3840, 0, 3840, 2088)]
     harness = Harness(screens=screens)
@@ -323,10 +345,10 @@ def test_drop_and_moves_use_dips_on_a_scaled_display() -> None:
     low.host._scale = lambda: 1.5
     low.host.tear_off(1000, 1380)
     assert low.windows[0].options["y"] == 1392 - 176 - 8
-    # Moves (a drag) arrive in physical pixels; Buddy's box follows in DIPs and
-    # is remembered when it comes to rest, so the next open lands there.
+    # Moves (a drag) arrive in DIPs; Buddy's box follows and is remembered when
+    # it comes to rest, so the next open lands there.
     harness.host.pet.attach(window, 3756, 603, drop=False)
-    window._events.fire("moved", 5772, 946)
+    window._events.fire("moved", 3848, 631)
     x, y = harness.host.pet.position()
     harness.host.pet_rest(x, y)
     assert harness.config["overlay"] == {"x": 3848, "y": 631}
@@ -334,6 +356,79 @@ def test_drop_and_moves_use_dips_on_a_scaled_display() -> None:
     assert harness.host.open() is True
     reopened = harness.windows[-1]
     assert (reopened.options["x"], reopened.options["y"]) == (3848, 631)
+
+
+def test_opening_the_bubble_leaves_buddy_where_it_was_clicked_on_a_scaled_display() -> None:
+    """Growing the window for the bubble moves it, and pywebview reports that move in DIPs: Buddy stays put."""
+    harness = Harness(screens=[ScreenArea(0, 0, 3840, 2088)])
+    harness.host._scale = lambda: 1.5
+    assert harness.host.tear_off(1000, 1300) is True
+    window = harness.windows[0]
+    harness.host.pet.attach(window, 336, 1216, drop=False)  # on the floor, low on the screen
+    where = harness.host.pet.position()
+    harness.host.pet.layout(True)
+    grown = [call for call in window.calls if call[0] == "move"][-1]
+    window._events.fire("moved", grown[1], grown[2])
+    assert harness.host.pet.position() == where
+    harness.host.pet.layout(False)
+    shrunk = [call for call in window.calls if call[0] == "move"][-1]
+    window._events.fire("moved", shrunk[1], shrunk[2])
+    assert harness.host.pet.position() == where
+
+
+class PetHelpers:
+    """The OS helpers as far as opening a window goes."""
+
+    def __init__(self) -> None:
+        self.placed: list[Rect] = []
+        self.prepared = False
+
+    def prepare(self, window: Any) -> bool:
+        self.prepared = True
+        return True
+
+    def place(self, window: Any, frame: Rect) -> bool:
+        self.placed.append(frame)
+        return True
+
+    def keep_on_top(self, window: Any) -> None:
+        return None
+
+    def windows(self) -> list:
+        return []
+
+    def scale(self, window: Any) -> float:
+        return 1.0
+
+
+def test_a_place_saved_before_the_update_is_still_buddys_place() -> None:
+    """5.5.1 and older saved Buddy's own place, for a window that was only as big as Buddy."""
+    saved = {"placement": "desktop", "visible": True, "overlay": {"x": 1300, "y": 900}}
+    harness = Harness(config=saved, pet_native=PetHelpers())
+    assert harness.host.open() is True
+    assert harness.host.mark_ready() is True
+    assert harness.host.pet.position() == (1300, 900)
+    placed = harness.host._pet_native.placed[0]
+    assert (placed.x + placed.width / 2, placed.y + placed.height) == (1300 + 168 / 2, 900 + 176)
+    assert (harness.config["overlay"]["x"], harness.config["overlay"]["y"]) == (1300, 900)
+
+
+def test_the_desktop_pets_window_opens_with_room_for_the_bubble_and_buddy_where_it_was_dropped() -> None:
+    helpers = PetHelpers()
+    harness = Harness(pet_native=helpers)
+    assert harness.host.tear_off(1280, 700) is True
+    options = harness.windows[0].options
+    room = ((WINDOW_WIDTH - 168) / 2, WINDOW_HEIGHT - 176)
+    assert (options["width"], options["height"]) == (WINDOW_WIDTH, WINDOW_HEIGHT) and options["transparent"] is True
+    # A white box until it is made transparent, the window waits below the screens.
+    assert options["x"] + room[0] == 1196 and options["y"] >= 1392 and not helpers.placed
+    assert harness.config["overlay"] == {"x": 1196, "y": 603}  # remembered as Buddy's place, not the window's
+    # Torn off again while open, the same window moves there the same way.
+    assert harness.host.tear_off(500, 400) is True
+    x, y = [call for call in harness.windows[0].calls if call[0] == "move"][-1][1:]
+    assert (x + room[0], y + room[1]) == (416, 303)
+    assert harness.host.mark_ready() is True
+    assert helpers.prepared and (helpers.placed[0].x, helpers.placed[0].y) == (x, y)
 
 
 def test_tear_off_and_dock_repeat_and_the_main_window_bridge_keeps_working() -> None:

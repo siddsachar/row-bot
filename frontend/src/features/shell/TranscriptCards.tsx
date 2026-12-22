@@ -31,7 +31,7 @@ import {
 } from '../../ui/primitives';
 import { useOptionalRuntime } from '../../runtime';
 import ChatConnect from '../apps/ChatConnect';
-import { ComputerUseSetupCard } from '../settings/ComputerUseSetupCard';
+import { ComputerUseSetupCard } from '../settings/ComputerUseSetupLater';
 import AppViewFrame from '../apps/AppViewFrame';
 import { ProcessCard } from './BackgroundProcess';
 import { RecordingCard } from './RecordingCard';
@@ -344,6 +344,8 @@ export type CardActions = {
   notNow: () => void;
   /** Sends the request on once the person has set computer use up from its card. */
   computerUseReady: () => void;
+  /** This chat: after a restart for a Mac permission, it carries on by itself. */
+  conversationId?: string;
 };
 
 export const CardActionsContext = createContext<CardActions | null>(null);
@@ -693,7 +695,10 @@ function ComputerUseCard() {
       </div>
       {runtime && (
         <div className="transcript-card-body">
-          <ComputerUseSetupCard onDone={() => actions?.computerUseReady()} />
+          <ComputerUseSetupCard
+            onDone={() => actions?.computerUseReady()}
+            conversationId={actions?.conversationId}
+          />
         </div>
       )}
     </section>
@@ -889,6 +894,8 @@ export function WorkingFilesRow({
                       mime={item.mime}
                       caption={item.caption}
                       label={item.label}
+                      width={item.width}
+                      height={item.height}
                     />
                   ))}
                 </div>

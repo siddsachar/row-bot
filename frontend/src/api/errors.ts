@@ -36,7 +36,9 @@ const PROVIDERS = open('models', 'Models', 'connections');
 const CUSTOM_ENDPOINTS = open('models', 'Your servers', 'custom-endpoints');
 const IMAGE_MODEL = open('models', 'Image model', 'image-model');
 const VOICE = open('voice', 'Voice settings', 'dictation');
-const READ_ALOUD = open('voice', 'Voice settings', 'read-aloud');
+// What voice still needs, installed from the card at the top of Voice.
+const VOICE_SETUP = open('voice', 'Voice settings', 'voice-setup');
+const SPEECH_MODELS = open('voice', 'Voice settings', 'speech-models');
 // Accounts and channels are apps: their fixes open the app.
 const ACCOUNTS = open('apps', 'Apps');
 const GITHUB = open('apps/github', 'GitHub');
@@ -365,6 +367,11 @@ const CATALOG: Record<string, Entry> = {
     'review',
     MCP,
   ],
+  package_unreadable: [
+    "Row-Bot can't read this package. Remove it, then add it again.",
+    'review',
+    MCP,
+  ],
   plugin_child_owned: [
     'Manage this connection through its parent package.',
     'review',
@@ -413,7 +420,7 @@ const CATALOG: Record<string, Entry> = {
     ACCOUNTS,
   ],
   account_credentials_invalid: [
-    'Choose a valid Google OAuth client file from Google Cloud Console.',
+    'That isn’t a Google client Row-Bot can use. Copy the Client ID (it ends in .apps.googleusercontent.com) and the Client secret again from Google’s Quick setup.',
     'review',
     GOOGLE,
   ],
@@ -574,6 +581,26 @@ const CATALOG: Record<string, Entry> = {
     'An earlier change is still running. Check again in a moment.',
     'retry',
     RETRY,
+  ],
+  operation_cut_short: [
+    "This was cut short, so Row-Bot can't tell if it finished. Check how it is now, then try again.",
+    'review',
+  ],
+  channel_test_cut_short: [
+    'This may have been sent. Check the channel before you try again.',
+    'review',
+  ],
+  custom_tool_test_cut_short: [
+    'This command may have run. Check what it changed before you try again.',
+    'review',
+  ],
+  push_cut_short: [
+    "This may have been pushed. Check the branch on the repository's site before you try again.",
+    'review',
+  ],
+  pull_request_cut_short: [
+    "This may have been opened. Check the pull requests on the repository's site before you try again.",
+    'review',
   ],
   operation_uncertain: [
     "Row-Bot couldn't confirm whether that finished. Check again before doing anything new.",
@@ -769,6 +796,10 @@ const CATALOG: Record<string, Entry> = {
     "The conversation couldn't be saved just now. Try again.",
     'retry',
     RETRY,
+  ],
+  message_not_sent: [
+    "The conversation couldn't be saved just now, so nothing was sent. Try again.",
+    'review',
   ],
   conversation_action_unconfirmed: [
     "Row-Bot couldn't confirm the change to this conversation. Check it before trying again.",
@@ -2330,10 +2361,6 @@ const CATALOG: Record<string, Entry> = {
     'none',
     VOICE,
   ],
-  narration_no_ffmpeg: [
-    "Narration needs Row-Bot's audio support (ffmpeg). Your steps are still kept.",
-    'none',
-  ],
   narration_unavailable: [
     "Narration isn't available right now. Your steps are still kept.",
     'none',
@@ -2892,11 +2919,16 @@ const CATALOG: Record<string, Entry> = {
     "This chat can't process documents: its Approvals are set to Block, or its agent profile leaves documents out. Open a new chat, then try again.",
     'none',
   ],
+  document_processing_search_key_missing: [
+    'Documents need the search model, and Row-Bot has no API key for it. Save the key in Settings › Models, or choose another search model in Documents › Advanced.',
+    'none',
+    PROVIDERS,
+  ],
   document_processing_search_model_missing: [
     (place) =>
-      `Documents need the search model ${place.on} first. In Documents › Advanced, under Search model files, choose Download.`,
+      `Documents need the search model ${place.on} first. In Settings › Documents, under Search model files, choose Download.`,
     'none',
-    open('documents', 'Documents'),
+    open('documents', 'Search model files', 'search-model-files'),
   ],
   document_processing_model_unavailable: [
     'Document processing needs a model. Choose one.',
@@ -3282,7 +3314,15 @@ const CATALOG: Record<string, Entry> = {
     'retry',
     RETRY,
   ],
-  audio_duration_invalid: ['Keep each dictation under 30 seconds.', 'review'],
+  audio_duration_invalid: [
+    'That recording was too short to hear. Try dictation again.',
+    'review',
+  ],
+  audio_decode_unavailable: [
+    "Row-Bot couldn't open the recording. Restart Row-Bot, then try again.",
+    'retry',
+    RETRY,
+  ],
   audio_receive_timeout: [
     'The audio upload took too long. Start Dictate again when the connection is ready.',
     'retry',
@@ -3291,11 +3331,6 @@ const CATALOG: Record<string, Entry> = {
   empty_audio: [
     'No audio was recorded. Check the microphone permission, then try again.',
     'review',
-  ],
-  ffmpeg_unavailable: [
-    "The audio decoder isn't available. Check Voice setup before using Dictate.",
-    'review',
-    VOICE,
   ],
   invalid_voice_event: ["Voice couldn't start. Try again.", 'retry', RETRY],
   invalid_voice_sdp: ["Voice couldn't start. Try again.", 'retry', RETRY],
@@ -3335,7 +3370,7 @@ const CATALOG: Record<string, Entry> = {
     RETRY,
   ],
   realtime_quota_or_rate_limit: [
-    'The Live voice provider refused the call: its quota or rate limit was reached.',
+    'The Live voice provider refused: its quota or rate limit was reached.',
     'review',
     PROVIDERS,
   ],
@@ -3358,13 +3393,13 @@ const CATALOG: Record<string, Entry> = {
     (place) =>
       `The speech model Talk listens with isn't downloaded ${place.on}. Download it in Voice settings, or choose Whisper.`,
     'review',
-    VOICE,
+    SPEECH_MODELS,
   ],
   sensevoice_unavailable: [
     (place) =>
       `SenseVoice isn't ready ${place.on}. Install it in Voice settings, or choose Whisper.`,
     'review',
-    VOICE,
+    SPEECH_MODELS,
   ],
   transcript_too_large: [
     'The transcript was too long for Dictate. Try a shorter recording.',
@@ -3440,12 +3475,12 @@ const CATALOG: Record<string, Entry> = {
   whisper_model_missing: [
     'Set up a speech recognition model in Voice settings before using Dictate.',
     'review',
-    VOICE,
+    VOICE_SETUP,
   ],
   kokoro_model_missing: [
     'Read aloud needs the Kokoro voice. Install it in Voice settings.',
     'review',
-    READ_ALOUD,
+    VOICE_SETUP,
   ],
   nothing_to_read: [
     'This reply is code or a table, with nothing to read aloud.',
@@ -3592,6 +3627,12 @@ export function clientError(value: unknown): ClientError {
     recovery: 'retry',
     action: RETRY,
   };
+}
+
+/** The words for a change that was cut short, or ''. Nothing runs it any more: its page stops waiting for it. */
+export function cutShort(value: unknown): string {
+  const { code, message } = clientError(value);
+  return code.endsWith('cut_short') ? message : '';
 }
 
 export function failureStatus(error: ClientError): ClientStatus {

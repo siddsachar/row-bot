@@ -21,7 +21,8 @@ import {
   Input,
   Skeleton,
 } from '../../ui/primitives';
-import AddFromLink from './AddFromLink';
+import AddFromLink, { type LinkedAddress } from './AddFromLink';
+import { installAddress, installKind } from './install-link';
 import SkillDrafts from '../skills/SkillDrafts';
 import { SettingsAdvanced } from '../settings/anatomy';
 import {
@@ -110,8 +111,10 @@ export default function Library({
   const [page, setPage] = useState<IntegrationEntryPage | null>(null);
   const [online, setOnline] = useState(false);
   const [error, setError] = useState('');
+  const [missing, setMissing] = useState('');
   const [busy, setBusy] = useState(false);
   const [adding, setAdding] = useState(false);
+  const [linked, setLinked] = useState<LinkedAddress | null>(null);
   const [retry, setRetry] = useState(0);
   const [look, setLook] = useState(0); // Only the catalog waits on "Preparing…".
   const [everything, setEverything] = useState(false);
@@ -122,6 +125,22 @@ export default function Library({
     noSignIn: false,
   }));
   const headingId = useId();
+  useEffect(() => {
+    // An install link (EC-M1) opens Add from link or file, filled in; its address leaves the page's own.
+    const add = params.get('add');
+    const refused = params.get('add_refused') === '1';
+    if (kind !== 'app' || (add === null && !refused)) return;
+    const address = add === null ? null : installAddress(add);
+    setLinked(
+      address === null
+        ? { refused: true }
+        : { address, kind: installKind(params.get('kind')) },
+    );
+    setAdding(true);
+    const next = new URLSearchParams(params);
+    for (const name of ['add', 'kind', 'add_refused']) next.delete(name);
+    setParams(next, { replace: true });
+  }, [kind, params, setParams]);
   const searching = Boolean(query);
   const [one, many, yours] = NOUN[kind];
   useEffect(() => {
@@ -140,7 +159,7 @@ export default function Library({
   useEffect(() => {
     const abort = new AbortController();
     // Every installed item, page by page, so attention items are never cut off.
-    yourItems(controller, kind, abort.signal).then(
+    yourItems(controller, kind, abort.signal, setMissing).then(
       (items) => {
         // Items included in a package appear under it; skills from packages appear here too.
         const own = items.flatMap((item) =>
@@ -358,6 +377,14 @@ export default function Library({
           {error}
         </ErrorState>
       )}
+      {missing && !error && (
+        <ErrorState
+          title={`Some of your ${many} are missing here`}
+          action={<Button onClick={() => setRetry((n) => n + 1)}>Retry</Button>}
+        >
+          {missing}
+        </ErrorState>
+      )}
       {/* Skills drafted from chats wait here for the person's review (C1). */}
       {!query && setting}
       {kind === 'skill' && !query && <SkillDrafts />}
@@ -482,7 +509,16 @@ export default function Library({
             )}
           </div>
         )}
-      <AddFromLink open={adding} kind={kind} onClose={() => setAdding(false)} />
+      <AddFromLink
+        key={linked ? JSON.stringify(linked) : ''}
+        open={adding}
+        kind={kind}
+        linked={linked}
+        onClose={() => {
+          setAdding(false);
+          setLinked(null);
+        }}
+      />
     </div>
   );
 }

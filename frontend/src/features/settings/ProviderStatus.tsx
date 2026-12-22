@@ -270,7 +270,10 @@ export default function ProviderStatus({
   onAddServer,
   onDownload,
 }: {
-  load: (signal?: AbortSignal) => Promise<ProviderLiveSnapshot>;
+  load: (
+    signal?: AbortSignal,
+    recent?: boolean,
+  ) => Promise<ProviderLiveSnapshot>;
   refresh: (provider: string) => Promise<ProviderCatalogRefresh>;
   refreshState: (signal?: AbortSignal) => Promise<ProviderCatalogRefresh>;
   testRuntime?: (provider: string) => Promise<ProviderRuntimeProbe>;
@@ -334,7 +337,8 @@ export default function ProviderStatus({
     const abort = new AbortController();
     setLoading(true);
     setError('');
-    load(abort.signal).then(
+    // Opening the page: the local models above it have just asked.
+    load(abort.signal, reload === 0).then(
       (value) => {
         if (!abort.signal.aborted) {
           setSnapshot(value);
@@ -399,7 +403,7 @@ export default function ProviderStatus({
     setNotice(`Testing ${card.display_name} runtime...`);
     try {
       const result = await testRuntime(card.provider_id);
-      setNotice(`${card.display_name}: ${result.detail}.`);
+      setNotice(`${card.display_name}: ${result.detail.replace(/\.$/, '')}.`);
       setReload((value) => value + 1);
     } catch (cause) {
       setError(clientError(cause).message);

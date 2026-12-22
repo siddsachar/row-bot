@@ -26,6 +26,9 @@ export const PATCH_IDS = [
   'worried',
   'focused',
   'surprised',
+  // Painted mouths (pack schema 3): rounded "oo" and wide "ee"; "talk" is the open "ah".
+  'mouth_o',
+  'mouth_e',
 ] as const;
 export type PatchId = (typeof PATCH_IDS)[number];
 export type Family = 'floater' | 'biped' | 'winged' | 'free';

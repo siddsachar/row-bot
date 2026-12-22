@@ -2,7 +2,7 @@ import { Globe, PanelRightOpen } from 'lucide-react';
 import { useEffect } from 'react';
 import type { BrowserPaneState, TranscriptTraceItem } from '../../api/types';
 import { Hint, StatusDot } from '../../ui/primitives';
-import { actingWords } from './BrowserPane';
+import { actingWords } from './acting-words';
 import { useBrowserLive, type LiveFrame } from './live';
 import { requestBrowserPane } from './open-pane';
 
@@ -124,7 +124,7 @@ export function BrowserStep({
 }
 
 // The page a browser step ended on, as its result names it: "Page: Tea (https://en.wikipedia.org/wiki/Tea)".
-const PAGE_LINE = /^Page: .*\((https?:\/\/[^\s)]+)\)\s*$/gm;
+const PAGE_LINE = /^Page: .*\((https?:\/\/\S+)\)\s*$/gm;
 
 /** "wikipedia.org": the site a turn's browser steps last showed, or "" when none says. */
 export function siteOfSteps(steps: TranscriptTraceItem[]): string {

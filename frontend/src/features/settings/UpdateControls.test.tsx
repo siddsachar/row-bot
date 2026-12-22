@@ -1,4 +1,5 @@
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -11,6 +12,8 @@ import type {
   UpdateReceipt,
   UpdateSnapshot,
 } from '../../api/types';
+import { LiveUpdates } from '../../api/live-updates';
+import { provideLive } from '../../live';
 import { UpdateControls } from './UpdateControls';
 
 const engine: UpdateSnapshot['engine'] = {
@@ -411,7 +414,9 @@ it('turns background downloads off and on from Settings', async () => {
   ).not.toBeChecked();
 });
 
-it('offers the full installer when an update cannot be prepared in the background', async () => {
+it('offers the full installer when an update cannot be prepared in the background, saying why', async () => {
+  const why =
+    'Only the full installer updates Row-Bot’s menu-bar app, so Open Row-Bot, Open in Browser and Buddy work from the menu bar again.';
   show(
     vi.fn(async () => ({
       ...snapshot,
@@ -421,7 +426,7 @@ it('offers the full installer when an update cannot be prepared in the backgroun
         phase: 'failed' as const,
         version: '2.0.0',
         error: 'full_installer',
-        message: 'This update needs the full installer.',
+        message: why,
         full_installer_url:
           'https://github.com/example/row-bot/releases/download/v2.0.0/Row-Bot-2.0.0-Windows-x64.exe',
       },
@@ -434,7 +439,31 @@ it('offers the full installer when an update cannot be prepared in the backgroun
     'href',
     'https://github.com/example/row-bot/releases/download/v2.0.0/Row-Bot-2.0.0-Windows-x64.exe',
   );
+  // The engine's own reason, not a runtime one the client adds.
+  expect(screen.getByRole('alert').textContent).toBe(why);
   expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+});
+
+it('says after the restart that going back did not work', async () => {
+  const message =
+    "That version didn't start, or is no longer on this computer. You're still on 1.0.0.";
+  show(
+    vi.fn(async () => ({
+      ...snapshot,
+      engine: {
+        ...engine,
+        phase: 'failed' as const,
+        version: '0.9.0',
+        error: 'not_gone_back',
+        message,
+      },
+    })),
+  );
+  expect(
+    await screen.findByText('Row-Bot couldn’t go back to 0.9.0'),
+  ).toBeVisible();
+  expect(screen.getByRole('alert').textContent).toBe(message);
+  expect(screen.queryByRole('button', { name: /Go back/ })).toBeNull();
 });
 
 it('retries a failed preparation and repairs by going back a version', async () => {
@@ -749,4 +778,96 @@ it('leaves removing the earlier install to the desktop app on that computer', as
     screen.queryByRole('button', { name: 'Remove the old Row-Bot' }),
   ).toBeNull();
   expect(send).not.toHaveBeenCalled();
+});
+
+/** Live updates whose `monitor` topic a test moves on by hand. */
+function liveByHand() {
+  const live = new LiveUpdates({});
+  const heard = new Set<() => void>();
+  vi.spyOn(live, 'subscribe').mockImplementation((topic, onChange) => {
+    if (topic === 'monitor') heard.add(onChange);
+    return () => void heard.delete(onChange);
+  });
+  provideLive(live);
+  return () => act(() => heard.forEach((onChange) => onChange()));
+}
+
+it('shows an update found, then ready, in the background while the page is open', async () => {
+  const moved = liveByHand();
+  let onServer: UpdateSnapshot = snapshot;
+  show(vi.fn(async () => onServer));
+  expect(await screen.findByText('Not checked yet.')).toBeVisible();
+
+  onServer = { ...snapshot, available: release };
+  moved();
+  expect(await screen.findByText('Version 2.0.0 is available')).toBeVisible();
+
+  onServer = {
+    ...snapshot,
+    available: release,
+    engine: { ...engine, phase: 'ready', version: '2.0.0' },
+  };
+  moved();
+  expect(await screen.findByText('Version 2.0.0 is ready')).toBeVisible();
+});
+
+it('reads what changed while a command was running once it is answered', async () => {
+  const moved = liveByHand();
+  let onServer: UpdateSnapshot = snapshot;
+  let answer = (_: UpdateReceipt) => {};
+  const send = vi.fn(
+    (command: UpdateCommand) =>
+      new Promise<UpdateReceipt>((resolve) => {
+        answer = () => resolve(receipt(command, snapshot));
+      }),
+  );
+  show(
+    vi.fn(async () => onServer),
+    send,
+  );
+  fireEvent.click(
+    await screen.findByRole('button', { name: 'Check for updates' }),
+  );
+  onServer = { ...snapshot, available: release };
+  moved();
+  expect(screen.queryByText('Version 2.0.0 is available')).toBeNull();
+  answer({} as UpdateReceipt);
+  expect(await screen.findByText('Version 2.0.0 is available')).toBeVisible();
+});
+
+it('after going back, says so and offers the newer version as a switch, once', async () => {
+  const back: UpdateSnapshot = {
+    ...snapshot,
+    previous_version: '2.0.0',
+    held_back: { version: '2.0.0', reason: 'repair' },
+    engine: {
+      ...engine,
+      phase: 'verified',
+      version: '1.0.0',
+      message: 'Row-Bot is now 1.0.0.',
+    },
+  };
+  const send = vi.fn(async (command: UpdateCommand) => receipt(command, back));
+  const { unmount } = render(
+    <UpdateControls owner={{ load: async () => back, send }} />,
+  );
+  expect(await screen.findByText('Back on 1.0.0')).toBeVisible();
+  expect(screen.queryByText(/Updated to|Go back to/)).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Switch to 2.0.0' }));
+  const dialog = await screen.findByRole('dialog', {
+    name: 'Switch to 2.0.0?',
+  });
+  expect(dialog).toHaveTextContent('Row-Bot restarts into the newer version.');
+  fireEvent.click(
+    within(dialog).getByRole('button', { name: 'Switch and restart' }),
+  );
+  expect(send).toHaveBeenLastCalledWith(
+    expect.objectContaining({ action: 'rollback', version: '2.0.0' }),
+  );
+  unmount();
+
+  // Once a check offers that release again, its own row is enough.
+  show(vi.fn(async () => ({ ...back, available: release })));
+  expect(await screen.findByText('Version 2.0.0 is available')).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Switch to 2.0.0' })).toBeNull();
 });

@@ -3,7 +3,7 @@ import { Pause, Play } from 'lucide-react';
 import type { VideoScene, VideoSceneWrite } from '../../api/types';
 import { useRuntime } from '../../runtime';
 import { IconButton } from '../../ui/primitives';
-import { acquire, release } from './media-urls';
+import { acquire, release, resumed } from './media-urls';
 import { span } from './VideoTimeline';
 
 /** How long a card shows over a scene, in seconds of the video. */
@@ -87,7 +87,7 @@ export function LivePreview({
   const voice = useRef<HTMLAudioElement>(null);
   const still = useRef(0);
 
-  // The files to play, fetched once each while the set stays the same (typing a line doesn't fetch again).
+  // The addresses to play from, asked for once each while the set stays the same (typing a line doesn't fetch again).
   const wanted = [...new Set(list.flatMap((piece) => [piece.ref, piece.voice]))]
     .filter((ref): ref is string => Boolean(ref))
     .sort()
@@ -97,7 +97,7 @@ export function LivePreview({
     const refs = wanted.split('|');
     let live = true;
     for (const ref of refs)
-      void acquire(ref, (signal) => controller.download(ref, signal)).then(
+      void acquire(ref, (signal) => controller.mediaAddress(ref, signal)).then(
         (url) => {
           if (live && url) setUrls((current) => ({ ...current, [ref]: url }));
         },
@@ -116,7 +116,7 @@ export function LivePreview({
     let live = true;
     for (const ref of refs)
       void acquire(`${ref} webm`, (signal) =>
-        controller.attachmentWebm(ref, signal),
+        controller.mediaAddress(ref, signal, true),
       ).then((url) => {
         if (live && url) setUrls((current) => ({ ...current, [ref]: url }));
       });
@@ -181,9 +181,17 @@ export function LivePreview({
               if (element.currentTime >= piece.end - 0.02) next();
             }}
             onEnded={next}
-            onError={() => {
+            onError={(event) => {
               const ref = piece.ref;
-              if (ref && !webms.includes(ref)) setWebms([...webms, ref]);
+              if (!ref) return;
+              const webm = webms.includes(ref);
+              if (
+                resumed(event.currentTarget, () =>
+                  controller.mediaAddress(ref, undefined, webm),
+                )
+              )
+                return;
+              if (!webm) setWebms([...webms, ref]);
             }}
             aria-label={`Scene ${index + 1}`}
           />

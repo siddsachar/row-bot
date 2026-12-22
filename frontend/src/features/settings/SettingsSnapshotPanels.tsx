@@ -14,10 +14,10 @@ import {
   Check,
   CheckCircle2,
   ChevronRight,
+  Circle,
   Cloud,
   Download,
   CloudSun,
-  FileKey,
   Files,
   Folder,
   FolderOpen,
@@ -67,8 +67,9 @@ import {
   useSyncExternalStore,
   type ComponentType,
   type ReactNode,
+  type RefObject,
 } from 'react';
-import { clientError } from '../../api/errors';
+import { clientError, cutShort } from '../../api/errors';
 import { useWakeWordAvailable } from '../voice/WakeWord';
 import { announceWakeWord } from '../voice/wake-word';
 import { usePlace, type PlaceWords } from '../../api/place';
@@ -90,9 +91,12 @@ import ConnectedGitHubAccess, {
 } from './GitHubAccessControls';
 import ConnectedAccountAuth, { type AccountAuth } from './AccountAuthControls';
 import { ConnectSheet, type ConnectStep } from './ConnectSheet';
+import { DownloadProgress, useSettingsDownload } from './SettingsDownload';
+import { sizeWords } from '../local-runtime/words';
 import { ACCOUNT_LINKS, OUTLOOK_PERMISSIONS } from './connect-guides';
 import type {
   DocumentRuntimeStatus,
+  SettingsDownloadsView,
   SettingsMutationReceipt,
   SettingsMutationRequest,
   SettingsMutationReview,
@@ -186,6 +190,10 @@ export type SettingsMutationIO = {
     signal?: AbortSignal,
   ) => Promise<SettingsMutationReceipt>;
   refreshSnapshot?: () => Promise<SettingsSnapshot>;
+  /** How big the downloads behind Install buttons are, and how far. */
+  downloads?: (
+    signal?: AbortSignal,
+  ) => Promise<SettingsDownloadsView | undefined>;
   drafts: SettingsDraftOwner;
   onSnapshot: (snapshot: SettingsSnapshot) => void;
   /** Saved defaults for this page's fields, when the server reports them. */
@@ -681,7 +689,13 @@ export function SavedSetting({
         );
       }
     } catch (cause) {
-      if (!abort.current.signal.aborted) setError(clientError(cause).message);
+      if (abort.current.signal.aborted) return;
+      setError(clientError(cause).message);
+      if (cutShort(cause)) {
+        setPendingCommand('');
+        setNotice('');
+        showSavedState(mutation);
+      }
     } finally {
       setBusy('');
     }
@@ -859,11 +873,16 @@ function ReviewedSettingsAction({
   confirm,
   presentation = 'block',
   text,
-  busyText = 'Working…',
+  busyText,
+  showSize = false,
   icon,
+  onRunning,
+  value = true,
 }: {
   mutation: SettingsMutationIO;
   field: string;
+  /** What the action sends: true, or what it acts on (computer use's restart: the waiting chat). */
+  value?: true | string;
   /** The action's accessible name (and its text unless `text` is given). */
   label: string;
   description: string;
@@ -877,9 +896,13 @@ function ReviewedSettingsAction({
   presentation?: 'block' | 'button' | 'icon' | 'link';
   /** A shorter visible text than `label` ("Install"). */
   text?: string;
-  /** What it says while it runs ("Downloading…"), when that's more than Working (U33). */
+  /** What it says while it runs ("Downloading…"), when that's more than Working (U33); an icon button says it too. */
   busyText?: string;
+  /** An install says how big its download is, where nothing else on the row does. */
+  showSize?: boolean;
   icon?: ReactNode;
+  /** Told when it starts and ends, also when another page started it: the row's other actions step aside. */
+  onRunning?: (running: boolean) => void;
 }) {
   const tunnelRecovery =
     field === 'tunnel.start_main' || field === 'tunnel.stop_main';
@@ -907,15 +930,23 @@ function ReviewedSettingsAction({
     }
   }
   const [pendingCommand, setPendingCommand] = useState(readPending);
-  const [terminalPartial, setTerminalPartial] = useState(false);
-  const [inspectedPartial, setInspectedPartial] = useState(false);
   const [busy, setBusy] = useState(false);
+  // The command is on its way and unanswered: the action keeps its own button and busy words.
+  const [sending, setSending] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [confirmOpen, setConfirmOpen] = useState(false);
   const abort = useRef<AbortController | null>(null);
   const running = useRef(false);
   useEffect(() => () => abort.current?.abort(), []);
+  // "Check again" is for an outcome Row-Bot doesn't know, never for one it is waiting for.
+  const unconfirmed = Boolean(pendingCommand) && !sending;
+  const download = useSettingsDownload(field, sending, mutation);
+  const inProgress = busy || Boolean(download?.running);
+  useEffect(() => {
+    onRunning?.(inProgress);
+    return () => onRunning?.(false);
+  }, [inProgress, onRunning]);
 
   async function runAction() {
     if (running.current || pendingCommand) return;
@@ -923,7 +954,7 @@ function ReviewedSettingsAction({
       settings_revision: mutation.revision,
       page: mutation.page,
       field,
-      value: true,
+      value,
     };
     abort.current?.abort();
     abort.current = new AbortController();
@@ -944,6 +975,7 @@ function ReviewedSettingsAction({
       const commandId = crypto.randomUUID();
       storePending(commandId);
       setPendingCommand(commandId);
+      setSending(true);
       submitted = true;
       const receipt = await mutation.execute(next, result, commandId);
       if (receipt.status === 'completed' && receipt.snapshot) {
@@ -953,7 +985,7 @@ function ReviewedSettingsAction({
         setMessage(
           receipt.action_result
             ? `${receipt.action_result.message} ${receipt.action_result.remediation}`.trim()
-            : `${label} completed.`,
+            : `${label}: done.`,
         );
       } else if (receipt.status === 'partial') {
         setMessage("Row-Bot couldn't confirm that. Check again.");
@@ -974,6 +1006,7 @@ function ReviewedSettingsAction({
       }
     } finally {
       running.current = false;
+      setSending(false);
       setBusy(false);
     }
   }
@@ -985,7 +1018,6 @@ function ReviewedSettingsAction({
     try {
       const receipt = await mutation.receipt(pendingCommand);
       if (receipt.status === 'partial') {
-        setTerminalPartial(true);
         setMessage('The original outcome is still unconfirmed.');
       } else {
         storePending('');
@@ -1006,35 +1038,12 @@ function ReviewedSettingsAction({
       }
     } catch (cause) {
       setError(clientError(cause).message);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function inspectPartial() {
-    if (!mutation.refreshSnapshot || busy) return;
-    setBusy(true);
-    setError('');
-    try {
-      const snapshot = await mutation.refreshSnapshot();
-      mutation.onSnapshot(snapshot);
-      const tunnel = snapshot.system.tunnel;
-      if (computerRecovery) {
-        const computer = snapshot.system.computer_use;
-        setMessage(
-          `Computer use: ${computer.status_message} ${computer.remediation} ` +
-            'You can start a new action after inspecting this state.',
-        );
-      } else {
-        setMessage(
-          `Current saved restart choice: ${tunnel.main_app_enabled ? 'enabled' : 'disabled'}; ` +
-            `app tunnel: ${tunnel.main_app_url ? 'active' : 'not active'}. ` +
-            'You can start a new action after inspecting this state.',
-        );
+      if (cutShort(cause)) {
+        storePending('');
+        setPendingCommand('');
+        setMessage('');
+        showSavedState(mutation);
       }
-      setInspectedPartial(true);
-    } catch (cause) {
-      setError(clientError(cause).message);
     } finally {
       setBusy(false);
     }
@@ -1043,7 +1052,7 @@ function ReviewedSettingsAction({
   const start = () => (confirm ? setConfirmOpen(true) : void runAction());
   const glyph =
     icon ??
-    (field.endsWith('.install') ? (
+    (/\.(install|download)$/.test(field) ? (
       <Download size={presentation === 'block' ? 16 : 14} aria-hidden />
     ) : field.includes('stop') ? (
       <Square size={16} aria-hidden />
@@ -1066,8 +1075,12 @@ function ReviewedSettingsAction({
       {presentation === 'block' && (
         <p className="settings-help">{description}</p>
       )}
-      {!pendingCommand &&
-        (presentation === 'icon' ? (
+      {!unconfirmed && download?.running && (
+        <DownloadProgress download={download} label={busyText ?? label} />
+      )}
+      {!unconfirmed &&
+        !download?.running &&
+        (presentation === 'icon' && !(busy && busyText) ? (
           <IconButton
             label={label}
             variant={variant === 'danger' ? 'danger' : 'ghost'}
@@ -1085,7 +1098,7 @@ function ReviewedSettingsAction({
             disabled={busy}
             onClick={start}
           >
-            {busy ? busyText : shown}
+            {busy ? (busyText ?? 'Working…') : shown}
           </Button>
         ) : (
           <Button
@@ -1095,36 +1108,22 @@ function ReviewedSettingsAction({
             onClick={start}
           >
             {glyph}
-            {busy ? busyText : shown}
+            {busy ? (busyText ?? 'Working…') : shown}
           </Button>
         ))}
-      {pendingCommand && (
+      {showSize && download && !busy && !download.running && (
+        <small className="settings-help">
+          {sizeWords(download.total_bytes)} download
+        </small>
+      )}
+      {sending && !download && field.endsWith('.install') && (
+        <small className="settings-help" role="status">
+          This can take a minute.
+        </small>
+      )}
+      {unconfirmed && (
         <Button disabled={busy} onClick={() => void checkReceipt()}>
           {busy ? 'Checking…' : 'Check again'}
-        </Button>
-      )}
-      {pendingCommand &&
-        terminalPartial &&
-        (tunnelRecovery || computerRecovery) &&
-        mutation.refreshSnapshot && (
-          <Button disabled={busy} onClick={() => void inspectPartial()}>
-            Inspect current {computerRecovery ? 'computer use' : 'tunnel'} state
-          </Button>
-        )}
-      {pendingCommand && inspectedPartial && (
-        <Button
-          disabled={busy}
-          onClick={() => {
-            storePending('');
-            setPendingCommand('');
-            setTerminalPartial(false);
-            setInspectedPartial(false);
-            setMessage('The next action will use the refreshed saved state.');
-          }}
-        >
-          {tunnelRecovery
-            ? 'Try another tunnel action'
-            : 'Try another computer use action'}
         </Button>
       )}
       {error && <p role="alert">{error}</p>}
@@ -1807,7 +1806,7 @@ function SecretSetting({
   );
 }
 
-/** "Small (~244 MB)" from the size option "Small (~244 MB, accurate)". */
+/** "Small (~486 MB)" from the size option "Small (~486 MB, accurate)". */
 function whisperSize(
   options: readonly { value: string; label: string }[],
   value: string,
@@ -1817,7 +1816,7 @@ function whisperSize(
   return label.replace(/,\s*[^)]*\)/, ')');
 }
 
-/** "Small · 244 MB" from the size option "Small (~244 MB, accurate)". */
+/** "Small · 486 MB" from the size option "Small (~486 MB, accurate)". */
 function whisperOptionLabel(label: string) {
   const match = /^(.*?)\s*\(~?([^,)]+)(?:,[^)]*)?\)\s*$/.exec(label);
   return match ? `${match[1]} · ${match[2]}` : label;
@@ -1912,9 +1911,10 @@ function voiceProviderLabel(
   kind: 'listen' | 'speak',
   option: { value: string; label: string },
   place: PlaceWords,
+  /** The engine that listens where Row-Bot runs, when it isn't Whisper. */
+  engine = kind === 'listen' ? 'Whisper' : 'Kokoro',
 ) {
-  if (option.value === 'local')
-    return `${kind === 'listen' ? 'Whisper' : 'Kokoro'} · on ${place.name}`;
+  if (option.value === 'local') return `${engine} · on ${place.name}`;
   return option.label;
 }
 
@@ -2103,6 +2103,46 @@ function VoiceLanguageGroup({
 type CloudSpeech = NonNullable<
   SettingsSnapshot['voice']['cloud_speech']
 >[number];
+
+const SPEECH_SPEEDS = [0.75, 1, 1.25, 1.5];
+
+/** Kokoro's pace in four steps, Normal at 1; a speed saved before keeps its own step. */
+function SpeechSpeedSetting({
+  mutation,
+  value,
+}: {
+  mutation: SettingsMutationIO;
+  value: number;
+}) {
+  const speeds = SPEECH_SPEEDS.includes(value)
+    ? SPEECH_SPEEDS
+    : [...SPEECH_SPEEDS, value].sort((left, right) => left - right);
+  return (
+    <SavedSetting
+      mutation={mutation}
+      field="tts.speed"
+      label="Speech speed"
+      hint="How fast Row-Bot speaks."
+      value={value}
+      row={{ bind: false }}
+    >
+      {({ value: draft, setValue, disabled }) => (
+        <Segmented
+          label="Speech speed"
+          value={String(draft)}
+          onChange={(next) => {
+            if (!disabled) setValue(Number(next));
+          }}
+          options={speeds.map((speed) => ({
+            value: String(speed),
+            label: speed === 1 ? 'Normal' : `${speed}×`,
+            disabled,
+          }))}
+        />
+      )}
+    </SavedSetting>
+  );
+}
 
 function cloudSpeech(snapshot: SettingsSnapshot['voice'], id: string) {
   return snapshot.cloud_speech?.find((option) => option.id === id) ?? null;
@@ -2333,6 +2373,10 @@ export function VoiceSnapshotPanel({
   const talkOnly = !remoteTalk && streamingTalk && missingSpeech;
   // Elsewhere the person talks on their own device; only the speech model runs where Row-Bot runs (U7).
   const here = place.kind === 'this_computer';
+  const phone = usePhone();
+  // Set up voice (audit #1): what Talk, Dictate and Read aloud still need, in one place at the top.
+  const setupSpeech = missingSpeech && !talkOnly;
+  const setupVoice = !snapshot.tts.installed && !cloudSpeak?.key_saved;
   // A server too small for local speech-to-text (U8): its size ("2 GB"); '' with room or no limit.
   const small = useSmallServer();
   const needsBigger = small
@@ -2364,9 +2408,6 @@ export function VoiceSnapshotPanel({
               : `dictation transcribed on ${place.name}`
             : '',
           talkOnly ? 'dictation needs Whisper' : '',
-          snapshot.tts.installed || cloudSpeak?.key_saved
-            ? ''
-            : 'read aloud needs Kokoro',
         ]}
       >
         {talkOnly
@@ -2374,9 +2415,11 @@ export function VoiceSnapshotPanel({
             ? 'Talk on this computer'
             : `Talk transcribed on ${place.name}`
           : missingSpeech
-            ? here
-              ? 'Download the speech model to talk on this computer'
-              : `Download the speech model to ${place.name} to talk`
+            ? setupVoice
+              ? 'Set up voice to talk and hear replies'
+              : here
+                ? 'Download the speech model to talk on this computer'
+                : `Download the speech model to ${place.name} to talk`
             : cloudListen?.key_saved
               ? `Talk listens with ${cloudListen.company}`
               : localDictation
@@ -2387,6 +2430,58 @@ export function VoiceSnapshotPanel({
                   ? 'Talk on this computer'
                   : `Talk transcribed on ${place.name}`}
       </SettingsStatus>
+      {(setupSpeech || setupVoice) && (
+        <SettingsGroup
+          title="Set up voice"
+          anchor="voice-setup"
+          note={
+            here
+              ? 'Each downloads once, then works offline.'
+              : `Each downloads once to ${place.noun}.`
+          }
+        >
+          {setupSpeech && (
+            <SettingsItem
+              label="Speech model"
+              help={`Whisper ${size}, so Row-Bot hears you in Talk and Dictate. Pick another size under Speech models.`}
+              icon={<Mic size={16} aria-hidden />}
+              bind={false}
+              control={
+                <ReviewedSettingsAction
+                  mutation={mutation}
+                  field="whisper.install"
+                  label={`Install Whisper ${size}`}
+                  text="Install"
+                  variant="primary"
+                  busyText={`Downloading Whisper ${size}…`}
+                  description={`Downloads the speech recognition model from Hugging Face (Systran) once and keeps it ${place.onAgain}; Talk and Dictate then ${here ? 'work offline' : 'need no speech service'}. This action uses network access.`}
+                  presentation="button"
+                />
+              }
+            />
+          )}
+          {setupVoice && (
+            <SettingsItem
+              label="Voice"
+              help="Kokoro (206 MB), so Row-Bot can answer out loud and read replies to you."
+              icon={<Volume2 size={16} aria-hidden />}
+              bind={false}
+              control={
+                <ReviewedSettingsAction
+                  mutation={mutation}
+                  field="tts.install"
+                  label="Install Kokoro TTS"
+                  text="Install"
+                  variant={setupSpeech ? undefined : 'primary'}
+                  busyText="Downloading Kokoro…"
+                  description="Downloads the Kokoro model and voices, then keeps speech generation local. This action uses network access."
+                  presentation="button"
+                />
+              }
+            />
+          )}
+        </SettingsGroup>
+      )}
       <SettingsGroup
         title="Talk"
         anchor="talk"
@@ -2410,7 +2505,14 @@ export function VoiceSnapshotPanel({
               value: option.value,
               label: cloud
                 ? cloudChoiceLabel(cloud)
-                : voiceProviderLabel('listen', option, place),
+                : voiceProviderLabel(
+                    'listen',
+                    option,
+                    place,
+                    talkEngines.find(
+                      (engine) => engine.value === snapshot.runtime.talk_model,
+                    )?.label,
+                  ),
             };
           })}
           onDraftChange={setTalkProvider}
@@ -2481,20 +2583,12 @@ export function VoiceSnapshotPanel({
             options={talkEngines}
           />
         )}
-        {!cloudListen && controller && speech.view && (
-          <SpeechModels
-            controller={controller}
-            place={place}
-            view={speech.view}
-            speed={speech.speed}
-            update={speech.update}
-            onTalkChanged={readSettings}
+        {phone && (
+          <SettingsItem
+            label="On a phone"
+            help="Phones stop listening when the screen locks or turns off, or when you switch apps (an iPhone home-screen app too). Row-Bot keeps the screen on while you talk."
           />
         )}
-        <SettingsItem
-          label="On a phone"
-          help="Phones stop listening when the screen locks or turns off, or when you switch apps (an iPhone home-screen app too). Row-Bot keeps the screen on while you talk."
-        />
         <SettingsItem
           label="Try it"
           help="Talk starts from a conversation’s microphone."
@@ -2548,23 +2642,38 @@ export function VoiceSnapshotPanel({
           mutation={mutation}
           field="runtime.dictation_provider"
           label="Dictate with"
-          hint="Uses the same speech model as Talk."
+          hint={`Can differ from Talk: dictate ${place.on} while Talk listens in the cloud, for example.`}
           value={snapshot.runtime.dictation_provider}
           row={localDictation ? needsBigger : undefined}
           options={snapshot.dictation_providers.map((option) => ({
             value: option.value,
-            label: voiceProviderLabel('listen', option, place),
+            label: voiceProviderLabel(
+              'listen',
+              option,
+              place,
+              speechEngines.find(
+                (engine) => engine.value === snapshot.runtime.dictation_model,
+              )?.label,
+            ),
           }))}
         />
-        {/* Dictate needs the chosen Whisper model on this computer (B140). */}
+      </SettingsGroup>
+      <SettingsGroup
+        title="Speech models"
+        anchor="speech-models"
+        note={`What turns your voice into text ${place.on}. Each downloads once.`}
+      >
+        {/* Dictate needs the chosen Whisper model on this computer (B140); until it has one, Set up voice installs the size picked here. */}
         <SelectSetting
           mutation={mutation}
           field="local.whisper_model"
           label="Speech model"
           hint={
-            here
-              ? 'Downloads once from Hugging Face (Systran), then works offline.'
-              : `Downloads once from Hugging Face (Systran), then runs ${place.onAgain}.`
+            setupSpeech
+              ? 'Set up voice, above, installs the size picked here.'
+              : here
+                ? 'Downloads once from Hugging Face (Systran), then works offline.'
+                : `Downloads once from Hugging Face (Systran), then runs ${place.onAgain}.`
           }
           value={snapshot.local.whisper_model}
           options={snapshot.whisper_options.map((option) => ({
@@ -2575,22 +2684,77 @@ export function VoiceSnapshotPanel({
           row={{
             status: snapshot.local.whisper_installed ? (
               <StatusLine tone="success">Whisper {size} installed</StatusLine>
-            ) : (
+            ) : setupSpeech ? undefined : (
               <StatusLine tone="warning">Not installed</StatusLine>
             ),
-            trailing: snapshot.local.whisper_installed ? undefined : (
-              <ReviewedSettingsAction
-                mutation={mutation}
-                field="whisper.install"
-                label={`Install Whisper ${size}`}
-                text="Install"
-                busyText={`Downloading Whisper ${size}…`}
-                description={`Downloads the speech recognition model from Hugging Face (Systran) once and keeps it ${place.onAgain}; Dictate then ${here ? 'works offline' : 'needs no speech service'}. This action uses network access.`}
-                presentation="button"
-              />
-            ),
+            trailing:
+              snapshot.local.whisper_installed || setupSpeech ? undefined : (
+                <ReviewedSettingsAction
+                  mutation={mutation}
+                  field="whisper.install"
+                  label={`Install Whisper ${size}`}
+                  busyText="Downloading…"
+                  description={`Downloads the speech recognition model from Hugging Face (Systran) once and keeps it ${place.onAgain}; Dictate then ${here ? 'works offline' : 'needs no speech service'}. This action uses network access.`}
+                  presentation="icon"
+                />
+              ),
           }}
         />
+        {!cloudListen && controller && speech.view && (
+          <SpeechModels
+            controller={controller}
+            place={place}
+            view={speech.view}
+            speed={speech.speed}
+            update={speech.update}
+            onTalkChanged={readSettings}
+          />
+        )}
+        {!snapshot.local.sensevoice_path_configured && (
+          // The same model row as Moonshine and Nemotron: size, languages,
+          // licence, and the download icon beside them.
+          <SettingsItem
+            label="More languages (optional)"
+            help="For Talk and Dictation, in the languages Whisper hears less well."
+            layout="stacked"
+            bind={false}
+            className="voice-speech-models"
+          >
+            <ul
+              className="voice-speech-model-list"
+              aria-label="More language models"
+            >
+              <li>
+                <div className="voice-speech-model-text">
+                  <span className="voice-speech-model-name">
+                    <strong>SenseVoice Small</strong>
+                  </span>
+                  <small>
+                    About 940 MB download · Chinese, English, Japanese and
+                    Korean ·{' '}
+                    <a
+                      href="https://modelscope.cn/models/iic/SenseVoiceSmall"
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      Apache-2.0
+                    </a>
+                  </small>
+                </div>
+                <span className="voice-speech-model-actions">
+                  <ReviewedSettingsAction
+                    mutation={mutation}
+                    field="sensevoice.install"
+                    label="Install SenseVoice Small"
+                    busyText="Downloading…"
+                    description="Downloads the Apache-2.0 SenseVoice Small model from ModelScope. No audio, prompts, or usage data are sent."
+                    presentation="icon"
+                  />
+                </span>
+              </li>
+            </ul>
+          </SettingsItem>
+        )}
       </SettingsGroup>
       <SettingsGroup
         title="Read aloud"
@@ -2601,29 +2765,6 @@ export function VoiceSnapshotPanel({
             : `Replies you read aloud, Talk’s answers and voice-note replies speak with Kokoro, ${place.onAgain}.`
         }
       >
-        {!snapshot.tts.installed && !cloudSpeak?.key_saved && (
-          <SettingsItem
-            label="Kokoro voice"
-            help="Installing downloads the model and voices once."
-            status={
-              <StatusLine
-                tone="warning"
-                action={
-                  <ReviewedSettingsAction
-                    mutation={mutation}
-                    field="tts.install"
-                    label="Install Kokoro TTS"
-                    text="Install"
-                    description="Downloads the Kokoro model and voices, then keeps speech generation local. This action uses network access."
-                    presentation="link"
-                  />
-                }
-              >
-                Kokoro isn’t installed yet
-              </StatusLine>
-            }
-          />
-        )}
         {snapshot.speech_output_providers.length > 1 && (
           <SelectSetting
             mutation={mutation}
@@ -2668,15 +2809,9 @@ export function VoiceSnapshotPanel({
               options={snapshot.tts_voice_options}
               row={{ trailing: <TestVoiceButton /> }}
             />
-            <NumberSetting
+            <SpeechSpeedSetting
               mutation={mutation}
-              field="tts.speed"
-              label="Speech speed"
-              hint="1 is normal; 0.5 to 2."
               value={snapshot.tts.speed}
-              min={0.5}
-              max={2}
-              step={0.1}
             />
           </>
         )}
@@ -2743,87 +2878,71 @@ export function VoiceSnapshotPanel({
             />
           </SettingsGroup>
         )}
-        <SettingsGroup
-          title="Voice models"
-          meta={
-            <Link className="settings-link" to="/settings/models#model-catalog">
-              Model catalog
-            </Link>
-          }
-        >
-          <VoiceModelRow
-            title={`Whisper ${snapshot.local.whisper_model}`}
-            description={`Dictation and local Talk transcription · on ${place.name}`}
-            status={savedStateLabel(snapshot.local.runtime_state)}
-            action={
-              snapshot.local.whisper_installed ? (
-                <RemoveVoiceModel
-                  mutation={mutation}
-                  field="whisper.remove"
-                  name="the Whisper speech models"
-                />
-              ) : undefined
+        {/* What's downloaded, to remove; installing is Set up voice's and Speech models' job. */}
+        {(snapshot.local.whisper_installed ||
+          snapshot.local.sensevoice_path_configured ||
+          snapshot.tts.installed) && (
+          <SettingsGroup
+            title="Voice models"
+            meta={
+              <Link
+                className="settings-link"
+                to="/settings/models#model-catalog"
+              >
+                Model catalog
+              </Link>
             }
-          />
-          <VoiceModelRow
-            title="SenseVoice"
-            description={`Talk and Dictation multilingual transcription · on ${place.name}`}
-            status={
-              snapshot.local.sensevoice_path_configured
-                ? 'Configured'
-                : 'Setup needed'
-            }
-            ready={snapshot.local.sensevoice_path_configured}
-            action={
-              snapshot.local.sensevoice_path_configured ? (
-                <RemoveVoiceModel
-                  mutation={mutation}
-                  field="sensevoice.remove"
-                  name="SenseVoice Small"
-                />
-              ) : (
-                <ReviewedSettingsAction
-                  mutation={mutation}
-                  field="sensevoice.install"
-                  label="Install SenseVoice Small"
-                  text="Install"
-                  description="Downloads the Apache-2.0 SenseVoice Small model from ModelScope. No audio, prompts, or usage data are sent."
-                  presentation="button"
-                />
-              )
-            }
-            note={
-              snapshot.local.sensevoice_path_configured ? undefined : (
-                <a
-                  href="https://modelscope.cn/models/iic/SenseVoiceSmall"
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  SenseVoice Small model and Apache-2.0 license
-                </a>
-              )
-            }
-          />
-          <VoiceModelRow
-            title="Kokoro"
-            description={`Speech output · ${
-              snapshot.tts_voice_options.find(
-                (option) => option.value === snapshot.tts.voice,
-              )?.label ?? humanizeToken(snapshot.tts.voice)
-            } · on ${place.name}`}
-            status={snapshot.tts.installed ? 'Installed' : 'Not installed'}
-            ready={snapshot.tts.installed}
-            action={
-              snapshot.tts.installed ? (
-                <RemoveVoiceModel
-                  mutation={mutation}
-                  field="tts.remove"
-                  name="the Kokoro voices"
-                />
-              ) : undefined
-            }
-          />
-        </SettingsGroup>
+          >
+            {snapshot.local.whisper_installed && (
+              <VoiceModelRow
+                title={`Whisper ${snapshot.local.whisper_model}`}
+                description={`Dictation and local Talk transcription · on ${place.name}`}
+                status={savedStateLabel(snapshot.local.runtime_state)}
+                action={
+                  <RemoveVoiceModel
+                    mutation={mutation}
+                    field="whisper.remove"
+                    name="the Whisper speech models"
+                  />
+                }
+              />
+            )}
+            {snapshot.local.sensevoice_path_configured && (
+              <VoiceModelRow
+                title="SenseVoice"
+                description={`Talk and Dictation multilingual transcription · on ${place.name}`}
+                status="Configured"
+                ready
+                action={
+                  <RemoveVoiceModel
+                    mutation={mutation}
+                    field="sensevoice.remove"
+                    name="SenseVoice Small"
+                  />
+                }
+              />
+            )}
+            {snapshot.tts.installed && (
+              <VoiceModelRow
+                title="Kokoro"
+                description={`Speech output · ${
+                  snapshot.tts_voice_options.find(
+                    (option) => option.value === snapshot.tts.voice,
+                  )?.label ?? humanizeToken(snapshot.tts.voice)
+                } · on ${place.name}`}
+                status="Installed"
+                ready
+                action={
+                  <RemoveVoiceModel
+                    mutation={mutation}
+                    field="tts.remove"
+                    name="the Kokoro voices"
+                  />
+                }
+              />
+            )}
+          </SettingsGroup>
+        )}
         <SettingsGroup title="Costs">
           <SettingsItem
             label="What Talk costs"
@@ -3185,7 +3304,7 @@ export function SystemSnapshotPanel({
           icon={<ShieldQuestion size={18} aria-hidden />}
           tone="neutral"
           label="Approval level"
-          help="Chosen in each chat, with the shield beside the message box: Ask (the default), Auto, Hands-off or Block. Actions you always allow are listed in Settings › Activity."
+          help="Chosen in each chat, with the shield beside the message box: Ask, Auto, Hands-off or Block. New chats start at the level you last chose (Auto until you choose). Actions you always allow are listed in Settings › Activity."
         />
         {shellAvailable ? (
           <SwitchSetting
@@ -3340,11 +3459,9 @@ export function SystemSnapshotPanel({
                     ? 'Install and offline support are unavailable. Check browser storage and service worker permissions.'
                     : appAvailability.phase === 'unsupported'
                       ? 'This browser does not support install and offline mode.'
-                      : appAvailability.updateAvailable
-                        ? 'An update is ready to apply from the app notice.'
-                        : appAvailability.phase === 'ready'
-                          ? 'Install and offline support are ready.'
-                          : 'Checking install and offline support.'}
+                      : appAvailability.phase === 'ready'
+                        ? 'Install and offline support are ready.'
+                        : 'Checking install and offline support.'}
               </span>
             }
           />
@@ -3426,6 +3543,7 @@ function BrowserComputerSetup({
                         field="browser.install"
                         label="Install browser runtime"
                         text="Install"
+                        busyText="Downloading the browser…"
                         description="Downloads Row-Bot's managed Playwright Chromium. Installed Chrome or Edge remains preferred."
                         presentation="button"
                       />
@@ -3497,26 +3615,74 @@ function BrowserComputerSetup({
 type ComputerUse = SettingsSnapshot['system']['computer_use'];
 /** Where computer use's setup stands, read from the snapshot alone. */
 export type ComputerUseStep =
-  'accept' | 'turn_on' | 'install' | 'check' | 'ready';
+  'accept' | 'turn_on' | 'install' | 'allow' | 'check' | 'ready';
 const NEEDS_INSTALL = new Set([
   'not_installed',
   'version_mismatch',
   'hash_mismatch',
 ]);
+function bothAllowed({ mac_permissions: permissions }: ComputerUse): boolean {
+  return Boolean(permissions?.accessibility && permissions.screen_recording);
+}
 export function computerUseStep(computer: ComputerUse): ComputerUseStep {
   if (!computer.disclosure_acknowledged) return 'accept';
   // Readiness says "off" before it looks for Cua, so turning on comes first.
   if (computer.enabled !== true) return 'turn_on';
   if (NEEDS_INSTALL.has(computer.runtime_state)) return 'install';
+  // A Mac's permissions (Row-Bot checks them before Cua's diagnostics). Both on
+  // with no restart to wait for: whatever still holds it, Check is the next step.
+  if (
+    computer.runtime_state === 'permission_missing' &&
+    computer.platform === 'macos'
+  )
+    return bothAllowed(computer) && !computer.mac_permissions?.restart_needed
+      ? 'check'
+      : 'allow';
   return computer.runtime_state === 'ready' ? 'ready' : 'check';
 }
 const STEP_ORDER: ComputerUseStep[] = [
   'accept',
   'turn_on',
   'install',
+  'allow',
   'check',
   'ready',
 ];
+// How often the Mac step looks again while it waits for a switch (CU-MAC-GRANTS).
+const MAC_PERMISSION_POLL_MS = 2000;
+
+/** While *watching*, looks at the settings again every couple of seconds, so what lands elsewhere shows here. */
+function useSettingsWatch(
+  watching: boolean,
+  mutation: SettingsMutationIO,
+  onSeen?: () => void,
+) {
+  const refresh = useRef(mutation);
+  refresh.current = mutation;
+  const seen = useRef(onSeen);
+  seen.current = onSeen;
+  useEffect(() => {
+    if (!watching) return;
+    let alive = true;
+    const timer = window.setInterval(() => {
+      const io = refresh.current;
+      io.refreshSnapshot?.().then(
+        (next) => {
+          if (!alive) return;
+          seen.current?.();
+          io.onSnapshot(next);
+        },
+        () => {
+          // The next look tries again.
+        },
+      );
+    }, MAC_PERMISSION_POLL_MS);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, [watching]);
+}
 
 /**
  * Computer use as three steps (audit #2): accept Cua's notice, turn on and
@@ -3529,20 +3695,48 @@ export function ComputerUseSetup({
   computer,
   mutation,
   onDone,
+  conversationId,
 }: {
   computer: ComputerUse;
   mutation: SettingsMutationIO;
   /** Called once when setup reaches ready. */
   onDone?: () => void;
+  /** The chat waiting for computer use: it carries on after a restart for a Mac permission. */
+  conversationId?: string;
 }) {
   const place = usePlace();
   const step = computerUseStep(computer);
   const done = useRef(onDone);
   done.current = onDone;
+  // A Mac step finished by Restart to finish: Row-Bot carries the waiting chat
+  // on by itself after the restart, once, so this card doesn't as well.
+  const viaRestart = useRef(false);
+  const permissions = computer.mac_permissions;
+  // After Restart to finish, Row-Bot runs the check by itself: the step ticks when it is done.
+  const checking = useRef<HTMLLIElement>(null);
+  const checkShown = useShown(checking);
+  useSettingsWatch(
+    checkShown &&
+      step === 'check' &&
+      computer.platform === 'macos' &&
+      computer.screen_actions_available,
+    mutation,
+    () => {
+      // Not checked by a click here: the chat carries on after the restart by itself.
+      viaRestart.current = true;
+    },
+  );
+  useEffect(() => {
+    if (permissions)
+      viaRestart.current = Boolean(
+        conversationId && permissions.restart_needed && permissions.can_restart,
+      );
+  }, [conversationId, permissions]);
   // Only on reaching ready here: a card opened after setup was finished calls nothing.
   const opened = useRef(step);
   useEffect(() => {
-    if (step === 'ready' && opened.current !== 'ready') done.current?.();
+    if (step === 'ready' && opened.current !== 'ready' && !viaRestart.current)
+      done.current?.();
   }, [step]);
   if (computer.platform === 'unsupported')
     return (
@@ -3568,7 +3762,11 @@ export function ComputerUseSetup({
         {computer.screen_actions_available && (
           <SettingsItem
             label="Try it"
-            help="Opens Calculator and takes a picture of it."
+            help={
+              computer.platform === 'macos'
+                ? 'Opens Calculator and takes a picture of it. The first time, macOS asks once more about skipping the window picker: press Allow.'
+                : 'Opens Calculator and takes a picture of it.'
+            }
             bind={false}
             control={
               <ReviewedSettingsAction
@@ -3650,48 +3848,36 @@ export function ComputerUseSetup({
               text="Install"
               variant="primary"
               busyText="Installing Cua Driver…"
+              showSize
               description={`Downloads the reviewed version of Cua Driver for ${place.again}.`}
               presentation="button"
             />
           </>
         )}
       </li>
-      <li className="access-step" data-state={state('check')}>
+      {computer.platform === 'macos' && (
+        <li className="access-step" data-state={state('allow')}>
+          <h4>Allow on this Mac</h4>
+          {step === 'allow' && (
+            <MacPermissions
+              computer={computer}
+              mutation={mutation}
+              conversationId={conversationId}
+            />
+          )}
+        </li>
+      )}
+      <li ref={checking} className="access-step" data-state={state('check')}>
         <h4>Check setup</h4>
         {step === 'check' && (
           <>
             <p className="settings-help">
-              {[computer.status_message, computer.remediation]
-                .filter(Boolean)
-                .join(' ')}
+              {bothAllowed(computer)
+                ? 'Both permissions are on. Check that computer use works.'
+                : [computer.status_message, computer.remediation]
+                    .filter(Boolean)
+                    .join(' ')}
             </p>
-            {computer.platform === 'macos' &&
-              computer.screen_actions_available && (
-                <div className="button-row">
-                  <ReviewedSettingsAction
-                    mutation={mutation}
-                    field="computer_use.open_accessibility"
-                    label="Open Accessibility settings"
-                    text="Accessibility"
-                    description="Open the local macOS Privacy & Security pane."
-                    presentation="button"
-                  />
-                  <ReviewedSettingsAction
-                    mutation={mutation}
-                    field="computer_use.open_screen_recording"
-                    label="Open Screen Recording settings"
-                    text="Screen Recording"
-                    description="Open the local macOS Privacy & Security pane."
-                    presentation="button"
-                  />
-                </div>
-              )}
-            {!computer.screen_actions_available && (
-              <p className="settings-help">
-                The macOS privacy settings open on the computer Row-Bot runs on,
-                so they're in the Row-Bot desktop app there.
-              </p>
-            )}
             <ReviewedSettingsAction
               mutation={mutation}
               field="computer_use.check"
@@ -3706,6 +3892,193 @@ export function ComputerUseSetup({
       </li>
     </ol>
   );
+}
+
+const MAC_PERMISSIONS = [
+  {
+    key: 'accessibility',
+    name: 'Accessibility',
+    why: 'To click and type for you.',
+    ask: 'computer_use.ask_accessibility',
+  },
+  {
+    key: 'screen_recording',
+    name: 'Screen Recording',
+    why: 'To see the window it works in.',
+    ask: 'computer_use.ask_screen_recording',
+  },
+] as const;
+
+/**
+ * A Mac's two permissions as one guided step (CU-MAC-GRANTS): each missing
+ * one has its own Allow, which raises macOS's own prompt and puts Row-Bot in
+ * that list. It stays until the permission is on; asking again also opens that
+ * permission's pane. The list ticks itself as each switch lands. Screen
+ * Recording takes effect after a restart, which Row-Bot does itself.
+ */
+function MacPermissions({
+  computer,
+  mutation,
+  conversationId,
+}: {
+  computer: ComputerUse;
+  mutation: SettingsMutationIO;
+  conversationId?: string;
+}) {
+  const permissions = computer.mac_permissions;
+  const allowed = MAC_PERMISSIONS.filter(
+    (item) => permissions?.[item.key],
+  ).length;
+  const box = useRef<HTMLDivElement>(null);
+  const shown = useShown(box);
+  // While a switch is still off and the step is on screen, it looks again by
+  // itself, so each switch ticks as it lands. Hidden, closed, or off a Mac
+  // (this step is macOS only), it doesn't look at all.
+  const watching =
+    shown &&
+    computer.platform === 'macos' &&
+    computer.screen_actions_available &&
+    allowed < MAC_PERMISSIONS.length;
+  useSettingsWatch(watching, mutation);
+  if (!computer.screen_actions_available)
+    return (
+      <p className="settings-help">
+        Allow Row-Bot on the Mac it runs on, in the Row-Bot app there.
+      </p>
+    );
+  return (
+    <div ref={box} className="mac-permissions-step">
+      <p className="settings-help">
+        macOS asks you to allow two things before Row-Bot can see and use apps.
+      </p>
+      <div className="mac-permissions">
+        <p className="mac-permissions-count" role="status" aria-live="polite">
+          {allowed} of 2 allowed
+        </p>
+        <ul aria-label="macOS permissions">
+          {MAC_PERMISSIONS.map((item) => {
+            const on = Boolean(permissions?.[item.key]);
+            return (
+              <li key={item.key} data-state={on ? 'on' : 'off'}>
+                {on ? (
+                  <CheckCircle2
+                    size={18}
+                    className="mac-permission-on"
+                    aria-label="Allowed"
+                  />
+                ) : (
+                  <Circle
+                    size={18}
+                    className="mac-permission-off"
+                    aria-label="Not allowed yet"
+                  />
+                )}
+                <span className="mac-permission-words">
+                  <strong>{item.name}</strong>
+                  <small>{item.why}</small>
+                </span>
+                {!on && (
+                  <ReviewedSettingsAction
+                    mutation={mutation}
+                    field={item.ask}
+                    label={`Allow ${item.name}`}
+                    text="Allow"
+                    icon={<ShieldCheck size={16} aria-hidden />}
+                    description={`Shows macOS's own request for ${item.name}, and adds Row-Bot to its list.`}
+                    presentation="button"
+                  />
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      </div>
+      {permissions?.restart_needed &&
+        allowed === MAC_PERMISSIONS.length &&
+        (permissions.can_restart ? (
+          <div className="mac-permissions-restart">
+            <p className="settings-help">
+              Row-Bot can use these once it restarts.
+              {conversationId ? ' Your chat carries on after it.' : ''}
+            </p>
+            <ReviewedSettingsAction
+              mutation={mutation}
+              field="computer_use.restart"
+              value={conversationId || true}
+              label="Restart Row-Bot to finish"
+              text="Restart to finish"
+              icon={<RotateCw size={16} aria-hidden />}
+              variant="primary"
+              busyText="Restarting…"
+              description="Restarts Row-Bot so it can use the permissions macOS gave it."
+              presentation="button"
+            />
+          </div>
+        ) : (
+          <p className="settings-help">
+            Row-Bot can use these once it restarts: quit it and open it again.
+          </p>
+        ))}
+      <p className="settings-help">
+        The first time Row-Bot looks at your screen, macOS asks once more, about
+        skipping the window picker: press Allow.
+      </p>
+      {permissions?.other_copy && allowed < MAC_PERMISSIONS.length && (
+        <p className="settings-help mac-permissions-other">
+          Already on in the list, but not ticked here? macOS gave it to another
+          copy of Row-Bot, at {permissions.other_copy}. In the list, select
+          Row-Bot, remove it with −, then add this copy back with +.
+        </p>
+      )}
+      {permissions?.asked && allowed < MAC_PERMISSIONS.length && (
+        <Disclosure
+          summary="Row-Bot isn’t in the list?"
+          className="mac-permissions-drag"
+        >
+          <div className="mac-permissions-app">
+            <img src="/app-v2/icon-192.png" alt="" width={40} height={40} />
+            <p className="settings-help">
+              Drag Row-Bot from Finder into the list, or press + under the list
+              and choose Row-Bot.
+            </p>
+            <ReviewedSettingsAction
+              mutation={mutation}
+              field="computer_use.show_app"
+              label="Show Row-Bot in Finder"
+              text="Show in Finder"
+              icon={<FolderOpen size={16} aria-hidden />}
+              description="Selects the Row-Bot app in Finder, to drag into the list."
+              presentation="button"
+            />
+          </div>
+        </Disclosure>
+      )}
+    </div>
+  );
+}
+
+/** Whether the element is on screen: in view, in a page that isn't hidden. */
+function useShown(element: RefObject<HTMLElement | null>): boolean {
+  const [inView, setInView] = useState(true);
+  const [pageShown, setPageShown] = useState(
+    () => document.visibilityState !== 'hidden',
+  );
+  useEffect(() => {
+    const changed = () => setPageShown(document.visibilityState !== 'hidden');
+    document.addEventListener('visibilitychange', changed);
+    return () => document.removeEventListener('visibilitychange', changed);
+  }, []);
+  useEffect(() => {
+    const target = element.current;
+    if (!target || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver((entries) => {
+      const last = entries[entries.length - 1];
+      if (last) setInView(last.isIntersecting);
+    });
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, [element]);
+  return inView && pageShown;
 }
 
 const READ_OPERATIONS = ['read_file', 'list_directory', 'file_search'];
@@ -4324,7 +4697,13 @@ function useTrackerDeletion(
         setError('The original reviewed deletion was rejected.');
       }
     } catch (cause) {
-      if (!abort.current.signal.aborted) setError(clientError(cause).message);
+      if (abort.current.signal.aborted) return;
+      setError(clientError(cause).message);
+      if (cutShort(cause)) {
+        setPendingCommand('');
+        setNotice('');
+        showSavedState(mutation);
+      }
     } finally {
       setBusy('');
     }
@@ -4619,8 +4998,8 @@ function TrackerDeleteAll({ mutation }: { mutation: SettingsMutationIO }) {
   );
 }
 
-/** After an account action the page shows its new saved state (B263). */
-function reloadAccounts(mutation: SettingsMutationIO) {
+/** After an account action, or a change that was cut short, the page shows what is saved now (B263). */
+function showSavedState(mutation: SettingsMutationIO) {
   // A failed reload keeps the page as it was; the action's own result shows.
   mutation.refreshSnapshot?.().then(mutation.onSnapshot, () => undefined);
 }
@@ -4658,7 +5037,10 @@ function signedIn(state: AccountState) {
   return state !== 'not_connected' && state !== 'unavailable';
 }
 
-/** Check (or Reconnect when a sign-in expired) and a quiet Disconnect. */
+/**
+ * Check (or Reconnect when a sign-in expired) and a quiet Disconnect. With
+ * `nextInGuide` the open guide holds the one next step, so neither shows.
+ */
 function AccountActions({
   name,
   state,
@@ -4667,6 +5049,7 @@ function AccountActions({
   onReconnect,
   reconnectLabel = 'Reconnect',
   onDisconnect,
+  nextInGuide = false,
 }: {
   name: string;
   state: AccountState;
@@ -4675,11 +5058,12 @@ function AccountActions({
   onReconnect?: () => void;
   reconnectLabel?: string;
   onDisconnect?: () => void;
+  nextInGuide?: boolean;
 }) {
   if (state === 'not_connected') return null;
   return (
     <>
-      {state === 'reconnect' && onReconnect ? (
+      {nextInGuide ? null : state === 'reconnect' && onReconnect ? (
         <Button
           aria-label={`${reconnectLabel}${reconnectLabel === 'Reconnect' ? '' : ' to'} ${name}`}
           disabled={locked}
@@ -4741,11 +5125,11 @@ function AccountRow({
   actions?: ReactNode;
   feedback?: ReactNode;
   guide: ConnectStep[];
-  /** Open the guide although the account is signed in (nothing else fixes it). */
+  /** Open the guide, and drop its "Done", although the account is signed in (nothing else fixes it). */
   guideOpen?: boolean;
   children?: ReactNode;
 }) {
-  const done = signedIn(state);
+  const done = signedIn(state) && !guideOpen;
   return (
     <div className="settings-account" data-setting-anchor={anchor}>
       <SettingsItem
@@ -4766,10 +5150,14 @@ function AccountRow({
       </SettingsItem>
       {children}
       <Disclosure
+        // A new disclosure when the account is signed in or no longer is, so
+        // the guide folds once it is done and opens when it isn't (G1); the
+        // person may still open or fold it in between.
+        key={done ? 'done' : 'to-do'}
         className="settings-group-disclosure settings-divided settings-account-guide"
         summary={`How to set up ${name}`}
-        meta={`${done ? 'Done · ' : ''}${guide.length} steps`}
-        defaultOpen={!done || guideOpen}
+        meta={`${done ? 'Done · ' : ''}${guide.length} ${guide.length === 1 ? 'step' : 'steps'}`}
+        defaultOpen={!done}
       >
         <ConnectSheet title={`Connect ${name}`} titleHidden steps={guide} />
       </Disclosure>
@@ -4788,6 +5176,7 @@ function AccessSwitch({
   help,
   value,
   lists,
+  unavailable,
 }: {
   mutation: SettingsMutationIO;
   field: string;
@@ -4795,6 +5184,8 @@ function AccessSwitch({
   help: string;
   value: boolean | null;
   lists: { field: string; label: string; value: string[]; options: string[] }[];
+  /** Why it can't be turned on yet (no switch then), as Google's partial grant. */
+  unavailable?: string;
 }) {
   const [choosing, setChoosing] = useState(false);
   const total = lists.reduce((sum, list) => sum + list.options.length, 0);
@@ -4820,7 +5211,14 @@ function AccessSwitch({
   );
   return (
     <>
-      {value === null ? (
+      {unavailable ? (
+        <SettingsItem
+          sub
+          label={label}
+          help={help}
+          status={<StatusLine>{unavailable}</StatusLine>}
+        />
+      ) : value === null ? (
         <SettingsItem sub label={label} help={help} status={status} />
       ) : (
         <SwitchSetting
@@ -5021,7 +5419,6 @@ function GoogleAccount({
     gmail.authentication_state,
     calendar.authentication_state,
   ]);
-  const place = usePlace();
   const configured = gmail.configured || calendar.configured;
   const usable = auth && auth.snapshot;
   // Row-Bot's public callback, when this device signs in through it: Google
@@ -5030,6 +5427,29 @@ function GoogleAccount({
   const wrongClient =
     auth?.snapshot?.sign_in_blocker === 'desktop_client' ||
     auth?.snapshot?.sign_in_blocker === 'redirect_not_listed';
+  const [clientId, setClientId] = useState('');
+  const [clientSecret, setClientSecret] = useState('');
+  // A client saved here this visit: after an ended Testing sign-in, signing
+  // in leads only once step 2 has a new client (the fix comes first).
+  const [newClient, setNewClient] = useState(false);
+  // Google lets the person untick Gmail or Calendar: the one left out.
+  const missing = !signedIn(state)
+    ? ''
+    : gmail.authentication_state === 'not_authenticated'
+      ? 'Gmail'
+      : calendar.authentication_state === 'not_authenticated'
+        ? 'Calendar'
+        : '';
+  const allowed = missing === 'Gmail' ? 'Calendar' : 'Gmail';
+  // When Google said the sign-in ends: a client still in Testing.
+  const ends = parseTimestamp(auth?.snapshot?.sign_in_ends_at ?? null);
+  const ended = Boolean(ends && ends.getTime() <= Date.now());
+  const endsOn = ends ? absoluteTime(ends) : '';
+  const testing =
+    'Google ends sign-ins from a client in Testing after 7 days. A Personal mode client (step 1) doesn’t need that.';
+  // Google left one out: its access can't be turned on until it is allowed.
+  const notAllowed = (app: string) =>
+    missing === app ? `Google wasn’t allowed ${app}` : undefined;
   return (
     <AccountRow
       anchor="google"
@@ -5038,13 +5458,32 @@ function GoogleAccount({
       tone="5"
       state={state}
       meta={
-        state === 'reconnect'
-          ? 'Gmail and Calendar · the sign-in expired or was turned down'
-          : state === 'unchecked'
-            ? 'Gmail and Calendar · signed in; Check confirms it works'
-            : signedIn(state)
-              ? 'Gmail and Calendar'
-              : 'Gmail and Calendar. Sending and changes always ask first.'
+        state === 'reconnect' && ended ? (
+          `Google ended this sign-in on ${endsOn}: its client is in Testing, and Google ends those after 7 days. Make a Personal mode client (step 1), then sign in once more.`
+        ) : state === 'reconnect' ? (
+          'Gmail and Calendar · the sign-in expired or was turned down'
+        ) : missing ? (
+          <>
+            {allowed} only · Google wasn’t allowed {missing}.{' '}
+            {usable && auth.canSignIn && (
+              <Button
+                className="settings-link"
+                disabled={auth.locked}
+                onClick={auth.start}
+              >
+                Allow {missing} too
+              </Button>
+            )}
+          </>
+        ) : ends && signedIn(state) ? (
+          `Gmail and Calendar · this sign-in ends on ${endsOn}. ${testing}`
+        ) : state === 'unchecked' ? (
+          'Gmail and Calendar · signed in; Check confirms it works'
+        ) : signedIn(state) ? (
+          'Gmail and Calendar'
+        ) : (
+          'Gmail and Calendar. Sending and changes always ask first.'
+        )
       }
       actions={
         usable && (
@@ -5055,73 +5494,105 @@ function GoogleAccount({
             onCheck={auth.check}
             onReconnect={configured && auth.canSignIn ? auth.start : undefined}
             onDisconnect={auth.disconnect}
+            nextInGuide={ended}
           />
         )
       }
       feedback={auth?.feedback}
+      guideOpen={ended}
       guide={[
-        {
-          id: 'project',
-          text: 'Sign in to Google Cloud and create a project for Row-Bot. Any name works.',
-          link: {
-            href: ACCOUNT_LINKS.googleProject,
-            label: 'Create a project',
-          },
-        },
-        {
-          id: 'apis',
-          text: 'Turn on the Gmail and Google Calendar APIs for that project, in one step.',
-          link: {
-            href: ACCOUNT_LINKS.googleApis,
-            label: 'Turn on both APIs',
-          },
-        },
-        {
-          id: 'branding',
-          text: 'Give your sign-in a name, such as “My Row-Bot”, and your email address.',
-          link: {
-            href: ACCOUNT_LINKS.googleBranding,
-            label: 'Open Branding',
-          },
-        },
-        {
-          id: 'audience',
-          text: 'Choose External, then add your own Google address as a test user.',
-          link: {
-            href: ACCOUNT_LINKS.googleAudience,
-            label: 'Open Audience',
-          },
-        },
         redirect
           ? {
-              id: 'client',
-              text: 'Create a client of type Web application, add this address under Authorised redirect URIs, and download its file straight away: Google shows its secret only then. Choose that file under Google sign-in file; any file name works.',
+              id: 'quick',
+              text: 'Open Google’s Quick setup and choose Web application. Add the address below under Authorized redirect URIs, keep “Use this client for an AI-powered agent” ticked, then agree and choose Continue.',
+              note: GOOGLE_YOURS,
               link: {
-                href: ACCOUNT_LINKS.googleClient,
-                label: 'Create the client',
+                href: ACCOUNT_LINKS.googlePersonalWeb,
+                label: 'Open Quick setup',
               },
               copy: { value: redirect, label: 'Google redirect URI' },
-              done: configured && !wrongClient,
+              // An ended Testing sign-in needs a new client: this step is the fix.
+              done: configured && !wrongClient && !ended,
             }
           : {
-              id: 'client',
-              text: 'Create a client of type Desktop app and download its file straight away: Google shows its secret only then. Choose that file under Google sign-in file; any file name works.',
+              id: 'quick',
+              text: 'Open Google’s Quick setup and keep what it suggests: Desktop app, and “Use this client for an AI-powered agent”. Then agree and choose Continue.',
+              note: GOOGLE_YOURS,
               link: {
-                href: ACCOUNT_LINKS.googleClient,
-                label: 'Create the client',
+                href: ACCOUNT_LINKS.googlePersonalDesktop,
+                label: 'Open Quick setup',
               },
-              done: configured,
+              done: configured && !ended,
             },
         {
+          id: 'client',
+          text: 'Paste the Client ID and Client secret Google shows. They stay in your keychain.',
+          done: configured && !wrongClient && !ended,
+          children: usable && (
+            <form
+              className="stack"
+              onSubmit={(event) => {
+                event.preventDefault();
+                auth.saveGoogleClient(clientId, clientSecret);
+                setNewClient(true);
+                setClientSecret('');
+              }}
+            >
+              <Field label="Client ID">
+                <Input
+                  value={clientId}
+                  autoComplete="off"
+                  spellCheck={false}
+                  placeholder={
+                    configured
+                      ? 'Saved; paste another to replace it'
+                      : 'Ends in …apps.googleusercontent.com'
+                  }
+                  onChange={(event) => setClientId(event.target.value)}
+                />
+              </Field>
+              <Field label="Client secret">
+                <Input
+                  type="password"
+                  value={clientSecret}
+                  autoComplete="off"
+                  spellCheck={false}
+                  onChange={(event) => setClientSecret(event.target.value)}
+                />
+              </Field>
+              <div className="action-cluster">
+                <Button
+                  type="submit"
+                  className="small"
+                  aria-label="Save Google client"
+                  disabled={
+                    auth.locked || !clientId.trim() || !clientSecret.trim()
+                  }
+                >
+                  Save
+                </Button>
+                <span className="muted">or use a client file you have</span>
+                <SignInFileButton
+                  disabled={auth.locked}
+                  onFile={(file) => {
+                    if (file) setNewClient(true);
+                    auth.importFile(file);
+                  }}
+                />
+              </div>
+            </form>
+          ),
+        },
+        {
           id: 'authenticate',
-          text: 'Sign in to Google in your browser. While your Google app is in Testing, Google asks you to sign in again every 7 days; publishing it in Audience stops that, and Google then warns that the app is unverified, which is fine for your own use.',
-          done: signedIn(state),
+          text: 'Sign in with Google in your browser, and allow Gmail and Calendar.',
+          done: signedIn(state) && !ended,
           children:
             usable &&
             (auth.canSignIn ? (
               <div className="action-cluster">
                 <Button
-                  variant="primary"
+                  variant={ended && !newClient ? undefined : 'primary'}
                   className="small"
                   disabled={auth.locked || !configured}
                   onClick={auth.start}
@@ -5135,73 +5606,63 @@ function GoogleAccount({
         },
       ]}
     >
-      <AccessSwitch
-        mutation={mutation}
-        field="gmail.enabled"
-        label="Gmail access"
-        help="Search, read and draft email. Sending always asks first."
-        value={gmail.enabled}
-        lists={[
-          {
-            field: 'gmail.operations',
-            label: 'Gmail actions',
-            value: gmail.operations,
-            options: [
-              'search_gmail',
-              'get_gmail_message',
-              'get_gmail_thread',
-              'create_gmail_draft',
-              'send_gmail_message',
-            ],
-          },
-        ]}
-      />
-      <AccessSwitch
-        mutation={mutation}
-        field="calendar.enabled"
-        label="Calendar access"
-        help="See and add events. Moving or deleting asks first."
-        value={calendar.enabled}
-        lists={[
-          {
-            field: 'calendar.operations',
-            label: 'Calendar actions',
-            value: calendar.operations,
-            options: [
-              'get_current_datetime',
-              'search_events',
-              'create_calendar_event',
-              'create_calendar_events',
-              'update_calendar_event',
-              'move_calendar_event',
-              'delete_calendar_event',
-            ],
-          },
-        ]}
-      />
-      <SettingsItem
-        sub
-        label="Google sign-in file"
-        help={`The client file from your Google Cloud project: a Desktop app, or a Web application to sign in from other devices. Its location stays ${place.on}.`}
-        bind={false}
-        control={
-          <>
-            <span className="settings-folder-chip">
-              <FileKey size={14} aria-hidden />
-              <span>{configured ? 'File saved' : 'No file yet'}</span>
-            </span>
-            {usable && (
-              <SignInFileButton
-                disabled={auth.locked}
-                onFile={auth.importFile}
-              />
-            )}
-          </>
-        }
-      />
+      {/* What Row-Bot may do comes once there is an account: until then the guide is the one next step. */}
+      {state !== 'not_connected' && (
+        <>
+          <AccessSwitch
+            mutation={mutation}
+            field="gmail.enabled"
+            label="Gmail access"
+            help="Search, read and draft email. Sending always asks first."
+            value={gmail.enabled}
+            unavailable={notAllowed('Gmail')}
+            lists={[
+              {
+                field: 'gmail.operations',
+                label: 'Gmail actions',
+                value: gmail.operations,
+                options: [
+                  'search_gmail',
+                  'get_gmail_message',
+                  'get_gmail_thread',
+                  'create_gmail_draft',
+                  'send_gmail_message',
+                ],
+              },
+            ]}
+          />
+          <AccessSwitch
+            mutation={mutation}
+            field="calendar.enabled"
+            label="Calendar access"
+            help="See and add events. Moving or deleting asks first."
+            value={calendar.enabled}
+            unavailable={notAllowed('Calendar')}
+            lists={[
+              {
+                field: 'calendar.operations',
+                label: 'Calendar actions',
+                value: calendar.operations,
+                options: [
+                  'get_current_datetime',
+                  'search_events',
+                  'create_calendar_event',
+                  'create_calendar_events',
+                  'update_calendar_event',
+                  'move_calendar_event',
+                  'delete_calendar_event',
+                ],
+              },
+            ]}
+          />
+        </>
+      )}
     </AccountRow>
   );
 }
+
+const GOOGLE_YOURS =
+  'It’s for your Google account only, so Google doesn’t need to verify it.';
 
 type XAccountSummary = NonNullable<AccountItem['x_accounts']>[number];
 
@@ -5433,10 +5894,11 @@ function XAccount({
 }
 
 /**
- * Outlook through the person's own Microsoft app (N10): the one-time app
- * registration in steps, the app's client ID, and a sign-in here (this
- * computer's browser) or with a code from any other device. Mail and
- * Calendar share the sign-in and each have a switch.
+ * Outlook (N10, O1): a sign-in with Row-Bot's Microsoft app, here (this
+ * computer's browser) or with a code from any other device. The person's
+ * own app registration, in steps, is an option under the sign-in; it is the
+ * guide itself while Row-Bot has no app of its own. Mail and Calendar share
+ * the sign-in and each have a switch.
  */
 function OutlookAccount({
   mail,
@@ -5457,8 +5919,131 @@ function OutlookAccount({
   const usable = auth && auth.snapshot;
   const address = auth?.snapshot?.address ?? mail.address ?? '';
   const byCode = auth?.snapshot?.sign_in === 'device';
+  // Row-Bot's own Microsoft app: nothing to register, so signing in is the guide.
+  const rowBotApp = auth?.snapshot?.app === 'row_bot';
+  const ownApp = configured && !rowBotApp;
   const [clientId, setClientId] = useState('');
   const [tenant, setTenant] = useState('');
+  const ownSteps: ConnectStep[] = [
+    {
+      id: 'register',
+      text: 'In Microsoft Entra, open App registrations and choose New registration. Name it Row-Bot.',
+      link: {
+        href: ACCOUNT_LINKS.microsoftRegistrations,
+        label: 'Open App registrations',
+      },
+      done: ownApp,
+    },
+    {
+      id: 'accounts',
+      text: 'Under Supported account types, choose accounts in any organizational directory and personal Microsoft accounts. That covers a work mailbox (GoDaddy’s Microsoft 365, say) and outlook.com.',
+      done: ownApp,
+    },
+    {
+      id: 'platform',
+      text: 'Under Redirect URI, choose Public client/native (mobile & desktop) and enter this address. Then, in Authentication, turn on Allow public client flows, so you can sign in with a code from a phone. No client secret is needed.',
+      copy: { value: 'http://localhost', label: 'Redirect URI' },
+      done: ownApp,
+    },
+    {
+      id: 'permissions',
+      text: 'In API permissions, add these Microsoft Graph delegated permissions.',
+      copy: {
+        value: OUTLOOK_PERMISSIONS,
+        label: 'Microsoft Graph permissions',
+      },
+      done: ownApp,
+    },
+    {
+      id: 'client',
+      text: 'Paste the Application (client) ID from the app’s Overview. Add the Directory (tenant) ID only to keep sign-in to your own organization.',
+      done: ownApp,
+      children: usable && (
+        <form
+          className="stack"
+          onSubmit={(event) => {
+            event.preventDefault();
+            auth.saveApp(clientId, tenant);
+          }}
+        >
+          <Field label="Application (client) ID">
+            <Input
+              value={clientId}
+              autoComplete="off"
+              spellCheck={false}
+              placeholder={
+                ownApp
+                  ? 'Saved; paste another to replace it'
+                  : '1a2b3c4d-1a2b-1a2b-1a2b-1a2b3c4d5e6f'
+              }
+              onChange={(event) => setClientId(event.target.value)}
+            />
+          </Field>
+          <Field label="Directory (tenant) ID (optional)">
+            <Input
+              value={tenant}
+              autoComplete="off"
+              spellCheck={false}
+              placeholder="Any organization or personal account"
+              onChange={(event) => setTenant(event.target.value)}
+            />
+          </Field>
+          <div className="action-cluster">
+            <Button
+              type="submit"
+              className="small"
+              disabled={auth.locked || !clientId.trim()}
+            >
+              Save
+            </Button>
+          </div>
+        </form>
+      ),
+    },
+  ];
+  const signIn: ConnectStep = {
+    id: 'authenticate',
+    text: byCode
+      ? 'Sign in to Microsoft with a code: Row-Bot shows it here, and you enter it on Microsoft’s page on this device or any other.'
+      : 'Sign in to Microsoft in your browser.',
+    done: signedIn(state),
+    children: usable && (
+      <>
+        {auth.canSignIn ? (
+          <div className="action-cluster">
+            <Button
+              variant="primary"
+              className="small"
+              disabled={auth.locked || !configured}
+              onClick={auth.start}
+            >
+              {byCode ? 'Sign in with a code' : 'Sign in with Microsoft'}
+            </Button>
+          </div>
+        ) : (
+          <p className="muted">{auth.blocked}</p>
+        )}
+        <p className="settings-help">
+          On a work mailbox your provider manages (GoDaddy, say), Microsoft may
+          show “Need admin approval”: only an admin can approve new apps there.
+          Ask your Microsoft 365 admin, or GoDaddy, to approve Row-Bot.
+        </p>
+        {rowBotApp && (
+          <Disclosure
+            className="settings-group-disclosure"
+            summary="Use your own Microsoft app"
+            meta="Optional"
+          >
+            <ConnectSheet
+              title="Connect Outlook with your own Microsoft app"
+              titleHidden
+              steps={ownSteps}
+            />
+          </Disclosure>
+        )}
+      </>
+    ),
+  };
   return (
     <AccountRow
       anchor="outlook"
@@ -5473,7 +6058,9 @@ function OutlookAccount({
             ? `${address || 'Signed in'} · Check confirms it works`
             : signedIn(state)
               ? address || 'Mail and calendar'
-              : 'Mail and calendar through your own Microsoft app. Sending and invitations always ask first.'
+              : rowBotApp
+                ? 'Mail and calendar. Sending and invitations always ask first.'
+                : 'Mail and calendar through your own Microsoft app. Sending and invitations always ask first.'
       }
       actions={
         usable && (
@@ -5490,114 +6077,7 @@ function OutlookAccount({
       }
       feedback={auth?.feedback}
       guideOpen={state === 'reconnect' && !configured}
-      guide={[
-        {
-          id: 'register',
-          text: 'In Microsoft Entra, open App registrations and choose New registration. Name it Row-Bot.',
-          link: {
-            href: ACCOUNT_LINKS.microsoftRegistrations,
-            label: 'Open App registrations',
-          },
-          done: configured,
-        },
-        {
-          id: 'accounts',
-          text: 'Under Supported account types, choose accounts in any organizational directory and personal Microsoft accounts. That covers a work mailbox (GoDaddy’s Microsoft 365, say) and outlook.com.',
-          done: configured,
-        },
-        {
-          id: 'platform',
-          text: 'Under Redirect URI, choose Public client/native (mobile & desktop) and enter this address. Then, in Authentication, turn on Allow public client flows, so you can sign in with a code from a phone. No client secret is needed.',
-          copy: { value: 'http://localhost', label: 'Redirect URI' },
-          done: configured,
-        },
-        {
-          id: 'permissions',
-          text: 'In API permissions, add these Microsoft Graph delegated permissions.',
-          copy: {
-            value: OUTLOOK_PERMISSIONS,
-            label: 'Microsoft Graph permissions',
-          },
-          done: configured,
-        },
-        {
-          id: 'client',
-          text: 'Paste the Application (client) ID from the app’s Overview. Add the Directory (tenant) ID only to keep sign-in to your own organization.',
-          done: configured,
-          children: usable && (
-            <form
-              className="stack"
-              onSubmit={(event) => {
-                event.preventDefault();
-                auth.saveApp(clientId, tenant);
-              }}
-            >
-              <Field label="Application (client) ID">
-                <Input
-                  value={clientId}
-                  autoComplete="off"
-                  spellCheck={false}
-                  placeholder={
-                    configured
-                      ? 'Saved; paste another to replace it'
-                      : '1a2b3c4d-1a2b-1a2b-1a2b-1a2b3c4d5e6f'
-                  }
-                  onChange={(event) => setClientId(event.target.value)}
-                />
-              </Field>
-              <Field label="Directory (tenant) ID (optional)">
-                <Input
-                  value={tenant}
-                  autoComplete="off"
-                  spellCheck={false}
-                  placeholder="Any organization or personal account"
-                  onChange={(event) => setTenant(event.target.value)}
-                />
-              </Field>
-              <div className="action-cluster">
-                <Button
-                  type="submit"
-                  className="small"
-                  disabled={auth.locked || !clientId.trim()}
-                >
-                  Save
-                </Button>
-              </div>
-            </form>
-          ),
-        },
-        {
-          id: 'authenticate',
-          text: byCode
-            ? 'Sign in to Microsoft with a code: Row-Bot shows it here, and you enter it on Microsoft’s page on this device or any other.'
-            : 'Sign in to Microsoft in your browser.',
-          done: signedIn(state),
-          children: usable && (
-            <>
-              {auth.canSignIn ? (
-                <div className="action-cluster">
-                  <Button
-                    variant="primary"
-                    className="small"
-                    disabled={auth.locked || !configured}
-                    onClick={auth.start}
-                  >
-                    {byCode ? 'Sign in with a code' : 'Sign in with Microsoft'}
-                  </Button>
-                </div>
-              ) : (
-                <p className="muted">{auth.blocked}</p>
-              )}
-              <p className="settings-help">
-                On a work mailbox your provider manages (GoDaddy, say),
-                Microsoft may show “Need admin approval”: only an admin can
-                approve new apps there. Ask your Microsoft 365 admin, or
-                GoDaddy, to approve your Row-Bot app.
-              </p>
-            </>
-          ),
-        },
-      ]}
+      guide={rowBotApp ? [signIn] : [...ownSteps, signIn]}
     >
       {/* Its switches once signed in: until then the guide is the one next step. */}
       {signedIn(state) && mail.enabled !== null && (
@@ -5663,7 +6143,7 @@ export function AccountsSnapshotPanel({
   ];
   const count = (state: AccountState) =>
     states.filter((item) => item === state).length;
-  const changed = () => reloadAccounts(mutation);
+  const changed = () => showSavedState(mutation);
   const shown = (account: 'github' | 'google' | 'x' | 'microsoft') =>
     !only || only === account;
   return (
@@ -5911,6 +6391,18 @@ function healthWords(state: string, model = false) {
     (model && MODEL_WORDS[key]) || INDEX_WORDS[key] || humanizeToken(state)
   );
 }
+const MODEL_LOADING_MS = 2000;
+function modelFilesHelp({ state, detail }: { state: string; detail: string }) {
+  const use =
+    'Row-Bot uses them to search your documents and memories by meaning.';
+  return state === 'missing'
+    ? use
+    : ['failed', 'unavailable'].includes(state)
+      ? `${detail} Repair downloads the files again.`
+      : state === 'loading'
+        ? use
+        : `${use} Repair downloads them again, if search stops working.`;
+}
 function healthTone(state: string): 'success' | 'warning' | undefined {
   return ['current', 'cached', 'ready', 'loaded'].includes(state)
     ? 'success'
@@ -5939,6 +6431,22 @@ export function DocumentEmbeddingSnapshot({
     if (!mutation.drafts.has(mutation.page, 'embedding.provider'))
       setProvider(embedding.provider);
   }, [embedding.provider, mutation.drafts, mutation.page]);
+  // Its files are on their way (Download or Repair).
+  const [fetching, setFetching] = useState(false);
+  const [needsModel, setNeedsModel] = useState(false);
+  // It loads in the background, after a download too: the page follows it.
+  const loading = snapshot.local_runtime?.state === 'loading';
+  const { refreshSnapshot, onSnapshot } = mutation;
+  useEffect(() => {
+    if (!loading || !refreshSnapshot) return;
+    const timer = window.setInterval(
+      () => void refreshSnapshot().then(onSnapshot, () => undefined),
+      MODEL_LOADING_MS,
+    );
+    return () => window.clearInterval(timer);
+    // Once for each load, not for each new snapshot's callbacks.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loading]);
   if (snapshot.availability !== 'available')
     return (
       <SettingsGroup title="Search" anchor="embedding">
@@ -5971,6 +6479,72 @@ export function DocumentEmbeddingSnapshot({
   const local = provider === 'local';
   // Searching needs the search model on this computer: until it is downloaded the header says so.
   const modelMissing = localRuntime.state === 'missing';
+  const modelFailed = ['failed', 'unavailable'].includes(localRuntime.state);
+  // A model to download or mend comes first, in Search itself, and stays there while it loads; a healthy one is
+  // under Advanced.
+  if (local && (modelMissing || modelFailed) && !needsModel)
+    setNeedsModel(true);
+  const modelFiles = (
+    <SettingsItem
+      label="Search model files"
+      anchor="search-model-files"
+      help={modelFilesHelp(localRuntime)}
+      bind={false}
+      status={
+        fetching ? undefined : (
+          <StatusLine tone={healthTone(localRuntime.state)}>
+            {healthWords(localRuntime.state, true)}
+          </StatusLine>
+        )
+      }
+      control={
+        // What fits its state: it loads by itself, and while its files download there's only their progress.
+        modelMissing ? (
+          <ReviewedSettingsAction
+            mutation={mutation}
+            // Another model has another size.
+            key={`download ${embedding.local_model}`}
+            field="local_model.download"
+            label="download search model"
+            text="Download"
+            busyText="Downloading…"
+            showSize
+            description="Download the search model's files."
+            presentation="button"
+            onRunning={setFetching}
+          />
+        ) : localRuntime.state === 'loading' ? undefined : (
+          <>
+            {modelFailed && !fetching && (
+              <ReviewedSettingsAction
+                mutation={mutation}
+                field="local_model.retry"
+                label="retry loading the search model"
+                text="Retry"
+                busyText="Loading…"
+                icon={<RotateCw size={16} aria-hidden />}
+                description="Load the search model again from its files."
+                presentation="button"
+              />
+            )}
+            <ReviewedSettingsAction
+              mutation={mutation}
+              key={`repair ${embedding.local_model}`}
+              field="local_model.repair"
+              label="repair search model"
+              text="Repair"
+              busyText="Downloading…"
+              showSize
+              icon={<Wrench size={16} aria-hidden />}
+              description="Download the search model's files again."
+              presentation="button"
+              onRunning={setFetching}
+            />
+          </>
+        )
+      }
+    />
+  );
   return (
     <>
       <SettingsStatus
@@ -5987,7 +6561,7 @@ export function DocumentEmbeddingSnapshot({
         ]}
       >
         {local && modelMissing
-          ? 'Download the search model to search documents (Advanced › Search model files)'
+          ? 'Download the search model to search documents'
           : snapshot.indexed_documents == null
             ? 'Indexed count unavailable'
             : `${snapshot.indexed_documents.toLocaleString()} searchable`}
@@ -6036,13 +6610,17 @@ export function DocumentEmbeddingSnapshot({
             hint={`Turns text into something searchable. In use: ${activeEmbedding}.`}
             value={embedding.local_model}
             options={embedding.local_options}
-            row={{
-              status: (
-                <StatusLine tone={healthTone(localRuntime.state)}>
-                  {healthWords(localRuntime.state, true)}
-                </StatusLine>
-              ),
-            }}
+            row={
+              needsModel
+                ? undefined // The row below says it, with its button.
+                : {
+                    status: (
+                      <StatusLine tone={healthTone(localRuntime.state)}>
+                        {healthWords(localRuntime.state, true)}
+                      </StatusLine>
+                    ),
+                  }
+            }
           />
         ) : (
           <SelectSetting
@@ -6055,6 +6633,7 @@ export function DocumentEmbeddingSnapshot({
             options={embedding.cloud_options}
           />
         )}
+        {local && needsModel && modelFiles}
         <SwitchSetting
           mutation={mutation}
           field="embedding.auto_unload"
@@ -6121,54 +6700,14 @@ export function DocumentEmbeddingSnapshot({
               <ReviewedSettingsAction
                 mutation={mutation}
                 field="memory_index.rebuild"
-                label="rebuild memory index"
+                label="Rebuild memory index"
                 text="Rebuild"
                 description="Recreate the local memory vector index with the saved embedding configuration."
                 presentation="button"
               />
             }
           />
-          {local && (
-            <SettingsItem
-              label="Search model files"
-              help={`${localRuntime.detail} Normal recall never downloads a model; saving a field does not rebuild either index.`}
-              bind={false}
-              status={
-                <StatusLine tone={healthTone(localRuntime.state)}>
-                  {healthWords(localRuntime.state, true)}
-                </StatusLine>
-              }
-              control={
-                <>
-                  <ReviewedSettingsAction
-                    mutation={mutation}
-                    field="local_model.retry"
-                    label="retry local load"
-                    text="Retry"
-                    description="Retry loading the selected model from the existing on-device cache."
-                    presentation="button"
-                  />
-                  <ReviewedSettingsAction
-                    mutation={mutation}
-                    field="local_model.download"
-                    label="download local model"
-                    text="Download"
-                    description="Download the selected embedding model. This requires network access."
-                    presentation="button"
-                  />
-                  <ReviewedSettingsAction
-                    mutation={mutation}
-                    field="local_model.repair"
-                    label="repair local model"
-                    text="Repair"
-                    description="Replace the selected model's cached files. This requires network access."
-                    variant="danger"
-                    presentation="button"
-                  />
-                </>
-              }
-            />
-          )}
+          {local && !needsModel && modelFiles}
         </SettingsGroup>
       </SettingsAdvanced>
     </>

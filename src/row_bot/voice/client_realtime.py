@@ -16,6 +16,7 @@ import hashlib
 import json
 import logging
 import math
+import re
 import time
 from typing import Any
 from uuid import uuid4
@@ -23,8 +24,9 @@ from uuid import uuid4
 from row_bot.voice.agent_bridge import VoiceAgentBridge
 from row_bot.voice.client_transport import (
     ClientDictationTransport, DictationError, DictationHandle, DictationOperation,
-    DictationOwner, REALTIME_LEASE_SECONDS, _CONVERSATION, _uuid,
+    DictationOwner, REALTIME_ALONE_SECONDS, REALTIME_LEASE_SECONDS, REALTIME_QUIET_SECONDS, _CONVERSATION, _uuid,
 )
+from row_bot.voice.live_relay import remember
 from row_bot.voice.tickets import RedeemedTicket, VoiceTicket, VoiceTickets
 
 logger = logging.getLogger(__name__)
@@ -39,6 +41,9 @@ _ORIGINS = frozenset({"", "front", "row_bot"})
 _CONSULT = "row_bot_agent_consult"
 # The fronts the host relays over its own WebSocket to the provider (audio included).
 RELAYED = frozenset({"gemini_live", "grok_voice"})
+#: Someone who starts speaking as the quiet time runs out may finish; a noise gets no more than this.
+SENTENCE_SECONDS = 60
+SPOKEN_CHARACTERS_A_SECOND = 15
 
 
 @dataclass(frozen=True)
@@ -88,13 +93,22 @@ class RealtimeEventResult:
     silent: bool = False
 
 
+@dataclass(frozen=True)
+class TimeLeft:
+    """How long voice still stays on, and which limit that is: quiet, the person away, or the provider's longest."""
+
+    seconds: float
+    reason: str
+    minutes: int  # That limit.
+
+
 @dataclass
 class _RealtimeState:
     secret: str = field(repr=False)
     secret_expires: float
     connected: bool = False
-    events: set[str] = field(default_factory=set)
-    calls: set[str] = field(default_factory=set)
+    events: dict[str, None] = field(default_factory=dict)
+    calls: dict[str, None] = field(default_factory=dict)
     last_event: str = ""
     last_digest: str = ""
     last_result: RealtimeEventResult | None = None
@@ -113,9 +127,16 @@ class _RealtimeState:
     # The front's own lines: its speech per response, the responses that called a tool,
     # the person's words since its last reply, and finished turns waiting to be saved.
     front_text: dict[str, str] = field(default_factory=dict, repr=False)
-    tool_responses: set[str] = field(default_factory=set)
+    tool_responses: dict[str, None] = field(default_factory=dict)
     front_user: str = field(default="", repr=False)
     front_turns: list[tuple[str, str]] = field(default_factory=list, repr=False)
+    # The provider's longest session, where it has one.
+    longest_seconds: int | None = None
+    # When the person last said or pressed something (the lease's last_activity counts Row-Bot's part too).
+    person_at: float = 0.0
+    # The provider hears something (a voice or only a noise); words it heard that the front hasn't answered.
+    hearing: bool = False
+    words: bool = False
 
     def clear_private(self) -> None:
         self.secret = self.transcript = self.transcript_item = self.last_digest = ""
@@ -124,6 +145,11 @@ class _RealtimeState:
         self.front_text, self.front_turns = {}, []
         self.provider = None
         self.last_result = None
+
+
+def _words(text: str) -> bool:
+    """Whether a transcript has words (a noise comes as nothing, dots or "<noise>")."""
+    return any(character.isalnum() for character in re.sub(r"<[^<>]*>", "", text))
 
 
 def _generation_id(generation: Any) -> str:
@@ -194,7 +220,7 @@ class ClientRealtimeTransport:
             ("stopping" if lease.starting or lease.operation or live else "stopped") if lease.revoked
             else self.coordinator.realtime_state,
             not lease.starting and lease.operation is None and not live,
-            max(0, int((min(lease.expires, lease.started_at + 600) - self._transport._clock()) * 1000)),
+            max(0, int(min(lease.expires - self._transport._clock(), self._time_left(lease).seconds) * 1000)),
             lease.run_id or None, lease.realtime.transport if lease.realtime is not None else "openai_realtime")
 
     def start(self, owner: DictationOwner, *, request_id: str, validate: Callable[[], None],
@@ -239,7 +265,9 @@ class ClientRealtimeTransport:
                 lease = self.coordinator._dictation_lease
                 lease.realtime = _RealtimeState(secret, self._transport._clock() + remaining, provider=provider,
                                                 transport=transport,
-                                                instructions=instructions if transport in RELAYED else "")
+                                                instructions=instructions if transport in RELAYED else "",
+                                                longest_seconds=getattr(provider, "session_seconds", None),
+                                                person_at=lease.started_at)
                 lease.run_id = _generation_id(generation)
                 self.coordinator.mark_realtime_latency("talk_activation")
                 if lease.run_id:
@@ -282,6 +310,7 @@ class ClientRealtimeTransport:
             if redeemed.handle.lease_id in self._live:
                 raise DictationError("voice_session_busy")
             self._live[redeemed.handle.lease_id] = end
+            lease.connected = True
             state = lease.realtime
             return state.transport, state.provider, state.instructions
 
@@ -289,8 +318,10 @@ class ClientRealtimeTransport:
         with self.coordinator._dictation_lock:
             self._live.pop(redeemed.handle.lease_id, None)
             lease = self.coordinator._dictation_lease
-            if stop and lease is not None and lease.handle == redeemed.handle:
-                self._transport._invalidate(lease)
+            if lease is not None and lease.handle == redeemed.handle:
+                lease.connected = False
+                if stop:
+                    self._transport._invalidate(lease)
 
     def generation(self, owner: DictationOwner, handle: DictationHandle) -> str:
         """The run the session's events belong to: the active one, else its last."""
@@ -298,10 +329,34 @@ class ClientRealtimeTransport:
             lease = self._lease(owner, handle)
             return _generation_id(self._active(owner)) or lease.run_id
 
-    def keepalive(self, owner: DictationOwner, handle: DictationHandle) -> None:
+    def keepalive(self, owner: DictationOwner, handle: DictationHandle) -> TimeLeft:
+        """Keep the lease of a live socket; how long voice stays on if nothing more happens."""
         with self.coordinator._dictation_lock:
             lease = self._lease(owner, handle)
-            lease.expires = min(self._transport._clock() + REALTIME_LEASE_SECONDS, lease.started_at + 600)
+            now = self._transport._clock()
+            lease.expires = now + REALTIME_LEASE_SECONDS
+            run = self._active(owner)
+            if run is not None and run.status in {"running", "stopping"}:
+                lease.last_activity = max(lease.last_activity, now)  # The person waits for its answer.
+            return self._time_left(lease)
+
+    def used(self, owner: DictationOwner, handle: DictationHandle) -> None:
+        """The person pressed something for voice: the quiet time starts again."""
+        with self.coordinator._dictation_lock:
+            lease = self._lease(owner, handle)
+            lease.last_activity = lease.realtime.person_at = self._transport._clock()
+
+    def _time_left(self, lease) -> TimeLeft:
+        now, state = self._transport._clock(), lease.realtime
+        limits = [(lease.last_activity, REALTIME_QUIET_SECONDS, "voice_quiet")]
+        if state is not None:
+            finish = SENTENCE_SECONDS if state.hearing else 0
+            limits = [(lease.last_activity + finish, REALTIME_QUIET_SECONDS, "voice_quiet"),
+                      (state.person_at + finish, REALTIME_ALONE_SECONDS, "voice_alone")]
+            if state.longest_seconds:
+                limits.append((lease.started_at, state.longest_seconds, "voice_provider_limit"))
+        since, seconds, reason = min(limits, key=lambda limit: limit[0] + limit[1])
+        return TimeLeft(since + seconds - now, reason, seconds // 60)
 
     def snapshot(self, owner: DictationOwner, handle: DictationHandle, *,
                  validate: Callable[[], None]) -> RealtimeSnapshot:
@@ -402,14 +457,12 @@ class ClientRealtimeTransport:
                         return RealtimeEventResult(self._snapshot(lease), event.event_id, False)
                     return replace(state.last_result, snapshot=self._snapshot(lease))
                 raise DictationError("voice_event_consumed")
-            if len(state.events) >= 1000:
-                raise DictationError("voice_session_limit")
             if event.generation_id != expected_id:
                 return RealtimeEventResult(self._snapshot(lease), event.event_id, False)
             operation = DictationOperation(str(uuid4()), owner, handle, event.event_id, "", False)
             lease.operation = operation
             lease.phase = "event"
-            state.events.add(event.event_id)
+            remember(state.events, event.event_id, most=1000)
 
         # The event's run may end at any moment, even before the event is answered: after a spoken
         # cancel, or a quick answer to the consult that started it. Only another run taking its place
@@ -469,9 +522,9 @@ class ClientRealtimeTransport:
                 generation = current
                 lease.run_id = run_id
                 state.consult_digest, state.consult_run_id = digest, run_id
-                if state.pending_call and len(state.run_calls) < 200:
+                if state.pending_call:
                     # The run's final answer is this call's result (``run_calls``, read by the run view).
-                    state.run_calls[run_id] = state.pending_call
+                    remember(state.run_calls, run_id, state.pending_call)
                 self.coordinator.set_active_row_bot_generation(run_id)
                 self.coordinator.set_realtime_state("thinking", session_id=handle.voice_session_id)
 
@@ -495,6 +548,7 @@ class ClientRealtimeTransport:
                 with self.coordinator._dictation_lock:
                     self._transport._invalidate(lease)
             elif kind == "speech_started":
+                state.hearing = True
                 self.coordinator.record_realtime_speech_started(session_id=handle.voice_session_id)
             elif kind == "speech_stopped":
                 self.coordinator.record_realtime_speech_stopped(session_id=handle.voice_session_id)
@@ -505,27 +559,33 @@ class ClientRealtimeTransport:
                 if caption and event.item_id != state.transcript_item:
                     state.consult_digest = state.consult_run_id = ""
                 state.transcript, state.transcript_item = caption, event.item_id
+                state.hearing = False
+                if _words(caption):
+                    state.words = True
+                    lease.last_activity = state.person_at = self._transport._clock()
                 if caption:
                     state.front_user = f"{state.front_user} {caption}".strip()[:4000]
             elif kind == "assistant_transcript_final":
                 self.coordinator.record_assistant_output(event.text, session_id=handle.voice_session_id)
                 caption = event.text
+                if state.words or event.origin == "row_bot":  # Not what the front says to a noise.
+                    state.words = False
+                    # It comes ahead of its playback.
+                    lease.last_activity = self._transport._clock() + len(event.text) / SPOKEN_CHARACTERS_A_SECOND
                 # Only the front's own speech is its line: Row-Bot's answers are saved by their runs.
                 rid = event.response_id
-                if (event.origin == "front" and rid and rid not in state.tool_responses and event.text.strip()
-                        and (rid in state.front_text or len(state.front_text) < 50)):
-                    state.front_text[rid] = f"{state.front_text.get(rid, '')} {event.text.strip()}".strip()[:4000]
+                if event.origin == "front" and rid and rid not in state.tool_responses and event.text.strip():
+                    line = f"{state.front_text.get(rid, '')} {event.text.strip()}".strip()[:4000]
+                    remember(state.front_text, rid, line, most=50)
             elif kind == "function_call_ready":
                 if not event.call_id or event.call_id in state.calls:
                     raise DictationError("voice_event_consumed")
-                if len(state.calls) >= 200:
-                    raise DictationError("voice_session_limit")
-                state.calls.add(event.call_id)
+                remember(state.calls, event.call_id)
                 self.coordinator.mark_realtime_latency("function_call_ready")
                 # A response that calls a tool hands the turn over: its preamble is not a saved line,
                 # and the person's words reach the chat through the consult (or were not addressed).
                 if event.response_id:
-                    state.tool_responses.add(event.response_id)
+                    remember(state.tool_responses, event.response_id)
                     state.front_text.pop(event.response_id, None)
                 state.front_user = ""
                 if event.name == _CONSULT:
@@ -557,6 +617,7 @@ class ClientRealtimeTransport:
                 if event.origin == "row_bot":
                     self.coordinator.mark_realtime_latency("provider_response_create")
             elif kind == "barge_in_cancelled":
+                lease.last_activity = min(lease.last_activity, self._transport._clock())  # The rest isn't said.
                 accepted = self.coordinator.record_barge_in(reason="user_speech_started", session_id=handle.voice_session_id)
             elif kind in {"response_done", "response_cancelled", "output_audio_done"}:
                 self.coordinator.record_realtime_output_done(session_id=handle.voice_session_id)

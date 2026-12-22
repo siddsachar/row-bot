@@ -1,7 +1,7 @@
 /**
  * Push to talk from the keyboard. In Row-Bot's window, holding Space talks
  * while nothing that takes keys has focus (a text field, a button, a menu).
- * In the Windows desktop app the person may also choose a hotkey on this
+ * In the Windows and macOS desktop apps the person may also choose a hotkey on this
  * computer (off by default): it is armed only while a push-to-talk session is
  * open, so Row-Bot takes that one key from other apps only then, and sees no
  * other keystroke.
@@ -13,6 +13,12 @@ import { VOICE_HOTKEYS, type VoiceHotkey } from '../../platform/types';
 export const HOTKEY_LABEL: Record<VoiceHotkey, string> = {
   'ctrl+alt+space': 'Ctrl + Alt + Space',
   'ctrl+shift+space': 'Ctrl + Shift + Space',
+  f13: 'F13',
+};
+/** The same keys by their Mac names. */
+export const MAC_HOTKEY_LABEL: Record<VoiceHotkey, string> = {
+  'ctrl+alt+space': 'Control + Option + Space',
+  'ctrl+shift+space': 'Control + Shift + Space',
   f13: 'F13',
 };
 

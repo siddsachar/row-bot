@@ -22,6 +22,8 @@ Topics (add one here, then publish it where its state changes):
   waiting on the person or settling (its helpers' runs changing state count).
   Every client reads the list again on it, so a change inside a turn that no
   row shows (a step, a helper's progress line) never publishes it.
+- ``links``: the step a conversation another one started or messaged is on (the Chats
+  list in that one's details); its start, wait and end are ``conversations``.
 - ``waits``: what conversations wait for (the sidebar's "Waiting for" and the
   waits' cards): a wait or watch made, checked, paused, ended or put away.
 - ``runs``: workflow runs started, finished, failed, stopped or waiting.
@@ -32,7 +34,7 @@ Topics (add one here, then publish it where its state changes):
   address they opened.
 - ``monitor``: what Monitor lists as needing the person (a failed run, a
   start-up warning, a channel, an app or a plugin that stopped or started
-  needing them).
+  needing them), and Row-Bot's own update (checked, found, moving, ready).
 - ``models``: the saved model catalog: refreshed (at start-up, every six hours,
   on Refresh, after a provider sign-in), or a provider disconnected (B411).
 - ``notices``: a new background notice ("Row-Bot sent you report.pdf", a
@@ -59,7 +61,7 @@ P = ParamSpec("P")
 R = TypeVar("R")
 
 Topic = Literal["conversations", "runs", "approvals", "helpers", "processes", "monitor", "models", "notices",
-                "learning", "proactive", "skill_offers", "waits", "appearance"]
+                "learning", "proactive", "skill_offers", "waits", "appearance", "links"]
 TOPICS: tuple[str, ...] = get_args(Topic)
 
 

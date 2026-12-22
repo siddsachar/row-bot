@@ -1,4 +1,4 @@
-"""Chat-level Smart Skills activation state and deterministic suggestions.
+"""Chat-level Smart Skills activation state.
 
 This module intentionally does not know how to inject tool guides. Tool guides
 remain owned by :mod:`skills` and are activated from enabled tools there.
@@ -9,18 +9,16 @@ from __future__ import annotations
 import json
 import logging
 import math
-import mimetypes
 import os
-import pathlib
 import re
 import tempfile
 import threading
-import time
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Iterable, Iterator
 
+from row_bot import file_replace
 from row_bot.data_paths import get_row_bot_data_dir
 
 logger = logging.getLogger(__name__)
@@ -32,23 +30,17 @@ INSTRUCTION_SEARCH_CHAR_LIMIT = 3000
 HEADING_SEARCH_LIMIT = 30
 TERM_MAP_LIMIT = 240
 SPECIFICITY_CAP = 2.8
-SUGGESTION_MIN_SCORE = 6.0
 CHOICE_MIN_SCORE = 3.0
 MAX_AUTO_LOADED_SKILLS = 5
 _state_lock = threading.RLock()
-ADDITIONAL_SUGGESTION_MIN_RATIO = 0.85
 _STOPWORDS = {
-    "about", "actually", "after", "all", "and", "are", "around", "but",
+    "about", "actually", "after", "all", "and", "are", "around", "bigger", "but",
     "can", "decent", "every", "find", "for", "from", "give", "going", "has",
-    "have", "into", "less", "look", "looking", "make", "more", "need", "not",
-    "now", "obvious", "one", "page", "please", "real", "right", "should",
+    "have", "into", "larger", "less", "look", "looking", "make", "more", "need", "not",
+    "now", "obvious", "one", "page", "please", "real", "right", "should", "smaller",
     "that", "the", "then", "these", "this", "those", "under", "understand",
     "use", "using", "want", "wants", "what", "when", "whether", "will",
     "with", "you", "your",
-}
-_GENERIC_QUERY_TOKENS = {
-    "anything", "concept", "explain", "hello", "help", "question", "thing",
-    "stuff",
 }
 _TERM_SOURCE_PRIORITY = {
     "activation": 6,
@@ -64,16 +56,6 @@ _TERM_SOURCE_PRIORITY = {
 class SkillCommand:
     action: str
     name: str = ""
-
-
-@dataclass(frozen=True)
-class SuggestedSkill:
-    name: str
-    display_name: str
-    icon: str
-    description: str
-    reason: str
-    score: float
 
 
 @dataclass(frozen=True)
@@ -117,9 +99,7 @@ class SkillActivationSnapshot:
     active: list[str]
     pinned: list[str]
     disabled: list[str]
-    dismissed: list[str]
     smart_off: bool
-    suggestions: list[SuggestedSkill]
 
 
 def _now_iso() -> str:
@@ -159,16 +139,7 @@ def _save_store(store: dict) -> None:
         )
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             json.dump(store, fh, indent=2, ensure_ascii=False, sort_keys=True)
-        # Antivirus can hold a just-written file for a moment (WinError 5 or 32): try again briefly rather
-        # than drop the save, which would lose a skill just loaded.
-        for attempt in range(5):
-            try:
-                os.replace(tmp_name, STATE_PATH)
-                break
-            except OSError as exc:
-                if getattr(exc, "winerror", None) not in (5, 32) or attempt == 4:
-                    raise
-                time.sleep(0.05 * (attempt + 1))
+        file_replace.replace(tmp_name, STATE_PATH)
         tmp_name = ""
     except Exception:
         logger.debug("Failed to save Smart Skills activation state", exc_info=True)
@@ -187,7 +158,6 @@ def _thread_state(store: dict, thread_id: str) -> dict:
     state = threads.setdefault(str(thread_id or "default"), {})
     state.setdefault("pinned", [])
     state.setdefault("disabled", [])
-    state.setdefault("dismissed", [])
     state.setdefault("auto_loaded", [])
     state.setdefault("default_seeded", [])
     state.setdefault("smart_off", False)
@@ -203,7 +173,6 @@ def _read_thread_state(store: dict, thread_id: str) -> dict:
     return {
         "pinned": _ordered_unique(raw.get("pinned", [])),
         "disabled": _ordered_unique(raw.get("disabled", [])),
-        "dismissed": _ordered_unique(raw.get("dismissed", [])),
         "auto_loaded": _ordered_unique(raw.get("auto_loaded", [])),
         "default_seeded": _ordered_unique(raw.get("default_seeded", [])),
         "smart_off": bool(raw.get("smart_off", False)),
@@ -262,22 +231,6 @@ def _tokens(text: str) -> set[str]:
     return set(_token_list(text))
 
 
-# "In 2 minutes", "a few hours": when, not what the message is about.
-_DURATION = re.compile(
-    r"\b(\d+(\.\d+)?|an?|a few|few|several|couple of)\s*(sec|second|min|minute|hr|hour|day|week|month)s?\b",
-    re.IGNORECASE)
-
-
-# Waiting to look again is about time, not the message's topic ("check back in 2 minutes").
-_WAITING = re.compile(r"\b(check|come|get) back\b", re.IGNORECASE)
-# When something was ("from last month") and where a file is ("my Documents folder", "on my Desktop") say which
-# files, not what the message is about: "Documents" there is a folder, not a knowledge base (G27).
-_PAST = re.compile(r"\b(last|past|previous)\s+(week|month|year|day|night|weekend)s?\b", re.IGNORECASE)
-_PLACES = "documents|desktop|downloads|pictures|photos|music|videos|movies|home"
-_PLACE = re.compile(
-    rf"\b(?:(?:my|the|your)\s+)?(?:{_PLACES})\s+(?:folder|directory)s?\b"
-    rf"|\b(?:in|on|to|from|into|onto)\s+(?:my|the|your)\s+(?:{_PLACES})\b",
-    re.IGNORECASE)
 # A shorter word stands for a longer one only when the rest is an ending ("summarize", "summarized"), never a
 # second word ("check" is not "checklist").
 _WORD_ENDINGS = frozenset({"ing", "ings", "ation", "ations", "ment", "ments", "ness", "able", "ible"})
@@ -297,22 +250,6 @@ def _same_word(short: str, long: str) -> bool:
         return False
     rest = long[len(short):]
     return len(rest) <= 3 or rest in _WORD_ENDINGS
-
-
-def _topic_text(text: str) -> str:
-    """The message without the files it names or how long things take: "check back on kettle-note.txt in 2
-    minutes" is about a file and a time, so neither its "note" nor its "minutes" suggests Meeting Notes."""
-    kept = []
-    for word in str(text or "").split():
-        bare = word.strip("\"'`()[]<>,;:!?").rstrip(".")
-        suffix = pathlib.PurePath(bare.replace("\\", "/")).suffix if bare else ""
-        if not (suffix and mimetypes.guess_type("name" + suffix)[0]):
-            kept.append(word)
-    return _PLACE.sub(" ", _PAST.sub(" ", _WAITING.sub(" ", _DURATION.sub(" ", " ".join(kept)))))
-
-
-def _is_generic_query(query_tokens: set[str]) -> bool:
-    return bool(query_tokens) and query_tokens.issubset(_GENERIC_QUERY_TOKENS)
 
 
 def _phrase_matches(query_norm: str, phrase: str) -> bool:
@@ -558,8 +495,6 @@ def apply_channel_skill_command(
     thread_id: str,
     text: str,
     *,
-    current_text: str = "",
-    enabled_tool_names: Iterable[str] | None = None,
     choice_limit: int = 10,
 ) -> SkillCommandResult | None:
     """Apply a Smart Skills command and return a channel-renderable result."""
@@ -567,22 +502,13 @@ def apply_channel_skill_command(
     if command is None:
         return None
     if command.action == "list":
-        snap = get_activation_snapshot(
-            thread_id,
-            current_text=current_text,
-            enabled_tool_names=enabled_tool_names,
-        )
+        snap = get_activation_snapshot(thread_id)
         choices = tuple(list_skill_choices(thread_id, query=command.name, limit=choice_limit))
         lines = ["Skills for this chat:"]
-        lines.append("Suggestions: off" if snap.smart_off else "Suggestions: on")
+        lines.append("Row-Bot finds skills by itself: " + ("off" if snap.smart_off else "on"))
         lines.append("Active: " + (", ".join(snap.active) if snap.active else "none"))
         if snap.disabled:
             lines.append("Disabled here: " + ", ".join(snap.disabled))
-        if snap.suggestions and not command.name:
-            lines.append(
-                "Suggested: "
-                + ", ".join(f"{s.display_name} ({s.reason})" for s in snap.suggestions)
-            )
         if choices:
             title = "Matching skills:" if command.name else "Available skills:"
             lines.append("")
@@ -603,7 +529,7 @@ def apply_channel_skill_command(
         set_smart_off(thread_id, True)
         return SkillCommandResult(
             "text",
-            "Skill suggestions are off for this chat. Active skills stay active until removed.",
+            "Row-Bot no longer finds skills by itself in this chat. Active skills stay active until removed.",
         )
     if command.action == "reset":
         reset_thread(thread_id)
@@ -780,7 +706,6 @@ def pin_skill(thread_id: str, skill_name: str) -> None:
         state["pinned"] = _ordered_unique([*state.get("pinned", []), skill_name])
         state["default_seeded"] = [n for n in state.get("default_seeded", []) if n != skill_name]
         state["disabled"] = [n for n in state.get("disabled", []) if n != skill_name]
-        state["dismissed"] = [n for n in state.get("dismissed", []) if n != skill_name]
         _save_store(store)
 
 
@@ -793,15 +718,6 @@ def disable_skill(thread_id: str, skill_name: str) -> None:
         state["default_seeded"] = [n for n in state.get("default_seeded", []) if n != skill_name]
         state["auto_loaded"] = [n for n in state.get("auto_loaded", []) if n != skill_name]
         _save_store(store)
-
-
-def dismiss_suggestion(thread_id: str, skill_name: str) -> None:
-    with _state_lock:
-        store = _load_store()
-        state = _thread_state(store, thread_id)
-        state["dismissed"] = _ordered_unique([*state.get("dismissed", []), skill_name])
-        _save_store(store)
-        record_dismiss(thread_id, skill_name, source="ui")
 
 
 def set_smart_off(thread_id: str, value: bool) -> None:
@@ -897,14 +813,13 @@ def seed_thread_default_skills(
         state = _thread_state(store, thread_id)
         has_state = any(
             state.get(key)
-            for key in ("pinned", "disabled", "dismissed", "auto_loaded")
+            for key in ("pinned", "disabled", "auto_loaded")
         ) or bool(state.get("smart_off"))
         if has_state and not replace:
             return resolve_active_skill_names(thread_id)
         state["pinned"] = _ordered_unique(defaults)
         state["default_seeded"] = list(state["pinned"])
         state["disabled"] = []
-        state["dismissed"] = []
         state["smart_off"] = False
         _save_store(store)
         return list(state["pinned"])
@@ -951,7 +866,6 @@ def reset_thread_to_defaults(thread_id: str, default_skill_names: Iterable[str])
         state["pinned"] = defaults
         state["default_seeded"] = list(defaults)
         state["disabled"] = []
-        state["dismissed"] = []
         state["auto_loaded"] = []
         state["smart_off"] = False
         _save_store(store)
@@ -984,11 +898,8 @@ def _skill_score(
     query_tokens: set[str],
     telemetry: dict,
     corpus: SkillSearchCorpus | None = None,
-    *,
-    close_only: bool = False,
 ) -> tuple[float, str]:
-    """How well *skill* fits the message, and why. *close_only*: the person dismissed a suggestion in this chat,
-    so only a close match (an activation phrase, its name or its description) is offered next (G35)."""
+    """How well *skill* fits what the person searches for, and why."""
     if corpus is None:
         corpus = _build_skill_search_corpus([skill])
     profile = corpus.profiles_by_name.get(skill.name) or _build_skill_search_profile(skill)
@@ -1117,8 +1028,6 @@ def _skill_score(
     )
     if not evidence_ok:
         return -5.0, "insufficient specific evidence"
-    if close_only and not (strong_phrase or name_evidence):
-        return -5.0, "only a close match after a dismissal"
     if body_only_evidence:
         score += 2.2
 
@@ -1135,147 +1044,16 @@ def _skill_score(
 
     skill_meta = telemetry.get("skills", {}).get(skill.name, {})
     accepted = int(skill_meta.get("accepted", 0) or 0)
-    dismissed = int(skill_meta.get("dismissed", 0) or 0)
     usage_count = int(skill_meta.get("usage_count", 0) or 0)
     score += min(2.0, accepted * 0.35) + min(1.0, usage_count * 0.1)
-    score -= min(3.0, dismissed * 0.5)
     if accepted or usage_count:
         reasons.append("used before")
     return score, "; ".join(reasons) if reasons else "related skill"
 
 
-def suggest_skills(
-    thread_id: str,
-    current_text: str = "",
-    *,
-    enabled_tool_names: Iterable[str] | None = None,
-    extra_excluded: Iterable[str] | None = None,
-    limit: int = 3,
-    trace: bool = True,
-) -> list[SuggestedSkill]:
-    store = _load_store()
-    state = _thread_state(store, thread_id)
-    if state.get("smart_off"):
-        return []
-    current_text = _topic_text(current_text)
-    query_norm = _normalize(current_text)
-    query_tokens = _tokens(current_text)
-    if not query_tokens:
-        return []
-    if _is_generic_query(query_tokens):
-        return []
-    active = set(resolve_active_skill_names(thread_id))
-    excluded = (
-        active
-        | set(state.get("disabled", []))
-        | set(state.get("dismissed", []))
-        | set(extra_excluded or [])
-    )
-    available_skills = _available_manual_skills()
-    corpus = _build_skill_search_corpus(available_skills)
-    ranked: list[SuggestedSkill] = []
-    for skill in available_skills:
-        if skill.name in excluded:
-            continue
-        score, reason = _skill_score(skill, query_norm, query_tokens, store.get("telemetry", {}), corpus,
-                                     close_only=bool(state.get("dismissed")))
-        if score < SUGGESTION_MIN_SCORE:
-            continue
-        ranked.append(SuggestedSkill(
-            name=skill.name,
-            display_name=skill.display_name,
-            icon=skill.icon,
-            description=skill.description,
-            reason=reason,
-            score=round(score, 2),
-        ))
-    ranked.sort(key=lambda item: (-item.score, item.display_name.lower()))
-    suggestions: list[SuggestedSkill] = []
-    if ranked:
-        top_score = ranked[0].score
-        min_additional = max(SUGGESTION_MIN_SCORE, round(top_score * ADDITIONAL_SUGGESTION_MIN_RATIO, 2))
-        for item in ranked:
-            if not suggestions or item.score >= min_additional:
-                suggestions.append(item)
-            if len(suggestions) >= limit:
-                break
-    if suggestions and trace:
-        record_trace(
-            thread_id,
-            "suggest",
-            suggestions=[s.name for s in suggestions],
-            query_tokens=sorted(query_tokens)[:12],
-        )
-    return suggestions
-
-
-def suggest_skills_from_snapshot(
-    thread_id: str,
-    current_text: str,
-    available_skills: Iterable,
-    *,
-    active_skill_ids: Iterable[str] = (),
-    extra_excluded: Iterable[str] | None = None,
-    limit: int = 3,
-) -> list[SuggestedSkill]:
-    """Rank a passive library snapshot without loading it or writing traces."""
-
-    with _state_lock:
-        store = _load_store()
-        state = _read_thread_state(store, thread_id)
-    if state["smart_off"]:
-        return []
-    current_text = _topic_text(current_text)
-    query_norm = _normalize(current_text)
-    query_tokens = _tokens(current_text)
-    if not query_tokens or _is_generic_query(query_tokens):
-        return []
-    excluded = (
-        set(active_skill_ids)
-        | set(state["disabled"])
-        | set(state["dismissed"])
-        | set(extra_excluded or [])
-    )
-    manual = list(available_skills)
-    corpus = _build_skill_search_corpus(manual)
-    ranked: list[SuggestedSkill] = []
-    for skill in manual:
-        if skill.name in excluded:
-            continue
-        score, reason = _skill_score(
-            skill,
-            query_norm,
-            query_tokens,
-            store.get("telemetry", {}),
-            corpus,
-            close_only=bool(state["dismissed"]),
-        )
-        if score < SUGGESTION_MIN_SCORE:
-            continue
-        ranked.append(SuggestedSkill(
-            name=skill.name,
-            display_name=skill.display_name,
-            icon=skill.icon,
-            description=skill.description,
-            reason=reason,
-            score=round(score, 2),
-        ))
-    ranked.sort(key=lambda item: (-item.score, item.display_name.lower()))
-    if not ranked:
-        return []
-    threshold = max(
-        SUGGESTION_MIN_SCORE,
-        round(ranked[0].score * ADDITIONAL_SUGGESTION_MIN_RATIO, 2),
-    )
-    bounded_limit = max(0, min(int(limit), 10))
-    return [item for item in ranked if item.score >= threshold][:bounded_limit]
-
-
 def get_activation_snapshot(
     thread_id: str,
     *,
-    current_text: str = "",
-    enabled_tool_names: Iterable[str] | None = None,
     explicit_override: list[str] | None = None,
     is_background: bool = False,
 ) -> SkillActivationSnapshot:
@@ -1290,14 +1068,7 @@ def get_activation_snapshot(
         ),
         pinned=list(state.get("pinned", [])),
         disabled=list(state.get("disabled", [])),
-        dismissed=list(state.get("dismissed", [])),
         smart_off=bool(state.get("smart_off")),
-        suggestions=suggest_skills(
-            thread_id,
-            current_text,
-            enabled_tool_names=enabled_tool_names,
-            extra_excluded=explicit_override or [],
-        ) if not is_background else [],
     )
 
 
@@ -1323,11 +1094,6 @@ def record_usage(thread_id: str, skill_names: Iterable[str], *, source: str = "a
 def record_accept(thread_id: str, skill_name: str, *, source: str = "ui") -> None:
     _bump_skill_metric(skill_name, "accepted", last_used=False)
     record_trace(thread_id, "accept", skills=[skill_name], source=source)
-
-
-def record_dismiss(thread_id: str, skill_name: str, *, source: str = "ui") -> None:
-    _bump_skill_metric(skill_name, "dismissed", last_used=False)
-    record_trace(thread_id, "dismiss", skills=[skill_name], source=source)
 
 
 def record_trace(thread_id: str, event: str, **payload) -> None:

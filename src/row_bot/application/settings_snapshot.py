@@ -60,10 +60,10 @@ _TOOL_CREDENTIALS = {
     "wolfram_alpha": (("Wolfram Alpha App ID", "WOLFRAM_ALPHA_APPID"),),
 }
 _WHISPER_OPTIONS = {
-    "tiny": "Tiny (~39 MB, fastest)",
-    "base": "Base (~74 MB, balanced)",
-    "small": "Small (~244 MB, accurate)",
-    "medium": "Medium (~769 MB, best accuracy)",
+    "tiny": "Tiny (~78 MB, fastest)",
+    "base": "Base (~148 MB, balanced)",
+    "small": "Small (~486 MB, accurate)",
+    "medium": "Medium (~1.5 GB, best accuracy)",
 }
 _REALTIME_VOICE_OPTIONS = {
     "alloy": "Alloy",
@@ -267,6 +267,27 @@ def _registered_tools() -> dict[str, dict[str, Any]]:
     return result
 
 
+def _mac_permissions(runtime_state: str) -> dict[str, bool | str] | None:
+    """Each macOS permission, read fresh, while setup waits for them; None otherwise (and off macOS)."""
+    if runtime_state != "permission_missing":
+        return None
+    from row_bot.computer_use import mac_grants
+
+    now = mac_grants.status()
+    if now is None:
+        return None
+    asked = bool(mac_grants.asked())
+    return {
+        "accessibility": now.accessibility,
+        "screen_recording": now.screen_recording,
+        "restart_needed": now.restart_needed,
+        "asked": asked,
+        "can_restart": mac_grants.can_restart(),
+        # Looked for only once a grant is still missing after the ask: macOS may have given it to that copy.
+        "other_copy": mac_grants.other_copy() if asked and now.missing else "",
+    }
+
+
 def _browser_runtime_state() -> str:
     """Row-Bot's own Chromium, from its files only (no launch, no network): "installed" once the install
     finished, so Settings stops offering Install (G12)."""
@@ -315,7 +336,7 @@ def _buddy_pack_rows(root: Path, selected_id: str) -> list[dict[str, Any]]:
     for pack_id, directory in sorted(pack_dirs.items()):
         manifest = _mapping(_read_json(directory / "manifest.json", default={}))
         runtime = _text(manifest.get("runtime"), 64)
-        if runtime not in {"living", "generated_still", "generated_motion_pack"}:
+        if runtime not in {"living", "orb", "generated_still", "generated_motion_pack"}:
             runtime = (
                 "living"
                 if manifest.get("rig") or (directory / "rig.json").is_file()
@@ -357,7 +378,9 @@ def _buddy_pack_rows(root: Path, selected_id: str) -> list[dict[str, Any]]:
                 "pack_id": pack_id,
                 "name": name or "Default",
                 "version": _text(manifest.get("version") or "1.0.0", 64),
-                "runtime": runtime,
+                # The Minimal look's orb is drawn live too. This list only names it, and a page 5.5.1
+                # left open across the update refuses a runtime it doesn't know, with the whole answer.
+                "runtime": "living" if runtime == "orb" else runtime,
                 "status": status,
                 "message": message,
                 "motion_clip_count": len(clips),
@@ -423,12 +446,10 @@ def _buddy(root: Path) -> dict[str, Any]:
 
 
 def _whisper_installed(size: str) -> bool:
-    from row_bot.data_paths import downloads_dir
+    from row_bot.voice import whisper_installed
 
-    cache = Path(os.environ.get("ROW_BOT_WHISPER_CACHE_DIR") or downloads_dir() / "cache" / "whisper")
-    model_dir = cache / f"models--Systran--faster-whisper-{size}"
     try:
-        return model_dir.is_dir() and any(model_dir.iterdir())
+        return whisper_installed(size)
     except OSError:
         return False
 
@@ -633,6 +654,7 @@ def _system(
 
     cua_state = readiness(enabled=bool(_enabled("computer_use", tools, registered)))
     cua_platform = platform.system().casefold()
+    permissions = _mac_permissions(cua_state.code.value)
     log_level = _text(user.get("file_log_level") or "INFO", 16).upper()
     if log_level not in {"DEBUG", "INFO", "WARNING", "ERROR"}:
         log_level = "INFO"
@@ -681,6 +703,8 @@ def _system(
             "status_message": cua_state.message[:256],
             "remediation": cua_state.remediation[:256],
             "disclosure_text": DISCLOSURE_TEXT,
+            # Left out, not null: a page 5.5.1 left open across the update refuses a field it doesn't know.
+            **({"mac_permissions": permissions} if permissions else {}),
         },
         "file_operations": {
             "available": "filesystem" in registered or "filesystem" in tools,
@@ -1222,7 +1246,7 @@ def _documents(root: Path) -> dict[str, Any]:
     }
     document_vectors = _document_vector_status(root, normalized_config)
     local_runtime = _local_embedding_status(normalized_config)
-    memory_index = _memory_index_status(root / "memory.db")
+    memory_index = memory_index_status(root / "memory.db")
     return {
         "availability": "available",
         # "" follows the conversation's model (the picker's first choice).
@@ -1416,7 +1440,7 @@ def _local_embedding_status(config: dict[str, Any]) -> dict[str, str]:
     }
 
 
-def _memory_index_status(path: Path) -> dict[str, str]:
+def memory_index_status(path: Path) -> dict[str, str]:
     """Read bounded projection bookkeeping without importing its initializing owner."""
 
     if not path.is_file():
@@ -1578,8 +1602,6 @@ _GITHUB_STATES = {
     "invalid_token": "invalid",
     "configured_unchecked": "configured_unchecked",
     "offline": "configured_unchecked",
-    "anonymous": "not_configured",
-    "not_configured": "not_configured",
 }
 
 
@@ -1595,6 +1617,8 @@ def _github_state() -> str:
         status = github_account.shared_github_status()
     except Exception:
         return "unavailable"
+    if github_account.no_account(status):
+        return "not_configured"
     return _GITHUB_STATES.get(status.state, "configured_unchecked")
 
 
@@ -1612,6 +1636,12 @@ def _accounts(
     # Gmail and Calendar share one Google client and sign-in, both in the system keychain.
     google_client = account_tokens.google_client(str(gmail.get("credentials_path") or "")) is not None
     google_state = account_tokens.state("google")
+    # Google lets the person untick Gmail or Calendar: the one not allowed reads as not signed in.
+    google_granted = account_tokens.google_granted()
+
+    def _google(tool: str) -> str:
+        signed_in = google_state in {"connected", "saved_unchecked"}
+        return "not_authenticated" if signed_in and tool not in google_granted else google_state
     x_id = _credential_status("X_CLIENT_ID")
     x_secret = _credential_status("X_CLIENT_SECRET")
     gmail_ops = _strings(gmail.get("selected_operations")) or list(
@@ -1644,14 +1674,14 @@ def _accounts(
             account_id="gmail",
             enabled=_enabled("gmail", tools, registered),
             configured=google_client,
-            authentication_state=google_state,
+            authentication_state=_google("gmail"),
             operations=gmail_ops,
         ),
         "calendar": _account(
             account_id="calendar",
             enabled=_enabled("calendar", tools, registered),
             configured=google_client,
-            authentication_state=google_state,
+            authentication_state=_google("calendar"),
             operations=calendar_ops,
         ),
         "x": _account(

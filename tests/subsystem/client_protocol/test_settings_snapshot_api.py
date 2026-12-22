@@ -1049,14 +1049,14 @@ def test_set_up_voice_reviews_what_it_downloads_and_runs_once(api, monkeypatch):
 
     client, headers, data, _ = api
     monkeypatch.setattr(voice_setup, "missing", lambda: [
-        voice_setup.Part("whisper", "Whisper small speech model", "about 244 MB", "Hugging Face", "Talk and Dictate")])
+        voice_setup.Part("whisper", "Whisper small speech model", "about 486 MB", "Hugging Face", "Talk and Dictate")])
     snapshot = client.get(BASE, headers=headers).json()
     before = _tree(data)
     request = {"settings_revision": snapshot["revision"], "page": "voice", "field": "setup", "value": True}
 
     review = _review(client, headers, request)
 
-    assert review["value_summary"] == ("Download Whisper small speech model (about 244 MB, from Hugging Face) "
+    assert review["value_summary"] == ("Download Whisper small speech model (about 486 MB, from Hugging Face) "
                                        "for Talk and Dictate, on this computer")
     assert _tree(data) == before
     calls = []
@@ -1075,7 +1075,7 @@ def test_set_up_voice_says_what_it_installed(api, monkeypatch):
 
     client, headers, _data, _ = api
     monkeypatch.setattr(voice_setup, "missing", lambda: [
-        voice_setup.Part("whisper", "Whisper small speech model", "about 244 MB", "Hugging Face", "Talk and Dictate"),
+        voice_setup.Part("whisper", "Whisper small speech model", "about 486 MB", "Hugging Face", "Talk and Dictate"),
         voice_setup.Part("kokoro", "Kokoro voice", "about 337 MB", "GitHub", "spoken replies")])
     monkeypatch.setattr(voice_setup, "run", lambda: ["Whisper small speech model downloaded.",
                                                      "Kokoro voice downloaded."])
@@ -1190,6 +1190,8 @@ def test_computer_use_disclosure_and_check_are_explicit_and_recoverable(
         == readiness.DISCLOSURE_TEXT
     )
     assert snapshot["system"]["computer_use"]["runtime_state"] == "disabled"
+    # Left out, not null: a page left open by 5.5.1 refuses a field it doesn't know.
+    assert "mac_permissions" not in snapshot["system"]["computer_use"]
     assert calls == []
     assert not (data / "computer_use_settings.json").exists()
 
@@ -1268,6 +1270,27 @@ def test_a_failed_cua_check_says_so_and_logs_why_without_the_user_name(api, monk
     assert shown.startswith(f"Settings action system.{field} failed: PermissionError: [Errno 13] Access is denied")
     assert "cua-driver.exe" in shown and str(home) not in shown and home.name not in shown
     assert line.exc_info is None
+
+
+@pytest.mark.parametrize("field", ["vectors.rebuild", "memory_index.rebuild"])
+def test_a_rebuild_refused_by_the_search_model_says_why_and_how_to_fix_it(api, monkeypatch, field):
+    """T34: with a refused key, Rebuild said "Row-Bot couldn't confirm that" and left it at that."""
+    from row_bot import documents, knowledge_graph
+    from row_bot.embedding_providers import SearchModelError
+
+    client, headers, _data, _ = api
+
+    def refused(**_kwargs):
+        raise SearchModelError("search_key_refused", "openai")
+
+    monkeypatch.setattr(documents, "rebuild_vector_store_from_vault", refused)
+    monkeypatch.setattr(knowledge_graph, "rebuild_index", refused)
+    request = {"settings_revision": client.get(BASE, headers=headers).json()["revision"], "page": "documents",
+               "field": field, "value": True}
+    body = _execute(client, headers, request, _review(client, headers, request), str(uuid4())).json()
+    assert body["status"] == "rejected"
+    assert body["action_result"] == {"code": "failed", "message": "OpenAI refused the API key saved in Row-Bot.",
+                                     "remediation": "Check it in Settings › Models, or save a new one."}
 
 
 def test_system_cua_override_requires_disclosure_and_redacts_path(api, monkeypatch):
@@ -1351,23 +1374,42 @@ def test_managed_cua_removal_is_explicit_and_deduplicated(api, monkeypatch):
 
 def test_macos_privacy_actions_open_only_fixed_local_panes(monkeypatch):
     import platform
+    import subprocess
     from row_bot.application.settings_commands import (
         SettingsCommandError,
         _run_system_action,
     )
-    from row_bot.computer_use import readiness
+    from row_bot.computer_use import mac_grants
 
-    calls = []
-    monkeypatch.setattr(readiness, "open_macos_privacy_settings", calls.append)
+    opened = []
+
+    def _open(argv, **_kwargs):
+        opened.append(argv[1])
+        # A macOS whose pane link doesn't open: Privacy & Security itself opens instead.
+        return subprocess.CompletedProcess(argv, 1 if argv[1].endswith("ScreenCapture") else 0)
+
+    monkeypatch.setattr(subprocess, "run", _open)
+    # Already asked once: asking again opens the permission's own pane.
+    monkeypatch.setattr(mac_grants, "asked", lambda: mac_grants.GRANTS)
+    monkeypatch.setattr(mac_grants, "_prompt_accessibility", lambda: None)
+    monkeypatch.setattr(mac_grants, "_prompt_screen_recording", lambda: None)
     monkeypatch.setattr(platform, "system", lambda: "Windows")
     with pytest.raises(SettingsCommandError, match="settings_action_unavailable"):
-        _run_system_action("computer_use.open_accessibility")
-    assert calls == []
+        _run_system_action("computer_use.ask_accessibility")
+    assert opened == []
     monkeypatch.setattr(platform, "system", lambda: "Darwin")
-    result = _run_system_action("computer_use.open_accessibility")
+    result = _run_system_action("computer_use.ask_accessibility")
     assert result["code"] == "opened"
-    _run_system_action("computer_use.open_screen_recording")
-    assert calls == ["accessibility", "screen_recording"]
+    _run_system_action("computer_use.ask_screen_recording")
+    assert opened == [
+        "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
+        "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture",
+        "x-apple.systempreferences:com.apple.preference.security",
+    ]
+    # Neither opens: the action says it couldn't, nothing half-done.
+    monkeypatch.setattr(subprocess, "run", lambda argv, **_kw: subprocess.CompletedProcess(argv, 1))
+    with pytest.raises(SettingsCommandError, match="settings_action_unavailable"):
+        _run_system_action("computer_use.ask_screen_recording")
 
 
 def test_reviewed_main_tunnel_persists_restart_choice_and_reports_webhook_url(
@@ -1536,8 +1578,9 @@ def test_main_tunnel_save_failure_closes_only_newly_opened_tunnel(
     assert bool(closed) is not already_active
     assert bool(active) is already_active
     assert _tree(data) == before
+    # Nothing runs it any more, so asking again is a final answer: its page stops waiting.
     receipt = client.get(BASE + "/commands/" + command_id, headers=headers)
-    assert receipt.status_code == 200 and receipt.json() == result.json()
+    assert (receipt.status_code, receipt.json()["code"]) == (409, "operation_cut_short")
 
 
 def _remote_system(tmp_path, monkeypatch):
@@ -1605,12 +1648,12 @@ def test_every_signed_in_device_sees_the_public_link_and_reviews_system_actions(
 
 @pytest.mark.parametrize(
     "field",
-    ["computer_use.test", "computer_use.open_accessibility", "computer_use.open_screen_recording"],
+    ["computer_use.test", "computer_use.ask_accessibility", "computer_use.ask_screen_recording"],
 )
 def test_computer_use_screen_actions_stay_with_the_desktop_app_on_this_computer(
     tmp_path, monkeypatch, field
 ):
-    """Testing opens Calculator, and the other two open macOS System Settings, on
+    """Testing opens Calculator, and the other two raise macOS's own prompts, on
     this computer's own screen: a capability of the desktop app here."""
     from tests.subsystem.client_protocol.test_protocol_security import client_app
 
@@ -1781,10 +1824,10 @@ def test_tracker_delete_all_uncertain_outcome_is_not_replayed(api, monkeypatch):
         "snapshot": None,
     }
     assert calls == 1
-    assert _execute(client, headers, request, review, command_id).json() == result
+    assert _execute(client, headers, request, review, command_id).json()["code"] == "operation_cut_short"
     assert calls == 1
     receipt = client.get(BASE + "/commands/" + command_id, headers=headers)
-    assert receipt.status_code == 200 and receipt.json() == result
+    assert (receipt.status_code, receipt.json()["code"]) == (409, "operation_cut_short")
     connection = sqlite3.connect(path)
     assert connection.execute("SELECT COUNT(*) FROM trackers").fetchone()[0] == 0
     assert connection.execute("SELECT COUNT(*) FROM entries").fetchone()[0] == 0

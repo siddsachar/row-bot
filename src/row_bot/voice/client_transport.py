@@ -24,6 +24,8 @@ if TYPE_CHECKING:
 
 LEASE_SECONDS = 360.0  # Longer than the longest utterance.
 REALTIME_LEASE_SECONDS = 120.0  # Realtime speaks in short turns; its lease stays two minutes.
+REALTIME_QUIET_SECONDS = 300  # Live voice is paid by the minute: unused this long, it stops. What says so reads it here.
+REALTIME_ALONE_SECONDS = 1800  # Nor does a task, or what Row-Bot says, keep it on longer without the person.
 MAX_RECEIVE_SECONDS = 30.0
 _CONVERSATION = re.compile(r"^[A-Za-z0-9:_-]{1,128}$")
 
@@ -119,6 +121,7 @@ class _Lease:
     realtime: _RealtimeState | None = None
     chat_context: dict | None = field(default=None, repr=False)
     admitted_run: object | None = field(default=None, repr=False)
+    connected: bool = False  # Its voice socket is open.
 
 
 def _uuid(value: str) -> None:
@@ -172,9 +175,16 @@ class ClientDictationTransport:
                 self.coordinator._reset_realtime_runtime_state()
 
     def _expire(self, lease: _Lease) -> None:
-        # Live voice (a paid provider) keeps its ten-minute session; Row-Bot Voice lasts as long as it is used.
-        if (self._clock() >= lease.expires or
-                (lease.transport == "realtime" and self._clock() >= lease.started_at + 600.0)):
+        if self._clock() >= lease.expires:
+            self._invalidate(lease)
+
+    def _release_abandoned(self, owner: DictationOwner, lease: _Lease) -> None:
+        """A voice session whose page went away (reloaded, closed) holds nothing: the person's new page starts at once.
+
+        The page that holds it keeps it while it connects, and another device's is never taken.
+        """
+        if (lease.owner.client_session_id != owner.client_session_id and lease.transport in {"duplex", "realtime"}
+                and not lease.connected and not lease.starting and lease.operation is None and lease.owner.access_binding == owner.access_binding):
             self._invalidate(lease)
 
     def _lease(self, owner: DictationOwner, handle: DictationHandle, *, active: bool = True) -> _Lease:
@@ -220,6 +230,8 @@ class ClientDictationTransport:
                     if not old.ready:
                         raise DictationError("voice_session_busy")
                     return self._snapshot(old)
+                if not old.revoked:
+                    self._release_abandoned(owner, old)
                 if old.starting or old.operation is not None or (not old.revoked and
                         (old.mode == "talk" or old.state != "completed")):
                     raise DictationError("voice_session_busy")

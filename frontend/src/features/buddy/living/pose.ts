@@ -22,6 +22,9 @@ export type Pose = {
   gazeY: number;
   eyeOpen: number;
   mouth: number;
+  /** Shares of the open mouth that are rounded ("oo") and wide ("ee"); the rest is "ah". */
+  mouthRound: number;
+  mouthWide: number;
   happy: number;
   worried: number;
   focused: number;
@@ -47,6 +50,8 @@ export function restPose(): Pose {
     gazeY: 0,
     eyeOpen: 1,
     mouth: 0,
+    mouthRound: 0,
+    mouthWide: 0,
     happy: 0,
     worried: 0,
     focused: 0,

@@ -19,8 +19,11 @@ const offline = () =>
     },
   );
 
-self.addEventListener('message', (event) => {
-  if (event.data?.type === 'SKIP_WAITING') void self.skipWaiting();
+// A new worker takes over at once: pages come from the network and parts by
+// their content-named files, so it changes nothing an open page runs, and a
+// page on an older build reloads itself when it needs to (stale-build.ts).
+self.addEventListener('install', () => {
+  void self.skipWaiting();
 });
 
 self.addEventListener('activate', (event) => {
@@ -50,24 +53,58 @@ self.addEventListener('fetch', (event) => {
     return;
   }
   if (!IMMUTABLE_ASSET.test(url.pathname)) return;
-  event.respondWith(
-    caches.open(CACHE_NAME).then(async (cache) => {
-      const cached = await cache.match(request);
-      if (cached) return cached;
-      const response = await fetch(request);
-      const policy = response.headers.get('Cache-Control') ?? '';
-      if (
-        response.ok &&
-        response.type === 'basic' &&
-        /(?:^|,)\s*public\b/i.test(policy) &&
-        /(?:^|,)\s*immutable\b/i.test(policy)
-      ) {
-        await cache.put(request, response.clone());
-      }
-      return response;
-    }),
-  );
+  event.respondWith(asset(event, request));
 });
+
+// An asset the network couldn't give is answered as unavailable, never as an
+// error of this worker's: the page meets the same failed image or part either
+// way (and asks for a part again, `loadedPage`), and a page being left, whose
+// downloads Firefox fails as it fails them without a network, logs nothing.
+// Firefox takes an answer for a script or a stylesheet only with its type.
+// The answer goes once the whole asset is here: Firefox logs an error of this
+// worker's when a page goes while an answer is still coming in.
+const TYPES = { script: 'text/javascript', style: 'text/css' };
+const unavailable = (request) =>
+  new Response('', {
+    status: 503,
+    headers: {
+      'Cache-Control': 'no-store',
+      ...(TYPES[request.destination] && {
+        'Content-Type': TYPES[request.destination],
+      }),
+    },
+  });
+
+// The cache only saves a download: one that can't be opened, read or written
+// leaves the asset to the network, and the answer never waits for its copy.
+async function asset(event, request) {
+  const cache = await caches.open(CACHE_NAME).catch(() => null);
+  const cached = await cache?.match(request).catch(() => undefined);
+  if (cached) return cached;
+  let response;
+  try {
+    response = await fetch(request);
+  } catch {
+    return unavailable(request);
+  }
+  const policy = response.headers.get('Cache-Control') ?? '';
+  if (
+    cache &&
+    response.ok &&
+    response.type === 'basic' &&
+    /(?:^|,)\s*public\b/i.test(policy) &&
+    /(?:^|,)\s*immutable\b/i.test(policy)
+  )
+    event.waitUntil(
+      cache.put(request, response.clone()).catch(() => undefined),
+    );
+  try {
+    await response.clone().arrayBuffer();
+  } catch {
+    return unavailable(request);
+  }
+  return response;
+}
 
 // Notifications on this device (D8): each push was encrypted for this browser,
 // which decrypts it before this runs. It carries a short title, one line and

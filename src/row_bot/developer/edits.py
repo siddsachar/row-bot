@@ -12,6 +12,7 @@ import sys
 import time
 import uuid
 
+from row_bot import text_files
 from row_bot.developer import change_ledger
 from row_bot.developer.change_ledger import ChangeSet, FileChange
 from row_bot.developer.sandbox import ApprovalDecision, decide_action
@@ -673,7 +674,8 @@ def write_file_to_workspace(
             raise ValueError("file_revision_conflict")
     before_text = target.read_text(encoding="utf-8", errors="replace") if target.exists() else None
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(content, encoding="utf-8")
+    old = target.read_bytes() if target.exists() else None
+    target.write_bytes(text_files.encode_like(content, old, suffix=target.suffix))
     after_text = target.read_text(encoding="utf-8", errors="replace")
     action = "create" if before_text is None else "update"
     change_set = change_ledger.record_change_set(
@@ -719,6 +721,9 @@ def revert_change_set(workspace_id: str, change_set_id: str) -> str:
         target = _validate_relative_path(root, file_change.path, strip_git_prefix=False)
         if file_change.before_text is None:
             target.unlink(missing_ok=True)
+            continue
+        if target.exists():
+            target.write_bytes(text_files.encode_like(file_change.before_text, target.read_bytes()))
             continue
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(file_change.before_text, encoding="utf-8")
@@ -1324,6 +1329,25 @@ def _publish_text_at(parent: int, target: str, data: bytes, *, relative_path: st
     finally:
         for descriptor in reversed(descriptors):
             os.close(descriptor)
+
+
+def put_back_interrupted(root: pathlib.Path, publication: dict) -> bool:
+    """Put back the file a save had set aside when Row-Bot closed before the new one took its name.
+
+    The whole old file or nothing: a file that is there stays as it is, and a kept copy that isn't exactly the
+    one set aside is left where it is.
+    """
+    recovery = FileEditRecovery(**publication)
+    target = _edit_path(root, recovery.relative_path)
+    kept = target.parent / ".row-bot-edit-recovery" / str(uuid.UUID(recovery.command_id))
+    if (os.path.lexists(target) or _edit_identity(root.stat()) != recovery.root_identity
+            or not os.path.lexists(kept / "previous")):
+        return False
+    _data, digest, identity, _mode = read_edit_bytes(kept, "previous", max_bytes=8 * 1024 * 1024)
+    if digest != recovery.before_digest or identity != recovery.original_identity:
+        return False
+    _rename_edit_no_replace(kept / "previous", target)
+    return True
 
 
 def publish_text_revision(root: pathlib.Path, relative_path: str, content: str, *,

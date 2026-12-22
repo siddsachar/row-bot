@@ -141,3 +141,44 @@ test('the sidebar comes back as it was after a phone-width window (B340)', async
   await expect.poll(sideWidth).toBe(sideBefore);
   await expect.poll(width).toBe(before);
 });
+
+test('just past a tablet’s width the sidebar button opens the sidebar as a drawer, and wide again it is open', async ({
+  page,
+}, info) => {
+  test.skip(
+    page.viewportSize()!.width < 1024,
+    'Starts and ends at a desktop width.',
+  );
+  const desktop = page.viewportSize()!;
+  await openFixture(page);
+  const rail = page.getByRole('navigation', { name: 'Collapsed navigation' });
+  const expanded = page.getByRole('navigation', {
+    name: 'Workspace navigation',
+  });
+  await expect(expanded).toBeVisible();
+  for (const width of [1024, 1043]) {
+    await page.setViewportSize({ width, height: 800 });
+    await expect(rail).toBeVisible();
+    await page.getByRole('button', { name: 'Expand navigation' }).click();
+    const drawer = page.getByRole('dialog', { name: 'Conversations' });
+    await expect(drawer).toBeVisible();
+    await expect(
+      drawer.getByRole('list', { name: 'Recent conversations' }),
+    ).toBeVisible();
+    if (width === 1024) {
+      for (const appearance of ['light', 'dark'] as const) {
+        await page.emulateMedia({ colorScheme: appearance });
+        await screenshot(page, info, `navigation-drawer-1024-${appearance}`);
+      }
+      await page.emulateMedia({ colorScheme: 'light' });
+    }
+    await page.keyboard.press('Escape');
+    await expect(drawer).toHaveCount(0);
+  }
+  // Loaded again at that width, then wide: nobody closed it.
+  await page.reload();
+  await expect(rail).toBeVisible();
+  await page.setViewportSize(desktop);
+  await expect(expanded).toBeVisible();
+  await expect(rail).toHaveCount(0);
+});

@@ -294,10 +294,12 @@ class Runtime:
     # -- tools and threads ---------------------------------------------------
 
     def _tool_names(self, task: Task) -> list[str]:
-        if task.tools == "default":
+        if task.tool_profile() == "default":
             from row_bot.tools import registry
 
-            return [tool.name for tool in registry.get_enabled_tools() if tool.name not in SAFE_DEFAULT_EXCLUDE]
+            added = () if task.tools == "default" else tuple(task.tools[1:])
+            return [tool.name for tool in registry.get_enabled_tools()
+                    if tool.name not in SAFE_DEFAULT_EXCLUDE or tool.name in added]
         return list(task.tools)
 
     def _new_thread(self, task: Task) -> str:

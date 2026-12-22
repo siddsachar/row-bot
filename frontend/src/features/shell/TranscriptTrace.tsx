@@ -106,9 +106,32 @@ function approvalTiming(step: TranscriptTraceItem) {
   return { ran, text: `${waited} · ran ${formatElapsed(ran)}` };
 }
 
+// What the person opened stays open when the live row gives way to the stored
+// one as the turn ends, or when the row scrolls away and back.
+const opened = new Set<string>();
+function useKeptOpen(key: string) {
+  const details = useRef<HTMLDetailsElement>(null);
+  useLayoutEffect(() => {
+    if (details.current && opened.has(key)) details.current.open = true;
+  }, [key]);
+  const keep = (open: boolean) => {
+    opened.delete(key);
+    if (open) opened.add(key);
+    while (opened.size > 512) opened.delete(opened.values().next().value!);
+  };
+  return [details, keep] as const;
+}
+
 function prettyInput(value: string) {
   try {
-    return JSON.stringify(JSON.parse(value), null, 2);
+    const input: unknown = JSON.parse(value);
+    if (!input || typeof input !== 'object' || Array.isArray(input))
+      return JSON.stringify(input, null, 2);
+    // The server's own note for the step's line, never an argument (T29).
+    const { scripts_app: note, ...shown } = input as Record<string, unknown>;
+    return note && !Object.keys(shown).length
+      ? ''
+      : JSON.stringify(shown, null, 2);
   } catch {
     return value;
   }
@@ -224,7 +247,7 @@ function TraceItem({
   const request = useRef<AbortController | null>(null);
   const generation = useRef(0);
   const attempted = useRef(false);
-  const details = useRef<HTMLDetailsElement>(null);
+  const [details, keepOpen] = useKeptOpen(`${conversation}:${item.call_id}`);
   const loadRef = useRef<(nextCursor?: string) => Promise<void>>(
     async () => {},
   );
@@ -249,6 +272,7 @@ function TraceItem({
     };
   }, [
     conversation,
+    details,
     item.item_id,
     item.result_message_id,
     item.content_ref,
@@ -295,6 +319,7 @@ function TraceItem({
 
   function toggle(isOpen: boolean) {
     setOpen(isOpen);
+    keepOpen(isOpen);
     if (isOpen && item.content_ref && !attempted.current && !request.current)
       void load();
     if (!isOpen) {
@@ -322,6 +347,7 @@ function TraceItem({
   }
 
   const argument = keyArgument(item.safe_input);
+  const input = item.safe_input ? prettyInput(item.safe_input) : '';
   const wait = approvalTiming(item);
   // A step that waited for you shows its run, not the wait.
   const duration = wait.text ? wait.ran : stepDuration(item);
@@ -412,10 +438,10 @@ function TraceItem({
             </p>
           )}
           {specialization(item)}
-          {item.safe_input && (
+          {input && (
             <div className="trace-input">
               <span className="activity-step-label">Arguments</span>
-              <pre>{prettyInput(item.safe_input)}</pre>
+              <pre>{input}</pre>
             </div>
           )}
           <div className="trace-result-heading">
@@ -481,7 +507,41 @@ export type LiveActivity = {
   startedAt?: number;
   /** Answer text is streaming: it is newer than any tool or reasoning event. */
   answering?: boolean;
+  /** The chat's model runs on this computer (or the user's own server). */
+  local?: boolean;
 };
+
+/** What holds the turn on screen: an approval, or Row-Bot's question. */
+export type HeldTurn = '' | 'approval' | 'question';
+
+/**
+ * A local model's silent first wait (launch P1-6): it may be loading into
+ * memory or reading a long prompt, and nothing reports which yet, so the line
+ * says only what is true of both.
+ */
+const LOCAL_WAIT = {
+  text: 'Waiting for the model…',
+  said: 'Waiting for the model',
+};
+
+/** A command that scripts another Mac app waits this long before its line says why that may be. */
+const MAC_PERMISSION_AFTER_MS = 10_000;
+const MAC_PERMISSION = "macOS may be asking for permission on the Mac's screen";
+/**
+ * A command that scripts other Mac apps (osascript) and doesn't return: macOS
+ * shows its permission box on the Mac's own screen, and the command waits for
+ * the answer. Time spent on Row-Bot's own approval doesn't count.
+ */
+function mayWaitForMacPermission(step: TranscriptTraceItem) {
+  const span = timing.get(step.call_id);
+  return (
+    /^(?:run_command|shell|developer_run_command)$/.test(step.canonical_name) &&
+    // The server never sends a command, only that it scripts an app.
+    (step.safe_input ?? '').includes('"scripts_app":true') &&
+    span !== undefined &&
+    Date.now() - span.start - (span.waited ?? 0) >= MAC_PERMISSION_AFTER_MS
+  );
+}
 
 function useElapsed(startedAt: number | undefined, active: boolean) {
   const [now, setNow] = useState(() => Date.now());
@@ -543,6 +603,7 @@ export default function TranscriptTrace({
   computer = '',
   browser = '',
   offerBrowser = false,
+  held = '',
   children,
 }: {
   conversation: string;
@@ -557,10 +618,15 @@ export default function TranscriptTrace({
   computer?: string;
   /** What Row-Bot's browser waits on now ("Waiting for your bank"): the live step line says it. */
   browser?: string;
+  /** A saved step that still waits says so: after a reload it's here, not on the live line. */
+  held?: HeldTurn;
   /** Always-visible content anchored below the row, such as an approval. */
   children?: ReactNode;
 }) {
   const steps = orderedSteps(groups);
+  const [disclosure, keepOpen] = useKeptOpen(
+    `${conversation}:steps:${steps[0]?.call_id}`,
+  );
   const summary = summarizeActivity(groups);
   // Streaming answer text settles the live line: nothing spins below it.
   const answering = Boolean(live?.answering) && summary.pending === 0;
@@ -578,12 +644,9 @@ export default function TranscriptTrace({
     answering && !steps.length && (phase.took ?? 0) >= 1000
       ? phase.took!
       : null;
-  const waiting = Boolean(live?.waiting);
-  useLayoutEffect(() => {
-    if (live) observeWaiting(waiting, Date.now());
-    // Only the live row knows when an approval holds the turn.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [waiting]);
+  const waiting = live
+    ? Boolean(live.waiting)
+    : Boolean(held) && summary.pending > 0;
   const [, setTimingVersion] = useState(0);
   const signature = steps
     .map((step) => `${step.call_id}:${step.status}`)
@@ -594,7 +657,18 @@ export default function TranscriptTrace({
     // The signature captures every status change that matters.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [signature]);
+  // After the steps above are known: one can arrive with its approval already up.
+  useLayoutEffect(() => {
+    if (live) observeWaiting(waiting, Date.now());
+    // Only the live row knows when an approval holds the turn.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [waiting, signature]);
   const elapsed = useElapsed(thinking ? phase.start : live?.startedAt, running);
+  // Before a local model's first word or thought, say it waits on the model.
+  const silent =
+    running && Boolean(live?.local) && !live?.thinking && !steps.length
+      ? LOCAL_WAIT
+      : null;
   const durations = steps.map(stepDuration);
   const measured =
     !running && steps.length && durations.every((value) => value !== null)
@@ -636,36 +710,43 @@ export default function TranscriptTrace({
     computing || (live && running && !current) ? computer : '';
   // A question card holds the turn for an answer, never an approval (R7).
   const waitingWords =
-    live?.asking || (current && asksPerson(current))
+    live?.asking ||
+    (!live && held === 'question') ||
+    (current && asksPerson(current))
       ? 'Waiting for your answer'
       : 'Waiting for your approval';
+  const macPermission = current && !waiting && mayWaitForMacPermission(current);
   const text = live?.stopping
     ? 'Stopping…'
     : computerLine
       ? computerLine
       : live?.paused
         ? 'Paused while you use the computer'
-        : live?.waiting
+        : waiting
           ? waitingWords
           : browser && running
             ? browser
-            : current
-              ? [
-                  current.app?.tool
-                    ? `${current.app.name} · ${current.app.tool}`
-                    : stepVerb(current.canonical_name, 'pending'),
-                  computing ? '' : keyArgument(current.safe_input),
-                ]
-                  .filter(Boolean)
-                  // "Saving a memory · person": the detail apart from the verb.
-                  .join(' · ')
-              : running && live?.writing
-                ? `${live.writing}…`
-                : running && (live?.thinking || !steps.length)
-                  ? 'Thinking…'
-                  : running
-                    ? `Working · ${summary.total} ${summary.total === 1 ? 'tool' : 'tools'} so far`
-                    : activityLabel(summary);
+            : macPermission
+              ? MAC_PERMISSION
+              : current
+                ? [
+                    current.app?.tool
+                      ? `${current.app.name} · ${current.app.tool}`
+                      : stepVerb(current.canonical_name, 'pending'),
+                    computing ? '' : keyArgument(current.safe_input),
+                  ]
+                    .filter(Boolean)
+                    // "Saving a memory · person": the detail apart from the verb.
+                    .join(' · ')
+                : running && live?.writing
+                  ? `${live.writing}…`
+                  : silent
+                    ? silent.text
+                    : running && (live?.thinking || !steps.length)
+                      ? 'Thinking…'
+                      : running
+                        ? `Working · ${summary.total} ${summary.total === 1 ? 'tool' : 'tools'} so far`
+                        : activityLabel(summary);
   // Screen readers hear the state change, never the ticking seconds.
   const announcement = !live
     ? ''
@@ -679,17 +760,21 @@ export default function TranscriptTrace({
             ? waitingWords
             : browser && running
               ? browser
-              : current
-                ? current.app?.tool
-                  ? `${current.app.name} · ${current.app.tool}`
-                  : stepVerb(current.canonical_name, 'pending')
-                : answering
-                  ? 'Answering'
-                  : running
-                    ? live.thinking || !steps.length
-                      ? 'Thinking'
-                      : 'Working'
-                    : '';
+              : macPermission
+                ? MAC_PERMISSION
+                : current
+                  ? current.app?.tool
+                    ? `${current.app.name} · ${current.app.tool}`
+                    : stepVerb(current.canonical_name, 'pending')
+                  : answering
+                    ? 'Answering'
+                    : silent
+                      ? silent.said
+                      : running
+                        ? live.thinking || !steps.length
+                          ? 'Thinking'
+                          : 'Working'
+                        : '';
   // A finished turn that used Row-Bot's browser offers its pane, as the live step did (U16).
   const usedBrowser =
     offerBrowser &&
@@ -704,7 +789,15 @@ export default function TranscriptTrace({
       role="group"
     >
       {steps.length > 0 ? (
-        <details className="activity-disclosure">
+        <details
+          ref={disclosure}
+          className="activity-disclosure"
+          onToggle={(event) => {
+            // A step's own toggle bubbles here in React.
+            if (event.target === event.currentTarget)
+              keepOpen(event.currentTarget.open);
+          }}
+        >
           <summary className="activity-summary">
             <span className="activity-summary-icon" aria-hidden>
               {running ? (
@@ -720,6 +813,7 @@ export default function TranscriptTrace({
             <span
               className="activity-summary-text"
               data-live={running ? 'true' : undefined}
+              data-whole={text === MAC_PERMISSION || undefined}
             >
               {text}
             </span>

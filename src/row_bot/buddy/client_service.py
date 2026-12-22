@@ -185,11 +185,13 @@ def _pack(pack_id: str):
     manifest = assets.read_buddy_asset(root / "manifest.json", root=root, limit=65536)
     revision = hashlib.sha256(manifest + json.dumps(identities, sort_keys=True).encode()
                               + (_DERIVATION if pack.derived else b"")).hexdigest()
-    ids = sorted({*paths, "art", "rig"})
+    orb = pack.runtime == assets.ORB_RUNTIME
+    ids = sorted(paths) if orb else sorted({*paths, "art", "rig"})
     descriptors = tuple(BuddyAsset(key, assets.patches_content_type(paths[key]) if key == "patches"
                                    else _CONTENT_TYPES[key]) for key in ids)
-    # Every pack is shown as a living Buddy; a legacy pack's art and rig are derived from its still.
-    return BuddyPack(pack.id, pack.name, revision, assets.LIVING_RUNTIME, pack.status == "available",
+    # Every pack but the orb is shown as a living Buddy; a legacy pack's art and rig are derived from its still.
+    return BuddyPack(pack.id, pack.name, revision, assets.ORB_RUNTIME if orb else assets.LIVING_RUNTIME,
+        pack.status == "available",
         pack.id.startswith("hatch-"), descriptors, {}), paths, root
 
 

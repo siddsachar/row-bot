@@ -59,6 +59,7 @@ import {
   type MenuAction,
 } from '../../ui/primitives';
 import { useOverlay } from '../../ui/overlays';
+import { appPwaClient } from '../../pwa/client';
 import { useClientSelector, useRuntime } from '../../runtime';
 import { useBackgroundReady } from '../../shell-settled';
 import {
@@ -67,6 +68,8 @@ import {
   closeResourcePanels,
   focusPanel,
   movePanel,
+  navigationInDrawer,
+  navigationIsRail,
   openPanel,
   panelKey,
   panelPresentation,
@@ -118,13 +121,11 @@ import type {
   ResourceView,
   SearchHit,
 } from '../../api/types';
-import ResourcePanel from '../panels/ResourcePanel';
 import {
   onResourcePanelRequest,
   type ResourcePanelRequest,
 } from '../panels/panel-requests';
 import { designCommandSets } from '../panels/design-commands';
-import BrowserPane from '../browser/BrowserPane';
 import { BROWSER_PANEL, onBrowserPaneRequest } from '../browser/open-pane';
 import PagePanel from '../pages/PagePanel';
 import { SurfacePanel } from './surfaces/SurfacePanel';
@@ -133,7 +134,7 @@ import {
   SURFACE_PANEL_KIND,
   type SurfaceRequest,
 } from './surfaces/open-surface';
-import VideoPanel from '../video/VideoPanel';
+import { loadedPage, loadTheRest } from './loaded-page';
 import {
   VIDEO_PANEL_KIND,
   onVideoRequest,
@@ -164,6 +165,9 @@ import { rememberOutsideSettings } from '../settings/return-path';
 import '../../ui/styles/phone-shell.css';
 
 const subscriptions = new PanelSubscriptions();
+const ResourcePanel = loadedPage(() => import('../panels/ResourcePanel'));
+const BrowserPane = loadedPage(() => import('../browser/BrowserPane'));
+const VideoPanel = loadedPage(() => import('../video/VideoPanel'));
 
 /** A phone's header names the place; Home is Row-Bot's own (D1). */
 const PHONE_TITLES: Record<PhoneTab, string> = {
@@ -356,7 +360,15 @@ function BrowserPanel({ visible }: { visible: boolean }) {
   return <BrowserPane conversationId={conversationId} visible={visible} />;
 }
 
-function PanelContent({
+function PanelContent(props: { panel: PanelInstance; visible: boolean }) {
+  return (
+    <Suspense fallback={<Skeleton label="Opening panel" />}>
+      <PanelView {...props} />
+    </Suspense>
+  );
+}
+
+function PanelView({
   panel,
   visible,
 }: {
@@ -391,10 +403,10 @@ function connectionTitle(status: ClientStatus) {
       ? 'Connect to continue'
       : 'Connection interrupted';
 }
-function connectionHint(status: ClientStatus) {
-  return status === 'disconnected' ? (
-    <span> Sending and live updates resume when Row-Bot reconnects.</span>
-  ) : null;
+function connectionMessage(status: ClientStatus, message: string) {
+  return status === 'disconnected'
+    ? 'Disconnected. What you last saw is kept, and your unsent message stays on this device. Sending and live updates resume when Row-Bot reconnects.'
+    : message;
 }
 /**
  * A reconnect fixes itself, maybe after minutes (SB9): a calm notice that says
@@ -447,8 +459,12 @@ export default function Workspace() {
     ),
     suggestions: useClientSelector((value) => value.suggestions),
     generation: useClientSelector((value) => value.projection?.generation),
-    rows: useClientSelector(
-      (value) => (value.history ?? value.projection)?.rows,
+    // Looked at once a reply has ended: the shell isn't drawn again with every
+    // word of one that is streaming in.
+    endedRows: useClientSelector((value) =>
+      value.projection?.generation?.status === 'running'
+        ? undefined
+        : (value.history ?? value.projection)?.rows,
     ),
   };
   const { controller, goalProfileOwner } = useRuntime();
@@ -456,6 +472,9 @@ export default function Workspace() {
   // Proactive's palette commands and moments are read once the first screen
   // is up (Home's For you reads at once).
   const backgroundReady = useBackgroundReady();
+  useEffect(() => {
+    if (backgroundReady) void loadTheRest();
+  }, [backgroundReady]);
   const proactiveOn = useProactiveOn(backgroundReady ? undefined : null);
   const { store: proactive } = useProactive(backgroundReady ? undefined : null);
   const paletteSequence = useRef(0);
@@ -744,6 +763,9 @@ export default function Workspace() {
   const sideRef = usePanelRef();
   const bottomRef = usePanelRef();
   const desktop = layout.widthClass === 'desktop';
+  // Just past a tablet's width the sidebar doesn't fit beside a chat and a panel: its rail opens it as a drawer.
+  const navigationDrawer = !desktop || navigationInDrawer(layout);
+  const navigationRail = navigationIsRail(layout);
   // Phones get one 48px conversation header (back, title, ⋯); tablets keep
   // their icon actions in the same single row.
   const phone = layout.widthClass === 'phone';
@@ -792,6 +814,18 @@ export default function Workspace() {
             panelPresentation(layout, panel) === 'tab',
         )
       : undefined;
+  const chatOpening = state.status === 'loading' || state.loadingConversation;
+  // Home and an open chat have the connection banner. On other pages, behind a
+  // full panel or terminal, and while a chat opens, the app's own offline line
+  // says it.
+  const bannerShown =
+    state.status === 'disconnected' &&
+    Boolean(state.error) &&
+    (homeOpen || !(chatOpening || routeOpen || compact || terminalSheet));
+  useLayoutEffect(() => {
+    appPwaClient.showBanner(bannerShown);
+    return () => appPwaClient.showBanner(false);
+  }, [bannerShown]);
   useEffect(() => {
     if (
       routeConversation &&
@@ -968,7 +1002,7 @@ export default function Workspace() {
     conversationId,
     location.pathname,
     state.generation,
-    state.rows,
+    state.endedRows,
     state.selectedConversationId,
     state.workspace,
   ]);
@@ -1173,7 +1207,8 @@ export default function Workspace() {
               icon: <PanelLeft size={16} />,
               run: () => {
                 overlay.close();
-                update((previous) => toggleRegion(previous, 'navigation'));
+                if (navigationDrawer) openNavigationDrawer();
+                else update((previous) => toggleRegion(previous, 'navigation'));
               },
             },
           ]
@@ -1291,7 +1326,7 @@ export default function Workspace() {
             if (profile) void creation.newChat('', profile);
           }}
           onOpenConversation={(row: ConversationView) => {
-            void controller.selectConversation(row.id);
+            void controller.showConversation(row.id);
             go(`/conversations/${row.id}`);
           }}
           onOpenSearchHit={openSearchHit}
@@ -1336,7 +1371,7 @@ export default function Workspace() {
           commands={[]}
           loadFiles={loadFiles}
           onOpenConversation={(row: ConversationView) => {
-            void controller.selectConversation(row.id);
+            void controller.showConversation(row.id);
             go(`/conversations/${row.id}`);
           }}
           onOpenSearchHit={openSearchHit}
@@ -1413,7 +1448,7 @@ export default function Workspace() {
   useEffect(() => bindVisualViewportState(document.documentElement), []);
   useEffect(() => {
     navRef.current?.resize(
-      desktop ? (layout.navigation.collapsed ? 48 : layout.navigation.size) : 0,
+      desktop ? (navigationRail ? 48 : layout.navigation.size) : 0,
     );
     sideRef.current?.resize(sideVisible ? layout.side.size : 0);
     bottomRef.current?.resize(bottomVisible ? layout.bottom.size : 0);
@@ -1421,7 +1456,7 @@ export default function Workspace() {
     desktop,
     sideVisible,
     bottomVisible,
-    layout.navigation.collapsed,
+    navigationRail,
     layout.navigation.size,
     layout.side.size,
     layout.bottom.size,
@@ -1437,8 +1472,8 @@ export default function Workspace() {
   function restoreColumns() {
     if (!desktop) return;
     const nav = navRef.current;
-    if (nav && nav.isCollapsed() !== layout.navigation.collapsed)
-      nav.resize(layout.navigation.collapsed ? 48 : layout.navigation.size);
+    if (nav && nav.isCollapsed() !== navigationRail)
+      nav.resize(navigationRail ? 48 : layout.navigation.size);
     const side = sideRef.current;
     if (side && side.isCollapsed() === sideVisible)
       side.resize(sideVisible ? layout.side.size : 0);
@@ -1499,6 +1534,9 @@ export default function Workspace() {
   ): PanelLayout {
     if (pixels === undefined || !Number.isFinite(pixels)) return previous;
     const collapsedSize = region === 'navigation' ? 48 : 0;
+    // A rail that only stands in for a sidebar without room is no choice to keep.
+    if (region === 'navigation' && navigationInDrawer(previous))
+      return previous;
     if (Math.abs(pixels - collapsedSize) < 0.5)
       return previous[region].collapsed
         ? previous
@@ -1856,17 +1894,15 @@ export default function Workspace() {
     <IconButton
       size="sm"
       label={
-        desktop && layout.navigation.collapsed
-          ? 'Expand navigation'
-          : 'Toggle navigation'
+        desktop && navigationRail ? 'Expand navigation' : 'Toggle navigation'
       }
       // Desktop shows and hides the sidebar in place; tablets open it as a drawer.
-      aria-expanded={desktop ? !layout.navigation.collapsed : undefined}
-      aria-haspopup={desktop ? undefined : 'dialog'}
+      aria-expanded={navigationDrawer ? undefined : !navigationRail}
+      aria-haspopup={navigationDrawer ? 'dialog' : undefined}
       onClick={() =>
-        desktop
-          ? update((previous) => toggleRegion(previous, 'navigation'))
-          : openNavigationDrawer()
+        navigationDrawer
+          ? openNavigationDrawer()
+          : update((previous) => toggleRegion(previous, 'navigation'))
       }
     >
       <PanelLeft size={16} aria-hidden />
@@ -2013,7 +2049,7 @@ export default function Workspace() {
   );
   const navigation = (inPane: boolean) => (
     <Navigation
-      showBuddy={!layout.navigation.collapsed}
+      showBuddy={!navigationRail}
       headerActions={
         inPane ? (
           <>
@@ -2051,7 +2087,7 @@ export default function Workspace() {
   return (
     <ContextHostContext.Provider value={contextHost}>
       <div
-        className={`workspace ${layout.navigation.collapsed ? 'navigation-collapsed' : ''} ${layout.panels.length > 0 ? 'has-resource-panels' : ''}`}
+        className={`workspace ${navigationRail ? 'navigation-collapsed' : ''} ${layout.panels.length > 0 ? 'has-resource-panels' : ''}`}
         data-phone-tab={phoneTab ?? undefined}
         ref={workspaceRef}
       >
@@ -2129,8 +2165,7 @@ export default function Workspace() {
             title={connectionTitle(state.status)}
             action={connectionAction}
           >
-            <span>{state.error.message}</span>
-            {connectionHint(state.status)}
+            {connectionMessage(state.status, state.error.message)}
           </ErrorState>
         ) : null}
         <Group
@@ -2161,13 +2196,11 @@ export default function Workspace() {
             collapsible
             collapsedSize={desktop ? 48 : 0}
             className={
-              layout.navigation.collapsed
-                ? 'navigation-pane collapsed'
-                : 'navigation-pane'
+              navigationRail ? 'navigation-pane collapsed' : 'navigation-pane'
             }
           >
             {desktop &&
-              (layout.navigation.collapsed ? (
+              (navigationRail ? (
                 <NavigationRail
                   railActions={
                     <>
@@ -2185,7 +2218,7 @@ export default function Workspace() {
                 navigation(true)
               ))}
           </Panel>
-          {desktop && (
+          {!navigationDrawer && (
             <Separator
               className="resize-handle"
               aria-label="Resize navigation"
@@ -2249,8 +2282,7 @@ export default function Workspace() {
                               : state.status}
                           </span>
                         </div>
-                        {state.status === 'loading' ||
-                        state.loadingConversation ? (
+                        {chatOpening ? (
                           <>
                             {loadStalled && (
                               <ReconnectingNotice
@@ -2268,8 +2300,10 @@ export default function Workspace() {
                             title={connectionTitle(state.status)}
                             action={connectionAction}
                           >
-                            <span>{state.error.message}</span>
-                            {connectionHint(state.status)}
+                            {connectionMessage(
+                              state.status,
+                              state.error.message,
+                            )}
                           </ErrorState>
                         ) : null}
                         <Conversation

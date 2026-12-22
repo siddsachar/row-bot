@@ -133,6 +133,27 @@ def test_gemini_relay_opens_from_the_host_with_the_key_sends_the_setup_and_waits
                                                          "mimeType": "image/jpeg"}}}
 
 
+@pytest.mark.parametrize("provider", [GeminiLiveProvider, GrokVoiceProvider])
+def test_a_connection_cut_off_before_its_setup_is_taken_is_closed(provider):
+    class Stuck(FakeSocket):
+        async def send(self, data):
+            await asyncio.sleep(3600)
+
+    socket = Stuck()
+    connect, _ = connector(socket)
+
+    async def cut_off():
+        opening = asyncio.create_task(provider(api_key="synthetic").open_relay("Be brief.", connect=connect))
+        await asyncio.sleep(0.01)
+        opening.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await opening
+        await asyncio.sleep(0.01)
+
+    asyncio.run(cut_off())
+    assert socket.closed
+
+
 def test_gemini_messages_become_row_bot_events_and_its_consult_is_answered_with_a_tool_response():
     socket = FakeSocket()
     from row_bot.voice.gemini_live import GeminiRelay
@@ -226,6 +247,22 @@ def test_grok_events_become_row_bot_events_barge_in_cancels_and_answers_go_back_
     assert socket.sent[-1] == {"type": "response.create", "response": {"instructions": RUN_ANSWER + "All set."}}
 
 
+def test_a_long_talk_keeps_its_tool_calls_and_who_spoke():
+    from row_bot.voice.gemini_live import GeminiRelay
+    from row_bot.voice.grok_voice import GrokRelay
+    grok, gemini = GrokRelay(FakeSocket()), GeminiRelay(FakeSocket())
+    for turn in range(250):
+        asyncio.run(grok.send_output(LiveOutput(f"o{turn}", "final", "All set.")))
+        grok.map_message({"type": "response.created", "response": {"id": f"r{turn}"}})
+        called = grok.map_message({"type": "response.function_call_arguments.done", "response_id": f"r{turn}",
+                                   "call_id": f"c{turn}", "name": "row_bot_agent_consult", "arguments": "{}"})
+        assert called[0][1]["call_id"] == f"c{turn}" and called[0][1]["origin"] == "row_bot"
+        grok.map_message({"type": "response.done", "response": {"id": f"r{turn}"}})
+        call = {"id": f"c{turn}", "name": "row_bot_agent_consult", "args": {}}
+        assert gemini.map_message({"toolCall": {"functionCalls": [call]}})[-1][1]["call_id"] == f"c{turn}"
+        assert asyncio.run(gemini.send_output(LiveOutput(f"o{turn}", "function_output", "{}", f"c{turn}")))
+
+
 def test_what_the_front_is_asked_to_say_from_the_runs_view():
     answered: dict[str, str] = {}
     working = {"run_id": "run", "state": "running", "call_id": "call", "function_output": None,
@@ -259,3 +296,25 @@ def test_rows_say_who_hears_the_audio_what_it_costs_and_why_unavailable():
     assert all(row["price"].endswith("a minute") and row["price_checked"] for row in rows.values())
     # Only a front that takes images in its live session is offered the camera or screen.
     assert {key: row["shares"] for key, row in rows.items()} == {"openai": False, "gemini": True, "grok": False}
+
+
+def test_a_workers_own_error_as_its_session_ends_is_collected():
+    """It was left to Python's "Task exception was never retrieved" message when the task was thrown away."""
+    import gc
+    from row_bot.voice.closing import close_apart
+    unread, closed = [], []
+
+    async def fails():
+        raise ConnectionError("synthetic")
+
+    async def close():
+        closed.append(True)
+
+    async def session():
+        asyncio.get_running_loop().set_exception_handler(lambda _loop, context: unread.append(context["message"]))
+        await close_apart(close, after=[asyncio.create_task(fails())])
+        gc.collect()
+        await asyncio.sleep(0)
+
+    asyncio.run(session())
+    assert closed == [True] and unread == []

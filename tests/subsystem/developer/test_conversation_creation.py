@@ -68,8 +68,10 @@ def test_a_media_request_names_only_the_media_family_it_leaves_out():
     from row_bot.integrations.scope import with_tools_left_out
 
     enabled = ["designer", "image_gen", "video_gen", "filesystem"]
-    assert media_left_out("Generate an image of a cat", enabled, has_design=False) == ["designer", "video_gen"]
-    assert media_left_out("Make a short video clip", enabled, has_design=False) == ["designer"]
+    # With no design here there are no Designer tools to leave out: saying so kept it from starting one (N14).
+    assert media_left_out("Design a poster with a picture of a cat", enabled, has_design=False) == ["video_gen"]
+    assert media_left_out("Make a short video clip", enabled, has_design=False) == []
+    assert media_left_out("Generate an image of a cat", enabled, has_design=True) == ["designer", "video_gen"]
     assert media_left_out("Edit the cover page", enabled, has_design=True) == []
     narrowed = with_tools_left_out({"exclude_servers": ["Notion"], "exclude_tools": ["gmail"], "focus": [],
                                     "skills": []}, ["video_gen"])

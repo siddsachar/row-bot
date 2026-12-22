@@ -1,9 +1,12 @@
-import { render, screen, waitFor } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { createElement } from 'react';
 import PwaStatus from './PwaStatus';
-import { PwaClient, type PwaEnvironment } from './client';
+import {
+  browserPwaEnvironment,
+  PwaClient,
+  type PwaEnvironment,
+} from './client';
 
 class FakeWorker extends EventTarget {
   state: ServiceWorkerState = 'installed';
@@ -26,12 +29,10 @@ function fixture(options: { online?: boolean; active?: boolean } = {}) {
   let active = options.active ?? true;
   const events = new EventTarget();
   const workers = new FakeWorkers();
-  const reload = vi.fn();
   const environment: PwaEnvironment = {
     origin: 'https://row-bot.example',
     online: () => online,
     userActivation: () => active,
-    reload,
     serviceWorker: workers,
     addEventListener: (type, listener) =>
       events.addEventListener(type, listener),
@@ -41,7 +42,6 @@ function fixture(options: { online?: boolean; active?: boolean } = {}) {
   return {
     environment,
     workers,
-    reload,
     event(value: string | Event) {
       events.dispatchEvent(
         typeof value === 'string' ? new Event(value) : value,
@@ -67,7 +67,6 @@ it('registers only the fixed same-origin app-v2 worker and tracks connectivity',
   expect(client.getSnapshot()).toMatchObject({
     phase: 'ready',
     online: true,
-    updateAvailable: false,
   });
   value.setOnline(false);
   value.event('offline');
@@ -102,7 +101,14 @@ it('keeps a noncritical registration failure out of the way while warning when o
   expect(screen.getByTestId('pwa-status')).not.toBeVisible();
   value.setOnline(false);
   value.event('offline');
-  expect(await screen.findByText(/unsent draft stays/i)).toBeVisible();
+  const offline = 'This device is offline. Your unsent message is kept.';
+  expect(await screen.findByText(offline)).toBeVisible();
+  // The workspace's banner says it now: once is enough.
+  act(() => client.showBanner(true));
+  expect(screen.queryByText(offline)).toBeNull();
+  expect(screen.getByTestId('pwa-status')).not.toBeVisible();
+  act(() => client.showBanner(false));
+  expect(screen.getByText(offline)).toBeVisible();
 });
 
 it('ignores a late registration result after its presentation owner is gone', async () => {
@@ -126,111 +132,26 @@ it('ignores a late registration result after its presentation owner is gone', as
   expect(observed).toHaveBeenCalledTimes(1);
 });
 
-it.each([
-  ['nothing controls the page yet', false],
-  ['the browser already names it as the controller', true],
-])(
-  'does not offer an update when the first worker is still waiting and %s',
-  async (_case, early) => {
-    const value = fixture();
-    const first = new FakeWorker();
-    value.workers.controller = early ? first : null;
-    value.workers.registration.waiting = first;
-    const client = new PwaClient(value.environment);
-    render(createElement(PwaStatus, { client }));
-    await waitFor(() => expect(client.getSnapshot().phase).toBe('ready'));
-    expect(client.getSnapshot().updateAvailable).toBe(false);
-    expect(screen.getByTestId('pwa-status')).not.toBeVisible();
-    value.setOnline(false);
-    value.event('offline');
-    value.setOnline(true);
-    value.event('online');
-    expect(client.getSnapshot().phase).toBe('ready');
-  },
-);
-
-it('does not offer an update when the first worker reports "installed" after taking control', async () => {
-  // WebKit can name the new worker as the controller before the page hears
-  // its "installed" state change.
+it('offers no update when a new worker waits or installs behind an older one: it takes over by itself', async () => {
   const value = fixture();
-  const first = new FakeWorker();
-  first.state = 'installing';
-  value.workers.controller = null;
-  value.workers.registration.installing = first;
+  value.workers.registration.waiting = new FakeWorker();
   const client = new PwaClient(value.environment);
   render(createElement(PwaStatus, { client }));
   await waitFor(() => expect(client.getSnapshot().phase).toBe('ready'));
-  value.workers.controller = first;
-  first.state = 'installed';
-  first.dispatchEvent(new Event('statechange'));
-  expect(client.getSnapshot()).toMatchObject({
-    phase: 'ready',
-    updateAvailable: false,
-  });
-  expect(screen.getByTestId('pwa-status')).not.toBeVisible();
-});
-
-it('offers an update when a new worker installs behind an older controller', async () => {
-  const value = fixture();
   const next = new FakeWorker();
   next.state = 'installing';
-  const client = new PwaClient(value.environment);
-  await client.start();
-  expect(client.getSnapshot().updateAvailable).toBe(false);
   value.workers.registration.installing = next;
   value.workers.registration.dispatchEvent(new Event('updatefound'));
   next.state = 'installed';
   next.dispatchEvent(new Event('statechange'));
-  expect(client.getSnapshot()).toMatchObject({
-    phase: 'update_available',
-    updateAvailable: true,
-  });
-  client.dispose();
-});
-
-it('requires a direct user activation before a waiting worker can reload', async () => {
-  const value = fixture({ active: false });
-  const waiting = new FakeWorker();
-  value.workers.registration.waiting = waiting;
-  const client = new PwaClient(value.environment);
-  await client.start();
-  expect(client.getSnapshot()).toMatchObject({
-    phase: 'update_available',
-    updateAvailable: true,
-  });
-  expect(client.applyUpdate()).toBe('user_activation_required');
-  expect(waiting.postMessage).not.toHaveBeenCalled();
-  expect(value.reload).not.toHaveBeenCalled();
-  value.setActive(true);
-  expect(client.applyUpdate()).toBe('requested');
-  expect(waiting.postMessage).toHaveBeenCalledWith({ type: 'SKIP_WAITING' });
-  expect(value.reload).not.toHaveBeenCalled();
-  value.workers.dispatchEvent(new Event('controllerchange'));
-  expect(value.reload).toHaveBeenCalledTimes(1);
-  client.dispose();
-});
-
-it('presents stable offline and explicit update controls', async () => {
-  const value = fixture({ online: false });
-  const waiting = new FakeWorker();
-  value.workers.registration.waiting = waiting;
-  const client = new PwaClient(value.environment);
-  const user = userEvent.setup();
-  render(createElement(PwaStatus, { client }));
-  await waitFor(() =>
-    expect(screen.getByTestId('pwa-status')).toHaveAttribute(
-      'data-pwa-state',
-      'offline',
-    ),
-  );
-  expect(screen.getByText(/unsent draft stays/i)).toBeVisible();
+  value.setOnline(false);
+  value.event('offline');
   value.setOnline(true);
   value.event('online');
-  expect(await screen.findByTestId('pwa-apply-update')).toBeVisible();
-  // It says why it's there, not just a button (T15).
-  expect(screen.getByText('A new version of Row-Bot is ready.')).toBeVisible();
-  await user.click(screen.getByTestId('pwa-apply-update'));
-  expect(waiting.postMessage).toHaveBeenCalledTimes(1);
+  expect(client.getSnapshot().phase).toBe('ready');
+  expect(screen.getByTestId('pwa-status')).not.toBeVisible();
+  expect(screen.queryByRole('button')).toBeNull();
+  expect(next.postMessage).not.toHaveBeenCalled();
 });
 
 it('captures an install prompt in memory and invokes it only from activation', async () => {
@@ -250,4 +171,16 @@ it('captures an install prompt in memory and invokes it only from activation', a
   expect(prompt.prompt).toHaveBeenCalledTimes(1);
   expect(client.getSnapshot().installAvailable).toBe(false);
   client.dispose();
+});
+
+it('a page from this computer is not offline when the network drops; one from another is', () => {
+  const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+  vi.stubGlobal('location', new URL('http://127.0.0.1:8080/app-v2/'));
+  expect(browserPwaEnvironment().online()).toBe(true);
+  vi.stubGlobal('location', new URL('https://row-bot.example/app-v2/'));
+  expect(browserPwaEnvironment().online()).toBe(false);
+  online.mockReturnValue(true);
+  expect(browserPwaEnvironment().online()).toBe(true);
+  vi.unstubAllGlobals();
+  online.mockRestore();
 });

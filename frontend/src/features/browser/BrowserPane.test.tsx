@@ -1,5 +1,6 @@
 import {
   act,
+  cleanup,
   fireEvent,
   render,
   screen,
@@ -18,7 +19,8 @@ import type {
 import type { ClientPlatform } from '../../platform';
 import { RuntimeContext } from '../../runtime';
 import { OverlayProvider } from '../../ui/overlays';
-import BrowserPane, { actingWords } from './BrowserPane';
+import BrowserPane from './BrowserPane';
+import { actingWords } from './acting-words';
 import { BrowserStep } from './BrowserThumbnail';
 
 const PAGE: BrowserPaneState = {
@@ -64,11 +66,14 @@ function setup(
     running = false,
     asked = false,
     options = DONE,
+    next,
   }: {
     frame?: BrowserFrame | null;
     running?: boolean;
     asked?: boolean;
     options?: { label: string; recommended?: boolean }[];
+    /** What the page's state becomes later. */
+    next?: Promise<Partial<BrowserPaneState>>;
   } = {},
 ) {
   const sent: BrowserInputEvent[][] = [];
@@ -120,6 +125,7 @@ function setup(
     ) {
       if (state) yield { state: { ...PAGE, ...state } };
       if (frame) yield { frame };
+      if (next) yield { state: { ...PAGE, ...(await next) } };
       await new Promise((resolve) => signal.addEventListener('abort', resolve));
     }),
     browserAction: vi.fn(async () => ({ ...PAGE, ...state })),
@@ -561,4 +567,48 @@ it('reads Row-Bot’s action words without control roles', () => {
   expect(actingWords('Opening https://example.com')).toBe(
     'Opening https://example.com',
   );
+});
+
+it('rings the control Row-Bot is about to use, as Buddy does on the desktop, only while it acts', async () => {
+  vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(640);
+  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(400);
+  setup(
+    { acting: 'Clicking button "Next"', target: [400, 300, 96, 32] },
+    { running: true },
+  );
+  await screen.findByRole('img', { name: 'Live page: Make a claim' });
+  // The page is 1280 CSS pixels wide, shown at 640: half size.
+  const ring = await waitFor(() => {
+    const found = document.querySelector<HTMLElement>('.browser-aim');
+    expect(found).not.toBeNull();
+    return found!;
+  });
+  expect([
+    ring.style.left,
+    ring.style.top,
+    ring.style.width,
+    ring.style.height,
+  ]).toEqual(['200px', '150px', '48px', '16px']);
+  expect(ring).not.toHaveAttribute('data-leaving');
+  expect(ring).not.toHaveAttribute('data-leaving');
+  cleanup();
+  setup({ target: [400, 300, 96, 32] });
+  await screen.findByRole('img', { name: 'Live page: Make a claim' });
+  expect(document.querySelector('.browser-aim')).toBeNull();
+});
+
+it('keeps the ring a moment after a quick step, fading, then takes it away', async () => {
+  vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(640);
+  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(400);
+  let done: (state: Partial<BrowserPaneState>) => void = () => {};
+  setup(
+    { acting: 'Clicking button "Next"', target: [400, 300, 96, 32] },
+    { running: true, next: new Promise((resolve) => (done = resolve)) },
+  );
+  const ring = () => document.querySelector<HTMLElement>('.browser-aim');
+  await waitFor(() => expect(ring()).not.toBeNull());
+  done({ acting: '', target: null });
+  await waitFor(() => expect(ring()).toHaveAttribute('data-leaving'));
+  expect(ring()!.style.left).toBe('200px');
+  await waitFor(() => expect(ring()).toBeNull(), { timeout: 2500 });
 });

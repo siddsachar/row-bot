@@ -36,6 +36,7 @@ import sqlite3
 import threading
 import uuid
 from collections.abc import Iterator
+from contextlib import closing
 from contextvars import ContextVar
 from datetime import datetime, timedelta
 from functools import wraps
@@ -143,6 +144,7 @@ _CREATE_TABLE_SQL = {
             fix             TEXT DEFAULT '',
             first_message_id TEXT DEFAULT '',
             actions_json    TEXT DEFAULT '[]',
+            settled_at      TEXT DEFAULT '',
             FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
         )
     """,
@@ -299,6 +301,8 @@ _COLUMN_MIGRATIONS = {
         ("first_message_id", "TEXT DEFAULT ''"),
         # What the run did outside Row-Bot, from its tools' results: [{tool, title, result, link}] (F31).
         ("actions_json", "TEXT DEFAULT '[]'"),
+        # When the person dealt with a run that needed them: dismissed it, or carried it on in its chat.
+        ("settled_at", "TEXT DEFAULT ''"),
     ],
     # Other people share the channel conversation: it runs on Auto at most (full_autonomy).
     "channel_thread_refs": [
@@ -334,7 +338,7 @@ _REQUIRED_COLUMNS = {
         "id", "task_id", "thread_id", "started_at", "finished_at", "status",
         "status_message", "steps_total", "steps_done", "pipeline_state_id",
         "task_name", "task_icon", "workspace_id", "workspace_name", "late_for", "notice", "fix",
-        "first_message_id", "actions_json",
+        "first_message_id", "actions_json", "settled_at",
     },
     "approval_requests": {
         "id", "run_id", "task_id", "step_id", "resume_token", "message",
@@ -1420,6 +1424,8 @@ def iter_task_summary_snapshot() -> Iterator[dict[str, Any]]:
             "substr(COALESCE(t.disabled_reason, ''), 1, 32) AS disabled_reason, "
             "(SELECT substr(r.status, 1, 80) FROM task_runs r WHERE r.task_id=t.id "
             "ORDER BY r.started_at DESC, r.id DESC LIMIT 1) AS last_status, "
+            "(SELECT COALESCE(r.settled_at, '') FROM task_runs r WHERE r.task_id=t.id "
+            "ORDER BY r.started_at DESC, r.id DESC LIMIT 1) AS last_settled, "
             # The ten newest saved runs (status and start only), newest first.
             "(SELECT json_group_array(json_object('status', h.status, "
             "'started_at', h.started_at)) FROM (SELECT substr(r.status, 1, 80) "
@@ -1429,7 +1435,8 @@ def iter_task_summary_snapshot() -> Iterator[dict[str, Any]]:
             # The newest run that has not finished, with its saved step progress.
             "(SELECT json_object('id', r.id, 'status', substr(r.status, 1, 80), "
             "'started_at', substr(r.started_at, 1, 80), "
-            "'steps_done', r.steps_done, 'steps_total', r.steps_total) "
+            "'steps_done', r.steps_done, 'steps_total', r.steps_total, "
+            f"'retrying', COALESCE(r.notice, '') LIKE '{_RETRY_NOTICE}%') "
             "FROM task_runs r WHERE r.task_id=t.id AND r.status IN "
             "('starting','running','resuming','paused','waiting_approval','stopping') "
             "ORDER BY r.started_at DESC, r.id DESC LIMIT 1) AS active_run_json "
@@ -2494,10 +2501,46 @@ def runs_by_first_message(thread_id: str, message_ids: list[str]) -> dict[str, d
     return {row["first_message_id"]: {"status": row["status"], "notice": row["notice"]} for row in rows}
 
 
+# How a newest run ended when it needs the person (Monitor's Needs you lists it).
+NEEDS_PERSON_STATUSES = ("failed", "blocked", "timed_out", "completed_delivery_failed")
+
+
+@_schema_retry
+def settle_failed_run(*, task_id: str = "", thread_id: str = "") -> bool:
+    """The person dealt with a workflow's newest run that needed them: it leaves Needs you, and stays in the run
+    history as it ended. By the workflow (they dismissed it) or by its chat (they carried it on there). False when
+    the newest run didn't need them, or was already settled."""
+    if bool(task_id) == bool(thread_id):
+        raise ValueError("settle_failed_run needs exactly one of task_id or thread_id")
+    column = "task_id" if task_id else "thread_id"
+    conn = _get_conn()
+    try:
+        newest = conn.execute(
+            f"SELECT id, status, COALESCE(settled_at, '') AS settled_at FROM task_runs WHERE {column} = ? "
+            "ORDER BY started_at DESC, id DESC LIMIT 1", (task_id or thread_id,)).fetchone()
+        if newest is None or newest["settled_at"] or newest["status"] not in NEEDS_PERSON_STATUSES:
+            return False
+        conn.execute("UPDATE task_runs SET settled_at = ? WHERE id = ?", (datetime.now().isoformat(), newest["id"]))
+        conn.commit()
+    finally:
+        conn.close()
+    _publish_live("runs", "monitor")  # Only when one settled: every chat message asks.
+    return True
+
+
+_RETRY_NOTICE = "Trying again in "
+
+
+def waits_to_retry(notice: str) -> bool:
+    """Whether a going run's notice says it waits to try a failed turn again (``note_run_retry``)."""
+    return notice.startswith(_RETRY_NOTICE)
+
+
 @_publishes_live("runs")
 @_schema_retry
-def note_run_retry(run_id: str, notice: str) -> None:
-    """A run about to try a failed turn again says so, and why."""
+def note_run_retry(run_id: str, when: str = "", reason: str = "") -> None:
+    """A run waiting to try a failed turn again says when, and why; with no *when*, it's trying again now."""
+    notice = (f"{_RETRY_NOTICE}{when}: {reason}" if reason else f"{_RETRY_NOTICE}{when}") if when else ""
     conn = _get_conn()
     try:
         conn.execute("UPDATE task_runs SET status = 'running', notice = ? WHERE id = ?", (notice[:512], run_id))
@@ -2678,6 +2721,7 @@ def stop_workflow_run(run: Mapping[str, Any], *, status: str = "stopped", notice
         # No turn is running, so none ends to finish the run: it is finished here.
         forget_active_run(thread_id)
         _finish_run(str(run["id"]), status, notice=notice or ("You stopped it." if status == "stopped" else ""))
+        client_platform_service.conversation_changed(thread_id, reread=True)  # Its line no longer says it tries again.
 
 
 def stop_task(thread_id: str) -> bool:
@@ -4556,6 +4600,17 @@ def waits_for_app(resume_token: str) -> bool:
     return row is not None and app_only_card(row[0])
 
 
+def approval_status(resume_token: str) -> str:
+    """An approval request's status (``pending``, ``approved``, ``timed_out``…), or "" when there is none."""
+
+    conn = _get_conn()
+    try:
+        row = conn.execute("SELECT status FROM approval_requests WHERE resume_token = ?", (resume_token,)).fetchone()
+    finally:
+        conn.close()
+    return str(row[0]) if row is not None else ""
+
+
 @_publishes_live("approvals", "conversations")
 @_schema_retry
 def create_approval_request(
@@ -4919,6 +4974,14 @@ def claim_conversation_approval(approval_id: str, approved: bool, *, expected_pa
         return dict(row) if changed else None
     finally:
         conn.close()
+
+
+@_publishes_live("approvals", "conversations")
+def unclaim_conversation_approval(approval_id: str) -> None:
+    """The answer was never used (its turn couldn't start): the approval waits for the person again."""
+    with closing(_get_conn()) as conn, conn:
+        conn.execute("UPDATE approval_requests SET status='pending',responded_at=NULL WHERE id=? "
+                     "AND resume_kind='conversation' AND status IN ('approved','denied')", (approval_id,))
 
 
 def _check_approval_timeouts() -> None:

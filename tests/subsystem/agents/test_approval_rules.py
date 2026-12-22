@@ -316,6 +316,17 @@ def test_a_rule_never_answers_for_the_person(data, project):
     assert (approved, len(shown)) == (False, 1)
 
 
+def test_a_log_without_any_rule_yet_is_no_fault(data, project, caplog, monkeypatch):
+    """Other records made the file first: it asks, and logs no warning about rules nobody saved."""
+    monkeypatch.setattr(approval_rules, "_warned", False)
+    with sqlite3.connect(data / "activity.db") as connection:
+        connection.execute("CREATE TABLE activity (id TEXT)")
+    connection.close()
+
+    assert decide(command("npm test", project))[2]
+    assert "couldn't be read" not in caplog.text
+
+
 def test_an_unreadable_store_means_every_action_asks(data, project):
     always_allow(command("npm test", project))
     assert not decide(command("npm test", project))[2]

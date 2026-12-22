@@ -54,6 +54,37 @@ def owners(monkeypatch):
     return state
 
 
+@pytest.mark.parametrize("state", ["anonymous", "rate_limited", "secondary_limited", "offline"])
+def test_github_is_an_app_to_connect_until_someone_signs_in(owners, monkeypatch, state):
+    """The start-up check finds whether public GitHub answers. With no credential that is nobody's account: not
+    "Ready" among your apps. A token GitHub limits, or couldn't be asked about, is still the person's."""
+    from row_bot.application import settings_snapshot
+
+    status = github_account.GitHubAccountStatus(connected=False, state=state)
+    monkeypatch.setattr(github_account, "shared_github_status", lambda: status)
+    assert builtin.read("builtin:account:github")["lifecycle"] == "available"
+    assert settings_snapshot._github_state() == "not_configured"
+    if state != "anonymous":  # Only a check without a credential says anonymous.
+        status = github_account.GitHubAccountStatus(connected=False, state=state, source="keyring")
+        assert builtin.read("builtin:account:github")["lifecycle"] == "installed"
+        assert settings_snapshot._github_state() != "not_configured"
+
+
+def test_outlook_with_only_row_bots_app_is_an_app_to_connect_until_someone_signs_in(owners, monkeypatch):
+    """O1: Row-Bot's own Microsoft app is built in, so everyone's Outlook reads "not signed in". Until the person
+    signs in, or saves their own app, it is an app to connect: not one of theirs, and not one they turned off."""
+    outlook = {"state": "not_authenticated", "app": "row_bot"}
+    monkeypatch.setattr("row_bot.application.client_account_oauth.read_account_auth",
+                        lambda account: dict(outlook) if account == "microsoft" else {"state": owners[account]})
+    assert builtin.read("builtin:account:microsoft")["lifecycle"] == "available"
+    outlook["app"] = "own"  # The person saved their own app: theirs, off until they sign in and turn it on.
+    assert builtin.read("builtin:account:microsoft")["lifecycle"] == "off"
+    outlook.update(state="connected", app="row_bot")  # Signed in with Row-Bot's app: theirs.
+    assert builtin.read("builtin:account:microsoft")["lifecycle"] == "off"
+    owners["enabled"] |= {"outlook_mail"}
+    assert builtin.read("builtin:account:microsoft")["lifecycle"] == "installed"
+
+
 def test_accounts_channels_and_key_tools_appear_as_apps_with_their_owners_status(owners):
     rows = {row["id"]: row for row in builtin.rows()}
     google = rows["builtin:account:google"]

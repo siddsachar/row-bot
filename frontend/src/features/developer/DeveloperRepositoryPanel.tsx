@@ -14,7 +14,7 @@ import {
   GitPullRequest,
   Sparkles,
 } from 'lucide-react';
-import { clientError } from '../../api/errors';
+import { clientError, cutShort } from '../../api/errors';
 import { usePlace } from '../../api/place';
 import { humanizeToken } from '../../ui/format';
 import { When } from '../../ui/When';
@@ -624,6 +624,16 @@ export default function DeveloperRepositoryPanel(
         }
       }
     } catch (error) {
+      if (cutShort(error)) {
+        session.update({
+          pending: null,
+          reviewed: null,
+          error: '',
+          message: cutShort(error),
+        });
+        await refresh(true);
+        return;
+      }
       session.update({
         pending: attempt,
         error: clientError(error).message,

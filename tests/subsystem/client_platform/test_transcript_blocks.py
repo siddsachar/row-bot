@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from row_bot.api.v1.schemas import TranscriptRow
 from row_bot.application.transcript_blocks import canonical_transcript_blocks
 
@@ -83,3 +85,32 @@ def test_a_bold_bare_link_stays_bold_and_links_only_the_address():
     assert "**[https://example.com](https://example.com)**" in text
     assert "__[https://iana.org/help](https://iana.org/help)__" in text
     assert "[https://x.y/a](https://x.y/a)." in text
+
+
+@pytest.mark.parametrize(("text", "shown"), [
+    ("https://a.test/ISBN_(identifier).", "[https://a.test/ISBN_(identifier)](https://a.test/ISBN_(identifier))."),
+    ("(https://a.test/c)", "([https://a.test/c](https://a.test/c))"),
+    ("(https://a.test/Tea_(drink))", "([https://a.test/Tea_(drink)](https://a.test/Tea_(drink)))"),
+    ("https://a.test/c(see", "[https://a.test/c](https://a.test/c)(see"),
+    ("[ISBN](https://a.test/ISBN_(identifier)) is", "[ISBN](https://a.test/ISBN_(identifier)) is"),
+    ("![Tea](https://a.test/Tea_(drink).png) is", "[Tea](https://a.test/Tea_(drink).png) is"),
+])
+def test_an_address_ends_at_its_own_last_bracket(text, shown):
+    assert canonical_transcript_blocks(_row(text))["blocks"][0]["text"] == shown
+
+
+@pytest.mark.parametrize("text", [
+    "![secret](https://a.test/(p?d=" + "A" * 240 + ")",  # Never closed.
+    "![secret](https://a.test/(((p?d=" + "A" * 240 + ")",
+    "![secret](https://a.test/(p)?d=" + "A" * 240 + ")",
+], ids=["unclosed", "unclosed thrice", "closed"])
+def test_brackets_never_hide_a_suspicious_picture(text):
+    shown = canonical_transcript_blocks(_row(text))["blocks"][0]["text"]
+    assert "![" not in shown and "Blocked suspicious image link" in shown
+
+
+@pytest.mark.parametrize("text", ["https://a.test/" + "(b" * 20_000, "https://a.test/" + "(b)" * 20_000 + "(",
+                                  "![x](https://a.test/" + "(b)" * 20_000],
+                         ids=["opened", "opened after pairs", "picture"])
+def test_an_address_that_never_closes_is_read_without_stalling(text):
+    assert "https://a.test/" in canonical_transcript_blocks(_row(text))["blocks"][0]["text"]

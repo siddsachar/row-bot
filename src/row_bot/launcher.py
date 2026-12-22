@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import atexit
 import argparse
+from contextlib import contextmanager
 from dataclasses import dataclass
 import io
 import json
@@ -43,8 +44,14 @@ from row_bot.access.launcher_control import (
     LAUNCH_SECRET_ENV,
     LauncherControlServer,
     LauncherControlStatus,
+    request_open_link,
     request_open_window,
     request_quit,
+)
+from row_bot.integrations.install_link import (
+    REFUSED_PAGE,
+    InstallLinkRefused,
+    parse_install_link,
 )
 from row_bot.access.access_routes import (
     AccessRouteConfigStore,
@@ -69,8 +76,9 @@ from row_bot.data_paths import (
     get_tasks_db_path,
     get_threads_db_path,
     get_row_bot_data_dir,
+    use_real_data_folder,
 )
-from row_bot import install_layout
+from row_bot import install_layout, start_folder
 from row_bot.console_logging import route_console_by_level
 from row_bot.runtime_paths import app_icon_path, app_root, static_dir
 
@@ -330,6 +338,8 @@ def _hand_off_to_running_instance(args: argparse.Namespace) -> int | None:
     quit and this one holds the lock. Never starts a second server.
     """
     wants_server = bool(args.server or args.no_open)
+    # An install link (EC-M1) waits for a launcher that is still starting, so the link isn't lost.
+    link = getattr(args, "open_link", None) if not wants_server else None
     if getattr(args, "compact_chats", False):
         print(IN_USE_MESSAGE)
         return 1
@@ -347,12 +357,14 @@ def _hand_off_to_running_instance(args: argparse.Namespace) -> int | None:
         phase = str(state.get("phase") or "")
         if alive and wants_server and phase in {"starting", "running"}:
             break
-        if alive and not wants_server and phase == "starting":
+        if alive and not wants_server and phase == "starting" and link is None:
             logger.info("%s is starting; its window opens when it is ready.", APP_DISPLAY_NAME)
             return 0
         if alive and not wants_server and phase == "running":
             try:
-                answer = request_open_window(int(state["control_port"]), str(state["open_token"]))
+                control_port, open_token = int(state["control_port"]), str(state["open_token"])
+                answer = (request_open_window(control_port, open_token) if link is None
+                          else request_open_link(control_port, open_token, link))
                 port = int(state.get("port") or _PORT)
             except (KeyError, TypeError, ValueError):
                 answer, port = LauncherControlStatus.ERROR, _PORT
@@ -360,7 +372,7 @@ def _hand_off_to_running_instance(args: argparse.Namespace) -> int | None:
                 logger.info("%s is already running; showing it.", APP_DISPLAY_NAME)
                 return 0
             if answer is LauncherControlStatus.UNAVAILABLE:
-                _open_in_browser(port)
+                _open_in_browser(port, _install_link_page(link))
                 return 0
         if _claim_instance():
             return None
@@ -1177,15 +1189,28 @@ def _client_url_for_port(port: int) -> str:
 _LAUNCH_SECRETS: dict[int, str] = {}
 
 
-def _signed_in_client_url(port: int) -> str:
-    """The client's address with a one-time sign-in, for a window or browser the launcher opens.
+def _signed_in_client_url(port: int, page: str = "") -> str:
+    """The client's address (on *page*) with a one-time sign-in, for a window or browser the launcher opens.
 
     On this computer only a signed-in window or browser may change anything, so a program
     Row-Bot starts can't act as the person. Without a sign-in (another launcher's server,
     or the server not answering) the page opens view-only and says how to sign in.
     """
     token = _window_sign_in(port)
-    return _client_url_for_port(port) + "#sign-in=" + token if token else _client_url_for_port(port)
+    address = _client_url_for_port(port) + page
+    return address + "#sign-in=" + token if token else address
+
+
+def _install_link_page(link: str | None) -> str:
+    """The page an install link (EC-M1) opens: Add from link or file with its address filled in, or empty and
+    saying so for a link Row-Bot doesn't open. "" without a link. The link itself is never logged."""
+    if link is None:
+        return ""
+    try:
+        return parse_install_link(link).page()
+    except InstallLinkRefused as refused:
+        logger.warning("Row-Bot didn't open an install link (%s).", refused.code)
+        return REFUSED_PAGE
 
 
 def _window_sign_in(port: int) -> str:
@@ -1305,17 +1330,6 @@ def _startup_failure_hints(
                 "Recovery on Debian/Ubuntu: sudo apt-get install -y libgl1 libegl1 libglib2.0-0 libxcb-cursor0",
                 f"Then restart {APP_DISPLAY_NAME} and check ~/{DEFAULT_DATA_DIR_NAME}/"
                 f"{LAUNCHER_APP_LOG_FILENAME} if startup still fails.",
-            ]
-        )
-    if (
-        "faiss" in text
-        and ("importerror" in text or "oserror" in text)
-        and "successfully loaded faiss" not in text
-    ):
-        hints.extend(
-            [
-                "Detected a FAISS native import failure during startup.",
-                f"Recovery: reinstall {APP_DISPLAY_NAME}'s packaged runtime or install the Linux libraries named in the traceback.",
             ]
         )
     if (
@@ -2140,6 +2154,7 @@ from row_bot.buddy.native_host import (
     placement_callback,
 )
 from row_bot.buddy.pet_native import pet_native
+from row_bot.buddy.stage_host import StageHost, stage_callback
 from row_bot.buddy.overlay import (
     apply_placement_state,
     enable_windows_per_monitor_dpi,
@@ -2151,6 +2166,8 @@ from row_bot.buddy.overlay import (
 _NAMED_WINDOWS = {}
 # Operations the desktop Buddy's document may use: nothing else.
 _BUDDY_CAPABILITIES = frozenset({"buddy_placement", "buddy_follow", "buddy_pet", "main_window"})
+# Buddy's stage and pill pages: only their own show, move and close requests.
+_STAGE_CAPABILITIES = frozenset({"buddy_pet"})
 
 def _save_buddy_state(state, *, x=None, y=None):
     config = apply_placement_state(get_buddy_config(), state)
@@ -2345,6 +2362,13 @@ def _start_control_server(control_port):
                 self._send(_BUDDY.close())
             elif parsed.path.startswith("/main/show"):
                 self._send(_BUDDY.show_main(None))
+            elif parsed.path == "/main/add-app":
+                # Checked again by the host: only an install link's page (EC-M1).
+                self._send(_BUDDY.show_main(None, None, str((qs.get("page") or [""])[0])))
+            elif parsed.path.startswith("/stage/show"):
+                self._send(_STAGE.show())
+            elif parsed.path.startswith("/stage/hide"):
+                self._send(_STAGE.hide())
             else:
                 self.send_response(404)
                 self.end_headers()
@@ -2358,7 +2382,7 @@ def _start_control_server(control_port):
 url, title = sys.argv[1], sys.argv[2]
 # The launcher's one-time sign-in comes in this script's pipe, not on the command line (R5).
 if globals().get("SIGN_IN"):
-    url += "#sign-in=" + SIGN_IN
+    url += ("&" if "#" in url else "#") + "sign-in=" + SIGN_IN  # Beside a page's own place ("#browser-computer-use").
 _APP_PORT = _port_from_url(url)
 w, h = int(sys.argv[3]), int(sys.argv[4])
 _ICON_PATH = sys.argv[5] if len(sys.argv) > 5 else ""
@@ -2382,6 +2406,15 @@ _BUDDY = BuddyWindowHost(
     log=_buddy_window_log,
     scale=_screen_scale,
     pet_native=pet_native(sys.platform),
+)
+_STAGE = StageHost(
+    create_window=webview.create_window,
+    screens=lambda: list(_screen_areas()),
+    attach=lambda window: _attach_client_v2(window, _native_instance_id(), role="stage"),
+    port=_APP_PORT,
+    native=pet_native(sys.platform),
+    log=_buddy_window_log,
+    pet=_BUDDY.pet,
 )
 enable_windows_per_monitor_dpi(sys.platform)
 _install_windows_app_icon()
@@ -2643,6 +2676,19 @@ def _attach_client_v2(window, instance_id, role="main"):
         _attach_client_v2(child, instance_id)
         return True
 
+    if role == "stage":
+        # Buddy's stage and pill: they show, move and close themselves; nothing else.
+        driver = PyWebViewDriver(window, buddy_pet=stage_callback(_STAGE, window), allowed=_STAGE_CAPABILITIES)
+        return attach_native_client(
+            window,
+            instance_id=instance_id,
+            origin=_NATIVE_ORIGIN,
+            driver=driver,
+            authenticate_document=authenticate,
+            authorize_document=authorize,
+            revoke_document=revoke,
+            shell_path=OVERLAY_ROUTE,
+        )
     if role == "buddy":
         # The desktop Buddy may only place itself, read the conversation to
         # follow and bring the main window forward: no pickers, clipboard,
@@ -2760,17 +2806,18 @@ def _load_window_mode() -> str:
     return "native"
 
 
-def _open_in_browser(port: int = _PORT) -> None:
-    """Open the Row-Bot UI in the default system browser."""
-    webbrowser.open(_signed_in_client_url(port))
+def _open_in_browser(port: int = _PORT, page: str = "") -> None:
+    """Open the Row-Bot UI in the default system browser, on *page* of the client."""
+    webbrowser.open(_signed_in_client_url(port, page))
     logger.info("Opened %s in system browser on port %s", APP_DISPLAY_NAME, port)
 
 
 def _open_window(
     port: int = _PORT,
     control_port: int | None = None,
+    page: str = "",
 ) -> subprocess.Popen | None:
-    """Open a pywebview native window pointing at the running server.
+    """Open a pywebview native window pointing at the running server, on *page* of the client.
 
     Returns the subprocess handle, or None on failure.
     The window is a standalone process — closing it does NOT
@@ -2790,7 +2837,7 @@ def _open_window(
         args = [
             *_gui_python(),
             "-",
-            _client_url_for_port(port),
+            _client_url_for_port(port) + page,
             APP_DISPLAY_NAME,
             "1280",
             "900",
@@ -2921,8 +2968,11 @@ class RowBotTray:
         no_splash: bool = False,
         no_ollama: bool = False,
         no_open: bool = False,
+        first_page: str = "",
     ) -> None:
         self._preferred_port = preferred_port
+        # The page the first window or browser opens on: an install link's (EC-M1), else Home.
+        self._first_page = first_page
         self._port = preferred_port
         self._explicit_host = host
         self._host = _resolve_launch_host(host)
@@ -2959,8 +3009,12 @@ class RowBotTray:
             )
         return self._window_control_port
 
-    def _launch_window(self) -> subprocess.Popen | None:
-        return _open_window(self._port, self._ensure_window_control_port())
+    def _launch_window(self, page: str = "") -> subprocess.Popen | None:
+        return _open_window(self._port, self._ensure_window_control_port(), page)
+
+    def _take_first_page(self) -> str:
+        page, self._first_page = self._first_page, ""
+        return page
 
     def _ensure_launcher_control(self) -> None:
         if self._launcher_control is not None:
@@ -2970,8 +3024,11 @@ class RowBotTray:
             shutdown_launcher=self._on_quit,
             open_window=self._open_for_second_start,
             open_browser=self._open_browser_from_control,
+            open_link=self._open_link_for_second_start,
             relaunch_launcher=quit_for_relaunch,
             quit_launcher=_quit_from_control,
+            stage=lambda show: self._is_window_alive()
+            and self._send_window_command("stage-show" if show else "stage-hide"),
         )
         control.start()
         self._launcher_control = control
@@ -2994,6 +3051,27 @@ class RowBotTray:
             return False
         threading.Thread(target=self._on_open, daemon=True, name="row-bot-open-window").start()
         return True
+
+    def _open_link_for_second_start(self, link: str) -> bool:
+        """Show Row-Bot on Add from link or file for an install link (EC-M1); refuse while quitting."""
+        if self._quitting:
+            return False
+        page = _install_link_page(link)
+        threading.Thread(target=self._open_page, args=(page,), daemon=True, name="row-bot-open-link").start()
+        return True
+
+    def _open_page(self, page: str) -> None:
+        if self._is_window_alive():
+            if not _ask_window(self._window_control_port, "/main/add-app?page=" + quote(page)):
+                self._on_open()  # a window that won't take the page is brought forward, as the tray's Open
+            return
+        if self._owns_server and not self._server.is_alive and not self._server_back():
+            logger.warning("Server did not restart; cannot open the link")
+            return
+        if _load_window_mode() == "browser":
+            _open_in_browser(self._port, page)
+            return
+        self._window_proc = self._launch_window(page)
 
     def _restart_child_from_control(self) -> None:
         """Restart only the child owned by this launcher."""
@@ -3041,7 +3119,8 @@ class RowBotTray:
             self._restart_lock.release()
 
     def _send_window_command(self, action: str, timeout: float = 1.5) -> bool:
-        path = "/main/show" if action == "main-show" else f"/buddy/{action}"
+        path = ("/main/show" if action == "main-show" else f"/stage/{action[6:]}" if action.startswith("stage-")
+                else f"/buddy/{action}")
         return _ask_window(self._window_control_port, path, timeout=timeout)
 
     def _ensure_native_window_for_buddy(self) -> bool:
@@ -3374,7 +3453,7 @@ class RowBotTray:
                     launcher_control=self._launcher_control,
                 )
             elif mode == "browser":
-                _open_in_browser(self._port)
+                _open_in_browser(self._port, self._take_first_page())
                 _write_launcher_state(
                     port=self._port,
                     mode="browser",
@@ -3385,7 +3464,7 @@ class RowBotTray:
                     launcher_control=self._launcher_control,
                 )
             else:
-                self._window_proc = self._launch_window()
+                self._window_proc = self._launch_window(self._take_first_page())
                 if self._window_proc is None:
                     self._window_control_port = None
                 opened_mode = "native" if self._window_proc else "browser"
@@ -3515,14 +3594,40 @@ def _block_until_interrupted(
     except KeyboardInterrupt:
         logger.info("Interrupted — shutting down")
     finally:
-        for signal_value, previous in previous_handlers.items():
-            try:
-                signal.signal(signal_value, previous)
-            except (OSError, ValueError):
-                pass
-        if owns_server and server is not None:
-            server.stop()
-            _clear_launcher_state()
+        try:
+            if owns_server and server is not None:
+                server.stop()
+                _clear_launcher_state()
+        finally:  # Only now: a second stop while the server closes would end this process and leave the server.
+            for signal_value, previous in previous_handlers.items():
+                try:
+                    signal.signal(signal_value, previous)
+                except (OSError, ValueError):
+                    pass
+
+
+@contextmanager
+def _stop_signals_stop_the_server():
+    """A stop while the server still starts ends Python itself (atexit stops the server), and a second one changes
+    nothing: ended by the signal, this process left its server running alone."""
+    if threading.current_thread() is not threading.main_thread():
+        yield
+        return
+    previous: dict[int, object] = {}
+
+    def stop(_signum, _frame) -> None:
+        for signal_value in previous:
+            signal.signal(signal_value, signal.SIG_IGN)
+        raise SystemExit(0)
+
+    for signal_value in (signal.SIGINT, signal.SIGTERM):
+        previous[signal_value] = signal.signal(signal_value, stop)
+    try:
+        yield
+    finally:
+        for signal_value, handler in previous.items():
+            if signal.getsignal(signal_value) is stop:
+                signal.signal(signal_value, handler)
 
 
 def _ask_window(control_port: int | None, path: str, *, timeout: float = 1.5) -> bool:
@@ -3591,6 +3696,24 @@ def _end_native_host(host: int | None) -> None:
         logger.debug("Could not end the macOS host %s", host, exc_info=True)
 
 
+def _page_after_restart(host: int | None) -> str:
+    """The page the first window opens on: after Restart to finish, the chat that waits for a macOS permission, or
+    Computer use in Settings, where the person pressed it; else Home."""
+    if host is None:
+        return ""
+    try:
+        from row_bot.computer_use.mac_grants import restarted_to_finish, waiting_resume
+
+        conversation_id, _revision = waiting_resume()
+        finishing = restarted_to_finish()
+    except Exception:
+        logger.debug("Could not read the chat waiting for the restart", exc_info=True)
+        return ""
+    if conversation_id:
+        return f"conversations/{quote(conversation_id, safe='')}"
+    return "settings/system#browser-computer-use" if finishing else ""
+
+
 def _run_direct(args: argparse.Namespace) -> None:
     """Run Row-Bot without a tray icon, for Linux/browser/server modes."""
     host_input = getattr(args, "_dynamic_host_input", args.host)
@@ -3616,15 +3739,18 @@ def _run_direct(args: argparse.Namespace) -> None:
     splash_proc: subprocess.Popen | None = _claim_early_splash()
     native_host = _native_host_pid()
     _stop_when_host_quits(native_host)
+    # Read before the server starts: the server takes the mark when it carries the chat on.
+    install_page = getattr(args, "install_page", "")
+    first_page = install_page or _page_after_restart(native_host)
     window_lock = threading.Lock()
     window_control_port: int | None = None
     window_proc: subprocess.Popen | None = None
     native_window = False  # Row-Bot opened its own window (not the browser)
 
-    def _start_window() -> None:
+    def _start_window(page: str = "") -> None:
         nonlocal window_control_port, window_proc
         window_control_port = window_control_port or _find_free_port(port + 10000, max_tries=50)
-        window_proc = _open_window(port, window_control_port)
+        window_proc = _open_window(port, window_control_port, page)
         if window_proc is None:
             window_control_port = None
         else:
@@ -3649,6 +3775,28 @@ def _run_direct(args: argparse.Namespace) -> None:
 
     def _show_again() -> bool:
         threading.Thread(target=_show_window, daemon=True, name="row-bot-open-again").start()
+        return True
+
+    def _open_page(page: str) -> None:
+        nonlocal window_proc
+        with window_lock:
+            if not native_window:
+                _open_in_browser(port, page)
+                return
+            if window_proc is not None and window_proc.poll() is None:
+                if _ask_window(window_control_port, "/main/add-app?page=" + quote(page)):
+                    return
+                _RowBotProcess._terminate_process(window_proc, label=f"{APP_DISPLAY_NAME} window",
+                                                  timeout=3, kill_tree=True)
+            _start_window(page)
+            publish_state()
+
+    def _open_link_again(link: str) -> bool:
+        # An install link from a second start (EC-M1); refused while quitting.
+        if _EXIT_REQUESTED.is_set():
+            return False
+        threading.Thread(target=_open_page, args=(_install_link_page(link),), daemon=True,
+                         name="row-bot-open-link").start()
         return True
 
     def _browser_again() -> bool:
@@ -3683,11 +3831,15 @@ def _run_direct(args: argparse.Namespace) -> None:
         _restart_direct_child,
         open_window=None if (args.server or args.no_open) else _show_again,
         open_browser=None if args.server else _browser_again,
+        open_link=None if (args.server or args.no_open) else _open_link_again,
         relaunch_launcher=quit_for_relaunch,
         quit_launcher=_quit_from_control,
+        stage=lambda show: native_window and window_proc is not None and window_proc.poll() is None
+        and _ask_window(window_control_port, "/stage/show" if show else "/stage/hide"),
     )
     launcher_control.start()
     _set_process_launch_environment(server, launcher_control.child_environment())
+    atexit.register(server.stop)
     server.start(port, resolved_host)
     _launch_event(
         "server_spawned",
@@ -3698,7 +3850,6 @@ def _run_direct(args: argparse.Namespace) -> None:
     )
     owns_server = True
     _verify_install_when_ready(port, server)
-    atexit.register(server.stop)
     if (
         splash_proc is None
         and not args.no_splash
@@ -3765,7 +3916,7 @@ def _run_direct(args: argparse.Namespace) -> None:
     if not args.no_open:
         if selected_mode == "native" and _has_display_server():
             with window_lock:
-                _start_window()
+                _start_window(first_page)
                 native_window = window_proc is not None
             if window_proc is None:
                 mode_for_state = "browser"
@@ -3787,7 +3938,7 @@ def _run_direct(args: argparse.Namespace) -> None:
             mode_for_state = "browser"
             opened_mode = "browser"
             fallback_reason = "display_server_unavailable"
-            _open_in_browser(port)
+            _open_in_browser(port, install_page)
             _launch_event(
                 "native_window_fallback",
                 port=port,
@@ -3799,7 +3950,7 @@ def _run_direct(args: argparse.Namespace) -> None:
         elif _has_display_server() or not args.server:
             mode_for_state = "browser"
             opened_mode = "browser"
-            _open_in_browser(port)
+            _open_in_browser(port, install_page)
             _launch_event("browser_opened", port=port, mode="browser")
         else:
             logger.info("%s is running at %s", APP_DISPLAY_NAME, _url_for_port(port))
@@ -3998,9 +4149,10 @@ def _restore_data(selector: str | None = None) -> int:
         print(f"No restorable backup found under {recovery_root}")
         return 1
     if selector and selector != "latest":
-        source_dir = Path(selector).expanduser()
-        if not source_dir.is_absolute():
-            source_dir = recovery_root / selector
+        # A backup's name in the recovery folder, or the path of one as it was typed.
+        source_dir = recovery_root / selector
+        if not source_dir.exists():
+            source_dir = Path(start_folder.typed_path(selector))
     else:
         candidates = [p for p in recovery_root.iterdir() if p.is_dir()]
         source_dir = (
@@ -4069,6 +4221,10 @@ def _restore_from(source_dir: Path, data_dir: Path, pre_restore: Path) -> int:
 
 def _build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=f"Launch {APP_DISPLAY_NAME}")
+    from row_bot.version import __version__
+
+    # Printed during parsing: nothing is loaded, logged or written first.
+    parser.add_argument("--version", action="version", version=f"{APP_DISPLAY_NAME} {__version__}")
     subparsers = parser.add_subparsers(dest="command")
     from row_bot.access.cli import add_remote_access_subcommands
 
@@ -4081,9 +4237,9 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     validate_parser = plugin_sub.add_parser(
         "validate", help="Validate a plugin directory"
     )
-    validate_parser.add_argument("path")
+    validate_parser.add_argument("path", type=start_folder.typed_path)
     link_parser = plugin_sub.add_parser("link", help="Link a local plugin directory")
-    link_parser.add_argument("path")
+    link_parser.add_argument("path", type=start_folder.typed_path)
     reload_parser = plugin_sub.add_parser(
         "reload", help="Reload one linked or installed plugin"
     )
@@ -4131,6 +4287,12 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--no-ollama", action="store_true", help="Do not try to auto-start Ollama"
+    )
+    parser.add_argument(
+        "--open-link",
+        metavar="LINK",
+        default=None,
+        help="Open a row-bot://add-app link from a web page: Add from link or file, filled in, for you to review",
     )
     parser.add_argument(
         "--quit",
@@ -4257,9 +4419,29 @@ def _request_update_apply(port: int, server: "_RowBotProcess") -> str:
 # ── Main ─────────────────────────────────────────────────────────────────────
 
 
+# What may come with an install link: how the window opens, which the macOS menu-bar app passes to its launcher.
+_BESIDE_A_LINK = frozenset({"--no-tray", "--native", "--browser"})
+
+
+def _only_the_link(argv: list[str]) -> list[str]:
+    """An install link comes alone (EC-M1): the system starts Row-Bot with ``--open-link <link>``, and a link that
+    broke out of its quotes could add options of its own (``--reset-db``). With anything beside it but how the
+    window opens, the link is refused and nothing else is done."""
+    links = [index for index, arg in enumerate(argv) if arg == "--open-link" or arg.startswith("--open-link=")]
+    if not links:
+        return argv
+    index = links[0]
+    taken = 2 if argv[index] == "--open-link" else 1
+    rest = argv[:index] + argv[index + taken:]
+    if len(links) == 1 and index + taken <= len(argv) and set(rest) <= _BESIDE_A_LINK:
+        return argv
+    return ["--open-link="]
+
+
 def main(argv: list[str] | None = None) -> None:
     global _ACTIVE_TRAY, _EARLY_SPLASH_PROC
-    args = _build_arg_parser().parse_args(argv)
+    start_folder.adopt()
+    args = _build_arg_parser().parse_args(_only_the_link(list(sys.argv[1:] if argv is None else argv)))
     if getattr(args, "command", "") == "run":
         # Headless (``row-bot run``): before anything below touches a data folder, writes launcher.log or
         # becomes another user. It picks its own data folder and starts no server, tray or window.
@@ -4274,6 +4456,8 @@ def main(argv: list[str] | None = None) -> None:
         run_as_container_user()
     except ContainerUserError as exc:
         raise SystemExit(f"Row-Bot didn't start: {exc}") from None
+    # Never as root, above: a link in the container's volume must not choose what root gives away.
+    use_real_data_folder()
     _ensure_launcher_file_logging()
     _launch_event(
         "process_start",
@@ -4330,6 +4514,8 @@ def main(argv: list[str] | None = None) -> None:
         handed_off = _hand_off_to_running_instance(args)
         if handed_off is not None:
             raise SystemExit(handed_off)
+    # The page this start's first window or browser opens on: an install link's (EC-M1), else Home.
+    args.install_page = "" if args.server else _install_link_page(args.open_link)
     if getattr(args, "server", False):
         # `row-bot serve` or the older `--server`, before any program starts: the host's
         # secret-store key and setup code leave the environment, the key must open the saved
@@ -4390,7 +4576,8 @@ def main(argv: list[str] | None = None) -> None:
         if direct:
             if sys.platform.startswith("linux") and preferred_mode is None:
                 args.browser = True
-            _run_direct(args)
+            with _stop_signals_stop_the_server():
+                _run_direct(args)
             if _requested_exit_code:
                 raise SystemExit(_requested_exit_code)
             return
@@ -4401,6 +4588,7 @@ def main(argv: list[str] | None = None) -> None:
             no_splash=args.no_splash,
             no_ollama=args.no_ollama,
             no_open=args.no_open,
+            first_page=args.install_page,
         )
         _ACTIVE_TRAY = tray
         tray.run()
@@ -4409,7 +4597,8 @@ def main(argv: list[str] | None = None) -> None:
             "System tray unavailable (%s); falling back to direct launch mode", exc
         )
         args.no_tray = True
-        _run_direct(args)
+        with _stop_signals_stop_the_server():
+            _run_direct(args)
         if _requested_exit_code:
             raise SystemExit(_requested_exit_code)
     except KeyboardInterrupt:

@@ -14,6 +14,7 @@ from collections import OrderedDict
 from collections.abc import Iterable, Mapping
 from typing import Any, Iterator
 
+from row_bot.refusals import BLOCKED_PREFIX, is_blocked
 from row_bot.models import get_llm, get_llm_for, get_context_policy, get_context_size, get_current_model, is_model_local, is_cloud_model, is_local_custom_endpoint, get_cloud_provider, set_active_model_override, _active_model_override
 from row_bot.api_keys import apply_keys
 from row_bot.prompts import get_agent_system_prompt, get_chat_only_system_prompt
@@ -766,7 +767,12 @@ def _new_agent_graph_input(user_input: str, config: dict, *, agent=None) -> tupl
                 content = str(item.get("content") or "")
                 if not content:
                     continue
-                if str(item.get("role") or "") == "human":
+                message_id = str(item.get("message_id") or "")
+                if message_id:
+                    # The person's message is in the chat already: the same one, never a second copy.
+                    event_messages.append(HumanMessage(content=content, id=message_id,
+                                                       additional_kwargs=dict(item.get("message_extra") or {})))
+                elif str(item.get("role") or "") == "human":
                     ui: dict[str, Any] = {
                         "thread_event": True,
                         "source_event_id": str(item.get("source_event_id") or ""),
@@ -1110,6 +1116,14 @@ PROVIDER_CUT_MESSAGE = (
 )
 
 
+# Nothing answers at the model's address: its server is off, or there is no connection (the system's own words).
+_NO_SERVER_MARKERS = ("connection refused", "actively refused", "all connection attempts failed",
+                      "failed to establish a new connection", "getaddrinfo failed", "name or service not known",
+                      "nodename nor servname provided", "network is unreachable")
+# 429 as a number of its own: a token count such as "actual":264429 in a too-long refusal is no rate limit.
+_HTTP_429 = re.compile(r"(?<!\d)(?<!\d\.)429(?!\.?\d)")
+
+
 def _friendly_api_error(exc_str: str, model_name: str | None = None) -> str:
     """Return a user-friendly description for an API / provider error."""
     s = exc_str.lower()
@@ -1118,6 +1132,8 @@ def _friendly_api_error(exc_str: str, model_name: str | None = None) -> str:
     if "isn't available with your chatgpt plan" in s:
         # The ChatGPT transport already says it in plain words (B394).
         return f"⚠️ {exc_str}"
+    if "this grok account has used up its allowance" in s:
+        return f"⚠️ {exc_str}"  # So does the Grok one, with where to see it.
     from row_bot.providers.transports.local_silence import is_local_silence
 
     if is_local_silence(exc_str):
@@ -1132,7 +1148,7 @@ def _friendly_api_error(exc_str: str, model_name: str | None = None) -> str:
         "payment required", "http 402", "status code: 402", "error code: 402",
     )):
         return "⚠️ Out of credits — add credits with the provider, or switch to another model."
-    if "rate_limit" in s or "rate limit" in s or "429" in s:
+    if "rate_limit" in s or "rate limit" in s or _HTTP_429.search(s):
         # Keep the provider's own wait, so a goal can wait for the reset (B244).
         wait = re.search(r"(?:try again|retry|resets?)\s+(?:in|after)\s+(?:\d+(?:\.\d+)?\s*[a-z]*\s?)+",
                          exc_str, re.IGNORECASE)
@@ -1157,6 +1173,9 @@ def _friendly_api_error(exc_str: str, model_name: str | None = None) -> str:
         return "⚠️ Request timed out — please try again."
     if _tool_support_error(s) or ("tool" in s and "status code: 400" in s):
         return f"⚠️ {_model_label_for_error(model_name)} does not support tool calling — switch to a compatible model in Settings › Models."
+    if any(marker in s for marker in _NO_SERVER_MARKERS):
+        return (f"⚠️ Couldn't reach the server of {_model_label_for_error(model_name)}. If it runs on your computer, "
+                "start it; otherwise check your connection. Then try again.")
     # Fallback — expose the raw error so nothing is silently swallowed
     return f"⚠️ API error: {exc_str}"
 
@@ -1371,9 +1390,9 @@ def _setup_guidance(tool_names: list[str]) -> str:
     """
     parts: list[str] = []
     if "conversation_setup" in tool_names:
-        from row_bot.tools.conversation_setup_tool import GUIDANCE
+        from row_bot.tools.conversation_setup_tool import guidance
 
-        parts.append(GUIDANCE)
+        parts.append(guidance())
         if "developer" in tool_names:
             # Developer tools are bound only with a code folder (WP A5); the model can still offer one.
             parts.append(
@@ -5006,14 +5025,17 @@ def _pre_model_trim(state: dict, config: dict | None = None) -> dict:
             execution.invocation_started = True
             _emit_context_event("platform_segment", {"segment_id": segment_id})
     waiting: list = []
+    linked: list = []
     steered: list = []
     if execution is not None:
         # What the person sent while this turn works is read now, as their own words (5.3.1). It is taken
         # only once this request is prepared, so a failed preparation leaves it waiting.
+        # What other conversations sent meanwhile is read after it, as theirs.
+        from row_bot import linked_conversations
         from row_bot.application.client_queue import waiting_for
-        waiting = waiting_for(execution)
-        if waiting:
-            state = {**state, "messages": [*state["messages"], *(message for *_, message in waiting)]}
+        waiting, linked = waiting_for(execution), linked_conversations.waiting_for(execution)
+        if waiting or linked:
+            state = {**state, "messages": [*state["messages"], *(message for *_, message in [*waiting, *linked])]}
     llm_messages, created, inputs, prepared = _prepare_agent_request(state, config)
     _remember_request_estimate(config, getattr(prepared, "raw_estimated_input_tokens", 0))
     # A model that sees images gets the browser page's picture right after the action that took it.
@@ -5024,7 +5046,9 @@ def _pre_model_trim(state: dict, config: dict | None = None) -> dict:
         generation_registry.check_dispatch(execution)
         from row_bot.application.client_queue import acknowledge_consumed, take
         acknowledge_consumed(execution, [str(getattr(message, "id", "") or "") for message in prepared.messages])
-        steered = take(execution, waiting)
+        steered = [*take(execution, waiting), *linked_conversations.take(execution, linked)]
+        if steered:
+            _emit_context_event("messages_read", {"messages": steered})
         generation_registry.check_dispatch(execution)
     update: dict[str, Any] = {
         "llm_input_messages": llm_messages,
@@ -5752,6 +5776,7 @@ def _set_active_runtime_context(
     _current_authorized_skill_records_var.set(None)
     _current_effective_tool_parent_names_var.set(())
     _current_on_demand_tools_var.set({})
+    _current_renamed_tools_var.set({})
     _current_bound_tool_schema_tokens_var.set(0)
     _current_canonical_tools_var.set(())
     _current_last_preparation_var.set(None)
@@ -5908,7 +5933,8 @@ def is_background_workflow() -> bool:
 
 # Human-readable labels for destructive tool operations
 _DESTRUCTIVE_LABELS: dict[str, str] = {
-    "workspace_file_delete": "Delete file",
+    "workspace_delete_file": "Delete file",
+    "workspace_file_delete": "Delete file",  # Its name until 5.5.2: an approval card from before still reads so.
     "workspace_move_file": "Move / rename file",
     # Each calendar change in the words its step and card use, so the activity log reads alike (R1).
     "create_calendar_event": "Create an event",
@@ -5939,8 +5965,13 @@ def _readable(value, nested: bool = False) -> str:
 
 
 def _argument(value) -> str:
-    """One argument as the approval line writes it: ``'text'`` (quoted) or ``3``; a list or mapping in words."""
-    return repr(_readable(value)) if isinstance(value, (dict, list, tuple, set)) else repr(value)
+    """One argument as the approval line writes it: ``'text'`` (quoted) or ``3``; a list or mapping in words. A long
+    one says how long it is, so every argument shows: a long body never hides who it goes to."""
+    if isinstance(value, (dict, list, tuple, set)):
+        value = _readable(value)
+    if isinstance(value, str) and len(value) > 300:
+        value = f"{value[:300].rstrip()}… ({len(value):,} characters in all)"
+    return repr(value)
 
 
 def _enrich_description(tool_name: str, label: str, args_str: str, kwargs: dict) -> str:
@@ -5954,6 +5985,17 @@ def _enrich_description(tool_name: str, label: str, args_str: str, kwargs: dict)
                 return f"{label}: {task['icon']} {task['name']}"
         except Exception:
             pass
+    if tool_name == "delete_memory":
+        try:
+            from row_bot.memory import get_memory
+            memory = get_memory(kwargs.get("memory_id", ""))
+            if memory:
+                words = " ".join(str(memory["content"] or "").split())
+                if len(words) > 200:
+                    words = f"{words[:200].rstrip()}…"
+                return f"{label}: {memory['subject']}" + (f": {words}" if words else "")
+        except Exception:
+            pass
     if tool_name.startswith("designer_"):
         try:
             from row_bot.designer.tool import approval_summary
@@ -5963,8 +6005,6 @@ def _enrich_description(tool_name: str, label: str, args_str: str, kwargs: dict)
                 return summary
         except Exception:
             pass
-    if len(args_str) > 300:
-        args_str = args_str[:300] + "…"
     return f"{label}: {args_str}"
 
 
@@ -6028,12 +6068,18 @@ def _wrap_with_interrupt_gate(tool, *, always_ask: bool = False, money: bool = F
 
     def refusal(args, kwargs) -> tuple[str | None, str]:
         """The refusal (None when the call may run) and its result's approval line."""
+        # A call the tool refuses at every level (the whole workspace deleted, 5.6 Shell-b) is refused before any
+        # card: nobody is asked to approve what can't run.
+        refuses_first = getattr(sync_target, "row_bot_refuses_first", None)
+        refused = refuses_first(dict(kwargs)) if callable(refuses_first) else ""
+        if refused:
+            return refused, ""
         mode = get_approval_mode()
         decision = decision_for_action(mode)
         if decision == "block":
             # Noted as Block's decision, for the activity log.
             resolve_approval_line({"tool": tool.name, "label": label, "args": kwargs}, approval_mode=mode)
-            return (f"BLOCKED: '{label}' is unavailable while this "
+            return (f"{BLOCKED_PREFIX}'{label}' is unavailable while this "
                     "thread is in Block approval mode. Do NOT retry this "
                     "tool. Inform the user that this action was skipped "
                     "and move on."), ""
@@ -6451,7 +6497,7 @@ RARELY_USED_TOOLS = frozenset({
     "agent_profiles", "agent_profile_save", "agent_promote", "agent_retry", "board_show",
     "row_bot_create_skill", "row_bot_patch_skill", "row_bot_send_feedback", "row_bot_apply_proposal",
     "row_bot_reject_proposal", "row_bot_verify_proposal", "row_bot_review_skill_library", "row_bot_fix",
-    "browser_record", "browser_viewport", "browser_upload", "browser_download", "browser_select",
+    "browser_record", "browser_viewport", "browser_upload", "browser_download", "browser_select", "browser_mouse",
     "row_bot_update_setting", "agent_message", "agent_stop", "read_terminal", "clone_repository",
     "link_memories", "explore_connections", "list_memories", "task_run_now", "task_delete", "export_to_pdf",
     "list_conversations",
@@ -6565,6 +6611,10 @@ def _note_media_tool_call(call: Any) -> None:
 _current_on_demand_tools_var: _contextvars.ContextVar[dict[str, tuple[str, Any]]] = _contextvars.ContextVar(
     "current_on_demand_tools", default={}
 )
+# Old tool names still accepted (tool_names.RENAMED), each to the tool under its new name.
+_current_renamed_tools_var: _contextvars.ContextVar[dict[str, Any]] = _contextvars.ContextVar(
+    "current_renamed_tools", default={}
+)
 
 
 def _tool_group_label(entry: dict[str, Any]) -> str:
@@ -6595,6 +6645,7 @@ def _activate_agent_cache_metadata(cache_key: frozenset[str]) -> None:
 
 def _activate_cached_metadata(metadata: dict[str, Any]) -> None:
     _current_on_demand_tools_var.set(dict(metadata.get("on_demand_tools") or {}))
+    _current_renamed_tools_var.set(dict(metadata.get("renamed_tools") or {}))
     deferred_tools.offer(metadata.get("deferred_tool_names") or ())
     _current_effective_tool_parent_names_var.set(tuple(metadata.get("tool_parents") or ()))
     _current_bound_tool_schema_tokens_var.set(int(metadata.get("bound_schema_tokens") or 0))
@@ -7438,12 +7489,14 @@ def get_agent_graph(enabled_tool_names: list[str] | None = None,
                 version="v2",
             )
             bound_names = {str(getattr(tool, "name", "") or "") for tool in lc_tools}
+            on_demand_tools = {
+                str(getattr(entry["tool"], "name", "") or ""): (str(entry["parent"]), entry["tool"])
+                for entry in on_demand_entries
+                if str(getattr(entry["tool"], "name", "") or "") not in bound_names
+            }
             metadata = {
-                "on_demand_tools": {
-                    str(getattr(entry["tool"], "name", "") or ""): (str(entry["parent"]), entry["tool"])
-                    for entry in on_demand_entries
-                    if str(getattr(entry["tool"], "name", "") or "") not in bound_names
-                },
+                "on_demand_tools": on_demand_tools,
+                "renamed_tools": _renamed_tool_targets(lc_tools, on_demand_tools),
                 "deferred_tool_names": frozenset(name for name in deferred_names if name not in bound_names),
                 "tool_parents": tuple(sorted(effective_parent_names)),
                 "bound_schema_tokens": estimate_bound_tool_schema_tokens(lc_tools),
@@ -7950,6 +8003,7 @@ def _route_waiting_parent_input(user_input: str, config: dict):
             parent_thread_id=thread_id,
             incoming_generation_id=generation_id,
             content=user_input,
+            message_id=str(configurable.get("platform_submission_id") or ""),
         )
     except Exception:
         logger.exception("Could not route user input to the waiting parent turn")
@@ -8168,7 +8222,7 @@ def _activity_tool_call(request: Any, decisions: list, *, result: Any = None,
         else:
             failed = getattr(result, "status", "success") == "error"
             content = getattr(result, "content", None)
-            blocked = isinstance(content, str) and content.lstrip().startswith(("BLOCKED", "🚫 BLOCKED"))
+            blocked = is_blocked(content)
         call = dict(request.tool_call or {})
         args = call.get("args")
         activity_log.record(activity_log.ToolCall(
@@ -8186,15 +8240,52 @@ def _activity_tool_call(request: Any, decisions: list, *, result: Any = None,
         logger.debug("The activity log could not note a tool call (%s)", type(exc).__name__)
 
 
+def _renamed_tool_targets(bound: list, on_demand: dict) -> dict[str, Any]:
+    """A tool's old name, still called by a model that learnt it, runs the tool under its new name."""
+    from row_bot.tools.tool_names import RENAMED
+
+    by_name = {str(getattr(tool, "name", "") or ""): tool for tool in bound}
+    by_name.update({name: tool for name, (_parent, tool) in on_demand.items() if name not in by_name})
+    return {old: by_name[new] for old, new in RENAMED.items() if new in by_name}
+
+
+def tool_offered(name: str, *, parent: str) -> bool:
+    """Whether this run can call the built-in tool *name*: bound or on demand, and not left out of this turn.
+
+    True outside a run, where no tool list is recorded.
+    """
+    offered = {str(entry.get("function", {}).get("name") or "") for entry in _current_canonical_tools_var.get() or ()}
+    offered.update(_current_on_demand_tools_var.get())
+    return not offered or (name in offered and _turn_scope_refusal(name, source="core", parent=parent) is None)
+
+
+def _unknown_tool_message(call: dict) -> ToolMessage:
+    from row_bot.tools.tool_names import unknown_tool_reply
+
+    offered = {str(entry.get("function", {}).get("name") or ""): entry.get("function", {}).get("parameters") or {}
+               for entry in _current_canonical_tools_var.get() or ()}
+    for name, (_parent, tool) in _current_on_demand_tools_var.get().items():
+        offered.setdefault(name, tool.args_schema.model_json_schema() if hasattr(
+            getattr(tool, "args_schema", None), "model_json_schema") else {})
+    name = str(call.get("name") or "")
+    return ToolMessage(content=unknown_tool_reply(name, offered), tool_call_id=str(call.get("id") or ""), name=name,
+                       status="error")
+
+
 def _platform_tool_call(request: Any, execute: Any, learning_turn: Any) -> Any:
     from row_bot.application.attachment_context import tool_attachment_scope
     from row_bot.runtime.executions import current_execution, generation_registry
     handle = current_execution()
     if getattr(request, "tool", None) is None:
         # A tool offered on demand, called by its own name instead of through tool_invoke (F11).
-        target = _current_on_demand_tools_var.get().get(str((request.tool_call or {}).get("name") or ""))
-        if target is not None:
-            request = request.override(tool=target[1])
+        name = str((request.tool_call or {}).get("name") or "")
+        target = _current_on_demand_tools_var.get().get(name)
+        renamed = _current_renamed_tools_var.get().get(name)
+        if target is not None or renamed is not None:
+            request = request.override(tool=target[1] if target is not None else renamed)
+    if getattr(request, "tool", None) is None:
+        # A name the model made up runs nothing; the reply names the nearest tool it has (tools audit WP1).
+        return _unknown_tool_message(request.tool_call or {})
     if getattr(request, "tool", None) is not None:
         # A "null" for an optional argument, or an object as JSON text, is what the model meant (S5, S6).
         from row_bot.tools.argument_repair import repaired_arguments
@@ -10182,6 +10273,7 @@ def _stream_graph(agent, input_data, config: dict,
                     _platform_segment_id = str((data.get("payload") or {}).get("segment_id") or "")
                     yield ("platform_segment", data.get("payload") or {})
                 if event_type in {
+                    "messages_read",
                     "context_usage",
                     "compaction_started",
                     "compaction_succeeded",

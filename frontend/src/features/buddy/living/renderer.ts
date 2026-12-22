@@ -1,3 +1,4 @@
+import { canvasSize, type CanvasSize } from './canvas-size';
 import { boneTransforms, type Pose } from './pose';
 import { PATCH_IDS, type BuiltRig, type PatchId } from './rig';
 
@@ -37,9 +38,9 @@ uniform vec4 uEyes[3];
 uniform int uEyeCount;
 uniform vec2 uGaze;
 uniform float uSquish;
-uniform vec4 uPatchAt[6];
-uniform vec4 uPatchUv[6];
-uniform float uPatchW[6];
+uniform vec4 uPatchAt[8];
+uniform vec4 uPatchUv[8];
+uniform float uPatchW[8];
 out vec4 outColor;
 
 // Where a point on a turned sphere (an ellipse on the art) came from.
@@ -79,7 +80,7 @@ void main() {
     }
   }
   vec4 color = texture(uArt, uv);
-  for (int i = 0; i < 6; i++) {
+  for (int i = 0; i < 8; i++) {
     float w = uPatchW[i];
     if (w <= 0.002) continue;
     vec4 at = uPatchAt[i];
@@ -192,6 +193,27 @@ export type DrawOptions = {
 };
 
 /** One living Buddy drawn into one canvas. */
+const MOUTHS = new Set<PatchId>(['talk', 'mouth_o', 'mouth_e']);
+
+/**
+ * How strongly each mouth shows: with painted "oo" and "ee" mouths the open
+ * mouth is shared out by the speech's shape; without them the one open mouth
+ * follows the loudness alone, as packs before schema 3 always have.
+ */
+export function mouthWeights(
+  pose: Pick<Pose, 'mouth' | 'mouthRound' | 'mouthWide'>,
+  hasRound: boolean,
+  hasWide: boolean,
+): { talk: number; round: number; wide: number } {
+  const round = hasRound ? Math.min(1, Math.max(0, pose.mouthRound)) : 0;
+  const wide = hasWide ? Math.min(1 - round, Math.max(0, pose.mouthWide)) : 0;
+  return {
+    talk: pose.mouth * (1 - round - wide),
+    round: pose.mouth * round,
+    wide: pose.mouth * wide,
+  };
+}
+
 export class BuddyRenderer {
   private readonly gl: WebGL2RenderingContext;
   private readonly character: WebGLProgram;
@@ -205,6 +227,7 @@ export class BuddyRenderer {
   private readonly count: number;
   private readonly patchSlots: { id: PatchId; at: number[]; uv: number[] }[];
   private readonly buffers: WebGLBuffer[] = [];
+  private readonly size: CanvasSize;
 
   constructor(
     readonly canvas: HTMLCanvasElement,
@@ -221,6 +244,7 @@ export class BuddyRenderer {
     });
     if (!gl) throw new Error('buddy_webgl2_unavailable');
     this.gl = gl;
+    this.size = canvasSize(canvas);
     this.character = compile(gl, CHARACTER_VERTEX, CHARACTER_FRAGMENT);
     this.fx = compile(gl, FX_VERTEX, FX_FRAGMENT);
     this.cu = uniforms(gl, this.character, [
@@ -351,8 +375,9 @@ export class BuddyRenderer {
   /** Size the drawing buffer to the canvas's CSS box at the device's pixel ratio. */
   private resize() {
     const ratio = Math.min(window.devicePixelRatio || 1, 3);
-    const width = Math.max(1, Math.round(this.canvas.clientWidth * ratio));
-    const height = Math.max(1, Math.round(this.canvas.clientHeight * ratio));
+    const box = this.size.read();
+    const width = Math.max(1, Math.round(box.width * ratio));
+    const height = Math.max(1, Math.round(box.height * ratio));
     if (this.canvas.width !== width || this.canvas.height !== height) {
       this.canvas.width = width;
       this.canvas.height = height;
@@ -446,12 +471,19 @@ export class BuddyRenderer {
     gl.uniform2f(this.cu.uGaze, pose.gazeX, pose.gazeY);
     const hasBlink = this.patchSlots.some((slot) => slot.id === 'blink');
     gl.uniform1f(this.cu.uSquish, hasBlink ? 1 : pose.eyeOpen);
-    const at = new Float32Array(24);
-    const uv = new Float32Array(24);
-    const weights = new Float32Array(6);
+    const at = new Float32Array(32);
+    const uv = new Float32Array(32);
+    const weights = new Float32Array(8);
+    const shaped = mouthWeights(
+      pose,
+      this.patchSlots.some((slot) => slot.id === 'mouth_o'),
+      this.patchSlots.some((slot) => slot.id === 'mouth_e'),
+    );
     const weightOf: Record<PatchId, number> = {
       blink: 1 - pose.eyeOpen,
-      talk: pose.mouth,
+      talk: shaped.talk,
+      mouth_o: shaped.round,
+      mouth_e: shaped.wide,
       happy: pose.happy,
       worried: pose.worried,
       focused: pose.focused,
@@ -460,8 +492,8 @@ export class BuddyRenderer {
     // Expressions first, the blink and the mouth last, so they read on top.
     const order = [...this.patchSlots].sort(
       (a, b) =>
-        Number(a.id === 'blink' || a.id === 'talk') -
-        Number(b.id === 'blink' || b.id === 'talk'),
+        Number(a.id === 'blink' || MOUTHS.has(a.id)) -
+        Number(b.id === 'blink' || MOUTHS.has(b.id)),
     );
     order.forEach((slot, i) => {
       at.set(slot.at, i * 4);
@@ -562,6 +594,7 @@ export class BuddyRenderer {
   }
 
   dispose() {
+    this.size.stop();
     const gl = this.gl;
     for (const buffer of this.buffers) gl.deleteBuffer(buffer);
     gl.deleteTexture(this.art);

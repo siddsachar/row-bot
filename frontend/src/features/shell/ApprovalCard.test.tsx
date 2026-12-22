@@ -305,6 +305,12 @@ it('warns on a payment card only when an earlier payment may have gone through',
   expect(screen.queryByRole('button', { name: 'Pay £60.00' })).toBeNull();
 });
 
+it('marks a real payment for the Row-Bot outside a sandbox, with or without a total', async () => {
+  approval.mockResolvedValue({ ...teaPayment, payment: null, app_only: true });
+  await renderCard('Approve');
+  expect(document.querySelector('.approval-card[data-payment]')).not.toBeNull();
+});
+
 const picture = {
   ...view,
   action_label: 'generate_image',
@@ -409,9 +415,7 @@ it('asks to turn on a tool the work needs as a setup card (decision 12)', async 
   expect(card).toHaveTextContent('Turn on Web Search?');
   expect(card).toHaveTextContent('Row-Bot needs Web Search for this.');
   await screen.findByRole('button', { name: 'Turn on' });
-  expect(
-    screen.queryByRole('button', { name: 'Use Auto in this chat' }),
-  ).toBeNull();
+  expect(screen.queryByRole('button', { name: 'More choices' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Details' })).toBeNull();
   await act(async () => {
     fireEvent.click(screen.getByRole('button', { name: 'Turn on' }));
@@ -546,10 +550,21 @@ it('re-reads the waiting approvals at once after an answer (B302)', async () => 
   expect(pendingApprovals).toHaveBeenCalledTimes(2);
 });
 
+/** Opens More choices and returns the choice by its name. */
+async function choice(
+  name: string,
+  scope = screen as Pick<typeof screen, 'findByRole'>,
+) {
+  const more = await scope.findByRole('button', { name: 'More choices' });
+  await waitFor(() => expect(more).toBeEnabled());
+  await userEvent.click(more);
+  return screen.getByRole('menuitem', { name });
+}
+
 it('offers allowing an action in this chat only when it is repeatable (F21, 5.3.1 B2)', async () => {
   await renderCard();
   expect(
-    screen.queryByRole('button', { name: 'Allow in this chat' }),
+    screen.queryByRole('button', { name: 'More choices' }),
   ).not.toBeInTheDocument();
   approval.mockResolvedValue({
     ...view,
@@ -558,10 +573,8 @@ it('offers allowing an action in this chat only when it is repeatable (F21, 5.3.
   });
   // Within the second card: the first may read its approval again meanwhile and offer it too.
   const second = render(<ApprovalCard id="approval-b" />);
-  fireEvent.click(
-    await within(second.container).findByRole('button', {
-      name: 'Allow in this chat',
-    }),
+  await userEvent.click(
+    await choice('Allow in this chat', within(second.container)),
   );
   await waitFor(() =>
     expect(intent).toHaveBeenCalledWith(
@@ -607,7 +620,7 @@ const dryRun = {
 it('offers Always allow only on a card a rule may cover (D1)', async () => {
   await renderCard();
   expect(
-    screen.queryByRole('button', { name: 'Always allow…' }),
+    screen.queryByRole('button', { name: 'More choices' }),
   ).not.toBeInTheDocument();
 });
 
@@ -620,7 +633,7 @@ it('saves Always allow after its dry run warns of a no, then approves with the s
   dryRunApprovalRule.mockResolvedValue(dryRun);
   createApprovalRule.mockResolvedValue({});
   render(<ApprovalCard id="approval-a" />);
-  fireEvent.click(await screen.findByRole('button', { name: 'Always allow…' }));
+  await userEvent.click(await choice('Always allow…'));
   const sheet = open.mock.calls.at(-1)![0];
   expect(sheet.title).toBe('Always allow this?');
   render(sheet.content);
@@ -664,7 +677,7 @@ it('approves nothing when the rule can’t be saved (D1)', async () => {
   dryRunApprovalRule.mockResolvedValue(dryRun);
   createApprovalRule.mockRejectedValue({ code: 'rules_full', status: 409 });
   render(<ApprovalCard id="approval-a" />);
-  fireEvent.click(await screen.findByRole('button', { name: 'Always allow…' }));
+  await userEvent.click(await choice('Always allow…'));
   render(open.mock.calls.at(-1)![0].content);
   fireEvent.click(
     await screen.findByRole('button', { name: 'Save and approve' }),
@@ -699,12 +712,9 @@ it('says quietly why the Auto reviewer asked, on the card and in its details (A0
 it('offers reviewed Auto for this chat under Ask, and approves', async () => {
   const onAllowInChat = vi.fn(async () => undefined);
   render(<ApprovalCard id="approval-a" onAllowInChat={onAllowInChat} />);
-  const auto = await screen.findByRole('button', {
-    name: 'Use Auto in this chat',
-  });
-  await waitFor(() => expect(auto).toBeEnabled());
+  const auto = await choice('Use Auto in this chat');
   expect(screen.queryByText(/The reviewer asked you/)).toBeNull();
-  await act(async () => fireEvent.click(auto));
+  await userEvent.click(auto);
   expect(onAllowInChat).toHaveBeenCalledOnce();
   expect(intent).toHaveBeenCalledWith(
     'approval-a',
@@ -867,12 +877,13 @@ it('edits a post on its card: its text against the account’s limit and the fil
     },
   });
   await renderCard();
-  fireEvent.click(screen.getByRole('button', { name: 'Edit the post' }));
+  await userEvent.click(await choice('Edit the post'));
   // Nothing is approved while it's edited.
   expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
-  const text = screen.getByRole('textbox', {
+  const text = await screen.findByRole('textbox', {
     name: 'Edit the post as @rowbot_ai',
   });
+  expect(text).toHaveFocus();
   expect(text).toHaveValue('Draft launch post');
   expect(screen.getByText('17 of 280')).toBeVisible();
   // A link counts 23, whatever its length.
@@ -950,10 +961,7 @@ it('asks to save to memory from an incognito chat with the exact text, Save or D
   expect(card).toHaveTextContent('Coffee: I take it black, no sugar.');
   // Only the person answers it: no Auto for this chat, nothing for the rest of the reply.
   expect(
-    within(card).queryByRole('button', { name: 'Use Auto in this chat' }),
-  ).toBeNull();
-  expect(
-    within(card).queryByRole('button', { name: 'Allow in this chat' }),
+    within(card).queryByRole('button', { name: 'More choices' }),
   ).toBeNull();
 
   await act(async () => fireEvent.click(save));
@@ -1042,6 +1050,17 @@ it('on a phone keeps Deny and Approve in reach and the other choices, explained,
   } finally {
     offPhone();
   }
+});
+
+it('says the risk only when it is high', async () => {
+  approval.mockResolvedValue({ ...view, risk_class: 'medium' });
+  const first = render(<ApprovalCard id="approval-a" />);
+  await screen.findByRole('button', { name: 'Approve' });
+  expect(screen.queryByText('Medium risk')).toBeNull();
+  first.unmount();
+  approval.mockResolvedValue({ ...view, risk_class: 'high' });
+  render(<ApprovalCard id="approval-a" />);
+  expect(await screen.findByText('High risk')).toBeVisible();
 });
 
 it('on a phone answers from the details too, so reading them never means going back (D4)', async () => {
@@ -1158,4 +1177,91 @@ it('shows the shortcut only where it works', async () => {
 
   const button = await screen.findByRole('button', { name: 'Change' });
   expect(button).not.toHaveAttribute('aria-keyshortcuts');
+});
+
+it('names what a sandbox asks for as its own card does, shows all of it, and says when it changed', async () => {
+  approval.mockResolvedValue({
+    ...view,
+    action_label: 'sandbox',
+    question: 'Demo sandbox asks: Workspace delete file',
+    reason: "Delete file: 'notes-552.txt'",
+    safe_argument_summary: '',
+    sandbox: {
+      name: 'Demo',
+      hint: 'It goes ahead this once, in the sandbox.',
+      action: 'workspace_delete_file',
+    },
+    changed: true,
+  });
+  render(
+    <ApprovalCard
+      id="approval-a"
+      conversationId="conversation-a"
+      onAllowInChat={vi.fn()}
+    />,
+  );
+
+  expect(
+    await screen.findByText('Demo sandbox asks: Delete a file'),
+  ).toBeVisible();
+  // Auto never answers for a sandbox, so its card doesn't offer it.
+  expect(screen.queryByRole('button', { name: 'More choices' })).toBeNull();
+  expect(screen.getByText(/notes-552\.txt/)).toBeVisible();
+  expect(
+    screen.getByText(/This changed while you were deciding/),
+  ).toBeVisible();
+  expect(screen.queryByText(/workspace_delete_file/)).toBeNull();
+});
+
+it('lists every action that one yes covers', async () => {
+  approval.mockResolvedValue({
+    ...view,
+    question: 'Allow these 2 actions?',
+    actions: ['Run shell command: npm test', "Delete file: 'notes.txt'"],
+    reason: "1. Run shell command: npm test\n2. Delete file: 'notes.txt'",
+    safe_argument_summary: '',
+  });
+  render(<ApprovalCard id="approval-a" conversationId="conversation-a" />);
+
+  expect(await screen.findByText('Allow these 2 actions?')).toBeVisible();
+  const items = screen.getAllByRole('listitem');
+  expect(items.map((item) => item.textContent)).toEqual([
+    'Run shell command: npm test',
+    "Delete file: 'notes.txt'",
+  ]);
+});
+
+it.each([
+  [
+    'echo ' + 'a'.repeat(900),
+    'There’s more than fits here. Read it all in Details.',
+  ],
+  [
+    'echo ' + 'a'.repeat(900) + '… (cut here: 20,039 characters in all)',
+    'This is 20,039 characters long, too long to show in full. Details shows how it starts.',
+  ],
+])('says when a text goes on past what it shows', async (reason, line) => {
+  approval.mockResolvedValue({ ...view, reason });
+  render(<ApprovalCard id="approval-a" conversationId="conversation-a" />);
+  expect(await screen.findByText(line)).toBeVisible();
+});
+
+it.each([
+  ['', 'There’s more than fits here. Read it all in Details.'],
+  [
+    '… (cut here: 9,000 characters in all)',
+    'Some of these are too long to show in full. Details shows how each starts, and how long it is.',
+  ],
+])('says when some of several actions go on past it', async (end, line) => {
+  approval.mockResolvedValue({
+    ...view,
+    question: 'Allow these 3 actions?',
+    actions: [
+      'Run shell command: npm test',
+      'b'.repeat(500),
+      'c'.repeat(500) + end,
+    ],
+  });
+  render(<ApprovalCard id="approval-a" conversationId="conversation-a" />);
+  expect(await screen.findByText(line)).toBeVisible();
 });

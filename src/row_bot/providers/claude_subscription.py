@@ -41,6 +41,8 @@ MINIMUM_CLAUDE_CODE_VERSION = "2.1.263"
 CLAUDE_CODE_INSTALL_URL = "https://code.claude.com/docs/en/setup"
 #: Settings say this once, for a profile the old Claude sign-in had set up, until Claude is ready.
 SET_UP_AGAIN = "set_up_again"
+#: The person signed in to Claude in Row-Bot (``note_signed_in_here``).
+SIGNED_IN_HERE = "signed_in_here"
 # The plan Claude Code's live session names (``initialize``'s account), kept beside the model list for the
 # sign-in it came from (a digest of ``claude auth status``'s answer, never a credential).
 ACCOUNT_PLAN = "account_plan"
@@ -446,9 +448,21 @@ def claude_plan_provider_status(*, fresh: bool = False) -> dict[str, Any]:
 
 
 def signed_in_before() -> bool:
-    """Claude has been used here before (its models were listed once): a file read, no Claude Code run."""
-    cache = _saved_entry().get("catalog_cache")
-    return isinstance(cache, dict) and bool(cache.get("models"))
+    """The person used Claude here: signed in to it in Row-Bot, or a Claude reply ran here. Its models listed by
+    themselves (this computer's Claude Code was signed in) don't count (S6). A file read, no Claude Code run."""
+    return _saved_entry().get(SIGNED_IN_HERE) is True or bool(reported_context_windows())
+
+
+def note_signed_in_here() -> None:
+    """The person signed in to Claude in Row-Bot: from now on a signed-out Claude Code is a problem to say."""
+    from row_bot.providers.config import update_provider_config
+
+    def _update(cfg: dict[str, Any]) -> None:
+        entry = cfg.setdefault("providers", {}).setdefault(CLAUDE_SUBSCRIPTION_PROVIDER_ID, {})
+        entry["provider_id"] = CLAUDE_SUBSCRIPTION_PROVIDER_ID
+        entry[SIGNED_IN_HERE] = True
+
+    update_provider_config(_update)
 
 
 def _clear_set_up_again() -> None:
@@ -549,7 +563,7 @@ def _model_info(
                or (1_000_000 if model_id.endswith("[1m]") else 0)
                or _catalog_or_heuristic(CLAUDE_SUBSCRIPTION_PROVIDER_ID, model_id))
     if efforts is None:
-        reasoning = reasoning_metadata_for_catalog(CLAUDE_SUBSCRIPTION_PROVIDER_ID, model_id, {})
+        reasoning = reasoning_metadata_for_catalog(CLAUDE_SUBSCRIPTION_PROVIDER_ID, model_id.removesuffix("[1m]"), {})
     elif efforts:
         reasoning = ReasoningCapabilities(
             supported_efforts=efforts, thinking_mode="adaptive" if adaptive else "none",

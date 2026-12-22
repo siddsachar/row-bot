@@ -24,12 +24,34 @@ logger = logging.getLogger(__name__)
 class PetNative(Protocol):
     def prepare(self, window: Any) -> bool: ...
     def set_click_through(self, window: Any, through: bool) -> bool: ...
+    def mixed_scales(self) -> bool:
+        """The connected screens have different scales: a page's own coordinates jump between them."""
+        ...
+
+    def keep_on_top(self, window: Any) -> None:
+        """Above the other apps' windows again, without moving it or taking the keyboard."""
+
+    def float_over_apps(self, titles: tuple[str, ...]) -> None:
+        """Before they are made: windows with these titles can show over a Mac app in full screen."""
+        ...
+    def on_every_space(self, window: Any) -> None:
+        """Show the window on every desktop of a Mac, an app in full screen's own included."""
+        ...
+    def reveal(self, window: Any) -> None:
+        """Show a window made hidden, the app in use staying in front."""
+        ...
     def place(self, window: Any, frame: Rect) -> bool: ...
     def cursor(self) -> tuple[float, float] | None: ...
     def frame(self, window: Any) -> Rect | None: ...
     def scale(self, window: Any) -> float: ...
     def windows(self) -> list[OtherWindow]: ...
     def foreground(self) -> OtherWindow | None: ...
+    def full_screen(self) -> bool:
+        """Another app has the whole screen: a video, a game or a presentation."""
+        ...
+    def show(self, window: Any, shown: bool) -> None:
+        """Show (without taking the keyboard from the app in use) or hide the pet's window."""
+        ...
 
 
 class _Windows:
@@ -38,6 +60,9 @@ class _Windows:
     GWL_EXSTYLE = -20
     WS_EX_LAYERED, WS_EX_TRANSPARENT, WS_EX_TOOLWINDOW, WS_EX_APPWINDOW = 0x80000, 0x20, 0x80, 0x40000
     LWA_ALPHA = 2
+    SW_HIDE, SW_SHOWNOACTIVATE = 0, 4
+    #: RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW | RDW_FRAME
+    RDW_REPAINT = 0x1 | 0x4 | 0x80 | 0x100 | 0x400
     DWMWA_EXTENDED_FRAME_BOUNDS, DWMWA_CLOAKED = 9, 14
 
     def __init__(self) -> None:
@@ -56,13 +81,16 @@ class _Windows:
         u.GetWindowThreadProcessId.argtypes = [wt.HWND, ctypes.POINTER(wt.DWORD)]
         u.GetDpiForWindow.argtypes = [wt.HWND]
         u.GetDpiForWindow.restype = ctypes.c_uint
+        self.shell32 = ctypes.windll.shell32
+        self.shell32.SHQueryUserNotificationState.argtypes = [ctypes.POINTER(ctypes.c_int)]
         self.pid = os.getpid()
 
     def _hwnd(self, window: Any):
         return self.wt.HWND(int(window.native.Handle.ToInt64()))
 
     def prepare(self, window: Any) -> bool:
-        """Real per-pixel alpha that still takes clicks (D11): no colour key, DWM glass behind the page."""
+        """Real per-pixel alpha (D11): no colour key, DWM glass behind the page. Clicks pass through until
+        ``set_click_through`` says otherwise."""
         try:
             import System
             from System.Drawing import Color
@@ -74,7 +102,7 @@ class _Windows:
             window.native.Invoke(System.Action(apply))
             hwnd = self._hwnd(window)
             style = self.user32.GetWindowLongPtrW(hwnd, self.GWL_EXSTYLE)
-            style = (style | self.WS_EX_LAYERED | self.WS_EX_TOOLWINDOW) & ~self.WS_EX_APPWINDOW & ~self.WS_EX_TRANSPARENT
+            style = (style | self.WS_EX_LAYERED | self.WS_EX_TOOLWINDOW | self.WS_EX_TRANSPARENT) & ~self.WS_EX_APPWINDOW
             self.user32.SetWindowLongPtrW(hwnd, self.GWL_EXSTYLE, style)
             self.user32.SetLayeredWindowAttributes(hwnd, 0, 255, self.LWA_ALPHA)
 
@@ -86,6 +114,42 @@ class _Windows:
         except Exception:
             logger.warning("Buddy pet: transparent window setup failed", exc_info=True)
             return False
+
+    def mixed_scales(self) -> bool:
+        found: set[int] = set()
+        try:
+            dpi = self.ctypes.windll.shcore.GetDpiForMonitor
+            dpi.argtypes = [self.wt.HMONITOR, self.ctypes.c_int, self.ctypes.POINTER(self.wt.UINT),
+                            self.ctypes.POINTER(self.wt.UINT)]
+            callback_type = self.ctypes.WINFUNCTYPE(self.wt.BOOL, self.wt.HMONITOR, self.wt.HDC,
+                                                    self.ctypes.POINTER(self.wt.RECT), self.wt.LPARAM)
+
+            def visit(monitor, *_):
+                across, down = self.wt.UINT(), self.wt.UINT()
+                if dpi(monitor, 0, self.ctypes.byref(across), self.ctypes.byref(down)) == 0:
+                    found.add(across.value)
+                return True
+
+            self.user32.EnumDisplayMonitors(None, None, callback_type(visit), 0)
+        except Exception:
+            logger.debug("Buddy pet: the screens' scales can't be read", exc_info=True)
+        return len(found) > 1
+
+    def keep_on_top(self, window: Any) -> None:
+        # HWND_TOPMOST with SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS
+        try:
+            self.user32.SetWindowPos(self._hwnd(window), self.wt.HWND(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010 | 0x4000)
+        except Exception:
+            logger.debug("Buddy pet: it couldn't be kept on top", exc_info=True)
+
+    def float_over_apps(self, titles: tuple[str, ...]) -> None:
+        """As below: nothing to do on Windows."""
+
+    def reveal(self, window: Any) -> None:
+        window.show()  # It was made never to take the focus.
+
+    def on_every_space(self, window: Any) -> None:
+        """Windows keeps an always-on-top window over an app in full screen by itself."""
 
     def set_click_through(self, window: Any, through: bool) -> bool:
         try:
@@ -174,6 +238,35 @@ class _Windows:
             logger.debug("Buddy pet: window list unavailable", exc_info=True)
         return found
 
+    #: SHQueryUserNotificationState: a full-screen app, a Direct3D full-screen game, presentation mode,
+    #: a full-screen Store app. The shell's own answer, as for its notifications.
+    _FULL_SCREEN_STATES = frozenset({2, 3, 4, 7})
+
+    def show(self, window: Any, shown: bool) -> None:
+        # Not pywebview's show, which activates the window: that took the keyboard from the app
+        # Row-Bot or the person was typing in. Painted afresh once shown: the transparent window
+        # could come back with stale opaque patches until something moved it.
+        import System
+
+        hwnd = self._hwnd(window)
+
+        def apply() -> None:
+            self.user32.ShowWindow(hwnd, self.SW_SHOWNOACTIVATE if shown else self.SW_HIDE)
+            if shown:
+                self.keep_on_top(window)
+                self.user32.RedrawWindow(hwnd, None, None, self.RDW_REPAINT)
+
+        window.native.Invoke(System.Action(apply))
+
+    def full_screen(self) -> bool:
+        state = self.ctypes.c_int(0)
+        try:
+            if self.shell32.SHQueryUserNotificationState(self.ctypes.byref(state)) != 0:
+                return False
+        except Exception:
+            return False
+        return state.value in self._FULL_SCREEN_STATES
+
 
 class _Mac:
     """AppKit for the window and cursor; CoreGraphics (ctypes) for other windows' bounds, in points."""
@@ -213,14 +306,33 @@ class _Mac:
         self.on_main = AppHelper.callAfter
 
     def prepare(self, window: Any) -> bool:
-        """pywebview's Cocoa window is already transparent and takes clicks; make the first one count."""
+        """pywebview's Cocoa window is already transparent and takes clicks: none until
+        ``set_click_through`` says so, the first one counts, and the window goes where it is put."""
         try:
-            _first_click_where_marked()
-            setattr(window.native, _FIRST_CLICK, True)
-            return True
+            _pet_windows_where_marked()
+            setattr(window.native, _PET_WINDOW, True)
+            return self.set_click_through(window, True)
         except Exception:
-            logger.warning("Buddy pet: first-click setup failed", exc_info=True)
+            logger.warning("Buddy pet: window setup failed", exc_info=True)
             return False
+
+    def float_over_apps(self, titles: tuple[str, ...]) -> None:
+        try:
+            _made_as_panels(titles)
+        except Exception:
+            logger.warning("Buddy's stage won't show over an app in full screen", exc_info=True)
+
+    def reveal(self, window: Any) -> None:
+        # Not pywebview's show(): that brings all of Row-Bot in front of the app Row-Bot is using.
+        self.on_main(window.native.orderFrontRegardless)
+
+    def on_every_space(self, window: Any) -> None:
+        try:
+            # NSWindowCollectionBehavior: can join all Spaces, beside an app in full screen too, and stays out of
+            # the window cycle.
+            self.on_main(window.native.setCollectionBehavior_, (1 << 0) | (1 << 6) | (1 << 8))
+        except Exception:
+            logger.warning("Buddy's stage stays on one desktop", exc_info=True)
 
     def set_click_through(self, window: Any, through: bool) -> bool:
         try:
@@ -260,6 +372,12 @@ class _Mac:
                         frame.size.height)
         except Exception:
             return None
+
+    def mixed_scales(self) -> bool:
+        return False  # points are the same on every screen: the page's own coordinates hold
+
+    def keep_on_top(self, window: Any) -> None:
+        return None  # pywebview's floating level holds
 
     def scale(self, window: Any) -> float:
         return 1.0  # AppKit frames are already points, as pywebview's moves are
@@ -303,20 +421,31 @@ class _Mac:
     def windows(self) -> list[OtherWindow]:
         return [window for pid, window in self._listed(48) if pid != self.pid][:32]
 
+    def full_screen(self) -> bool:
+        # A full-screen app's own Space holds no other app's windows, Buddy's included.
+        return False
+
+    def show(self, window: Any, shown: bool) -> None:
+        (window.show if shown else window.hide)()
+
     def foreground(self) -> OtherWindow | None:
         return window_in_use(self._listed(1), self.pid)
 
 
-_FIRST_CLICK = "row_bot_first_click"  # set on the pet's NSWindow
+_PET_WINDOW = "row_bot_pet_window"  # set on the pet's NSWindow
 
 
 @functools.cache
-def _first_click_where_marked() -> None:
-    """Let pywebview's web views act on the click that activates Row-Bot, in marked windows only.
+def _pet_windows_where_marked() -> None:
+    """Two AppKit answers of pywebview's windows, changed in marked windows only.
 
-    WebKit says no, so a click on an inactive window only brings it forward;
-    every unmarked window (the main one) keeps that answer. The method is added
-    to pywebview's class once: swapping a live web view's class instead crashed
+    Its web view acts on the click that activates Row-Bot: WebKit says no, so a
+    click on an inactive window only brings it forward. And the window stays
+    where it is put: AppKit moves a window with a title bar (pywebview's
+    frameless ones have a hidden one) below the menu bar, which would push Buddy
+    down when the bubble's empty room above it reaches off the screen. Every
+    unmarked window (the main one) keeps both answers. The methods are added to
+    pywebview's classes once: swapping a live web view's class instead crashed
     macOS 27, as WebKit observes its views.
     """
     import objc
@@ -325,11 +454,57 @@ def _first_click_where_marked() -> None:
     host = BrowserView.WebKitHost
 
     def acceptsFirstMouse_(self, event):
-        if getattr(self.window(), _FIRST_CLICK, False):
+        if getattr(self.window(), _PET_WINDOW, False):
             return True
         return objc.super(host, self).acceptsFirstMouse_(event)
 
+    frame_host = BrowserView.WindowHost
+
+    def constrainFrameRect_toScreen_(self, frame, screen):
+        if getattr(self, _PET_WINDOW, False):
+            return frame
+        return objc.super(frame_host, self).constrainFrameRect_toScreen_(frame, screen)
+
     objc.classAddMethods(host, [acceptsFirstMouse_])
+    objc.classAddMethods(frame_host, [constrainFrameRect_toScreen_])
+
+
+@functools.cache
+def _made_as_panels(titles: tuple[str, ...]) -> None:
+    """pywebview makes its windows with these *titles* as panels that don't activate Row-Bot.
+
+    Over another app in full screen, macOS shows no ordinary window of an app that has a Dock icon, whatever
+    its collection behaviour; a panel of this kind it does. Clicking one leaves the app in use in front too.
+    A window can't become a panel later, so this is settled as pywebview makes it.
+    """
+    import AppKit
+    import objc
+    from webview.platforms.cocoa import BrowserView
+
+    class RowBotFloatingPanel(AppKit.NSPanel):
+        def initWithContentRect_styleMask_backing_defer_(self, rect, mask, backing, defer):
+            panel = objc.super(RowBotFloatingPanel, self).initWithContentRect_styleMask_backing_defer_(
+                rect, mask | (1 << 7), backing, defer)  # NSWindowStyleMaskNonactivatingPanel
+            if panel is not None:
+                panel.setHidesOnDeactivate_(False)
+            return panel
+
+        def canBecomeKeyWindow(self):
+            return False
+
+        def constrainFrameRect_toScreen_(self, frame, screen):
+            return frame  # The stage covers the menu bar too.
+
+    ordinary, make = BrowserView.WindowHost, BrowserView.__init__
+
+    def __init__(self, window):
+        BrowserView.WindowHost = RowBotFloatingPanel if window.title in titles else ordinary
+        try:
+            make(self, window)
+        finally:
+            BrowserView.WindowHost = ordinary
+
+    BrowserView.__init__ = __init__
 
 
 def pet_native(platform: str | None = None) -> PetNative | None:

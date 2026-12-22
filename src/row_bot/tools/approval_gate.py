@@ -43,6 +43,7 @@ import logging
 from collections.abc import Iterable, Iterator, Mapping
 from typing import Any, Callable, Literal
 
+from row_bot.refusals import BLOCKED_PREFIX
 from row_bot.approval_policy import decision_for_action, normalize_approval_mode
 
 logger = logging.getLogger(__name__)
@@ -59,6 +60,7 @@ APPROVAL_DENIED = "Approval: asked; denied by you — did not run"
 APPROVAL_FULL_AUTONOMY = "Approval: allowed by Hands-off"
 APPROVAL_CHANGED = "Approval: asked; what you approved has changed since — did not run"
 APPROVAL_ALLOWED_IN_CHAT = "Approval: allowed by you for this chat"
+APPROVAL_SANDBOX_USE = "Approval: allowed by you for this sandbox"
 REVIEWER_APPROVAL = "Approval: approved by the reviewer"
 APPROVAL_REVIEWED_SCRIPT_CHANGED = "Approval: approved by the reviewer; the script changed after the review — did not run"
 _APPROVAL_PREFIX = "Approval: "
@@ -87,6 +89,12 @@ def nobody_to_ask() -> Iterator[None]:
         yield
     finally:
         _nobody_to_ask = earlier
+
+
+def asks_nobody() -> bool:
+    """A headless run: whatever is asked is answered no, by nobody."""
+
+    return _nobody_to_ask
 
 
 def refused_for_nobody(notes: Iterable[dict[str, Any]]) -> bool:
@@ -375,6 +383,45 @@ def person_approval(
     return outcome == "allow", line
 
 
+def approval_not_used(payload: dict[str, Any]) -> None:
+    """The person's answer came too late: what it was for had been settled elsewhere. The tool's result says so in its
+    own words, with no line that it was approved or denied, and the activity log never says a yes was used."""
+
+    decisions = _decisions_var.get()
+    if decisions and decisions[-1] in {APPROVAL_GIVEN, APPROVAL_DENIED}:
+        decisions.pop()
+    _activity_note("decided", {**payload, "person_only": True}, current_approval_mode(), outcome="changed", by="person")
+
+
+def note_sandbox_use(sandbox: str, what: str) -> str:
+    """Something Row-Bot did by itself in a sandbox the person lets it use (``sandbox_use``): the result's approval
+    line, and a row in the activity log saying what, in plain words."""
+
+    payload = {"tool": "sandbox", "label": f"Used {sandbox}", "description": what, "person_only": True}
+    _scope_var.set(None)
+    _record(APPROVAL_SANDBOX_USE)
+    _activity_note("decided", payload, current_approval_mode(), outcome="allow", by="chat_grant",
+                   reason=f"You let Row-Bot use {sandbox} in this chat.")
+    return APPROVAL_SANDBOX_USE
+
+
+def person_answer(card: dict[str, Any], *, binding: str) -> Any:
+    """The person's answer to a question card, only for exactly *binding* (what the question was made from).
+
+    For a question built from something read again when the turn goes on: one that changed meanwhile is asked
+    afresh, and the choice made on the old card is never used for it. Never an approval.
+    """
+
+    noted = _activity_var.set(None)  # A question's pause is no approval's row in the activity log.
+    try:
+        return _decide({"tool": str(card.get("tool") or ""), "label": "Question", "binding": str(binding)},
+                       approval_mode=current_approval_mode(),
+                       approval_callback=lambda asked: _interrupt({**card, "changed": asked.get("changed") is True}),
+                       person_only="Only you can answer this.")[0]
+    finally:
+        _activity_var.reset(noted)
+
+
 def note_payment_chat() -> str:
     """Mark the running chat (and the one a delegated Agent's thread was started from) as one where a payment
     was asked about, before any card shows: Learning records nothing of it from then on. The running chat's id
@@ -547,6 +594,13 @@ def _person_line(mode: str, response: Any, reason: str) -> str:
     return after_review(line, reason) if reason else line
 
 
+def _record_of(payload: dict[str, Any], review: str | None, reason: str = "") -> dict[str, Any]:
+    """The answer list's record of a question; one bound to its arguments keeps its tool, to tell it changed."""
+
+    return {_RECORD_KEY: question_id(payload), "review": review, "reason": reason,
+            **({"bound": str(payload.get("tool") or "")} if payload.get("binding") else {})}
+
+
 def _with_review(payload: dict[str, Any], reason: str) -> dict[str, Any]:
     """The card the person is asked with: the reviewer's reason, and the scope a rule from it would cover."""
 
@@ -668,6 +722,7 @@ def _decide_in_graph(payload: dict[str, Any], *, mode: str, risks: Iterable[str]
 
     question = question_id(payload)
     kept = ledger.kept
+    bound = payload.get("binding") and str(payload.get("tool") or "")
     index = ledger.advance()
     while index < len(kept):
         entry = kept[index]
@@ -686,6 +741,8 @@ def _decide_in_graph(payload: dict[str, Any], *, mode: str, risks: Iterable[str]
                     response = False
                 return response, _person_line(mode, response, reason)
         # Another question's entry (one this run didn't ask again), or an answer kept for none: pass it.
+        if bound and _asked_the_person(entry) and entry.get("bound") == bound:
+            payload = {**payload, "changed": True}  # This question as it was when they answered: its card says so.
         index = ledger.advance()
     if index != len(kept):
         # Can't happen while every card reads the list in order; if it does, no kept or waiting answer
@@ -753,20 +810,19 @@ def _decide_afresh(payload: dict[str, Any], *, mode: str, risks: Iterable[str], 
     if person_only:
         reason = person_only
         if ledger is not None:
-            ledger.append({_RECORD_KEY: question_id(payload), "review": "ask", "reason": reason})
+            ledger.append(_record_of(payload, "ask", reason))
     elif mode == "auto":
         from row_bot.approval_review import review
 
         verdict = review(payload, risks=risks)
         reason = verdict.reason
         if ledger is not None:
-            ledger.append({_RECORD_KEY: question_id(payload), "review": "approve" if verdict.approved else "ask",
-                           "reason": reason})
+            ledger.append(_record_of(payload, "approve" if verdict.approved else "ask", reason))
         if verdict.approved:
             _decided_by("reviewer", reason)
             return True, approved_by_reviewer(reason)
     elif ledger is not None:
-        ledger.append({_RECORD_KEY: question_id(payload), "review": None, "reason": ""})
+        ledger.append(_record_of(payload, None))
     _asking(payload, mode, reason)
     response = ask(_with_review(payload, reason))
     return response, _person_line(mode, response, reason)
@@ -903,7 +959,7 @@ def approval_check(
     label = str(payload.get("label") or payload.get("tool") or "Action")
     if decision == "block":
         return blocked_message or (
-            f"BLOCKED: {label} is unavailable while this thread is in Block approval mode."
+            f"{BLOCKED_PREFIX}{label} is unavailable while this thread is in Block approval mode."
         ), ""
     return with_approval(line, cancelled_message), line
 

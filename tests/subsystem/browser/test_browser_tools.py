@@ -293,12 +293,14 @@ def _run_steps(browser, monkeypatch, locator) -> None:
     """Run each page step against one fake control, as the real engine would."""
     import asyncio
 
+    page = SimpleNamespace(page=SimpleNamespace(url=browser.url))
+
     async def locate(_tab, _ref):
         return locator
 
     monkeypatch.setattr(browser.engine, "locate", locate)
     monkeypatch.setattr(browser.engine, "act",
-                        lambda chat, label, step, **_kw: ActionResult(asyncio.run(step(object()))))
+                        lambda chat, label, step, **_kw: ActionResult(asyncio.run(step(page))))
 
 
 class _Covered:
@@ -327,6 +329,45 @@ def test_a_click_something_lies_over_presses_the_control_instead(browser, monkey
     assert covered.pressed == [key]
 
 
+@pytest.mark.parametrize(("tool", "arguments"), [
+    ("browser_download", {}), ("browser_select", {"options": ["Now"]})])
+def test_a_download_or_a_custom_dropdown_is_still_a_click_that_asks(browser, tool, arguments):
+    """Both press what the ref names, so "Delete account" asks there as it does in browser_click."""
+    browser.targets["e8"] = {**NEXT, "name": "Delete account"}
+    browser.mode, browser.answer = "ask", False
+
+    assert "said no" in _tool(tool, ref="e8", **arguments)
+    assert len(browser.asked) == 1 and browser.acts == []
+
+    browser.targets["e8"] = {**NEXT, "name": "Download your statement"}
+    _tool(tool, ref="e8", **arguments)
+    assert len(browser.asked) == 1 and len(browser.acts) == 1
+
+
+def test_a_control_that_shows_up_only_after_it_was_judged_is_not_pressed(browser, monkeypatch):
+    covered = _Covered()
+    _run_steps(browser, monkeypatch, covered)
+
+    assert "nothing was done" in _tool("browser_click", ref="e9")
+    assert covered.pressed == []
+
+
+def test_a_key_with_nothing_named_goes_to_the_page(browser, monkeypatch):
+    pressed = []
+
+    async def press(key):
+        pressed.append(key)
+
+    async def nothing_secret(_page):
+        return ""
+
+    monkeypatch.setattr(browser_tool, "_focused_secret", nothing_secret)
+    monkeypatch.setattr(browser.engine, "act", lambda chat, label, step, **_kw: ActionResult(asyncio.run(step(
+        SimpleNamespace(page=SimpleNamespace(url=browser.url, keyboard=SimpleNamespace(press=press)))))))
+
+    assert _tool("browser_press", key="Escape") == "Pressed Escape." and pressed == ["Escape"]
+
+
 def test_a_covered_control_without_a_key_still_says_it_did_not_respond(browser, monkeypatch):
     browser.targets["e6"] = {**NEXT, "role": "generic", "name": "Can I use Row-Bot from another device?"}
     covered = _Covered()
@@ -348,12 +389,26 @@ def test_pressing_enter_in_a_message_box_asks_like_its_send_button(browser):
 def test_uploading_a_file_asks_and_names_it(browser, monkeypatch):
     source = SimpleNamespace(name="leak.jpg", size_bytes=5, mime_type="image/jpeg", ref="chat:1", path=None)
     monkeypatch.setattr("row_bot.file_deliveries.resolve", lambda files, conversation: [source])
-    monkeypatch.setattr(browser_tool, "_payload", lambda item: {"name": item.name, "mimeType": "image/jpeg",
-                                                                 "buffer": b"12345"})
+    monkeypatch.setattr(browser_tool, "_upload_path", lambda _session, item: f"C:/files/{item.name}")
     _tool("browser_upload", ref="e12", files=["leak.jpg"])
     assert browser.asked[-1]["question"] == "Upload to homeserve.co.uk?"
     assert "leak.jpg" in browser.asked[-1]["description"]
     assert browser.acts == [("conversation-a", "Uploading leak.jpg")]
+
+
+@pytest.mark.parametrize(("address", "sizes", "said"), [
+    ("https://studio.youtube.com/", [89, 87], "done"),
+    ("http://localhost:5173/", [20, 20], "done"),
+    ("http://localhost:5173/", [89], "clip-0.mp4 is over 50 MB: too large to upload to a page on this computer"),
+    ("http://192.168.1.20/", [30, 30], "These files are over 50 MB together: too large"),
+])
+def test_only_a_page_on_the_local_network_has_an_upload_limit(browser, monkeypatch, address, sizes, said):
+    browser.targets["e12"] = {**NEXT, "name": "Select files", "url": address}
+    monkeypatch.setattr("row_bot.file_deliveries.resolve", lambda files, conversation: [
+        SimpleNamespace(name=f"clip-{index}.mp4", size_bytes=size * 1024 * 1024, mime_type="video/mp4", ref="",
+                        path=f"C:/clips/clip-{index}.mp4") for index, size in enumerate(sizes)])
+    assert said in _tool("browser_upload", ref="e12", files=["clips"])
+    assert bool(browser.acts) is (said == "done")
 
 
 # ── The shared page: the person uses it whenever they like ─────────────────────
@@ -406,23 +461,23 @@ def test_the_wait_counts_from_the_last_key_the_page_received_however_long_the_ty
 
 
 def test_while_the_person_uses_the_page_the_agent_waits_until_they_are_still(browser, page_open, monkeypatch):
-    monkeypatch.setattr(service_module, "PERSON_STILL_SECONDS", 0.4)
     browser.targets["e2"] = NEXT
     engine = browser.engine
     engine.person_input("conversation-a", [{"type": "mouse", "action": "down", "x": 5, "y": 5}])
-    waiting: list[str] = []
+    looks: list[tuple[str, list]] = []
 
-    def look() -> None:
-        time.sleep(0.15)
-        waiting.append(engine.pane_state("conversation-a")["waiting"])
+    def still_for(_engine, thread_id: str) -> float:
+        # The person is at the page for the first looks, then still.
+        looks.append((engine.pane_state(thread_id)["waiting"], list(browser.acts)))
+        return 0.0 if len(looks) < 4 else 60.0
 
-    threading.Thread(target=look).start()
-    started = time.monotonic()
+    monkeypatch.setattr(BrowserEngine, "person_still_for", still_for)
     result = _tool("browser_click", ref="e2")
 
-    assert waiting == ["Waiting while you use the page"]
-    assert time.monotonic() - started >= 0.2
-    assert result.endswith(": done") and engine.pane_state("conversation-a")["waiting"] == ""
+    # While it waited the pane said so, and nothing was done under the person's hand.
+    assert looks[1:4] == [("Waiting while you use the page", [])] * 3
+    assert len(browser.acts) == 1 and result.endswith(": done")
+    assert engine.pane_state("conversation-a")["waiting"] == ""
 
 
 def test_stop_ends_the_wait_while_the_person_uses_the_page(browser, page_open):

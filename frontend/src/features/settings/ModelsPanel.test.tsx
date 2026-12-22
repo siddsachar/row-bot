@@ -117,7 +117,9 @@ const agent: AgentRuntimeSettingsState = {
   child_timeout_seconds: 0,
   goal_max_turns: 0,
 };
-const clientSnapshot = { handshake: { models: [] } };
+const clientSnapshot = {
+  handshake: { models: [], application_capabilities: [] as string[] },
+};
 function fixture() {
   const state = structuredClone(baseState);
   let saved = structuredClone(defaultSnapshot);
@@ -1205,4 +1207,23 @@ it('says where a message goes when a local main model has a cloud backup (#140)'
       'The backup is the same as the main model. Choose another.',
     ),
   ).toBeVisible();
+});
+
+it('in a container with no camera it offers none, and never Camera 1', async () => {
+  clientSnapshot.handshake.application_capabilities.push('docker');
+  try {
+    const controller = fixture();
+    vi.mocked(controller.refreshModelCameras).mockResolvedValue({
+      cameras: [],
+    } as never);
+    show(controller);
+    await waitFor(() =>
+      expect(controller.refreshModelCameras).toHaveBeenCalled(),
+    );
+    await screen.findByText('No cameras found');
+    expect(screen.queryByRole('combobox', { name: 'Camera' })).toBeNull();
+    expect(screen.queryByText('Camera 1')).toBeNull();
+  } finally {
+    clientSnapshot.handshake.application_capabilities.pop();
+  }
 });

@@ -12,7 +12,7 @@ Everything on this page is in **Settings › Updates**.
 ## What Happens In The Background
 
 1. **Check.** About once a day, Row-Bot asks GitHub whether a newer release is out on your **Channel**: **Stable**, or **Beta** to get new features first. **Check now** checks straight away.
-2. **Download.** Only what changed is downloaded: Row-Bot's own code (about 8 MB), its images and sounds only when they changed, and only the libraries whose versions changed. Every file is checked before it is used.
+2. **Download.** Only what changed is downloaded: Row-Bot's own code (about 18 MB), its images and sounds only when they changed, and only the libraries whose versions changed. Every file is checked before it is used.
 3. **Prepare.** Row-Bot builds the new version in its own folder next to the one you are using and tests that it starts. The version you are using is never changed. This takes a minute or two on Windows and less on macOS and Linux, and Row-Bot keeps working meanwhile.
 4. **Ready.** The sidebar shows **Restart to update**, the tray menu (the menu bar on macOS) shows **Restart to Update**, and Settings › Updates shows the new version with **What's new** and **Restart now**.
 
@@ -53,15 +53,16 @@ If the new version fails to start twice, Row-Bot goes back to the version you ha
 
 If a new version misbehaves, **Repair** in Settings › Updates offers **Go back to X.Y.Z**, the version you had before. Choose **Go back and restart**; your data stays as it is.
 
-The version you left stays installed, and Row-Bot doesn't switch back to it by itself. When Settings › Updates offers it again, it says you went back from it; choose **Download** and it is ready at once, without downloading anything. Repair is for a version that misbehaves; it is not a backup (see [Back Up](/docs/operations/#back-up)).
+The version you left stays installed, and Row-Bot doesn't switch back to it by itself. Settings › Updates says **Back on X.Y.Z** and that the newer version is still here: choose **Switch to** it whenever you like, without downloading anything. If the release itself is offered, its row says you went back from it, and **Download** is ready at once. Repair is for a version that misbehaves; it is not a backup (see [Back Up](/docs/operations/#back-up)).
 
 ## When You Need The Full Installer
 
 Most updates download in the background. A few can't, and Settings › Updates shows **Version X needs the full installer** with **Download the full installer**, which downloads the installer for your system from GitHub. This happens when:
 
 - the release moves Row-Bot to a newer version of Python,
-- a library that changed has no ready-made package for your system, or
-- your version is too old to update in place.
+- a library that changed has no ready-made package for your system,
+- your version is too old to update in place, or
+- on a Mac, Row-Bot.app itself is older than 5.5.1. A background update never replaces the app, and an older app's menu-bar **Open Row-Bot**, **Open in Browser** and **Buddy** do nothing; the full installer updates it.
 
 Run the installer as you did the first time. Your data and settings stay.
 

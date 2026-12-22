@@ -51,6 +51,7 @@ from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage, Syst
 from langchain_core.outputs import ChatGenerationChunk, ChatResult
 from langchain_core.runnables import Runnable
 
+from row_bot import file_replace
 from row_bot.cancellation import current_cancellation_scope
 
 logger = logging.getLogger(__name__)
@@ -793,7 +794,7 @@ atexit.register(stop_waiting_runs)
 def _hand_results(folder: Path, step: int, results: list[dict[str, Any]]) -> None:
     """Write one step's results for the waiting tool server, whole or not at all."""
     temporary = _write(folder / f".results-{step:04d}.tmp", json.dumps(results, ensure_ascii=False))
-    os.replace(temporary, folder / f"results-{step:04d}.json")
+    file_replace.replace(temporary, folder / f"results-{step:04d}.json")
 
 
 # ── The chat model ───────────────────────────────────────────────────────────

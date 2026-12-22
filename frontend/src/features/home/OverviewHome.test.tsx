@@ -38,9 +38,11 @@ const runtime = vi.hoisted(() => ({
   taskRunReview: vi.fn(),
   command: vi.fn(),
   taskRun: vi.fn(),
+  localModelRuntime: vi.fn(async (): Promise<unknown> => null),
   waits: vi.fn(async () => ({ schema_version: 1, items: [] as unknown[] })),
   stopWait: vi.fn(async () => ({ schema_version: 1, items: [] })),
   dismissMemoryNotice: vi.fn(async () => ({ dismissed: true })),
+  dismissWorkflowFailure: vi.fn(async () => ({ dismissed: true })),
 }));
 const platform = vi.hoisted(() => ({
   openExternal: vi.fn(async () => ({ status: 'ok' })),
@@ -410,6 +412,27 @@ it('first run: the "Choose a model" step is the only thing under the greeting', 
   expect(sections()).toEqual([]);
 });
 
+it('first run: the step follows a model Row-Bot is downloading', async () => {
+  runtime.localModelRuntime.mockResolvedValueOnce({
+    state: 'downloading',
+    build_installed: false,
+    models: [],
+    download: { done_bytes: 43, total_bytes: 100 },
+  });
+  show({
+    setup: setupSnapshot({
+      setup_complete: false,
+      needs_model: true,
+      completed_steps: [],
+    }),
+  });
+  const step = screen.getByRole('region', { name: 'Continue setup' });
+  await waitFor(() =>
+    expect(step).toHaveTextContent('Downloading a model · 43%'),
+  );
+  expect(step).not.toHaveTextContent('Row-Bot needs a model');
+});
+
 it('empty profile: the greeting, "All quiet", the Ask box and three quick starts, and nothing empty', async () => {
   show({
     buddy: <img alt="Buddy" src="data:," />,
@@ -569,6 +592,23 @@ it('error: an unreadable source is one quiet line under Today, not a box', async
   );
   expect(within(today).queryByRole('list')).toBeNull();
   expect(summary()).toBe('All quiet.');
+});
+
+it('says what it couldn’t read with For you in Today’s place too', async () => {
+  proactive.on = true;
+  try {
+    show({
+      forYou: () => <section aria-label="For you" />,
+      loadTasks: vi.fn().mockRejectedValue(new Error('offline')),
+    });
+    const today = await screen.findByRole('region', { name: 'Today' });
+    expect(within(today).getByRole('status')).toHaveTextContent(
+      'Couldn’t read workflows just now.',
+    );
+    expect(within(today).queryByRole('list')).toBeNull();
+  } finally {
+    proactive.on = false;
+  }
 });
 
 it('greets in the afternoon and evening by the local hour', () => {
@@ -926,6 +966,40 @@ it('runs a failed workflow again in place with the reviewed run (Phase 18)', asy
   expect(loadTasks).toHaveBeenCalledTimes(2);
 });
 
+it('dismisses a failed workflow the person has seen until a newer run fails', async () => {
+  const failed = problem({
+    id: 'workflow:wf-brief',
+    title: 'Morning brief failed',
+    detail: 'Run it again, or open it to see why.',
+    place: 'workflows',
+    fix: fix({
+      kind: 'open',
+      href: '/?tab=workflows&workflow=wf-brief',
+      name: 'Morning brief',
+    }),
+  });
+  const loadAttention = vi
+    .fn()
+    .mockResolvedValueOnce({
+      schema_version: 1,
+      problems: [failed],
+      update: null,
+    })
+    .mockResolvedValue({ schema_version: 1, problems: [], update: null });
+  show({ loadTasks: vi.fn().mockResolvedValue(page([])), loadAttention });
+  const needs = await screen.findByRole('list', { name: 'Needs you' });
+  fireEvent.click(
+    await within(needs).findByRole('button', { name: 'Dismiss Morning brief' }),
+  );
+  expect(runtime.dismissWorkflowFailure).toHaveBeenCalledWith('wf-brief');
+  // It is read again, and gone; nothing ran.
+  await vi.waitFor(() =>
+    expect(screen.queryByText('Morning brief failed')).toBeNull(),
+  );
+  expect(loadAttention).toHaveBeenCalledTimes(2);
+  expect(runtime.taskRunReview).not.toHaveBeenCalled();
+});
+
 it('reminds about optional setup as a row until hidden and reports a hide failure', () => {
   const { rerender } = show({ setup: setupSnapshot() });
   const region = screen.getByRole('region', { name: 'More you can set up' });
@@ -1061,6 +1135,27 @@ it('starts a new chat from the Ask box on Enter with the text as its first messa
   });
 });
 
+it('adds a line on Return in the Ask box of a phone with a stylus', async () => {
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: ['(pointer: coarse)', '(any-pointer: fine)'].includes(query),
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  }));
+  try {
+    const user = userEvent.setup();
+    show();
+    const ask = screen.getByRole('textbox', { name: 'Ask Row-Bot' });
+    expect(ask).toHaveAttribute('enterkeyhint', 'enter');
+    await user.type(ask, 'Milk{Enter}Eggs');
+    expect(ask).toHaveValue('Milk\nEggs');
+    expect(handlers.onAsk).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Start chat' }));
+    expect(handlers.onAsk).toHaveBeenCalledWith('Milk\nEggs');
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 it('keeps the Ask box from starting a second chat while one is being made', async () => {
   const user = userEvent.setup();
   show({ asking: true });
@@ -1192,6 +1287,47 @@ it('shows only the facts that exist under Today, each opening its tab', async ()
     within(today).getByRole('button', { name: 'Open Monitor: Documents' }),
   );
   expect(handlers.onOpenTab).toHaveBeenLastCalledWith('monitor');
+});
+
+it('says an expired account sign-in once, in Needs you, not again among the warnings (H1)', async () => {
+  const google = fix({
+    kind: 'reconnect_account',
+    href: '/settings/apps/google',
+    target: 'google',
+    name: 'Google',
+  });
+  show({
+    loadAttention: attention(
+      problem({
+        id: 'app:builtin:account:google',
+        title: 'Sign in to Google',
+        detail: 'The saved sign-in no longer works. Sign in again.',
+        place: 'mcp',
+        fix: null,
+      }),
+    ),
+    loadHealth: health(
+      check({
+        id: 'gmail-oauth',
+        name: 'Gmail OAuth',
+        status: 'warn',
+        detail: 'Token expired',
+        fix: google,
+      }),
+      check({
+        id: 'calendar-oauth',
+        name: 'Calendar OAuth',
+        status: 'warn',
+        detail: 'Token expired',
+        fix: google,
+      }),
+      check({ id: 'search', name: 'Search', status: 'warn', detail: 'Slow' }),
+    ),
+  });
+  expect(await screen.findByText('Sign in to Google')).toBeVisible();
+  const today = await screen.findByRole('list', { name: 'Today' });
+  await within(today).findByText('Search: Slow');
+  expect(within(today).queryByText(/OAuth|more warning/)).toBeNull();
 });
 
 it('names the one agent at work and leaves out memories saved before this week', async () => {
@@ -1566,7 +1702,10 @@ it('Review shows each post or email waiting to go out in full, sets one aside, a
     name: 'Approval required: Send an email to Riverside Flour?',
   });
 
-  fireEvent.click(within(post).getByRole('button', { name: 'Not now' }));
+  await userEvent.click(
+    within(post).getByRole('button', { name: 'More choices' }),
+  );
+  await userEvent.click(screen.getByRole('menuitem', { name: 'Not now' }));
   expect(within(review).getAllByRole('complementary')).toHaveLength(1);
   expect(
     screen.getByRole('button', { name: /1 set aside · Show/ }),

@@ -17,6 +17,7 @@ from typing import Any, Literal
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, ConfigDict, Field
 
+from row_bot.computer_use import timing
 from row_bot.computer_use.service import ACTIONS, SETUP_FIX, ComputerError, get_computer_use_service
 from row_bot.tools import registry
 from row_bot.tools.base import BaseTool
@@ -30,7 +31,9 @@ class ComputerInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     action: str = Field(description=(
-        "screenshot, click, double_click, right_click, type, key, scroll, drag, wait, open_app or list_apps"))
+        "screenshot, click, double_click, right_click, type, key, scroll, drag, wait, open_app, list_apps or "
+        "show (when the person asks where or how to do something themselves: marks the place on their screen, "
+        "clicks nothing)"))
     app: str | None = Field(default=None, description=(
         "For screenshot or open_app: the app's name, or words from its window's title. Later actions use that "
         "window."))
@@ -38,10 +41,15 @@ class ComputerInput(BaseModel):
     y: int | None = Field(default=None, description="Y in the latest screenshot")
     to_x: int | None = Field(default=None, description="Drag end X")
     to_y: int | None = Field(default=None, description="Drag end Y")
-    text: str | None = Field(default=None, description="For type: the text, typed where the last click put the caret")
+    text: str | None = Field(default=None, description=(
+        "For type: the text, typed where the last click put the caret. For show: the step in a few words that "
+        'name the control, e.g. "Open the View menu"; one show per step, in order (Buddy numbers them)'))
     keys: str | None = Field(default=None, description="For key: one key or chord, e.g. enter, tab, ctrl+s")
     scroll: str | None = Field(default=None, description='For scroll: "down", "up 3", "left" or "right"')
     seconds: float | None = Field(default=None, description="For wait: 1-10 seconds (default 2)")
+    shape: Literal["circle", "box", "arrow", "label", "clear"] | None = Field(default=None, description=(
+        "For show: circle or box the control at x,y (box: to x2,y2 as to_x,to_y), an arrow from x,y to to_x,to_y, "
+        "a label, or clear"))
 
 
 class ComputerRecordInput(BaseModel):
@@ -86,8 +94,8 @@ def _setup() -> None:
     if state.code in {ReadinessCode.READY, ReadinessCode.DEGRADED}:
         return
     message = {
-        ReadinessCode.DISCLOSURE_REQUIRED: "Computer use isn't set up yet: its notice about Cua Driver needs a look.",
-        ReadinessCode.NOT_INSTALLED: "Computer use isn't set up yet: Cua Driver isn't installed.",
+        ReadinessCode.DISCLOSURE_REQUIRED: "Computer use isn't set up yet.",
+        ReadinessCode.NOT_INSTALLED: "Computer use isn't set up yet.",
         ReadinessCode.UNSUPPORTED: "Computer use works on Windows and macOS only.",
         ReadinessCode.PERMISSION_MISSING: "Row-Bot doesn't have permission to see or control this computer.",
         ReadinessCode.HASH_MISMATCH: "Cua Driver doesn't match the reviewed version.",
@@ -97,46 +105,61 @@ def _setup() -> None:
         ReadinessCode.DISCLOSURE_REQUIRED: f"{SETUP_FIX}, review the notice, then install Cua Driver.",
         ReadinessCode.NOT_INSTALLED: f"{SETUP_FIX} › Install.",
         ReadinessCode.UNSUPPORTED: "Use Row-Bot's browser for websites.",
-        ReadinessCode.PERMISSION_MISSING: f"{SETUP_FIX} › Check setup, and allow Row-Bot in Privacy & Security.",
+        ReadinessCode.PERMISSION_MISSING: f"{SETUP_FIX} › Allow on this Mac.",
         ReadinessCode.HASH_MISMATCH: f"{SETUP_FIX} › Install, to reinstall it.",
         ReadinessCode.VERSION_MISMATCH: f"{SETUP_FIX} › Install, to reinstall it.",
     }.get(state.code, f"{SETUP_FIX} › Check setup.")
     raise ComputerError(message, fix=fix, code=f"setup_{state.code.value}")
 
 
-# A Save or Save As dialog (Windows' own, macOS's sheet): browsing its folder list cost minutes (R24).
-SAVE_DIALOG_LINE = ("A Save dialog: click the File name box, type the full path, then press Enter; don't browse "
+# A Save or Save As dialog (Windows' own, macOS's sheet): browsing its folder list cost minutes (R24, K3).
+SAVE_DIALOG_LINE = ("A Save dialog: click the File name box{at}, type the full path, then press Enter; don't browse "
                     "the folder list.")
+# The Open dialog of a page's upload button: the person's browser shows it (the YouTube uploads, 20 Dec).
+OPEN_DIALOG_LINE = ("An Open dialog: click the File name box{at}, type the full path, then press Enter; don't browse "
+                    "the folder list.")
+_OPEN_TITLE = re.compile(r"^\s*(?:open|file upload|choose files?(?: to upload)?)\s*$", re.IGNORECASE)
 _SAVE_TITLE = re.compile(r"^\s*save(?:\s+as)?\s*$", re.IGNORECASE)
 _FILE_NAME_BOX = re.compile(r"^\s*(?:file\s*name|save\s+as)\s*:?\s*$", re.IGNORECASE)
 
 
-def _save_dialog(shot: Any) -> bool:
-    """A Save dialog: its own window ("Save As"), or a file-name box beside a Save button (macOS's sheet)."""
+def _file_dialog(shot: Any) -> str:
+    """The Open or Save dialog's line when *shot* is one, else empty. Open: its title and a file-name field. Save: a
+    window titled "Save As", or a file-name field beside a Save button (macOS's sheet). A menu or a toolbar that says
+    "Save as" isn't one (K3), nor is a message of the dialog's own ("Path does not exist."), which has its title and
+    no field."""
 
-    if _SAVE_TITLE.match(shot.window.title or ""):
-        return True
-    labels = shot.labels()
-    return (any(_FILE_NAME_BOX.match(label) for label in labels)
-            and any(label.strip().casefold() == "save" for label in labels))
+    titled = bool(_SAVE_TITLE.match(shot.window.title or "")) and (shot.has_field() or not shot.elements)
+    box = shot.field_at(_FILE_NAME_BOX)
+    sheet = box is not None and any(label.strip().casefold() == "save" for label in shot.labels())
+    if not (titled or sheet):
+        opens = box is not None and _OPEN_TITLE.match(shot.window.title or "")
+        return OPEN_DIALOG_LINE.format(at=f" at {box[0]},{box[1]}") if opens else ""
+    return SAVE_DIALOG_LINE.format(at=f" at {box[0]},{box[1]}" if box else "")
 
 
 def _result(done: str, shot: Any, thread_id: str) -> str:
-    """What the model reads after an action (the picture goes with it when the model sees images)."""
+    """What the model reads after an action (the picture goes with it when the model sees images); just what
+    was done when the action closed the app's last window."""
 
     from row_bot.browser import model_view
 
+    if shot is None:
+        model_view.forget(thread_id)
+        return done
     sees = model_view.model_sees_images()
     window = shot.window
-    head = (f'{done}\n{window.app} · "{window.title[:90]}" · screenshot {shot.size[0]}×{shot.size[1]}'
+    head = (f'{done}\n{window.shown} · "{window.title[:90]}" · screenshot {shot.size[0]}×{shot.size[1]}'
             + ("" if sees else " (no picture: this model reads the controls below)"))
-    if _save_dialog(shot):
-        head += "\n" + SAVE_DIALOG_LINE
+    if dialog := _file_dialog(shot):
+        head += "\n" + dialog
+    if shot.says:
+        head += f'\nIt says: "{shot.says}"'
     budget = (TEXT_BUDGET_WITH_PICTURE if sees else TEXT_BUDGET_WITHOUT_PICTURE) - len(head) - 12
     controls = shot.controls(max(0, budget))
     if sees:
         model_view.keep(thread_id, shot.image, caption=(
-            f"{window.app} after that action ({shot.size[0]}×{shot.size[1]}; x,y are in this picture)."))
+            f"{window.shown} after that action ({shot.size[0]}×{shot.size[1]}; x,y are in this picture)."))
     else:
         model_view.forget(thread_id)
     return head + (f"\nControls: {controls}" if controls else "\nControls: none listed; aim by the picture.")
@@ -161,58 +184,74 @@ def computer(
     keys: str | None = None,
     scroll: str | None = None,
     seconds: float | None = None,
+    shape: str | None = None,
 ) -> str:
     """Look at and work in an app on this computer."""
 
     action = str(action or "").strip().casefold()
     service = get_computer_use_service()
-    thread_id = generation_id = ""
-    try:
-        if action not in ACTIONS:
-            raise ComputerError(f'"{action}" isn\'t an action.', code="input", fix=f"Use one of: {', '.join(ACTIONS)}.")
-        thread_id, generation_id = _context()
-        _setup()
-        service.begin(thread_id, generation_id)
-        # The person's own mouse and keyboard pause Row-Bot; once they stop, it goes on by itself.
-        paused, fresh, still = service.settle(refresh=action in _AIMED)
-        lead = _paused_words(paused)
-        if still:
-            return (f"{lead}They are still using it, so nothing was done for this call. Call computer again to go "
-                    "on once they stop.")
-        if fresh is not None:
-            said = lead or "The person used the computer since your last picture. "
-            return _result(said + "Nothing was done for this call; this is the window now: take your next step from it, "
-                           "not from your last picture.", fresh, thread_id)
-        if action == "list_apps":
-            result = lead + service.list_apps()
-        elif action == "open_app":
-            opened = service.open_app(str(app or ""))
-            if (capture := _screen_capture(thread_id)) is not None:
-                capture.act("open")  # A new window: a video's camera eases out before it.
-            result = _result(lead + (f"Opened {app}." if app else "Opened."), opened, thread_id)
-        elif action == "screenshot":
-            shot = service.screenshot(str(app or ""))
-            result = _result(lead + "Took a screenshot.", shot, thread_id)
-        else:
-            if app:
-                service.use(str(app))
-            capture = _screen_capture(thread_id)
-            try:
-                done, shot = service.act(action, x=x, y=y, to_x=to_x, to_y=to_y, text=str(text or ""),
-                                         keys=str(keys or ""), scroll=str(scroll or ""), seconds=seconds,
-                                         before_input=_logger(capture, action) if capture is not None else None)
-            finally:
-                if capture is not None:
-                    capture.act_done()
-            result = _result(lead + done, shot, thread_id)
-        service.note_problem(thread_id, None)
-        return result
-    except ComputerError as error:
-        if thread_id and error.code.startswith(("setup", "permission")):
-            service.note_problem(thread_id, error, generation_id)
-        return error.text()
-    except concurrent.futures.CancelledError:
-        raise
+    # One log line per call with the time in each phase (CU-WP0).
+    with service.timed(action) as step:
+        thread_id = generation_id = ""
+        try:
+            if action not in ACTIONS:
+                raise ComputerError(f'"{action}" isn\'t an action.', code="input",
+                                    fix=f"Use one of: {', '.join(ACTIONS)}.")
+            thread_id, generation_id = _context()
+            _setup()
+            service.begin(thread_id, generation_id)
+            # The person's own mouse and keyboard pause Row-Bot; once they stop, it goes on by itself.
+            # A mark in the window it already works in sends no input: it waits for nobody, and finds its place itself.
+            marks = action == "show" and (not app or service.working_in(str(app)))
+            with timing.phase("person"):
+                paused, fresh, still = (0.0, None, False) if marks else service.settle(refresh=action in _AIMED)
+            lead = _paused_words(paused)
+            if still:
+                step.outcome = "person_busy"
+                return (f"{lead}They are still using it, so nothing was done for this call. Call computer again to go "
+                        "on once they stop.")
+            if fresh is not None:
+                step.outcome = "refreshed"
+                said = lead or "The person used the computer since your last picture. "
+                return _result(said + "Nothing was done for this call; this is the window now: take your next step "
+                               "from it, not from your last picture.", fresh, thread_id)
+            if action == "list_apps":
+                result = lead + service.list_apps()
+            elif action == "open_app":
+                opened = service.open_app(str(app or ""))
+                if (capture := _screen_capture(thread_id)) is not None:
+                    capture.act("open")  # A new window: a video's camera eases out before it.
+                result = _result(lead + (f"Opened {app}." if app else "Opened."), opened, thread_id)
+            elif action == "screenshot":
+                shot = service.screenshot(str(app or ""))
+                said = lead + "Took a screenshot." + (service.also_elsewhere(str(app)) if app else "")
+                result = _result(said, shot, thread_id)
+            elif action == "show":
+                if app and not marks:
+                    service.use(str(app))
+                said, now = service.show(str(shape or "circle"), x=x, y=y, to_x=to_x, to_y=to_y, text=str(text or ""))
+                result = lead + (_result(said, now, thread_id) if now is not None else said)
+            else:
+                if app:
+                    service.use(str(app))
+                capture = _screen_capture(thread_id)
+                try:
+                    done, shot = service.act(action, x=x, y=y, to_x=to_x, to_y=to_y, text=str(text or ""),
+                                             keys=str(keys or ""), scroll=str(scroll or ""), seconds=seconds,
+                                             before_input=_logger(capture, action) if capture is not None else None)
+                finally:
+                    if capture is not None:
+                        capture.act_done()
+                result = _result(lead + done, shot, thread_id)
+            service.note_problem(thread_id, None)
+            return result
+        except ComputerError as error:
+            step.outcome = error.code
+            if thread_id and error.code.startswith(("setup", "permission")):
+                service.note_problem(thread_id, error, generation_id)
+            return error.text()
+        except concurrent.futures.CancelledError:
+            raise
 
 
 # What a screen recording logs of each action (C9): clicks and typing on their control, scrolls on the whole screen.

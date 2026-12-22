@@ -295,6 +295,9 @@ def test_retrain_without_plans_a_new_version_and_dismiss_hides_a_line(on):
     planned = []
 
     class Planner:
+        def wait_for_count(self, timeout):  # it counts nothing on a thread
+            return True
+
         def plan(self, *, force=False, retrain=False):
             planned.append(retrain)
             from types import SimpleNamespace
@@ -320,6 +323,9 @@ def test_retrain_without_names_what_it_waits_for_as_the_training_section_does(on
                                        starts={"read_file": 230, "search_notes": 120, "": 98})}
 
     class Planner:
+        def wait_for_count(self, timeout):  # it counts nothing on a thread
+            return True
+
         def plan(self, *, force=False, retrain=False):
             summary = count["summary"]
             return PlanOutcome(reason="narrow_data" if summary.enough else "no_data", summary=summary)

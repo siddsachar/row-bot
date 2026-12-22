@@ -8,6 +8,7 @@ from pathlib import Path
 import tempfile
 import threading
 
+from row_bot import file_replace
 from row_bot.browser.policy import history_url
 from row_bot.data_paths import get_row_bot_data_dir
 
@@ -43,7 +44,7 @@ def append_browser_history(thread_id: str, entry: dict, *, path: Path | None = N
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as handle:
                 json.dump(value, handle, default=str)
-            Path(temporary).replace(selected)
+            file_replace.replace(Path(temporary), selected)
         finally:
             Path(temporary).unlink(missing_ok=True)
 
@@ -60,6 +61,6 @@ def clear_browser_history(thread_id: str, *, path: Path | None = None) -> None:
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as handle:
                 json.dump(value, handle, default=str)
-            Path(temporary).replace(selected)
+            file_replace.replace(Path(temporary), selected)
         finally:
             Path(temporary).unlink(missing_ok=True)

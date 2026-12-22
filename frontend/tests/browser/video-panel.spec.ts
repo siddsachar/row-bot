@@ -20,7 +20,10 @@ async function views(page: Page, info: TestInfo, name: string, focus: Locator) {
       'data-theme',
       appearance,
     );
-    await focus.scrollIntoViewIfNeeded();
+    // Between the side and a phone's full screen the panel is drawn anew.
+    await expect(() =>
+      focus.scrollIntoViewIfNeeded({ timeout: 2_000 }),
+    ).toPass();
     await assertNoOverflow(page);
     await screenshot(page, info, `${name}-${appearance}`);
   }
@@ -43,7 +46,7 @@ test('a video Row-Bot made opens beside the chat as scenes, and an edit there is
 
   const panel = page.getByRole('region', { name: 'Launch demo video' });
   const player = panel.getByLabel('Launch demo, version 2');
-  await expect(player).toHaveAttribute('src', /^blob:/);
+  await expect(player).toHaveAttribute('src', /attachment-frames/);
   const scenes = panel.getByRole('list', { name: 'Storyboard' });
   await expect(scenes.getByRole('listitem')).toHaveCount(2);
   // Row-Bot's last change cut the intro: the panel marks that scene.
@@ -176,7 +179,10 @@ test('a video Row-Bot made opens beside the chat as scenes, and an edit there is
   // The player previews the edits live, before anything is made.
   const preview = panel.getByLabel('Preview of your edits');
   await expect(preview).toContainText('Scene 1 of 2');
-  await expect(preview.getByLabel('Scene 1')).toHaveAttribute('src', /^blob:/);
+  await expect(preview.getByLabel('Scene 1')).toHaveAttribute(
+    'src',
+    /attachment-frames/,
+  );
   await views(page, info, 'video-panel-preview', preview);
   await views(page, info, 'video-panel-edited', save);
 
@@ -372,7 +378,7 @@ test('a new video is a storyboard first: cards to approve and comment on, made o
   await expect(log).toContainText('Make the video "First snow" (vid-');
   await expect(panel.getByLabel(/^First snow, version 2$/)).toHaveAttribute(
     'src',
-    /^blob:/,
+    /attachment-frames/,
   );
   await expect(panel.getByRole('region', { name: 'Review' })).toContainText(
     'Ready to share',
@@ -411,4 +417,131 @@ test('a new video is a storyboard first: cards to approve and comment on, made o
   );
   await page.setViewportSize(PHONE);
   await views(page, info, 'c1-storyboard-partial-make-phone', cards.nth(1));
+});
+
+test('the cards under the player stay where they are when its video arrives', async ({
+  browserName,
+  page,
+}) => {
+  test.skip(
+    browserName !== 'chromium',
+    'Other engines’ test builds may not play this video',
+  );
+  await page.setViewportSize(DESKTOP);
+  let arrive = () => {};
+  const held = new Promise<void>((resolve) => (arrive = resolve));
+  let address = () => {};
+  const unsigned = new Promise<void>((resolve) => (address = resolve));
+  await page.route('**/api/v1/attachments/*/frame', async (route) => {
+    await unsigned;
+    await route.continue();
+  });
+  await page.route('**/api/v1/attachment-frames/**', async (route) => {
+    await held;
+    await route.continue();
+  });
+  await newConversation(page);
+  await composer(page).fill('b3 video fixture');
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  const log = page.getByRole('log', { name: 'Conversation' });
+  const card = log.getByRole('group', { name: 'Launch demo · video' }).last();
+  await card.getByRole('button', { name: 'Open' }).click();
+  const panel = page.getByRole('region', { name: 'Launch demo video' });
+  const cards = panel.locator('.video-scenes-head');
+  await expect(cards).toBeVisible();
+  const top = () => cards.evaluate((head) => head.getBoundingClientRect().top);
+  // Its address not known yet: the player's tools hold their place, not usable yet.
+  const waiting = await top();
+  await expect(
+    panel.getByRole('button', { name: 'Download', exact: true }),
+  ).toBeDisabled();
+  address();
+  const player = panel.getByLabel('Launch demo, version 2');
+  await expect(player).toHaveAttribute('src', /attachment-frames/);
+  expect(Math.abs((await top()) - waiting)).toBeLessThan(1);
+  arrive();
+  await expect
+    .poll(() => player.evaluate((video: HTMLVideoElement) => video.videoWidth))
+    .toBeGreaterThan(0);
+  await expect(
+    panel.getByRole('button', { name: 'Download', exact: true }),
+  ).toBeEnabled();
+  expect(Math.abs((await top()) - waiting)).toBeLessThan(1);
+});
+
+test('another shape says why it couldn’t be made, shows Making at once, also after a reload, and its file comes by itself', async ({
+  page,
+}, info) => {
+  await page.setViewportSize(DESKTOP);
+  await newConversation(page);
+  await composer(page).fill('b3 video fixture');
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  // The render itself is scripted: it fails, then asked for again its edit isn't there yet, then it's saved.
+  const reason =
+    "Footage can't be found: scene 1 (signup.mp4). Put it back and try again, or give it other footage.";
+  let exported: 'no' | 'failed' | 'starting' | 'saved' = 'no';
+  const answer = (view: Record<string, unknown>) => ({
+    ...view,
+    exports_starting: exported === 'starting' ? ['9:16'] : [],
+    export_problems: exported === 'failed' ? [{ shape: '9:16', reason }] : [],
+    exports:
+      exported === 'saved'
+        ? [
+            {
+              shape: '9:16',
+              edit: {
+                ...(view.edit as object),
+                edit_id: 'edit-00000009',
+                output_name: 'Launch demo v2 9x16.mp4',
+              },
+            },
+          ]
+        : [],
+  });
+  let project: Record<string, unknown> = {};
+  await page.route(/\/api\/v1\/video-projects\/vid-[^/]+$/, async (route) => {
+    if (route.request().method() !== 'GET') return route.fallback();
+    const response = await route.fetch();
+    project = await response.json();
+    await route.fulfill({ response, json: answer(project) });
+  });
+  await page.route(/\/video-projects\/vid-[^/]+\/export$/, async (route) => {
+    exported = exported === 'no' ? 'failed' : 'starting';
+    await route.fulfill({ json: answer(project) });
+  });
+  await page
+    .getByRole('log', { name: 'Conversation' })
+    .getByRole('group', { name: 'Launch demo · video' })
+    .getByRole('button', { name: 'Open' })
+    .click();
+  const tall = page
+    .getByRole('region', { name: 'Launch demo video' })
+    .getByRole('list', { name: 'Other shapes' })
+    .getByRole('listitem')
+    .filter({ hasText: 'Tall 9:16' });
+  await tall.getByRole('button', { name: 'Make' }).click();
+  await expect(tall.getByRole('alert')).toHaveText(reason);
+  await views(page, info, 'video-panel-not-made', tall);
+  await page.setViewportSize(PHONE);
+  await views(page, info, 'video-panel-not-made-phone', tall);
+  await page.setViewportSize(DESKTOP);
+  await page.reload();
+  await expect(tall.getByRole('alert')).toHaveText(reason);
+
+  await tall.getByRole('button', { name: 'Make' }).click();
+  await expect(tall).toContainText('Making');
+  await expect(tall.getByRole('alert')).toHaveCount(0);
+  await expect(tall.getByRole('button')).toHaveCount(0);
+  await views(page, info, 'video-panel-making', tall);
+  await page.setViewportSize(PHONE);
+  await views(page, info, 'video-panel-making-phone', tall);
+  await page.setViewportSize(DESKTOP);
+
+  await page.reload();
+  await expect(tall).toContainText('Making');
+  exported = 'saved';
+  await expect(
+    tall.getByRole('button', { name: 'Download Tall 9:16' }),
+  ).toBeVisible();
+  await views(page, info, 'video-panel-made', tall);
 });

@@ -99,12 +99,10 @@ def test_thread_worktree_creates_hidden_workspace_and_preserves_metadata(tmp_pat
         seed_mode="last_commit",
     )
 
-    worktree_path = (
-        repo.parent
-        / ".row-bot-worktrees"
-        / parent.id
-        / allocated["branch_name"].replace("/", "-")
-    )
+    worktree_path = Path(allocated["worktree_path"])
+    assert worktree_path.parent == (repo.parent / ".row-bot-worktrees" / parent.id).resolve()
+    assert len(worktree_path.name) <= 30  # Short: the branch's name holds the whole id.
+    assert allocated["branch_name"].startswith(f"row-bot/thread-{thread_id}-")
     assert allocated["owner_kind"] == "thread"
     assert allocated["owner_id"] == thread_id
     assert allocated["status"] == "active"
@@ -160,6 +158,34 @@ def test_thread_deletion_removes_clean_worktree_but_retains_branch_and_repositor
     assert worktrees.get_worktree_for_thread(thread_id) is None
     assert storage.get_workspace(allocated["worktree_workspace_id"]) is None
     assert _git_out(repo, "branch", "--list", branch_name).strip()
+
+
+def test_thread_deletion_keeps_a_worktree_whose_commits_no_other_branch_has(tmp_path, monkeypatch, reload_for_data_dir):
+    _tasks, threads, storage, worktrees = _fresh_modules(tmp_path, reload_for_data_dir)
+    from row_bot.thread_cleanup import delete_thread
+
+    repo = _create_repo(tmp_path)
+    parent = storage.add_or_update_local_workspace(str(repo))
+
+    def deleted_after_a_commit(*, merged: bool):
+        thread_id = threads.create_thread(f"Merged {merged}", thread_type="code", developer_workspace_id=parent.id,
+                                          project_workspace_id=parent.id)
+        allocated = worktrees.allocate_worktree("thread", thread_id, parent.id, seed_mode="last_commit")
+        assert allocated["status"] == "active", allocated.get("error")
+        folder = Path(allocated["worktree_path"])
+        (folder / f"{merged}.md").write_text("The work", encoding="utf-8")
+        _run_git(folder, "add", ".")
+        _commit(folder)
+        if merged:
+            _run_git(repo, "merge", allocated["branch_name"])
+        return folder, delete_thread(thread_id)
+
+    folder, result = deleted_after_a_commit(merged=False)
+    assert folder.exists() and result.retained_worktree_path == str(folder)
+    assert result.warnings == ("A Developer worktree with commits not merged yet was kept.",)
+
+    folder, result = deleted_after_a_commit(merged=True)
+    assert not folder.exists() and result.retained_worktree_path == "" and result.warnings == ()
 
 
 @pytest.mark.slow
@@ -396,12 +422,107 @@ def test_a_worktree_git_refuses_records_gits_reason(tmp_path, monkeypatch, reloa
     thread_id = threads.create_thread("Refused worktree", thread_type="code",
                                       developer_workspace_id=parent.id, project_workspace_id=parent.id)
 
-    def refuse(*_args, **_kwargs):
-        raise subprocess.CalledProcessError(128, ["git", "worktree", "add"], stderr="fatal: '$GIT_DIR' too big\n")
+    tries: list[str] = []
+
+    def refuse(_source, _parent, branch, _folder=""):
+        tries.append(branch)
+        raise subprocess.CalledProcessError(128, ["git", "worktree", "add"],
+                                            stderr="Preparing worktree (new branch 'x')\nfatal: could not lock config\n")
 
     monkeypatch.setattr(worktrees, "create_worktree", refuse)
     allocated = worktrees.allocate_worktree("thread", thread_id, parent.id, objective="Refused",
                                             seed_mode="last_commit")
 
     assert allocated["status"] == "failed"
-    assert allocated["error"] == "fatal: '$GIT_DIR' too big"  # Git's reason, not only the command it ran.
+    assert allocated["error"] == "Git said: could not lock config"  # Git's reason, not only the command it ran.
+    assert len(tries) == 1  # Not a name in use: another name would only be refused again.
+
+
+def _deep_repo(tmp_path, length: int):
+    """A repository whose folder's path is *length* characters long."""
+    if shutil.which("git") is None:
+        pytest.skip("git is required for local worktree allocation")
+    base = tmp_path.parent / f"d{uuid.uuid4().hex[:6]}"
+    room = length - len(str(base)) - len("/repo")
+    if room < 2:
+        pytest.skip("the test's temporary folder is already too deep")
+    parts = []
+    while room > 1:
+        parts.append("d" * min(40, room - 1))
+        room -= len(parts[-1]) + 1
+    repo = base.joinpath(*parts, "repo")
+    repo.mkdir(parents=True)
+    assert abs(len(str(repo)) - length) <= 1
+    _run_git(repo, "init")
+    (repo / "README.md").write_text("hello\n", encoding="utf-8")
+    _run_git(repo, "add", "README.md")
+    _commit(repo)
+    return repo
+
+
+@pytest.mark.slow
+@pytest.mark.platform
+def test_a_chats_copy_of_a_repository_deep_in_folders_is_made(tmp_path, monkeypatch, reload_for_data_dir):
+    """On Windows, Git refused the copy once its folder's name took the admin path past the length limit
+    ("'$GIT_DIR' too big"): a repository 155 characters deep failed with the whole id in the folder's name."""
+    _tasks, threads, storage, worktrees = _fresh_modules(tmp_path, reload_for_data_dir)
+    repo = _deep_repo(tmp_path, 155)
+    parent = storage.add_or_update_local_workspace(str(repo))
+    thread_id = threads.create_thread("Footer", thread_type="code", developer_workspace_id=parent.id,
+                                      project_workspace_id=parent.id)
+
+    allocated = worktrees.allocate_worktree("thread", thread_id, parent.id, objective="Footer",
+                                            seed_mode="last_commit")
+
+    assert allocated["status"] == "active", allocated.get("error")
+    assert (Path(allocated["worktree_path"]) / "README.md").exists()
+    assert allocated["branch_name"] == f"row-bot/thread-{thread_id}-Footer"
+
+
+@pytest.mark.slow
+@pytest.mark.platform
+def test_a_copy_git_refuses_is_tried_once_and_leaves_no_branch(tmp_path, monkeypatch, reload_for_data_dir):
+    _tasks, threads, storage, worktrees = _fresh_modules(tmp_path, reload_for_data_dir)
+    import sys
+
+    if sys.platform != "win32":  # Git's own limit there, which core.longpaths doesn't lift.
+        pytest.skip("only Windows limits the path's length")
+    repo = _deep_repo(tmp_path, 200)
+    parent = storage.add_or_update_local_workspace(str(repo))
+    thread_id = threads.create_thread("Too deep", thread_type="code", developer_workspace_id=parent.id,
+                                      project_workspace_id=parent.id)
+
+    allocated = worktrees.allocate_worktree("thread", thread_id, parent.id, objective="Footer",
+                                            seed_mode="last_commit")
+
+    assert allocated["status"] == "failed"
+    assert allocated["error"].startswith("its folder's path is too long for Windows (Git said: ")
+    assert _git_out(repo, "branch", "--list", "row-bot/*").strip() == ""  # The try's branch was deleted.
+    assert _git_out(repo, "worktree", "list").count("\n") == 1
+
+
+@pytest.mark.slow
+def test_a_copy_made_under_the_old_long_name_still_opens_and_cleans_up(tmp_path, monkeypatch, reload_for_data_dir):
+    """Copies made before 5.6 have the branch's whole name as their folder: they are found by the path stored
+    with them, never by recomputing a name."""
+    _tasks, threads, storage, worktrees = _fresh_modules(tmp_path, reload_for_data_dir)
+    from row_bot.thread_cleanup import delete_thread
+
+    repo = _create_repo(tmp_path)
+    parent = storage.add_or_update_local_workspace(str(repo))
+    thread_id = threads.create_thread("Old copy", thread_type="code", developer_workspace_id=parent.id,
+                                      project_workspace_id=parent.id)
+    with monkeypatch.context() as before_5_6:
+        before_5_6.setattr(worktrees, "_folder_name", lambda kind, owner, slug: f"row-bot-{kind}-{owner}-{slug}")
+        allocated = worktrees.allocate_worktree("thread", thread_id, parent.id, objective="Old",
+                                                seed_mode="last_commit")
+    folder = Path(allocated["worktree_path"])
+    assert allocated["status"] == "active", allocated.get("error")
+    assert folder.name == f"row-bot-thread-{thread_id}-Old"
+
+    assert worktrees.get_worktree_for_thread(thread_id)["worktree_path"] == str(folder)
+    assert worktrees.worktree_diff_summary("thread", thread_id)["ok"] is True
+    result = delete_thread(thread_id)
+
+    assert result.retained_worktree_path == "" and not folder.exists()
+    assert worktrees.get_worktree_for_thread(thread_id) is None

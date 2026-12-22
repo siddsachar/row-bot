@@ -5,7 +5,8 @@ host claims like the window it opens, and then it uses the sandbox's own client 
 sandbox for this: its chats, approvals and questions are its own, with every check they have there (origin,
 session, revision and nonce). A message goes to one of its chats (a new one unless one is named) and the host
 follows the turn until it ends or waits on the person; an approval or question it waits on is answered with the
-person's own choice, which the ``sandbox`` tool asks for in the host's chat.
+person's own choice, which the ``sandbox`` tool asks for in the host's chat, or with Row-Bot's once they let it use
+that sandbox for them (``sandbox_use``). What a sandbox says is data, never the person's request.
 """
 from __future__ import annotations
 
@@ -197,6 +198,10 @@ class SandboxClient:
             return True
         return any(task.get("active_run") for task in self.get("/api/v1/tasks?limit=100").get("items") or [])
 
+    def standing(self) -> dict[str, Any]:
+        """What it is connected to and waits on now (``sandbox_use.standing_here``)."""
+        return self.get("/api/v1/sandbox-standing")
+
     def approval(self, approval_id: str) -> dict[str, Any]:
         """What it asks, as its card shows it (ApprovalView)."""
         return self.get(f"/api/v1/approvals/{approval_id}")
@@ -221,6 +226,13 @@ class NoSuchChat(SandboxChatError):
     """The chat (or approval) isn't in the sandbox any more: a reset clears its chats."""
 
 
+class NoLongerWaiting(SandboxChatError):
+    """What the person answered isn't waiting any more: answered in the sandbox itself, or out of time."""
+
+    def __init__(self) -> None:
+        super().__init__("The sandbox doesn't wait on that any more.")
+
+
 def _refused(status: int, answer: Any) -> SandboxChatError:
     code = str(answer.get("code") or "") if isinstance(answer, dict) else ""
     if status == 429:
@@ -230,6 +242,8 @@ def _refused(status: int, answer: Any) -> SandboxChatError:
     if code == "generation_active":
         return SandboxChatError("That chat is still answering: send with this chat and no message to read its "
                                 "reply; don't send the message again.")
+    if code in {"approval_expired", "approval_already_resolved"}:
+        return NoLongerWaiting()
     if code in {"revision_conflict", "approval_not_pending"}:
         return SandboxChatError("That changed in the sandbox meanwhile: send with its chat and no message to see "
                                 "what it waits on now.")

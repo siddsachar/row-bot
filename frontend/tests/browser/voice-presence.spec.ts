@@ -54,7 +54,7 @@ async function syntheticDevices(page: Page) {
       rows,
       asked: [] as unknown[],
       sinks: [] as string[],
-      live: [] as { id: string; track: MediaStreamTrack }[],
+      live: [] as { id: string; end: () => void }[],
     };
     const media = new EventTarget() as EventTarget & Record<string, unknown>;
     media.enumerateDevices = async () =>
@@ -81,7 +81,17 @@ async function syntheticDevices(page: Page) {
         stop();
         void context.close();
       };
-      state.live.push({ id, track });
+      // Firefox delivers a track's own end to its listeners, but not one a script dispatches.
+      const ended: (() => void)[] = [];
+      const listen = track.addEventListener.bind(track);
+      track.addEventListener = ((type: string, listener: () => void) =>
+        type === 'ended'
+          ? ended.push(listener)
+          : listen(type, listener)) as typeof track.addEventListener;
+      state.live.push({
+        id,
+        end: () => ended.forEach((listener) => listener()),
+      });
       return out.stream;
     };
     // The headless browser has no such speakers: playing "to" one is recorded.
@@ -101,7 +111,7 @@ async function syntheticDevices(page: Page) {
           state.rows = state.rows.filter((row) => row.deviceId !== id);
           state.live
             .filter((item) => item.id === id)
-            .forEach((item) => item.track.dispatchEvent(new Event('ended')));
+            .forEach((item) => item.end());
           media.dispatchEvent(new Event('devicechange'));
         },
         plug(row: (typeof rows)[number]) {
@@ -309,12 +319,13 @@ for (const viewport of VIEWPORTS)
       await expect(
         group.getByRole('combobox', { name: 'Speaker' }),
       ).toHaveValue('headphones');
-      // Settings says what a phone does when it locks.
-      await expect(
-        page.locator('section[data-setting-anchor="talk"]'),
-      ).toContainText(
-        'Phones stop listening when the screen locks or turns off, or when you switch apps',
-      );
+      // On a phone, Settings says what a phone does when it locks.
+      if (viewport.label === 'phone')
+        await expect(
+          page.locator('section[data-setting-anchor="talk"]'),
+        ).toContainText(
+          'Phones stop listening when the screen locks or turns off, or when you switch apps',
+        );
     });
 
 /** A stand-in for the Windows app's bridge offering the hotkey; what the page asked is recorded. */

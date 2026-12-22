@@ -25,6 +25,7 @@ import json
 import logging
 import os
 import platform
+import plistlib
 import tempfile
 import threading
 import time
@@ -80,9 +81,15 @@ _MESSAGES = {
     "download": "The download stopped. Row-Bot will try again.",
     "integrity": "A downloaded file did not match the release. Nothing was changed.",
     "manifest": "This release's update description could not be read. Nothing was changed.",
-    "full_installer": "This update needs the full installer.",
+    # Under the heading "Version X needs the full installer": why.
+    "full_installer": "It changes Row-Bot’s runtime, so it can’t be prepared in the background.",
+    "full_installer_mac_host": (
+        "Only the full installer updates Row-Bot’s menu-bar app, so Open Row-Bot, Open in Browser and Buddy "
+        "work from the menu bar again."
+    ),
     "disk": "There isn't enough free disk space to prepare the update.",
     "rolled_back": "The new version didn't start, so Row-Bot went back to the one that works.",
+    "not_gone_back": "That version didn't start, or is no longer on this computer. You're still on {running}.",
     "installed": "That version is already installed.",
     "busy": "Another Row-Bot on this computer is preparing the update.",
     "clone": "Preparing the update failed while copying the runtime.",
@@ -137,6 +144,8 @@ class EngineStatus:
     updated_at: str | None = None
     #: ``last_rollback.at`` of the rollback already reported (shown once).
     noted_rollback: str | None = None
+    #: While going back ("applying"): the version that is left.
+    leaving: str | None = None
     downloaded: int = 0
     total: int = 0
 
@@ -178,6 +187,35 @@ def _current_lock_hash(version_root: Path) -> str | None:
     return None
 
 
+#: The oldest macOS app (``Row-Bot.app``, whose own program draws the menu-bar item) whose menu works with
+#: this Row-Bot. A background update replaces Python, never the app, so an older one gets the full
+#: installer (S13: the 5.5.0 app's Open Row-Bot, Open in Browser and Buddy do nothing).
+MINIMUM_MAC_HOST = "5.5.1"
+
+
+def mac_host_too_old(environ: Mapping[str, str] | None = None) -> bool:
+    """Whether the macOS app that started this Row-Bot is older than :data:`MINIMUM_MAC_HOST`.
+
+    False anywhere but under the macOS app (``ROW_BOT_NATIVE_TRAY_HOST``), and when its version can't be
+    read. An app older than 5.3 doesn't name its program (``ROW_BOT_HOST_EXECUTABLE``), so it is too old.
+    """
+    from packaging.version import Version
+
+    env = os.environ if environ is None else environ
+    if env.get("ROW_BOT_NATIVE_TRAY_HOST") != "1":
+        return False
+    program = env.get("ROW_BOT_HOST_EXECUTABLE", "")
+    if not program:
+        return True
+    try:
+        # Row-Bot.app/Contents/MacOS/Row-Bot -> Row-Bot.app/Contents/Info.plist
+        with (Path(program).parent.parent / "Info.plist").open("rb") as handle:
+            version = plistlib.load(handle).get("CFBundleShortVersionString")
+        return Version(str(version)) < Version(MINIMUM_MAC_HOST)
+    except (OSError, ValueError, AttributeError):  # InvalidVersion and a bad plist are ValueErrors
+        return False
+
+
 def _target_environment() -> tuple[dict[str, str], list[Any]]:
     from packaging.markers import default_environment
     from packaging.tags import sys_tags
@@ -199,6 +237,7 @@ class UpdateEngine:
         environment: Callable[[], tuple[dict[str, str], list[Any]]] = _target_environment,
         python_version: Callable[[], str] = platform.python_version,
         platform_id: Callable[[], str | None] = platform_key,
+        host_too_old: Callable[[], bool] = mac_host_too_old,
         on_change: Callable[[], None] | None = None,
         background: bool = True,
         idle_poll: float = IDLE_POLL_SECONDS,
@@ -216,6 +255,7 @@ class UpdateEngine:
         self._environment = environment
         self._python_version = python_version
         self._platform_id = platform_id
+        self._host_too_old = host_too_old
         self._on_change = on_change or (lambda: None)
         self._background = background
         self._sleep = sleep
@@ -246,7 +286,7 @@ class UpdateEngine:
             status.phase = phase
         version = data.get("version")
         status.version = version if install_layout.is_valid_version_name(version) else None
-        for key in ("step", "message", "error", "updated_at", "full_installer_url", "noted_rollback"):
+        for key in ("step", "message", "error", "updated_at", "full_installer_url", "noted_rollback", "leaving"):
             value = data.get(key)
             setattr(status, key, str(value)[:512] if isinstance(value, str) else None)
         status.retryable = data.get("retryable") is True
@@ -315,6 +355,9 @@ class UpdateEngine:
                 finally:
                     self._install_lock.release()
             status = EngineStatus("idle", saved.version, message="Preparing the update was interrupted.")
+        elif saved.phase == "verified" and saved.version != running:
+            # Another version was installed since (its full installer was run): that update is history.
+            status = EngineStatus()
         # A rollback by the native launcher, however the version was switched
         # to (Restart now, on quit, the tray, the macOS host): reported once.
         rollback = state.last_rollback if state is not None else None
@@ -333,6 +376,12 @@ class UpdateEngine:
                 retryable=False,
             )
             logger.warning("Row-Bot %s did not start and the launcher went back to %s", rollback["from"], running)
+        not_gone_back = saved.phase == "applying" and saved.leaving == running is not None and (
+            state is None or state.active != saved.version)
+        if not_gone_back:
+            status = EngineStatus("failed", saved.version, error="not_gone_back",
+                                  message=_MESSAGES["not_gone_back"].format(running=running))
+            logger.warning("Row-Bot did not go back to %s; it still runs %s", saved.version, running)
         if ready and status.phase not in {"applying", "verified"} and status.error != "rolled_back":
             status = replace(
                 status,
@@ -347,6 +396,7 @@ class UpdateEngine:
             status = EngineStatus()
         if (
             status.phase in {"failed", "ready"}
+            and not not_gone_back
             and status.version
             and status.version != ready
             and status.error != "rolled_back"
@@ -394,10 +444,10 @@ class UpdateEngine:
             return preparing or self._status.phase == "applying"
 
     def acknowledge(self) -> None:
-        """A new check makes "verified" and a reported rollback history."""
+        """A new check makes "verified", a reported rollback and a failed going back history."""
         with self._lock:
             if self._status.phase == "verified" or (
-                self._status.phase == "failed" and self._status.error == "rolled_back"
+                self._status.phase == "failed" and self._status.error in {"rolled_back", "not_gone_back"}
             ):
                 self._set(phase="idle", message=None, error=None)
 
@@ -494,6 +544,11 @@ class UpdateEngine:
         work = self.work_root / release.version
         keep_downloads = True
         try:
+            if self._host_too_old():
+                keep_downloads = False
+                self._needs_full_installer(release, f"the macOS app is older than {MINIMUM_MAC_HOST}",
+                                           message="full_installer_mac_host")
+                return
             transport = self._transport or HttpsTransport()
             downloader = Downloader(transport, cancel=self._cancel, sleep=self._sleep)
             work.mkdir(parents=True, exist_ok=True)
@@ -615,11 +670,11 @@ class UpdateEngine:
         self._set(version=release.version)
         self._needs_full_installer(release, reason)
 
-    def _needs_full_installer(self, release: ReleaseFiles, reason: str) -> None:
+    def _needs_full_installer(self, release: ReleaseFiles, reason: str, *, message: str = "full_installer") -> None:
         logger.info("Update %s needs the full installer: %s", release.version, reason)
         url = release.installer_url or release.page_url or None
         self._set(
-            phase="failed", step=None, error="full_installer", message=_MESSAGES["full_installer"],
+            phase="failed", step=None, error="full_installer", message=_MESSAGES[message],
             retryable=False, full_installer_url=url,
         )
 
@@ -655,7 +710,7 @@ class UpdateEngine:
             raise EngineError("update_not_ready") from None
         finally:
             self._install_lock.release()
-        status = self._set(phase="applying", version=version, apply_when="now", message="Restarting…")
+        status = self._set(phase="applying", version=version, apply_when="now", message="Restarting…", leaving=None)
         try:
             restarting = bool(self._relaunch())
         except Exception:  # noqa: BLE001
@@ -704,7 +759,8 @@ class UpdateEngine:
             raise EngineError("update_no_previous") from None
         finally:
             self._install_lock.release()
-        self._set(phase="applying", version=target, apply_when="now", message="Going back…", error=None)
+        self._set(phase="applying", version=target, apply_when="now", message="Going back…", error=None,
+                  leaving=self.layout.version)
         try:
             restarting = bool(self._relaunch())
         except Exception:  # noqa: BLE001

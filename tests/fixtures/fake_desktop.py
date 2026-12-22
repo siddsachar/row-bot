@@ -30,7 +30,7 @@ import io
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
-from row_bot.computer_use.display import WindowDisplay
+from row_bot.computer_use.display import CHARACTERS_PER_BATCH, InView, WindowDisplay
 from row_bot.mcp_client.results import RawCallContent, RawCallResult
 
 CUA_MAX_DIMENSION = 1568
@@ -44,6 +44,7 @@ class FakeControl:
     box: tuple[float, float, float, float]  # x, y, width, height where the window drew it in Cua's bitmap
     on_click: Callable[["FakeDesktop", "FakeWindow"], None] | None = None
     value: str = ""
+    dialog: bool = False  # in a dialog open inside the window
     colour: tuple[int, int, int] | None = None  # filled with it in the picture, for a test to find it by eye
 
     def centre(self) -> tuple[int, int]:
@@ -59,7 +60,14 @@ class FakeWindow:
     title: str
     bounds: tuple[int, int, int, int]  # the frame on screen: x, y, width, height
     controls: list[FakeControl] = field(default_factory=list)
+    owner: int = 0  # the window it is a modal dialog of, which takes no input meanwhile
     minimized: bool = False
+    frozen: bool = False  # the app has stopped answering
+    busy: int = 0  # how many more times it doesn't answer
+    # On another desktop of a Mac (an app in full screen has its own): only activating the app shows it.
+    elsewhere: bool = False
+    # In full screen on a Mac: Cua says it couldn't raise the window, though the app is in front.
+    full_screen: bool = False
     window_dpi: int = 96
     monitor_dpi: int = 96
     border: tuple[int, int] = (0, 0)  # the invisible border: the frame's origin less the window rectangle's
@@ -103,17 +111,46 @@ class FakeWindow:
 class FakeDesktop:
     windows: list[FakeWindow] = field(default_factory=list)
     apps: dict[int, str] = field(default_factory=dict)  # pid → the name list_apps gives it
+    file_names: dict[int, str] = field(default_factory=dict)  # pid → the name its program's file gives it
     launchable: dict[str, Callable[["FakeDesktop"], FakeWindow]] = field(default_factory=dict)
     permission_denied: bool = False
     # Windows keeps another window in front (a locked screen): no window comes forward, no input is sent.
     foreground_refused: bool = False
+    # The click goes through, then Cua says another window is in front than it wanted (a Close button that closed its
+    # window, a menu item that opened a submenu).
+    refused_after_input: bool = False
+    # Windows over every app's (always on top), that real mouse input lands in: (window_id, pid, screen rect).
+    overlays: list[tuple[int, int, tuple[int, int, int, int]]] = field(default_factory=list)
+    # An app that takes Cua's typed keys wrongly (raw WM_CHAR to a XAML editor): what the field gets instead.
+    garble: Callable[[str], str] | None = None
+    # Real typing: after this many batches another window (its window_id) comes to the front.
+    switch_front: tuple[int, int] | None = None
+    # ... and this many characters of the batch before it went to that window already.
+    stray: int = 0
+    # Cua finds no such shortcut in a newer (XAML) app, and sends nothing.
+    no_shortcut: bool = False
+    # macOS switches to an app's desktop when the app is activated.
+    switches_space: bool = True
+    # ... and to a window's when it is raised through Accessibility (None: the window isn't found).
+    raises_window: bool | None = None
+    # Real drag: a window (window_id, pid, screen rect) comes over the start as the pointer gets there.
+    cover_on_press: tuple[int, int, tuple[int, int, int, int]] | None = None
+    # A busy app takes real keys from Windows' queue at its own pace: each read of a window finds only this many more
+    # of them in the field (0: all of them at once).
+    slow_keys: int = 0
+    # A driver that sends its tree but no elements (as Cua 0.64 did for Row-Bot's call before it asked for them),
+    # or a remote desktop's picture: Row-Bot reads no controls in the window.
+    drops_elements: bool = False
 
     def __post_init__(self) -> None:
         self.calls: list[tuple[str, dict[str, Any]]] = []
         self.inputs: list[dict[str, Any]] = []
         self.typed: list[tuple[int, str]] = []
+        self.activated: list[int] = []
+        self.raised: list[int] = []
         self.ratios: dict[int, float] = {}
         self.focused: FakeControl | None = None
+        self.queued: list[tuple[FakeControl, str]] = []  # Keys Windows holds for a busy app's field.
         self.pointer: tuple[int, int] | None = None
         # Where the pointer ends up past the point Cua sent it to (a driver that scales points itself).
         self.pointer_drift: tuple[int, int] = (0, 0)
@@ -135,6 +172,19 @@ class FakeDesktop:
     def front_window(self) -> FakeWindow:
         return self.window(self.front)
 
+    def open_window(self, window: FakeWindow) -> None:
+        """An app opens a window (a menu, a dialog): it comes to the front."""
+
+        self.windows.append(window)
+        self.front = window.window_id
+
+    def close_window(self, window_id: int) -> None:
+        """A window closes; the front goes to the newest window left."""
+
+        self.windows = [window for window in self.windows if window.window_id != window_id]
+        if self.front == window_id:
+            self.front = self.windows[-1].window_id if self.windows else 0
+
     # ── What Windows says (``display``) ──────────────────────────────────────
 
     def window_display(self, window_id: int) -> WindowDisplay | None:
@@ -150,6 +200,127 @@ class FakeDesktop:
     def cursor_position(self) -> tuple[int, int] | None:
         return self.pointer
 
+    def window_at(self, x: float, y: float) -> tuple[int, int] | None:
+        """The window real mouse input at a screen point lands in: an overlay, else the front window, else
+        the others in order."""
+
+        def inside(rect: tuple[int, int, int, int]) -> bool:
+            return rect[0] <= x < rect[0] + rect[2] and rect[1] <= y < rect[1] + rect[3]
+
+        for window_id, pid, rect in self.overlays:
+            if inside(rect):
+                return window_id, pid
+        order = sorted(self.windows, key=lambda window: window.window_id != self.front)
+        return next(((window.window_id, window.pid) for window in order
+                     if not window.minimized and inside(window.bounds)), None)
+
+    def owner_of(self, window_id: int) -> int:
+        return next((window.owner for window in self.windows if window.window_id == window_id), 0)
+
+    def takes_input(self, window_id: int) -> bool:
+        return all(window.owner != window_id for window in self.windows)
+
+    def app_name(self, pid: int) -> str:
+        return self.file_names.get(pid, "")
+
+    def window_in_view(self, window_id: int, pid: int, places: list[tuple[float, float]]) -> InView:
+        window = next((window for window in self.windows if window.window_id == window_id), None)
+        if window is None or window.minimized or window.elsewhere:
+            return InView(None)
+        box = tuple(float(value) for value in window.bounds)
+        for place in places:
+            found = self.window_at(*place)
+            if found is not None and found[0] != window_id and found[1] != pid:
+                return InView(box, self.apps.get(found[1], ""))
+        return InView(box)
+
+    # ── Row-Bot's own real input (Windows) ───────────────────────────────────
+
+    def answers(self, window_id: int) -> bool:
+        window = next((window for window in self.windows if window.window_id == window_id), None)
+        if window is None or not window.busy:
+            return window is None or not window.frozen
+        window.busy -= 1
+        return False
+
+    def foreground(self) -> tuple[int, int, int] | None:
+        window = next((window for window in self.windows if window.window_id == self.front), None)
+        return (window.window_id, window.pid, id(self.focused) if self.focused else 0) if window else None
+
+    def drag(self, start: tuple[float, float], end: tuple[float, float], before_press: Callable[[], bool]) -> str:
+        """A real drag: it goes to the window at its start, and leaves the pointer at its end."""
+
+        if self.cover_on_press is not None:
+            self.overlays.append(self.cover_on_press)  # A window comes over the point as the pointer gets there.
+        if not before_press():
+            return "not_pressed"
+        at = self.window_at(*start)
+        self.pointer = (int(end[0] + self.pointer_drift[0]), int(end[1] + self.pointer_drift[1]))
+        self.inputs.append({"kind": "drag", "screen": start, "end": end, "window_id": at[0] if at else 0,
+                            "delivery": "real"})
+        return "done"
+
+    def type_text(self, text: str, before_batch: Callable[[], bool]) -> int:
+        """Real keys, a batch at a time as Windows gets them; ``switch_front`` brings another window to the front
+        after that many batches (the person clicked it, or a notification took the focus)."""
+
+        done, target = 0, self.front  # Every key sent went to the window in front when its batch was let go.
+        while done < len(text):
+            if self.switch_front is not None and done >= self.switch_front[0] * CHARACTERS_PER_BATCH:
+                self.front, self.focused = self.switch_front[1], None
+            if not before_batch():
+                break
+            batch = text[done:done + CHARACTERS_PER_BATCH]
+            keep = len(batch)
+            if self.stray and self.switch_front is not None and done + keep >= min(
+                    len(text), self.switch_front[0] * CHARACTERS_PER_BATCH):
+                keep -= self.stray
+            if self.focused is not None:
+                keys = self.garble(batch[:keep]) if self.garble else batch[:keep]
+                if self.slow_keys:
+                    self.queued.append((self.focused, keys))
+                else:
+                    self.focused.value += keys
+            done += len(batch)
+            if keep < len(batch) and self.switch_front is not None:
+                self.front, self.focused = self.switch_front[1], None  # It took the keyboard inside this batch.
+        if done:
+            self.typed.append((target, text[:done]))
+            self.inputs.append({"kind": "type", "window_id": target, "delivery": "real"})
+        return done
+
+    def press_keys(self, modifiers: tuple[str, ...], key: str) -> bool:
+        self.inputs.append({"kind": "key", "keys": [*modifiers, key], "window_id": self.front, "delivery": "real"})
+        return True
+
+    def raise_window(self, pid: int, window_id: int) -> bool:
+        if self.raises_window is None:
+            return False
+        self.raised.append(window_id)
+        window = self.window(window_id)
+        if self.raises_window and window.pid == pid:
+            window.elsewhere, self.front = False, window_id
+        return True
+
+    def activate_app(self, pid: int) -> bool:
+        self.activated.append(pid)
+        if self.switches_space:
+            for window in self.windows:
+                if window.pid == pid:
+                    window.elsewhere, self.front = False, window.window_id
+        return True
+
+    def _not_verified(self, window: FakeWindow) -> RawCallResult:
+        """Cua 0.20.0's answer on a Mac when it can't prove it raised the window."""
+
+        front = self.front_window()
+        return RawCallResult((RawCallContent(kind="text", text="bring_to_front: not verified as frontmost"),), {
+            "status": "partial", "code": "bring_to_front_exact_window_unverified", "activated": False,
+            "process_activated": front.pid == window.pid,
+            "exact_window_effect": {"verified": False, "focused": front is window, "frontmost_ordinary": False,
+                                    "target_visible_ordinary": not (window.elsewhere or window.minimized)},
+        }, True)
+
     def call_raw(self, name: str, arguments: dict[str, Any] | None = None) -> RawCallResult:
         args = dict(arguments or {})
         recorded = {key: ("<typed>" if key == "text" else value) for key, value in args.items()}
@@ -162,7 +333,11 @@ class FakeDesktop:
         handler = getattr(self, f"_{name}", None)
         if handler is None:
             return self._error("unsupported", f"unknown tool {name}")
-        return handler(args)
+        result = handler(args)
+        if self.refused_after_input and name in {"click", "double_click", "right_click"}:
+            return self._error("", "foreground_unavailable: exact target HWND 0x13ee or a verified same-process "
+                                   "post-action window was not foreground after the click")
+        return result
 
     @staticmethod
     def _result(structured: dict[str, Any], *, text: str = "ok", image: bytes | None = None) -> RawCallResult:
@@ -201,7 +376,8 @@ class FakeDesktop:
             rows.append({
                 "window_id": window.window_id, "pid": window.pid, "app_name": window.process, "title": window.title,
                 "bounds": {"x": x, "y": y, "width": width, "height": height}, "layer": 0,
-                "z_index": len(order) - index, "is_on_screen": not window.minimized, "minimized": window.minimized,
+                "z_index": len(order) - index, "is_on_screen": not (window.minimized or window.elsewhere),
+                "minimized": window.minimized,
             })
         return self._result({"windows": rows})
 
@@ -217,6 +393,8 @@ class FakeDesktop:
         if not any(window.window_id == args.get("window_id") for window in self.windows):
             return self._error("not_found", "no such window")
         window = self.window(args["window_id"])
+        if window.elsewhere or window.full_screen:
+            return self._not_verified(window)
         window.minimized = False
         self.front = window.window_id
         return self._result({"now_fg_hwnd": window.window_id})
@@ -243,8 +421,18 @@ class FakeDesktop:
         if not any(window.window_id == args.get("window_id") for window in self.windows):
             return self._error("not_found", f"No window with window_id {args.get('window_id')} exists.")
         window = self.window(args["window_id"])
+        taken = self.slow_keys
+        while self.queued and taken > 0:
+            control, keys = self.queued.pop(0)
+            control.value += keys[:taken]
+            if keys[taken:]:
+                self.queued.insert(0, (control, keys[taken:]))
+            taken -= len(keys)
         if window.minimized:
             return self._error("minimized", "screenshot unavailable: minimized window")
+        if window.frozen:
+            return self._error("failed", "get_window_state timed out after 4s (UIA provider unresponsive on hwnd "
+                                         f"0x{window.window_id:x}, class 'MSPaintApp'). Fallback options: …")
         from PIL import Image
 
         png = self.picture(window)
@@ -262,7 +450,15 @@ class FakeDesktop:
             self.ratios.pop(window.pid, None)
         limit = int(args.get("max_elements") or 5000)
         elements = []
-        for index, control in enumerate(window.controls[:limit]):
+        # As Cua has it: an open dialog is a window inside the window, its controls first. Cua leaves unnamed
+        # containers out, so the window's own controls look as if they were in the dialog too.
+        controls = sorted(window.controls, key=lambda control: not control.dialog)[:limit]
+        tree = [f'- Window "{window.title}"', *(['      - Window "Dialog"'] if any(c.dialog for c in controls) else [])]
+        for index, control in enumerate(controls):
+            if control.role == "Text":  # Cua names plain text in its tree alone: nothing acts on it.
+                tree.append(f'        - Text "{control.label}"')
+                continue
+            tree.append(f'        - [{index}] {control.role} "{control.label}"')
             x, y = window.screen_point(control.box[:2])
             elements.append({
                 "element_index": index, "element_token": f"s1:{index}", "role": control.role, "label": control.label,
@@ -270,7 +466,9 @@ class FakeDesktop:
                                       "h": control.box[3] * window.scale}, "enabled": True,
                 **({"value": control.value} if control.value else {}),
             })
-        return self._result({"pid": window.pid, "window_id": window.window_id, "elements": elements,
+        return self._result({"pid": window.pid, "window_id": window.window_id,
+                             **({} if self.drops_elements else {"elements": elements}),
+                             "tree_markdown": "\n".join(tree),
                              "screenshot_width": width, "screenshot_height": height},
                             image=png if args.get("include_screenshot", True) else None)
 
@@ -318,7 +516,8 @@ class FakeDesktop:
     def _type_text(self, args: dict[str, Any]) -> RawCallResult:
         self.typed.append((self.front, str(args.get("text") or "")))
         if self.focused is not None:
-            self.focused.value += str(args.get("text") or "")
+            text = str(args.get("text") or "")
+            self.focused.value += self.garble(text) if self.garble else text
         self.inputs.append({"kind": "type", "window_id": self.front, "delivery": args.get("delivery_mode")})
         return self._result({"effect": "unverifiable"})
 
@@ -328,6 +527,8 @@ class FakeDesktop:
         return self._result({"effect": "unverifiable"})
 
     def _hotkey(self, args: dict[str, Any]) -> RawCallResult:
+        if self.no_shortcut:
+            return self._error("failed", "could not find a UIA AcceleratorKey matching " + "+".join(args.get("keys") or []))
         self.inputs.append({"kind": "key", "keys": list(args.get("keys") or []), "window_id": self.front,
                             "delivery": args.get("delivery_mode")})
         return self._result({"effect": "unverifiable"})
@@ -373,6 +574,7 @@ class FakeBar:
         self.busy_flags: list[bool] = []
         self.closed = False
         self.pid = 0
+        self.reach: bool | None = True  # A Stop shows on the desktop in view.
         FakeBar.instances.append(self)
 
     def show(self, words: str, near: Any = None) -> None:

@@ -1,5 +1,4 @@
 import asyncio
-import queue
 
 
 def test_stream_graph_preserves_text_on_tool_call_chunks():
@@ -60,34 +59,6 @@ def test_stream_graph_preserves_text_on_tool_call_chunks():
     assert "Web Search" in str(tool_payload)
     assert tool_payload.get("raw_name") == "web_search"
     assert tool_payload.get("id") == "call_search"
-
-
-def test_telegram_stream_consumer_returns_none_when_final_edit_fails():
-    from row_bot.channels.telegram import _tg_edit_consumer
-
-    class FakeSentMessage:
-        def __init__(self):
-            self.edits = []
-
-        async def edit_text(self, text, **kwargs):
-            self.edits.append(text)
-            if "complete" in text:
-                raise RuntimeError("simulated final edit failure")
-
-    async def run_case():
-        events = queue.Queue()
-        events.put(("token", "first"))
-        events.put(("token", " complete"))
-        events.put(None)
-        sent = FakeSentMessage()
-        result = await _tg_edit_consumer(None, sent, events, asyncio.get_running_loop())
-        return result, sent.edits
-
-    result, edits = asyncio.run(run_case())
-
-    assert result is None
-    assert edits[0] == "first"
-    assert any("complete" in edit for edit in edits)
 
 
 def test_channel_final_answer_prefers_model_text_over_tool_reports():
@@ -167,3 +138,34 @@ def test_telegram_send_html_splits_plain_text_fallback():
     assert len(sent) >= 3
     assert all(len(text) <= MAX_TG_MESSAGE_LEN for text, _kwargs in sent)
     assert all("parse_mode" not in kwargs for _text, kwargs in sent)
+
+
+_AROUND_A_TOOL = [
+    ("token", "Here is the collar you like."),
+    ("tool_call", "Browser"),
+    ("tool_done", {"name": "Browser", "raw_name": "browser_navigate"}),
+    ("token", "I found the Charlie II."),
+]
+
+
+def test_sms_words_either_side_of_a_tool_stay_apart(monkeypatch):
+    from types import SimpleNamespace
+
+    from row_bot.channels import sms
+
+    monkeypatch.setattr(sms, "_agent_mod", lambda: SimpleNamespace(stream_agent=lambda *_args, **_kwargs: iter(_AROUND_A_TOOL)))
+
+    answer, _interrupt, _notices = sms._run_agent_sync("Find the jacket", {"configurable": {"thread_id": "sms-chat"}})
+
+    assert "you like.\n\nI found the Charlie II." in answer
+
+
+def test_a_plugin_channels_plain_reply_keeps_words_either_side_of_a_tool_apart():
+    from row_bot.plugins.api import ChannelOutboundCallbacks
+    from row_bot.plugins.channel_runtime import _consume_stream_events
+
+    turn = asyncio.run(_consume_stream_events(
+        lambda: iter(_AROUND_A_TOOL), ChannelOutboundCallbacks(send_text=lambda _text: None),
+        use_stream=False, deliver_final=False))
+
+    assert turn.answer == "Here is the collar you like.\n\nI found the Charlie II."

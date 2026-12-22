@@ -31,7 +31,7 @@ ACCOUNTS = {"github": ("GitHub account", ()), "google": ("Google account", ("gma
 TOOLS = {"web_search": ("Tavily web search", ("TAVILY_API_KEY",),
                         "Row-Bot's own web search, with your Tavily key. The same switch as in Settings › Tools."),
          "wolfram_alpha": ("Wolfram Alpha", ("WOLFRAM_ALPHA_APPID",), "Maths, science and data answers with your own Wolfram Alpha key.")}
-_ACCOUNT_STATES = {"connected": None, "saved_unchecked": None, "configured_unchecked": None, "anonymous": None,
+_ACCOUNT_STATES = {"connected": None, "saved_unchecked": None, "configured_unchecked": None,
                    "rate_limited": None, "secondary_limited": None, "offline": None, "not_authenticated": "sign_in_required",
                    "partial": "sign_in_required", "invalid": "expired", "expired": "expired", "invalid_token": "expired",
                    "unavailable": "connection_failed"}
@@ -84,10 +84,17 @@ def _accounts(only: str = "") -> list[dict]:
                 # Never starts the GitHub CLI: its sign-in is known only from the last check that asked it.
                 status = github_account.shared_github_status()
                 state = status.state
-                if state == "configured_unchecked" and getattr(status, "source", "") == "github_cli":
+                if github_account.no_account(status):
+                    state = "not_configured"
+                elif state == "configured_unchecked" and getattr(status, "source", "") == "github_cli":
                     unchecked_cli = status.message  # "Check GitHub", not a guess either way.
             else:
-                state = read_account_auth(account=account)["state"]
+                auth = read_account_auth(account=account)
+                state = auth["state"]
+                # Only Row-Bot's own Microsoft app, and nobody signed in with it: Outlook is there to connect,
+                # not one of the person's apps or one they turned off (O1).
+                if state == "not_authenticated" and auth.get("app") == "row_bot":
+                    state = "not_configured"
         except Exception:
             logger.debug("Account %s state unavailable", account, exc_info=True)
             state = "unavailable"
@@ -102,8 +109,8 @@ def _accounts(only: str = "") -> list[dict]:
                           tools=tools, description={"github": "Lets Row-Bot work with GitHub for skills and Developer.",
                                                     "google": "Gmail and Calendar through your own Google sign-in.",
                                                     "x": "Read and post on X through your own app.",
-                                                    "microsoft": "Outlook mail and calendar through your own Microsoft "
-                                                                 "app."}[account]))
+                                                    "microsoft": "Outlook mail and calendar through your Microsoft "
+                                                                 "sign-in."}[account]))
     return found
 
 

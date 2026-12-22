@@ -7,6 +7,7 @@ import type {
   ComputerUseSnapshot,
 } from '../../api/types';
 import { clientError } from '../../api/errors';
+import { ComputerUseSetupCard } from '../settings/ComputerUseSetupLater';
 import { useClientSelector, useRuntime } from '../../runtime';
 import { AppLink } from '../../ui/app-link';
 import { IconButton, StatusDot } from '../../ui/primitives';
@@ -263,6 +264,7 @@ export function ComputerStep({
   send,
   onChange,
   onStopped,
+  onSetupDone,
 }: {
   conversationId: string;
   snapshot: ComputerUseSnapshot | null;
@@ -278,6 +280,8 @@ export function ComputerStep({
   ) => Promise<ComputerUseReceipt>;
   onChange: (snapshot: ComputerUseSnapshot) => void;
   onStopped: () => void;
+  /** Setup finished in this step: the chat carries on with the request. */
+  onSetupDone?: () => void;
 }) {
   const picture = useComputerPicture(conversationId, snapshot, loadPreview);
   const [busy, setBusy] = useState(false);
@@ -303,9 +307,15 @@ export function ComputerStep({
     }
   }
 
-  if (snapshot?.problem && !snapshot.active)
+  if (snapshot?.problem && !snapshot.active) {
+    // Setup that isn't finished is the setup's own steps here, not an error to go and fix (CU-MAC-GRANTS).
+    const setup = Boolean(snapshot.problem.setup);
     return (
-      <section className="browser-step computer-step" data-state="problem">
+      <section
+        className="browser-step computer-step"
+        data-state="problem"
+        data-setup={setup || undefined}
+      >
         <span className="browser-thumb computer-thumb" aria-hidden>
           <span className="browser-thumb-empty computer-problem-icon">
             <TriangleAlert size={20} />
@@ -313,16 +323,31 @@ export function ComputerStep({
         </span>
         <div className="browser-step-words" role="alert">
           <span className="browser-step-title">{snapshot.problem.message}</span>
-          <span className="computer-step-fix">{snapshot.problem.fix}</span>
-          {snapshot.problem.fix.includes('Settings') && (
+          {setup ? (
+            <span className="computer-step-fix">
+              Only you can do these steps, here or in Settings › System.
+            </span>
+          ) : (
+            <span className="computer-step-fix">{snapshot.problem.fix}</span>
+          )}
+          {!setup && snapshot.problem.fix.includes('Settings') && (
             <AppLink className="browser-step-open" to={SETTINGS}>
               <Settings2 size={14} aria-hidden />
               Open computer use settings
             </AppLink>
           )}
         </div>
+        {setup && (
+          <div className="computer-step-setup">
+            <ComputerUseSetupCard
+              conversationId={conversationId}
+              onDone={onSetupDone}
+            />
+          </div>
+        )}
       </section>
     );
+  }
 
   const active = Boolean(snapshot?.active);
   if (!active || !snapshot)

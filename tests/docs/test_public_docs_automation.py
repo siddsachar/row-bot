@@ -68,6 +68,7 @@ def test_public_docs_inventory_has_core_sections() -> None:
         for row in controls
     )
     assert inventory["cli_options"]
+    assert "SUPPRESS" not in {row["default"] for row in inventory["cli_options"]}
     assert inventory["environment"]
 
 

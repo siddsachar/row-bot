@@ -123,7 +123,7 @@ export function plainSnippet(text: string): string {
     .replace(/```[a-z]*|`/gi, '')
     .replace(/(\*\*|__|~~)/g, '')
     .replace(/^\s*(#{1,6}|>|[-*+]|\d+\.)\s+/gm, '')
-    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/\[([^\]]*)\]\([^()]*(?:\([^()]*\)[^()]*)*\)/g, '$1')
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -246,7 +246,12 @@ export default function CommandPalette({
   /** After an action done in place (an appearance change), and phone Search's back arrow. */
   onClose?: () => void;
 }) {
-  const state = useClientState();
+  const state = useClientState(
+    'conversations',
+    'handshake',
+    'search',
+    'searching',
+  );
   const { controller } = useRuntime();
   const theme = useOptionalTheme();
   const [query, setQuery] = useState('');
@@ -284,7 +289,7 @@ export default function CommandPalette({
       return;
     }
     const timer = window.setTimeout(
-      () => void controller.searchLibrary(trimmed).catch(() => undefined),
+      () => void controller.searchAllChats(trimmed).catch(() => undefined),
       220,
     );
     return () => window.clearTimeout(timer);
@@ -811,7 +816,9 @@ export default function CommandPalette({
               ? 'Searching history…'
               : readingSettings
                 ? 'Reading your settings…'
-                : `No results for “${trimmed}”.`}
+                : state.search?.has_more
+                  ? `Nothing in your newest chats for “${trimmed}”. Try the conversation library for older ones.`
+                  : `No results for “${trimmed}”.`}
           </p>
         )}
       </div>

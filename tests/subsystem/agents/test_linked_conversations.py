@@ -30,8 +30,8 @@ def linked(platform, monkeypatch):  # noqa: F811
     with sqlite3.connect(threads.DB_PATH) as connection:
         connection.execute("UPDATE thread_meta SET model_override='fixture/model'")
     current = {"origin": linked_conversations.Origin("conversation-a", "turn-a", "conversation-a")}
+    linked_conversations.real_origin = linked_conversations.origin
     monkeypatch.setattr(linked_conversations, "origin", lambda: current["origin"])
-    linked_conversations._TURN_HOPS.clear()
     linked_conversations._STARTS.clear()
     linked_conversations.current = current
     return linked_conversations
@@ -81,6 +81,19 @@ def test_a_started_conversation_runs_its_first_turn_as_a_message_from_this_one(l
     assert "not from the person" in fake.prompts[0], "the model reads it fenced as another conversation's"
     assert platform.get_conversation(target)["started_from"] == "conversation-a"
     assert [link["state"] for link in linked.links("conversation-a")] == ["done"]
+
+
+def test_a_started_conversation_keeps_the_apps_this_one_switched_off(linked, platform):  # noqa: F811
+    from row_bot import threads
+
+    threads.set_thread_app("conversation-a", "app:gmail", False)
+    threads.set_thread_app("conversation-a", "mcp:calendar", False)
+    platform.stream_factory = Recording(reply("On it.")).stream
+
+    target = linked.start("Sort the inbox", "Sort my inbox.")["conversation_id"]
+    settle(platform, target)
+
+    assert sorted(threads.get_thread_apps_off(target)) == ["app:gmail", "mcp:calendar"]
 
 
 def test_a_started_conversation_can_answer_by_id_after_its_sender_is_renamed(linked, platform):  # noqa: F811
@@ -180,7 +193,7 @@ def test_a_turn_that_ends_before_its_start_is_recorded_answers_once(linked, plat
     assert len(fake.prompts) == 2, "conversation-b answered once and its reply woke the sender once"
 
 
-def test_a_busy_conversation_gets_the_message_after_its_turn(linked, platform, monkeypatch):  # noqa: F811
+def test_a_busy_conversation_gets_a_message_its_turn_did_not_reach_after_it(linked, platform, monkeypatch):  # noqa: F811
     fake = Recording(reply("Done."), reply("Good."))
     platform.stream_factory = fake.stream
     busy = {"conversation-b"}
@@ -189,7 +202,7 @@ def test_a_busy_conversation_gets_the_message_after_its_turn(linked, platform, m
                         lambda *given: ["turn"] if given and given[0] in busy else real_active(*given))
 
     sent = linked.send("conversation-b", "When you're free: check the build.")
-    assert "it's busy, so it gets the message when its current turn ends" in sent and fake.prompts == []
+    assert "it's busy, so it reads the message at its next step" in sent and fake.prompts == []
 
     busy.clear()  # The person's turn there ended.
     linked.after_turn("conversation-b", generation_id="", status="completed", reply="")
@@ -205,7 +218,8 @@ def test_a_chain_asks_the_person_to_keep_going_after_ten_messages(linked, platfo
     monkeypatch.setattr(approval_gate, "person_approval",
                         lambda payload, **_: asked.append(payload) or (answer["value"], ""))
     platform.stream_factory = Recording(reply("Okay."), reply("Thanks.")).stream
-    linked._TURN_HOPS["turn-a"] = linked.MAX_HOPS
+    linked._insert(source_id="conversation-b", target_id="conversation-a", kind="message", status="done",
+                   message="Your turn.", hops=linked.MAX_HOPS, generation_id="turn-a")
 
     refused = linked.send("conversation-b", "And again.")
     assert refused.startswith("Not sent: the person said to stop") and asked[0]["question"] == "Keep going?"
@@ -215,14 +229,104 @@ def test_a_chain_asks_the_person_to_keep_going_after_ten_messages(linked, platfo
     settle(platform, "conversation-b", "conversation-a")
 
 
-def test_a_turn_starts_at_most_three_conversations_and_proposes_the_rest(linked, platform):  # noqa: F811
-    platform.stream_factory = Recording(*(reply(f"Started {n}.") for n in range(3))).stream
-    started = [linked.start(f"Task {n}", f"Do task {n}.")["conversation_id"] for n in range(3)]
+@pytest.fixture
+def long_chain(linked, platform, monkeypatch):  # noqa: F811
+    """conversation-b's eleventh message in a row, in the Agent's real graph and a real turn of conversation-a, which
+    pauses at "Keep going?": its waiting cards, as a function."""
+    from row_bot import agent, threads
+    from row_bot.tools.linked_conversations_tool import LinkedConversationsTool
+    from tests.helpers.learning_turns import AgentTurns, ScriptedModel, asks, call, says
+
+    monkeypatch.setattr(linked, "origin", linked.real_origin)
+    tools = [tool for tool in LinkedConversationsTool().as_langchain_tools() if tool.name == "conversation_send"]
+    model = ScriptedModel(responses=[asks(call("conversation_send", "c1", conversation="conversation-b",
+                                               message="And again.", reply=False)), says("That's where it stands."),
+                                     says("Okay."), says("Okay.")], seen=[])
+    AgentTurns(monkeypatch, model, tools, thread_id="conversation-a")
+    threads._set_thread_model_override("conversation-a", "fixture/model")
+    platform.stream_factory, platform.resume_factory = agent.stream_agent, agent.resume_stream_agent
+    linked._insert(source_id="conversation-b", target_id="conversation-a", kind="message", status="queued",
+                   message="Your turn.", hops=linked.MAX_HOPS, reply_expected=1)
+
+    def waits() -> list[str]:
+        from row_bot.tasks import _get_conn
+
+        for handle in platform.registry.active("conversation-a"):
+            assert handle.producer_done.wait(10)
+        with _get_conn() as conn:
+            return [str(row[0]) for row in conn.execute(
+                "SELECT id FROM approval_requests WHERE source_thread_id = 'conversation-a' AND status = 'pending'")]
+
+    assert linked._deliver("conversation-a")
+    return waits
+
+
+def said(platform, conversation_id: str) -> list[str]:  # noqa: F811
+    return [block["text"] for row in rows(platform, conversation_id) for block in row["blocks"] if block.get("text")]
+
+
+@pytest.mark.parametrize("approved", [True, False])
+def test_the_persons_answer_to_a_long_chain_holds_when_the_turn_goes_on_and_its_reply_goes_back(
+        linked, platform, long_chain, approved):  # noqa: F811
+    [asked] = long_chain()
+    platform._resolve_approval(asked, {"decision": "approve" if approved else "reject"})
+    assert not long_chain(), "one answer, one card"
+    settle(platform, "conversation-a", "conversation-b")
+
+    got = said(platform, "conversation-b")
+    assert any("And again." in text for text in got) is approved
+    assert any("That's where it stands." in text for text in got), "its answer still goes back to who asked"
+
+
+@pytest.mark.parametrize("ends", ["stop", "a day without an answer"])
+def test_a_paused_turn_that_never_goes_on_ends_its_message_and_the_next_one_is_delivered(
+        linked, platform, long_chain, ends):  # noqa: F811
+    from datetime import datetime, timedelta
+
+    assert long_chain()
+    linked._insert(source_id="conversation-b", target_id="conversation-a", kind="message", status="queued",
+                   message="Something else.", hops=1, reply_expected=0)
+    if ends == "stop":
+        platform.stop_conversation("conversation-a")
+    else:
+        platform.withdraw_stale_approvals(datetime.now() + timedelta(days=2))
+    settle(platform, "conversation-a", "conversation-b")
+
+    assert not long_chain()
+    assert any("Something else." in text for text in said(platform, "conversation-a"))
+    assert not any("And again." in text for text in said(platform, "conversation-b"))
+
+
+def test_an_answer_whose_turn_could_not_start_can_be_given_again_and_the_chain_holds(
+        linked, platform, long_chain, monkeypatch):  # noqa: F811
+    from row_bot.application.client_platform import ClientPlatformError
+
+    [asked] = long_chain()
+    admit = platform.admit_execution
+
+    def full(*_args, **_kwargs):
+        monkeypatch.setattr(platform, "admit_execution", admit)
+        raise ClientPlatformError("dependency_unavailable")
+
+    monkeypatch.setattr(platform, "admit_execution", full)
+    with pytest.raises(ClientPlatformError):
+        platform._resolve_approval(asked, {"decision": "approve"})
+    assert long_chain() == [asked], "the answer wasn't used, so the card still waits"
+
+    platform._resolve_approval(asked, {"decision": "reject"})
+    settle(platform, "conversation-a", "conversation-b")
+    assert not any("And again." in text for text in said(platform, "conversation-b")), "only the answer used counts"
+    assert any("That's where it stands." in text for text in said(platform, "conversation-b"))
+
+
+def test_a_turn_starts_at_most_five_conversations_and_proposes_the_rest(linked, platform):  # noqa: F811
+    platform.stream_factory = Recording(*(reply(f"Started {n}.") for n in range(5))).stream
+    started = [linked.start(f"Task {n}", f"Do task {n}.", report=False)["conversation_id"] for n in range(5)]
     settle(platform, *started)
 
-    with pytest.raises(linked.LinkError, match="at most 3"):
-        linked.start("Task 4", "Do task 4.")
-    proposal = linked.start("Task 4", "Do task 4.", propose=True)
+    with pytest.raises(linked.LinkError, match="at most 5"):
+        linked.start("Task 6", "Do task 6.")
+    proposal = linked.start("Task 6", "Do task 6.", propose=True)
     assert (proposal["proposed"], proposal["state"], proposal["conversation_id"]) == (True, "proposed", None)
 
 

@@ -6,11 +6,14 @@ import type {
 } from '../../api/types';
 import {
   buildTranscript,
+  carriedOnAfterSetup,
   foldLive,
   keepUnchanged,
   liveMedia,
   liveTurn,
   tracedMedia,
+  turnBegins,
+  withoutSavedAbove,
   type TranscriptItem,
 } from './transcript-model';
 import { defaultDownloadName } from './MediaPreview';
@@ -171,6 +174,36 @@ describe('a turn of several steps', () => {
     expect(live.all).toHaveLength(4);
   });
 
+  it('shows a message Row-Bot has just read where it read it, what follows below', () => {
+    const run = new LiveRun();
+    run.say('s1', 'First, a video of the sign-up flow.');
+    run.call('s1', 'c1', 'generate_video');
+    run.done('s1', 'c1', 'generate_video');
+    revision += 1;
+    const sent: TranscriptRow = {
+      id: 'user:submission:u2',
+      role: 'user',
+      blocks: [{ type: 'text', text: 'Make it blue.' }],
+      mid_turn: true,
+      render_revision: String(revision),
+    };
+    run.rows = [...run.rows, sent];
+    const before = [
+      'text: Make the sign-up videos.',
+      'text: First, a video of the sign-up flow.',
+      'step: generate_video',
+      'text: Make it blue.',
+    ];
+    expect(reading(run.items())).toEqual(before);
+    run.say('s2', 'Blue it is.');
+    run.call('s2', 'c2', 'generate_image');
+    run.done('s2', 'c2', 'generate_image');
+    const after = [...before, 'text: Blue it is.', 'step: generate_image'];
+    expect(reading(run.items())).toEqual(after);
+    // It began no turn: a step still running before or after it is this turn's.
+    expect(turnBegins(run.rows)).toBe(0);
+  });
+
   it('shows each picture or video once, live and once the steps settle (B22)', () => {
     const run = threeSteps();
     const items = run.items();
@@ -190,16 +223,21 @@ describe('a turn of several steps', () => {
       record('media.available', {
         media_ref: 'loose',
         mime_type: 'image/png',
+        width: 1024,
+        height: 768,
       }),
     );
+    // With its size, so its place is kept while it loads.
     expect(
       liveMedia(
         run.activity,
         new Set(
           run.items().flatMap((item) => item.media.map((m) => m.reference)),
         ),
-      ).map((media) => media.reference),
-    ).toEqual(['loose']);
+      ),
+    ).toEqual([
+      { reference: 'loose', mime: 'image/png', width: 1024, height: 768 },
+    ]);
   });
 
   it('names a picture from the prompt it was made from, live and after a reload (T9)', () => {
@@ -231,6 +269,8 @@ describe('a turn of several steps', () => {
                   media_ref: 'named',
                   mime_type: 'image/png',
                   prompt: 'A lighthouse at dawn',
+                  width: 1024,
+                  height: 768,
                 },
               ],
             },
@@ -238,7 +278,11 @@ describe('a turn of several steps', () => {
         ],
       } as unknown as TranscriptTraceGroup,
     ]);
-    expect(settled[0].caption).toBe('A lighthouse at dawn');
+    expect(settled[0]).toMatchObject({
+      caption: 'A lighthouse at dawn',
+      width: 1024,
+      height: 768,
+    });
   });
 
   it('reads the same after a reload as it did live', () => {
@@ -449,6 +493,34 @@ describe('a turn of several steps', () => {
       'step: computer_activity',
       'text: Now the last page.',
     ]);
+  });
+
+  it('draws no step again that is saved above the rows shown', () => {
+    const run = new LiveRun();
+    for (const step of ['1', '2', '3', '4']) {
+      run.call(`s${step}`, `c${step}`, 'computer_activity');
+      run.done(`s${step}`, `c${step}`, 'computer_activity', {
+        media: [`image-${step}`],
+      });
+    }
+    run.call('s5', 'c5', 'computer_activity');
+    // The newest rows begin at the third step; the fourth is not saved yet, and the fifth still runs.
+    const rows: TranscriptRow[] = [
+      {
+        id: 'assistant:checkpoint:m3',
+        role: 'assistant',
+        blocks: [],
+        traces: [savedTrace('c3', 'computer_activity', undefined)],
+      },
+    ];
+    const live = withoutSavedAbove(rows, run.activity);
+    const steps = liveTurn(rows, live).all.map((group) => group.items[0]);
+    expect(steps.map((item) => item.call_id)).toEqual(['c4', 'c5']);
+    expect(
+      liveMedia(live, new Set(['image-3'])).map((media) => media.reference),
+    ).toEqual(['image-4']);
+    // Nothing saved yet: every step is live.
+    expect(withoutSavedAbove([user], run.activity)).toBe(run.activity);
   });
 
   it('leaves a turn with no finished live step as it is', () => {
@@ -837,4 +909,21 @@ describe('a tool result whose step is in an older part of a long chat (V6)', () 
       reply.id,
     ]);
   });
+});
+
+it('knows when Row-Bot carried a chat on after its computer use setup card', () => {
+  const item = (row: Partial<TranscriptRow>, card = false) =>
+    ({
+      row: { ...user, ...row },
+      cards: card ? [{ kind: 'computer_use', callId: 'call-1' }] : [],
+    }) as unknown as TranscriptItem;
+  const asked = item({ id: 'u1' });
+  const card = item({ id: 'a1', role: 'assistant' }, true);
+  const carried = item({ id: 'u2', note: 'continuation' });
+  expect(carriedOnAfterSetup([asked, card])).toBe(false);
+  expect(carriedOnAfterSetup([asked, card, item({ id: 'u2' })])).toBe(false);
+  expect(carriedOnAfterSetup([asked, card, carried])).toBe(true);
+  // A note with no card, or from before the card: nothing was carried on from setup.
+  expect(carriedOnAfterSetup([asked, carried])).toBe(false);
+  expect(carriedOnAfterSetup([carried, card])).toBe(false);
 });

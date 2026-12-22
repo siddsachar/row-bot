@@ -30,8 +30,10 @@ _BUDDY_STATIC_DIR = _DATA_DIR / "buddy"
 _USER_PACKS_DIR = _BUDDY_STATIC_DIR / "packs"
 
 LIVING_RUNTIME = "living"
+#: The Minimal look: an orb drawn by the client, no art; its pack holds only a still for previews.
+ORB_RUNTIME = "orb"
 LEGACY_RUNTIMES = frozenset({"generated_still", "generated_motion_pack"})
-RUNTIMES = frozenset({LIVING_RUNTIME, *LEGACY_RUNTIMES})
+RUNTIMES = frozenset({LIVING_RUNTIME, ORB_RUNTIME, *LEGACY_RUNTIMES})
 _ID_CHARACTERS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_")
 
 
@@ -51,7 +53,7 @@ class BuddyPack:
 
     @property
     def derived(self) -> bool:
-        return self.runtime != LIVING_RUNTIME
+        return self.runtime in LEGACY_RUNTIMES
 
 
 def _load_manifest(path: pathlib.Path, *, strict_root: pathlib.Path | None = None) -> dict[str, Any]:
@@ -220,7 +222,7 @@ def validate_buddy_pack(pack: BuddyPack) -> BuddyPack:
     problems: list[str] = []
     if not _usable(pack.preview_path):
         problems.append("still image is missing or empty")
-    if not pack.derived:
+    if pack.runtime == LIVING_RUNTIME:
         if not _usable(pack.art_path):
             problems.append("art is missing or empty")
         if not _usable(pack.rig_path):

@@ -6,6 +6,23 @@ export function sizeWords(bytes: number): string {
   return `${Math.max(1, Math.round(bytes / 1_000_000))} MB`;
 }
 
+/** Row-Bot's download while it runs ("Downloading a model · 43%") or once it is there ("… is ready"), else undefined. */
+export function downloadProgressWords(
+  view: LocalModelRuntimeView | null | undefined,
+): string | undefined {
+  if (!view || view.state === 'unavailable') return undefined;
+  if (view.state === 'downloading' && view.download) {
+    const share = view.download.total_bytes
+      ? Math.floor((view.download.done_bytes / view.download.total_bytes) * 100)
+      : 0;
+    return `Downloading a model · ${share}%`;
+  }
+  const ready = view.models.find((model) => model.installed);
+  return ready && view.build_installed
+    ? `${modelLabel(ready)} is ready`
+    : undefined;
+}
+
 /** What a smaller model of the generation before says about itself. */
 export const OLDER_NOTE =
   'A smaller model for this computer (older generation). For long tasks use a larger model or a provider.';
@@ -102,6 +119,43 @@ export function remainingWords(
   if (seconds < 3600) return `about ${Math.round(seconds / 60)} min`;
   const hours = seconds / 3600;
   return `about ${hours < 10 ? hours.toFixed(1) : Math.round(hours)} h`;
+}
+
+/** A typical home connection (100 Mbit/s), for a download's time before its own speed is known. */
+export const TYPICAL_BYTES_PER_SECOND = 12_500_000;
+
+/**
+ * "about 24 min": how long a download takes at the speed this computer last
+ * downloaded at, else on a typical home connection.
+ */
+export function downloadTimeWords(bytes: number, speed: number | null): string {
+  return remainingWords(
+    bytes,
+    speed && speed > 0 ? speed : TYPICAL_BYTES_PER_SECOND,
+  );
+}
+
+/**
+ * A quicker first download beside a large recommendation (launch P1-4): the
+ * largest smaller model that fits the card, when the recommendation is a
+ * Qwen3.8 27B build. None when the person chose a model themselves.
+ */
+export function quickStartModel(
+  view: LocalModelRuntimeView,
+  offered: LocalModelOption | null,
+): LocalModelOption | null {
+  if (!offered || offered.older || offered.installed) return null;
+  return (
+    view.models
+      .filter(
+        (model) =>
+          model.older &&
+          model.fit === 'gpu' &&
+          !model.installed &&
+          model.download_bytes < offered.download_bytes,
+      )
+      .sort((a, b) => b.download_bytes - a.download_bytes)[0] ?? null
+  );
 }
 
 /**

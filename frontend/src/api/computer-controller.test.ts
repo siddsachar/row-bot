@@ -149,3 +149,38 @@ it('reads the step and its picture, and posts Stop, on the computer routes', asy
     (calls[2].init.headers as Record<string, string>)['Idempotency-Key'],
   ).toBe(command.command_id);
 });
+
+it("Buddy's stage and pill windows open no live-updates stream, even when shown again", async () => {
+  class Watched extends ComputerTransport {
+    opened = 0;
+    observeLive = (signal: AbortSignal) => {
+      this.opened += 1;
+      return (async function* () {
+        await new Promise((resolve) =>
+          signal.addEventListener('abort', resolve),
+        );
+        yield* [];
+      })();
+    };
+  }
+  const main = new Watched();
+  const app = new ClientController(main);
+  clients.push(app);
+  await app.start();
+  await vi.waitFor(() => expect(main.opened).toBe(1));
+
+  const quiet = new Watched();
+  const pill = new ClientController(quiet);
+  clients.push(pill);
+  pill.withoutLiveUpdates();
+  await pill.start();
+  pill.setVisible(false);
+  pill.setVisible(true);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(quiet.opened).toBe(0);
+  // Its Stop still goes.
+  expect(
+    (await pill.computerUseCommand('conversation-a', 'computer_use.stop'))
+      .status,
+  ).toBe('completed');
+});

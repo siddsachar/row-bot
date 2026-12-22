@@ -1,4 +1,4 @@
-import { useEffect, useState, type ComponentProps } from 'react';
+import { useCallback, useEffect, useState, type ComponentProps } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import {
   CircleStop,
@@ -10,8 +10,13 @@ import {
   Trash2,
   Wrench,
 } from 'lucide-react';
-import type { LocalModelRuntimeView, ProviderLiveCard } from '../../api/types';
+import type {
+  LocalModelRuntimeView,
+  LocalServersSnapshot,
+  ProviderLiveCard,
+} from '../../api/types';
 import { clientError } from '../../api/errors';
+import { usePlace } from '../../api/place';
 import type { ClientController } from '../../api/controller';
 import { useOverlay } from '../../ui/overlays';
 import { Button, IconButton } from '../../ui/primitives';
@@ -20,6 +25,7 @@ import { providerSheetPath } from '../shell/model-choices';
 import { LocalModelSettingsButton } from './LocalModelSheet';
 import LocalWays from './LocalWays';
 import RunOnThisComputer from './RunOnThisComputer';
+import { DOCKER_COMPUTER, useInDocker } from './useInDocker';
 import { useLocalModelRuntime } from './useLocalModelRuntime';
 import { modelLabel, readsWords, repairWords, sizeWords } from './words';
 import { shownInLocal } from './local-cards';
@@ -50,14 +56,17 @@ function statusWords(view: LocalModelRuntimeView): {
   return { tone: 'neutral', text: `Nothing ready yet · ${disk}` };
 }
 
-/** The connected runtimes on this computer (Ollama, LM Studio, vLLM, llama.cpp servers), read once. */
-function useLocalRuntimes(controller: ClientController) {
+/** The connected runtimes on this computer (Ollama, LM Studio, vLLM, llama.cpp servers): read once, and after connecting one. */
+function useLocalRuntimes(controller: ClientController, reads: number) {
   const [cards, setCards] = useState<ProviderLiveCard[] | null>(null);
   useEffect(() => {
     let stopped = false;
     void (async () => {
       try {
-        const snapshot = await controller.liveProviderStatus();
+        const snapshot = await controller.liveProviderStatus(
+          undefined,
+          reads === 0,
+        );
         if (!stopped && snapshot) setCards(snapshot.providers);
       } catch {
         /* Shown once they can be read. */
@@ -66,14 +75,33 @@ function useLocalRuntimes(controller: ClientController) {
     return () => {
       stopped = true;
     };
-  }, [controller]);
+  }, [controller, reads]);
   return cards?.filter(shownInLocal);
+}
+
+type FoundServer = LocalServersSnapshot['servers'][number];
+
+/** The model servers answering now, as setup finds them: asked when Add opens, never by itself. */
+function useFoundServers(controller: ClientController, asked: boolean) {
+  const [servers, setServers] = useState<FoundServer[]>([]);
+  const read = useCallback(async () => {
+    try {
+      setServers((await controller.localServers?.())?.servers ?? []);
+    } catch {
+      setServers([]);
+    }
+  }, [controller]);
+  useEffect(() => {
+    if (asked) void read();
+  }, [asked, read]);
+  return { servers, read };
 }
 
 /**
  * Settings › Models › Local: every way models run on this computer, as equal
  * rows. Connected runtimes are listed with their models; Row-Bot's own
- * download is one entry, with Stop, Repair and Remove. Add offers every way.
+ * download is one entry, with Stop, Repair and Remove. Add offers every way
+ * not already listed.
  */
 export default function LocalModelsSettings({
   controller,
@@ -81,8 +109,12 @@ export default function LocalModelsSettings({
   controller: ClientController;
 }) {
   const overlay = useOverlay();
+  const place = usePlace();
+  // In Docker, model servers run on the computer around the container.
+  const inDocker = useInDocker(controller);
   const local = useLocalModelRuntime(true, 0, controller);
-  const runtimes = useLocalRuntimes(controller);
+  const [reads, setReads] = useState(0);
+  const runtimes = useLocalRuntimes(controller, reads);
   // Add a provider › Download with Row-Bot lands here with its row open (G13).
   const asked = useLocation().hash === '#download-with-row-bot';
   const [adding, setAdding] = useState(asked);
@@ -97,8 +129,11 @@ export default function LocalModelsSettings({
       setWay('row_bot');
     }
   }
+  // Row-Bot's download, once set up, adds its models from its own card (S7 review).
+  const [choosing, setChoosing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  const found = useFoundServers(controller, adding);
   const view = local.view;
   if (!view && !runtimes) return null;
   const downloaded = view?.models.filter((model) => model.installed) ?? [];
@@ -109,6 +144,14 @@ export default function LocalModelsSettings({
       view.state === 'downloading' ||
       view.state === 'failed' ||
       view.disk_bytes > 0);
+  // Set up here, it has its own card, so + doesn't offer it again (S7 review).
+  const ownCard = managedShown && here;
+  // Add a provider › Download with Row-Bot opens that card's chooser instead.
+  if (ownCard && adding && way === 'row_bot') {
+    setAdding(false);
+    setWay(undefined);
+    setChoosing(true);
+  }
 
   async function act(
     run: () => Promise<LocalModelRuntimeView | null | undefined>,
@@ -126,6 +169,34 @@ export default function LocalModelsSettings({
       setBusy(false);
     }
   }
+
+  async function connect(server: FoundServer) {
+    setBusy(true);
+    setMessage(null);
+    try {
+      await controller.connectLocalServer(server.kind, server.port);
+      setMessage(`${server.label} is connected.`);
+      setReads((count) => count + 1);
+      await found.read();
+    } catch (cause) {
+      setMessage(clientError(cause).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  // A server already connected is listed above.
+  const running = Object.fromEntries(
+    found.servers
+      .filter((server) => !server.provider_id)
+      .map((server) => [
+        server.kind,
+        {
+          status: `Running on port ${server.port} · ${server.models.length} model${server.models.length === 1 ? '' : 's'}`,
+          busy,
+          connect: () => void connect(server),
+        },
+      ]),
+  );
 
   const freed = (next: LocalModelRuntimeView) =>
     next.freed_bytes
@@ -175,6 +246,14 @@ export default function LocalModelsSettings({
       control={
         here && (
           <span className="local-model-settings-actions">
+            <IconButton
+              label="Add a model"
+              pressed={choosing}
+              disabled={busy || view.state === 'downloading'}
+              onClick={() => setChoosing((open) => !open)}
+            >
+              <Plus size={16} aria-hidden />
+            </IconButton>
             {view.state === 'running' && (
               <IconButton
                 label="Stop the model now (it starts again when a chat needs it)"
@@ -285,10 +364,15 @@ export default function LocalModelsSettings({
           ))}
         </ul>
       )}
-      {view.state === 'downloading' && here && (
-        <div className="local-model-settings-add">
+      {(view.state === 'downloading' || choosing) && here && (
+        <div
+          className="local-model-settings-add"
+          // Add a provider › Download with Row-Bot lands here once it is set up.
+          data-setting-anchor={adding ? undefined : 'download-with-row-bot'}
+        >
           <RunOnThisComputer
             controller={controller}
+            choose={choosing}
             view={view}
             speed={local.speed}
             update={local.update}
@@ -302,7 +386,7 @@ export default function LocalModelsSettings({
     <SettingsGroup
       title="Local"
       anchor="local-models"
-      note="Models that run on this computer: private and free."
+      note={`Models that run ${inDocker ? `on ${DOCKER_COMPUTER}` : place.on}: private and free.`}
       meta={
         <IconButton
           label="Add a way to run models locally"
@@ -321,7 +405,9 @@ export default function LocalModelsSettings({
             // What is on the computer; the Catalog counts what is ready.
             card.model_count != null
               ? `${card.model_count} installed`
-              : 'On this computer'
+              : inDocker
+                ? `On ${DOCKER_COMPUTER}`
+                : `On ${place.again}`
           }
           icon={<Server size={16} aria-hidden />}
           tone="neutral"
@@ -364,6 +450,15 @@ export default function LocalModelsSettings({
         >
           <LocalWays
             {...(way !== undefined && { open: way, onOpen: setWay })}
+            // Ollama and Row-Bot's download are one runtime each: listed above,
+            // they aren't offered again (S7). A model server can be added again.
+            leaveOut={[
+              ...(runtimes?.some((card) => card.provider_id === 'ollama')
+                ? (['ollama'] as const)
+                : []),
+              ...(ownCard ? (['row_bot'] as const) : []),
+            ]}
+            running={running}
             download={
               <RunOnThisComputer
                 controller={controller}

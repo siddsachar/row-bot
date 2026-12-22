@@ -6,7 +6,9 @@ import {
   screenshot,
   test,
 } from './evidence';
-import { clickNewChat } from './unified-helpers';
+import { existsSync, readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { blockFixtureServiceWorkers, clickNewChat } from './unified-helpers';
 
 // Phase 10 (decisions 9 and 10): until a default model exists, Row-Bot opens
 // one question, "How should Row-Bot think?". The fixture makes the profile
@@ -46,6 +48,66 @@ async function expectHome(page: Page) {
 
 test.afterEach(async ({ page }) => {
   await fixture(page, '/__p10_fixture/first-run/restore');
+});
+
+/**
+ * Review shots (desktop 1280x900 and phone 375x812, light and dark), only on
+ * a machine where `.tmp/e1-screens.flag` names their folder.
+ */
+async function reviewShots(page: Page, name: string) {
+  const flag = fileURLToPath(
+    new URL('../../../.tmp/e1-screens.flag', import.meta.url),
+  );
+  const folder = existsSync(flag) ? readFileSync(flag, 'utf8').trim() : '';
+  if (!folder) return;
+  for (const [size, width, height] of [
+    ['desktop', 1280, 900],
+    ['phone', 375, 812],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    for (const scheme of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme: scheme });
+      await page.waitForTimeout(150);
+      await page.screenshot({
+        path: `${folder}/${name}-${size}-${scheme}.png`,
+        animations: 'disabled',
+      });
+    }
+  }
+  await page.emulateMedia({ colorScheme: null });
+}
+
+test('a window that can only look says so before the choices, with the step that signs one in (P1-5)', async ({
+  page,
+}, testInfo) => {
+  // The handshake a tab gets when it wasn't opened with the one-time sign-in.
+  await blockFixtureServiceWorkers(page.context());
+  await page.route('**/api/v1/handshake', async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({
+      response,
+      json: { ...(await response.json()), may_act: false },
+    });
+  });
+  await openFresh(page);
+  const note = page.getByRole('note').filter({
+    hasText: 'This window can only look.',
+  });
+  await expect(note).toContainText(
+    /To download a model or sign in, (open Row-Bot from the Start menu|open Row-Bot from Applications|run row-bot in a terminal)/,
+  );
+  const choices = page.getByRole('group', {
+    name: 'How should Row-Bot think?',
+  });
+  const [noteBox, choicesBox] = [
+    await note.boundingBox(),
+    await choices.boundingBox(),
+  ];
+  expect(noteBox!.y).toBeLessThan(choicesBox!.y);
+  await screenshot(page, testInfo, 'view-only-setup-note');
+  await accessibility(page, testInfo, 'view-only-setup-note-axe');
+  await assertNoOverflow(page);
+  await reviewShots(page, 'view-only-setup-note');
 });
 
 test('no runtime yet: Setup opens, Ollama appears by itself, the pick becomes the default', async ({

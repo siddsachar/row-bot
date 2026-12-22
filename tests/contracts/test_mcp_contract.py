@@ -117,8 +117,8 @@ def test_tool_classification_weighs_annotations_then_names_then_descriptions(nam
     assert is_destructive_tool(name, description, tool) is high_impact
 
 
-def _stdio_launch_environment(monkeypatch, cfg: dict) -> dict[str, str]:
-    """The environment a stdio server would start with, captured instead of starting it."""
+def _stdio_launch(monkeypatch, cfg: dict, name: str = "fixture"):
+    """What a stdio server would start with, captured instead of starting it."""
     import asyncio
     from contextlib import asynccontextmanager
 
@@ -147,14 +147,38 @@ def _stdio_launch_environment(monkeypatch, cfg: dict) -> dict[str, str]:
 
     monkeypatch.setattr(runtime, "stdio_client", stdio)
     monkeypatch.setattr(runtime, "ClientSession", Session)
-    server = runtime.McpServerRuntime("fixture", {"command": "fixture-server", **cfg})
+    server = runtime.McpServerRuntime(name, {"command": "fixture-server", **cfg})
 
     async def connect():
         await server._connect()
         await server.exit_stack.aclose()
 
     asyncio.run(connect())
-    return dict(captured[0].env)
+    return captured[0]
+
+
+def _stdio_launch_environment(monkeypatch, cfg: dict) -> dict[str, str]:
+    return dict(_stdio_launch(monkeypatch, cfg).env)
+
+
+def test_a_stdio_server_without_a_folder_starts_in_one_of_its_own(monkeypatch, tmp_path) -> None:
+    """Not inside the install, and not the home folder: "." would then hand a server every file in it."""
+    from pathlib import Path
+
+    def no_home():
+        raise RuntimeError("Could not determine home directory.")
+
+    data = tmp_path / "data"
+    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(data))
+    monkeypatch.setattr(Path, "home", no_home)  # A service account can have none.
+    names = ["My files", "my-files", "../../escape", "文件", "ファイル", "n" * 300]
+    folders = [Path(_stdio_launch(monkeypatch, {}, name).cwd) for name in names]
+
+    assert all(folder.is_dir() and not any(folder.iterdir()) for folder in folders)
+    assert all(folder.resolve().is_relative_to(data.resolve()) and folder != data for folder in folders)
+    assert len(set(folders)) == len(names)  # Never shared, however alike the names.
+    assert Path(_stdio_launch(monkeypatch, {}, names[0]).cwd) == folders[0]  # The same one next time.
+    assert _stdio_launch(monkeypatch, {"cwd": str(tmp_path)}).cwd == str(tmp_path)  # A named one is kept.
 
 
 @pytest.fixture

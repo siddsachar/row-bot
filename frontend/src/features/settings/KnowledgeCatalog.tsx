@@ -36,6 +36,7 @@ export function SavedCatalog<P extends SavedPage>({
   description,
   initialPageSize,
   headless = false,
+  changes = 0,
 }: {
   title: string;
   noun: string;
@@ -49,6 +50,8 @@ export function SavedCatalog<P extends SavedPage>({
    * in the search row.
    */
   headless?: boolean;
+  /** Counts up when the saved items changed elsewhere: read again, keeping the rows on show meanwhile. */
+  changes?: number;
 }) {
   const [draft, setDraft] = useState('');
   const [selected, setSelected] = useState('');
@@ -63,6 +66,7 @@ export function SavedCatalog<P extends SavedPage>({
     initialPageSize ?? Number.MAX_SAFE_INTEGER,
   );
   const [reload, setReload] = useState(0);
+  const seenChanges = useRef(changes);
   const epoch = useRef(0);
   const more = useRef<AbortController | null>(null);
   const typing = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -74,11 +78,9 @@ export function SavedCatalog<P extends SavedPage>({
     const ticket = ++epoch.current;
     more.current?.abort();
     more.current = null;
-    setPage(null);
+    if (seenChanges.current === changes) setPage(null);
+    seenChanges.current = changes;
     setError('');
-    setStale(false);
-    setEarlierCount(0);
-    setVisibleLimit(initialPageSize ?? Number.MAX_SAFE_INTEGER);
     setLoading(true);
     setLoadingMore(false);
     load(
@@ -90,11 +92,15 @@ export function SavedCatalog<P extends SavedPage>({
       (value) => {
         if (!abort.signal.aborted && ticket === epoch.current) {
           setPage(value);
+          setStale(false);
+          setEarlierCount(0);
+          setVisibleLimit(initialPageSize ?? Number.MAX_SAFE_INTEGER);
           setLoading(false);
         }
       },
       (cause: unknown) => {
         if (!abort.signal.aborted && ticket === epoch.current) {
+          setPage(null);
           setError(clientError(cause).message);
           setLoading(false);
         }
@@ -104,7 +110,7 @@ export function SavedCatalog<P extends SavedPage>({
       abort.abort();
       more.current?.abort();
     };
-  }, [load, applied, reload, initialPageSize]);
+  }, [load, applied, reload, changes, initialPageSize]);
 
   async function loadMore() {
     if (!page || stale || more.current || page.availability !== 'available')
@@ -246,13 +252,13 @@ export function SavedCatalog<P extends SavedPage>({
           )}
         </form>
       )}
-      {loading && <Skeleton label={`Loading saved ${noun}`} />}
+      {loading && !page && <Skeleton label={`Loading saved ${noun}`} />}
       {error && (
         <ErrorState title={`${title} could not be loaded`}>{error}</ErrorState>
       )}
       {page?.availability === 'missing' && (
-        <EmptyState title={`No saved ${noun} store`}>
-          A saved library has not been created yet.
+        <EmptyState title={`No ${noun} yet`}>
+          What you add is listed here, for Row-Bot to search and answer from.
         </EmptyState>
       )}
       {page?.availability === 'unavailable' && (

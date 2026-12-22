@@ -2215,6 +2215,43 @@
       "title": "ConversationIncognitoCommand",
       "type": "object"
     },
+    "ConversationLinkContinueCommand": {
+      "additionalProperties": false,
+      "properties": {
+        "client_session_id": {
+          "format": "uuid",
+          "title": "Client Session Id",
+          "type": "string"
+        },
+        "command_id": {
+          "format": "uuid",
+          "title": "Command Id",
+          "type": "string"
+        },
+        "expected_revision": {
+          "pattern": "^(0|[1-9][0-9]{0,19})$",
+          "title": "Expected Revision",
+          "type": "string"
+        },
+        "payload": {
+          "$ref": "#/$defs/EmptyPayload"
+        },
+        "type": {
+          "const": "conversation.link.continue",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "command_id",
+        "client_session_id",
+        "expected_revision",
+        "type",
+        "payload"
+      ],
+      "title": "ConversationLinkContinueCommand",
+      "type": "object"
+    },
     "ConversationLinkDismissCommand": {
       "additionalProperties": false,
       "properties": {
@@ -2570,7 +2607,6 @@
           "enum": [
             "activate",
             "remove",
-            "dismiss",
             "reset"
           ],
           "title": "Action",
@@ -2580,12 +2616,6 @@
           "maxLength": 128,
           "minLength": 1,
           "title": "Composer Revision",
-          "type": "string"
-        },
-        "draft": {
-          "default": "",
-          "maxLength": 200000,
-          "title": "Draft",
           "type": "string"
         },
         "skill_id": {
@@ -8814,6 +8844,17 @@
     "SteerPayload": {
       "additionalProperties": false,
       "properties": {
+        "attachment_refs": {
+          "items": {
+            "maxLength": 256,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9:_-]+$",
+            "type": "string"
+          },
+          "maxItems": 32,
+          "title": "Attachment Refs",
+          "type": "array"
+        },
         "steering_id": {
           "format": "uuid",
           "title": "Steering Id",
@@ -11058,6 +11099,7 @@
       "conversation.delete": "#/$defs/ConversationDeleteCommand",
       "conversation.fork": "#/$defs/ConversationForkCommand",
       "conversation.incognito": "#/$defs/ConversationIncognitoCommand",
+      "conversation.link.continue": "#/$defs/ConversationLinkContinueCommand",
       "conversation.link.dismiss": "#/$defs/ConversationLinkDismissCommand",
       "conversation.link.start": "#/$defs/ConversationLinkStartCommand",
       "conversation.pin": "#/$defs/ConversationPinCommand",
@@ -11276,6 +11318,9 @@
     },
     {
       "$ref": "#/$defs/ConversationLinkDismissCommand"
+    },
+    {
+      "$ref": "#/$defs/ConversationLinkContinueCommand"
     },
     {
       "$ref": "#/$defs/MediaSaveCommand"

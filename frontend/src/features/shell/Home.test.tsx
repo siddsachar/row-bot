@@ -10,7 +10,7 @@ import {
 import { beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { learningSnapshot } from '../learning/test-data';
-import Home from './Home';
+import Home, { loadHomeTab } from './Home';
 
 const onboarding = (extra: Record<string, unknown> = {}) => ({
   schema_version: 1,
@@ -101,7 +101,7 @@ const mock = vi.hoisted(() => ({
     }[],
   },
   controller: {
-    selectConversation: vi.fn(),
+    showConversation: vi.fn(),
     onboardingCommand: vi.fn(),
     onboarding: vi.fn(),
     knowledgeGraph: vi.fn(),
@@ -300,7 +300,7 @@ it('keeps the old welcome, examples, and connection chrome out of Overview while
   fireEvent.click(
     within(recent).getByRole('button', { name: 'Open Design review' }),
   );
-  expect(mock.controller.selectConversation).toHaveBeenCalledWith('chat-a');
+  expect(mock.controller.showConversation).toHaveBeenCalledWith('chat-a');
   expect(location()).toBe('/conversations/chat-a');
   await waitFor(() =>
     expect(mock.controller.savedTasks).toHaveBeenCalledTimes(1),
@@ -329,7 +329,8 @@ it('never offers to continue a chat that was started and left empty', async () =
   );
 });
 
-it('uses the explicit one-shot workflow deep-link intent without persistent last-tab state', () => {
+it('uses the explicit one-shot workflow deep-link intent without persistent last-tab state', async () => {
+  await loadHomeTab('workflows');
   const { unmount } = show('/?tab=workflows');
   expect(screen.getByRole('tab', { name: 'Workflows' })).toHaveAttribute(
     'aria-selected',
@@ -428,7 +429,7 @@ it('starts a new chat from Overview through the shell’s New chat owner', async
   fireEvent.click(screen.getByRole('button', { name: 'Start chat' }));
   expect(onAsk).toHaveBeenCalledWith('Plan my week');
   // Overview itself never creates a conversation.
-  expect(mock.controller.selectConversation).not.toHaveBeenCalled();
+  expect(mock.controller.showConversation).not.toHaveBeenCalled();
 });
 
 it('opens New design and New code folder setup, and a new workflow’s editor', async () => {
@@ -1115,6 +1116,7 @@ it('shows the Learning tab at once on a reload while the Learning read is slow, 
     instance_id: 'server-a',
     client_session_id: 'session-b',
   };
+  await loadHomeTab('learning');
   const reloaded = show('/?tab=learning');
   expect(screen.getByRole('tab', { name: 'Learning' })).toHaveAttribute(
     'aria-selected',

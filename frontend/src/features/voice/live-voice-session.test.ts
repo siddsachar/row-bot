@@ -1,7 +1,8 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import type {
-  RealtimeOptions,
-  RealtimeRuntime,
+import {
+  startRealtimeRuntime,
+  type RealtimeOptions,
+  type RealtimeRuntime,
 } from '../../../../src/row_bot/voice/realtime_runtime.js';
 import type { VoiceSocket } from '../../api/types';
 import { LiveVoiceSession, projectEvent } from './live-voice-session';
@@ -45,7 +46,9 @@ function session(transport: 'openai_realtime' | 'gemini_live') {
     },
     ticket: vi.fn(async () => TICKET),
     stop: vi.fn(async () => undefined),
-    exchange: vi.fn(async () => 'v=0 host answer'),
+    exchange: vi.fn(
+      async (_sdp: string, _signal: AbortSignal) => 'v=0 host answer',
+    ),
     audio,
     startRuntime: runtime.start as never,
   };
@@ -71,7 +74,11 @@ it('OpenAI: the call starts once the socket is ready, its events go up the socke
   const options = runtime.options();
   expect(options.exchangeManaged).toBe(true);
   await options.exchange('v=0 offer', '');
-  expect(deps.exchange).toHaveBeenCalledWith('v=0 offer');
+  expect(deps.exchange).toHaveBeenCalledWith(
+    'v=0 offer',
+    expect.any(AbortSignal),
+  );
+  options.emit({ type: 'connected' });
   options.emit({
     type: 'transcript_final',
     text: 'Hello',
@@ -193,9 +200,13 @@ function speechLevel(value: number) {
   vi.stubGlobal(
     'AudioContext',
     class {
+      sampleRate = 48000;
       createAnalyser = () => ({
         fftSize: 4,
+        frequencyBinCount: 2,
+        context: this,
         getFloatTimeDomainData: (samples: Float32Array) => samples.fill(value),
+        getFloatFrequencyData: (spectrum: Float32Array) => spectrum.fill(-100),
       });
       createMediaStreamSource = () => ({ connect: () => undefined });
       close = closed;
@@ -209,6 +220,62 @@ function speechLevel(value: number) {
   vi.stubGlobal('cancelAnimationFrame', vi.fn());
   return { closed, frame: () => frames.shift()?.(0) };
 }
+
+it('OpenAI: says it listens once the call is up, not while it connects', async () => {
+  const { live, sockets, runtime } = session('openai_realtime');
+  const started = live.start();
+  sockets[0].open();
+  sockets[0].emit({ type: 'ready', output_sample_rate: 24000 });
+  await started;
+  expect(live.getSnapshot().orb).toBe('connecting');
+  runtime.options().emit({ type: 'connected' });
+  expect(live.getSnapshot().orb).toBe('listening');
+  // A dropped socket comes back while the call itself stays up.
+  sockets[0].drop();
+  await vi.waitFor(() => expect(sockets).toHaveLength(2));
+  sockets[1].open();
+  sockets[1].emit({ type: 'ready', output_sample_rate: 24000 });
+  expect(live.getSnapshot().orb).toBe('listening');
+  await live.end();
+});
+
+it('OpenAI: the host saying it listens doesn’t, while the call still connects', async () => {
+  const { live, sockets, runtime } = session('openai_realtime');
+  const started = live.start();
+  sockets[0].open();
+  sockets[0].emit({ type: 'ready', output_sample_rate: 24000 });
+  await started;
+  sockets[0].emit({ type: 'state', state: 'listening', muted: false });
+  expect(live.getSnapshot().orb).toBe('connecting');
+  runtime.options().emit({ type: 'connected' });
+  sockets[0].emit({ type: 'state', state: 'speaking', muted: false });
+  expect(live.getSnapshot().orb).toBe('speaking');
+  await live.end();
+});
+
+it('OpenAI: ending while the call’s SDP exchange is under way cancels it before the host hears of the end', async () => {
+  const { live, sockets, runtime, deps } = session('openai_realtime');
+  let exchange!: AbortSignal;
+  deps.exchange.mockImplementation(
+    (_sdp: string, signal: AbortSignal) =>
+      new Promise<string>(() => {
+        exchange = signal;
+      }),
+  );
+  const atStop: boolean[] = [];
+  deps.stop.mockImplementation(async () => {
+    atStop.push(exchange.aborted);
+  });
+  const started = live.start();
+  sockets[0].open();
+  sockets[0].emit({ type: 'ready', output_sample_rate: 24000 });
+  await started;
+  void runtime.options().exchange('v=0 offer', '');
+  expect(exchange.aborted).toBe(false);
+  await live.end();
+  // Cancelled first, so the page never asks a session that has gone (no 410 for it).
+  expect(atStop).toEqual([true]);
+});
 
 it('OpenAI: Buddy lip-syncs to the call’s own speech, and the call uses the chosen microphone', async () => {
   const level = speechLevel(0.1);
@@ -234,5 +301,64 @@ it('OpenAI: Buddy lip-syncs to the call’s own speech, and the call uses the ch
   expect(buddyVoiceLevel()).toBe(0);
   expect(level.closed).toHaveBeenCalled();
   chooseDevice({ input: '' });
+  vi.unstubAllGlobals();
+});
+
+it('OpenAI: a long talk goes on past 200 replies and tool calls, each said to be whose it is', async () => {
+  const channel = Object.assign(new EventTarget(), {
+    readyState: 'open',
+    send: vi.fn(),
+    close: vi.fn(),
+  });
+  vi.stubGlobal(
+    'RTCPeerConnection',
+    class {
+      addTrack = vi.fn();
+      close = vi.fn();
+      createDataChannel = () => channel;
+      createOffer = async () => ({ type: 'offer', sdp: 'v=0' });
+      setLocalDescription = async () => undefined;
+      setRemoteDescription = async () => undefined;
+    },
+  );
+  vi.stubGlobal('navigator', {
+    mediaDevices: { getUserMedia: async () => ({ getTracks: () => [] }) },
+  });
+  const events: Record<string, unknown>[] = [];
+  const runtime = await startRealtimeRuntime({
+    sessionId: 3,
+    threadId: 'A',
+    exchangeManaged: true,
+    bootstrap: async () => ({ value: null }),
+    exchange: async () => 'v=0',
+    emit: (event) => void events.push(event),
+  } as RealtimeOptions);
+  const tell = (payload: object) =>
+    channel.dispatchEvent(
+      new MessageEvent('message', { data: JSON.stringify(payload) }),
+    );
+  for (let turn = 0; turn < 250; turn += 1) {
+    const response = {
+      id: `r${turn}`,
+      metadata: turn === 249 ? { row_bot_origin: 'final' } : {},
+    };
+    tell({ type: 'response.created', response });
+    tell({
+      type: 'response.function_call_arguments.done',
+      response_id: `r${turn}`,
+      call_id: `c${turn}`,
+      name: 'wait_for_user',
+      arguments: '{}',
+    });
+    tell({ type: 'response.done', response });
+  }
+  const of = (type: string) => events.filter((event) => event.type === type);
+  expect(of('fatal_error')).toEqual([]);
+  expect(of('function_call_ready')).toHaveLength(250);
+  expect(of('response_done').at(-1)).toMatchObject({
+    response_id: 'r249',
+    origin: 'row_bot',
+  });
+  await runtime?.stop();
   vi.unstubAllGlobals();
 });

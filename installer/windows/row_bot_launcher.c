@@ -83,6 +83,10 @@ static void log_line(const char *format, ...)
     CloseHandle(file);
 }
 
+/* A command for the terminal (is_terminal_command): no launch the loop guard counts, so it is never started
+ * a second time when it fails, and this launcher writes nothing for it. */
+static int g_terminal_command = 0;
+
 /* The user's data folder: ROW_BOT_DATA_DIR, or %USERPROFILE%\.row-bot. Created if missing. */
 static int data_dir(wchar_t *dir, size_t size)
 {
@@ -93,7 +97,8 @@ static int data_dir(wchar_t *dir, size_t size)
             return 0;
         wcscat_s(dir, size, L"\\.row-bot");
     }
-    CreateDirectoryW(dir, NULL);
+    if (!g_terminal_command)
+        CreateDirectoryW(dir, NULL);
     return 1;
 }
 
@@ -572,6 +577,21 @@ static const wchar_t *forwarded_arguments(void)
     return p;
 }
 
+/* The launcher.py commands that do one thing and exit, by their first word, as in the Linux wrapper and the
+ * macOS host. */
+static int is_terminal_command(const wchar_t *arguments)
+{
+    static const wchar_t *const words[] = {L"run", L"access", L"plugins", L"--help", L"-h", L"--version",
+                                           L"--compact-chats", L"--restore-data"};
+    size_t length = wcscspn(arguments, L" \t="), index;
+
+    for (index = 0; index < sizeof words / sizeof words[0]; index++) {
+        if (wcslen(words[index]) == length && wcsncmp(arguments, words[index], length) == 0)
+            return 1;
+    }
+    return 0;
+}
+
 static void set_version_environment(const wchar_t *root)
 {
     wchar_t value[MAX_PATH * 2], browsers[MAX_PATH * 2];
@@ -596,7 +616,8 @@ static void set_version_environment(const wchar_t *root)
     if ((attributes == INVALID_FILE_ATTRIBUTES || !(attributes & FILE_ATTRIBUTE_DIRECTORY))
             && data_dir(browsers, MAX_PATH)) {
         wcscat_s(browsers, MAX_PATH * 2, L"\\playwright-browsers");
-        CreateDirectoryW(browsers, NULL);
+        if (!g_terminal_command)
+            CreateDirectoryW(browsers, NULL);
         wcscpy_s(value, MAX_PATH * 2, browsers);
     }
     SetEnvironmentVariableW(L"PLAYWRIGHT_BROWSERS_PATH", value);
@@ -794,9 +815,11 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous_instance, PWSTR comma
         return 1;
     }
     *slash = 0;
-    open_log();
-    /* Python starts in the app folder; the folder Row-Bot was started from is the default workspace of a
-     * headless `run` (H1: it worked inside the install). */
+    g_terminal_command = is_terminal_command(forwarded_arguments());
+    if (!g_terminal_command)
+        open_log();
+    /* Python starts in the app folder: launcher.py counts the paths the person types from the folder Row-Bot
+     * was started from (H1: a headless `run` worked inside the install). */
     if (!GetEnvironmentVariableW(L"ROW_BOT_START_DIR", NULL, 0)) {
         wchar_t start_dir[MAX_PATH * 2];
         DWORD start_length = GetCurrentDirectoryW(MAX_PATH * 2, start_dir);
@@ -810,9 +833,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous_instance, PWSTR comma
             GetEnvironmentVariableW(L"PATH", g_original_path, path_length);
     }
 
-    supervisor = claim_supervisor();
+    supervisor = g_terminal_command ? NULL : claim_supervisor();
     if (!supervisor) {
-        /* Row-Bot already runs from here: launcher.py shows it and exits. */
+        /* Row-Bot already runs from here (launcher.py shows it and exits), or this is a command for the terminal. */
         PROCESS_INFORMATION process;
         State state;
         int has = read_state(&state);

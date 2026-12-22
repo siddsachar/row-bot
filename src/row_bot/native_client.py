@@ -43,9 +43,9 @@ _SAVED_KEPT = 8
 _BUDDY_ACTIONS = frozenset({"status", "dock", "hide", "ready"})
 # The desktop pet's own window: its layout (bubble open or not), the pixels that
 # take clicks, drags, and what it should look at. Answers carry only these keys.
-_PET_ACTIONS = frozenset({"layout", "hit", "drag", "state"})
-_PET_ANSWER = frozenset({"accepted", "side", "expanded", "width", "height", "petX", "petY", "cursor", "landed",
-                         "perched", "following"})
+_PET_ACTIONS = frozenset({"layout", "hit", "drag", "state", "stage_ready", "stage_pill", "stage_done", "stage_hit",
+                          "stage_target"})
+_PET_ANSWER = frozenset({"accepted", "side", "cursor", "landed", "perched", "following"})
 # A document's lease. It runs from the latest attestation the document
 # exchanged, so a long-lived window renews it with a fresh one (B99).
 LEASE_SECONDS = 1800

@@ -47,7 +47,7 @@ with open(os.environ["FAKE_RUNS"], "a", encoding="utf-8") as runs:
         "cwd": os.getcwd(),
         "env": {name: os.environ.get(name) for name in (
             "ROW_BOT_INSTALL_ROOT", "PYTHONDONTWRITEBYTECODE", "PYTHONNOUSERSITE", "PYTHONIOENCODING",
-            "TCL_LIBRARY", "PLAYWRIGHT_BROWSERS_PATH")},
+            "TCL_LIBRARY", "PLAYWRIGHT_BROWSERS_PATH", "ROW_BOT_START_DIR")},
     }) + "\\n")
 sys.exit(code)
 """
@@ -163,6 +163,7 @@ def test_it_starts_the_active_version_with_the_launch_environment_and_relaunches
             # No Chromium in the version folder: Playwright's browsers live in the
             # data folder, which updates never replace and Row-Bot.exe creates.
             "PLAYWRIGHT_BROWSERS_PATH": str(install.data / "playwright-browsers"),
+            "ROW_BOT_START_DIR": os.getcwd(),
         }
     assert (install.data / "playwright-browsers").is_dir()
     assert not (good / "python" / "playwright-browsers").exists()
@@ -179,6 +180,26 @@ def test_a_version_that_bundles_chromium_keeps_using_its_own_copy(install):
     [launch] = install.launches()
     assert launch["env"]["PLAYWRIGHT_BROWSERS_PATH"] == str(older / "python" / "playwright-browsers")
     assert not (install.data / "playwright-browsers").exists()
+
+
+@pytest.mark.parametrize("arguments", [
+    ["--version"], ["--help"], ["-h"], ["run", "--task", "Hi there"], ["access", "list"],
+    ["plugins", "validate", "here"], ["--compact-chats"], ["--restore-data", "latest"], ["--restore-data=latest"],
+], ids=" ".join)
+def test_a_command_for_the_terminal_writes_nothing_and_is_no_launch(install, arguments):
+    """A run that failed right after an update counted as a failed start: it was run again, then rolled back."""
+    install.version("5.2.0", 0)
+    install.version("5.2.1", 3, 3, 3)
+    layout.write_state(install.root, layout.InstallState(active="5.2.1", previous="5.2.0", pending_verification=True))
+    before = (install.root / "state.json").read_bytes()
+
+    for _ in range(3):
+        assert install.run(*arguments).returncode == 3
+
+    assert [(launch["version"], launch["args"]) for launch in install.launches()] == [("5.2.1", arguments)] * 3
+    assert install.launches()[0]["env"]["ROW_BOT_START_DIR"] == os.getcwd()
+    assert (install.root / "state.json").read_bytes() == before
+    assert not install.data.exists()
 
 
 def _named(value):

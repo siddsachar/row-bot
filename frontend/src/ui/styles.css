@@ -1344,7 +1344,7 @@ small {
   overflow: visible;
   pointer-events: none;
 }
-body:has(.pwa-status:not([hidden])) .notification-layer {
+html[data-pwa-status] .notification-layer {
   --notice-floor: calc(
     max(12px, env(safe-area-inset-bottom)) +
       var(--virtual-keyboard-inset, 0px) + var(--pwa-status-height, 0px) + 8px
@@ -1386,7 +1386,7 @@ body:has(.pwa-status:not([hidden])) .notification-layer {
 }
 /* While it shows, the composer sits above it: the notice never covers the
    message field or its Send button. PwaStatus publishes its height. */
-body:has(.pwa-status:not([hidden])) .composer {
+html[data-pwa-status] .composer {
   padding-bottom: calc(
     var(--pwa-status-height, 0px) + 12px + 8px + env(safe-area-inset-bottom)
   );
@@ -1684,6 +1684,10 @@ progress {
 .routed-view.settings-route {
   overflow: hidden;
   padding: 0;
+}
+/* Settings pads its own pages; a page that couldn't load has only this. */
+.routed-view.settings-route > .state-message {
+  margin: 16px;
 }
 
 .compact-action,
@@ -4219,8 +4223,7 @@ details[open] > summary > .settings-disclosure-chevron {
   line-height: var(--type-line-metadata);
   overflow-wrap: anywhere;
 }
-.nav-conversation-error,
-.voice-error {
+.nav-conversation-error {
   color: var(--status-danger-text);
 }
 .delegated-activity {
@@ -4753,20 +4756,6 @@ details[open] > summary > .settings-disclosure-chevron {
 .dictation-controls-compact .actions {
   display: inline-flex;
   align-items: center;
-}
-.dictation-controls-compact > .voice-state-reason,
-.dictation-controls-compact > .voice-error,
-.dictation-controls-compact > .voice-recovery {
-  position: absolute;
-  z-index: 21;
-  inset-inline-end: 0;
-  bottom: calc(100% + 8px);
-  width: min(360px, calc(100vw - 24px));
-  padding: 8px;
-  border: 1px solid var(--border-control);
-  border-radius: 10px;
-  background: var(--surface);
-  box-shadow: var(--shadow-shell);
 }
 .resource-chips {
   gap: 4px;

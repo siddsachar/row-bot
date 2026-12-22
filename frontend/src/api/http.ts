@@ -269,6 +269,9 @@ export class HttpTransport implements ClientTransport {
       signal,
     );
   }
+  presenceLive(surface: 'stage' | 'pill', signal: AbortSignal) {
+    return wire.observePresence(this.base, this.session(), surface, signal);
+  }
   dictationCapability(signal?: AbortSignal) {
     return wire.dictationCapability(this.base, this.session(), signal);
   }
@@ -601,6 +604,9 @@ export class HttpTransport implements ClientTransport {
   dismissMemoryNotice() {
     return wire.dismissMemoryNotice(this.base, this.session());
   }
+  dismissWorkflowFailure(taskId: string) {
+    return wire.dismissWorkflowFailure(this.base, this.session(), taskId);
+  }
   media(filter: { query?: string; kind?: string }, signal?: AbortSignal) {
     return wire.getMedia(this.base, this.session(), filter, signal);
   }
@@ -829,7 +835,13 @@ export class HttpTransport implements ClientTransport {
   actOnRowBotSandbox(
     sandboxId: string,
     action:
-      'start' | 'stop' | 'reset' | 'reset-to-pack' | 'save' | 'save-restart',
+      | 'start'
+      | 'stop'
+      | 'reset'
+      | 'reset-to-pack'
+      | 'save'
+      | 'save-restart'
+      | 'stop-use',
   ) {
     return wire.actOnRowBotSandbox(
       this.base,
@@ -1066,6 +1078,9 @@ export class HttpTransport implements ClientTransport {
   }
   repairLocalModelRuntime(signal?: AbortSignal) {
     return wire.repairLocalModelRuntime(this.base, this.session(), signal);
+  }
+  settingsDownloads(signal?: AbortSignal) {
+    return wire.getSettingsDownloads(this.base, this.session(), signal);
   }
   speechModels(signal?: AbortSignal) {
     return wire.getSpeechModels(this.base, this.session(), signal);
@@ -3933,6 +3948,7 @@ export class HttpTransport implements ClientTransport {
     cursor: string,
     signal: AbortSignal,
     notices?: wire.NoticePosition,
+    live?: boolean,
   ) {
     return wire.observeEvents(
       this.base,
@@ -3941,6 +3957,7 @@ export class HttpTransport implements ClientTransport {
       cursor,
       signal,
       notices,
+      live,
     );
   }
   poll(
@@ -4073,8 +4090,8 @@ export class HttpTransport implements ClientTransport {
   download(reference: string, signal?: AbortSignal) {
     return wire.readAttachment(this.base, this.session(), reference, signal);
   }
-  attachmentWebm(reference: string, signal?: AbortSignal) {
-    return wire.readAttachmentWebm(
+  attachmentDisplay(reference: string, signal?: AbortSignal) {
+    return wire.readAttachmentDisplay(
       this.base,
       this.session(),
       reference,
@@ -4100,12 +4117,13 @@ export class HttpTransport implements ClientTransport {
   createSaveOffer(body: wire.SaveOfferRequest, signal?: AbortSignal) {
     return wire.createSaveOffer(this.base, this.session(), body, signal);
   }
-  attachmentFrame(reference: string, signal?: AbortSignal) {
+  attachmentFrame(reference: string, signal?: AbortSignal, webm = false) {
     return wire.createAttachmentFrame(
       this.base,
       this.session(),
       reference,
       signal,
+      webm,
     );
   }
   saveAttachmentExport(reference: string, signal?: AbortSignal) {

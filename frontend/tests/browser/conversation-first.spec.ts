@@ -35,9 +35,9 @@ test('a tool the work needs asks to be turned on, in the chat', async ({
   });
   await expect(card).toContainText('Turn on Web Search?');
   await expect(card).toContainText('Row-Bot needs Web Search for this.');
-  await expect(
-    card.getByRole('button', { name: 'Use Auto in this chat' }),
-  ).toHaveCount(0);
+  await expect(card.getByRole('button', { name: 'More choices' })).toHaveCount(
+    0,
+  );
   await screenshot(page, testInfo, 'setup-card');
   await card.getByRole('button', { name: 'Turn on', exact: true }).click();
   await expect(
@@ -138,6 +138,16 @@ test('slash commands run with their argument instead of reaching the model', asy
     0,
   );
   expect((await fixtureState(page)).calls).toHaveLength(before);
+  // /skills opens the Skills list and leaves the keyboard in it; Escape gives it back.
+  await send(page, '/skills');
+  const skills = page.getByRole('dialog', { name: 'Skills', exact: true });
+  const search = skills.getByRole('searchbox', { name: 'Search skills' });
+  await expect(search).toBeFocused();
+  await search.fill('zz');
+  await expect(skills.getByText('No skills match.')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(skills).toHaveCount(0);
+  await expect(composer(page)).toBeFocused();
   // A goal starts at once and continues until the verifier calls it done.
   await send(page, '/goal Two quick fixture steps');
   const goal = (await revealContext(page)).locator('.context-goal');
@@ -178,7 +188,7 @@ test('a welcome prompt fills the composer to edit first', async ({ page }) => {
     .getByRole('button', { name: 'Plan a weekly brief', exact: true })
     .click();
   await expect(composer(page)).toHaveValue(
-    'Create a disabled workflow for a weekly research briefing',
+    'Set up a weekly research briefing, switched off until I check it',
   );
   await expect(page.getByRole('article', { name: 'You message' })).toHaveCount(
     0,
@@ -204,6 +214,57 @@ test('what you send leaves the composer at once, even when the reply is instant'
   await expect(composer(page)).toHaveValue('', { timeout: 1_000 });
   await screenshot(page, testInfo, 'composer-after-instant-reply');
   await page.unroute('**/api/v1/conversations/*/workspace');
+});
+
+test('what is typed while a new chat opens is not focused again under the cursor', async ({
+  page,
+}) => {
+  // WebKit lost a fill now and then right after a chat opened (1 in 270): the
+  // chat focused its composer once it had loaded, though the field had it.
+  await page.addInitScript(() => {
+    const again: string[] = [];
+    (window as unknown as { __focusedAgain: string[] }).__focusedAgain = again;
+    const focus = HTMLElement.prototype.focus;
+    HTMLElement.prototype.focus = function (
+      this: HTMLElement,
+      options?: FocusOptions,
+    ) {
+      if (this.id === 'message-composer' && document.activeElement === this)
+        again.push(this.id);
+      return focus.call(this, options);
+    };
+  });
+  await page.goto('/app-v2/');
+  await expect(page.locator('.connection-status.connected')).toHaveText(
+    'Connected',
+  );
+  let opening = 0;
+  let opened = 0;
+  await page.route('**/api/v1/conversations/*/open', async (route) => {
+    opening += 1;
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    await route.continue();
+    opened += 1;
+  });
+  await page.getByRole('button', { name: 'New chat', exact: true }).click();
+  await expect.poll(() => opening).toBe(1);
+  await composer(page).fill('Half a thought');
+  await expect.poll(() => opened).toBe(1);
+  await expect(page).toHaveURL(/\/app-v2\/conversations\/[^/?]+/);
+  await expect(
+    page.getByLabel('Opening conversation', { exact: true }),
+  ).toHaveCount(0);
+  await expect(composer(page)).toBeFocused();
+  await composer(page).pressSequentially(', finished');
+  await expect(composer(page)).toHaveValue('Half a thought, finished');
+  expect(
+    await page.evaluate(
+      () =>
+        (window as unknown as { __focusedAgain: string[] }).__focusedAgain
+          .length,
+    ),
+  ).toBe(0);
+  await page.unroute('**/api/v1/conversations/*/open');
 });
 
 test('Enter while a new chat is still opening sends the message once (R2)', async ({

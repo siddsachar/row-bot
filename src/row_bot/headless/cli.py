@@ -8,6 +8,7 @@ is imported. Nothing here opens a database, reads a secret or reaches the networ
 from __future__ import annotations
 
 import argparse
+import io
 import logging
 import os
 import sys
@@ -15,6 +16,8 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+from row_bot.start_folder import typed_path
 
 EXIT_DONE = 0
 EXIT_ERROR = 1
@@ -108,8 +111,10 @@ def add_run_subcommand(subparsers: Any) -> argparse.ArgumentParser:
     )
     task = parser.add_mutually_exclusive_group(required=True)
     task.add_argument("--task", help="The task, as text")
-    task.add_argument("--task-file", help="A UTF-8 file holding the task ('-' reads standard input)")
-    parser.add_argument("--workspace", default=None, help="The folder the agent works in (default: here)")
+    task.add_argument("--task-file", type=lambda value: value if value == "-" else typed_path(value), metavar="FILE",
+                      help="A UTF-8 file holding the task ('-' reads standard input)")
+    parser.add_argument("--workspace", type=typed_path, default=".", metavar="DIR",
+                        help="The folder the agent works in (default: here)")
     parser.add_argument("--model", default=_env("MODEL"),
                         help="[env] With --base-url, the model's name at that endpoint; otherwise a Row-Bot "
                              "model ref, provider:model (ollama:qwen3:8b, anthropic:<model>, openai:<model>)")
@@ -139,9 +144,9 @@ def add_run_subcommand(subparsers: Any) -> argparse.ArgumentParser:
                         help="Who approves actions that need approval. ask (default): nobody can, so they are "
                              "refused; auto: Row-Bot's reviewer approves what matches the task and refuses the "
                              "rest; hands-off: everything is allowed (only when you pass it)")
-    parser.add_argument("--output-dir", default=_env("OUTPUT_DIR"), metavar="DIR",
+    parser.add_argument("--output-dir", type=typed_path, default=_env("OUTPUT_DIR"), metavar="DIR",
                         help="[env] Write trajectory.json (ATIF), answer.md, summary.json and row-bot.log here")
-    parser.add_argument("--data-dir", metavar="DIR",
+    parser.add_argument("--data-dir", type=typed_path, metavar="DIR",
                         help="Use this data folder (created if need be) instead of a throwaway one")
     return parser
 
@@ -160,9 +165,7 @@ def options_from_args(args: argparse.Namespace) -> RunOptions:
             raise UsageError(f"can't read the task file: {exc}") from None
     if not task.strip():
         raise UsageError("the task is empty")
-    # "Here" is the folder Row-Bot was started from: its host starts Python in the app folder and says where it
-    # was started (ROW_BOT_START_DIR) (H1: a run without --workspace worked inside the install).
-    workspace = Path(args.workspace or os.environ.get("ROW_BOT_START_DIR") or ".").expanduser().resolve()
+    workspace = Path(args.workspace or typed_path("."))
     if not workspace.is_dir():
         raise UsageError(f"the workspace {workspace} is not a folder")
     install = _install_folder()
@@ -184,8 +187,8 @@ def options_from_args(args: argparse.Namespace) -> RunOptions:
         api_key_env=key_env, context_window=args.context_window, max_output_tokens=args.max_output_tokens,
         reasoning_effort=str(args.reasoning_effort or "").strip().lower(), approval=args.approval,
         timeout=args.timeout, max_rounds=args.max_rounds,
-        output_dir=Path(args.output_dir).expanduser().resolve() if args.output_dir else None,
-        data_dir=Path(args.data_dir).expanduser().resolve() if args.data_dir else None,
+        output_dir=Path(args.output_dir) if args.output_dir else None,
+        data_dir=Path(args.data_dir) if args.data_dir else None,
     )
 
 
@@ -209,7 +212,8 @@ def prepare_process(options: RunOptions) -> tuple[Path, bool]:
             data_dir.mkdir(parents=True)
             (data_dir / LEARNING_SETTINGS_FILE).write_bytes(b'{"enabled": false}\n')
     else:
-        data_dir, throwaway = Path(tempfile.mkdtemp(prefix="row-bot-run-")), True
+        # By its real path: macOS's temporary folder is behind a link (/var), and settings are never read through one.
+        data_dir, throwaway = Path(tempfile.mkdtemp(prefix="row-bot-run-")).resolve(), True
         (data_dir / LEARNING_SETTINGS_FILE).write_bytes(b'{"enabled": false}\n')
     os.environ["ROW_BOT_DATA_DIR"] = str(data_dir)
     os.environ["ROW_BOT_WORKSPACE"] = str(options.workspace)
@@ -232,6 +236,9 @@ def dispatch_run_command(args: argparse.Namespace) -> int:
     from row_bot.headless.run import run
 
     result = run(options, data_dir=data_dir, throwaway=throwaway)
+    if isinstance(sys.stdout, io.TextIOWrapper):
+        # Redirected on Windows, standard output is in the system's code page, which lacks many characters ("→").
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     if result.answer:
         print(result.answer)
     if result.status != "done":

@@ -172,10 +172,11 @@ function GlobalPortrait() {
     const request = new AbortController();
     void (async () => {
       try {
-        const snapshot = await controller.globalBuddy(request.signal);
+        const snapshot = await controller.globalBuddy(request.signal, true);
         const pack = await controller.globalBuddyPack(
           snapshot.preferences.pack_id,
           request.signal,
+          true,
         );
         if (!request.signal.aborted) setView({ snapshot, pack });
       } catch {
@@ -239,7 +240,10 @@ function SessionPortrait({
  */
 export function BuddyPortrait() {
   const { buddyOwner } = useRuntime();
-  const conversation = useClientState().selectedConversationId;
+  const conversation = useClientState(
+    'selectedConversationId',
+    'handshake',
+  ).selectedConversationId;
   if (!conversation) return <GlobalPortrait />;
   let session: BuddyPanelSession | undefined;
   try {
@@ -310,7 +314,7 @@ export function BuddyStatusCard({
   conversationId?: string | null;
 }) {
   const { buddyOwner } = useRuntime();
-  const state = useClientState();
+  const state = useClientState('selectedConversationId', 'handshake');
   const [search] = useSearchParams();
   const conversation =
     (search.get('conversation') ?? conversationId) ||
@@ -421,8 +425,8 @@ export default function BuddySurface({
   /** Settings: the conversation whose profile and approvals Buddy uses. */
   conversationId?: string | null;
 }) {
-  const { buddyOwner } = useRuntime();
-  const state = useClientState();
+  const { buddyOwner, controller } = useRuntime();
+  const state = useClientState('selectedConversationId', 'handshake');
   // Buddy's reads wait until the first screen is up (B29).
   const shellSettled = useBackgroundReady();
   const [search] = useSearchParams();
@@ -445,11 +449,13 @@ export default function BuddySurface({
     );
   if (!buddyOwner?.get())
     return settings ? (
-      <EmptyState title="Buddy is reconnecting">
-        The authenticated Buddy session is not available yet.
-        <Button onClick={() => refresh((value) => value + 1)}>
-          Check Buddy connection
-        </Button>
+      <EmptyState
+        title="Buddy is reconnecting"
+        action={
+          <Button onClick={() => void controller.reconnect()}>Try again</Button>
+        }
+      >
+        Buddy comes back when Row-Bot reconnects.
       </EmptyState>
     ) : (
       <aside
@@ -467,11 +473,15 @@ export default function BuddySurface({
     session = buddyOwner.get()!.get(conversation);
   } catch {
     return settings ? (
-      <EmptyState title="Buddy sessions need attention">
+      <EmptyState
+        title="Buddy sessions need attention"
+        action={
+          <Button onClick={() => refresh((value) => value + 1)}>
+            Check Buddy sessions
+          </Button>
+        }
+      >
         Finish or discard retained Buddy edits before opening another session.
-        <Button onClick={() => refresh((value) => value + 1)}>
-          Check Buddy sessions
-        </Button>
       </EmptyState>
     ) : (
       <aside

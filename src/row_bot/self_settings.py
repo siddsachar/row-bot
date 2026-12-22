@@ -24,6 +24,7 @@ restore exactly what was there.
 
 from __future__ import annotations
 
+from row_bot.refusals import BLOCKED_PREFIX, is_blocked
 import json
 import logging
 import re
@@ -36,7 +37,7 @@ logger = logging.getLogger(__name__)
 Tier = Literal["preference", "capability", "security", "repair", "download"]
 TOOL = "row_bot_update_setting"
 UNDO_PREFIX = f"Undo: {TOOL} "
-BLOCKED = "BLOCKED: Changing Row-Bot settings is disabled in Block approval mode."
+BLOCKED = f"{BLOCKED_PREFIX}Changing Row-Bot settings is disabled in Block approval mode."
 
 # What the Auto reviewer is told about each tier; the security one is the person's alone under Auto.
 _PREFERENCE_RISK = "changes one of the person's Row-Bot settings, which they can undo"
@@ -190,7 +191,8 @@ def _refuse_child_model_switch() -> None:
 def _resolve_chat_model(value: str) -> tuple[str, bool]:
     """(ref, starred): a Brain model the person named, starred or not, from a provider that is connected and
     whose catalog lists it as able to use tools; else refused with why."""
-    from row_bot.providers.selection import resolve_catalog_model_selection
+    from row_bot.providers.selection import (AmbiguousModelSelectionError, ModelSelectionError,
+                                             resolve_catalog_model_selection)
 
     if not value.strip():
         raise SettingRefused("No model was given. Choose one of the pinned Brain models (row_bot_status 'model').")
@@ -200,7 +202,9 @@ def _resolve_chat_model(value: str) -> tuple[str, bool]:
     except Exception as starred_error:
         try:
             found = resolve_catalog_model_selection(value, surface="chat", require_agent_ready=True)
-        except Exception:  # Not anywhere: the pinned choices are what the person can pick from.
+        except AmbiguousModelSelectionError as ambiguous:  # More than one provider lists it: it names each ref.
+            raise SettingRefused(f"{ambiguous} Ask the person which they mean, then use its full ref.") from None
+        except ModelSelectionError:  # Not anywhere: the pinned choices are what the person can pick from.
             raise SettingRefused(str(starred_error)) from None
         if found.source == "provider_ref":  # Not in any provider's catalog.
             raise SettingRefused(str(starred_error)) from None
@@ -699,7 +703,7 @@ def _prepare_search_model(setting: Setting, value: str) -> Change:
         raise SettingRefused(f"The search model ({status['label']}) is already downloaded.")
     key = str(status["model_key"])
     model = LOCAL_MODELS[key]
-    size = "about " + size_words(int(model["download_size_mb"]) * 1_000_000)  # Every download card says its size.
+    size = "about " + size_words(int(model["download_bytes"]))  # Every download card says its size.
 
     def apply() -> str:
         from row_bot.embedding_providers import download_local_embedding_model
@@ -1258,6 +1262,24 @@ def _computer_use_ready() -> None:
         )
 
 
+def _turned_on(name: str, label: str) -> str:
+    """What the model hears once a tool is on. This turn's tools were fixed when it began, so this says when the
+    tool can be called: next turn only where Row-Bot starts one and that turn gets it."""
+    from row_bot.application.conversation_followups import after_tool_turned_on, no_next_turn
+    from row_bot.conversation_resources import current_execution_context
+    from row_bot.tool_outputs import current_thread_id
+
+    context = current_execution_context()
+    if name in {"filesystem", "shell"} and context is not None and any(
+            binding.kind == "workspace" for binding in context.bindings):
+        return (f"{label} is on, for chats without a code folder. This chat reads, changes and runs things in its code "
+                "folder with the Developer tools instead: carry on with those.")
+    if after_tool_turned_on(current_thread_id(), label):
+        return (f"{label} is on. It's ready in your next turn, which Row-Bot starts by itself: end this turn "
+                "now with one short line saying you'll do it, without asking the person to send anything.")
+    return f"{label} is on. {no_next_turn(label)}"
+
+
 def tool_change(name: str, label: str, on: bool, *, why: str = "") -> Change:
     """Turning one tool on or off, checked: the change the "Turn on" card asks about."""
     if not on and name in _KEPT_ON:
@@ -1283,13 +1305,7 @@ def tool_change(name: str, label: str, on: bool, *, why: str = "") -> Change:
         if actual != on:
             return f"Failed to {'enable' if on else 'disable'} tool '{label}'. The setting did not take effect."
         if on:
-            # This turn's tools were fixed when it began: the next turn has it, and starts by itself.
-            from row_bot.application.conversation_followups import after_tool_turned_on
-            from row_bot.tool_outputs import current_thread_id
-
-            after_tool_turned_on(current_thread_id(), label)
-            return (f"{label} is on. It's ready in your next turn, which Row-Bot starts by itself: end this turn "
-                    "now with one short line saying you'll do it, without asking the person to send anything.")
+            return _turned_on(name, label)
         return f"MCP client and tool '{label}' disabled." if name == "mcp" else f"Tool '{label}' disabled."
 
     if on:
@@ -1555,7 +1571,7 @@ SETTINGS: tuple[Setting, ...] = (
     Setting("window_mode", "Open Row-Bot in", "preferences", "Preferences", "window_mode", "preference",
             "'Its own window' or 'Your browser' (from Row-Bot's next start)", _WINDOW[0], _WINDOW[1]),
     Setting("update_channel", "Update channel", "updates", "Updates", "updates.channel", "preference",
-            "'Stable' or 'Beta' (the person still approves each update)", _UPDATE_CHANNEL[0], _UPDATE_CHANNEL[1]),
+            "'Stable' or 'Beta' (only which releases are offered; installing follows their update settings)", _UPDATE_CHANNEL[0], _UPDATE_CHANNEL[1]),
     Setting("dream_cycle", "Dream Cycle", "knowledge", "Memory", "dream-cycle", "preference", "'on' or 'off'",
             _switch_setting("preferences", "dream_cycle.enabled", ("dream_cycle", "enabled"), _dream_switch_result),
             _switch_now("preferences", "dream_cycle", "enabled")),
@@ -1679,7 +1695,7 @@ def connect_card(value: str) -> str:
         "display_summary": f"Connect {name}",
         "next": (f"The person sees a card that opens {name} in Settings › Models, where they add its key or sign "
                  "in; you never see either. Say in one sentence what you'll do once it's connected, then stop: "
-                 "they press Continue when it is."),
+                 "their next message says when it is."),
     }, ensure_ascii=False)
 
 
@@ -1730,7 +1746,7 @@ def approve(change: Change) -> str | None:
                                     cancelled_message="")
     if refusal is None:
         return None
-    return refusal if refusal.startswith("BLOCKED") else change.cancelled
+    return refusal if is_blocked(refusal) else change.cancelled
 
 
 _UNDO_KEYS = ("setting", "value", "now")

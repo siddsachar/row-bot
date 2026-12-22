@@ -238,6 +238,7 @@ test('a film made with working files shows only its final and the AI clip; the r
 
 test('a video made end to end: its draft shows for review, the change is presented as the final, and Outputs holds one tile per output', async ({
   page,
+  browserName,
 }, info) => {
   test.setTimeout(180_000);
   await page.setViewportSize(DESKTOP);
@@ -317,8 +318,14 @@ test('a video made end to end: its draft shows for review, the change is present
   const context = page.getByRole('complementary', {
     name: 'Conversation details',
   });
-  if (!(await context.isVisible()))
-    await headerAction(page, 'Conversation details');
+  // Right after a change of width the panel may still be on its way.
+  await expect(async () => {
+    if (!(await context.isVisible()))
+      await headerAction(page, 'Conversation details');
+    await expect(context).toBeVisible({ timeout: 2000 });
+    await page.waitForTimeout(500);
+    expect(await context.isVisible()).toBe(true);
+  }).toPass({ timeout: 20_000 });
   const outputs = context.getByRole('region', { name: 'Outputs' });
   const made = outputs.getByRole('list', { name: 'Outputs' });
   await expect(made.getByRole('listitem')).toHaveCount(2);
@@ -362,7 +369,12 @@ test('a video made end to end: its draft shows for review, the change is present
   // Frosted over whatever is under it (a bright video in a dark theme).
   const card = await context.boundingBox();
   expect(card).toBeTruthy();
-  await staysFrosted(page, card!);
+  // At this width WebKit may dock the panel beside the chat: then nothing is under it.
+  if (
+    browserName !== 'webkit' ||
+    (await page.locator('.chat-workspace.details-float').count())
+  )
+    await staysFrosted(page, card!);
 
   await page.setViewportSize(PHONE);
   await page.goto(`/app-v2/conversations/${chat}`);

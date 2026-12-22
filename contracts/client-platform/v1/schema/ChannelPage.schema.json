@@ -77,6 +77,49 @@
     "ChannelFieldStatus": {
       "additionalProperties": false,
       "properties": {
+        "checked_as": {
+          "anyOf": [
+            {
+              "maxLength": 200,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Checked As"
+        },
+        "checked_link": {
+          "anyOf": [
+            {
+              "maxLength": 2000,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Checked Link"
+        },
+        "choices": {
+          "anyOf": [
+            {
+              "items": {
+                "maxLength": 64,
+                "type": "string"
+              },
+              "maxItems": 50,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Choices"
+        },
         "configured": {
           "anyOf": [
             {

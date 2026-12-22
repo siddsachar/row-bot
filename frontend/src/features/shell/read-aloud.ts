@@ -172,7 +172,10 @@ export function useReading(owner: string): ReadingPhase {
  * on the next reply shown, a little later, so installing it is noticed.
  */
 type ReadinessController = {
-  dictationCapability(): Promise<{ read_aloud_reason?: string }>;
+  dictationCapability(
+    signal?: AbortSignal,
+    recent?: boolean,
+  ): Promise<{ read_aloud_reason?: string }>;
 };
 type Readiness = {
   reason: string;
@@ -219,7 +222,7 @@ export function useReadAloudReadiness(controller: ReadinessController): string {
     if (Date.now() - found.checkedAt < RECHECK_MS) return;
     found.checking = true;
     controller
-      .dictationCapability()
+      .dictationCapability(undefined, true)
       .then((capability) =>
         noteReadAloud(
           controller,

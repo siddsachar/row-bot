@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from row_bot import file_replace
 from row_bot.data_paths import get_row_bot_data_dir
 from row_bot.tools.approval_gate import gate_action
 
@@ -69,56 +70,52 @@ MAX_LOG_CHARS = 2500
 MAX_SKILL_TOKENS_WARNING = 1800
 
 _SKILL_NAME_RE = re.compile(r"^[a-z][a-z0-9_]{1,63}$")
+# What marks an insight as being about Row-Bot's own upkeep, not a workflow of the person's (#632). Only names of
+# Row-Bot's own parts: an everyday word (automation, integration, tool, scheduled task, error, model) describes
+# the person's work just as often, so none is here on its own. "-" and "_" read as spaces.
 _SKILL_BLOCKED_SURFACE_TERMS = {
-    "api key",
-    "automation",
-    "background",
-    "cache",
-    "catalog",
-    "config",
-    "configuration",
-    "database",
-    "discovery",
-    "error",
-    "failed",
-    "failure",
-    "graph",
-    "integration",
-    "keyring",
-    "log",
-    "logs",
-    "mcp",
-    "model",
-    "payload",
-    "performance",
-    "provider",
-    "refresh",
-    "render",
-    "scheduler",
-    "slow",
-    "startup",
-    "status bar",
-    "system",
-    "task hygiene",
+    "dream cycle",
+    "duplicated test",
+    "embedding cache",
     "enabled task",
     "enabled tasks",
-    "scheduled task",
-    "scheduled tasks",
-    "test automation",
-    "test automations",
-    "have not run",
-    "never run",
-    "duplicated test",
-    "timeout",
-    "tool",
-    "tools",
-    "xai",
+    "graph render",
+    "graph rendering",
+    "keyring",
+    "knowledge graph",
+    "mcp config",
+    "mcp configuration",
+    "model catalog",
+    "model discovery",
+    "model picker",
+    "provider api key",
+    "provider catalog",
+    "provider discovery",
+    "quick choice",
+    "status bar",
+    "task hygiene",
+    "tool error counts",
+    "tool timeout",
+    "tool timeouts",
+    "ui flushes",
 }
 # Whole words and phrases only (#632): "log" is never "blog", "model" never "data modelling".
 _SKILL_BLOCKED_SURFACE = re.compile(
     r"\b(?:" + "|".join(re.escape(term) for term in sorted(_SKILL_BLOCKED_SURFACE_TERMS, key=len, reverse=True))
     + r")\b"
 )
+# A part of Row-Bot that a skill may well use, said to be in trouble in the same sentence. Read in what the insight
+# says it found, never in the skill's own steps ("if the MCP server times out, use the portal").
+_SKILL_PART = (r"\b(?:mcp|(?:ai|llm|model|anthropic|google|ollama|openai|openrouter|xai) provider"
+               r"|(?:browser|search|shell|workspace) tool)s?\b")
+_SKILL_TROUBLE = (r"\b(?:cannot|crash\w*|disconnect\w*|errors?|fail\w*|misconfigured|refused|slow|stale|timeouts?"
+                  r"|tim(?:ed|es|ing) out|unavailable)\b")
+_SKILL_PART_IN_TROUBLE = re.compile(
+    rf"{_SKILL_PART}[^.!?\n]{{0,80}}{_SKILL_TROUBLE}|{_SKILL_TROUBLE}[^.!?\n]{{0,80}}{_SKILL_PART}")
+# Evidence copied from the Dream Cycle's snapshot of Row-Bot: a line of its log ("[time] [tool] ERROR: …"), a task
+# that never ran, a provider's state or a channel that isn't running.
+_SKILL_SNAPSHOT_EVIDENCE = re.compile(
+    r"^\W*(?:\[[^\]]*\]\s*)*(?:warning|error|critical): |\bstatus=never_run\b|\bruntime_enabled=|\brunning=false\b")
 _SKILL_POSITIVE_WORKFLOW_TERMS = {
     "user repeatedly",
     "user often",
@@ -209,7 +206,14 @@ def _load_store() -> dict[str, Any]:
 def _save_store(store: dict[str, Any]) -> None:
     path = _store_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(store, indent=2, ensure_ascii=False), encoding="utf-8")
+    # Written beside it and swapped in whole: a read meanwhile sees the old store, never a part of the new
+    # one (an empty file read as no store at all).
+    partial = path.with_name(f"{path.name}.{uuid.uuid4().hex[:6]}.part")
+    try:
+        partial.write_text(json.dumps(store, indent=2, ensure_ascii=False), encoding="utf-8")
+        file_replace.replace(partial, path)
+    finally:
+        partial.unlink(missing_ok=True)
 
 
 def _migrate_legacy_feedback_records(store: dict[str, Any]) -> None:
@@ -1018,10 +1022,15 @@ def _has_meaningful_skill_draft(insight: dict[str, Any]) -> bool:
 
 def _looks_like_system_maintenance(insight: dict[str, Any]) -> bool:
     category = str(insight.get("category") or "")
-    text = _insight_text(insight)
     if category in {"error_pattern", "tool_config", "system_health"}:
         return True
-    return _SKILL_BLOCKED_SURFACE.search(text) is not None
+    if _SKILL_BLOCKED_SURFACE.search(re.sub(r"[-_]", " ", _insight_text(insight))):
+        return True
+    found = "\n".join(str(insight.get(key) or "") for key in ("title", "body", "suggestion", "affected_surface"))
+    if _SKILL_PART_IN_TROUBLE.search(found.lower()):
+        return True
+    evidence = insight.get("evidence") if isinstance(insight.get("evidence"), list) else []
+    return any(_SKILL_SNAPSHOT_EVIDENCE.search(str(item).lower()) for item in evidence)
 
 
 def is_skill_evolution_candidate(insight: dict[str, Any]) -> bool:

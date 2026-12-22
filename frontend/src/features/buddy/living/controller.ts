@@ -28,6 +28,8 @@ export type ControllerInput = {
   pointerAge: number;
   /** Speech loudness, 0–1, while Buddy's voice plays. */
   voice: number;
+  /** How rounded or wide the speaking mouth is (viseme.ts); neutral when unknown. */
+  voiceShape?: { round: number; wide: number };
   /** Which side Buddy's work is on: +1 right, −1 left. */
   workSide: 1 | -1;
 };
@@ -327,6 +329,8 @@ export class MotionController {
       gazeY: s(7, 1),
       eyeOpen: new Spring(1, 5, 1),
       mouth: s(14, 1),
+      mouthRound: s(12, 1),
+      mouthWide: s(12, 1),
       happy: s(2.5, 1),
       worried: s(2.5, 1),
       focused: s(2.5, 1),
@@ -542,6 +546,8 @@ export class MotionController {
       gazeY,
       eyeOpen: face.eyeOpen,
       mouth: input.voice > 0.02 ? clamp(input.voice * 1.4, 0, 1) : 0,
+      mouthRound: clamp(input.voiceShape?.round ?? 0, 0, 1),
+      mouthWide: clamp(input.voiceShape?.wide ?? 0, 0, 1),
       happy: clamp(face.happy, 0, 1),
       worried: clamp(face.worried, 0, 1),
       focused: clamp(face.focused, 0, 1),

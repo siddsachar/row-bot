@@ -220,6 +220,61 @@ test.describe(`${PHONE.name}: every composer control by touch`, () => {
       await expect(why).toHaveCount(0);
     });
 
+  test('Talk without the voice it answers in names it, and makes way for Dictate (5.5.2 T31)', async ({
+    page,
+  }, info) => {
+    const needs =
+      'Row-Bot needs the Kokoro voice to answer you. Set it up in Voice settings.';
+    const missing = async (code: string) =>
+      expect(
+        (
+          await page.request.post(`/__voice_needs_fixture/${code}`, {
+            headers: fixtureHeaders(),
+          })
+        ).ok(),
+      ).toBe(true);
+    info.annotations.push({
+      type: 'expected-console-error',
+      description: JSON.stringify({
+        owner: 'ConversationVoice',
+        fixture: 'voice_needs_fixture refuses a start of Talk',
+        signature:
+          'Failed to load resource: the server responded with a status of 409 (Conflict)',
+        count: 1,
+      }),
+    });
+    // No Live voice key: Talk is one tap.
+    await page.route('**/voice/dictation/capability', async (route) => {
+      const response = await route.fetch();
+      const view = await response.json();
+      await route.fulfill({ response, json: { ...view, live_providers: [] } });
+    });
+    await missing('kokoro_model_missing');
+    try {
+      await fakeMicrophone(page);
+      await asPairedPhone(page);
+      await newConversation(page);
+      const note = page.getByRole('alert').filter({ hasText: needs });
+      await page.getByRole('button', { name: 'Talk', exact: true }).tap();
+      await expect(note).toBeInViewport();
+      await expect(
+        note.getByRole('button', { name: 'Open Voice settings' }),
+      ).toBeInViewport();
+
+      await page.getByRole('button', { name: 'Dictate', exact: true }).tap();
+      await expect(page.getByText(/^Listening\./)).toBeVisible();
+      await expect(note).toHaveCount(0);
+      await page
+        .getByRole('button', { name: 'Cancel dictation', exact: true })
+        .tap();
+      await expect(
+        page.getByRole('button', { name: 'Dictate', exact: true }),
+      ).toBeVisible();
+    } finally {
+      await missing('nothing');
+    }
+  });
+
   test('Send sits above the keyboard, and Stop stops a running reply', async ({
     page,
   }) => {

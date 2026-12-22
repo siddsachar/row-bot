@@ -25,6 +25,7 @@ from row_bot.access.models import AccessInvitation, SessionLifetime
 from row_bot.access.service import AccessService
 from row_bot.access.store import AccessStore, AccessStoreError, normalize_datetime
 from row_bot.data_paths import get_row_bot_data_dir
+from row_bot.start_folder import typed_path
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,7 +104,7 @@ def configure_serve_parser(parser: argparse.ArgumentParser) -> None:
         dest="trusted_proxy_cidrs",
         help="Trusted reverse-proxy CIDR; repeat for multiple values",
     )
-    parser.add_argument("--data-dir", help="Persistent Row-Bot data directory")
+    parser.add_argument("--data-dir", type=typed_path, help="Persistent Row-Bot data directory")
     parser.add_argument(
         "--auto-start-ollama",
         action="store_true",
@@ -123,7 +124,7 @@ def add_access_parser(subparsers: Any) -> argparse.ArgumentParser:
         help="Create and manage authenticated device access",
         description="Manage Row-Bot invitations, devices, sessions, and diagnostics.",
     )
-    parser.add_argument("--data-dir", help=argparse.SUPPRESS)
+    parser.add_argument("--data-dir", type=typed_path, help=argparse.SUPPRESS)
     command_parsers = parser.add_subparsers(dest="access_command", required=True)
 
     invite = command_parsers.add_parser(
@@ -222,7 +223,9 @@ def add_access_parser(subparsers: Any) -> argparse.ArgumentParser:
 
 
 def _add_access_common(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--data-dir", help="Persistent Row-Bot data directory")
+    # No default: it would replace the one typed before the subcommand (`access --data-dir X list`).
+    parser.add_argument("--data-dir", type=typed_path, default=argparse.SUPPRESS,
+                        help="Persistent Row-Bot data directory")
     parser.add_argument(
         "--json",
         action="store_true",

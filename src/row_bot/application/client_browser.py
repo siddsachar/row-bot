@@ -89,8 +89,7 @@ def demo_page(conversation_id: str) -> dict[str, Any]:
 
 
 # A voice refusal the client has no words for, as the nearest one it has.
-_NARRATION_CODES = {"audio_decode_unavailable": "ffmpeg_unavailable", "voice_rate_limited": "voice_service_busy",
-                    "voice_session_required": "voice_operation_failed"}
+_NARRATION_CODES = {"voice_rate_limited": "voice_service_busy", "voice_session_required": "voice_operation_failed"}
 
 
 def demo_narration(conversation_id: str, demo_id: str, audio: bytes, content_type: str, offset: float,

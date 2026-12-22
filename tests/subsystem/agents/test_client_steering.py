@@ -17,8 +17,10 @@ pytestmark = pytest.mark.subsystem
 @pytest.fixture
 def owner(tmp_path, monkeypatch, reload_for_data_dir):
     _tasks, runs, orchestrator = _fresh_modules(tmp_path, reload_for_data_dir)
+    from row_bot import threads
     from row_bot.projection import conversation
 
+    threads.checkpointer.delete_thread("parent-thread")  # The chat is shared by this module's tests.
     projection = conversation.ConversationProjection("steering-test-epoch")
     monkeypatch.setattr(conversation, "conversation_projection", projection)
     monkeypatch.setattr(orchestrator, "_schedule_parent_runner", lambda _: None)
@@ -77,7 +79,7 @@ def test_seven_messages_acknowledge_only_actual_consumed_batch(owner):
     assert receipts(projection, "steering.consumed")[-1]["steering_ids"] == ["steering-5", "steering-6"]
 
 
-def test_failed_parent_invocation_leaves_guidance_queued(owner):
+def test_guidance_of_a_failed_pass_is_kept_in_the_chat_and_read_again(owner):
     orchestrator, row, projection = owner
     enqueue(orchestrator, 1)
 
@@ -86,8 +88,17 @@ def test_failed_parent_invocation_leaves_guidance_queued(owner):
 
     orchestrator.set_test_executors(parent=failing, delivery=lambda *_: True)
     orchestrator._run_parent_thread(row["id"])
-    assert orchestrator.read_parent_steering("parent-thread").items[0].state == "queued"
-    assert receipts(projection, "steering.consumed") == []
+    [waiting] = orchestrator.pending_thread_events(row["id"])
+    assert waiting.content == "repeat A"
+    # The chat shows it, so it is listed as waiting no more, and the next pass adds no second copy.
+    assert orchestrator.read_parent_steering("parent-thread").items[0].state == "consumed"
+    orchestrator.set_test_executors(parent=lambda *_: "Applied it.", delivery=lambda *_: True)
+    orchestrator._run_parent_thread(row["id"])
+    assert orchestrator.pending_thread_events(row["id"]) == []
+    assert len(receipts(projection, "steering.consumed")) == 1
+    from row_bot import threads
+    shown = [message.content for message in threads.get_latest_checkpoint_messages("parent-thread")]
+    assert shown.count("repeat A") == 1
 
 
 def test_receipt_is_idempotent_and_scoped_to_parent_orchestration(owner):

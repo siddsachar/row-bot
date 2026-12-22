@@ -507,7 +507,8 @@ def _run(*, command_id, job_id, pack_id, prompt, mode, source, expected_config_r
                             edits[kind] = _png(data)
                             painted += 1
                             return f"{kind}.png"
-                        paint("expression_provider_started", living_hatch.EXPRESSION_PROMPTS[kind], "buddy-base.png",
+                        source_name = "buddy-talk.png" if kind in living_hatch.FROM_TALK else "buddy-base.png"
+                        paint("expression_provider_started", living_hatch.EXPRESSION_PROMPTS[kind], source_name,
                               edit_sink)
                         provider_pending = False
                         if kind not in edits:
@@ -515,6 +516,8 @@ def _run(*, command_id, job_id, pack_id, prompt, mode, source, expected_config_r
                             # rather than spend more calls on a failing model.
                             logger.warning("Buddy Hatch: no %s expression came back; continuing without it", kind)
                             break
+                        if kind == "talk":
+                            current_caches().images["buddy-talk.png"] = living_hatch.edit_source(edits["talk"])
                         record("expression_retained")
                 authority()
                 built = living_hatch.build_pack(preview, edits, family, prompt)

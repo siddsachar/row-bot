@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
-import { Check, MessageCircleQuestion } from 'lucide-react';
+import { Check, MessageCircleQuestion, RefreshCw } from 'lucide-react';
 import type { ApprovalAnswer, ApprovalQuestion } from '../../api/types';
 import { Button, Input } from '../../ui/primitives';
 
@@ -17,6 +17,16 @@ function typing(target: EventTarget | null) {
 function dialogOpen() {
   return Boolean(
     document.querySelector('[role="dialog"], [role="alertdialog"]'),
+  );
+}
+
+/** Asked again: the person's answer was for what it asked before. */
+export function ChangedNote() {
+  return (
+    <p className="approval-card-changed" role="note">
+      <RefreshCw size={14} aria-hidden />
+      This changed while you were deciding, so it’s asked again.
+    </p>
   );
 }
 
@@ -50,6 +60,7 @@ function answerOf(draft: Draft): ApprovalAnswer {
  */
 export default function QuestionCard({
   questions,
+  changed = false,
   ready,
   resolution,
   error,
@@ -57,6 +68,8 @@ export default function QuestionCard({
   onSubmit,
 }: {
   questions: ApprovalQuestion[];
+  /** Asked again because it changed after the person answered. */
+  changed?: boolean;
   /** The question was read and is still waiting. */
   ready: boolean;
   resolution: string;
@@ -195,6 +208,7 @@ export default function QuestionCard({
             </li>
           ))}
         </ol>
+        {changed && <ChangedNote />}
       </div>
       <fieldset className="question-card-options" disabled={!idle}>
         <legend className="question-card-question">{question.question}</legend>

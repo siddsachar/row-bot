@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from functools import lru_cache
 from pathlib import Path
 
 from row_bot.brand import APP_DATA_DIR_ENV, default_data_dir
@@ -20,6 +21,56 @@ def get_row_bot_target_data_dir(*, create: bool = True) -> Path:
 def get_row_bot_data_dir(*, create: bool = True) -> Path:
     """Return the currently active Row-Bot data directory."""
     return get_row_bot_target_data_dir(create=create)
+
+
+def use_real_data_folder() -> None:
+    """Name the data folder by its real path when a link leads to it, before anything reads it.
+
+    ``~/.row-bot`` moved to another drive with a link left behind, or a home folder that is itself behind a link:
+    what Row-Bot writes there refuses links on the way (``file_ownership.guard_directory``), on purpose, so every
+    tool stayed off. Without a link nothing changes: a mapped or ``subst`` drive keeps its letter.
+    """
+    folder = get_row_bot_data_dir(create=False).absolute()
+    real = _without_links(folder)
+    if real != folder:
+        os.environ[APP_DATA_DIR_ENV] = str(real)
+
+
+def _without_links(path: Path) -> Path:
+    """*path* with each link on its way replaced by the folder it leads to. A link that leads nowhere, such as to a
+    drive that isn't connected, stays, so no new folder is made in its place."""
+    real = Path(path.anchor)
+    for part in path.parts[1:]:
+        real = real / part
+        if real.is_symlink() or real.is_junction():
+            try:
+                real = Path(os.path.realpath(real, strict=True))
+            except OSError:
+                return path
+    return real
+
+
+def under_present_name(saved: str | os.PathLike[str], folder: Path) -> Path:
+    """A path in *folder* that was saved while the folder had another name (a link to it, or where it was before it
+    was moved and a link left behind), by the folder's name now. Any other path comes back as it is."""
+    path = Path(saved)
+    elsewhere = path.drive.startswith("\\\\") and path.drive.lower() != folder.drive.lower()
+    if folder in path.parents or elsewhere:
+        return path  # Another computer's folder is never asked about: it may not be connected.
+    return _by_present_name(path, folder)
+
+
+@lru_cache(maxsize=256)
+def _by_present_name(path: Path, folder: Path) -> Path:
+    """Asked of the disk once for each path: a drive that isn't connected can take seconds to answer."""
+    if path.is_absolute():
+        for parent in path.parents:
+            try:
+                if os.path.samefile(parent, folder):
+                    return folder / path.relative_to(parent)
+            except OSError:
+                continue
+    return path
 
 
 # Where Row-Bot keeps what it downloads (SB1): a sandbox is given its host's, so nothing is downloaded twice.

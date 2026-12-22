@@ -23,6 +23,7 @@ import threading
 from pathlib import Path
 from typing import Any
 
+from row_bot import file_replace
 from row_bot.approval_policy import ApprovalMode, known_approval_mode, normalize_approval_mode, starting_level
 
 logger = logging.getLogger(__name__)
@@ -65,7 +66,7 @@ def _write(settings: dict[str, Any]) -> None:
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
             json.dump(settings, handle, indent=2)
-        Path(name).replace(path)
+        file_replace.replace(Path(name), path)
     finally:
         Path(name).unlink(missing_ok=True)
 

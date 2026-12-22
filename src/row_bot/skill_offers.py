@@ -36,7 +36,6 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-import os
 import re
 import threading
 import uuid
@@ -45,6 +44,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
+from row_bot.refusals import BLOCKED_PREFIX
+from row_bot import file_replace
 from row_bot.data_paths import get_row_bot_data_dir
 
 logger = logging.getLogger(__name__)
@@ -96,7 +97,8 @@ _TRIVIAL = frozenset({
 # Steps that make or change something: a file written or edited, a document, design or page made,
 # a command run, a message drafted or sent, a workflow created.
 _WRITES = frozenset({
-    "workspace_write_file", "workspace_copy_file", "workspace_move_file", "workspace_file_delete",
+    "workspace_write_file", "workspace_edit_file", "workspace_copy_file", "workspace_move_file",
+    "workspace_delete_file", "workspace_file_delete",
     "developer_write_file", "developer_apply_patch", "developer_commit_changes", "developer_create_branch",
     "developer_create_pull_request", "developer_fast_forward_merge", "developer_push_current_branch",
     "developer_switch_branch", "developer_import_media", "developer_import_sandbox_changes",
@@ -106,7 +108,7 @@ _WRITES = frozenset({
     "animate_image", "generate_video", "edit_video", "make_music", "send_file", "conversation_send",
     "task_create", "task_update", "task_delete", "task_run_now", "tracker_log", "tracker_delete",
     "media_tag", "wiki_export_conversation", "custom_tool_builder", "agent_profile_save",
-    "browser_type", "browser_upload", "browser_select", "create_gmail_draft", "send_gmail_message",
+    "browser_type", "browser_upload", "browser_select", "browser_mouse", "create_gmail_draft", "send_gmail_message",
     "x_post",
 })
 # Steps that only look something up or read it.
@@ -114,7 +116,7 @@ _READS = frozenset({
     "web_search", "duckduckgo", "wikipedia", "arxiv", "read_url", "youtube_search", "youtube_transcript",
     "documents", "analyze_image", "calculate", "get_current_weather", "get_weather_forecast",
     "get_system_info", "read_terminal", "search_memory", "list_memories", "explore_connections",
-    "list_conversations", "search_conversations", "conversation_links", "media_find", "page_read", "board_show",
+    "list_conversations", "search_conversations", "conversation_links", "conversation_read", "media_find", "page_read", "board_show",
     "tracker_query", "task_list", "wiki_read", "wiki_stats", "browser_navigate", "browser_extract",
     "browser_screenshot", "browser_scroll", "browser_tabs", "browser_wait_for", "browser_viewport",
     "browser_download", "workspace_read_file", "workspace_find", "workspace_list_directory", "workspace_file_search",
@@ -214,7 +216,7 @@ def _denied(message: Any) -> bool:
     """A step the approval gate or Block mode stopped: never a turn that ended well."""
 
     first = _text(getattr(message, "content", "")).lstrip().split("\n", 1)[0].strip()
-    return first.startswith("BLOCKED:") or (first.startswith("Approval: ") and "did not run" in first)
+    return first.startswith(BLOCKED_PREFIX) or (first.startswith("Approval: ") and "did not run" in first)
 
 
 def _is_person(message: Any) -> bool:
@@ -430,7 +432,7 @@ def _save(store: dict[str, Any], now: datetime) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
     temporary.write_text(json.dumps(store, ensure_ascii=False, indent=1), encoding="utf-8")
-    os.replace(temporary, path)
+    file_replace.replace(temporary, path)
 
 
 def _changed() -> None:

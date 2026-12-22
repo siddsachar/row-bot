@@ -183,6 +183,10 @@ test('a sandbox Row-Bot makes in a chat shows as its Settings row, with icon act
   await page.getByRole('button', { name: 'Send', exact: true }).click();
   const card = page.getByRole('group', { name: 'Sandbox Café demo' });
   await expect(card).toContainText('Café demo');
+  // The saved reply takes the live one's place, card and all, when the turn ends.
+  await expect(
+    page.getByRole('button', { name: 'Stop', exact: true }),
+  ).toHaveCount(0);
   await expect(card).toContainText('Small shop');
   await expect(card).toContainText('Uses your sign-in: OpenAI API');
   await expect(card).toContainText('Running');
@@ -329,7 +333,8 @@ test('a workflow changed in a sandbox comes back only on the person’s card, sh
     ', signed by the shop',
   );
   await expect(card.locator('dd').nth(3)).toHaveText(
-    /^Every day at 9:00.* → Every day at 8:30/,
+    // Browsers write the hour their own way: 9:00 or 09:00.
+    /^Every day at 0?9:00.* → Every day at 0?8:30/,
   );
   await expect(card).toContainText(
     'Not copied: its approval level in the sandbox (Hands-off).',
@@ -488,7 +493,7 @@ test('Try in a sandbox on a workflow says it opens in a new tab, brings it into 
   await context.route('http://127.0.0.1:51234/**', (route) => {
     opened.push(route.request().url());
     return route.fulfill({
-      contentType: 'text/html',
+      contentType: 'text/html; charset=utf-8',
       body: '<title>Café demo</title>',
     });
   });

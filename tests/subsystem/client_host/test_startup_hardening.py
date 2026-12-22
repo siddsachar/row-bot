@@ -4,6 +4,7 @@ import json
 import logging
 import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 import threading
@@ -73,26 +74,6 @@ def test_launcher_hints_for_numpy_x86_v2_failure():
 
     assert any("NumPy/native wheel startup failure" in hint for hint in hints)
     assert any("x86-64-v2" in hint for hint in hints)
-
-
-def test_launcher_ignores_benign_faiss_avx2_fallback():
-    hints = launcher._startup_failure_hints(
-        "Loading faiss with AVX2 support.\n"
-        "Could not load library with AVX2 support due to ModuleNotFoundError.\n"
-        "Loading faiss.\n"
-        "Successfully loaded faiss."
-    )
-
-    assert not any("FAISS native import failure" in hint for hint in hints)
-
-
-def test_launcher_hints_for_real_faiss_import_failure():
-    hints = launcher._startup_failure_hints(
-        "Traceback while importing faiss\n"
-        "ImportError: DLL load failed while importing swigfaiss"
-    )
-
-    assert any("FAISS native import failure" in hint for hint in hints)
 
 
 def test_launcher_logs_app_tail_on_startup_failure(tmp_path, caplog):
@@ -195,6 +176,22 @@ def test_auto_start_channels_are_scheduled_in_background(monkeypatch):
         assert live.frame()["topics"]["monitor"] >= 1
 
     asyncio.run(run_check())
+
+
+def test_chats_hear_what_became_of_their_messages_though_the_agent_repair_failed(monkeypatch):
+    app_module = importlib.import_module("row_bot.app")
+    from row_bot import agent_orchestrator, linked_conversations
+
+    def fails(**_kwargs):
+        raise OSError("The database is locked")
+
+    recovered: list[object] = []
+    monkeypatch.setattr(agent_orchestrator, "repair_interrupted_orchestrations_batch", fails)
+    monkeypatch.setattr(linked_conversations, "recover", recovered.append)
+
+    asyncio.run(app_module._repair_orchestration_recovery_batch())
+
+    assert len(recovered) == 1
 
 
 def test_sms_webhook_registration_is_scheduled_in_background(monkeypatch):
@@ -946,7 +943,7 @@ def test_direct_native_mode_writes_window_state(tmp_path, monkeypatch):
         lambda server, owns_server, **_kwargs: None,
     )
 
-    def fake_open_window(port, control_port=None, *, client_v2=True):
+    def fake_open_window(port, control_port=None, page="", *, client_v2=True):
         opened.append((port, control_port, client_v2))
         return SimpleNamespace(pid=2222, wait=lambda: 0)
 
@@ -1023,8 +1020,8 @@ def test_direct_mode_honours_saved_native_preference(tmp_path, monkeypatch, save
     monkeypatch.setattr(launcher, "_RowBotProcess", FakeServer)
     monkeypatch.setattr(launcher, "_block_until_interrupted", lambda *_args, **_kwargs: None)
 
-    def fake_open_window(port, control_port=None, *, client_v2=True):
-        opened.append((port, control_port, client_v2))
+    def fake_open_window(port, control_port=None, page="", *, client_v2=True):
+        opened.append((port, control_port, page))
         return SimpleNamespace(pid=2223, wait=lambda: 0)
 
     monkeypatch.setattr(launcher, "_open_window", fake_open_window)
@@ -1039,9 +1036,11 @@ def test_direct_mode_honours_saved_native_preference(tmp_path, monkeypatch, save
         browser=False,
     )
 
+    monkeypatch.setattr(launcher, "_page_after_restart", lambda _host: "conversations/chat-a")
+
     launcher._run_direct(args)
 
-    assert opened == [(8093, 18093, True)]
+    assert opened == [(8093, 18093, "conversations/chat-a")]
     assert terminated == [(2223, "Row-Bot window", 3, True)]
     state = json.loads((tmp_path / "launcher_state.json").read_text(encoding="utf-8"))
     assert state["requested_mode"] == "saved"
@@ -1077,6 +1076,54 @@ def test_direct_monitor_tolerates_launcher_controlled_restart(monkeypatch):
     )
 
     assert server.stopped is True
+
+
+@pytest.fixture
+def ended():
+    """The stop signals this process would have died of."""
+    seen: list[int] = []
+    before = {name: signal.signal(name, lambda number, _frame: seen.append(number))
+              for name in (signal.SIGINT, signal.SIGTERM)}
+    yield seen
+    for name, handler in before.items():
+        signal.signal(name, handler)
+
+
+def test_a_second_stop_while_the_server_closes_never_leaves_it_running(ended):
+    stopped: list[bool] = []
+
+    class ClosingServer:
+        @property
+        def is_alive(self):
+            signal.raise_signal(signal.SIGTERM)
+            return True
+
+        def stop(self):
+            signal.raise_signal(signal.SIGINT)
+            signal.raise_signal(signal.SIGTERM)
+            stopped.append(True)
+
+    launcher._block_until_interrupted(ClosingServer(), owns_server=True)
+
+    assert (stopped, ended) == ([True], [])
+
+
+@pytest.mark.parametrize("name", [signal.SIGINT, signal.SIGTERM])
+def test_a_stop_while_the_server_starts_ends_python_in_order_so_it_is_stopped(ended, name):
+    """Ended by the signal itself, the launcher never ran the clean-up that stops the server."""
+    with pytest.raises(SystemExit) as stop, launcher._stop_signals_stop_the_server():
+        signal.raise_signal(name)
+    signal.raise_signal(name)  # While the clean-up runs.
+
+    assert (stop.value.code, ended) == (0, [])
+
+
+def test_a_start_that_ends_by_itself_leaves_the_signals_as_they_were(ended):
+    with launcher._stop_signals_stop_the_server():
+        pass
+    signal.raise_signal(signal.SIGTERM)
+
+    assert ended == [signal.SIGTERM]
 
 
 def test_a_server_that_stops_on_its_own_starts_again_but_not_over_and_over(monkeypatch):
@@ -1247,13 +1294,13 @@ def test_the_tray_started_with_no_open_opens_no_window_or_browser(tmp_path, monk
     monkeypatch.setattr(launcher, "_wait_for_server", lambda *_args, **_kwargs: True)
     monkeypatch.setattr(launcher, "_verify_install_when_ready", lambda *_args: None)
     monkeypatch.setattr(launcher, "_load_window_mode", lambda: "native")
-    monkeypatch.setattr(launcher, "_open_in_browser", lambda port: opened.append("browser"))
+    monkeypatch.setattr(launcher, "_open_in_browser", lambda port, page="": opened.append("browser"))
     monkeypatch.setattr(launcher.webbrowser, "open", lambda url: opened.append("browser"))
     tray = launcher.RowBotTray(no_ollama=True, no_open=no_open)
     tray._server = Server()
     monkeypatch.setattr(tray, "_ensure_launcher_control", lambda: None)
     monkeypatch.setattr(tray, "_poll_loop", lambda: None)
-    monkeypatch.setattr(tray, "_launch_window", lambda: opened.append("window"))
+    monkeypatch.setattr(tray, "_launch_window", lambda page="": opened.append("window"))
 
     tray._run_startup_sequence()
 

@@ -504,12 +504,14 @@ button.conversation-waiting-chip:hover {
 .message-user + .message-assistant {
   margin-top: 16px;
 }
-.transcript-earlier + .message,
-.transcript-earlier .message + .message {
+.transcript-earlier + .message {
   margin-top: 20px;
 }
 .transcript-earlier + .message-assistant {
   margin-top: 8px;
+}
+.transcript-earlier:has(> .message-user:last-child) + .message-assistant {
+  margin-top: 16px;
 }
 .message > .transcript-content {
   min-width: 0;
@@ -923,6 +925,10 @@ button.conversation-waiting-chip:hover {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* Something the person must do: never cut short, on a phone either. */
+.activity-summary-text[data-whole] {
+  white-space: normal;
+}
 /* Live work breathes with opacity only: compositor-driven, so it never adds
    a main-thread paint to every frame of a streaming reply. */
 .activity-summary-text[data-live='true'] {
@@ -955,6 +961,52 @@ button.conversation-waiting-chip:hover {
 }
 .activity-disclosure[open] > .activity-summary .activity-chevron {
   transform: rotate(180deg);
+}
+/* A message from another chat: the same line, with a link in it. The button
+   covers the line, and the link sits above it. */
+.message-stub {
+  grid-template-columns: minmax(0, 1fr);
+  margin: 12px 0;
+}
+.message-stub .activity-summary {
+  position: relative;
+}
+.message-stub a {
+  position: relative;
+  z-index: 1;
+  color: var(--text-link);
+}
+.message-stub-toggle {
+  display: inline-grid;
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+.message-stub-toggle::after {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  content: '';
+}
+.message-stub-toggle:focus-visible {
+  outline: none;
+}
+.message-stub .activity-summary:has(> .message-stub-toggle:focus-visible) {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+.message-stub-toggle[aria-expanded='true'] .activity-chevron {
+  transform: rotate(180deg);
+}
+.message-stub-body {
+  width: 100%;
+  min-width: 0;
+  padding-inline-start: 12px;
+  border-inline-start: 2px solid var(--border-subtle);
+  color: var(--text-secondary);
 }
 .activity-spinner {
   animation: chat-spin 0.9s linear infinite;
@@ -1252,14 +1304,52 @@ button.conversation-waiting-chip:hover {
   color: var(--text-secondary);
 }
 /* An app tool's labelled fields (B332), and any reason written in lines (a proposed skill's instructions), keep
-   their own line breaks: the card shows the first lines, Details all. */
+   their own line breaks. Of a long one the card shows the first lines and says so; Details has the rest. */
 .approval-card-reason[data-fields] {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.approval-card-reason[data-long] {
   display: -webkit-box;
   overflow: hidden;
-  white-space: pre-wrap;
   overflow-wrap: anywhere;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 8;
+}
+/* Several actions one yes covers: each on its own line, none left out; a long one ends in "…", Details has it all. */
+.approval-card-actions-list {
+  display: grid;
+  gap: 4px;
+  margin: 2px 0 0;
+  padding-inline-start: 20px;
+  color: var(--text-secondary);
+}
+.approval-card-actions-list span {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.approval-card-actions-list [data-long] span {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 6;
+}
+.approval-card-actions-list li::marker {
+  color: var(--text-muted);
+}
+.approval-detail .approval-card-actions-list [data-long] span {
+  -webkit-line-clamp: none;
+}
+.approval-card-changed {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 2px 0;
+  color: var(--status-warning-text);
+  font-weight: var(--weight-medium);
+}
+.approval-card-changed svg {
+  flex: none;
 }
 .approval-detail-reason {
   white-space: pre-wrap;
@@ -1275,6 +1365,17 @@ button.conversation-waiting-chip:hover {
 .approval-card-meta {
   color: var(--text-muted);
   font-size: var(--text-12);
+}
+.approval-card-facts {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 12px;
+}
+.approval-card-facts:empty {
+  display: none;
+}
+.approval-card-long {
+  color: var(--status-warning-text);
 }
 /* A post on X (N7): the account, its target, the full text and each file. */
 .x-post-card {
@@ -1535,22 +1636,14 @@ button.conversation-waiting-chip:hover {
   border-color: color-mix(in srgb, currentColor 35%, transparent);
   background: transparent;
 }
-/* An approval reads top to bottom: what, why, then the decision row with
-   the chat-wide allowance set apart at its start. */
+/* An approval reads top to bottom: what, why, then the decision row: Deny and
+   Approve, with everything else quiet before them. */
 .approval-card {
   grid-template-columns: 20px minmax(0, 1fr);
 }
 .approval-card .approval-card-actions {
   grid-column: 2 / -1;
   margin-top: 6px;
-}
-.approval-card-allow.button {
-  order: -1;
-  margin-inline-end: auto;
-  min-height: 28px;
-  padding: 0 4px;
-  color: var(--text-muted);
-  font-size: var(--text-12);
 }
 /* A phone: Deny and Approve share the card's width, a thumb's reach each;
    More choices and Details sit quietly beneath (D4). The details sheet
@@ -1561,12 +1654,20 @@ button.conversation-waiting-chip:hover {
   gap: 2px;
 }
 .approval-card-decide {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  display: flex;
   gap: 8px;
 }
+[data-layout='phone'] .approval-card-decide,
+.approval-detail .approval-card-decide {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+[data-layout='phone'] > .approval-card-more {
+  order: 1;
+}
 /* A longer answer ("I’ve checked, pay again") wraps inside its half, never past it. */
-.approval-card-decide .button {
+[data-layout='phone'] .approval-card-decide .button,
+.approval-detail .approval-card-decide .button {
   justify-content: center;
   min-height: 44px;
   white-space: normal;
@@ -2306,7 +2407,7 @@ button.conversation-waiting-chip:hover {
   background: var(--surface);
 }
 /* A file sent to the devices is the chat's own: it plays in the card. */
-.delivery-file-preview .media-preview {
+.delivery-file-preview :is(.media-preview, .media-preview-status) {
   max-width: 520px;
 }
 .delivery-file:not([data-sent]) .media-file-text strong {
@@ -2458,6 +2559,13 @@ button.conversation-waiting-chip:hover {
   font-size: var(--text-12);
   line-height: 18px;
 }
+.computer-step[data-setup] {
+  flex-wrap: wrap;
+}
+.computer-step-setup {
+  flex-basis: 100%;
+  min-width: 0;
+}
 .computer-step-fix {
   color: var(--text-secondary);
   font-size: var(--text-13);
@@ -2561,6 +2669,19 @@ button.conversation-waiting-chip:hover {
 .chat-error > span {
   flex: 1;
   min-width: 0;
+}
+/* Check and Stop checking: beside the words, or under them where they don't fit. */
+.chat-check {
+  flex-wrap: wrap;
+}
+.chat-check > span {
+  flex-basis: 240px;
+}
+.chat-check-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-inline-start: auto;
 }
 .chat-error-dismiss {
   display: grid;
@@ -2984,6 +3105,7 @@ button.conversation-waiting-chip:hover {
   border-radius: 12px;
 }
 .media-preview video {
+  height: auto;
   background: #000;
 }
 .media-pdf {
@@ -3047,6 +3169,24 @@ button.conversation-waiting-chip:hover {
 .media-preview-status[data-thumbnail] {
   width: 160px;
   min-height: 120px;
+}
+/* Its size is known: it takes the place it will have, so nothing moves. */
+.media-preview-status[data-sized] {
+  width: 100%;
+  min-height: 0;
+  max-height: 520px;
+  padding: 0;
+  overflow: hidden;
+}
+/* A video's download comes under it: 28px and the gap above it. */
+.media-preview-status[data-sized][data-kind='video'] {
+  margin-bottom: 34px;
+}
+.media-preview > .media-preview-status[data-sized][data-kind='video'] {
+  margin-bottom: 0;
+}
+.message-final .media-preview-status[data-sized] {
+  max-height: min(70vh, 720px);
 }
 .media-preview-error {
   display: flex;
@@ -4248,43 +4388,6 @@ button.attachment-tile-face:hover {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.composer-skill-chips {
-  display: contents;
-}
-.composer-skill-chip,
-.composer-skill-suggestion {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  min-height: 28px;
-  height: 28px;
-  padding-inline-start: 9px;
-  border: 0;
-  border-radius: 8px;
-  background: var(--surface-raised);
-  color: var(--text-secondary);
-  font-size: var(--text-12);
-}
-.composer-skill-chip .button,
-.composer-skill-suggestion .button {
-  min-height: 24px;
-  height: 24px;
-  padding: 0 6px;
-  border-color: transparent;
-  font-size: var(--text-12);
-}
-.composer-skill-chip .icon-button,
-.composer-skill-suggestion .icon-button {
-  width: 24px;
-  min-width: 24px;
-  padding: 0;
-}
-.composer-skill-suggestion {
-  padding-inline-start: 2px;
-  background: transparent;
-  box-shadow: inset 0 0 0 1px var(--border-hairline);
-}
-
 .composer-toolbar {
   display: flex;
   align-items: center;
@@ -4826,6 +4929,17 @@ button.attachment-tile-face:hover {
   gap: 4px 8px;
   min-height: 32px;
 }
+/* Its files stand under its words, on the page's own colour so they read as cards here too. */
+.waiting-message .composer-attachments {
+  --tile-remove-overhang: 0px;
+  order: 1;
+  gap: 8px;
+  padding-bottom: 4px;
+}
+.waiting-message .attachment-tile-face {
+  height: 48px;
+  background: var(--surface);
+}
 .waiting-message-text {
   display: -webkit-box;
   flex: 1 1 16rem;
@@ -5246,18 +5360,50 @@ button.attachment-tile-face:hover {
 }
 .skills-menu {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   width: min(360px, calc(100vw - 24px));
+  padding: 12px;
   max-height: min(520px, calc(100vh - 32px));
-  overflow: auto;
+  overflow: hidden auto;
 }
-.skills-menu > small {
+.skills-menu > small,
+.skills-menu-list > small {
   color: var(--text-muted);
   font-size: var(--text-12);
 }
 .skills-menu-list {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 2px;
+}
+.skills-menu-row {
+  width: 100%;
+  border: 0;
+  background: none;
+  color: var(--text-primary);
+  font: inherit;
+  text-align: start;
+}
+.skills-menu-row:hover:not(:disabled) {
+  background: var(--surface-hover);
+}
+.skills-menu-row > .menu-item-label {
+  flex: 1;
+  min-width: 0;
+}
+.skills-menu-row small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.skills-menu-row > svg {
+  color: var(--accent-solid);
+}
+.skills-menu-actions {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
 }
 .thinking-option {
   justify-content: flex-start;

@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 import contextlib
+import contextvars
+import functools
 import hashlib
 import hmac
 import json
+import logging
+import os
 import secrets
 import sqlite3
 import threading
@@ -14,9 +18,31 @@ import stat
 import time
 import sys
 from pathlib import Path
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from typing import Any
 
 _LOCK = threading.RLock()
+_LOG = logging.getLogger(__name__)
+# What a person sends to a chat. Sent twice it does its work twice, so a failed one is looked up, never guessed.
+SENDS = ("conversation.submit", "conversation.steer", "conversation.resume")
+# Recovery of their own decides these, so each keeps its target until that has. Every other command keeps its target
+# only while it runs: one cut short (Row-Bot closed, or its request failed) never stops the next.
+_OWN_RECOVERY = ("integrations.plan", "workspace.undo.", "mcp.auth.", "mcp.runtime.",
+                 "mcp.configuration.secret_migration", "plugin.lifecycle.", "skill.hub.maintenance")
+_UNFINISHED = "(status NOT IN ('completed','rejected') OR status IS NULL)"
+_CLOSED = -1.0  # owner_birth of a command that start-up found with nothing running it.
+
+
+class _Work:
+    """One request's work on its own thread. Its commands run until it ends, also after the request was dropped."""
+
+    def __init__(self) -> None:
+        self.over = False
+        self.claimed: set[str] = set()
+
+
+_WORK: contextvars.ContextVar[_Work | None] = contextvars.ContextVar("client_command_work", default=None)
+_RUNNING: dict[tuple[str, str], _Work | threading.Thread] = {}
 
 
 class AdmissionError(ValueError):
@@ -82,6 +108,15 @@ def transaction() -> Iterator[sqlite3.Connection]:
             ):
                 if name not in columns:
                     conn.execute(f"ALTER TABLE generation_passes ADD COLUMN {name} {definition}")
+            columns = {row[1] for row in conn.execute("PRAGMA table_info(client_commands)")}
+            for name, definition in (
+                ("owner_pid", "INTEGER NOT NULL DEFAULT 0"),
+                ("owner_birth", "REAL NOT NULL DEFAULT 0"),
+                # What its page says when nothing runs it and nobody knows whether it finished.
+                ("cut_short", "TEXT NOT NULL DEFAULT ''"),
+            ):
+                if name not in columns:
+                    conn.execute(f"ALTER TABLE client_commands ADD COLUMN {name} {definition}")
             conn.commit()
             conn.execute("BEGIN IMMEDIATE")
             yield conn
@@ -93,13 +128,58 @@ def transaction() -> Iterator[sqlite3.Connection]:
             conn.close()
 
 
+@contextlib.contextmanager
+def reading() -> Iterator[sqlite3.Connection]:
+    """One consistent read that never waits for a writer. ``transaction`` takes the store's write lock: a chat
+    opened while another write was slow to finish failed, and showed "Connection interrupted"."""
+    from row_bot.tasks import _get_conn
+
+    with contextlib.closing(_get_conn()) as conn:
+        # The last column ``transaction`` adds: without it the tables are still to be made or brought up to date.
+        if "cut_short" not in _columns(conn):
+            with transaction():
+                pass
+        conn.execute("BEGIN")
+        yield conn
+
+
 def instance_identity() -> str:
-    with transaction() as conn:
+    with reading() as conn:
         return str(conn.execute("SELECT instance_id FROM client_instance WHERE id=1").fetchone()[0])
 
 
+@functools.cache
+def _this_process() -> tuple[int, float]:
+    import psutil
+    return os.getpid(), psutil.Process().create_time()
+
+
+def _running(row: sqlite3.Row) -> bool:
+    """Whether the process that claimed a command still works on it. One without a process (an older version's)
+    counts as running until start-up closes it."""
+    if row["owner_birth"] == _CLOSED:
+        return False
+    if (row["owner_pid"], row["owner_birth"]) != _this_process():
+        return _owner_alive(dict(row))
+    holder = _RUNNING.get((row["owner_id"], row["key"]))
+    return holder.is_alive() if isinstance(holder, threading.Thread) else holder is not None and not holder.over
+
+
+def _recovers_itself(row: sqlite3.Row) -> bool:
+    # The plugin catalogue is only read again: nothing recovers that.
+    return str(row["type"]).startswith(_OWN_RECOVERY) and row["type"] != "plugin.lifecycle.refresh"
+
+
+def _keeps_target(row: sqlite3.Row) -> bool:
+    """The one rule for an unfinished command: the next change waits for it, or goes ahead."""
+    return _recovers_itself(row) or _running(row)
+
+
 def claim_command(owner_id: str, key: str, command: dict, target: str, *, exclusive_target: bool = False,
+                  same_type: bool = False, cut_short: str = "operation_cut_short",
                   initial_result: dict | None = None) -> dict | None:
+    """Admit a command, or replay its saved result. ``exclusive_target`` waits for any other command on the target
+    (``same_type``: only for one like it); ``cut_short`` is the code its page shows if nobody can tell how it ended."""
     with transaction() as conn:
         secret = conn.execute("SELECT secret FROM client_instance WHERE id=1").fetchone()[0]
         semantic = {key: value for key, value in command.items() if key != "client_session_id"}
@@ -117,10 +197,9 @@ def claim_command(owner_id: str, key: str, command: dict, target: str, *, exclus
                 failure = json.loads(existing["result_json"])
                 raise AdmissionError(failure["code"], failure.get("current_revision"))
             raise AdmissionError("operation_uncertain")
-        if exclusive_target and conn.execute(
-            "SELECT 1 FROM client_commands WHERE target=? AND (status NOT IN ('completed','rejected') OR status IS NULL) LIMIT 1",
-            (target,),
-        ).fetchone():
+        if exclusive_target and any(_keeps_target(row) for row in conn.execute(
+            f"SELECT owner_id,key,type,owner_pid,owner_birth FROM client_commands WHERE target=? AND {_UNFINISHED}",
+            (target,)) if not same_type or row["type"] == command["type"]):
             raise AdmissionError("operation_pending")
         try:
             if initial_result is not None and type(initial_result) is not dict:
@@ -131,18 +210,120 @@ def claim_command(owner_id: str, key: str, command: dict, target: str, *, exclus
         except (TypeError, ValueError, RecursionError):
             raise AdmissionError("invalid_command") from None
         try:
-            conn.execute("INSERT INTO client_commands(owner_id,key,command_id,target,type,verifier,status,result_json) "
-                         "VALUES(?,?,?,?,?,?,'admitting',?)",
-                         (owner_id, key, command["command_id"], target, command["type"], verifier, initial_json))
+            conn.execute("INSERT INTO client_commands(owner_id,key,command_id,target,type,verifier,status,result_json,"
+                         "owner_pid,owner_birth,cut_short) VALUES(?,?,?,?,?,?,'admitting',?,?,?,?)",
+                         (owner_id, key, command["command_id"], target, command["type"], verifier, initial_json,
+                          *_this_process(), cut_short if exclusive_target else ""))
         except sqlite3.IntegrityError as exc:
             raise AdmissionError("idempotency_mismatch") from exc
+        work = _WORK.get()
+        if work is None or work.over:
+            _RUNNING[owner_id, key] = threading.current_thread()
+        else:
+            _RUNNING[owner_id, key] = work
+            work.claimed.add(command["command_id"])
     return None
+
+
+def work(method: Callable, *args: Any, **kwargs: Any) -> Any:
+    """Run one request's work on its thread. What it claims is running until this ends, whatever became of the
+    request. Asked again about a change that nothing runs and whose end nobody knows, it answers with that
+    change's ``cut_short`` code, so its page stops waiting."""
+    here = _Work()
+    token = _WORK.set(here)
+    try:
+        result = method(*args, **kwargs)
+        if isinstance(result, dict) and result.get("status") in ("partial", "uncertain"):
+            command_id = result.get("command_id")
+            code = _cut_short(command_id) if isinstance(command_id, str) and command_id not in here.claimed else ""
+            if code:
+                raise AdmissionError(code)
+        return result
+    finally:
+        _WORK.reset(token)
+        here.over = True
+        for name in [name for name, holder in list(_RUNNING.items()) if holder is here]:
+            _RUNNING.pop(name, None)
+
+
+def working(method: Callable) -> Callable:
+    """``work`` for a save that any thread may make: one that fails there doesn't stop the next."""
+    return functools.wraps(method)(functools.partial(work, method))
+
+
+def _cut_short(command_id: str) -> str:
+    with reading() as conn:
+        row = conn.execute("SELECT owner_id,key,type,status,owner_pid,owner_birth,cut_short FROM client_commands "
+                           "WHERE command_id=?", (command_id,)).fetchone()
+    if row is None or row["status"] == "rejected" or _recovers_itself(row):  # Its own recovery says how it ended.
+        return ""
+    if row["status"] != "completed" and _running(row):
+        return ""
+    return str(row["cut_short"])
+
+
+def _leftovers(conn: sqlite3.Connection, target: str | None) -> list[sqlite3.Row]:
+    """Unfinished commands that nothing runs and nothing closed yet. Without a target (start-up, before any
+    request) those of older versions, which recorded no process, count too."""
+    return [row for row in conn.execute(
+        "SELECT owner_id,key,type,owner_pid,owner_birth,result_json FROM client_commands "
+        f"WHERE {_UNFINISHED} AND owner_birth<>? AND (? IS NULL OR target=?)", (_CLOSED, target, target))
+        if not _recovers_itself(row) and (not _running(row) or target is None and not row["owner_pid"])]
+
+
+def close_leftovers(target: str | None = None) -> bool:
+    """Close the commands that were cut short. Each stays unfinished, so nothing takes it for done or undone, and
+    a late finisher still records its own end. A settings file whose save stopped halfway is put back first;
+    true when one was."""
+    if target is not None:
+        with _read_command_connection() as conn:
+            if conn is None or "owner_pid" in _columns(conn) and not _leftovers(conn, target):
+                return False
+    restored = False
+    with transaction() as conn:
+        for row in _leftovers(conn, target):
+            restored = _put_back_settings(row["result_json"]) or restored
+            conn.execute("UPDATE client_commands SET owner_birth=?,cut_short=CASE WHEN cut_short='' AND "
+                         "type='settings.update' THEN 'operation_cut_short' ELSE cut_short END "
+                         f"WHERE owner_id=? AND key=? AND {_UNFINISHED}", (_CLOSED, row["owner_id"], row["key"]))
+    return restored
+
+
+def _put_back_settings(result_json: str) -> bool:
+    from row_bot.data_paths import get_row_bot_data_dir
+    try:
+        proofs = [value["publication"] for value in json.loads(result_json).values()
+                  if isinstance(value, dict) and isinstance(value.get("publication"), dict)]
+        if not proofs:
+            return False
+        from row_bot.developer.edits import put_back_interrupted
+        return any([put_back_interrupted(get_row_bot_data_dir(create=False).absolute(), proof) for proof in proofs])
+    except Exception:
+        _LOG.warning("A settings save that was cut short could not be checked", exc_info=True)
+        return False
+
+
+def target_held(target: str, *, excluding: tuple[str, str] | None = None) -> bool:
+    """The question ``claim_command`` asks, for the settings files every change is written to."""
+    with _read_command_connection() as conn:
+        if conn is None:
+            return False
+        if "owner_pid" not in _columns(conn):  # Not opened by this version yet: nothing says what runs.
+            return conn.execute(f"SELECT 1 FROM client_commands WHERE target=? AND {_UNFINISHED}", (target,)).fetchone() is not None
+        return any(_keeps_target(row) for row in conn.execute(
+            f"SELECT owner_id,key,type,owner_pid,owner_birth FROM client_commands WHERE target=? AND {_UNFINISHED}", (target,))
+            if (row["owner_id"], row["key"]) != excluding)
+
+
+def _columns(conn: sqlite3.Connection) -> set[str]:
+    return {row[1] for row in conn.execute("PRAGMA table_info(client_commands)")}
 
 
 def complete_command(owner_id: str, key: str, result: dict) -> dict:
     with transaction() as conn:
         conn.execute("UPDATE client_commands SET status='completed',result_json=? WHERE owner_id=? AND key=?",
                      (json.dumps(result, separators=(",", ":")), owner_id, key))
+    _RUNNING.pop((owner_id, key), None)
     return result
 
 
@@ -150,14 +331,15 @@ def reject_command(owner_id: str, key: str, code: str, current_revision: str | N
     with transaction() as conn:
         conn.execute("UPDATE client_commands SET status='rejected',result_json=? WHERE owner_id=? AND key=? AND status='admitting'",
                      (json.dumps({"code": code, "current_revision": current_revision}), owner_id, key))
+    _RUNNING.pop((owner_id, key), None)
 
 
 def receipt(owner_id: str, command_id: str, *, include_type: bool = False) -> dict | None:
-    with transaction() as conn:
-        row = conn.execute("SELECT status,result_json,type FROM client_commands WHERE owner_id=? AND command_id=?",
+    with reading() as conn:
+        row = conn.execute("SELECT status,result_json,type,target FROM client_commands WHERE owner_id=? AND command_id=?",
                            (owner_id, command_id)).fetchone()
         return ({"command_id": command_id, "status": row["status"], **json.loads(row["result_json"]),
-                 **({"_command_type": row["type"]} if include_type else {})} if row else None)
+                 **({"_command_type": row["type"], "_target": row["target"]} if include_type else {})} if row else None)
 
 
 @contextlib.contextmanager
@@ -350,7 +532,7 @@ def finish(pass_id: str, status: str, *, boundary: dict | None = None, failure_r
                 "AND s.segment_id=? AND s.state='committed' AND s.native_message_id=? AND s.checkpoint_revision=?",
                 (pass_id, proof.get("execution_id", ""), proof.get("server_epoch", ""), proof.get("segment_id", ""),
                  proof.get("message_id", ""), proof.get("checkpoint_revision", ""))).fetchone()
-            if not matched:
+            if not matched and not proof.get("handed_over"):  # A message handed over is answered by another turn.
                 status = "interrupted"
         conn.execute("UPDATE generation_passes SET state=?,terminal_status=?,failure_reason=? "
                      "WHERE pass_id=? AND state='started'",
@@ -376,31 +558,85 @@ def settle_leftovers(conversation_id: str, epoch: str) -> int:
     return len(passes)
 
 
+def settle_send(owner_id: str, command_id: str) -> None:
+    """Decide a message (or Resume) whose request failed before it recorded whether it went through.
+
+    Called only once that request is over. It is refused only when the saved chat was read and holds neither the
+    message nor a turn for it, and its place in the waiting list is withdrawn in the same write, so what the
+    person sends again is never a second copy. A chat that can't be read raises, and nothing is decided.
+    """
+    from row_bot import threads
+    with transaction() as conn:
+        command = conn.execute("SELECT * FROM client_commands WHERE owner_id=? AND command_id=?", (owner_id, command_id)).fetchone()
+        if command is None or command["status"] != "admitting" or command["type"] not in SENDS:
+            return
+        target = command["target"]
+        turn = conn.execute("SELECT * FROM generation_passes WHERE command_id=? AND conversation_id=?", (command_id, target)).fetchone()
+    submission = str((turn["submission_id"] if turn else json.loads(command["result_json"]).get("_submission_id")) or "")
+    if not submission and command["type"] == "conversation.steer":
+        return  # From before the id was kept: it may have gone to the agents at work.
+    saved = threads.checkpointer.get_tuple({"configurable": {"thread_id": target, "checkpoint_ns": ""}})
+    messages = saved.checkpoint.get("channel_values", {}).get("messages", []) if saved else []
+    sent = bool(submission) and any(str(getattr(message, "id", "")) == submission for message in messages)
+    if turn and turn["queue_state"]:
+        sent = sent or turn["queue_state"] not in {"preparing", "cancelled"}
+    elif turn:
+        # Admitted at least once; settle_leftovers ends one that never was without a revision.
+        sent = sent or turn["state"] in {"admitted", "started", "terminal"} or bool(turn["checkpoint_revision"] and turn["state"] == "interrupted")
+    elif command["type"] == "conversation.steer":
+        from row_bot.agent_orchestrator import parent_steering_recorded
+        sent = sent or parent_steering_recorded(target, submission)
+    if sent:
+        status, result = "completed", {"command_id": command_id, "conversation_id": target, "status": "accepted"}
+        if turn:
+            result.update({key: turn[key] for key in ("submission_id", "generation_id", "pass_id")})
+    else:
+        status, result = "rejected", {"code": "message_not_sent", "current_revision": None}
+    with transaction() as conn:
+        if turn and not turn["queue_state"]:
+            # Nothing runs it: the chat offers to go on from a message it holds.
+            conn.execute("UPDATE generation_passes SET state=?,terminal_status=? WHERE pass_id=? AND state IN ('admitting','admitted')",
+                         (*(["interrupted"] if sent else ["cancelled"]) * 2, turn["pass_id"]))
+        elif turn and not sent:
+            conn.execute("UPDATE generation_passes SET state='cancelled',queue_state='cancelled' WHERE pass_id=? AND queue_state='preparing'",
+                         (turn["pass_id"],))
+        conn.execute("UPDATE client_commands SET status=?,result_json=? WHERE owner_id=? AND command_id=? AND status='admitting'",
+                     (status, json.dumps(result, separators=(",", ":")), owner_id, command_id))
+
+
 def recover(epoch: str) -> None:
     """Record process loss without calling providers or replaying accepted work."""
     from row_bot import threads
+    close_leftovers()
     with transaction() as conn:
         pending = [dict(row) for row in conn.execute(
             "SELECT * FROM generation_passes WHERE state IN ('admitting','admitted') OR (state='started' AND lease_epoch!=?)", (epoch,))]
     for row in pending:
         if row["state"] == "started" and _owner_alive(row):
             continue
-        saved = threads.checkpointer.get_tuple({"configurable": {"thread_id": row["conversation_id"], "checkpoint_ns": ""}})
+        try:
+            saved = threads.checkpointer.get_tuple({"configurable": {"thread_id": row["conversation_id"], "checkpoint_ns": ""}})
+        except Exception:
+            # One chat that can't be read keeps neither Row-Bot from starting nor its message from a later look.
+            _LOG.warning("The turn left in %s could not be settled", row["conversation_id"], exc_info=True)
+            continue
         messages = saved.checkpoint.get("channel_values", {}).get("messages", []) if saved else []
         matching_input = any(str(getattr(message, "id", "")) == row["submission_id"] for message in messages)
         state = "interrupted" if matching_input or row["state"] != "admitting" else "cancelled"
         revision = str(saved.config["configurable"]["checkpoint_id"]) if saved else ""
         with transaction() as conn:
-            changed = conn.execute("UPDATE generation_passes SET state=?,terminal_status=?,checkpoint_revision=? WHERE pass_id=? AND state=? AND lease_epoch=?",
-                (state, state, revision, row["pass_id"], row["state"], row["lease_epoch"])).rowcount
-            if changed and row["command_id"]:
-                result = {"command_id": row["command_id"], "conversation_id": row["conversation_id"],
-                          "submission_id": row["submission_id"], "generation_id": row["generation_id"],
-                          "pass_id": row["pass_id"], "status": "accepted" if matching_input else "rejected"}
-                conn.execute("UPDATE client_commands SET status='completed',result_json=? WHERE command_id=? AND target=? AND status='admitting'",
-                             (json.dumps(result, separators=(",", ":")), row["command_id"], row["conversation_id"]))
+            conn.execute("UPDATE generation_passes SET state=?,terminal_status=?,checkpoint_revision=? WHERE pass_id=? AND state=? AND lease_epoch=?",
+                         (state, state, revision, row["pass_id"], row["state"], row["lease_epoch"]))
     from row_bot.application.client_queue import recover_queue
     recover_queue(epoch)
+    with transaction() as conn:
+        sends = [(row["owner_id"], row["command_id"]) for row in conn.execute(
+            f"SELECT owner_id,command_id FROM client_commands WHERE status='admitting' AND type IN ({','.join('?' * len(SENDS))})", SENDS)]
+    for owner_id, command_id in sends:
+        try:
+            settle_send(owner_id, command_id)
+        except Exception:
+            _LOG.warning("Whether message %s was sent is still unknown", command_id, exc_info=True)
     from row_bot.application.mcp_runtime_installation import recover_runtime_installations
     recover_runtime_installations()
 
@@ -458,7 +694,7 @@ def bind_output(pass_id: str, segment_id: str, message_id: str, revision: str, l
 
 
 def deletion_state(conversation_id: str) -> str:
-    with transaction() as conn:
+    with reading() as conn:
         if conn.execute("SELECT 1 FROM conversation_deletion_receipts WHERE conversation_id=?", (conversation_id,)).fetchone():
             return "physical_delete_ready"
         row = conn.execute("SELECT state FROM conversation_lifecycle WHERE conversation_id=?", (conversation_id,)).fetchone()

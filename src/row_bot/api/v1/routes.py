@@ -6,7 +6,7 @@ import asyncio
 import base64
 import binascii
 from collections.abc import Awaitable, Callable
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from dataclasses import asdict
 from datetime import datetime, timezone
 import hashlib
@@ -47,6 +47,7 @@ from row_bot.api.v1.security import (
     current_policy_snapshot,
 )
 from row_bot.api.v1 import schemas as dto
+from row_bot.application.media_sizes import add_media_sizes
 
 HEADERS = {
     "Cache-Control": "no-store",
@@ -87,12 +88,21 @@ def _hosted() -> bool:
     return hosted_by() is not None
 
 
+def _in_docker() -> bool:
+    from row_bot.hosting import docker_host
+
+    return docker_host() is not None
+
+
 # Settings actions that act on this computer's screen (Computer Use's test
-# opens Calculator; the others open macOS System Settings): desktop app only.
+# opens Calculator; the others ask macOS, open Finder, or restart
+# Row-Bot for a Mac permission): desktop app only.
 _SCREEN_SETTINGS_ACTIONS = frozenset({
     ("system", "computer_use.test"),
-    ("system", "computer_use.open_accessibility"),
-    ("system", "computer_use.open_screen_recording"),
+    ("system", "computer_use.ask_accessibility"),
+    ("system", "computer_use.ask_screen_recording"),
+    ("system", "computer_use.show_app"),
+    ("system", "computer_use.restart"),
 })
 
 
@@ -118,6 +128,7 @@ _STATUS = {
     "task_metadata_unavailable": 503,
     "invalid_knowledge_query": 422,
     "checkpoint_unavailable": 503,
+    "message_not_sent": 503,
     "model_selection_required": 422,
     "authentication_required": 401,
     "action_denied": 403,
@@ -490,7 +501,6 @@ _STATUS.update(
         "demo_no_steps": 409,
         "demo_step_missing": 404,
         "narration_no_model": 409,
-        "narration_no_ffmpeg": 503,
         "narration_unavailable": 503,
     }
 )
@@ -998,6 +1008,7 @@ _STATUS.update(
             "document_processing_policy_changed",
             "document_processing_policy_unavailable",
             "document_processing_model_unavailable",
+            "document_processing_search_key_missing",
             "document_processing_search_model_missing",
             "document_processing_reasoning_unavailable",
             "document_processing_worker_unavailable",
@@ -1081,7 +1092,7 @@ _STATUS.update(
         "cloud_voice_failed": 503,
         "cloud_speech_failed": 503,
         "voice_provider_unavailable": 409,
-        "ffmpeg_unavailable": 503,
+        "audio_decode_unavailable": 503,
         "unsupported_audio_type": 415,
         "empty_audio": 422,
         "malformed_audio": 422,
@@ -1274,6 +1285,12 @@ _KNOWN_CODES = frozenset(
         "capability_revoked",
         "dependency_unavailable",
         "operation_uncertain",
+        "operation_pending",
+        "operation_cut_short",
+        "channel_test_cut_short",
+        "custom_tool_test_cut_short",
+        "push_cut_short",
+        "pull_request_cut_short",
         "generation_active",
         "generation_not_steerable",
         "model_selection_required",
@@ -1323,7 +1340,7 @@ def _is_sandbox() -> bool:
 def problem(exc: Exception) -> JSONResponse:
     code = getattr(exc, "code", "dependency_unavailable")
     # Retained readers use exact ValueError codes; never expose arbitrary messages.
-    if isinstance(exc, ValueError) and str(exc) in _STATUS:
+    if isinstance(exc, ValueError) and (str(exc) in _STATUS or str(exc) in _KNOWN_CODES):
         code = str(exc)
     # Only codes are public. Never interpolate exceptions or validator input.
     if code not in _KNOWN_CODES and code not in _STATUS:
@@ -1637,7 +1654,9 @@ def create_router(
             raise ProtocolError("desktop_only", 409)
 
     async def call(method: Callable, *args: Any, **kwargs: Any) -> Any:
-        return await asyncio.to_thread(method, *args, **kwargs)
+        from row_bot.runtime.admissions import work
+
+        return await asyncio.to_thread(work, method, *args, **kwargs)
 
     async def readable_conversation(conversation_id: str) -> None:
         await call(service._metadata, conversation_id)
@@ -1711,6 +1730,10 @@ def create_router(
             session_id=str(body.client_session_id) if body.client_session_id else None,
             group_id=str(body.client_group_id) if body.client_group_id else None,
         )
+        from row_bot.application import live_updates
+
+        # Read under the revisions' own lock, so it never tears against a publish.
+        current.live_baseline = live_updates.live_updates.frame()
         security.rate(current, "query")
         discovery = await call(choices)
         local_owner = on_this_computer(context)
@@ -1760,6 +1783,8 @@ def create_router(
                     *(_LOCAL_APPLICATION_CAPABILITIES if local_owner else ()),
                     # A known host runs this Row-Bot (H13): its first chat and phone card (U3, U10).
                     *(("hosted",) if _hosted() else ()),
+                    # Row-Bot's own Docker container: model servers run on the computer around it.
+                    *(("docker",) if _in_docker() else ()),
                     # Settings › Payments, only in a build with the Payments preview.
                     *(("payments",) if _payments_preview() else ()),
                 ],
@@ -2078,18 +2103,26 @@ def create_router(
                 raise ProtocolError("action_denied", 403)
 
         authorize()
+        from row_bot.api.v1.file_stream import Held, send_file
         from row_bot.application import save_offers
-        from row_bot.application.attachments import read_attachment
+        from row_bot.application.attachments import stored_file
         from urllib.parse import quote
 
         # The Save dialog reads a conversation's file, or a file offered to this window's session.
         if save_offers.is_offer(reference):
             metadata, data = await call(save_offers.take, reference, body.session_id)
+            source: Any = Held(data)
         else:
-            metadata, data = await call(read_attachment, reference)
-        authorize()
-        return Response(
-            data,
+            source = await call(stored_file, reference)
+            metadata = source.metadata
+
+        async def check() -> None:
+            authorize()
+
+        return await send_file(
+            request,
+            source,
+            check=check,
             media_type="application/octet-stream",
             headers={
                 **HEADERS,
@@ -2248,6 +2281,7 @@ def create_router(
                 "reason": "host_unavailable",
             }
         )
+        talk = getattr(service, "talk", None)
         live: list[dict] = []
         if getattr(service, "realtime", None) is not None:
             from row_bot.voice.live_voice import live_voice_readiness
@@ -2262,11 +2296,12 @@ def create_router(
             else "realtime_key_missing"
         )
         value.update(
-            talk_available=getattr(service, "talk", None) is not None,
+            talk_available=talk is not None,
             realtime_available=realtime_reason == "available",
-            talk_reason="available"
-            if getattr(service, "talk", None) is not None
-            else "host_unavailable",
+            # What starting Talk would answer now: the model it still needs, or nothing.
+            talk_reason="host_unavailable"
+            if talk is None
+            else await call(talk.engine.readiness) or "available",
             realtime_reason=realtime_reason,
             live_providers=live,
             wake_reason="host_unavailable"
@@ -2275,6 +2310,8 @@ def create_router(
             if not on_this_computer(context)
             else service.wake.reason(),
         )
+        if value["wake_reason"] == "available":
+            value["wake_on"] = await call(service.wake.options.enabled)
         if transport is not None:
             from row_bot.application.read_aloud import read_aloud_reason
 
@@ -3377,12 +3414,65 @@ def create_router(
         )
         return await respond(request, dto.ComputerUseReceipt, result)
 
+    @router.get("/presence/live")
+    async def presence_live(request: Request, surface: str = "stage") -> StreamingResponse:
+        """Buddy's stage (WP1): presence events as server-sent events, in the desktop app on this computer only.
+
+        The stream starts with the scene (everything since the latest state) and goes on with each event in
+        order; a reader that fell behind gets the scene again. While it is open its page counts as showing
+        (``surface``: the full-screen stage or the pill), so computer use gives the spark its lead, and the Tk
+        Stop bar stays away only while the pill is up. The desktop app's stage windows read the pill's stream
+        (one connection for them all, so the pill's Stop always has one to go on): the pill counts as the
+        stage too.
+        """
+
+        current = await session(request, lane="observation")
+        if surface not in {"stage", "pill"}:
+            raise ProtocolError("invalid_computer_use_command", 422)
+        if not on_this_computer(await _context(request)):
+            raise ProtocolError("computer_use_local_only", 403)
+        from row_bot.buddy import presence
+
+        bus = presence.bus()
+        watch = bus.watch(asyncio.get_running_loop())
+
+        async def stream() -> Any:
+            sent = 0
+            opened = heartbeat = security.clock()
+            try:
+                with bus.showing(surface), bus.showing("stage") if surface == "pill" else nullcontext():
+                    yield ": connected\n\n"
+                    batch: list[dict[str, Any]] | None = bus.scene()
+                    while not await request.is_disconnected():
+                        security.session(await _context(request), current.id, current.csrf)
+                        for event in batch or ():
+                            sent = event["seq"]
+                            yield ("event: presence\ndata: "
+                                   + dto.PresenceEvent.model_validate(event).model_dump_json() + "\n\n")
+                        left = presence.STREAM_SECONDS - (security.clock() - opened)
+                        if left <= 0:
+                            return
+                        changed = await watch.changed(timeout=min(5.0, left))
+                        batch = bus.after(sent)
+                        if batch is None:
+                            batch = bus.scene()
+                        if not changed and security.clock() - heartbeat >= 15:
+                            yield ": heartbeat\n\n"
+                            heartbeat = security.clock()
+            except ProtocolError:
+                return
+            finally:
+                watch.close()
+
+        return StreamingResponse(stream(), media_type="text/event-stream", headers=HEADERS)
+
     @router.get("/conversations/{conversation_id}/open")
     async def open_conversation(conversation_id: str, request: Request) -> JSONResponse:
         await session(request, lane="view")
         from row_bot.application.conversation_open import read_open
 
         result = await call(read_open, service, conversation_id)
+        await call(add_media_sizes, conversation_id, result["history"]["rows"])
         await readable_conversation(conversation_id)
         return await respond(request, dto.ConversationOpenView, result)
 
@@ -3396,11 +3486,9 @@ def create_router(
         await session(request)
         if not 1 <= limit <= 100 or (cursor and len(cursor) > 2048):
             raise ProtocolError("invalid_command", 422)
-        return await respond(
-            request,
-            dto.TranscriptPage,
-            await call(service.transcript, conversation_id, limit, cursor),
-        )
+        result = await call(service.transcript, conversation_id, limit, cursor)
+        await call(add_media_sizes, conversation_id, result["rows"])
+        return await respond(request, dto.TranscriptPage, result)
 
     @router.get("/conversations/{conversation_id}/content/{message_id}")
     async def lazy_content(
@@ -3503,6 +3591,7 @@ def create_router(
             cursor=cursor,
             limit=limit,
         )
+        await call(add_media_sizes, conversation_id, result["rows"])
         await readable_conversation(conversation_id)
         return await respond(request, dto.TranscriptPage, result)
 
@@ -3525,7 +3614,6 @@ def create_router(
         result = await call(
             read_conversation_composer,
             conversation_id,
-            draft=body.draft,
             command_query=body.command_query,
             command_limit=body.command_limit,
             validate=validate,
@@ -3743,15 +3831,16 @@ def create_router(
 
     @router.get("/conversations/{conversation_id}/links")
     async def conversation_links(conversation_id: str, request: Request) -> JSONResponse:
-        """The conversations this one started or proposed, with their state (5.3.1 C)."""
+        """The conversations this one started, proposed or messaged, with what each is doing."""
         # Its card is in the chat the person is looking at: a view read, never behind background reads.
         await session(request, lane="view")
         await call(service._metadata, conversation_id)
-        from row_bot.linked_conversations import links
+        from row_bot.linked_conversations import links, unread
 
         cards = await call(links, conversation_id)
         items = [{key: value for key, value in card.items() if key != "kind"} for card in cards]
-        return await respond(request, dto.ConversationLinkPage, {"schema_version": 1, "items": items})
+        waiting = await call(unread, conversation_id)
+        return await respond(request, dto.ConversationLinkPage, {"schema_version": 1, "items": items, **waiting})
 
     @router.get("/conversations/{conversation_id}/steering")
     async def steering_view(
@@ -5858,6 +5947,16 @@ def create_router(
 
         return await respond(request, dto.MemoryNoticeDismissed, {"dismissed": await call(dismiss)})
 
+    @router.delete("/monitor/workflow-failures/{task_id}")
+    async def monitor_dismiss_workflow_failure(task_id: str, request: Request) -> JSONResponse:
+        # The person dismissed a workflow's failed run from Needs you: it stays in the run history, and comes
+        # back only when a newer run needs them.
+        await session(request, lane="mutation")
+        from row_bot.tasks import settle_failed_run
+
+        dismissed = await call(settle_failed_run, task_id=task_id)
+        return await respond(request, dto.WorkflowFailureDismissed, {"dismissed": dismissed})
+
     @router.get("/monitor/approvals")
     async def monitor_approvals(request: Request) -> JSONResponse:
         # Every pending approval, wherever it was raised (B255). Each one is
@@ -6692,6 +6791,16 @@ def create_router(
         url = await _sandbox_call(sandboxes.sign_in_url, _row_bot_sandbox_id(sandbox_id))
         return await respond(request, dto.RowBotSandboxLink, {"url": url})
 
+    @router.get("/sandbox-standing")
+    async def sandbox_standing(request: Request) -> JSONResponse:
+        """In a sandbox: what it's connected to and waits on, for the Row-Bot that made it (``sandbox_use``)."""
+        await session(request, lane="view")
+        from row_bot import sandbox_use, sandboxes
+
+        if not sandboxes.is_sandbox():
+            raise ProtocolError("not_found", 404)
+        return await respond(request, dto.SandboxStanding, await call(sandbox_use.standing_here))
+
     @router.get("/row-bot-sandboxes/{sandbox_id}/diagnostics")
     async def row_bot_sandbox_diagnostics(request: Request, sandbox_id: str) -> JSONResponse:
         """What Copy diagnostics copies (X8): its logs and settings, never a key."""
@@ -6790,7 +6899,17 @@ def create_router(
                 raise ProtocolError("row_bot_sandbox_busy", 409)
             return sandboxes.save_starting_point(sandbox_id)
 
-        run = {"start": sandboxes.start, "stop": sandboxes.stop, "reset": sandboxes.reset,
+        def stop_use(sandbox_id: str) -> Any:
+            """The person's yes to Row-Bot using it, taken back in every chat: it asks when it's next needed."""
+            from row_bot import sandbox_use
+
+            item = sandboxes.get(sandbox_id)
+            if item is None:
+                raise sandboxes.SandboxError("That sandbox is no longer here.")
+            sandbox_use.forget(sandbox_id=sandbox_id)
+            return item
+
+        run = {"start": sandboxes.start, "stop": sandboxes.stop, "reset": sandboxes.reset, "stop-use": stop_use,
                "reset-to-pack": lambda sandbox_id: sandboxes.reset(sandbox_id, to_pack=True),
                "save": save_unless_busy, "save-restart": sandboxes.save_starting_point}.get(action)
         if run is None:
@@ -7479,7 +7598,8 @@ def create_router(
 
     @router.get("/setup/local-servers")
     async def setup_local_servers(request: Request) -> JSONResponse:
-        # Asked only when "On this computer" opens: 127.0.0.1 on each runtime's usual port, nowhere else.
+        # Asked only when "On this computer" opens: each runtime's usual port on 127.0.0.1 (in Docker,
+        # on the computer that runs Docker), nowhere else.
         await session(request)
         from row_bot.application.client_local_servers import detect
 
@@ -7550,6 +7670,13 @@ def create_router(
         from row_bot.application.client_speech_models import snapshot
 
         return await respond(request, dto.SpeechModelsView, await call(snapshot))
+
+    @router.get("/settings/downloads")
+    async def settings_downloads_view(request: Request) -> JSONResponse:
+        await session(request)
+        from row_bot.application.settings_downloads import snapshot
+
+        return await respond(request, dto.SettingsDownloadsView, await call(snapshot))
 
     @router.post("/voice/speech-models/install")
     async def speech_models_install(request: Request) -> JSONResponse:
@@ -8374,7 +8501,7 @@ def create_router(
         current = await session(request, lane="mutation")
         if provider_id != "xai_oauth":
             raise ProtocolError("not_found", 404)
-        from row_bot.providers.xai_oauth import run_xai_oauth_runtime_probe as probe
+        from row_bot.providers.xai_oauth import XAI_OAUTH_USED_UP, run_xai_oauth_runtime_probe as probe
         await call(dispatch_validation(request, current))
         try:
             result = await call(probe)
@@ -8390,6 +8517,8 @@ def create_router(
                 "ok": ok,
                 "detail": "Runtime and tool calls work"
                 if ok
+                else XAI_OAUTH_USED_UP
+                if XAI_OAUTH_USED_UP in (result.get("errors") or ())
                 else "Runtime test failed",
             },
         )
@@ -12662,6 +12791,8 @@ def create_router(
                 "summary",
                 "action_label",
                 "reason",
+                "actions",
+                "changed",
                 "risk_class",
                 "scope",
                 "safe_argument_summary",
@@ -12679,9 +12810,11 @@ def create_router(
                 "setting_change",
                 "price",
                 "payment",
+                "app_only",
                 "sandbox",
                 "sandbox_keep",
                 "policy_revision",
+                "action_digest",
             )
             if k in view
         }
@@ -12698,6 +12831,7 @@ def create_router(
     async def subscribe(conversation_id: str, request: Request) -> JSONResponse:
         current = await session(request, lane="observation")
         snap = await call(service.snapshot, conversation_id)
+        await call(add_media_sizes, conversation_id, snap["rows"])
         sub = security.subscribe(current, conversation_id, snap["server_epoch"])
         # The exact snapshot cut is signed. A later event remains in the suffix.
         cursor = security.cursor(sub, snap["cursor"])
@@ -12716,6 +12850,7 @@ def create_router(
         result = await call(service.events_since, sub.conversation_id, revision)
         if result["server_epoch"] != sub.epoch or result["snapshot_required"]:
             snap = await call(service.snapshot, sub.conversation_id)
+            await call(add_media_sizes, sub.conversation_id, snap["rows"])
             sub.epoch = snap["server_epoch"]
             sub.delivered = sub.acknowledged = 0
             cut = security.cursor(sub, snap["cursor"])
@@ -12824,15 +12959,23 @@ def create_router(
         cursor: str,
         notices_after: int = 0,
         notices_epoch: str | None = None,
+        live: bool = False,
     ) -> StreamingResponse:
+        """A conversation's events and the background notices; with ``live``, the app-wide revisions too.
+
+        A browser allows six connections to one address, its windows counted together, so a window showing a
+        conversation hears everything on this one and opens no ``/live`` beside it.
+        """
         current = await session(request, lane="observation")
         sub = security.subscription(current, subscription_id)
         security.decode_cursor(sub, cursor)
         security.enter_stream(sub)
+        from row_bot.application import live_updates
         from row_bot.application.app_notices import app_notices
 
         async def stream() -> Any:
             position = cursor
+            live_sent: tuple[str, int] | None = None
             notice_position = (
                 _notices_after(notices_after, notices_epoch)
                 if notices_epoch is not None
@@ -12853,6 +12996,9 @@ def create_router(
                         if notice_position is not None
                         else []
                     )
+                    frame = live_updates.live_updates.frame() if live else None
+                    if frame and live_sent == (frame["epoch"], frame["revision"]):
+                        frame = None
                     # Access is checked before anything is sent, and every half second while nothing
                     # is: a revoked session's stream still ends well within a second, and an open page
                     # no longer reads the access store eight times a second (5.3.1).
@@ -12860,6 +13006,7 @@ def create_router(
                         result["snapshot_required"]
                         or result["events"]
                         or notices
+                        or frame
                         or security.clock() - checked >= 0.5
                     ):
                         security.session(
@@ -12889,11 +13036,14 @@ def create_router(
                     # Background notices ride the same stream as their own
                     # frames; they never move the conversation cursor.
                     for notice in notices:
-                        frame = dto.NoticeFrame(
+                        notice_frame = dto.NoticeFrame(
                             notices_epoch=app_notices.epoch, notice=notice.view()
                         )
-                        yield "event: notice\ndata: " + frame.model_dump_json() + "\n\n"
+                        yield "event: notice\ndata: " + notice_frame.model_dump_json() + "\n\n"
                         notice_position = notice.id
+                    if frame:
+                        yield _live_event(frame if live_sent else _with_baseline(frame, current))
+                        live_sent = (frame["epoch"], frame["revision"])
                     position = result["cursor"]
                     if security.clock() - heartbeat >= 15:
                         yield ": heartbeat\n\n"
@@ -12904,6 +13054,10 @@ def create_router(
             except ProtocolError as error:
                 ended = f"refused ({error.code})"
                 return
+            except Exception as error:
+                # The error's kind only, never its words (S10): "went away" no longer hides a failure.
+                ended = f"failed ({type(error).__name__})"
+                raise
             finally:
                 security.leave_stream(sub)
                 logger.info("Event stream ended after %.0f s: %s (session %s)",
@@ -12915,10 +13069,21 @@ def create_router(
 
     # App-wide live updates (B407): which background state changed, as topic
     # names and revisions only; clients read the state itself through the
-    # APIs above. One stream per window, a long poll where a proxy holds the
-    # stream back. Bursts within a tick reach a client as one frame.
+    # APIs above. One stream per window showing no conversation (a conversation's
+    # own stream carries them), a long poll where a proxy holds the stream back.
+    # Bursts within a tick reach a client as one frame.
+    def _live_event(frame: dict) -> str:
+        return "event: live\ndata: " + dto.LiveFrame.model_validate(frame).model_dump_json(exclude_unset=True) + "\n\n"
+
+    def _with_baseline(frame: dict, current: Any) -> dict:
+        """A window's first frame, with where things stood as it signed in (same server process only)."""
+        baseline = current.live_baseline
+        if not baseline or baseline["epoch"] != frame["epoch"]:
+            return frame
+        return {**frame, "baseline": {"revision": baseline["revision"], "topics": baseline["topics"]}}
+
     @router.get("/live")
-    async def live(request: Request) -> StreamingResponse:
+    async def live(request: Request, baseline: bool = False) -> StreamingResponse:
         current = await session(request, lane="observation")
         security.enter_live(current)
         from row_bot.application import live_updates
@@ -12935,8 +13100,10 @@ def create_router(
                     security.session(await _context(request, reuse=True), current.id, current.csrf)
                     frame = live_updates.live_updates.frame()
                     if sent != (frame["epoch"], frame["revision"]):
+                        if baseline and sent is None:
+                            frame = _with_baseline(frame, current)
                         sent = (frame["epoch"], frame["revision"])
-                        yield "event: live\ndata: " + dto.LiveFrame.model_validate(frame).model_dump_json() + "\n\n"
+                        yield _live_event(frame)
                         heartbeat = security.clock()
                     elif security.clock() - heartbeat >= 15:
                         yield ": heartbeat\n\n"
@@ -12945,6 +13112,9 @@ def create_router(
             except ProtocolError as error:
                 ended = f"refused ({error.code})"
                 return
+            except Exception as error:
+                ended = f"failed ({type(error).__name__})"
+                raise
             finally:
                 security.leave_live(current)
                 logger.info("Live stream ended after %.0f s: %s (session %s)",
@@ -12955,7 +13125,7 @@ def create_router(
         )
 
     @router.get("/live/poll")
-    async def live_poll(request: Request, after: int = 0, epoch: str = "") -> JSONResponse:
+    async def live_poll(request: Request, after: int = 0, epoch: str = "", baseline: bool = False) -> JSONResponse:
         current = await session(request, lane="observation")
         if after < 0 or len(epoch) > 128:
             raise ProtocolError("invalid_command", 422)
@@ -12976,7 +13146,7 @@ def create_router(
             security.session(await _context(request), current.id, current.csrf)
         finally:
             security.leave_live(current)
-        return await respond(request, dto.LiveFrame, frame)
+        return await respond(request, dto.LiveFrame, _with_baseline(frame, current) if baseline else frame)
 
     @router.get("/choices")
     async def model_choices(request: Request) -> JSONResponse:
@@ -13142,37 +13312,39 @@ def create_router(
     async def attachment_thumbnail(reference: str, request: Request) -> Response:
         """A small picture of an image attachment, for the composer's tiles (B232)."""
         current = await session(request, lane="media")
-        from row_bot.application.attachments import read_attachment_thumbnail
+        from row_bot.application.attachments import attachment_thumbnail as thumbnail
 
-        data = await call(read_attachment_thumbnail, reference)
+        data, tag = await call(thumbnail, reference)
+        return await picture(request, current, data, "image/png", tag)
+
+    async def picture(request: Request, current: Any, data: Any, media_type: str, tag: str) -> Response:
+        """A copy of a picture, or the stored file itself where that is what a chat shows."""
         security.session(await _context(request), current.id, current.csrf)
-        return Response(
-            data,
-            media_type="image/png",
-            headers={
-                **HEADERS,
-                "Content-Disposition": "inline",
-                "Content-Security-Policy": "default-src 'none'; sandbox",
-            },
-        )
+        # This person's browser keeps the picture for a day (no shared cache does), and no longer uses it once
+        # their sign-in changes; then it asks whether it is still the same.
+        headers = {
+            "Cache-Control": "private, max-age=86400",
+            "ETag": f'"{tag}"',
+            "Vary": "Cookie",
+            "X-Content-Type-Options": "nosniff",
+            "Content-Disposition": "inline",
+            "Content-Security-Policy": "default-src 'none'; sandbox",
+        }
+        if request.headers.get("if-none-match") == f'"{tag}"':
+            return Response(status_code=304, headers=headers)
+        if isinstance(data, bytes):
+            return Response(data, media_type=media_type, headers=headers)
+        from row_bot.api.v1.file_stream import send_file
 
-    @router.get("/attachments/{reference}/webm")
-    async def attachment_webm(reference: str, request: Request) -> Response:
-        """A video attachment as WebM, for a player that can't play its H.264 (G1); made once, then kept."""
+        return await send_file(request, data, check=still(request, current), media_type=media_type, headers=headers)
+
+    @router.get("/attachments/{reference}/display")
+    async def attachment_display(reference: str, request: Request) -> Response:
+        """A picture attachment at the size a chat shows it; the original has its own address, below."""
         current = await session(request, lane="media")
-        from row_bot.application.attachments import read_attachment_webm
+        from row_bot.application.attachments import attachment_display as display
 
-        data = await call(read_attachment_webm, reference)
-        security.session(await _context(request), current.id, current.csrf)
-        return Response(
-            data,
-            media_type="video/webm",
-            headers={
-                **HEADERS,
-                "Content-Disposition": "inline",
-                "Content-Security-Policy": "default-src 'none'; sandbox",
-            },
-        )
+        return await picture(request, current, *await call(display, reference))
 
     @router.post("/saves")
     async def save_offer(request: Request) -> JSONResponse:
@@ -13224,36 +13396,44 @@ def create_router(
         result = await call(save_offers.offer, current.id, save_offers.plain_name(name), data)
         return await respond(request, dto.SaveOffer, result)
 
-    def _saveable(reference: str, session_id: str) -> tuple[dict, bytes]:
-        """A conversation's file, or a file offered to this session to save (``save:…``)."""
+    def still(request: Request, current: Any) -> Callable[[], Any]:
+        """Whether the reader of a file being sent may still read it: their sign-in is looked up again once the
+        last look is a second old, however many pieces left meanwhile."""
+
+        async def check() -> None:
+            security.session(await _context(request, reuse=True), current.id, current.csrf)
+
+        return check
+
+    def _saveable(reference: str, session_id: str) -> tuple[dict, Any, str]:
+        """A conversation's file, or a file offered to this session to save (``save:…``): its name and type, what
+        reads it, and its content's tag when parts of it can be asked for."""
+        from row_bot.api.v1.file_stream import Held
         from row_bot.application import save_offers
-        from row_bot.application.attachments import read_attachment
+        from row_bot.application.attachments import stored_file
         from row_bot.tools import x_posting
 
         if save_offers.is_offer(reference):
-            return save_offers.take(reference, session_id)
+            metadata, data = save_offers.take(reference, session_id)
+            return metadata, Held(data), ""
         if x_posting.is_post_file(reference):  # A waiting X post's file, to check before it goes.
-            return x_posting.read_post_file(reference)
-        return read_attachment(reference)
+            metadata, data = x_posting.read_post_file(reference)
+            return metadata, Held(data), ""
+        file = stored_file(reference)
+        return file.metadata, file, file.tag
 
     @router.get("/attachments/{reference}")
     async def attachment(reference: str, request: Request) -> Response:
         current = await session(request, lane="media")
+        from row_bot.api.v1.file_stream import send_file
         from urllib.parse import quote
 
-        metadata, data = await call(_saveable, reference, current.id)
-        await _context(request)
-
-        async def chunks() -> Any:
-            try:
-                for offset in range(0, len(data), EVENT_LIMIT):
-                    security.session(await _context(request), current.id, current.csrf)
-                    yield data[offset : offset + EVENT_LIMIT]
-            except ProtocolError:
-                return
-
-        return StreamingResponse(
-            chunks(),
+        metadata, source, tag = await call(_saveable, reference, current.id)
+        return await send_file(
+            request,
+            source,
+            check=still(request, current),
+            tag=tag,
             media_type=metadata["mime_type"],
             headers={
                 **HEADERS,
@@ -13267,43 +13447,63 @@ def create_router(
         """Save a conversation's file, or one offered to save, into Exports when the desktop
         window cannot show its Save dialog (B238)."""
         current = await session(request, lane="mutation")
+        from row_bot.api.v1.file_stream import PIECE_BYTES
         from row_bot.application.export_folder import save_export
 
-        metadata, data = await call(_saveable, reference, current.id)
+        metadata, source, _tag = await call(_saveable, reference, current.id)
         result = await call(
             save_export,
             metadata["name"],
-            data,
+            (source.read(at, PIECE_BYTES) for at in range(0, source.size, PIECE_BYTES)),
             validate=dispatch_validation(request, current),
         )
         return await respond(request, dto.ExportSaved, result)
 
     @router.post("/attachments/{reference}/frame")
     async def attachment_frame(reference: str, request: Request) -> JSONResponse:
-        """A PDF attachment's preview address. A blob: frame inherits the client page's
-        frame-ancestors 'none', which Safari applies, so the preview frames this instead."""
-        await session(request, lane="view")
+        """An attachment's own address for a PDF's frame or a video or sound player (``?as=webm``: the video's
+        WebM copy). A blob: frame inherits the client page's frame-ancestors 'none', which Safari applies, so a
+        PDF is framed from this instead; a player reads only the parts it plays from it."""
+        webm = request.query_params.get("as") == "webm"
+        await session(request, lane="media")
         context = await _context(request)
         from row_bot.application import attachment_frames
 
         try:
-            frame_url = await call(attachment_frames.issue, reference, (context.device_id, context.session_id))
+            frame_url = await call(attachment_frames.issue, reference, (context.device_id, context.session_id),
+                                   webm=webm)
         except attachment_frames.FrameError as error:
             raise ProtocolError(error.code, error.status) from None
         return await respond(request, dto.AttachmentFrame, {"frame_url": frame_url})
 
     @router.get("/attachment-frames/{token}")
     async def attachment_frame_document(token: str, request: Request) -> Response:
-        """The PDF, for a frame on Row-Bot's own pages only: a frame sends no session headers,
-        so the address itself (a secret for this signed-in device's browser) is the proof."""
+        """The PDF, video or sound, for a frame or player on Row-Bot's own pages only: neither sends the session's
+        headers, so the address itself (a secret for this signed-in device's browser) is the proof."""
         context = await _context(request)
+        from row_bot.api.v1.file_stream import PLAYED_BYTES, send_file
         from row_bot.application import attachment_frames
 
         try:
-            data = await call(attachment_frames.read, token, (context.device_id, context.session_id))
+            file = await call(attachment_frames.read, token, (context.device_id, context.session_id))
         except attachment_frames.FrameError as error:
             raise ProtocolError(error.code, error.status) from None
-        return Response(data, media_type="application/pdf", headers=dict(attachment_frames.FRAME_HEADERS))
+        media = attachment_frames.is_media(file)
+        headers = dict(attachment_frames.MEDIA_HEADERS if media else attachment_frames.FRAME_HEADERS)
+        # The player's Download link: the browser's own download, under the name the link gives it.
+        save = media and "save" in request.query_params
+        if save:
+            headers["Content-Disposition"] = "attachment"
+        # A PDF is sent whole: its viewer would come back for parts after the address has expired.
+        return await send_file(
+            request,
+            file,
+            check=lambda: _context(request, reuse=True),
+            tag=file.tag if media else "",
+            rest=0 if save else PLAYED_BYTES,
+            media_type=file.metadata["mime_type"],
+            headers=headers,
+        )
 
     @router.post("/exports/reveal")
     async def export_reveal(request: Request) -> JSONResponse:

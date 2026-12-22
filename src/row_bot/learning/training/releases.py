@@ -30,10 +30,8 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import threading
 import time
-import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
@@ -119,11 +117,11 @@ def read_state(folder: Path) -> VersionState | None:
 
 
 def write_state(folder: Path, state: VersionState) -> VersionState:
-    folder = Path(folder)
-    folder.mkdir(parents=True, exist_ok=True)
-    temporary = folder / f".{STATE_FILE}.{uuid.uuid4().hex}.tmp"
-    temporary.write_text(json.dumps(state.to_dict(), indent=1, sort_keys=True), encoding="utf-8")
-    os.replace(temporary, folder / STATE_FILE)
+    # Each save has every open client read the versions again, so the next one can meet a reader holding
+    # the file: on Windows the swap waits for it to let go.
+    from row_bot.learning import atomic
+
+    atomic.write_text(Path(folder) / STATE_FILE, json.dumps(state.to_dict(), indent=1, sort_keys=True))
     gate.changed()
     return state
 
@@ -739,9 +737,9 @@ class ReleaseMaker:
         return release
 
     def _manifest(self, folder: Path, release: Release) -> None:
-        temporary = folder / f".{MANIFEST_FILE}.tmp"
-        temporary.write_text(contracts.to_manifest(release), encoding="utf-8")
-        os.replace(temporary, folder / MANIFEST_FILE)
+        from row_bot.learning import atomic
+
+        atomic.write_text(folder / MANIFEST_FILE, contracts.to_manifest(release))
 
     def _update_release(self, state: VersionState, **identity: Any) -> None:
         store = self._store()

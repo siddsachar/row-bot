@@ -17,6 +17,7 @@ import { RuntimeContext } from '../../runtime';
 import { OverlayProvider, useOverlay } from '../../ui/overlays';
 import { deleteWithUndo } from './delete-with-undo';
 import Workspace from './Workspace';
+import { appPwaClient } from '../../pwa/client';
 import { settingsReturnPath } from '../settings/return-path';
 
 // JSDOM has no measured panes. Keep the production shell, navigation, router,
@@ -156,6 +157,9 @@ it('explains disconnected conversation state, preserves the local draft, and res
       >
         <OverlayProvider>
           <Workspace />
+          <GoTo to="/settings/models">To settings</GoTo>
+          <GoTo to="/conversations/conversation-a">To the chat</GoTo>
+          <GoTo to="/conversations/conversation-b">To a new chat</GoTo>
         </OverlayProvider>
       </RuntimeContext.Provider>
     </MemoryRouter>,
@@ -173,7 +177,34 @@ it('explains disconnected conversation state, preserves the local draft, and res
     .getByText('Connection interrupted', { exact: true })
     .closest('[role="alert"]');
   expect(connectionAlert).toHaveTextContent(
-    'Disconnected. What you last saw is kept. Sending and live updates resume when Row-Bot reconnects.',
+    'Disconnected. What you last saw is kept, and your unsent message stays on this device. Sending and live updates resume when Row-Bot reconnects.',
+  );
+  // Said once: the app's own offline line stays away while the banner shows.
+  expect(appPwaClient.getSnapshot().bannerShown).toBe(true);
+  await act(async () =>
+    fireEvent.click(screen.getByRole('button', { name: 'To settings' })),
+  );
+  expect(appPwaClient.getSnapshot().bannerShown).toBe(false);
+  await act(async () =>
+    fireEvent.click(screen.getByRole('button', { name: 'To the chat' })),
+  );
+  expect(appPwaClient.getSnapshot().bannerShown).toBe(true);
+  // A chat this device never loaded: the banner is drawn there too.
+  await act(async () =>
+    fireEvent.click(screen.getByRole('button', { name: 'To a new chat' })),
+  );
+  expect(controller.getSnapshot().selectedConversationId).toBe(
+    'conversation-b',
+  );
+  expect(screen.getByText('Connection interrupted')).toBeVisible();
+  // Nor does it look like a new, empty chat.
+  expect(
+    screen.getByText('This chat opens when Row-Bot reconnects.'),
+  ).toBeVisible();
+  expect(screen.queryByText('What would you like to work on?')).toBeNull();
+  expect(appPwaClient.getSnapshot().bannerShown).toBe(true);
+  await act(async () =>
+    fireEvent.click(screen.getByRole('button', { name: 'To the chat' })),
   );
   expect(screen.getByRole('button', { name: 'Reconnect' })).toBeEnabled();
   const composerReason = screen.getByText(
@@ -188,6 +219,7 @@ it('explains disconnected conversation state, preserves the local draft, and res
   expect(transport.counters.commands).toBe(commands);
   await act(async () => controller.setOnline(true));
   await waitFor(() => expect(connectionStatus).toHaveTextContent('Connected'));
+  expect(appPwaClient.getSnapshot().bannerShown).toBe(false);
   expect(
     screen.queryByText('Connection interrupted', { exact: true }),
   ).toBeNull();
@@ -196,6 +228,15 @@ it('explains disconnected conversation state, preserves the local draft, and res
   expect(send).toBeEnabled();
   expect(send).not.toHaveAttribute('aria-describedby');
 });
+
+function GoTo({ to, children }: { to: string; children: string }) {
+  const navigate = useNavigate();
+  return (
+    <button type="button" onClick={() => navigate(to)}>
+      {children}
+    </button>
+  );
+}
 
 function GoToSettings() {
   const navigate = useNavigate();

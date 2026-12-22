@@ -22,6 +22,7 @@ import type {
   UpdateSnapshot,
 } from '../../api/types';
 import { clientError } from '../../api/errors';
+import { useLiveUpdate } from '../../live';
 import { useOnThisComputer, useRuntime } from '../../runtime';
 import { Button, Disclosure, IconButton, Toggle } from '../../ui/primitives';
 import { ModalTask } from '../../ui/overlays';
@@ -200,6 +201,25 @@ export function UpdateControls({
     void load(abort.signal);
     return () => abort.abort();
   }, [load]);
+  // The update moved on by itself (a background check found one, it is ready)
+  // or from another window: show it as it is. While a command runs its answer
+  // is newer, so what was heard meanwhile is read after it.
+  const heard = useRef(false);
+  const reads = useRef(0);
+  const follow = () => {
+    heard.current = running.current;
+    if (running.current) return;
+    const read = ++reads.current;
+    void owner.load().then(
+      (value) => {
+        if (read !== reads.current) return;
+        if (running.current) heard.current = true;
+        else setSnapshot(value);
+      },
+      () => undefined,
+    );
+  };
+  useLiveUpdate(['monitor'], follow);
   const lastCheck = snapshot ? snapshot.last_check : undefined;
   useEffect(() => {
     if (lastCheck !== undefined) onChecked?.(lastCheck);
@@ -297,6 +317,7 @@ export function UpdateControls({
     } finally {
       running.current = false;
       setBusy(false);
+      if (heard.current) follow();
     }
   }
 
@@ -317,6 +338,12 @@ export function UpdateControls({
   const engine = snapshot?.engine;
   const external = snapshot?.mode === 'external';
   const self = snapshot?.mode === 'self';
+  // The newer version this one went back from, still installed (Repair).
+  const leftBehind =
+    snapshot?.previous_version &&
+    snapshot.held_back?.version === snapshot.previous_version
+      ? snapshot.previous_version
+      : null;
   const readyVersion = engine?.phase === 'ready' ? engine.version : null;
   const work = snapshot?.active_work ?? [];
   const notesFor = (version: string | null | undefined) =>
@@ -440,13 +467,15 @@ export function UpdateControls({
       case 'verified':
         return (
           <SettingsItem
-            label={`Updated to ${version}`}
+            label={leftBehind ? `Back on ${version}` : `Updated to ${version}`}
             icon={<CheckCircle2 size={16} aria-hidden />}
             tone="accent"
             bind={false}
             help={
-              engine.message ||
-              'The update installed and Row-Bot started normally.'
+              leftBehind
+                ? `Row-Bot went back from ${leftBehind} and started normally.`
+                : engine.message ||
+                  'The update installed and Row-Bot started normally.'
             }
           />
         );
@@ -468,9 +497,11 @@ export function UpdateControls({
                 ? `Version ${version} needs the full installer`
                 : engine.error === 'rolled_back'
                   ? `Version ${version} didn’t start`
-                  : engine.error === 'installed'
-                    ? `Version ${version} is already installed`
-                    : `Version ${version} could not be prepared`
+                  : engine.error === 'not_gone_back'
+                    ? `Row-Bot couldn’t go back to ${version}`
+                    : engine.error === 'installed'
+                      ? `Version ${version} is already installed`
+                      : `Version ${version} could not be prepared`
             }
             icon={<TriangleAlert size={16} aria-hidden />}
             tone="2"
@@ -478,8 +509,6 @@ export function UpdateControls({
             help={
               <span role="alert">
                 {engine.message || 'Preparing the update failed.'}
-                {engine.error === 'full_installer' &&
-                  ' It changes Row-Bot’s runtime, so it can’t be prepared in the background.'}
               </span>
             }
             control={
@@ -653,6 +682,10 @@ export function UpdateControls({
     available && snapshot?.held_back?.version === available.version
       ? snapshot.held_back
       : null;
+  // One row offers the version left behind: the release's own, if there is one.
+  const leftBehindOffered =
+    !!leftBehind &&
+    (available?.version === leftBehind || readyVersion === leftBehind);
   const offered =
     available &&
     self &&
@@ -832,7 +865,7 @@ export function UpdateControls({
         <>
           <SettingsItem
             label="Check for updates automatically"
-            help="Row-Bot looks for a new release a few times a day."
+            help="Row-Bot looks for a new release about once a day."
             control={
               <Toggle
                 label="Check for updates automatically"
@@ -864,19 +897,27 @@ export function UpdateControls({
           />
         </>
       )}
-      {snapshot?.previous_version && self && (
+      {snapshot?.previous_version && self && !leftBehindOffered && (
         <SettingsItem
-          label="Repair"
+          label={leftBehind ? `Version ${leftBehind} is still here` : 'Repair'}
           icon={<History size={16} aria-hidden />}
-          help={`If this version misbehaves, go back to Row-Bot ${snapshot.previous_version}. Your data stays as it is.`}
+          help={
+            leftBehind
+              ? 'You went back from it. Switch to it again whenever you like; your data stays as it is.'
+              : `If this version misbehaves, go back to Row-Bot ${snapshot.previous_version}. Your data stays as it is.`
+          }
           control={
             <Button
-              aria-label={`Go back to ${snapshot.previous_version}`}
+              aria-label={`${leftBehind ? 'Switch' : 'Go back'} to ${snapshot.previous_version}`}
               disabled={locked}
               onClick={() => setRepair(true)}
             >
-              <RotateCcw size={14} aria-hidden />
-              Go back to {snapshot.previous_version}
+              {leftBehind ? (
+                <RefreshCw size={14} aria-hidden />
+              ) : (
+                <RotateCcw size={14} aria-hidden />
+              )}
+              {leftBehind ? 'Switch' : 'Go back'} to {snapshot.previous_version}
             </Button>
           }
         />
@@ -948,8 +989,12 @@ export function UpdateControls({
       <ModalTask
         open={repair && !!snapshot?.previous_version}
         onOpenChange={setRepair}
-        title={`Go back to ${snapshot?.previous_version ?? ''}?`}
-        description="Row-Bot restarts into the earlier version. You can update again later."
+        title={`${leftBehind ? 'Switch' : 'Go back'} to ${snapshot?.previous_version ?? ''}?`}
+        description={
+          leftBehind
+            ? 'Row-Bot restarts into the newer version. You can go back again later.'
+            : 'Row-Bot restarts into the earlier version. You can update again later.'
+        }
       >
         <div className="action-cluster">
           <Button
@@ -960,7 +1005,7 @@ export function UpdateControls({
               send('rollback', snapshot?.previous_version ?? '');
             }}
           >
-            Go back and restart
+            {leftBehind ? 'Switch' : 'Go back'} and restart
           </Button>
           <Button onClick={() => setRepair(false)}>Cancel</Button>
         </div>

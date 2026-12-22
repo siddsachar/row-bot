@@ -304,6 +304,17 @@ it('hears which chosen cloud speech parts run locally for now, and a cloud failu
   );
 });
 
+it('a fault’s words go once that service works again, and only its own', async () => {
+  const { session, sockets } = setup();
+  await session.start();
+  sockets[0].open();
+  sockets[0].emit({ type: 'error', code: 'cloud_speech_failed' });
+  sockets[0].emit({ type: 'error_over', code: 'cloud_voice_failed' });
+  expect(session.getSnapshot().error).toMatch(/speech service didn’t answer/);
+  sockets[0].emit({ type: 'error_over', code: 'cloud_speech_failed' });
+  expect(session.getSnapshot().error).toBe('');
+});
+
 it('waiting on the microphone prompt says so, and the call starts with a fresh ticket (VF4)', async () => {
   vi.useFakeTimers();
   const { session, sockets, audio, deps } = setup();

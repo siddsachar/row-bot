@@ -16,6 +16,7 @@ from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
+from row_bot import file_replace
 from row_bot.data_paths import get_row_bot_data_dir
 from row_bot.approval_policy import DEFAULT_APPROVAL_MODE, normalize_approval_mode
 from row_bot.application.live_updates import publishes as _publishes_live
@@ -995,7 +996,7 @@ def save_thread_draft(thread_id: str, text: str, *, source: str = "", attachment
             temporary = path.with_name(path.name + "." + uuid.uuid4().hex + ".tmp")
             try:
                 temporary.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
-                temporary.replace(path)
+                file_replace.replace(temporary, path)
             finally:
                 temporary.unlink(missing_ok=True)
     except Exception:
@@ -2262,6 +2263,17 @@ def _checkpoint_config_thread_id(config: dict | None) -> str:
     return str(configurable.get("thread_id") or "")
 
 
+def _drop_usage_attribution(checkpoint: object) -> None:
+    """Take ChatGPT's per-item usage out of replies saved before ``token_usage_to_keep``, so a long chat
+    shrinks the next time it is used. Nothing reads it."""
+    values = checkpoint.get("channel_values") if isinstance(checkpoint, dict) else None
+    messages = values.get("messages") if isinstance(values, dict) else None
+    for message in messages if isinstance(messages, list) else ():
+        usage = (getattr(message, "response_metadata", None) or {}).get("token_usage")
+        if isinstance(usage, dict):
+            usage.pop("attribution", None)
+
+
 class _DeletionAwareSqliteSaver(SqliteSaver):
     """Block checkpoint writes while the deletion service owns a thread id."""
 
@@ -2270,6 +2282,7 @@ class _DeletionAwareSqliteSaver(SqliteSaver):
         with checkpoint_mutation(thread_id):
             if _thread_write_blocked(thread_id):
                 return config
+            _drop_usage_attribution(checkpoint)
             written = super().put(config, checkpoint, metadata, new_versions)
             self._drop_superseded(written)
             return written

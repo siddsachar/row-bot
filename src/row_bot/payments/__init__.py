@@ -27,6 +27,7 @@ from dataclasses import dataclass, field, replace
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
+from row_bot import file_replace
 from row_bot.data_paths import get_row_bot_data_dir
 
 logger = logging.getLogger(__name__)
@@ -115,7 +116,7 @@ def save_settings(value: Settings) -> None:
             "currency": value.currency, "never_pay": list(value.never_pay), "link": value.link}
     temporary = path.with_suffix(".tmp")
     temporary.write_text(json.dumps(data, indent=2), encoding="utf-8")
-    os.replace(temporary, path)
+    file_replace.replace(temporary, path)
     with _lock:
         _cached = None
 

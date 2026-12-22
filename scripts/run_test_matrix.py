@@ -52,7 +52,7 @@ DETERMINISTIC = "not live_provider and not e2e"
 APP_LANES = ("tests", "--ignore=tests/docs", "--ignore=tests/marketing")
 
 # One PR browser pass: boot, first run, shell, overlays, a turn's lifecycle, chat,
-# providers, restart recovery, the desktop Buddy window, the UI primitives and the
+# providers, restart recovery, the desktop Buddy window, Buddy's stage and pill, the UI primitives and the
 # approval levels (Hands-off's one-time dialog, the reviewer's notes), background
 # processes (start, view output, stop), Row-Bot's browser (a local address asked
 # for once per chat, screenshots, page sizes, recordings), computer use on a fake desktop
@@ -84,6 +84,7 @@ BROWSER_SMOKE_SPECS = (
     "unified-restart",
     "buddy-overlay",
     "buddy-living",
+    "buddy-stage",
     "polish-foundation",
     "apps-and-skills",
     "conversation-approvals",
@@ -208,6 +209,8 @@ BROWSER_NIGHTLY_SPECS = (
     "settings-claude-plan", "settings-models", "settings-routes", "settings", "sidebar", "suggestions",
     "terminal", "theme", "visual-alignment", "voice", "workflows", "hosted-first-run", "place-words",
     "memory-guidance", "hosted-settings", "backup-model", "hermes-import", "storage", "conversation-reconnect",
+    "home-overview", "learning-jobs", "learning-practice", "learning-runs-in", "library-loading", "local-model-sheet",
+    "memory-import", "memory-review", "pasted-keys", "payments", "sandbox-outbox", "voice-cloud-speech",
 )
 # Apps in chat connect fake apps and run fake turns: a backend of their own, so no other spec sees them.
 BROWSER_APPS_SPECS = ("apps-in-chat", "app-views")
@@ -232,9 +235,10 @@ BROWSER_PHONE_SPECS = (
     "learning-other-models",
     "settings-claude-plan", "install-count", "hosted-first-run", "place-words", "memory-guidance",
     "hosted-settings", "backup-model", "hermes-import", "first-run-local", "storage", "conversation-reconnect",
+    "home-overview", "learning-jobs", "learning-practice", "learning-runs-in", "pasted-keys",
 )
 # Performance budgets and pixel baselines (recorded on Windows): a quiet local machine only.
-BROWSER_BUDGET_SPECS = ("unified-startup", "unified-memory", "unified-performance", "polish-snapshots")
+BROWSER_BUDGET_SPECS = ("unified-startup", "unified-memory", "unified-performance", "polish-snapshots", "buddy-stage-budget")
 
 
 # The nightly sets run long against one shared fixture backend: a test that
@@ -323,7 +327,7 @@ COMMANDS: dict[str, CommandSpec] = {
         "python", *APP_LANES, *PARALLEL, "--cov=src/row_bot", "--cov-report=xml:.tmp/coverage/python.xml",
         marker=f"not slow and {DETERMINISTIC}", env=COVERAGE_ENV,
     ),
-    # The nightly pass: the same lanes with the slow tests.
+    # The nightly pass: the same lanes with the slow tests, split the same way.
     "python-full": _pytest(
         "python-full", *APP_LANES, *PARALLEL, "--cov=src/row_bot", "--cov-report=xml:.tmp/coverage/python-full.xml",
         env=COVERAGE_ENV,
@@ -399,6 +403,8 @@ TIER_COMMANDS: dict[str, tuple[str, ...]] = {
     # What the Linux PR lane runs, in one local command.
     "pr": (*QUALITY, "client-foundation", "runtime-deps", "python", "app-smoke"),
     "nightly": (*QUALITY, "client-foundation", "runtime-deps", "python-full", "app-smoke"),
+    # The nightly tier's tests alone: nightly.yml's second Linux shard.
+    "python-full": ("python-full",),
     "deterministic": ("deterministic",),
     "fast": ("ruff-safety", "ruff-deserialization", "client-platform-boundaries", "client-platform-contracts", "contracts"),
     "dependency-integrity": ("lock-check", "requirements-check", "sync-test", "dependency-requirements", "runtime-deps"),

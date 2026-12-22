@@ -349,6 +349,7 @@ test('reduced motion and forced colours preserve a usable single conversation', 
     await expect(
       page.getByRole('status').filter({ hasText: /^Connected$/ }),
     ).toBeVisible();
+    await expect(page.getByText(/is offline/)).toHaveCount(0);
   } finally {
     await context.setOffline(false);
   }
@@ -740,32 +741,17 @@ test('actual state messages and recovery controls remain readable in light and d
         await composer(page).fill('stop fixture');
         await page.getByRole('button', { name: 'Send', exact: true }).click();
         const receipt = page.getByRole('button', {
-          name: 'Check message',
-          exact: true,
-        });
-        // A compact composer keeps recovery in its Message actions menu.
-        const messageActions = page.getByRole('button', {
-          name: 'Message actions',
+          name: 'Check if it was sent',
           exact: true,
         });
         await expect.poll(() => lostResponseFinished).toBe(true);
-        await expect(receipt.or(messageActions).first()).toBeVisible();
+        await expect(receipt).toBeVisible();
         expect(lost).toBe(true);
-        const inMenu = !(await receipt.isVisible());
-        if (!inMenu) await assertControlTextUnclipped(receipt);
+        await assertControlTextUnclipped(receipt);
         await screenshot(page, info, `${label}-unknown-response`);
         await page.unroute(commands);
-        if (inMenu) {
-          await messageActions.click();
-          await page
-            .getByRole('menuitem', {
-              name: 'Check message',
-              exact: true,
-            })
-            .click();
-        } else await receipt.click();
+        await receipt.click();
         await expect(receipt).toHaveCount(0);
-        await expect(messageActions).toHaveCount(0);
         await expect
           .poll(async () => (await fixtureState(page)).calls.length)
           .toBe(count + 1);

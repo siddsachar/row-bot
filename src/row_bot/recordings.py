@@ -30,6 +30,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Literal, Protocol
 
+from row_bot import file_replace
+
 logger = logging.getLogger(__name__)
 
 RECORDING_ID = re.compile(r"rec-[0-9a-f]{8}")
@@ -201,7 +203,7 @@ def _save(record: Recording) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         partial = path.with_name(f"{path.name}.{os.getpid()}.part")
         partial.write_text(json.dumps(_data(record)), encoding="utf-8", newline="\n")
-        os.replace(partial, path)
+        file_replace.replace(partial, path)
     except OSError:
         logger.warning("Could not save a recording's record", exc_info=True)
 

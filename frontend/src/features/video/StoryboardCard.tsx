@@ -41,6 +41,7 @@ import {
   Toolbar,
   ToolbarSeparator,
 } from '../../ui/primitives';
+import { useTouchFirst } from '../../ui/use-media';
 import { acquire, release } from './media-urls';
 import {
   AMBIENCE,
@@ -349,6 +350,7 @@ export function StoryboardCard({
   onSeek: (at: number) => void;
 }) {
   const kept = `${projectId}:${scene.scene_id}`;
+  const touchFirst = useTouchFirst();
   const [commenting, setOpen] = useState(() => comments.has(kept));
   const [comment, setText] = useState(() => comments.get(kept) ?? '');
   function setComment(text: string) {
@@ -698,7 +700,7 @@ export function StoryboardCard({
               value={comment}
               onChange={(event) => setComment(event.target.value)}
               onKeyDown={(event) => {
-                if (event.key === 'Enter' && !event.shiftKey) {
+                if (event.key === 'Enter' && !event.shiftKey && !touchFirst) {
                   event.preventDefault();
                   void send();
                 }

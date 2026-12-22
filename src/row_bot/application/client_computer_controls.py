@@ -25,7 +25,7 @@ from row_bot.application.client_platform import ClientPlatformError
 from row_bot.runtime import admissions
 
 
-ACTIONS = frozenset({"computer_use.stop"})
+ACTIONS = frozenset({"computer_use.stop", "computer_use.show_again"})
 _REVISION = re.compile(r"[0-9a-f]{64}")
 _MAX_PICTURE_BYTES = 1_500_000
 _PICTURE_TYPES = frozenset({"image/png", "image/jpeg"})
@@ -93,11 +93,11 @@ def stop_computer_use(conversation_id: str, *, generation_id: str = "", computer
     service = _service(computer)
     if service is not None:
         if not generation_id:
-            service.close_for_thread(conversation_id)
+            service.close_for_thread(conversation_id, by_person=True)
         else:
             raw = _status(service)
             if _belongs(raw, conversation_id) and raw.get("generation_id") == generation_id:
-                service.stop()
+                service.stop(by_person=True)
     return []
 
 
@@ -188,7 +188,8 @@ def _snapshot(
         turn = _current_turn(platform, conversation_id) if found is not None else None
         # Shown with the turn that hit it: a later turn in the chat starts clean.
         if found is not None and (turn is None or found[1] == turn):
-            problem = {"message": _plain(found[0].message, 240), "fix": _plain(found[0].fix, 240)}
+            problem = {"message": _plain(found[0].message, 240), "fix": _plain(found[0].fix, 240),
+                       "setup": found[0].code.startswith("setup")}
     public: dict[str, Any] = {
         "schema_version": 1,
         "conversation_id": conversation_id,
@@ -280,7 +281,7 @@ def execute_computer_command(
     validate: Callable[[], None],
     computer: Any | None = None,
 ) -> dict[str, Any]:
-    """Run one Stop; a repeated command reads its first outcome."""
+    """Run one Stop, or the stage's "Show again"; a repeated command reads its first outcome."""
 
     validate()
     conversation_id = _identifier(conversation_id)
@@ -319,8 +320,13 @@ def execute_computer_command(
         admissions.reject_command(owner_id, key, str(getattr(exc, "code", "authentication_required")))
         raise
     try:
-        # Stop is always safe: it releases the computer and ends the turn.
-        platform.stop_conversation(conversation_id)
+        if action == "computer_use.show_again":
+            # The stage itself says how that went; no input is sent.
+            if (service := _service(computer)) is not None:
+                service.show_again(conversation_id)
+        else:
+            # Stop is always safe: it releases the computer and ends the turn.
+            platform.stop_conversation(conversation_id)
         receipt.update(status="completed", code=None)
     except ClientPlatformError as exc:
         receipt.update(status="rejected", code=exc.code)

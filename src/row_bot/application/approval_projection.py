@@ -8,27 +8,77 @@ from typing import Any
 
 from row_bot.application.conversation_traces import (
     canonical_tool_name,
+    safe_tool_call_args,
     safe_tool_input,
 )
 
 
 _RISK_CLASSES = {"low", "medium", "high", "critical"}
+_CONTROLS = re.compile(r"[\x00-\x08\x0b-\x1f]")  # Every control character but a new line and a tab.
 
 
 def _text(value: Any, maximum: int) -> str:
-    text = str(value or "").strip()[:maximum]
-    return "".join(
-        character
-        for character in text
-        if character in "\n\t" or ord(character) >= 32
-    )
+    return _CONTROLS.sub("", str(value or "").strip()[:maximum])
+
+
+# What one approval says it does. A longer text says it was cut, and how long it is, so nothing hides past its end.
+REASON_CHARS = 16_000
+# What one card shows of all its actions together, and how many it can list.
+ACTIONS_CHARS = 64_000
+ACTIONS_MAX = 200
+STREAMED_CHARS = 1024
+
+
+def _words(value: Any, maximum: int = REASON_CHARS) -> str:
+    text = _text(value, len(str(value or "")))
+    if len(text) <= maximum:
+        return text
+    note = f"… (cut here: {len(text):,} characters in all)"
+    return text[:maximum - len(note)].rstrip() + note
+
+
+def _listed(actions: list[str]) -> list[str]:
+    """Every action on one card: the long ones share what the short ones leave, so a long one never hides another."""
+    more = len(actions) - ACTIONS_MAX
+    if more > 0:
+        actions = [*actions[:ACTIONS_MAX - 1],
+                   f"And {more + 1} more actions that don't fit on this card. Approve covers them too."]
+    left, share = ACTIONS_CHARS, REASON_CHARS
+    for count, words in zip(range(len(actions), 0, -1), sorted(actions, key=len)):
+        if len(words) > left // count:
+            share = min(share, left // count)
+            break
+        left -= len(words)
+    return [_words(words, share) for words in actions]
+
+
+def _action_words(item: Mapping[str, Any]) -> str:
+    """One action of several on a card, saying by itself what it does: its own question or its app, then what is
+    sent or run."""
+    from row_bot.application.conversation_traces import app_of_tool
+    from row_bot.approval_messages import plain_tool_call
+
+    tool = str(item.get("tool") or item.get("name") or "")
+    app = app_of_tool(tool, words=True)
+    lead = _text(item.get("question"), 240) or (f"{app['name']} · {app['tool']}" if app and app.get("tool") else "")
+    said = item.get("description") or item.get("reason") or ("" if lead else plain_tool_call(tool, {}))
+    return _text("\n".join(part for part in (lead, str(said).strip()) if part), len(lead) + len(str(said)) + 1)
+
+
+def streamed_context(projected: Mapping[str, Any]) -> dict[str, Any]:
+    """The part of a card that is streamed with its turn, small enough for one event whatever the card says. The card
+    itself, in full, is read with the approval (its nonce too): nothing is answered from this part."""
+    short = {key: value for key, value in projected.items() if key not in {"actions", "sandbox_keep", "x_post", "app_only"}}
+    if len(short["reason"]) > STREAMED_CHARS:
+        short["reason"] = short["reason"][:STREAMED_CHARS - 1].rstrip() + "…"
+    return short
 
 
 def project_approval_context(value: Any, *, fallback_reason: str = "") -> dict[str, Any]:
     """Expose only reviewed, size-bounded interrupt metadata."""
 
     from row_bot.questions import question_item
-    from row_bot.tools.approval_gate import asked_alone
+    from row_bot.tools.approval_gate import app_only_card, asked_alone
 
     items = value if isinstance(value, list) else [value]
     alone = asked_alone(items) if question_item(value) is None else None
@@ -39,12 +89,15 @@ def project_approval_context(value: Any, *, fallback_reason: str = "") -> dict[s
     item = next((entry for entry in items if isinstance(entry, Mapping)), {})
     tool_name = _text(item.get("tool") or item.get("name"), 180)
     action_label = canonical_tool_name(tool_name) if tool_name else "Requested action"
-    reason = _text(
-        item.get("description")
+    # One yes covers every action asked together, so the card names each of them.
+    actions = _listed([_action_words(entry) for entry in items if isinstance(entry, Mapping)] if len(items) > 1 else
+                      [str(entry) for entry in item.get("actions") or [] if _words(entry)])
+    reason = _words(
+        "\n".join(f"{number}. {words}" for number, words in enumerate(actions, 1))
+        or item.get("description")
         or item.get("reason")
         or fallback_reason
-        or "This action requires approval under the current policy.",
-        1024,
+        or "This action requires approval under the current policy."
     )
     risk = _text(item.get("risk_class") or item.get("risk"), 32).casefold()
     if risk not in _RISK_CLASSES:
@@ -65,18 +118,24 @@ def project_approval_context(value: Any, *, fallback_reason: str = "") -> dict[s
     )
     from row_bot.approval_messages import reviewer_reason
 
+    shown = safe_tool_call_args(item.get("args"))
+    shown.pop("scripts_app", None)  # The step's note that its command scripts a Mac app, never an argument (T29).
     projected: dict[str, Any] = {
         "action_label": action_label,
         "reason": reason,
         "risk_class": risk,
         "scope": scope,
-        "safe_argument_summary": safe_tool_input(item.get("args")),
+        "safe_argument_summary": "" if actions else safe_tool_input(shown),
         "requesting_trace_id": requesting_trace_id,
     }
+    if actions:
+        projected["actions"] = actions
+    if item.get("changed") is True:  # Asked again: what the person answered a moment ago is no longer what it asks.
+        projected["changed"] = True
     asked = reviewer_reason(item)
     if asked:  # Under Auto: why the reviewer asked the person rather than approving.
         projected["reviewer_reason"] = _text(asked, 240)
-    question = _text(item.get("question"), 240) if len(items) == 1 else ""
+    question = _text(item.get("question"), 240) if len(items) == 1 else f"Allow these {len(items)} actions?"
     if question:  # Written by the tool (never the model), e.g. naming the local address it opens.
         projected["question"] = question
     # The folder a command runs in, by its name only, never its path (U7).
@@ -106,7 +165,8 @@ def project_approval_context(value: Any, *, fallback_reason: str = "") -> dict[s
     sandbox = item.get("sandbox") if len(items) == 1 else None
     if isinstance(sandbox, Mapping) and _text(sandbox.get("name"), 80):
         # What one of the person's sandboxes waits on (SB5): the card names the sandbox, with its hint.
-        projected["sandbox"] = {"name": _text(sandbox.get("name"), 80), "hint": _text(sandbox.get("hint"), 160)}
+        projected["sandbox"] = {"name": _text(sandbox.get("name"), 80), "hint": _text(sandbox.get("hint"), 160),
+                                "action": _text(sandbox.get("action"), 180)}
     keep = _sandbox_keep_card(item.get("sandbox_keep")) if len(items) == 1 else None
     if keep:  # Keeping a sandbox's item here (X2): what would change, field by field.
         projected["sandbox_keep"] = keep
@@ -116,6 +176,8 @@ def project_approval_context(value: Any, *, fallback_reason: str = "") -> dict[s
     payment = _payment_card(item.get("payment")) if len(items) == 1 and item.get("person_only") else None
     if payment:  # The payment card (PAY0): its total, how Row-Bot pays, and a warning when one applies.
         projected["payment"] = payment
+    if app_only_card({"interrupts": items}):
+        projected["app_only"] = True  # A real payment, whatever its card shows: only the person approves it.
     setup = item.get("setup")
     if isinstance(setup, Mapping) and len(items) == 1:
         projected_setup = _setup_card(setup)
@@ -133,13 +195,14 @@ def project_approval_context(value: Any, *, fallback_reason: str = "") -> dict[s
         projected.update({
             "action_label": "Row-Bot has a question",
             "reason": _text(asked["questions"][0]["question"], 1024),
+            "changed": asked.get("changed") is True,
             "scope": "Only this question.",
             "safe_argument_summary": "",
             "requesting_trace_id": _text(asked.get("__interrupt_id"), 256),
             "questions": asked["questions"],
         })
-        projected.pop("app", None)
-        projected.pop("reviewer_reason", None)
+        for key in ("app", "reviewer_reason", "actions", "question"):
+            projected.pop(key, None)
     return projected
 
 

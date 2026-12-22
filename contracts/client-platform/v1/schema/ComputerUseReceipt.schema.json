@@ -13,6 +13,11 @@
           "maxLength": 240,
           "title": "Message",
           "type": "string"
+        },
+        "setup": {
+          "default": false,
+          "title": "Setup",
+          "type": "boolean"
         }
       },
       "required": [
@@ -111,7 +116,10 @@
   "additionalProperties": false,
   "properties": {
     "action": {
-      "const": "computer_use.stop",
+      "enum": [
+        "computer_use.stop",
+        "computer_use.show_again"
+      ],
       "title": "Action",
       "type": "string"
     },

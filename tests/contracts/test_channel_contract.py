@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 
 import pytest
 
@@ -435,3 +436,189 @@ def test_a_payment_card_already_answered_in_the_app_reads_as_expired_as_before(
 
     assert sent == [expired]
     assert status(token) == "approved"
+
+
+# ── A workflow's card says how it ended only once the store answered (L2) ─────────────────────────────────────
+# Telegram, Slack and Discord edit the card they showed. A press the store takes reads as the answer; a press it
+# refuses (answered elsewhere first, or out of time) reads how the request really ended, never the press.
+
+_ORDINARY_CARD = {"__interrupt_id": "send", "tool": "send_email", "args": {"to": "pat@example.test"}}
+CARD_CHANNELS = {name: answers for name, (answers, _expired, buttons) in CHAT_APP_ANSWERS.items() if buttons}
+
+
+def _card(channel_name: str, words: str) -> str:
+    return f"{words} {'-' if channel_name == 'discord' else '—'} Weekly shop"
+
+
+@pytest.fixture
+def held_card(held_payment):
+    """A workflow's ordinary approval card in the same fresh store: *settle* answers it elsewhere first, or lets
+    it run out of time."""
+    from row_bot import tasks
+
+    _hold, status = held_payment
+
+    def hold(*, settle: str = "") -> str:
+        token, approval_id = tasks.create_approval_request(
+            run_id="run-2", task_id="", step_id="agent_interrupt", message="Send the weekly shop list?",
+            timeout_minutes=5 if settle == "timed_out" else 0, agent_run_id="run-2", resume_kind="agent_run",
+            source_label="Weekly shop", approval_payload_json={"kind": "agent_run", "interrupts": [_ORDINARY_CARD]})
+        if settle == "approved":
+            assert tasks.respond_to_approval(token, True, source="web") is True
+        elif settle == "timed_out":
+            conn = tasks._get_conn()
+            conn.execute("UPDATE approval_requests SET timeout_at = '2000-01-01T00:00:00' WHERE id = ?",
+                         (approval_id,))
+            conn.commit()
+            conn.close()
+        return token
+
+    return hold, status
+
+
+@pytest.mark.parametrize("approved", [True, False])
+@pytest.mark.parametrize("channel_name", sorted(CARD_CHANNELS))
+def test_a_card_the_store_takes_reads_as_the_answer(monkeypatch, held_card, channel_name, approved):
+    hold, status = held_card
+    token = hold()
+
+    sent, card = CARD_CHANNELS[channel_name](monkeypatch, token, approved)
+
+    assert sent == []
+    assert card == [_card(channel_name, "✅ Approved" if approved else "❌ Denied")]
+    assert status(token) == ("approved" if approved else "denied")
+
+
+@pytest.mark.parametrize(("settle", "words"), [("approved", "✅ Approved"), ("timed_out", "⌛ No answer in time")])
+@pytest.mark.parametrize("channel_name", sorted(CARD_CHANNELS))
+def test_a_refused_press_shows_how_the_request_really_ended(monkeypatch, held_card, channel_name, settle, words):
+    hold, status = held_card
+    token = hold(settle=settle)
+
+    sent, card = CARD_CHANNELS[channel_name](monkeypatch, token, False)  # Deny, after it ended elsewhere.
+
+    assert card == [_card(channel_name, words)]  # Never "Denied": that press wasn't taken.
+    assert len(sent) == 1 and "Could not process approval" in sent[0]
+    assert status(token) == settle
+
+
+@pytest.mark.parametrize("channel_name", sorted(CARD_CHANNELS))
+def test_a_card_row_bot_no_longer_has_says_it_is_no_longer_pending(monkeypatch, held_card, channel_name):
+    _sent, card = CARD_CHANNELS[channel_name](monkeypatch, "f" * 32, True)
+
+    assert card == [_card(channel_name, "This approval is no longer pending.")]
+
+
+# ── Every picture and clip a chat-app turn made goes with its reply, once each, in order (R17) ────────────────
+# The agent is a fake that makes them as the image and video tools do outside a client turn's caches; nothing is
+# sent anywhere: each adapter's turn returns what its reply attaches.
+
+_PICTURES = [b"\x89PNG\r\n\x1a\nfirst", b"\x89PNG\r\n\x1a\nsecond"]
+
+
+@pytest.fixture
+def chat_app_chat(tmp_path, reload_for_data_dir):
+    (threads,) = reload_for_data_dir(tmp_path / "data", "row_bot.threads")
+    return threads.create_thread("Pictures on a chat app", seed_default_skills=False)
+
+
+def _making(thread_id: str, made: list[tuple[str, object]]):
+    """A fake agent whose turn makes *made* (("image", bytes) or ("video", path)), in that order."""
+    import base64
+    from types import SimpleNamespace
+
+    from row_bot import agent
+    from row_bot.tools import image_gen_tool, video_gen_tool
+
+    def stream_agent(_text, _enabled, _config):
+        token = agent._current_thread_id_var.set(thread_id)
+        try:
+            for kind, value in made:
+                if kind == "image":
+                    image_gen_tool._set_pending_image(base64.b64encode(value).decode())
+                    yield "tool_done", {"name": "Image", "raw_name": "generate_image"}
+                else:
+                    video_gen_tool._set_pending_video({"path": value})
+                    yield "tool_done", {"name": "Video", "raw_name": "generate_video"}
+            yield "token", "Here you go."
+        finally:
+            agent._current_thread_id_var.reset(token)
+
+    return SimpleNamespace(stream_agent=stream_agent)
+
+
+@pytest.mark.parametrize("channel_name", ["telegram", "slack", "discord", "whatsapp"])
+def test_two_pictures_and_a_clip_from_one_chat_app_turn_all_go_once_in_order(
+        monkeypatch, chat_app_chat, channel_name):
+    import importlib
+
+    adapter = importlib.import_module(
+        f"row_bot.channels.{'discord_channel' if channel_name == 'discord' else channel_name}")
+    config = {"configurable": {"thread_id": chat_app_chat}}
+
+    made = [("image", _PICTURES[0]), ("video", "clip-one.mp4"), ("image", _PICTURES[1])]
+    monkeypatch.setattr(adapter, "_agent_mod", lambda: _making(chat_app_chat, made))
+    _answer, interrupt, images, videos = adapter._run_agent_sync("two pictures and a clip", config)
+
+    assert interrupt is None
+    assert (images, videos) == (_PICTURES, ["clip-one.mp4"])
+
+    monkeypatch.setattr(adapter, "_agent_mod", lambda: _making(chat_app_chat, []))
+    _answer, _interrupt, images, videos = adapter._run_agent_sync("and now nothing", config)
+    assert (images, videos) == ([], [])  # Sent once: the next turn attaches nothing of them.
+
+
+def test_a_plugin_channel_attaches_every_picture_and_clip_in_order(chat_app_chat):
+    import base64
+
+    from row_bot import agent
+    from row_bot.plugins.channel_runtime import _capture_generated_files
+    from row_bot.tools import image_gen_tool, video_gen_tool
+
+    token = agent._current_thread_id_var.set(chat_app_chat)
+    try:
+        for picture in _PICTURES:
+            image_gen_tool._set_pending_image(base64.b64encode(picture).decode())
+        video_gen_tool._set_pending_video({"path": "clip-one.mp4"})
+    finally:
+        agent._current_thread_id_var.reset(token)
+
+    files = _capture_generated_files({"configurable": {"thread_id": chat_app_chat}},
+                                     used_vision=False, used_image_gen=True, used_video_gen=True)
+
+    assert [Path(path).read_bytes() for path in files[:2]] == _PICTURES and files[2:] == ["clip-one.mp4"]
+
+
+@pytest.mark.parametrize("channel_name", ["telegram", "slack", "discord", "whatsapp"])
+def test_a_chat_app_reply_sends_the_newest_ten_pictures_and_says_how_many_were_left_out(
+        monkeypatch, chat_app_chat, channel_name):
+    import importlib
+    import queue
+
+    adapter = importlib.import_module(
+        f"row_bot.channels.{'discord_channel' if channel_name == 'discord' else channel_name}")
+    pictures = [b"\x89PNG\r\n\x1a\n%d" % index for index in range(12)]
+    monkeypatch.setattr(adapter, "_agent_mod",
+                        lambda: _making(chat_app_chat, [("image", picture) for picture in pictures]))
+    streamed: queue.Queue = queue.Queue()
+
+    answer, _interrupt, images, _videos = adapter._run_agent_sync(
+        "twelve", {"configurable": {"thread_id": chat_app_chat}}, event_queue=streamed)
+
+    left_out = "2 more pictures were made but not sent: a chat-app reply carries at most 10 of each."
+    assert images == pictures[-10:]
+    assert answer.rstrip().endswith(left_out)
+    tokens = []
+    while (event := streamed.get_nowait()) is not None:
+        if event[0] == "token":
+            tokens.append(event[1])
+    assert tokens[-1].strip() == left_out  # A streamed reply ends with it too.
+
+
+def test_a_reply_within_the_limit_says_nothing_more(monkeypatch, chat_app_chat):
+    from row_bot.channels import telegram
+
+    monkeypatch.setattr(telegram, "_agent_mod", lambda: _making(chat_app_chat, [("image", _PICTURES[0])]))
+    answer, _interrupt, _images, _videos = telegram._run_agent_sync("one", {"configurable": {"thread_id": chat_app_chat}})
+
+    assert "not sent" not in answer

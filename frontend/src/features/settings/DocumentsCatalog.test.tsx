@@ -91,6 +91,53 @@ it('offers Remove on a document that never reached search as taking it off the l
   });
 });
 
+it('lists a removed document as Removed, with its note and nothing left to remove (S5)', async () => {
+  render(
+    <DocumentsCatalog
+      load={async () =>
+        page(
+          { name: 'gone.md', status: 'completed', record_state: 'removed' },
+          { name: 'kept.md', status: 'completed', record_state: 'saved' },
+        )
+      }
+      onRemove={vi.fn()}
+    />,
+  );
+  const gone = within(
+    (await screen.findByText('gone.md')).closest('li') as HTMLElement,
+  );
+  expect(gone.getByText('Removed')).toBeVisible();
+  expect(gone.queryByText('Completed')).toBeNull();
+  expect(gone.queryByRole('button', { name: /Remove/ })).toBeNull();
+  fireEvent.click(gone.getByText('gone.md'));
+  expect(
+    gone.getByText('Removed from search. Its history is kept.'),
+  ).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Remove kept.md' })).toBeVisible();
+});
+
+it('never tells the person to try again with a removed document', async () => {
+  const failed = {
+    status: 'failed',
+    error_code: 'finalization_incomplete',
+  } as const;
+  render(
+    <DocumentsCatalog
+      load={async () =>
+        page(
+          { name: 'gone.md', record_state: 'removed', ...failed },
+          { name: 'kept.md', record_state: 'saved', ...failed },
+        )
+      }
+      onRemove={vi.fn()}
+    />,
+  );
+  const row = async (name: string) =>
+    within((await screen.findByText(name)).closest('li') as HTMLElement);
+  expect((await row('gone.md')).queryByText(/Try again/)).toBeNull();
+  expect((await row('kept.md')).getByText(/Try again/)).toBeVisible();
+});
+
 it('updates statuses by itself while documents are being added, then stops reading', async () => {
   vi.useFakeTimers();
   const load = vi
@@ -109,4 +156,47 @@ it('updates statuses by itself while documents are being added, then stops readi
   expect(row().getByText('Completed')).toBeVisible();
   await act(() => vi.advanceTimersByTimeAsync(DOCUMENTS_POLL_MS * 3));
   expect(load).toHaveBeenCalledTimes(3);
+});
+
+it('reads itself again when the documents change elsewhere, keeping the rows meanwhile', async () => {
+  let finish!: (value: DocumentSummaryPage) => void;
+  const load = vi
+    .fn()
+    .mockResolvedValueOnce(page({ name: 'gone.md', record_state: 'saved' }))
+    .mockImplementationOnce(
+      () =>
+        new Promise<DocumentSummaryPage>((resolve) => {
+          finish = resolve;
+        }),
+    );
+  const view = render(<DocumentsCatalog load={load} changes={0} />);
+  const row = async () =>
+    within((await screen.findByText('gone.md')).closest('li') as HTMLElement);
+  expect((await row()).getByText('Completed')).toBeVisible();
+  view.rerender(<DocumentsCatalog load={load} changes={1} />);
+  expect(load).toHaveBeenCalledTimes(2);
+  expect((await row()).getByText('Completed')).toBeVisible();
+  await act(async () =>
+    finish(page({ name: 'gone.md', record_state: 'removed' })),
+  );
+  expect((await row()).getByText('Removed')).toBeVisible();
+  expect((await row()).queryByText('Completed')).toBeNull();
+});
+
+it('filters the removed documents like any other state', async () => {
+  const load = vi.fn(async () => page({ name: 'kept.md' }));
+  render(<DocumentsCatalog load={load} />);
+  await screen.findByText('kept.md');
+  fireEvent.change(screen.getByLabelText('Saved document status'), {
+    target: { value: 'removed' },
+  });
+  expect(
+    screen.getByRole('option', { name: 'Removed', selected: true }),
+  ).toBeInTheDocument();
+  expect(load).toHaveBeenLastCalledWith(
+    '',
+    'removed',
+    undefined,
+    expect.anything(),
+  );
 });

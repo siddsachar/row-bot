@@ -381,6 +381,11 @@ export interface ClientTransport {
     command: Wire.ComputerUseCommand,
     signal?: AbortSignal,
   ): Promise<Wire.ComputerUseReceipt>;
+  /** Buddy's stage: the scene, then each presence event (this computer's desktop app only). */
+  presenceLive?(
+    surface: 'stage' | 'pill',
+    signal: AbortSignal,
+  ): AsyncGenerator<Wire.PresenceEvent>;
   artifactExport?(
     conversation: string,
     binding: string,
@@ -398,10 +403,11 @@ export interface ClientTransport {
     body: Wire.SaveOfferRequest,
     signal?: AbortSignal,
   ): Promise<Wire.SaveOffer>;
-  /** A PDF attachment's preview address, for a frame only Row-Bot's own pages may show. */
+  /** An attachment's own address: a PDF's for a frame, a video's (or its WebM copy's) or sound's for a player. */
   attachmentFrame?(
     reference: string,
     signal?: AbortSignal,
+    webm?: boolean,
   ): Promise<Wire.AttachmentFrame>;
   /** Write a conversation export into Exports when the desktop app can't show its Save dialog (B238). */
   saveAttachmentExport?(
@@ -1187,6 +1193,9 @@ export interface ClientTransport {
   ): Promise<Wire.PageView>;
   attention?(signal?: AbortSignal): Promise<Wire.AttentionSnapshot>;
   dismissMemoryNotice?(): Promise<Wire.MemoryNoticeDismissed>;
+  dismissWorkflowFailure?(
+    taskId: string,
+  ): Promise<Wire.WorkflowFailureDismissed>;
   pendingApprovals?(signal?: AbortSignal): Promise<Wire.PendingApprovalPage>;
   media?(
     filter: { query?: string; kind?: string },
@@ -1350,7 +1359,13 @@ export interface ClientTransport {
   actOnRowBotSandbox?(
     sandboxId: string,
     action:
-      'start' | 'stop' | 'reset' | 'reset-to-pack' | 'save' | 'save-restart',
+      | 'start'
+      | 'stop'
+      | 'reset'
+      | 'reset-to-pack'
+      | 'save'
+      | 'save-restart'
+      | 'stop-use',
   ): Promise<Wire.RowBotSandboxView>;
   rowBotSandboxLink?(sandboxId: string): Promise<Wire.RowBotSandboxLink>;
   deleteRowBotSandbox?(sandboxId: string): Promise<Wire.RowBotSandboxPage>;
@@ -1478,6 +1493,7 @@ export interface ClientTransport {
   repairLocalModelRuntime?(
     signal?: AbortSignal,
   ): Promise<Wire.LocalModelRuntimeView>;
+  settingsDownloads?(signal?: AbortSignal): Promise<Wire.SettingsDownloadsView>;
   speechModels?(signal?: AbortSignal): Promise<Wire.SpeechModelsView>;
   installSpeechModel?(
     body: Wire.SpeechModelInstallRequest,
@@ -2229,8 +2245,13 @@ export interface ClientTransport {
     cursor: string,
     signal: AbortSignal,
     notices?: Wire.NoticePosition,
+    /** Carry the app-wide live updates too, so the window needs no second stream. */
+    live?: boolean,
   ): AsyncIterable<
-    Wire.EventRecord | Wire.StreamReset | { notice: Wire.NoticeFrame }
+    | Wire.EventRecord
+    | Wire.StreamReset
+    | { notice: Wire.NoticeFrame }
+    | { live: Wire.LiveFrame }
   >;
   poll(
     subscription: string,
@@ -2280,7 +2301,8 @@ export interface ClientTransport {
   ): Promise<Wire.AttachmentView>;
   /** A PNG of at most 160 px of an image attachment (B232). */
   attachmentThumbnail?(reference: string, signal?: AbortSignal): Promise<Blob>;
-  attachmentWebm?(reference: string, signal?: AbortSignal): Promise<Blob>;
+  /** A picture attachment at the size a chat shows it: at most 1,600 px. */
+  attachmentDisplay?(reference: string, signal?: AbortSignal): Promise<Blob>;
   terminalRead(
     terminal: string,
     cursor: number,

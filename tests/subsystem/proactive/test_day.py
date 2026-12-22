@@ -6,6 +6,7 @@ scripted model.
 """
 from __future__ import annotations
 
+import json
 import sqlite3
 from types import SimpleNamespace
 
@@ -88,6 +89,38 @@ def test_the_brief_comes_once_a_day_at_the_first_break_and_never_in_quiet_hours(
     assert len(proactive.day_runs.messages) == 1, "once a day"
     starters = [task for task in proactive.tasks.list_tasks() if task["name"] == "Morning brief"]
     assert len(starters) == 1 and proactive.day.which(starters[0]["id"]) == "brief", "the starter, not a copy"
+
+
+@pytest.mark.parametrize(("quiet", "opened", "over"), [
+    (("22:00", "07:30"), "00:21", "07:30"),  # As Row-Bot comes: over midnight.
+    (("00:00", "09:00"), "00:21", "09:00"),
+    (("23:30", "00:30"), "00:21", "00:30"),
+    (("08:00", "08:00"), "00:21", "07:30"),  # Saved by hand, it says nothing: the hours Row-Bot comes with count.
+])
+def test_row_bot_opened_in_quiet_hours_leaves_that_days_brief_for_their_end(proactive, quiet, opened, over):
+    proactive.settings._PATH.write_text(json.dumps({"quiet_start": quiet[0], "quiet_end": quiet[1]}), encoding="utf-8")
+    proactive.watchers.register(ScriptedWatcher(pending=[candidate("mail:a")]))
+    proactive.engine.note_boundary("app_open", now=at(f"2026-11-16 {opened}"))
+
+    proactive.engine.tick(at(f"2026-11-16 {opened}:05"), desktop=AT_DESK)
+    assert proactive.day_runs.messages == [], "no model turn in quiet hours"
+
+    first = proactive.engine.tick(at(f"2026-11-16 {over}:10"), desktop=AT_DESK)
+    proactive.engine.note_boundary("app_open", now=at("2026-11-16 13:00"))
+    proactive.engine.tick(at("2026-11-16 13:00:05"), desktop=AT_DESK)
+
+    assert first["sent"] == [_brief(proactive)["id"]], "shown as soon as quiet hours are over"
+    assert len(proactive.day_runs.messages) == 1, "still once a day"
+
+
+def test_the_brief_made_before_late_quiet_hours_shows_at_once(proactive):
+    proactive.settings.save({"quiet_start": "01:00", "quiet_end": "07:00"})
+    proactive.watchers.register(ScriptedWatcher(pending=[candidate("mail:a")]))
+    proactive.engine.note_boundary("app_open", now=at("2026-11-16 00:21"))
+
+    opened = proactive.engine.tick(at("2026-11-16 00:21:05"), desktop=AT_DESK)
+
+    assert opened["sent"] == [_brief(proactive)["id"]]
 
 
 def test_a_brief_whose_run_failed_leaves_what_waits_to_come_on_its_own(proactive):

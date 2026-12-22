@@ -17,6 +17,7 @@ from pydantic import (
 )
 
 from row_bot.application.attachments import MAX_ATTACHMENT_BYTES
+from row_bot.application.media_sizes import MAX_MEDIA_PIXELS
 from row_bot.application.live_updates import Topic as LiveTopic
 
 OpaqueId = Annotated[
@@ -135,14 +136,13 @@ class ConversationAppPayload(WireModel):
 
 
 class ConversationSkillPayload(WireModel):
-    action: Literal["activate", "remove", "dismiss", "reset"]
+    action: Literal["activate", "remove", "reset"]
     composer_revision: str = Field(min_length=1, max_length=128)
     skill_id: str = Field(default="", max_length=256)
-    draft: str = Field(default="", max_length=200000)
 
     @model_validator(mode="after")
     def valid_skill_action(self) -> ConversationSkillPayload:
-        if self.action in {"activate", "remove", "dismiss"} and not self.skill_id:
+        if self.action in {"activate", "remove"} and not self.skill_id:
             raise ValueError("A skill is required for this action")
         if self.action == "reset" and self.skill_id:
             raise ValueError("Reset does not accept a skill")
@@ -448,9 +448,9 @@ class BrowserDemoView(WireModel):
 
 
 class BrowserDemoNarration(WireModel):
-    """Whether narration can be transcribed on this computer (a local speech model and ffmpeg)."""
+    """Whether narration can be transcribed on this computer (a local speech model)."""
     ready: bool
-    code: Literal["", "narration_no_model", "narration_no_ffmpeg", "narration_unavailable"]
+    code: Literal["", "narration_no_model", "narration_unavailable"]
 
 
 class BrowserDemoPage(WireModel):
@@ -471,6 +471,8 @@ class BrowserPaneState(WireModel):
     status: Literal["stopped", "starting", "running", "crashed"]
     # What Row-Bot is doing on the page now ("Clicking button \"Next\""), and what it waits on.
     acting: str = Field(max_length=160)
+    # Where that action aims on the page, in CSS pixels (x, y, width, height); the pane rings it.
+    target: list[float] | None = Field(default=None, min_length=4, max_length=4)
     waiting: str = Field(max_length=160)
     url: str = Field(max_length=2048)
     title: str = Field(max_length=160)
@@ -561,7 +563,7 @@ class BrowserSitesCleared(WireModel):
 # A 64-hex revision (computer use's card state).
 BrowserRevision = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
 
-ComputerUseAction = Literal["computer_use.stop"]
+ComputerUseAction = Literal["computer_use.stop", "computer_use.show_again"]
 
 
 class ComputerUseProblem(WireModel):
@@ -569,6 +571,8 @@ class ComputerUseProblem(WireModel):
 
     message: str = Field(max_length=240)
     fix: str = Field(max_length=240)
+    # Setup isn't finished (Cua's notice, its install, a Mac permission): the step shows the setup steps.
+    setup: bool = False
 
 
 class ComputerUseSnapshot(WireModel):
@@ -615,6 +619,40 @@ class ComputerUseReceipt(WireModel):
     status: Literal["completed", "partial", "rejected"]
     code: str | None = Field(max_length=128)
     computer_use: ComputerUseSnapshot | None
+
+
+PresenceCoordinate = Annotated[float, Field(ge=-1_000_000, le=1_000_000)]
+
+
+class PresenceEvent(WireModel):
+    """Buddy's stage, on this computer only: what Row-Bot is doing and about to do, in screen coordinates.
+
+    ``state`` events carry the pill's words, the app and its window's box (and the point an approval waits
+    on); ``point``, ``type`` and ``carry`` come before the input they announce; ``caption``, ``card`` and
+    ``annotate`` are what Row-Bot shows beside a window; ``clear`` takes everything but the state away. ``lapse``
+    takes teach marks away until the person asks to see them again, and ``replay`` walks them from the first.
+    """
+
+    schema_version: Literal[1]
+    seq: int = Field(ge=1)
+    kind: Literal["state", "point", "type", "carry", "caption", "card", "annotate", "clear", "lapse", "replay"]
+    state: Literal["listening", "thinking", "acting", "paused", "waiting", "done"] | None = None
+    conversation_id: str = Field(default="", max_length=256)
+    label: str = Field(default="", max_length=80)
+    app: str = Field(default="", max_length=80)
+    why: str = Field(default="", max_length=80)
+    text: str = Field(default="", max_length=200)
+    title: str = Field(default="", max_length=80)
+    body: str = Field(default="", max_length=280)
+    shape: Literal["circle", "arrow", "box", "label"] | None = None
+    x: PresenceCoordinate | None = None
+    y: PresenceCoordinate | None = None
+    rect: list[PresenceCoordinate] | None = Field(default=None, min_length=4, max_length=4)
+    points: list[list[PresenceCoordinate]] | None = Field(default=None, max_length=16)
+    # A point that has landed: what Row-Bot said it was about to do is done.
+    done: bool = False
+    # A state's window: where it shows something (boxes only), so notes go to empty space first.
+    busy: list[list[PresenceCoordinate]] | None = Field(default=None, max_length=160)
 
 
 class StopPayload(WireModel):
@@ -995,6 +1033,22 @@ class SettingsRuntimeToggleSnapshot(SettingsToggleSnapshot):
     runtime_state: str = Field(max_length=64)
 
 
+class SettingsMacPermissions(WireModel):
+    """The two macOS permissions computer use needs, as macOS has them now."""
+
+    accessibility: bool
+    screen_recording: bool
+    # One is on, but this run of Row-Bot, started without it, can't use it: a restart finishes it.
+    restart_needed: bool
+    # Row-Bot has asked macOS for at least one of them.
+    asked: bool
+    # The macOS app restarts Row-Bot when asked (a source run can't).
+    can_restart: bool
+    # Another Row-Bot.app with this one's bundle id, while a grant is still missing after the ask: macOS
+    # keeps one grant per bundle id, so turning Row-Bot on in the list may have allowed that copy.
+    other_copy: str = ""
+
+
 class SettingsComputerUseSnapshot(SettingsRuntimeToggleSnapshot):
     # Test and the macOS privacy panes open on this computer's screen: only the
     # desktop app on this computer offers them (a capability, not a permission).
@@ -1005,6 +1059,8 @@ class SettingsComputerUseSnapshot(SettingsRuntimeToggleSnapshot):
     status_message: str = Field(max_length=256)
     remediation: str = Field(max_length=256)
     disclosure_text: str = Field(max_length=2400)
+    # On a Mac whose permissions aren't all in effect: each one, live (CU-MAC-GRANTS).
+    mac_permissions: SettingsMacPermissions | None = None
 
 
 class SettingsFileOperationsSnapshot(SettingsToggleSnapshot):
@@ -1387,6 +1443,10 @@ class AccountAuthSnapshot(WireModel):
     ) = None
     # Who is signed in ("you@yourdomain.com"), when the account says (Microsoft's).
     address: str | None = Field(default=None, max_length=256)
+    # Which Microsoft app Outlook signs in with: Row-Bot's or the person's own (O1).
+    app: Literal["row_bot", "own"] | None = None
+    # When Google said its sign-in ends (ISO, UTC): a client in Testing. None when it said nothing.
+    sign_in_ends_at: str | None = Field(default=None, max_length=40)
 
 
 class AccountAuthCommand(WireModel):
@@ -1613,6 +1673,8 @@ class TaskActiveRun(WireModel):
     started_at: str = Field(max_length=80)
     steps_done: int = Field(ge=0)
     steps_total: int = Field(ge=0)
+    # Its turn failed for a passing reason, and it waits to try again.
+    retrying: bool = False
 
 
 class TaskSummary(WireModel):
@@ -1998,6 +2060,7 @@ class DocumentRemovalStage(WireModel):
         "record",
         "legacy_index",
         "bulk_removal",
+        "queue",
     ]
     status: Literal["complete", "pending", "partial"]
 
@@ -2156,8 +2219,8 @@ class McpServerSummary(WireModel):
     enabled: bool | None
     runtime_status: str | None = Field(max_length=64)
     configured_fields: list[
-        Literal["command", "args", "cwd", "url", "env", "headers"]
-    ] = Field(max_length=6)
+        Literal["command", "args", "cwd", "url", "env", "headers", "input_values"]
+    ] = Field(max_length=7)
     tool_count: int | None = Field(ge=0, le=10000)
     connection_present: bool | None
     requirements: list[McpRequirementSummary] = Field(
@@ -2945,6 +3008,21 @@ class SpeechModelsView(WireModel):
     freed_bytes: int | None = Field(default=None, ge=0)
 
 
+class SettingsDownload(WireModel):
+    """A download one Settings button starts: its size, and how far it is while it runs."""
+
+    field: Literal["tts.install", "whisper.install", "sensevoice.install", "computer_use.install",
+                   "local_model.download", "local_model.repair"]
+    total_bytes: int = Field(ge=1)
+    done_bytes: int = Field(ge=0)
+    running: bool
+
+
+class SettingsDownloadsView(WireModel):
+    schema_version: Literal[1]
+    downloads: list[SettingsDownload] = Field(max_length=8)
+
+
 class SpeechModelInstallRequest(WireModel):
     model_id: SpeechModelId
     # The size the Download button showed; the download starts only while it still holds.
@@ -3706,6 +3784,11 @@ class ChannelFieldStatus(WireModel):
     configured: bool | None
     source: str = Field(max_length=64)
     fingerprint: str = Field(max_length=128)
+    # What the service said a saved secret reaches ("@row_bot in Acme"), checked when it was saved (S1).
+    checked_as: str | None = Field(default=None, max_length=200)
+    checked_link: str | None = Field(default=None, max_length=2000)
+    # Values a checked secret offers this field to pick from instead of typing (SMS1: the Twilio account's numbers).
+    choices: list[Annotated[str, Field(max_length=64)]] | None = Field(default=None, max_length=50)
     externally_managed: bool
     writable: bool
     # A switch's current value (field_type "toggle" only); other fields never show theirs.
@@ -3794,6 +3877,8 @@ class ChannelReceipt(WireModel):
     status: Literal["completed", "partial", "rejected"]
     operation: ChannelOperation | None = None
     code: str | None = Field(default=None, max_length=128)
+    # What a secret being saved reaches ("@row_bot in Acme"), or why the service refused it.
+    detail: str | None = Field(default=None, max_length=300)
     pairing_code: str | None = Field(default=None, max_length=32)
     channel: ChannelStatus | None = None
 
@@ -6487,6 +6572,12 @@ class MemoryNoticeDismissed(WireModel):
     dismissed: bool
 
 
+class WorkflowFailureDismissed(WireModel):
+    """A workflow's failed run left Needs you; false when its newest run didn't need the person."""
+
+    dismissed: bool
+
+
 class AttentionUpdate(WireModel):
     version: str = Field(min_length=1, max_length=64)
     # Prepared in the background: restarting installs it.
@@ -6632,6 +6723,9 @@ class VideoEditView(WireModel):
     media_ref: str | None = Field(max_length=512)
     mime_type: Literal["video/mp4", "image/jpeg", "image/png", "image/gif"] | None
     size_bytes: int | None = Field(ge=0)
+    # Its size as shown, in pixels; left out when it isn't known.
+    width: int | None = Field(default=None, ge=1, le=MAX_MEDIA_PIXELS)
+    height: int | None = Field(default=None, ge=1, le=MAX_MEDIA_PIXELS)
     frame_count: int = Field(ge=0, le=64)
     stopped_by: Literal["", "you", "agent", "conversation", "quit"]
     problem: Literal["", "ffmpeg_unavailable", "download_failed", "edit_failed", "too_large", "not_saved"]
@@ -6743,6 +6837,12 @@ class VideoExportView(WireModel):
     edit: VideoEditView
 
 
+class VideoExportProblemView(WireModel):
+    """An export that failed before it had an edit to show, and why in plain words."""
+    shape: Literal["16:9", "1:1", "9:16", "4:5", "gif"]
+    reason: str = Field(max_length=300)
+
+
 class VideoProjectExport(WireModel):
     shape: Literal["16:9", "1:1", "9:16", "4:5", "gif"]
 
@@ -6831,6 +6931,9 @@ class VideoProjectView(WireModel):
     # Its shape ("" keeps its first video's), and its exports in other shapes or as a GIF.
     aspect: Literal["", "16:9", "1:1", "9:16", "4:5"]
     exports: list[VideoExportView] = Field(max_length=5)
+    # Exports asked for that have no edit to show yet: being made all the same.
+    exports_starting: list[Literal["16:9", "1:1", "9:16", "4:5", "gif"]] = Field(default_factory=list, max_length=5)
+    export_problems: list[VideoExportProblemView] = Field(default_factory=list, max_length=5)
     # Made with the brand kit.
     brand: bool
     # Its own voice and speed for its lines ("" and 0: the brand kit's).
@@ -6910,6 +7013,26 @@ class RowBotSandboxView(WireModel):
     saved_at: float | None = None
     # When the idle pass will delete it, unused for 30 days (S4); set a week before, and none once it's started.
     deletes_at: float | None = None
+    # Whether the person let Row-Bot use it for them in some chat: its menu then offers to stop that.
+    row_bot_use: bool = False
+
+
+class SandboxConnection(WireModel):
+    id: str = Field(min_length=1, max_length=256)
+    name: str = Field(min_length=1, max_length=48)
+
+
+class SandboxWaiting(WireModel):
+    id: str = Field(min_length=1, max_length=256)
+    what: str = Field(min_length=1, max_length=160)
+
+
+class SandboxStanding(WireModel):
+    """What a sandbox tells the Row-Bot that made it: what it's connected to, and what it waits on now."""
+    connections: list[SandboxConnection] = Field(max_length=200)
+    waiting: list[SandboxWaiting] = Field(max_length=50)
+    # One of those is a real payment.
+    payment: bool
 
 
 class RowBotSignInView(WireModel):
@@ -8220,6 +8343,7 @@ class ModelCameraList(WireModel):
 class SteerPayload(WireModel):
     steering_id: UUID
     text: Annotated[str, StringConstraints(min_length=1, max_length=16000)]
+    attachment_refs: list[Reference] = Field(default_factory=list, max_length=32)
 
 
 class QueueItemCommand(WireModel):
@@ -9462,7 +9586,7 @@ class BuddyHatchReview(WireModel):
     config_revision: str = Field(max_length=128)
     image_model: str | None = Field(max_length=256)
     video_model: str | None = Field(max_length=256)
-    provider_calls: int = Field(ge=0, le=7)
+    provider_calls: int = Field(ge=0, le=16)
     nonce: str = Field(min_length=1, max_length=128)
 
 
@@ -9474,8 +9598,9 @@ class BuddyHatchResult(WireModel):
     stage: str = Field(max_length=80)
     pack_id: str | None = Field(max_length=128)
     selected: bool
-    completed_clips: int = Field(ge=0, le=7)
-    total_clips: int = Field(ge=0, le=7)
+    # Painted images: a full hatch makes living_hatch.FULL_STEPS (nine since the painted mouths).
+    completed_clips: int = Field(ge=0, le=16)
+    total_clips: int = Field(ge=0, le=16)
     code: str = Field(max_length=80)
     retained_copy: bool
     has_still: bool
@@ -9552,6 +9677,7 @@ class Command(WireModel):
         "conversation.queue.dispatch",
         "conversation.link.start",
         "conversation.link.dismiss",
+        "conversation.link.continue",
         "artifact.edit",
         "task.create",
         "task.update",
@@ -9734,6 +9860,7 @@ COMMAND_PAYLOADS = {
     "agent.dismiss": EmptyPayload,
     "conversation.link.start": ConversationLinkPayload,
     "conversation.link.dismiss": ConversationLinkPayload,
+    "conversation.link.continue": EmptyPayload,
     "media.save": MediaSavePayload,
     "conversation.queue.edit": QueueEditPayload,
     "conversation.queue.remove": QueueItemCommand,
@@ -10025,6 +10152,8 @@ class GenerationActivity(WireModel):
 class SandboxAsking(WireModel):
     name: str = Field(min_length=1, max_length=80)
     hint: str = Field(default="", max_length=160)
+    # The tool one of its approvals asks for, which the card names in the same words as the sandbox's own card.
+    action: str = Field(default="", max_length=180)
 
 
 class SandboxKeepChange(WireModel):
@@ -10093,7 +10222,10 @@ class ApprovalRequired(WireModel):
     status: Literal["waiting_approval"]
     approval_id: OpaqueId | None = None
     action_label: str = Field(default="Requested action", max_length=180)
+    # The start of it: the card reads it in full, and every action it covers, with the approval.
     reason: str = Field(default="", max_length=1024)
+    # Asked again because what it asks changed after the person answered.
+    changed: bool = False
     risk_class: Literal["low", "medium", "high", "critical", "unknown"] = "unknown"
     scope: str = Field(default="", max_length=1024)
     safe_argument_summary: str = Field(default="", max_length=1024)
@@ -10120,7 +10252,6 @@ class ApprovalRequired(WireModel):
     payment: ApprovalPayment | None = None
     # What one of the person's sandboxes waits on (SB5): its name and the card's hint line.
     sandbox: SandboxAsking | None = None
-    sandbox_keep: SandboxKeep | None = None
 
 
 class GenerationError(WireModel):
@@ -10206,6 +10337,7 @@ class ClientQueueItem(WireModel):
     state: Literal["queued", "dispatching", "consumed", "cancelled", "paused", "steered"]
     editable: bool
     removable: bool
+    attachments: list[AttachmentView] = Field(default_factory=list, max_length=32)
 
 
 class ClientQueueView(WireModel):
@@ -10245,6 +10377,9 @@ class MediaAvailable(WireModel):
     role: Literal["", "final", "draft", "working"] = ""
     # A presented final's name in the chat's files.
     name: str = Field(default="", max_length=240)
+    # A picture's or video's size as shown, in pixels; left out when it isn't known.
+    width: int | None = Field(default=None, ge=1, le=MAX_MEDIA_PIXELS)
+    height: int | None = Field(default=None, ge=1, le=MAX_MEDIA_PIXELS)
     tool_call_id: str = Field(default="", max_length=256)
     message_id: str = Field(default="", max_length=256)
 
@@ -10785,6 +10920,9 @@ class AttachmentBlock(WireModel):
     mime_type: str = Field(min_length=1, max_length=128)
     size_bytes: int = Field(ge=1, le=MAX_ATTACHMENT_BYTES)
     revision: Revision
+    # A picture's or video's size as shown, in pixels; left out when it isn't known.
+    width: int | None = Field(default=None, ge=1, le=MAX_MEDIA_PIXELS)
+    height: int | None = Field(default=None, ge=1, le=MAX_MEDIA_PIXELS)
 
 
 TranscriptBlock = Annotated[
@@ -10823,6 +10961,9 @@ class TraceMediaReference(WireModel):
     role: Literal["", "final", "draft", "working"] = ""
     # A presented final's name in the chat's files.
     name: str = Field(default="", max_length=240)
+    # A picture's or video's size as shown, in pixels; left out when it isn't known.
+    width: int | None = Field(default=None, ge=1, le=MAX_MEDIA_PIXELS)
+    height: int | None = Field(default=None, ge=1, le=MAX_MEDIA_PIXELS)
 
 
 class TraceAppRef(WireModel):
@@ -11018,20 +11159,40 @@ class HeldMessage(WireModel):
     text: str = Field(min_length=1, max_length=4_000)
 
 
+class DelegatedStep(WireModel):
+    tool: str = Field(min_length=1, max_length=180)
+    detail: str = Field(default="", max_length=240)
+
+
 class ConversationLinkView(WireModel):
-    """A conversation another one started or proposed, as its card shows it (5.3.1 C)."""
+    """A conversation another one started, proposed or messaged, as its card and the Chats list show it."""
 
     link_id: str = Field(pattern=r"^[0-9a-f]{32}$")
     title: str = Field(min_length=1, max_length=160)
     conversation_id: OpaqueId | None
-    state: Literal["proposed", "working", "waiting", "done", "dismissed", "expired"]
+    state: Literal["proposed", "working", "waiting", "done", "stopped", "failed", "dismissed", "expired"]
     proposed: bool
+    # Started by this one; a conversation it only messaged is listed too.
+    started: bool
     mode: Literal["fresh", "fork"]
+    since: str = Field(default="", max_length=40)
+    # The tool it runs now, what it asks the person, and the last thing said there.
+    step: DelegatedStep | None = None
+    waits_on: str = Field(default="", max_length=240)
+    # Told to stop, and its turn hasn't ended yet.
+    stopping: bool = False
+    last: str = Field(default="", max_length=240)
+    # Messages it hasn't read since before Row-Bot closed.
+    waiting: int = Field(default=0, ge=0)
 
 
 class ConversationLinkPage(WireModel):
     schema_version: Literal[1] = 1
     items: list[ConversationLinkView] = Field(max_length=50)
+    # What waits for this conversation since before Row-Bot closed: it reads it with the person's next message or
+    # their Continue.
+    results: int = Field(default=0, ge=0)
+    messages: int = Field(default=0, ge=0)
 
 
 class KeptOut(WireModel):
@@ -11063,6 +11224,8 @@ class TranscriptRow(WireModel):
     # "watch": Row-Bot's own line that a watch ran out (B4), written without a model turn.
     note: Literal["continuation", "agent_task", "agent_guidance", "page", "surface", "personal_model_fallback",
                   "linked", "backup_model", "watch"] | None = None
+    # The person sent it while Row-Bot worked, and that turn read it: it began no turn of its own.
+    mid_turn: bool = False
     # A message from another conversation (5.3.1 C, note "linked"): where it came from.
     linked_from: LinkedFrom | None = None
     # A workflow run's line (note "continuation"): the messages other conversations left for that run.
@@ -11071,6 +11234,8 @@ class TranscriptRow(WireModel):
     kept_out: list[KeptOut] = Field(default_factory=list, max_length=8)
     # A workflow run's last line, when the run didn't finish: why, in plain words.
     run_failure: str | None = Field(default=None, max_length=512)
+    # A workflow run's last line, while the run waits to try a failed turn again: when, and why.
+    run_retry: str | None = Field(default=None, max_length=512)
     # A delegated agent's approval announced in its parent conversation: the
     # row is answered in place with the approval card.
     approval_id: str | None = Field(default=None, max_length=128)
@@ -11169,17 +11334,28 @@ class NoticeFrame(WireModel):
     notice: Notice
 
 
+class LiveBaseline(WireModel):
+    """The live revisions as the window signed in, before any of its screens read."""
+
+    revision: int = Field(ge=0, le=9007199254740991)
+    topics: dict[LiveTopic, Annotated[int, Field(ge=0, le=9007199254740991)]] = Field(max_length=16)
+
+
 class LiveFrame(WireModel):
     """Which background state changed (B407): topic names and revisions only, never content.
 
     Data of an app-wide live stream `live` frame, and a long poll's answer. A
     client reads a topic again through its own API when its revision moves
     on, and every topic when the epoch (the server process) changes.
+    `baseline` comes only when asked for (`?baseline=1`), on a stream's first
+    frame and a first poll: the topics that moved on since it changed while
+    the window's screens were reading.
     """
 
     epoch: OpaqueId
     revision: int = Field(ge=0, le=9007199254740991)
     topics: dict[LiveTopic, Annotated[int, Field(ge=0, le=9007199254740991)]] = Field(max_length=16)
+    baseline: LiveBaseline | None = None
 
 
 class EventPage(WireModel):
@@ -11507,7 +11683,12 @@ class ApprovalView(WireModel):
     expires_at: str | None = Field(default=None, max_length=80)
     summary: str | None = Field(default=None, max_length=4096)
     action_label: str = Field(default="Requested action", max_length=180)
-    reason: str = Field(default="", max_length=1024)
+    reason: str = Field(default="", max_length=16384)
+    # Every action one yes covers, when several are asked together: the card names each.
+    actions: list[Annotated[str, StringConstraints(min_length=1, max_length=16384)]] = Field(default_factory=list,
+                                                                                             max_length=200)
+    # Asked again because what it asks changed after the person answered.
+    changed: bool = False
     risk_class: Literal["low", "medium", "high", "critical", "unknown"] = "unknown"
     scope: str = Field(default="", max_length=1024)
     safe_argument_summary: str = Field(default="", max_length=1024)
@@ -11536,10 +11717,15 @@ class ApprovalView(WireModel):
     price: ApprovalPrice | None = None
     # A payment (PAY0): its card shows the total first.
     payment: ApprovalPayment | None = None
+    # A real payment, with or without a total to show: only the person approves it, in the app.
+    app_only: bool = False
     # What one of the person's sandboxes waits on (SB5): its name and the card's hint line.
     sandbox: SandboxAsking | None = None
     sandbox_keep: SandboxKeep | None = None
     policy_revision: Revision
+    # The whole request's own keyed digest, the same on every read until anything in it changes: an answer given
+    # elsewhere (a sandbox's, in the person's chat) is bound to it. The nonce is new on every read.
+    action_digest: str = Field(default="", max_length=128)
     nonce: str = Field(min_length=32, max_length=256)
 
 
@@ -11584,15 +11770,6 @@ class ComposerSkill(WireModel):
     library_source: str = Field(max_length=256)
     source: Literal["default", "pinned", "thread", "auto"]
     removable: bool
-
-
-class ComposerSuggestion(WireModel):
-    id: str = Field(min_length=1, max_length=256)
-    skill_id: str = Field(min_length=1, max_length=256)
-    display_name: str = Field(max_length=256)
-    icon: str = Field(max_length=64)
-    description: str = Field(max_length=1024)
-    reason: str = Field(max_length=512)
 
 
 class SlashCommandSpec(WireModel):
@@ -11648,7 +11825,8 @@ class ConversationComposer(WireModel):
     library: ComposerLibrary
     smart_skills_off: bool
     active_skills: list[ComposerSkill] = Field(max_length=64)
-    suggestions: list[ComposerSuggestion] = Field(max_length=12)
+    # Always empty: a page left open over the update to 5.5.2 still reads it. Remove in 5.6, with ``draft`` below.
+    suggestions: list[ComposerSkill] = Field(default_factory=list, max_length=0)
     commands: list[SlashCommandSpec] = Field(max_length=256)
     command_total: int = Field(ge=0, le=4096)
     commands_truncated: bool
@@ -11727,11 +11905,6 @@ class ConversationWorkspace(WireModel):
     reasoning: ReasoningView | None = None
     composer: ConversationComposer | None = None
     approval: ConversationApprovalView | None = None
-
-
-class DelegatedStep(WireModel):
-    tool: str = Field(min_length=1, max_length=180)
-    detail: str = Field(default="", max_length=240)
 
 
 class DelegatedRun(WireModel):
@@ -12146,6 +12319,8 @@ class DictationCapability(WireModel):
     # "Hey Row-Bot": "available" in the desktop app on this computer, or why not
     # (not_this_computer, wake_model_missing, host_unavailable).
     wake_reason: str = Field(default="host_unavailable", max_length=128)
+    # Whether the person has it on, where it can listen.
+    wake_on: bool = False
 
 
 class DictationStart(WireModel):

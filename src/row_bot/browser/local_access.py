@@ -121,11 +121,13 @@ def on_this_computer(origin: str) -> bool:
 
 
 def is_row_bot_origin(origin: str) -> bool:
-    """Whether the address is Row-Bot's own app, which its browser must never open (it could answer its own approvals)."""
+    """Whether the address is Row-Bot's own app, which its browser must never open (it could answer its own
+    approvals); in a sandbox, the Row-Bot that made it and its other sandboxes too."""
 
+    from row_bot import sandboxes
     from row_bot.app_port import get_app_port
 
-    return on_this_computer(origin) and origin_port(origin) == get_app_port()
+    return on_this_computer(origin) and origin_port(origin) in {get_app_port(), *sandboxes.outside_ports()}
 
 
 def private_network_target(url: str) -> bool:

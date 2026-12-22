@@ -106,6 +106,7 @@ describe('tool activity', () => {
     expect(stepVerb('🖥️ shell', 'pending')).toBe('Running a command');
     expect(stepVerb('🧩 frobnicate', 'succeeded')).toBe('Frobnicate');
     expect(stepVerb('workspace_write_file', 'succeeded')).toBe('Wrote a file');
+    expect(stepVerb('workspace_edit_file', 'succeeded')).toBe('Edited a file');
     expect(stepVerb('create_code_folder', 'pending')).toBe(
       'Creating a code folder',
     );
@@ -141,6 +142,12 @@ describe('tool activity', () => {
     expect(imperative('Saving a memory')).toBe('Save a memory');
     expect(imperative('Scrolling')).toBe('Scroll');
     expect(approvalQuestion('send_gmail_message')).toBe('Send an email?');
+    // A tool this doesn't know is never said to only check the email or the calendar.
+    expect(approvalQuestion('send_email')).toBe('Allow Send email?');
+    expect(approvalAction('delete_calendar_series')).toBe(
+      'Delete calendar series',
+    );
+    expect(approvalAction('get_gmail_thread')).toBe('Check email');
     expect(approvalQuestion('fixture_action')).toBe('Allow Fixture action?');
     expect(approvalQuestion('developer_create_pull_request')).toBe(
       'Open a pull request?',

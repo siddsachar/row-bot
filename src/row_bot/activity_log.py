@@ -243,8 +243,10 @@ def _start_writer() -> None:
     global _writer
     with _writer_lock:
         if _writer is None:
-            _writer = threading.Thread(target=_write_loop, name="row-bot-activity-log", daemon=True)
-            _writer.start()
+            # Kept only once it runs: one the system couldn't start would stop the log until a restart.
+            writer = threading.Thread(target=_write_loop, name="row-bot-activity-log", daemon=True)
+            writer.start()
+            _writer = writer
 
 
 def _write_loop() -> None:

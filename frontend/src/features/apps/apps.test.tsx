@@ -247,6 +247,22 @@ afterEach(() => {
   setPlace(null);
 });
 
+it('says when some of your apps could not be read, instead of leaving them out silently', async () => {
+  const message = "Row-Bot couldn't read your packages, so they aren't listed.";
+  show('/settings/apps', {
+    integrationItems: vi.fn(async (query: { scope: string }) =>
+      page(
+        [],
+        query.scope === 'installed'
+          ? [{ source: 'plugins', status: 'error', message, fetched_at: null }]
+          : [],
+      ),
+    ),
+  });
+  expect(await screen.findByText(message)).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Retry' })).toBeVisible();
+});
+
 it('says where a local app runs: this computer here, the Row-Bot server elsewhere (U7)', async () => {
   const files = entry({
     id: 'mcp:curated:filesystem',
@@ -993,6 +1009,65 @@ it('adds from a pasted link without fetching anything, then opens what it found'
   );
 });
 
+it('an install link fills in Add from link or file, and nothing is looked up before Continue (EC-M1)', async () => {
+  const resolveIntegration = vi.fn(async () =>
+    page([
+      entry({ id: 'mcp:link:abc', name: 'mcp.example.com', source: 'link' }),
+    ]),
+  );
+  show('/settings/apps?add=https%3A%2F%2Fmcp.example.com%2Fmcp&kind=mcp', {
+    integrationItems: vi.fn(async () => page([])),
+    integrationDetail: vi.fn(() => new Promise(() => {})),
+    resolveIntegration,
+  });
+  const dialog = await screen.findByRole('dialog', {
+    name: 'Add from link or file',
+  });
+  expect(dialog).toHaveTextContent(/A link from a web page filled this in/);
+  expect(within(dialog).getByRole('textbox', { name: /^Link/ })).toHaveValue(
+    'https://mcp.example.com/mcp',
+  );
+  expect(within(dialog).getByRole('combobox', { name: 'This is' })).toHaveValue(
+    'mcp',
+  );
+  expect(screen.getByLabelText('Location')).toHaveTextContent(
+    /^\/settings\/apps$/,
+  );
+  expect(resolveIntegration).not.toHaveBeenCalled();
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Continue' }));
+  await waitFor(() =>
+    expect(resolveIntegration).toHaveBeenCalledWith({
+      reference: 'https://mcp.example.com/mcp',
+      kind: 'mcp',
+    }),
+  );
+});
+
+it.each([
+  '/settings/apps?add=http%3A%2F%2Fmcp.example.com%2Fmcp',
+  '/settings/apps?add=https%3A%2F%2Fuser%3Apass%40mcp.example.com',
+  '/settings/apps?add_refused=1',
+])(
+  'a link Row-Bot does not open shows the dialog empty, saying why (EC-M1): %s',
+  async (path) => {
+    const resolveIntegration = vi.fn();
+    show(path, {
+      integrationItems: vi.fn(async () => page([])),
+      resolveIntegration,
+    });
+    const dialog = await screen.findByRole('dialog', {
+      name: 'Add from link or file',
+    });
+    expect(within(dialog).getByRole('alert')).toHaveTextContent(
+      "Row-Bot didn't open that link. A link that adds an app gives only its https address, never a command or a key.",
+    );
+    expect(within(dialog).getByRole('textbox', { name: /^Link/ })).toHaveValue(
+      '',
+    );
+    expect(resolveIntegration).not.toHaveBeenCalled();
+  },
+);
+
 it('saving access says Saving…, then the page shows the saved access with no setup steps (B346)', async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   const installed = entry({
@@ -1196,6 +1271,35 @@ it('an app that needs attention says why beside Fix (B349)', async () => {
   show('/settings/apps/item?id=mcp%3Anotion', controller);
   expect(await screen.findByRole('button', { name: 'Fix' })).toBeVisible();
   expect(screen.getByText(reason)).toBeVisible();
+});
+
+it('a package that cannot be read says so once, though its plan says it too', async () => {
+  const reason =
+    "Row-Bot can't read this package's plugin.json. Remove the package, then add it again.";
+  show('/settings/apps/item?id=plugin%3Abroken-kit', {
+    integrationDetail: vi.fn(async () =>
+      detail({
+        entry: entry({
+          id: 'plugin:broken-kit',
+          name: 'broken-kit',
+          installed: true,
+          lifecycle: 'installed',
+          readiness: 'attention',
+          blockers: [
+            {
+              code: 'package_unreadable',
+              severity: 'blocking',
+              message: reason,
+              subject: '',
+            },
+          ],
+          next_action: { kind: 'fix', label: 'Fix' },
+        }),
+        plan: plan({ supported: false, unsupported_reason: reason }),
+      }),
+    ),
+  });
+  expect(await screen.findAllByText(reason)).toHaveLength(1);
 });
 
 it('after an abandoned sign-in, Retry leads back to one clear way to finish connecting (B338)', async () => {
@@ -2022,12 +2126,12 @@ it('names a built-in way as itself, not as the app it is one way to', async () =
   expect(screen.queryByRole('button', { name: 'Try it' })).toBeNull();
 });
 
-it('says an Outlook account works through the person’s own Microsoft app, never a key (U8)', async () => {
+it('says an Outlook account works through Row-Bot’s Microsoft app or the person’s own, never a key (U8, O1)', async () => {
   const outlook = entry({
     id: 'builtin:account:microsoft',
     kind: 'builtin',
     name: 'Outlook account',
-    description: 'Outlook mail and calendar through your own Microsoft app.',
+    description: 'Outlook mail and calendar through your Microsoft sign-in.',
     app: {
       id: 'outlook',
       name: 'Outlook',
@@ -2053,7 +2157,7 @@ it('says an Outlook account works through the person’s own Microsoft app, neve
   });
   expect(
     await screen.findByText(
-      'Part of Row-Bot: it works through your own Microsoft app and sign-in.',
+      "Part of Row-Bot: it works through Row-Bot's Microsoft app, or your own if you'd rather register one.",
     ),
   ).toBeVisible();
   expect(screen.queryByText(/sign-in or key/)).toBeNull();

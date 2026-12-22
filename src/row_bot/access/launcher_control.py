@@ -18,12 +18,29 @@ from typing import Callable, Mapping
 import urllib.error
 import urllib.request
 
+from row_bot.environment_secrets import take_secret
+from row_bot.integrations.install_link import InstallLinkRefused, parse_install_link
+
 LAUNCH_SECRET_ENV = "ROW_BOT_LAUNCH_SECRET"
 LAUNCHER_CONTROL_PORT_ENV = "ROW_BOT_LAUNCHER_CONTROL_PORT"
 LAUNCHER_CONTROL_NONCE_HEADER = "X-Row-Bot-Control-Nonce"
 _NONCE_RE = re.compile(r"^[A-Za-z0-9_-]{22,128}$")
 _MAX_REPLAY_NONCES = 256
 _NONCE_TTL_SECONDS = 300.0
+_MAX_LINK_BODY = 8192
+_launch_secret = ""
+
+
+def take_launch_secret() -> None:
+    """The server's first step: the key its launcher (or ``sandboxes``) started it with leaves its environment, so
+    no program it starts inherits it, and stays in this process's memory."""
+    global _launch_secret
+    _launch_secret = take_secret(LAUNCH_SECRET_ENV) or ""
+
+
+def launch_secret() -> str:
+    """The key this server shares with its launcher; "" for a server started without one."""
+    return _launch_secret
 
 
 class LauncherControlStatus(StrEnum):
@@ -60,7 +77,9 @@ class LauncherControlServer:
     needs its own token, published in the data folder's launcher state and
     good for nothing else; the macOS menu-bar app's Open in Browser uses it
     too, for a signed-in tab only the launcher can make (R31). Quitting (``row-bot --quit``, or Windows closing
-    Row-Bot.exe politely) has a token of its own the same way (VF8).
+    Row-Bot.exe politely) has a token of its own the same way (VF8). An install link (EC-M1) a second start was
+    opened with goes with the open token too, as the one body this server reads; it is checked here and again
+    by the window that shows it.
     """
 
     def __init__(
@@ -70,8 +89,10 @@ class LauncherControlServer:
         shutdown_launcher: Callable[[], None] | None = None,
         open_window: Callable[[], bool] | None = None,
         open_browser: Callable[[], bool] | None = None,
+        open_link: Callable[[str], bool] | None = None,
         relaunch_launcher: Callable[[], None] | None = None,
         quit_launcher: Callable[[], None] | None = None,
+        stage: Callable[[bool], bool] | None = None,
         secret: str | None = None,
         now: Callable[[], float] = time.monotonic,
     ) -> None:
@@ -79,8 +100,11 @@ class LauncherControlServer:
         self.shutdown_launcher = shutdown_launcher
         self.open_window = open_window
         self.open_browser = open_browser
+        self.open_link = open_link
         self.relaunch_launcher = relaunch_launcher
         self.quit_launcher = quit_launcher
+        # Buddy's stage windows (WP2): the server opens them while computer use runs, with the secret.
+        self.stage = stage
         self.secret = secret or secrets.token_urlsafe(32)
         self.open_token = secrets.token_urlsafe(32)
         self.quit_token = secrets.token_urlsafe(32)
@@ -166,8 +190,18 @@ class LauncherControlServer:
                     "/v1/open-window": (controller.open_window, controller.open_token),
                     # The macOS menu-bar app's Open in Browser: a signed-in tab only this launcher can make.
                     "/v1/open-browser": (controller.open_browser, controller.open_token),
+                    # A row-bot://add-app link from a second start: Add from link or file, filled in.
+                    "/v1/open-link": (controller.open_link, controller.open_token),
                     "/v1/relaunch": (controller.relaunch_launcher, controller.secret),
                     "/v1/quit": (controller.quit_launcher, controller.quit_token),
+                    "/v1/stage-show": (
+                        (lambda: controller.stage(True)) if controller.stage else None,
+                        controller.secret,
+                    ),
+                    "/v1/stage-hide": (
+                        (lambda: controller.stage(False)) if controller.stage else None,
+                        controller.secret,
+                    ),
                 }
                 callback, token = routes.get(self.path, (None, ""))
                 if callback is None:
@@ -189,6 +223,9 @@ class LauncherControlServer:
                 except ValueError:
                     self._respond(400, {"ok": False, "error": "invalid_request"})
                     return
+                if self.path == "/v1/open-link":
+                    self._open_link(content_length)
+                    return
                 if content_length not in {0}:
                     self._respond(400, {"ok": False, "error": "body_not_allowed"})
                     return
@@ -200,6 +237,14 @@ class LauncherControlServer:
                     else:
                         self._respond(409, {"ok": False, "error": "launcher_quitting"})
                     return
+                if self.path in {"/v1/stage-show", "/v1/stage-hide"}:
+                    # Answered in place: no app window (or one that can't show the stage) means
+                    # computer use keeps its own Stop bar.
+                    if callback():
+                        self._respond(202, {"ok": True, "accepted": True})
+                    else:
+                        self._respond(409, {"ok": False, "error": "stage_unavailable"})
+                    return
                 self._respond(202, {"ok": True, "accepted": True})
                 threading.Thread(
                     target=callback,
@@ -210,6 +255,23 @@ class LauncherControlServer:
                         "/v1/quit": "row-bot-launcher-quit",
                     }.get(self.path, "row-bot-child-restart"),
                 ).start()
+
+            def _open_link(self, content_length: int) -> None:
+                if not 0 < content_length <= _MAX_LINK_BODY:
+                    self._respond(400, {"ok": False, "error": "invalid_request"})
+                    return
+                try:
+                    payload = json.loads(self.rfile.read(content_length).decode("utf-8"))
+                    link = payload["link"] if isinstance(payload, dict) and set(payload) == {"link"} else None
+                    parse_install_link(link)
+                except (InstallLinkRefused, UnicodeDecodeError, ValueError):
+                    self._respond(400, {"ok": False, "error": "link_refused"})
+                    return
+                assert controller.open_link is not None
+                if controller.open_link(link):
+                    self._respond(202, {"ok": True, "accepted": True})
+                else:
+                    self._respond(409, {"ok": False, "error": "launcher_quitting"})
 
         self._httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self._httpd.daemon_threads = True
@@ -262,7 +324,7 @@ def _request_launcher(
     timeout: float,
 ) -> LauncherControlResult:
     env = os.environ if environ is None else environ
-    secret = str(env.get(LAUNCH_SECRET_ENV) or "")
+    secret = launch_secret() if environ is None else str(env.get(LAUNCH_SECRET_ENV) or "")
     raw_port = str(env.get(LAUNCHER_CONTROL_PORT_ENV) or "")
     if len(secret) < 32:
         return LauncherControlResult(LauncherControlStatus.UNAVAILABLE, True)
@@ -295,6 +357,18 @@ def _request_launcher(
     )
 
 
+def request_stage(
+    show: bool,
+    *,
+    environ: Mapping[str, str] | None = None,
+    timeout: float = 3.0,
+) -> LauncherControlResult:
+    """Ask the owning launcher to open (or close) Buddy's stage windows in the app window's process."""
+    return _request_launcher(
+        "/v1/stage-show" if show else "/v1/stage-hide", environ=environ, timeout=timeout
+    )
+
+
 def request_open_window(
     port: int, token: str, *, timeout: float = 3.0
 ) -> LauncherControlStatus:
@@ -309,22 +383,33 @@ def request_open_browser(
     return _request_with_token("/v1/open-browser", port, token, timeout)
 
 
+def request_open_link(
+    port: int, token: str, link: str, *, timeout: float = 3.0
+) -> LauncherControlStatus:
+    """Ask the launcher that owns this data folder to open an install link (EC-M1) in its window."""
+    body = json.dumps({"link": link}, separators=(",", ":")).encode("utf-8")
+    return _request_with_token("/v1/open-link", port, token, timeout, body)
+
+
 def request_quit(port: int, token: str, *, timeout: float = 3.0) -> LauncherControlStatus:
     """Ask the launcher that owns this data folder to quit, as the tray's Quit does (VF8)."""
     return _request_with_token("/v1/quit", port, token, timeout)
 
 
 def _request_with_token(
-    path: str, port: int, token: str, timeout: float
+    path: str, port: int, token: str, timeout: float, body: bytes = b""
 ) -> LauncherControlStatus:
+    headers = {
+        "Authorization": f"Bearer {token}",
+        LAUNCHER_CONTROL_NONCE_HEADER: secrets.token_urlsafe(24),
+    }
+    if body:
+        headers["Content-Type"] = "application/json"
     request = urllib.request.Request(
         f"http://127.0.0.1:{int(port)}{path}",
-        data=b"",
+        data=body,
         method="POST",
-        headers={
-            "Authorization": f"Bearer {token}",
-            LAUNCHER_CONTROL_NONCE_HEADER: secrets.token_urlsafe(24),
-        },
+        headers=headers,
     )
     try:
         with urllib.request.urlopen(request, timeout=max(0.1, min(timeout, 10.0))) as response:
@@ -349,6 +434,10 @@ __all__ = [
     "LauncherControlStatus",
     "request_launcher_relaunch",
     "request_launcher_restart",
+    "request_open_link",
     "request_open_window",
     "request_quit",
+    "request_stage",
+    "launch_secret",
+    "take_launch_secret",
 ]

@@ -38,6 +38,7 @@ from row_bot.providers.claude_subscription import (
     claude_plan_status,
     claude_plan_offered,
     find_claude_code,
+    note_signed_in_here,
     sign_out_claude_code,
 )
 
@@ -339,6 +340,7 @@ class ClaudeSignIns:
         try:
             plan = self._status()
             if plan.ready:
+                note_signed_in_here()
                 # Perhaps another account: its models and plan first, so the sheet names that plan at once.
                 _list_models_first()
                 plan = self._status()

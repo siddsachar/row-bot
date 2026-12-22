@@ -128,9 +128,7 @@ it('loads passively and pauses in one click with the original command retained o
   expect(f.owner.hasRetained()).toBe(true);
   view.unmount();
   render(<DocumentQueuePanel owner={f.owner} />);
-  expect(
-    screen.getByRole('button', { name: 'Refresh original queue command' }),
-  ).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Check again' })).toBeDisabled();
   expect(f.controller.documentQueue).toHaveBeenCalledTimes(1);
   expect(f.controller.reviewDocumentControl).toHaveBeenCalledTimes(1);
   await act(async () =>
@@ -149,9 +147,7 @@ it('keeps destructive cancellation review across conversation navigation without
   f.state.selectedConversationId = 'other';
   f.notify();
   render(<DocumentQueuePanel owner={f.owner} />);
-  expect(
-    screen.getByRole('button', { name: 'Confirm cancellation' }),
-  ).toBeEnabled();
+  expect(screen.getByRole('button', { name: 'Cancel the rest' })).toBeEnabled();
   expect(f.controller.documentQueue).toHaveBeenCalledTimes(1);
   expect(f.owner.hasRetained()).toBe(true);
   f.owner.dispose();
@@ -167,9 +163,7 @@ it('retains the exact uncertain command across remount and performs receipt-only
   await expect(f.owner.session.confirm()).rejects.toThrow('lost response');
   const original = f.controller.executeDocumentControl.mock.calls[0][0];
   const view = render(<DocumentQueuePanel owner={f.owner} />);
-  fireEvent.click(
-    screen.getByRole('button', { name: 'Refresh original queue command' }),
-  );
+  fireEvent.click(screen.getByRole('button', { name: 'Check again' }));
   await waitFor(() =>
     expect(f.owner.session.getSnapshot().pending).toBe(false),
   );

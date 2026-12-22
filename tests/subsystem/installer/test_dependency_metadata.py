@@ -24,7 +24,6 @@ REQUIRED_EXTRAS = {
 HIGH_RISK_DIRECT_DEPENDENCIES = {
     "anthropic",
     "discord-py",
-    "faiss-cpu",
     "faster-whisper",
     "funasr",
     "google-genai",

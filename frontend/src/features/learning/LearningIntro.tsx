@@ -1,16 +1,23 @@
 import { useState, type CSSProperties } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { GraduationCap, Lock, Settings } from 'lucide-react';
+import { usePlace } from '../../api/place';
 import { Button, IconButton } from '../../ui/primitives';
 import type { LearningIO } from './learning-state';
 import { tokenWords } from './words';
 import './learning.css';
 
 /** What finding and testing fixes costs, in one clause, or '' when Learning makes no model calls. */
-function costWords(model: string, limit: number | null, local = false): string {
+/** `on` says where Row-Bot runs: "on this computer". */
+function costWords(
+  model: string,
+  limit: number | null,
+  local: boolean | undefined,
+  on: string,
+): string {
   const uses = model ? `${model} (your default model)` : 'your default model';
-  // A model on this computer counts against no limit (D25).
-  if (local) return `${uses}, on this computer`;
+  // A model that runs there counts against no limit (D25).
+  if (local) return `${uses}, ${on}`;
   if (limit === null) return `${uses}, with no monthly limit`;
   if (limit <= 0) return '';
   return `${uses}, up to ${tokenWords(limit)} tokens a month`;
@@ -24,6 +31,7 @@ function costWords(model: string, limit: number | null, local = false): string {
  */
 export function LearningIntro({ io }: { io: LearningIO | null }) {
   const navigate = useNavigate();
+  const place = usePlace();
   const [closed, setClosed] = useState(false);
   const snapshot = io?.snapshot;
   if (!io || !snapshot?.introduce || closed) return null;
@@ -36,6 +44,7 @@ export function LearningIntro({ io }: { io: LearningIO | null }) {
     snapshot.spending.model_name,
     snapshot.spending.limit_tokens,
     snapshot.spending.model_local,
+    place.onAgain,
   );
   return (
     <div
@@ -59,7 +68,7 @@ export function LearningIntro({ io }: { io: LearningIO | null }) {
       <p className="learning-intro-privacy">
         <Lock size={14} aria-hidden />
         <span>
-          What it records stays on this computer.{' '}
+          What it records stays {place.on}.{' '}
           {cost
             ? `Finding and testing fixes uses ${cost}.`
             : 'It makes no model calls.'}

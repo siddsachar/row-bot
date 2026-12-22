@@ -2,15 +2,18 @@
 # ruff: noqa: F811 -- canonical shared application fixture.
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 from pathlib import Path
+import sqlite3
+import threading
 from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
 
-from row_bot import document_jobs as jobs
+from row_bot import document_jobs as jobs, knowledge_views
 from row_bot.runtime import admissions
 from tests.subsystem.client_protocol.test_protocol_application import _client, service  # noqa: F401
 from tests.subsystem.client_protocol.test_protocol_security import bootstrap
@@ -143,6 +146,121 @@ def test_retry_preserves_previous_work_and_never_retries_twice(service, queue):
         retained = list(queue.service.work_root.glob(".retry-*/intermediate.txt"))
         assert len(retained) == 1 and retained[0].read_text() == "retained intermediate"
         assert Path(job.staged_path).read_bytes() == b"synthetic document"
+
+
+@pytest.mark.parametrize("failures", [1, 1000])
+def test_a_busy_store_is_read_again_before_a_retry_is_refused(service, queue, monkeypatch, failures):
+    batch, job = queued(queue)
+    queue.service.claim_next("synthetic-worker")
+    queue.service.mark_failed(job.id, "parse_failed", "synthetic private diagnostic", stage="parse")
+    left = [0]
+
+    class Busy:
+        def __getattr__(self, name):
+            return getattr(sqlite3, name)
+
+        def connect(self, *args, **kwargs):
+            if left[0]:
+                left[0] -= 1
+                raise sqlite3.OperationalError("disk I/O error")
+            return sqlite3.connect(*args, **kwargs)
+
+    monkeypatch.setattr(knowledge_views, "sqlite3", Busy())
+    with _client(service) as client:
+        _, headers = bootstrap(client)
+        _, command = reviewed(client, headers, "document.job.retry", job.id)
+        left[0] = failures
+        response = send(client, headers, command)
+        left[0] = 0
+        if failures == 1:
+            assert response.status_code == 200, response.text
+            assert response.json()["saved_status"] == "queued"
+        else:
+            # Unreadable for good: refused, and nothing was changed.
+            assert response.json()["code"] == "document_queue_unavailable"
+            assert queue.service.get_job(job.id).status == "failed"
+
+
+@pytest.fixture
+def worker(monkeypatch):
+    """The real queue worker, with its processing recorded; stopped and forgotten at the end."""
+    processed, done = [], threading.Event()
+    monkeypatch.setattr(jobs, "_QUEUE_RETRY_SECONDS", 0.05)
+    monkeypatch.setattr(jobs, "_queue_opener", None)
+    monkeypatch.setattr(jobs, "_finalize_shared_knowledge_indexes", lambda **_kwargs: None)
+    connect = jobs.DocumentJobService._connect
+
+    def impatient(self):
+        conn = connect(self)
+        conn.execute("PRAGMA busy_timeout=20")
+        return conn
+
+    def process(self, job):
+        processed.append(job.original_name)
+        self.service.mark_failed(job.id, "synthetic", "synthetic", stage="parse")
+        done.set()
+
+    monkeypatch.setattr(jobs.DocumentJobService, "_connect", impatient)
+    monkeypatch.setattr(jobs.DocumentSupervisor, "_process_job", process)
+    yield SimpleNamespace(processed=processed, done=done)
+    supervisor, opener = jobs._supervisor, jobs._queue_opener
+    if isinstance(supervisor, jobs.DocumentSupervisor):
+        supervisor.stop()
+        supervisor._thread.join(10)
+    if opener is not None:
+        opener.join(10)
+
+
+@pytest.mark.slow  # It waits for real locks, and imports the app.
+def test_row_bot_starts_while_the_queue_cannot_be_read_and_opens_it_once_it_can(service, worker, tmp_path, monkeypatch):
+    from row_bot import app
+    from row_bot.application import startup_state
+
+    warnings = []
+    monkeypatch.setattr(startup_state, "warnings", warnings)
+    owner = jobs.DocumentJobService(tmp_path / "data")
+    queued(SimpleNamespace(service=owner), "waiting.txt")
+    other = sqlite3.connect(owner.db_path, isolation_level=None)
+    try:
+        other.execute("PRAGMA locking_mode=EXCLUSIVE")
+        other.execute("BEGIN EXCLUSIVE")
+
+        asyncio.run(app._open_document_queue())  # Start-up's own step: it goes on to the next one.
+
+        assert len(warnings) == 1 and "can't read your document queue right now" in warnings[0]
+        with _client(service) as client:
+            _, headers = bootstrap(client)
+            assert page(client, headers)["availability"] == "unavailable"
+        assert jobs._supervisor is None and not worker.processed
+        other.execute("ROLLBACK")
+    finally:
+        other.close()
+
+    assert worker.done.wait(20), "the same run opens the queue again and carries on with what waited"
+    assert worker.processed == ["waiting.txt"]
+    assert not list(owner.root.glob("jobs.corrupt-*.db"))
+    with _client(service) as client:
+        _, headers = bootstrap(client)
+        assert page(client, headers)["availability"] == "available"
+
+
+def test_a_queue_worker_that_meets_a_read_error_starts_again(service, worker, tmp_path, monkeypatch):
+    owner = jobs.DocumentJobService(tmp_path / "data")
+    claim, failures, failed = jobs.DocumentJobService.claim_next, [1], threading.Event()
+
+    def unlucky(self, *args, **kwargs):
+        if failures:
+            failures.pop()
+            failed.set()
+            raise sqlite3.OperationalError("disk I/O error")
+        return claim(self, *args, **kwargs)
+
+    monkeypatch.setattr(jobs.DocumentJobService, "claim_next", unlucky)
+    jobs.ensure_document_supervisor()
+    assert failed.wait(10)
+    queued(SimpleNamespace(service=owner), "later.txt")
+    assert worker.done.wait(20)
+    assert worker.processed == ["later.txt"]
 
 
 def test_clear_only_reviewed_finished_batch_retains_files_and_other_rows(service, queue):

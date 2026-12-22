@@ -1,0 +1,119 @@
+"""A sandbox's approval answered in the person's own chat: the Agent's real graph in real turns of the platform, with
+a fake of the sandbox's client, whose own record is what counts."""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import pytest
+
+from tests.contracts.client_platform.test_headless_lifecycle import platform, submit  # noqa: F401
+
+pytestmark = pytest.mark.subsystem
+
+
+class _Sandbox:
+    """What the sandbox records: its one request, waiting until its own route takes an answer (a new nonce a read)."""
+
+    def __init__(self) -> None:
+        self.record = "pending"
+        self.reads = 0
+
+    def waiting(self, _chat: str = "") -> list:
+        return [SimpleNamespace(approval_id="appr-1", chat="chat-1")]
+
+    def standing(self) -> dict:
+        from row_bot.sandbox_chat import SandboxChatError
+
+        raise SandboxChatError("The sandbox didn't answer.")  # So it can't be used for the person: their own card.
+
+    def approval(self, _approval_id: str) -> dict:
+        self.reads += 1
+        return {"id": "appr-1", "revision": "0", "nonce": f"nonce-{self.reads}", "action_digest": "digest",
+                "action_label": "workspace_delete_file", "reason": "Delete file: 'notes-552.txt'"}
+
+    def resolve(self, _approval_id: str, view: dict, *, approve: bool, answers=None) -> None:
+        from row_bot.sandbox_chat import NoLongerWaiting
+
+        if self.record != "pending":
+            raise NoLongerWaiting()
+        assert view["nonce"] == f"nonce-{self.reads}", "answered with the nonce just read"
+        self.record = "approved" if approve else "denied"
+
+    def follow(self, chat: str):
+        return SimpleNamespace(chat=chat, reply=f"My record says {self.record}.", waiting=[], working=False)
+
+
+@pytest.fixture
+def asked(platform, monkeypatch):  # noqa: F811
+    """(the sandbox, this chat's waiting cards as a function), once a turn here asked the person."""
+    from langchain_core.tools import tool
+
+    from row_bot import agent, sandbox_chat, sandbox_use, sandboxes
+    from row_bot.tools import browser_tool
+    from tests.helpers.learning_turns import AgentTurns, ScriptedModel, asks, call, says
+
+    monkeypatch.setattr(sandbox_use, "_TOLD_NO", {})  # Every test's message has the same id here.
+    box = _Sandbox()
+    monkeypatch.setattr(sandboxes, "get", lambda _id: SimpleNamespace(sandbox_id="box-1", name="Demo",
+                                                                      status="running"))
+    monkeypatch.setattr(sandbox_chat, "signed_in", lambda _id, act: act(box))
+    monkeypatch.setattr("row_bot.application.client_platform._denied_reply", lambda *_args: "")
+
+    @tool
+    def sandbox(action: str, sandbox: str, approval: str) -> str:
+        """A sandbox."""
+        return browser_tool.sandbox(action, sandbox=sandbox, approval=approval)
+
+    model = ScriptedModel(responses=[asks(call("sandbox", "s1", action="answer", sandbox="box-1", approval="appr-1")),
+                                     says("That's what the sandbox did.")], seen=[])
+    AgentTurns(monkeypatch, model, [sandbox], thread_id="conversation-a")
+    submit(platform, SimpleNamespace(stream=agent.stream_agent, resume=agent.resume_stream_agent))
+
+    def cards() -> list[str]:
+        from row_bot.tasks import _get_conn
+
+        for handle in platform.registry.active("conversation-a"):
+            assert handle.producer_done.wait(10)
+        with _get_conn() as conn:
+            return [str(row[0]) for row in conn.execute("SELECT id FROM approval_requests WHERE status = 'pending' "
+                                                        "AND source_thread_id = 'conversation-a'")]
+
+    return SimpleNamespace(box=box, cards=cards, model=model)
+
+
+def _said(platform) -> str:  # noqa: F811
+    return " ".join(str(block.get("text") or "") for row in platform.snapshot("conversation-a")["rows"]
+                    for block in row["blocks"])
+
+
+@pytest.mark.parametrize(("decision", "record"), [("approve", "approved"), ("reject", "denied")])
+def test_one_answer_here_is_the_sandboxs_own_record_even_after_the_card_was_read_again(
+        asked, platform, decision, record):  # noqa: F811
+    [card] = asked.cards()
+    for _reload in range(2):
+        shown = platform.get_approval(card)
+        assert shown["reason"] == "Delete file: 'notes-552.txt'" and shown["sandbox"]["name"] == "Demo"
+    assert asked.box.record == "pending"
+
+    platform._resolve_approval(card, {"decision": decision})
+
+    assert asked.cards() == [], "one answer, one card"
+    assert asked.box.record == record
+    [*_, last] = asked.model.seen
+    assert f"My record says {record}." in str(last[-1].content)
+
+
+@pytest.mark.parametrize("decision", ["approve", "reject"])
+def test_one_already_answered_in_its_own_window_is_never_said_to_be_answered_here(
+        asked, platform, decision):  # noqa: F811
+    [card] = asked.cards()
+    asked.box.record = "approved"
+
+    platform._resolve_approval(card, {"decision": decision})
+
+    assert asked.cards() == [] and asked.box.record == "approved"
+    [*_, last] = asked.model.seen
+    told = str(last[-1].content)
+    assert '"Demo" sandbox waits on no appr-1 now' in told and "Approval:" not in told
+    assert "You said no" not in _said(platform)

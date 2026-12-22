@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import {
+  handshake,
   listConversations,
   getConversation,
   getConversationLinks,
@@ -12,10 +13,14 @@ import {
   getGlobalBuddyPack,
   getDelivery,
   getGuidePage,
+  getOutputs,
   getPage,
   getRowBotSandboxes,
   getScheduledPosts,
   getVideoEdits,
+  getArtifactLifecycle,
+  getDesignReview,
+  queryComposer,
   saveDraft,
   sendConversationCommand,
   cancelUpload,
@@ -634,6 +639,7 @@ it('reads a proposed conversation’s card at once while the reads a reply sets 
                 conversation_id: null,
                 state: 'proposed',
                 proposed: true,
+                started: false,
                 mode: 'fresh',
               },
             ],
@@ -887,5 +893,129 @@ it('opens a cited guide at once while background reads wait', async () => {
   abort.abort();
   await vi.runAllTimersAsync();
   await queries;
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it('paces the composer\u2019s state, a chat\u2019s Outputs and a design panel\u2019s reads as views, as the server counts them', async () => {
+  vi.useFakeTimers();
+  const { proof, fetcher } = mutationFixture();
+  // The mutation lane is full: eight autosaves, the ninth waits.
+  const saves = Promise.all(
+    Array.from({ length: 9 }, (_, index) =>
+      saveDraft('', proof, 'conversation-a', {
+        expected_revision: '1',
+        text: String(index),
+        attachment_refs: [],
+      }),
+    ),
+  );
+  // The query lane is full too: twenty reads, the rest wait.
+  const abort = new AbortController();
+  const queries = Promise.allSettled(
+    Array.from({ length: 25 }, () =>
+      listConversations('', proof, 50, undefined, abort.signal),
+    ),
+  );
+  for (let i = 0; i < 10; i++) await Promise.resolve();
+  expect(fetcher).toHaveBeenCalledTimes(28);
+  const reads = [
+    queryComposer('', proof, 'conversation-a', { draft: '' }),
+    getOutputs('', proof, { conversation_id: 'conversation-a' }),
+    getArtifactLifecycle('', proof, 'conversation-a', 'binding-a', 'r1'),
+    getDesignReview('', proof, 'conversation-a', 'binding-a', {
+      page_id: 'page-a',
+      scope: 'page',
+    }),
+  ].map((read) => read.catch(() => undefined));
+  for (let i = 0; i < 10; i++) await Promise.resolve();
+  // None of them waited behind the commands or the background reads.
+  expect(fetcher).toHaveBeenCalledTimes(32);
+  expect(
+    fetcher.mock.calls
+      .slice(28)
+      .map(([url]) => new URL(url, 'http://local').pathname),
+  ).toEqual([
+    '/api/v1/conversations/conversation-a/composer/query',
+    '/api/v1/outputs',
+    '/api/v1/conversations/conversation-a/artifacts/binding-a/lifecycle',
+    '/api/v1/conversations/conversation-a/artifacts/binding-a/design-review',
+  ]);
+  abort.abort();
+  await vi.runAllTimersAsync();
+  await Promise.all([saves, queries, ...reads]);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it('a page that reconnects goes on from what its session already asked for', async () => {
+  vi.useFakeTimers();
+  const { proof, fetcher } = mutationFixture();
+  const abort = new AbortController();
+  const read = (session: SessionProof, count: number) =>
+    Promise.allSettled(
+      Array.from({ length: count }, () =>
+        listConversations('', session, 50, undefined, abort.signal),
+      ),
+    );
+  await read(proof, 20);
+  expect(fetcher).toHaveBeenCalledTimes(20);
+  // Signed in again: the same session on the server, with a new proof.
+  const again = read({ ...proof, csrf_token: 'renewed'.repeat(8) }, 20);
+  for (let i = 0; i < 10; i++) await Promise.resolve();
+  expect(fetcher).toHaveBeenCalledTimes(20);
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(fetcher).toHaveBeenCalledTimes(22);
+  // Another session has its own allowance.
+  await read({ ...proof, client_session_id: crypto.randomUUID() }, 1);
+  expect(fetcher).toHaveBeenCalledTimes(23);
+  abort.abort();
+  await vi.runAllTimersAsync();
+  await again;
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it('a sign-in never waits, and the reads after it make room for it', async () => {
+  vi.useFakeTimers();
+  const view = await new FixtureTransport().connect();
+  const proof: SessionProof = {
+    client_session_id: crypto.randomUUID(),
+    csrf_token: view.csrf_token,
+  };
+  const { fetcher } = mutationFixture();
+  const answer = fetcher.getMockImplementation()!;
+  fetcher.mockImplementation(async (url, init) =>
+    url.endsWith('/handshake')
+      ? {
+          ok: true,
+          json: async () => ({
+            ...view,
+            client_session_id: proof.client_session_id,
+          }),
+        }
+      : answer(url, init),
+  );
+  const abort = new AbortController();
+  const read = (count: number) =>
+    Promise.allSettled(
+      Array.from({ length: count }, () =>
+        listConversations('', proof, 50, undefined, abort.signal),
+      ),
+    );
+  await read(20);
+  await handshake('', {
+    protocol_major: 1,
+    minimum_minor: 0,
+    maximum_minor: 0,
+    client_build: 'row-bot-client-v2',
+    presentation_features: [],
+    client_session_id: proof.client_session_id,
+  });
+  expect(fetcher).toHaveBeenCalledTimes(21);
+  const next = read(4);
+  await vi.advanceTimersByTimeAsync(1000);
+  // Two a second, one of them already spent on the sign-in.
+  expect(fetcher).toHaveBeenCalledTimes(22);
+  abort.abort();
+  await vi.runAllTimersAsync();
+  await next;
   expect(vi.getTimerCount()).toBe(0);
 });

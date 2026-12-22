@@ -575,7 +575,8 @@ def _cli_rows_for_path(
                         "command": (function_command or parser_commands.get(receiver, "row-bot")),
                         "option": ", ".join(options),
                         "description": description,
-                        "default": _control_value(candidate, "default"),
+                        # argparse.SUPPRESS: no default to name.
+                        "default": None if (default := _control_value(candidate, "default")) == "SUPPRESS" else default,
                         "source": repo_path(ROOT, path),
                     }
                 )

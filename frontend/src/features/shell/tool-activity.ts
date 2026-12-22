@@ -22,6 +22,7 @@ import {
   LayoutTemplate,
   Mail,
   MessageCircleQuestion,
+  MessageSquareShare,
   MessagesSquare,
   Monitor,
   MousePointerClick,
@@ -88,6 +89,7 @@ const EXACT: Record<string, Verb> = {
     MousePointerClick,
   ),
   browser_press: verb('Pressed a key', 'Pressing a key', MousePointerClick),
+  browser_mouse: verb('Used the mouse', 'Using the mouse', MousePointerClick),
   browser_scroll: verb('Scrolled the page', 'Scrolling', MousePointerClick),
   browser_wait_for: verb('Read the page', 'Reading the page', Globe),
   browser_extract: verb('Read the page', 'Reading the page', Globe),
@@ -260,6 +262,11 @@ const EXACT: Record<string, Verb> = {
     Calendar,
   ),
   delegate_work: verb('Delegated work', 'Delegating work', Bot),
+  conversation_send: verb(
+    'Messaged another chat',
+    'Messaging another chat',
+    MessageSquareShare,
+  ),
   run_command: verb('Ran a command', 'Running a command', Terminal),
   shell: verb('Ran a command', 'Running a command', Terminal),
   read_terminal: verb('Read the terminal', 'Reading the terminal', Terminal),
@@ -285,12 +292,14 @@ const EXACT: Record<string, Verb> = {
   ),
   read_file: verb('Read a file', 'Reading a file', FileText),
   write_file: verb('Wrote a file', 'Writing a file', FilePen),
+  edit_file: verb('Edited a file', 'Editing a file', FilePen),
   list_directory: verb('Listed files', 'Listing files', Folder),
   file_search: verb('Searched files', 'Searching files', Search),
   find: verb('Looked for files', 'Looking for files', Search),
   copy_file: verb('Copied a file', 'Copying a file', Folder),
   move_file: verb('Moved a file', 'Moving a file', Folder),
   file_delete: verb('Deleted a file', 'Deleting a file', Folder),
+  delete_file: verb('Deleted a file', 'Deleting a file', Folder),
   tool_search: verb('Found tools', 'Finding tools', Wrench),
   // Said the same in chat steps and Settings › Activity (W19).
   skill_search: verb('Looked for a skill', 'Looking for a skill', BookOpen),
@@ -356,6 +365,7 @@ const EXACT: Record<string, Verb> = {
   ),
 };
 
+// "Checked" is said only of a tool whose name reads: one that sends or deletes ("send_email") keeps its own words.
 const PATTERNS: Array<[RegExp, Verb]> = [
   [
     /(^|_)web_search$|^(duckduckgo|tavily|brave|serp|google)(_|$)/,
@@ -363,10 +373,13 @@ const PATTERNS: Array<[RegExp, Verb]> = [
   ],
   [/^browser_/, verb('Used the browser', 'Using the browser', Globe)],
   [
-    /^calendar|_calendar/,
+    /^calendars?$|^(check|find|get|list|read|search|view)_.*calendar/,
     verb('Checked the calendar', 'Checking the calendar', Calendar),
   ],
-  [/gmail|email/, verb('Checked email', 'Checking email', Mail)],
+  [
+    /^(gmail|emails?)$|^(check|find|get|list|read|search|view)_.*(gmail|email)/,
+    verb('Checked email', 'Checking email', Mail),
+  ],
   [/^task_/, verb('Updated workflows', 'Updating workflows', Zap)],
   [/^agent_/, verb('Coordinated an agent', 'Coordinating an agent', Bot)],
   [
@@ -471,6 +484,9 @@ export function approvedWithoutYou(approval: string): string | null {
   if (/^allowed by your rule\b/i.test(approval)) return 'Your rule';
   if (/^allowed by you for this chat\b/i.test(approval))
     return 'Allowed in this chat';
+  // The person lets Row-Bot use one of their sandboxes by itself (5.5.2).
+  if (/^allowed by you for this sandbox\b/i.test(approval))
+    return 'Allowed in this sandbox';
   return null;
 }
 
@@ -607,6 +623,11 @@ export function keyArgument(safeInput: string | undefined): string {
   const record = parsed as Record<string, unknown>;
   if (typeof record.setting === 'string' && record.setting)
     return SETTING_NAMES[record.setting] ?? record.setting.replace(/_/g, ' ');
+  // A message to another chat names the chat, not its words; an id says nothing.
+  if (typeof record.conversation === 'string' && 'message' in record)
+    return /^[\da-f-]{8,}$/i.test(record.conversation.trim())
+      ? ''
+      : clip(record.conversation);
   for (const key of KEY_ARGUMENTS) {
     const value = record[key];
     if (typeof value === 'string' && value.trim())

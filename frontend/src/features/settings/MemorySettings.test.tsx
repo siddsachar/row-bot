@@ -53,14 +53,16 @@ function pending<T>() {
   return { promise, resolve };
 }
 
-it('keeps only settings: the memory switch, graph health and a way to Knowledge', async () => {
+it('keeps only settings: the memory switch, graph health and a row to your memories in Knowledge', async () => {
   render(
     <MemorySettings snapshot={snapshot} loadCatalog={async () => catalog()} />,
   );
   expect(screen.getByRole('switch', { name: 'Enable Memory' })).toBeChecked();
-  expect(screen.getByRole('link', { name: 'Open Knowledge' })).toHaveAttribute(
-    'href',
-    '/app-v2/?tab=knowledge',
+  // The whole row opens Home › Knowledge, with what it holds as its description.
+  const memories = screen.getByRole('link', { name: 'Your memories' });
+  expect(memories).toHaveAttribute('href', '/app-v2/?tab=knowledge');
+  expect(memories).toHaveAccessibleDescription(
+    /^Browse, search and edit them in Home › Knowledge/,
   );
   // Graph health: totals, types and how connected the graph is.
   expect(screen.getByText('599 memories · 956 links')).toBeVisible();
@@ -124,6 +126,41 @@ it('saves the Memory switch on one click with its exact reviewed request', async
   expect(mutation.onSnapshot).toHaveBeenCalledWith(saved);
 });
 
+it('stops waiting for a Memory switch that was cut short and shows what is saved now', async () => {
+  const now = { revision: 'saved-now' } as SettingsSnapshot;
+  const mutation = {
+    revision: 'saved-a',
+    page: 'knowledge',
+    review: vi.fn<SettingsMutationIO['review']>(async (request) => ({
+      schema_version: 1,
+      operation: 'settings.update',
+      settings_revision: request.settings_revision,
+      page: request.page,
+      field: request.field,
+      value_summary: 'disabled',
+      secret: false,
+      action_digest: 'd'.repeat(64),
+      review_id: 'review-memory',
+    })),
+    execute: vi
+      .fn<SettingsMutationIO['execute']>()
+      .mockRejectedValue(new Error('response lost')),
+    receipt: vi
+      .fn<SettingsMutationIO['receipt']>()
+      .mockRejectedValue({ code: 'operation_cut_short' }),
+    refreshSnapshot: vi.fn(async () => now),
+    drafts: new SettingsDraftOwner(),
+    onSnapshot: vi.fn(),
+  } satisfies SettingsMutationIO;
+  render(<MemorySettings snapshot={snapshot} settingsMutation={mutation} />);
+  fireEvent.click(screen.getByRole('switch', { name: 'Enable Memory' }));
+  fireEvent.click(await screen.findByRole('button', { name: /^Check/ }));
+  expect(await screen.findByText(/This was cut short/)).toBeVisible();
+  expect(screen.queryByRole('button', { name: /^Check/ })).toBeNull();
+  expect(screen.getByRole('switch', { name: 'Enable Memory' })).toBeEnabled();
+  expect(mutation.onSnapshot).toHaveBeenCalledWith(now);
+});
+
 it('Delete all reads the saved catalog itself and runs the reviewed deletion', async () => {
   const read = pending<EntitySummaryPage>();
   const review = {
@@ -160,7 +197,7 @@ it('Delete all reads the saved catalog itself and runs the reviewed deletion', a
     />,
   );
   const deleteAll = screen.getByRole('button', {
-    name: 'Delete all knowledge (599)',
+    name: 'Delete all memories (599)',
   });
   // It is bound to the exact saved catalog, so it waits for that read.
   expect(deleteAll).toBeDisabled();
@@ -174,9 +211,9 @@ it('Delete all reads the saved catalog itself and runs the reviewed deletion', a
     [],
   );
   const confirm = screen.getByRole('region', {
-    name: 'Reviewed knowledge deletion',
+    name: 'Reviewed memory deletion',
   });
-  expect(confirm).toHaveTextContent('599 entries will be removed.');
+  expect(confirm).toHaveTextContent('599 memories will be removed.');
   fireEvent.click(
     within(confirm).getByRole('button', { name: 'Confirm permanent deletion' }),
   );
@@ -202,7 +239,7 @@ it.each(['missing', 'unavailable'] as const)(
     );
     await act(async () => undefined);
     expect(
-      screen.getByRole('button', { name: 'Delete all knowledge (599)' }),
+      screen.getByRole('button', { name: 'Delete all memories (599)' }),
     ).toBeDisabled();
   },
 );
@@ -238,7 +275,7 @@ it('on a phone opens Your memories with their count; import, clean-up and the gr
   expect(
     screen.getByRole('link', { name: 'Your memories (599)' }),
   ).toHaveAttribute('href', '/app-v2/?tab=knowledge');
-  expect(screen.queryByRole('link', { name: 'Open Knowledge' })).toBeNull();
+  expect(screen.queryByRole('link', { name: 'Your memories' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Import memories' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Review memory' })).toBeNull();
   expect(

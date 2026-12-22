@@ -3,21 +3,16 @@ Row-Bot – Slack Channel Adapter
 ================================
 Socket Mode Slack bot that bridges messages to the Row-Bot agent.
 
-Setup:
-    1. Go to https://api.slack.com/apps → **Create New App** → From Scratch
-    2. Under **OAuth & Permissions**, add Bot Token Scopes:
+Setup (Settings › Apps › Slack, S1):
+    1. **Create the Slack app** from Row-Bot's manifest (the bot scopes
        ``app_mentions:read``, ``chat:write``, ``im:history``, ``im:read``,
-       ``files:read``, ``files:write``, ``reactions:write``, ``users:read``
-    3. Under **Socket Mode**, enable it → create an App-Level Token
-       with ``connections:write`` scope
-    4. Under **Event Subscriptions**, enable events and subscribe to:
-       ``app_mention``, ``message.im``
-    5. Under **App Home** → **Show Tabs**, enable **Messages Tab** and
-       check *"Allow users to send Slash commands and messages from the
-       messages tab"*
-    6. Install the app to your workspace
-    7. Copy the **Bot Token** (``xoxb-…``) and **App Token** (``xapp-…``)
-    8. Paste both in Settings › Apps › Slack
+       ``files:read``, ``files:write``, ``reactions:write``, ``users:read``;
+       Socket Mode; the ``app_mention`` and ``message.im`` events; the App
+       Home messages tab; interactivity for approval buttons)
+    2. Install it to the workspace and paste the **Bot Token** (``xoxb-…``);
+       Row-Bot checks it with Slack's ``auth.test`` on Save
+    3. Generate an App-Level Token with ``connections:write`` and paste it
+       (``xapp-…``)
 
 Required keys (stored via api_keys):
     SLACK_BOT_TOKEN  – Bot user OAuth token (xoxb-…)
@@ -28,10 +23,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import queue
 import re as _re
 import threading
-import time
 from pathlib import Path
 from typing import Any
 
@@ -43,6 +36,7 @@ from row_bot.channels import auth as ch_auth
 from row_bot.channels import conversations as ch_conversations
 from row_bot.channels import runtime as ch_runtime
 from row_bot.channels.streaming import (
+    ChannelDeliveryRejected,
     ChannelDeliveryResult,
     ChannelDeliveryUncertain,
     confirmed_channel_effect,
@@ -54,6 +48,31 @@ from row_bot.channels.streaming import (
 )
 
 log = logging.getLogger("row_bot.slack")
+
+SLACK_API = "https://slack.com/api"
+_SLACK_ERROR = _re.compile(r"[a-z_]{1,64}")
+
+
+def check_bot_token(token: str) -> str:
+    """Slack's ``auth.test`` for a bot token being saved (its one call, on Save): who it signs in as, in which
+    workspace ("@row_bot in Acme"). Raises ``ChannelSecretRejected`` when Slack refuses it."""
+    from row_bot.channels.base import ChannelSecretRejected
+    from row_bot.providers.transports.cancellable_http import cancellable_http_client
+
+    with cancellable_http_client(timeout=15, follow_redirects=False) as http:
+        response = http.post(f"{SLACK_API}/auth.test", headers={"Authorization": f"Bearer {token}"})
+    answer = response.json()
+    if not isinstance(answer, dict):
+        raise ValueError("auth.test answered without an object")
+    if answer.get("ok") is not True:
+        error = str(answer.get("error") or "")
+        why = f" ({error})" if _SLACK_ERROR.fullmatch(error) else ""
+        raise ChannelSecretRejected(
+            f"Slack didn't accept this bot token{why}. Copy the Bot User OAuth Token again from your app's "
+            "OAuth & Permissions page."
+        )
+    user, team = str(answer.get("user") or "")[:80], str(answer.get("team") or "")[:80]
+    return f"@{user} in {team}" if user and team else ""
 
 
 def _agent_mod():
@@ -86,8 +105,8 @@ def _md_to_mrkdwn(text: str) -> str:
         return f"\x00INLINE{len(inlines) - 1}\x00"
     text = _re.sub(r"`[^`]+`", _stash_inline, text)
 
-    # Markdown links [text](url) → <url|text>
-    text = _re.sub(r"\[([^\]]+)\]\(([^)]+)\)", r"<\2|\1>", text)
+    # Markdown links [text](url) → <url|text>; the url may hold balanced brackets (…/ISBN_(identifier))
+    text = _re.sub(r"\[([^\]]+)\]\((?!\))([^()]*(?:\([^()]*\)[^()]*)*)\)", r"<\2|\1>", text)
     # Bold **text** → *text*  (must come before italic)
     text = _re.sub(r"\*\*(.+?)\*\*", r"*\1*", text)
     # Italic *text* → _text_  (only standalone, not inside bold markers)
@@ -257,7 +276,7 @@ def _run_agent_sync(user_text: str, config: dict,
                     event_queue=None) -> tuple[str, dict | None, list[bytes], list[str]]:
     """Run the agent synchronously, returning (answer, interrupt_data, images, video_paths)."""
     from row_bot.tools import registry as tool_registry
-    from row_bot.channels.media_capture import grab_vision_capture, grab_generated_image, grab_generated_video
+    from row_bot.channels.media_capture import grab_vision_capture, grab_generated_images, grab_generated_videos
 
     agent_mod = _agent_mod()
     config = build_channel_runtime_config(config, "message")
@@ -305,6 +324,10 @@ def _run_agent_sync(user_text: str, config: dict,
         if event_queue is not None:
             event_queue.put((event_type, payload))
 
+    from row_bot.channels.media_capture import note_left_out
+
+    note_left_out(config, full_answer, event_queue)
+
     from row_bot.channels.agent_output import assemble_agent_answer
 
     answer = assemble_agent_answer("".join(full_answer), tool_reports, reasoning_notices,
@@ -320,13 +343,9 @@ def _run_agent_sync(user_text: str, config: dict,
         if img:
             captured_images.append(img)
     if used_image_gen:
-        img = grab_generated_image(config)
-        if img:
-            captured_images.append(img)
+        captured_images.extend(grab_generated_images(config))
     if used_video_gen:
-        vid_path = grab_generated_video(config)
-        if vid_path:
-            captured_video_paths.append(vid_path)
+        captured_video_paths.extend(grab_generated_videos(config))
     return answer or ("" if interrupt_data else "_(No response)_"), interrupt_data, captured_images, captured_video_paths
 
 
@@ -345,7 +364,7 @@ def _resume_agent_sync(
 
     forget_earlier_media(config)  # Only what this turn makes goes out with its reply (R17).
     from row_bot.tools import registry as tool_registry
-    from row_bot.channels.media_capture import grab_vision_capture, grab_generated_image, grab_generated_video
+    from row_bot.channels.media_capture import grab_vision_capture, grab_generated_images, grab_generated_videos
 
     enabled = [t.name for t in tool_registry.get_enabled_tools()]
     full_answer: list[str] = []
@@ -387,6 +406,10 @@ def _resume_agent_sync(
         if event_queue is not None:
             event_queue.put((event_type, payload))
 
+    from row_bot.channels.media_capture import note_left_out
+
+    note_left_out(config, full_answer, event_queue)
+
     from row_bot.channels.agent_output import assemble_agent_answer
 
     answer = assemble_agent_answer("".join(full_answer), tool_reports, reasoning_notices,
@@ -402,89 +425,13 @@ def _resume_agent_sync(
         if img:
             captured_images.append(img)
     if used_image_gen:
-        img = grab_generated_image(config)
-        if img:
-            captured_images.append(img)
+        captured_images.extend(grab_generated_images(config))
     if used_video_gen:
-        vid_path = grab_generated_video(config)
-        if vid_path:
-            captured_video_paths.append(vid_path)
+        captured_video_paths.extend(grab_generated_videos(config))
     return answer or ("" if interrupt_data else "_(No response)_"), interrupt_data, captured_images, captured_video_paths
 
 
-# ──────────────────────────────────────────────────────────────────────
-# Streaming: rate-limited edit consumer
-# ──────────────────────────────────────────────────────────────────────
 SLACK_MAX_MSG_LEN = 4000
-_STREAM_EDIT_INTERVAL = 1.5
-
-
-async def _slack_edit_consumer(app_client, channel_id: str, msg_ts: str,
-                               event_queue: queue.Queue, loop) -> str | None:
-    """Read events from queue and edit the Slack placeholder progressively.
-
-    Returns the final display text, or None if it overflowed.
-    """
-    accumulated = ""
-    tool_lines: list[str] = []
-    last_edit = 0.0
-    overflow = False
-    last_sent_display = ""
-
-    while True:
-        try:
-            event = await loop.run_in_executor(
-                None, lambda: event_queue.get(timeout=0.2))
-        except Exception:
-            continue
-        if event is None:
-            break
-
-        event_type, payload = event
-        if event_type == "token":
-            accumulated += payload
-        elif event_type == "tool_call":
-            tool_lines.append(f"🔧 Using {payload}…")
-        elif event_type == "tool_done":
-            name = payload['name'] if isinstance(payload, dict) else payload
-            tool_lines.append(f"✅ {name} done")
-
-        now = time.monotonic()
-        if now - last_edit >= _STREAM_EDIT_INTERVAL and not overflow:
-            display = _build_stream_display(tool_lines, accumulated)
-            if len(display) > SLACK_MAX_MSG_LEN:
-                overflow = True
-                continue
-            try:
-                await app_client.chat_update(
-                    channel=channel_id, ts=msg_ts,
-                    text=_md_to_mrkdwn(display) if display else "⏳",
-                )
-                last_sent_display = display
-            except Exception:
-                pass
-            last_edit = now
-
-    display = _build_stream_display(tool_lines, accumulated)
-    if display and not overflow:
-        try:
-            await app_client.chat_update(
-                channel=channel_id, ts=msg_ts,
-                text=_md_to_mrkdwn(display),
-            )
-            last_sent_display = display
-        except Exception:
-            pass
-    return display if not overflow and last_sent_display == display else None
-
-
-def _build_stream_display(tool_lines: list[str], accumulated: str) -> str:
-    parts = []
-    if tool_lines:
-        parts.append("\n".join(tool_lines))
-    if accumulated:
-        parts.append(accumulated)
-    return ("\n\n".join(parts)) if parts else ""
 
 
 def _slack_retry_after(exc: Exception) -> float | None:
@@ -506,6 +453,22 @@ def _slack_retry_after(exc: Exception) -> float | None:
     if "ratelimited" in str(exc).lower() or "rate_limited" in str(exc).lower():
         return 1.0
     return None
+
+
+def _response_ts(response) -> str:
+    """The message ts in a Slack answer: slack_sdk's (Async)SlackResponse keeps it in ``.data``, a fake or older
+    handle may be a dict, a ts may be given as it is. Never the response's text (S17: appendStream got it)."""
+    data = response if isinstance(response, dict) else getattr(response, "data", None)
+    if isinstance(data, dict):
+        return str(data.get("ts") or data.get("stream_ts") or (data.get("message") or {}).get("ts") or "")
+    return response if isinstance(response, str) else ""
+
+
+def _slack_refused(exc: Exception) -> bool:
+    """Slack answered the call with ``ok: false`` (a SlackApiError): nothing was posted by it."""
+    response = getattr(exc, "response", None)
+    data = response if isinstance(response, dict) else getattr(response, "data", None)
+    return isinstance(data, dict) and data.get("ok") is False
 
 
 class SlackStreamTransport:
@@ -544,13 +507,17 @@ class SlackStreamTransport:
                 log.info("Slack native stream failed; falling back to edit", exc_info=True)
                 self._selected_mode = "edit"
                 self.transport_name = "slack:edit"
+            except Exception as exc:
+                if _slack_refused(exc):
+                    raise ChannelDeliveryRejected(str(exc)) from exc  # The reply is posted instead.
+                raise
         return await self._edit_start(text)
 
     @confirmed_channel_effect
     async def update(self, handle, text: str, *, final: bool = False):
-        if self._selected_mode == "native":
-            return await self._native_update(handle, text, final=final)
         try:
+            if self._selected_mode == "native":
+                return await self._native_update(handle, text, final=final)
             return await self.client.chat_update(
                 channel=self.channel_id,
                 ts=self._handle_ts(handle),
@@ -560,6 +527,9 @@ class SlackStreamTransport:
             retry_after = _slack_retry_after(exc)
             if retry_after is not None:
                 raise ChannelRateLimitError(str(exc), retry_after=retry_after) from exc
+            if _slack_refused(exc):
+                # Slack refused it (a stream it can't find, say): the reply is posted instead (S17).
+                raise ChannelDeliveryRejected(str(exc)) from exc
             raise
 
     @confirmed_channel_effect
@@ -579,7 +549,7 @@ class SlackStreamTransport:
                 if retry_after is not None:
                     raise ChannelRateLimitError(str(exc), retry_after=retry_after) from exc
                 raise
-            refs.append(resp.get("ts") if isinstance(resp, dict) else resp)
+            refs.append(_response_ts(resp) or resp)
         return refs
 
     async def cleanup_preview(self, handle) -> None:
@@ -648,14 +618,7 @@ class SlackStreamTransport:
         return {"thread_ts": self.thread_ts} if self.thread_ts else {}
 
     def _handle_ts(self, handle) -> str:
-        if isinstance(handle, dict):
-            return str(
-                handle.get("ts")
-                or handle.get("stream_ts")
-                or (handle.get("message") or {}).get("ts")
-                or ""
-            )
-        return str(handle or "")
+        return _response_ts(handle)
 
 
 # ──────────────────────────────────────────────────────────────────────
@@ -1053,7 +1016,7 @@ async def _send_slack_interrupt_approval_card(
             **({} if question else {"blocks": _slack_interrupt_blocks(interrupt_data)}),
             **({"thread_ts": thread_ts} if thread_ts else {}),
         )
-        msg_ts = str(resp.get("ts") or "") if isinstance(resp, dict) else ""
+        msg_ts = _response_ts(resp)
         _store_slack_interrupt(
             channel_id=channel_id,
             interrupt_data=interrupt_data,
@@ -1740,21 +1703,16 @@ async def _handle_approval_button(body: dict, client, *, approved: bool) -> None
 
     from row_bot.channels import approval as approval_helpers
 
-    # A payment's card is answered only in the app (D3): it is never marked answered here.
-    in_app = approval_helpers.waits_for_app(info["resume_token"])
-    if not in_app:
-        task_name = info.get("task_name", "Task")
-        status_text = f"{'Approved ✅' if approved else 'Denied ❌'} — {task_name}"
+    task_name = info.get("task_name", "Task")
 
-        # Edit the message to show resolution (remove buttons)
+    async def show(text: str) -> None:
+        # The card's buttons go and it says how the request ended.
         try:
-            await client.chat_update(
-                channel=channel_id, ts=msg_ts,
-                text=status_text, blocks=[],
-            )
+            await client.chat_update(channel=channel_id, ts=msg_ts, text=text, blocks=[])
         except Exception as exc:
             log.warning("Failed to update Slack approval message: %s", exc)
 
+    # The card says what happened only once the store answered (L2): a refused press never reads "Approved".
     # Run respond_to_approval in executor to avoid blocking
     try:
         from row_bot.tasks import respond_to_approval
@@ -1767,15 +1725,14 @@ async def _handle_approval_button(body: dict, client, *, approved: bool) -> None
                 source="slack",
             ),
         )
-        if not result:
+        if result:
+            await show(f"{approval_helpers.resolution_words('approved' if approved else 'denied')} — {task_name}")
+        else:
             reply = approval_helpers.not_taken_text(
                 info["resume_token"], "⚠️ Could not process approval — it may have expired.")
-            if in_app and reply == approval_helpers.PAYMENT_IN_APP:
-                try:
-                    await client.chat_update(channel=channel_id, ts=msg_ts,
-                                             text=approval_helpers.PAYMENT_CARD_WAITS, blocks=[])
-                except Exception:
-                    log.debug("Could not edit a Slack payment card", exc_info=True)
+            card = approval_helpers.card_after_refusal(info["resume_token"])
+            if card is not None:
+                await show(card if card == approval_helpers.PAYMENT_CARD_WAITS else f"{card} — {task_name}")
             try:
                 await client.chat_postMessage(
                     channel=channel_id,
@@ -2207,26 +2164,19 @@ class SlackChannel(Channel):
     def setup_guide(self) -> str:
         return (
             "### Quick Setup\n"
-            "1. Go to [api.slack.com/apps](https://api.slack.com/apps) → "
-            "**Create New App** → From Scratch\n"
-            "2. **OAuth & Permissions** → add scopes: `app_mentions:read`, "
-            "`chat:write`, `im:history`, `im:read`, `files:read`, "
-            "`files:write`, `reactions:write`, `users:read`\n"
-            "3. **Socket Mode** → enable → create App-Level Token "
-            "with `connections:write`\n"
-            "4. **Event Subscriptions** → enable → subscribe to: "
-            "`app_mention`, `message.im`\n"
-            "5. **App Home** → **Show Tabs** → enable **Messages Tab** "
-            "and check *\"Allow users to send Slash commands and messages "
-            "from the messages tab\"*\n"
-            "6. Install to workspace, copy **Bot Token** (`xoxb-…`) "
-            "and **App Token** (`xapp-…`)\n"
-            "7. Paste both below and click **Save**, then **▶️ Start Bot**\n\n"
+            "1. In Settings › Apps › Slack, choose **Create the Slack app**: "
+            "Slack opens with Row-Bot's manifest. Pick the workspace and "
+            "choose **Create**.\n"
+            "2. **Install to Workspace**, then paste the **Bot User OAuth "
+            "Token** (`xoxb-…`) from OAuth & Permissions.\n"
+            "3. Under **Basic Information › App-Level Tokens**, generate a "
+            "token with `connections:write` and paste it (`xapp-…`).\n"
+            "4. Choose **Connect**.\n\n"
             "In a channel, each Slack thread is its own conversation: mention "
             "the bot to start one, and mention it in the thread to continue. "
-            "To continue a thread without mentioning the bot, also add the "
-            "`channels:history` scope and the `message.channels` event "
-            "(`groups:history` and `message.groups` for private channels). "
+            "To continue a thread without mentioning the bot, tick that "
+            "option before creating the app: it adds the `channels:history` "
+            "and `groups:history` scopes and their message events. "
             "A DM is one conversation; send `/new` to start a fresh one."
         )
 
@@ -2273,6 +2223,22 @@ class SlackChannel(Channel):
                 help_text="Lets Row-Bot recognise you straight away. Or pair by sending the bot a direct message.",
             ),
         ]
+
+    def check_secret(self, key: str, value: str) -> str | None:
+        from row_bot.channels.base import ChannelSecretRejected
+
+        if key == "bot_token":
+            if not value.startswith("xoxb-"):
+                raise ChannelSecretRejected(
+                    "A bot token starts xoxb-: it is the Bot User OAuth Token on your app's OAuth & Permissions page."
+                )
+            return check_bot_token(value)
+        if key == "app_token" and not value.startswith("xapp-"):
+            raise ChannelSecretRejected(
+                "An app token starts xapp-: generate it under Basic Information › App-Level Tokens, with "
+                "connections:write."
+            )
+        return None
 
     async def start(self) -> bool:
         return await start_bot()

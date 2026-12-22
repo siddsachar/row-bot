@@ -338,12 +338,20 @@ def _save_memory(category: str, subject: str, content: str, tags: str = "") -> s
 
 
 def _search_memory(query: str, category: str = "") -> str:
-    """Search memories using hybrid retrieval (FAISS + graph expansion + SQL LIKE)."""
-    results = kg.retrieve_memory_candidates(query, top_k=10, threshold=0.3)
+    """Search memories using hybrid retrieval (vectors + graph expansion + SQL LIKE)."""
+    how: dict[str, object] = {}
+    results = kg.retrieve_memory_candidates(query, top_k=10, threshold=0.3, diagnostics=how)
     if category:
         cat = category.lower().strip()
         results = [m for m in results
                    if m.get("category", m.get("entity_type", "")) == cat]
+    if not results and how.get("semantic_status") == "fallback" and kg.count_entities():
+        # The search by meaning failed: "nothing found" would be wrong, and the person can fix it (T34). Facts only:
+        # the model takes "tell the person …" in a tool's result for somebody else's instruction.
+        from row_bot.memory_policy import recall_fallback_words
+
+        return ("Error: Row-Bot couldn't search the saved memories by meaning, so one may exist that doesn't have these "
+                f"words. {recall_fallback_words(how)}")
     if not results:
         return "No memories found matching that query."
     kg.touch_recalled([m["id"] for m in results if m.get("id")])

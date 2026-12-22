@@ -1,7 +1,7 @@
 import type { Page, TestInfo } from '@playwright/test';
 import { assertNoOverflow, expect, screenshot, test } from './evidence';
 import { fixtureHeaders } from './surface-helpers';
-import { composer, newConversation } from './unified-helpers';
+import { composer, headerAction, newConversation } from './unified-helpers';
 
 // A desktop spec: the approvals shield is a desktop control, and its phone
 // test sets the phone's size itself. Touch is covered by the phone specs.
@@ -146,8 +146,11 @@ test('an ordinary action may be allowed for the rest of the chat', async ({
   await expect(card).toContainText(
     'Outside the workspace: D:/Videos/trip/cut-list.txt',
   );
-  const allow = card.getByRole('button', { name: /Allow in this chat/ });
+  // Deny and Approve stand alone; the allowance is among More choices.
+  await card.getByRole('button', { name: 'More choices', exact: true }).click();
+  const allow = page.getByRole('menuitem', { name: 'Allow in this chat' });
   await expect(allow).toBeVisible();
+  await page.keyboard.press('Escape');
   await views(page, info, 'allow-in-this-chat-card');
   await page.setViewportSize(PHONE);
   // A phone keeps Deny and Approve side by side, one thumb each, and the
@@ -162,9 +165,7 @@ test('an ordinary action may be allowed for the rest of the chat', async ({
   expect(deny!.height).toBeGreaterThanOrEqual(44);
   await views(page, info, 'allow-in-this-chat-card-phone');
   await card.getByRole('button', { name: 'More choices', exact: true }).click();
-  await expect(
-    page.getByRole('menuitem', { name: 'Allow in this chat' }),
-  ).toBeVisible();
+  await expect(allow).toBeVisible();
   await page.keyboard.press('Escape');
   await page.setViewportSize({ width: 1280, height: 900 });
   // Answer it: an approval left waiting shows in every later spec's sidebar and Buddy.
@@ -197,10 +198,17 @@ test('a proposed conversation starts with one tap and reads as from this chat (5
   });
   await expect(started.getByRole('button', { name: 'Open' })).toBeVisible();
   await started.getByRole('button', { name: 'Open' }).click();
-  const from = page.getByRole('note').filter({ hasText: 'From ' });
-  await expect(from).toContainText(
+  // The message it started from takes one line, and opens to the whole text.
+  const from = page
+    .getByRole('note')
+    .filter({ hasText: 'Received a message from ' });
+  const words = from.getByText(
     'Script, record and cut a 60 second demo of the browser pane.',
   );
+  await expect(from).toBeVisible();
+  await expect(words).toHaveCount(0);
+  await from.getByRole('button', { name: /^Message from / }).click();
+  await expect(words).toBeVisible();
   await expect(
     page.getByRole('button', {
       name: 'Make the 5.3 demo video (started by another conversation)',
@@ -209,6 +217,111 @@ test('a proposed conversation starts with one tap and reads as from this chat (5
   await views(page, info, 'linked-conversation-from');
   await page.setViewportSize(PHONE);
   await views(page, info, 'linked-conversation-from-phone');
+});
+
+/** Conversation details: the rail on a desktop, its sheet on a phone. */
+async function details(page: Page) {
+  const panel = page
+    .getByRole('complementary', { name: 'Conversation details' })
+    .or(page.getByRole('dialog', { name: 'Conversation details' }))
+    .filter({ visible: true })
+    .first();
+  await expect(async () => {
+    if (!(await panel.isVisible()))
+      await headerAction(page, 'Conversation details');
+    await expect(panel).toBeVisible({ timeout: 5_000 });
+  }).toPass({ timeout: 30_000 });
+  return panel;
+}
+
+test('the Chats list says what each chat this one runs is doing (5.5.2)', async ({
+  page,
+}, info) => {
+  const chat = (
+    title: string,
+    state: string,
+    more: Record<string, unknown> = {},
+  ) => ({
+    link_id: String(title.length).padStart(32, '0'),
+    title,
+    conversation_id: `chat-${title.length}`,
+    state,
+    proposed: false,
+    started: true,
+    mode: 'fresh',
+    ...more,
+  });
+  const step = { tool: 'web_search', detail: '' };
+  const lists = {
+    none: [],
+    'three-working': [
+      chat('Write the introduction', 'working', { step }),
+      chat('Check every price', 'working', {
+        step: { tool: 'workspace_read_file', detail: '' },
+      }),
+      chat('Draw the map', 'working'),
+    ],
+    mixed: [
+      chat('Write the introduction', 'done', {
+        last: 'The introduction is in guide/01-introduction.md, 412 words, with the two sources it uses.',
+      }),
+      chat('Check every price', 'working', { step }),
+      chat(
+        'Compare the three cheapest ways to get from the airport to the old town after midnight',
+        'waiting',
+        {
+          waits_on:
+            'Run “npm install --save-dev @playwright/test” in the guide’s folder?',
+        },
+      ),
+      chat('Book a table', 'stopped'),
+      chat('Draw the map', 'failed'),
+    ],
+    // The person pressed Stop and its step hasn't let go yet.
+    stopping: [
+      chat('Check every price', 'working', { stopping: true }),
+      chat('Write the introduction', 'done', { last: 'It is written.' }),
+    ],
+    // After a normal start: results that came as Row-Bot closed wait for the person.
+    'results-waiting': [
+      chat('Write the introduction', 'done', { last: 'It is written.' }),
+      chat('Check every price', 'failed'),
+    ],
+  };
+  let results = 0;
+  let items: ReturnType<typeof chat>[] = [];
+  await page.route('**/api/v1/conversations/*/links', (route) =>
+    route.fulfill({ json: { schema_version: 1, items, results } }),
+  );
+  await newConversation(page);
+  const chats = page
+    .getByRole('region', { name: 'Chats' })
+    .filter({ visible: true });
+  for (const [size, suffix] of [
+    [{ width: 1440, height: 900 }, ''],
+    [PHONE, '-phone'],
+  ] as const) {
+    await page.setViewportSize(size);
+    for (const [name, list] of Object.entries(lists)) {
+      items = list;
+      results = name === 'results-waiting' ? 2 : 0;
+      await page.reload();
+      await details(page);
+      await expect(chats.getByRole('listitem')).toHaveCount(
+        list.length + (results ? 1 : 0),
+      );
+      if (list.length) await chats.scrollIntoViewIfNeeded();
+      await views(page, info, `chats-${name}${suffix}`);
+      if (name !== 'mixed') continue;
+      // What still goes on comes first, each with its Stop.
+      await expect(chats.getByRole('button', { name: /^Stop / })).toHaveCount(
+        2,
+      );
+      await expect(chats.getByRole('listitem').first()).toContainText(
+        'Check every price',
+      );
+    }
+  }
 });
 
 test('applying a skill proposal asks in words, never with its data', async ({
@@ -253,9 +366,9 @@ test('the reviewer’s decisions are visible but quiet', async ({
     'The reviewer asked you: You asked to tidy the notes, not to delete any.',
   );
   // Already on Auto: nothing to switch to.
-  await expect(
-    card.getByRole('button', { name: 'Use Auto in this chat' }),
-  ).toHaveCount(0);
+  await expect(card.getByRole('button', { name: 'More choices' })).toHaveCount(
+    0,
+  );
   await views(page, info, 'reviewer-asked-card');
   await page.setViewportSize(PHONE);
   await views(page, info, 'reviewer-asked-card-phone');
@@ -278,12 +391,8 @@ test('the reviewer’s decisions are visible but quiet', async ({
   const steps = transcript.getByText('Used 2 tools', { exact: true }).last();
   const reviewed = transcript.getByText('Reviewer approved', { exact: true });
   const full = transcript.getByText('Hands-off', { exact: true }).last();
-  // The live steps settle into the saved ones as the turn ends (collapsed
-  // again, seen on CI): open them, and again if they were replaced.
-  await expect(async () => {
-    if (!(await reviewed.isVisible())) await steps.click();
-    await expect(reviewed).toBeVisible({ timeout: 1_000 });
-  }).toPass({ timeout: 15_000 });
+  // Opened once: they stay open as the live steps settle into the saved ones.
+  await steps.click();
   await expect(full).toBeVisible();
   await reviewed.click();
   await expect(

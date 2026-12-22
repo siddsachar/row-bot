@@ -156,6 +156,8 @@ def test_it_runs_the_persons_browser_with_its_own_profile_and_no_window_proxy_or
     engine.ensure_started()
 
     first = chromium.launches[0]
+    # One scale for the browser and every page in it: frames in their own process are laid out at the browser's.
+    assert f"--force-device-scale-factor={first['device_scale_factor']:g}" in first["args"]
     assert first["channel"] == "msedge"
     assert first["user_data_dir"] == str(service_module.PROFILE_DIR)
     assert first["headless"] is True  # No window of its own: the pane shows it.
@@ -353,7 +355,7 @@ def test_the_page_takes_the_panes_size_so_the_picture_fills_it_1_to_1(chromium, 
     def settle():
         engine._run(lambda: engine._follow_live("chat-a"))
 
-    desktop = {"width": 1280, "height": 800, "deviceScaleFactor": 1.0, "mobile": False}
+    desktop = {"width": 1280, "height": 800, "deviceScaleFactor": 2.0, "mobile": False}
     assert page_size() == desktop  # Nobody watches: an ordinary desktop window.
 
     pane = engine.watch("chat-a", kind="pane", width=420, height=700, scale=2.0)
@@ -366,7 +368,7 @@ def test_the_page_takes_the_panes_size_so_the_picture_fills_it_1_to_1(chromium, 
     wider = engine.watch("chat-a", kind="pane", width=900, height=640, scale=1.0)
     pane.close()
     settle()
-    assert page_size() == {"width": 900, "height": 640, "deviceScaleFactor": 1.0, "mobile": False}
+    assert page_size() == {"width": 900, "height": 640, "deviceScaleFactor": 2.0, "mobile": False}
     assert picture_size() == (900, 640)
     assert any("900×640" in note for note in engine._chats["chat-a"].notes)
 
@@ -374,7 +376,7 @@ def test_the_page_takes_the_panes_size_so_the_picture_fills_it_1_to_1(chromium, 
     narrow = engine.watch("chat-a", kind="pane", width=300, height=500, scale=1.0)
     wider.close()
     settle()
-    assert page_size() == {"width": 360, "height": 600, "deviceScaleFactor": 1.0, "mobile": False}
+    assert page_size() == {"width": 360, "height": 600, "deviceScaleFactor": 2.0, "mobile": False}
 
     # A thumbnail doesn't size the page; with the pane gone the page is a desktop window again.
     thumb = engine.watch("chat-a", kind="thumb", width=480)
@@ -396,31 +398,26 @@ def test_a_size_the_agent_chose_wins_over_the_pane_until_it_goes_back_to_desktop
     pane = engine.watch("chat-a", kind="pane", width=500, height=700, scale=1.0)
     engine._run(lambda: engine._follow_live("chat-a"))
 
-    engine.set_viewport("phone", None, "chat-a")
+    engine.set_viewport("phone", "chat-a")
     engine._run(lambda: engine._follow_live("chat-a"))
     sizes = [params for method, params in tab.session.sent if method == "Emulation.setDeviceMetricsOverride"]
     assert sizes[-1]["width"] == 390  # The pane doesn't undo the agent's phone size.
 
-    words = engine.set_viewport("pane", None, "chat-a")
+    words = engine.set_viewport("pane", "chat-a")
     sizes = [params for method, params in tab.session.sent if method == "Emulation.setDeviceMetricsOverride"]
-    assert sizes[-1] == {"width": 500, "height": 700, "deviceScaleFactor": 1.0, "mobile": False}
-    assert words.startswith("The page now shows at the Browser pane's size: 500×700 at 1× scale.")
+    assert sizes[-1] == {"width": 500, "height": 700, "deviceScaleFactor": 2.0, "mobile": False}
+    assert words.startswith("The page now shows at the Browser pane's size: 500×700.")
 
     # Asked for desktop, a narrow pane still gets a desktop window (demo run 4 got 420×902 and filmed a phone).
-    words = engine.set_viewport("desktop", None, "chat-a")
+    words = engine.set_viewport("desktop", "chat-a")
     sizes = [params for method, params in tab.session.sent if method == "Emulation.setDeviceMetricsOverride"]
-    assert sizes[-1] == {"width": 1280, "height": 800, "deviceScaleFactor": 1.0, "mobile": False}
-    assert words.startswith("The page now shows at desktop size: 1280×800 at 1× scale.")
+    assert sizes[-1] == {"width": 1280, "height": 800, "deviceScaleFactor": 2.0, "mobile": False}
+    assert words.startswith("The page now shows at desktop size: 1280×800.")
     # Later steps, with the narrow pane still watching, keep it (V7).
     engine.act("chat-a", "Open", open_tab, settle=False)
     engine._run(lambda: engine._follow_live("chat-a"))
     sizes = [params for method, params in tab.session.sent if method == "Emulation.setDeviceMetricsOverride"]
     assert sizes[-1]["width"] == 1280
-
-    words = engine.set_viewport("desktop", 2, "chat-a")
-    sizes = [params for method, params in tab.session.sent if method == "Emulation.setDeviceMetricsOverride"]
-    assert sizes[-1] == {"width": 1280, "height": 800, "deviceScaleFactor": 2.0, "mobile": False}
-    assert words.startswith("The page now shows at desktop size: 1280×800 at 2× scale.")
     pane.close()
 
 
@@ -452,14 +449,14 @@ def test_while_recording_the_page_keeps_the_recordings_size_whatever_the_pane_do
 
     narrow = engine.watch("chat-a", kind="pane", width=420, height=1226, scale=1.5)
     settle()
-    engine.set_viewport("desktop", 1, "chat-a")  # A desktop size chosen before gives way to the recording's.
+    engine.set_viewport("desktop", "chat-a")  # A desktop size chosen before gives way to the recording's.
     ended: list[str] = []
     recorder = engine.start_recording(tmp_path / "rec.mp4", size_limit=10_000_000,
                                       on_end=lambda reason, _video: ended.append(reason), thread_id="chat-a")
     recording = {"width": 1440, "height": 810, "deviceScaleFactor": 2.0, "mobile": False}
     assert recorder.size == (2880, 1620), "twice over (C9): a video's zoom on it stays sharp"
     assert page_size() == recording
-    assert "the recording's size" in engine.set_viewport("desktop", None, "chat-a"), "desktop while it records"
+    assert "the recording's size" in engine.set_viewport("desktop", "chat-a"), "desktop while it records"
     assert page_size() == recording
     assert picture() == (2880, 1620, 90), "the recording's own pixels; the pane shows them scaled"
 
@@ -474,7 +471,7 @@ def test_while_recording_the_page_keeps_the_recordings_size_whatever_the_pane_do
     engine.stop_recording("chat-a", "agent")
     assert recorder.join(10) and ended == ["agent"]
     settle()
-    assert page_size() == {"width": 500, "height": 700, "deviceScaleFactor": 1.0, "mobile": False}, \
+    assert page_size() == {"width": 500, "height": 700, "deviceScaleFactor": 2.0, "mobile": False}, \
         "afterwards the page follows the pane again"
     pane.close()
 
@@ -488,10 +485,10 @@ def test_a_recording_of_a_phone_size_keeps_the_phone_shape(chromium, tmp_path):
         return tab.id
 
     engine.act("chat-a", "Open", open_tab, settle=False)
-    engine.set_viewport("phone", None, "chat-a")
+    engine.set_viewport("phone", "chat-a")
     recorder = engine.start_recording(tmp_path / "rec.mp4", size_limit=10_000_000,
                                       on_end=lambda *_: None, thread_id="chat-a")
-    assert recorder.size == (1170, 2532), "390×844 at 3×, within 2880"
+    assert recorder.size == (780, 1688), "390×844 drawn twice over"
     engine.stop_recording("chat-a", "agent")
     assert recorder.join(10)
 
@@ -578,3 +575,34 @@ def test_the_desktop_browser_never_closes_by_itself(server, chromium, monkeypatc
     assert server.close_when_idle(now=time.monotonic() + 24 * 3600) is False
     assert engine.running and not chromium.contexts[-1].closed
     assert engine.pane_state("chat-a")["tabs"]
+
+
+def test_the_pane_rings_where_an_action_aims_while_it_runs_and_only_then(chromium):
+    """WP11: Buddy's vocabulary in the browser pane: the box Row-Bot is about to act on, in page CSS pixels."""
+    import re
+
+    from row_bot.browser.snapshot import RefMap, compact
+
+    raw = '- generic [ref=e1]:\n  - button "Next" [ref=e8] [cursor=pointer]'
+    ref = re.search(r'button "Next" \[ref=(\w+)\]', compact(raw, RefMap())[0])[1]
+
+    class Aimed:
+        async def aria_snapshot(self, **_options):
+            return raw
+
+        async def bounding_box(self, **_options):
+            return {"x": 412.25, "y": 300.0, "width": 96.0, "height": 32.0}
+
+    engine = chromium.engine()
+    engine.ensure_started()
+    seen = []
+
+    async def click(tab):
+        tab.page.locator = lambda _selector: Aimed()
+        await engine.locate(tab, ref)
+        seen.append(engine.pane_state("chat-a")["target"])
+        return "Clicked"
+
+    engine.act("chat-a", 'Clicking button "Next"', click, settle=False)
+    assert seen == [[412.2, 300.0, 96.0, 32.0]]
+    assert engine.pane_state("chat-a")["target"] is None  # done: nothing aimed at

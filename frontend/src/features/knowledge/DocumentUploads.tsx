@@ -2,7 +2,9 @@ import { formatBytes } from '../shell/MediaPreview';
 import { useId, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { Check, FileUp, X } from 'lucide-react';
 import { Button, ErrorState, IconButton } from '../../ui/primitives';
+import { clientError } from '../../api/errors';
 import { plural } from '../home/home-format';
+import { useTouchFirst } from '../../ui/use-media';
 
 export type DocumentUploadFile = { name: string; size_bytes: number };
 export type DocumentUploadReview = {
@@ -126,8 +128,9 @@ export function createDocumentUploadsSession(
     } catch (error) {
       if (ticket === epoch)
         emit({
-          error:
-            'The upload could not be confirmed. The selected files and original command are retained; refresh that command before taking another action.',
+          error: state.pending
+            ? "Row-Bot couldn't confirm the upload. Check again before adding more."
+            : clientError(error).message,
         });
       throw error;
     } finally {
@@ -192,7 +195,7 @@ export function createDocumentUploadsSession(
       } catch (error) {
         emit({
           error:
-            'Choose up to 50 supported nonempty files, each no larger than 256 MiB. Existing selections are retained.',
+            'Choose up to 50 files Row-Bot can read, none empty and each up to 256 MB.',
         });
         throw error;
       }
@@ -289,6 +292,7 @@ export function DocumentUploads({
 }) {
   const state = useSyncExternalStore(session.subscribe, session.getSnapshot);
   const inputId = useId();
+  const touch = useTouchFirst();
   const [dragging, setDragging] = useState(false);
   const disabled = state.busy || state.pending || state.revoked;
   const invoke = (callback: () => Promise<unknown>) => {
@@ -350,10 +354,9 @@ export function DocumentUploads({
           <FileUp size={16} aria-hidden />
         </span>
         <div className="document-dropzone-text">
-          <strong>Drop files here</strong>
+          <strong>{touch ? 'Add files' : 'Drop files here'}</strong>
           <small>
             PDF, Word, text, Markdown, web pages or EPUB · up to 256 MB each.
-            They wait, paused, until you process them.
           </small>
         </div>
         <label htmlFor={inputId} className="button document-dropzone-choose">
@@ -422,7 +425,7 @@ export function DocumentUploads({
           disabled={state.busy || state.revoked}
           onClick={() => invoke(session.refresh)}
         >
-          Refresh original upload
+          Check again
         </Button>
       )}
       {added ? (
@@ -434,7 +437,9 @@ export function DocumentUploads({
             {duplicates > 0 && ` (${duplicates} already in your documents)`}
             {processing
               ? '. Check the details and start processing in Your documents.'
-              : '. They wait, paused, until you process them.'}
+              : added.files?.length === 1
+                ? '. It waits, paused, until you process it.'
+                : '. They wait, paused, until you process them.'}
           </span>
           {onView && (
             <Button variant="ghost" className="settings-link" onClick={onView}>
@@ -446,8 +451,8 @@ export function DocumentUploads({
         state.receipt && (
           <p role="status">
             {state.receipt.status === 'partial'
-              ? 'Upload outcome is uncertain. Retained bytes may exist; do not repeat the upload.'
-              : 'Upload was rejected.'}
+              ? "Row-Bot couldn't confirm the upload yet."
+              : "The files weren't added. Try again."}
           </p>
         )
       )}

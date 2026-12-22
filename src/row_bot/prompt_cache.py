@@ -244,6 +244,25 @@ def normalize_prompt_cache_usage(
     return normalized
 
 
+def token_usage_to_keep(usage: dict[str, Any]) -> dict[str, Any]:
+    """The counts of a provider's ``usage`` block, as a reply keeps them.
+
+    Numbers and one level of details. A block can hold far more: ChatGPT's lists what every item sent so far
+    took (``attribution``), and kept with each reply that grew with the square of the chat, to four fifths of
+    a long one.
+    """
+    kept: dict[str, Any] = {}
+    for key, value in usage.items():
+        if isinstance(value, dict):
+            value = {name: count for name, count in value.items() if not isinstance(count, (dict, list))}
+            if not value:
+                continue
+        elif isinstance(value, list):
+            continue
+        kept[key] = value
+    return kept
+
+
 def langchain_usage_metadata(usage: ModelUsage) -> dict[str, Any] | None:
     """LangChain ``usage_metadata`` for a transport's final stream chunk."""
     if usage.input_tokens is None and usage.output_tokens is None:
@@ -361,6 +380,29 @@ def conversation_cache_ttl(messages: Any) -> str | None:
     if not isinstance(request, dict):
         return None
     return normalize_cache_ttl(request.get("ttl"))
+
+
+def conversation_cache_request(messages: Any) -> tuple[str | None, int]:
+    """The tail lifetime a conversation request asked for, and how many content blocks follow its tagged message.
+
+    Request-only messages may follow the tagged one: the latest picture of a browser or computer action, a note
+    the turn goes on with. Each is marked ``ephemeral`` and is gone from the next request, so the tail to cache
+    ends before them (5.6 S6). Anything else after the tag, or no tag, is answered as ``conversation_cache_ttl``.
+    """
+    if not isinstance(messages, (list, tuple)) or not messages:
+        return None, 0
+    after = 0
+    for message in reversed(messages):
+        additional = getattr(message, "additional_kwargs", None)
+        additional = additional if isinstance(additional, dict) else {}
+        request = additional.get(CONVERSATION_CACHE_KEY)
+        if isinstance(request, dict):
+            return normalize_cache_ttl(request.get("ttl")), after
+        if not additional.get("ephemeral"):
+            return conversation_cache_ttl(messages), 0
+        content = getattr(message, "content", "")
+        after += len(content) if isinstance(content, list) else 1
+    return None, 0
 
 
 def _copy_message(message: BaseMessage, **updates: Any) -> BaseMessage:

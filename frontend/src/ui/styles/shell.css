@@ -1027,9 +1027,12 @@
 .navigation-rail [aria-current='page'] {
   background: color-mix(in srgb, var(--text-primary) 8%, transparent);
 }
+/* No wider than the rail: classic scrollbars would show one under Buddy. */
 .navigation-rail .buddy-companion {
   flex: none;
   justify-content: center;
+  gap: 0;
+  padding-inline: 0;
 }
 /* The rail's one prominent action: New chat on an accent tile (B268). */
 .navigation-rail .button.icon-action.navigation-rail-new-chat {
@@ -1463,7 +1466,7 @@
   letter-spacing: 0;
   text-transform: none;
 }
-/* Waiting, Running, Workflow and Linked conversations (5.3.1): one quiet line each, with its one action. */
+/* Waiting, Running, Workflow and Chats (5.3.1): one quiet line each, with its one action. */
 .context-live-list {
   margin: 0;
   padding: 0;
@@ -1496,6 +1499,17 @@
   text-align: start;
   cursor: pointer;
 }
+/* A chat with its Stop beside it, and its state at the end of its name's line. */
+.context-live-link[data-stop] {
+  grid-column: 2;
+}
+.context-chat-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
 .context-live-link:hover {
   background: var(--surface-hover);
 }
@@ -1505,7 +1519,7 @@
 }
 .context-live-name {
   overflow: hidden;
-  color: var(--text);
+  color: var(--text-primary);
   font-size: var(--text-13);
   line-height: var(--leading-13);
   text-overflow: ellipsis;

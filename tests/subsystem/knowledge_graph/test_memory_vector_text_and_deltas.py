@@ -216,7 +216,7 @@ def _generation_files(kg, generation: str) -> dict[str, tuple[bytes, int]]:
 
 
 def test_single_saves_append_a_delta_and_never_rewrite_the_base(projection_stack, monkeypatch):
-    import faiss
+    from row_bot import flat_vector_storage
 
     kg, _embedding, _fingerprint, _config = projection_stack
     for number in range(20):
@@ -225,13 +225,13 @@ def test_single_saves_append_a_delta_and_never_rewrite_the_base(projection_stack
     base = kg._projection_state()["generation"]
     before = _generation_files(kg, base)
     written = []
-    writer = faiss.write_index
+    writer = flat_vector_storage.write_flat_vectors
 
-    def counting_writer(index, path):
-        written.append(index.ntotal)
-        writer(index, path)
+    def counting_writer(path, vectors, metric):
+        written.append(len(vectors))
+        writer(path, vectors, metric)
 
-    monkeypatch.setattr(faiss, "write_index", counting_writer)
+    monkeypatch.setattr(flat_vector_storage, "write_flat_vectors", counting_writer)
     monkeypatch.setattr(kg, "_skip_reindex", False)
     first, second = add(kg, "First new fact"), add(kg, "Second new fact")
 
@@ -322,7 +322,7 @@ def test_a_base_is_kept_while_a_kept_generation_reads_it(projection_stack, monke
 
 
 def test_a_failed_delta_publication_keeps_the_selected_generation_and_its_work(projection_stack, monkeypatch):
-    import faiss
+    from row_bot import flat_vector_storage
 
     kg, _embedding, _fingerprint, _config = projection_stack
     add(kg, "Base fact")
@@ -332,14 +332,14 @@ def test_a_failed_delta_publication_keeps_the_selected_generation_and_its_work(p
     selected = kg._projection_state()["generation"]
     base = kg._load_vector_generation(kg._projection_state())[0]["base"]["generation"]
     before = {generation: _generation_files(kg, generation) for generation in (selected, base)}
-    writer = faiss.write_index
+    writer = flat_vector_storage.write_flat_vectors
 
-    def fail_after_write(index, path):
-        writer(index, path)
+    def fail_after_write(*args):
+        writer(*args)
         raise OSError("synthetic publication fault")
 
     with monkeypatch.context() as patch:
-        patch.setattr(faiss, "write_index", fail_after_write)
+        patch.setattr(flat_vector_storage, "write_flat_vectors", fail_after_write)
         failed = add(kg, "Saved while publication fails")
 
     assert kg.get_entity(failed["id"])

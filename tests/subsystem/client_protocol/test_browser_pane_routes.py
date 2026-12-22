@@ -28,11 +28,11 @@ class _Engine(BrowserEngine):
         self.played: list[list[dict]] = []
         self.cleared: list[str | None] = []
         self.quit_after_picture = False
-        self.sizes: list[tuple[int, int, float]] = []
+        self.sizes: list[tuple[int, int]] = []
 
     def watch(self, chat_id, **options):
         watch = super().watch(chat_id, **options)
-        self.sizes.append(self.page_metrics(chat_id))  # The page's size while this pane watches.
+        self.sizes.append(self.page_size(chat_id))  # The page's size while this pane watches.
         return watch
 
     def person_action(self, chat_id, action, *, url="", tab=""):
@@ -113,7 +113,7 @@ def test_the_live_stream_sends_the_pane_state_and_the_latest_picture_at_the_pane
         refused = client.get(f"/api/v1/conversations/{chat}/browser/live",
                              params={"width": 420, "height": 99999}, headers=headers)
     assert refused.status_code == 422
-    assert engine.sizes == [(420, 700, 2.0)]  # The page lays out at the pane's size.
+    assert engine.sizes == [(420, 700)]  # The page lays out at the pane's size.
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/event-stream")
     for block in response.text.split("\n\n"):

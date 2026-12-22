@@ -7,7 +7,7 @@ import { pagePointer } from './pointer';
 import { BuddyRenderer, viewFor, type Framing } from './renderer';
 import { buildRig, parseRig, type BuiltRig } from './rig';
 import { claimLiveSlot, schedule, wake } from './scheduler';
-import { buddyListening, buddyVoiceLevel } from './voice';
+import { buddyListening, buddyVoiceLevel, buddyVoiceShape } from './voice';
 import './LivingBuddy.css';
 
 type Loaded = { rig: BuiltRig; art: ImageBitmap; patches: ImageBitmap | null };
@@ -118,7 +118,7 @@ export function LivingBuddy({
   onStill?: (shown: boolean) => void;
   handle?: React.RefObject<LivingBuddyHandle | null>;
 }) {
-  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const boxRef = useRef<HTMLSpanElement>(null);
   const reduced = useReducedMotion();
   const [state, setState] = useState<'loading' | 'live' | 'still'>('loading');
   useEffect(() => onStill?.(state === 'still'), [onStill, state]);
@@ -128,13 +128,20 @@ export function LivingBuddy({
   live.current = { snapshot, reduced, cursor, workSide, shadow, framing };
 
   useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
+    const box = boxRef.current;
+    if (!box) return;
+    // A canvas of its own for each renderer: disposing one loses its canvas's context for good.
+    const canvas = document.createElement('canvas');
+    canvas.className = 'living-buddy-canvas';
+    canvas.addEventListener('pointerdown', () =>
+      controllerRef.current?.trigger('boop'),
+    );
+    box.prepend(canvas);
     const release = claimLiveSlot();
     if (!release || typeof createImageBitmap !== 'function') {
       setState('still');
       release?.();
-      return;
+      return () => canvas.remove();
     }
     let cancelled = false;
     let renderer: BuddyRenderer | null = null;
@@ -205,6 +212,7 @@ export function LivingBuddy({
               pointer,
               pointerAge,
               voice: buddyVoiceLevel(),
+              voiceShape: buddyVoiceShape(),
               workSide: current.workSide,
             });
             wanted = frame.fps;
@@ -232,7 +240,9 @@ export function LivingBuddy({
           });
           observer.observe(canvas);
         }
-        canvas.addEventListener('webglcontextlost', () => setState('still'));
+        canvas.addEventListener('webglcontextlost', () => {
+          if (!cancelled) setState('still');
+        });
       })
       .catch((error: unknown) => {
         if (cancelled) return;
@@ -245,6 +255,7 @@ export function LivingBuddy({
       unschedule();
       observer?.disconnect();
       renderer?.dispose();
+      canvas.remove();
       controllerRef.current = null;
       if (handle) handle.current = null;
       release();
@@ -255,6 +266,7 @@ export function LivingBuddy({
 
   return (
     <span
+      ref={boxRef}
       className="living-buddy"
       data-runtime={state}
       data-framing={framing}
@@ -265,11 +277,6 @@ export function LivingBuddy({
       data-reduced-motion={reduced ? 'true' : 'false'}
       aria-hidden="true"
     >
-      <canvas
-        ref={canvasRef}
-        className="living-buddy-canvas"
-        onPointerDown={() => controllerRef.current?.trigger('boop')}
-      />
       {state !== 'live' && <span className="living-buddy-still">{still}</span>}
     </span>
   );

@@ -16,8 +16,10 @@ from row_bot.access.launcher_control import (
     request_launcher_relaunch,
     request_launcher_restart,
     request_open_browser,
+    request_open_link,
     request_open_window,
     request_quit,
+    request_stage,
 )
 
 
@@ -285,6 +287,84 @@ def test_open_window_is_unavailable_without_a_window_and_fails_with_nobody_liste
     assert request_open_window(port, "t" * 43, timeout=0.5) is LauncherControlStatus.ERROR
 
 
+_ADD_APP = "row-bot://add-app?url=https%3A%2F%2Fmcp.example.com%2Fmcp"
+
+
+def test_an_install_link_goes_with_the_open_token_and_only_opens_the_link() -> None:
+    """EC-M1: a second start opened with a row-bot:// link hands the link to the running launcher."""
+    links: list[str] = []
+    windowed = threading.Event()
+    server = LauncherControlServer(
+        lambda: None,
+        open_window=lambda: windowed.set() or True,
+        open_link=lambda link: links.append(link) or True,
+        secret="s" * 43,
+    )
+    port = server.start()
+    try:
+        assert request_open_link(port, server.open_token, _ADD_APP) is LauncherControlStatus.ACCEPTED
+        assert links == [_ADD_APP] and not windowed.is_set()
+        assert request_open_link(port, server.secret, _ADD_APP) is LauncherControlStatus.REJECTED
+        assert links == [_ADD_APP]
+    finally:
+        server.stop()
+
+
+@pytest.mark.parametrize(
+    "link",
+    [
+        "row-bot://add-app?url=http%3A%2F%2Fmcp.example.com",
+        "row-bot://add-app?url=https%3A%2F%2Fmcp.example.com&command=calc",
+        "row-bot://run?command=calc",
+        "https://mcp.example.com",
+    ],
+)
+def test_the_running_launcher_refuses_a_link_it_wouldnt_open(link: str) -> None:
+    links: list[str] = []
+    server = LauncherControlServer(lambda: None, open_link=lambda value: links.append(value) or True)
+    port = server.start()
+    try:
+        assert request_open_link(port, server.open_token, link) is LauncherControlStatus.REJECTED
+        assert links == []
+    finally:
+        server.stop()
+
+
+def test_an_install_link_needs_its_body_and_nothing_else_in_it() -> None:
+    links: list[str] = []
+    server = LauncherControlServer(lambda: None, open_link=lambda value: links.append(value) or True)
+    port = server.start()
+    try:
+        for index, body in enumerate((b"", b"{}", b'{"link": "%s", "run": true}' % _ADD_APP.encode(), b"x" * 9000)):
+            request = urllib.request.Request(
+                f"http://127.0.0.1:{port}/v1/open-link",
+                data=body,
+                method="POST",
+                headers={"Authorization": f"Bearer {server.open_token}", LAUNCHER_CONTROL_NONCE_HEADER: f"{index}" * 24},
+            )
+            with pytest.raises(urllib.error.HTTPError) as refused:
+                urllib.request.urlopen(request, timeout=2)
+            assert refused.value.code == 400
+        assert links == []
+    finally:
+        server.stop()
+
+
+def test_an_install_link_is_unavailable_without_a_window_and_refused_while_quitting() -> None:
+    server = LauncherControlServer(lambda: None)
+    port = server.start()
+    try:
+        assert request_open_link(port, server.open_token, _ADD_APP) is LauncherControlStatus.UNAVAILABLE
+    finally:
+        server.stop()
+    quitting = LauncherControlServer(lambda: None, open_link=lambda _link: False)
+    port = quitting.start()
+    try:
+        assert request_open_link(port, quitting.open_token, _ADD_APP) is LauncherControlStatus.REJECTED
+    finally:
+        quitting.stop()
+
+
 def test_launcher_control_loopback_check_is_exact() -> None:
     assert _is_loopback("127.0.0.1")
     assert _is_loopback("::1")
@@ -325,3 +405,31 @@ def test_relaunch_needs_the_launch_secret_and_only_relaunches() -> None:
     finally:
         no_route.stop()
     assert request_launcher_relaunch(environ={}).accepted is False
+
+
+def test_buddys_stage_opens_and_closes_only_with_the_launch_secret() -> None:
+    """WP2: the server asks for the stage windows; the open token (published in the data folder) can't."""
+    asked: list[bool] = []
+    server = LauncherControlServer(lambda: None, stage=lambda show: asked.append(show) or show,
+                                   open_window=lambda: True, secret="t" * 43)
+    port = server.start()
+    environ = {LAUNCH_SECRET_ENV: server.secret, LAUNCHER_CONTROL_PORT_ENV: str(port)}
+    try:
+        assert request_stage(True, environ=environ).accepted
+        # The window process couldn't close it (no stage there): refused, so nothing waits on it.
+        assert request_stage(False, environ=environ).status is LauncherControlStatus.REJECTED
+        with pytest.raises(urllib.error.HTTPError) as with_open_token:
+            _post(port, server.open_token, "e" * 24, "/v1/stage-show")
+        assert with_open_token.value.code == 403
+        assert asked == [True, False]
+    finally:
+        server.stop()
+    no_window = LauncherControlServer(lambda: None, secret="u" * 43)
+    port = no_window.start()
+    try:
+        result = request_stage(True, environ={LAUNCH_SECRET_ENV: no_window.secret,
+                                              LAUNCHER_CONTROL_PORT_ENV: str(port)})
+        assert result.accepted is False
+    finally:
+        no_window.stop()
+    assert request_stage(True, environ={}).accepted is False

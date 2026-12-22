@@ -5,6 +5,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type ReactNode,
 } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
@@ -15,6 +16,7 @@ import {
   Copy,
   Cpu,
   Download,
+  Eye,
   HardDrive,
   Image,
   KeyRound,
@@ -60,20 +62,19 @@ import { DESKTOP_APP_URL, OWN_MODEL_SERVER_GUIDE } from './hosted-links';
 import HostTrialNote from './HostTrialNote';
 import TryFreePanel, { freeFirst } from './TryFree';
 import LocalWays from '../local-runtime/LocalWays';
+import {
+  DOCKER_COMPUTER,
+  DOCKER_HOST,
+  useInDocker,
+} from '../local-runtime/useInDocker';
 import RunOnThisComputer from '../local-runtime/RunOnThisComputer';
 import { useLocalModelRuntime } from '../local-runtime/useLocalModelRuntime';
-import { modelLabel, sizeWords } from '../local-runtime/words';
-
-/** "Set up later" for this window: Home stops opening Setup until next time. */
-export const SETUP_LATER_KEY = 'row-bot:setup-later:v1';
-
-export function setupDeferred(): boolean {
-  try {
-    return sessionStorage.getItem(SETUP_LATER_KEY) === '1';
-  } catch {
-    return false;
-  }
-}
+import {
+  downloadProgressWords,
+  modelLabel,
+  sizeWords,
+} from '../local-runtime/words';
+import { SETUP_LATER_KEY } from './setup-later';
 
 type Path = 'local' | 'subscription' | 'key' | 'grok' | 'free';
 type Step =
@@ -106,6 +107,53 @@ export const CODE_COPIED =
   'Paste the code (it’s copied) and approve. Row-Bot notices when you’re done.';
 export const CODE_NOT_COPIED =
   'Enter this code on OpenAI’s page and approve. Row-Bot notices when you’re done.';
+
+const unsubscribe = () => {};
+const nothing = () => unsubscribe;
+
+/** False in a window on this computer that isn't signed in: it can only look (A0). */
+function useMayAct(): boolean {
+  const { controller } = useRuntime();
+  return useSyncExternalStore(
+    controller.subscribe ?? nothing,
+    // A page's test controller may stand in without the client state.
+    () => controller.getSnapshot?.()?.handshake?.may_act !== false,
+  );
+}
+
+/**
+ * Said before the choices, not at the last click (launch P1-5): a window that
+ * isn't signed in can look through setup, but Download, a sign-in or a pick is
+ * refused. The one step that opens a signed-in Row-Bot here, for this computer.
+ */
+function ViewOnlySetupNote({
+  platform,
+}: {
+  platform: LocalRuntimeSnapshot['platform'] | undefined;
+}) {
+  const step =
+    platform === 'macos' ? (
+      'open Row-Bot from Applications, or choose Open in Browser from its menu-bar icon'
+    ) : platform === 'linux' ? (
+      <>
+        run <code>row-bot</code> in a terminal, or choose Open in Browser from
+        its tray icon
+      </>
+    ) : platform === 'windows' ? (
+      'open Row-Bot from the Start menu, or choose Open in Browser from its tray icon'
+    ) : (
+      'open Row-Bot again, or choose Open in Browser from its icon'
+    );
+  return (
+    <p className="first-run-view-only" role="note">
+      <Eye size={16} aria-hidden />
+      <span>
+        <strong>This window can only look.</strong> To download a model or sign
+        in, {step}.
+      </span>
+    </p>
+  );
+}
 
 /** A ChatGPT plan makes pictures too (paid plans; codex_media). */
 function ChatGptPicturesNote() {
@@ -303,6 +351,15 @@ function LocalPanel({
 }) {
   const place = usePlace();
   const found = useLocalServers();
+  // In Docker, model servers run on the computer around the container.
+  const inDocker = useInDocker();
+  // Nothing runs here yet: setup leads with Row-Bot's download (P1-3).
+  const nothingFound =
+    found.servers !== null &&
+    !found.servers.length &&
+    runtime?.state !== 'running' &&
+    Boolean(local.view) &&
+    local.view?.state !== 'unavailable';
   return (
     <div className="first-run-panel-body">
       <FoundServers
@@ -310,19 +367,23 @@ function LocalPanel({
         runtime={runtime}
         onPick={onPick}
         onCheck={() => void found.read()}
-        where={place.name}
+        where={inDocker ? DOCKER_COMPUTER : place.name}
+        inDocker={inDocker}
       />
       <h3 className="local-ways-title">Or set one up</h3>
       <LocalWays
         from="setup"
-        ollama={<OllamaPanel runtime={runtime} />}
-        ollamaStatus={ollamaWords(runtime)}
+        lead={nothingFound}
+        othersOpen={runtime?.state === 'installed'}
+        ollama={<OllamaPanel runtime={runtime} inDocker={inDocker} />}
+        ollamaStatus={ollamaWords(runtime, inDocker)}
         download={
           <RunOnThisComputer
             view={local.view}
             speed={local.speed}
             update={local.update}
             onPick={onPick}
+            lead={nothingFound && !inDocker}
           />
         }
         downloadStatus={downloadWords(local.view)}
@@ -338,12 +399,14 @@ function FoundServers({
   onPick,
   onCheck,
   where,
+  inDocker = false,
 }: {
   servers: FoundServer[] | null;
   runtime: LocalRuntimeSnapshot | null;
   onPick: (modelRef: string, label: string) => void;
   onCheck: () => void;
   where: string;
+  inDocker?: boolean;
 }) {
   const { controller } = useRuntime();
   const [error, setError] = useState<string | null>(null);
@@ -401,6 +464,7 @@ function FoundServers({
       ) : !shown.length ? (
         <p className="local-found-none" role="status">
           No model server is running on {where} right now.
+          {inDocker && ' Start Ollama or LM Studio there, then check again.'}
         </p>
       ) : (
         shown.map((server) => (
@@ -437,14 +501,51 @@ function FoundServers({
 }
 
 /** Ollama's own steps, under its row: install it, start it, pull a model. Its models show under Found. */
-function OllamaPanel({ runtime }: { runtime: LocalRuntimeSnapshot | null }) {
+function OllamaPanel({
+  runtime,
+  inDocker = false,
+}: {
+  runtime: LocalRuntimeSnapshot | null;
+  inDocker?: boolean;
+}) {
   const place = usePlace();
   if (!runtime)
     return (
       <p className="first-run-waiting" role="status">
         <Loader2 size={14} className="spin" aria-hidden /> Looking for Ollama{' '}
-        {place.on}…
+        {inDocker ? `on ${DOCKER_COMPUTER}` : place.on}…
       </p>
+    );
+  // In Docker, Ollama runs on the computer around the container, which Row-Bot
+  // asks every few seconds; until it answers, its steps say where and how.
+  if (inDocker && runtime.state !== 'running')
+    return (
+      <div className="first-run-panel-body">
+        <h3>Run Ollama on {DOCKER_COMPUTER}</h3>
+        <p>
+          Row-Bot in Docker uses Ollama on {DOCKER_COMPUTER}: free, and your
+          chats go to no AI provider.
+        </p>
+        <ol className="first-run-steps">
+          <li>Install Ollama on that computer and start it.</li>
+          <li>
+            On Linux, start it so the container can reach it:{' '}
+            <CopyCommand command="OLLAMA_HOST=0.0.0.0 ollama serve" />
+          </li>
+        </ol>
+        <a
+          className="button secondary first-run-download"
+          href="https://ollama.com/download"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          <Download size={16} aria-hidden /> Download Ollama
+        </a>
+        <p className="first-run-waiting" role="status">
+          Row-Bot looks for it at {DOCKER_HOST}:{runtime.port ?? 11434} every
+          few seconds.
+        </p>
+      </div>
     );
   const watching = (
     <p className="first-run-waiting" role="status">
@@ -541,14 +642,19 @@ function OllamaPanel({ runtime }: { runtime: LocalRuntimeSnapshot | null }) {
 }
 
 /** Ollama's state in a few words, for its row and the local card. */
-function ollamaWords(runtime: LocalRuntimeSnapshot | null): string {
+function ollamaWords(
+  runtime: LocalRuntimeSnapshot | null,
+  inDocker = false,
+): string {
   return !runtime
     ? 'Looking for Ollama…'
     : runtime.state === 'running'
       ? `Ollama is running · ${runtime.models.length} model${runtime.models.length === 1 ? '' : 's'}`
-      : runtime.state === 'installed'
-        ? 'Ollama is installed · not running'
-        : "Ollama isn't installed yet";
+      : inDocker
+        ? `Not running on ${DOCKER_COMPUTER} yet`
+        : runtime.state === 'installed'
+          ? 'Ollama is installed · not running'
+          : "Ollama isn't installed yet";
 }
 
 /** Row-Bot's download in a few words, for its row: the model that fits, downloading, or ready. */
@@ -557,14 +663,8 @@ function downloadWords(
 ): string | undefined {
   if (!view || !view.on_this_computer || view.state === 'unavailable')
     return undefined;
-  if (view.state === 'downloading' && view.download) {
-    const share = view.download.total_bytes
-      ? Math.floor((view.download.done_bytes / view.download.total_bytes) * 100)
-      : 0;
-    return `Downloading a model · ${share}%`;
-  }
-  const ready = view.models.find((model) => model.installed);
-  if (ready && view.build_installed) return `${modelLabel(ready)} is ready`;
+  const progress = downloadProgressWords(view);
+  if (progress) return progress;
   const pick = view.models.find((model) => model.id === view.recommended);
   return pick
     ? `${modelLabel(pick)} fits this computer · ${sizeWords(pick.download_bytes)} download`
@@ -1273,6 +1373,7 @@ export default function FirstRun({
   const navigate = useNavigate();
   const workspace = useWorkspaceActions();
   const place = usePlace();
+  const mayAct = useMayAct();
   // A known host runs this Row-Bot (U3): two big buttons, and no local runtime.
   const host = snapshot.host_name ?? null;
   const runtime = useLocalRuntime(!host);
@@ -1299,14 +1400,18 @@ export default function FirstRun({
   const endpoints = cards.filter(
     (card) => card.group === 'custom' && card.configured,
   );
-  // Ollama running with models says so; a model Row-Bot downloaded says it is ready or downloading.
-  const ownStatus = downloadWords(local.view);
+  // Ollama running with models says so; then a model Row-Bot downloaded or is
+  // downloading. With no Ollama here, the model Row-Bot can download itself.
+  const inDocker = useInDocker();
+  const ownStatus = inDocker ? undefined : downloadWords(local.view);
   const localStatus =
     runtime?.state === 'running' && runtime.models.length > 0
       ? ollamaWords(runtime)
-      : ownStatus && !ownStatus.includes('fits')
+      : ownStatus &&
+          (downloadProgressWords(local.view) ||
+            runtime?.state === 'not_installed')
         ? ownStatus
-        : ollamaWords(runtime);
+        : ollamaWords(runtime, inDocker);
 
   /** A refusal, not the model: a window that isn't signed in can only look. */
   function refused(label: string, cause: unknown) {
@@ -1533,6 +1638,9 @@ export default function FirstRun({
           can add others later.
         </p>
       </header>
+      {!mayAct && place.kind === 'this_computer' && (
+        <ViewOnlySetupNote platform={runtime?.platform} />
+      )}
       <div
         className="first-run-choices"
         role="group"

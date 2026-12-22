@@ -19,6 +19,8 @@ import threading
 import time
 from typing import Any, Callable, Iterable, Mapping
 
+from row_bot.integrations.install_link import valid_install_page
+
 from .overlay import (
     BuddyPlacement,
     BuddyPlacementState,
@@ -35,6 +37,8 @@ from .pet_host import PetController
 from .pet_native import PetNative
 
 OVERLAY_ROUTE = "/app-v2/buddy-overlay"
+#: As the stage's titles: computer use never counts it as an app's window.
+WINDOW_TITLE = "Row-Bot Buddy"
 READY_TIMEOUT_SECONDS = 2.0
 # Conversation ids the host accepts (the bridge's scope value).
 CONVERSATION_ID = re.compile(r"[A-Za-z0-9:_.-]{1,256}")
@@ -69,7 +73,7 @@ def overlay_window_options(
     """
 
     rich: dict[str, Any] = {
-        "title": "Buddy",
+        "title": WINDOW_TITLE,
         "url": url,
         "width": int(width),
         "height": int(height),
@@ -93,7 +97,7 @@ def overlay_window_options(
         for key, value in fallback.items()
         if key not in {"transparent", "shadow", "on_top", "hidden"}
     }
-    plain = {"title": "Buddy", "url": url, "width": int(width), "height": int(height)}
+    plain = {"title": WINDOW_TITLE, "url": url, "width": int(width), "height": int(height)}
     return [rich, fallback, minimal, plain]
 
 
@@ -238,8 +242,6 @@ class BuddyWindowHost:
         *,
         x: int | None = None,
         y: int | None = None,
-        width: int = PET_WIDTH,
-        height: int = PET_HEIGHT,
     ) -> bool:
         config = self._load_config()
         state = placement_state_from_config(config)
@@ -254,8 +256,8 @@ class BuddyWindowHost:
                 finite_coordinate(requested_x),
                 finite_coordinate(requested_y),
                 self.screen_areas(),
-                width=width,
-                height=height,
+                width=PET_WIDTH,
+                height=PET_HEIGHT,
             )
             self._save(state, x=x, y=y)
         else:
@@ -265,7 +267,8 @@ class BuddyWindowHost:
         if existing is not None:
             try:
                 if x is not None and y is not None:
-                    self._on_ui(existing.move, int(x), int(y))
+                    frame = self.pet.window_at(x, y)
+                    self._on_ui(existing.move, int(frame.x), int(frame.y))
                 try:
                     self._on_ui(existing.restore)
                 except Exception:
@@ -280,8 +283,17 @@ class BuddyWindowHost:
         window = None
         url = buddy_overlay_url(self._port)
         transparent = self._pet_native is not None or self._platform != "win32"
+        # x and y are Buddy's place; its window has room around it for the bubble.
+        frame = self.pet.window_at(x or 0, y or 0)
+        top = frame.y
+        if self._pet_native is not None and self._platform == "win32":
+            # pywebview shows a transparent window as its page starts to load, and until _prepare it is a white
+            # box: it opens below the screens, and the pet puts it in place once it is shown.
+            top = max([frame.y, *(area.bottom for area in self.screen_areas())])
         for options in overlay_window_options(
-            url, width=width, height=height, x=x, y=y, platform=self._platform, transparent=transparent
+            url, width=int(frame.width), height=int(frame.height),
+            x=None if x is None else int(frame.x), y=None if y is None else int(top),
+            platform=self._platform, transparent=transparent,
         ):
             try:
                 window = self._create_window(**options)
@@ -313,7 +325,7 @@ class BuddyWindowHost:
             if self.window is window:
                 self.window = None
                 self.ready = False
-        self.pet.detach()
+        self.pet.detach(closed=True)
 
     def _start_pet(self, window: Any, *, drop: bool) -> None:
         """Give a shown pet window its live loop, from the remembered (or just dropped) spot."""
@@ -438,10 +450,13 @@ class BuddyWindowHost:
         return self.close()
 
     def moved(self, x: Any, y: Any) -> None:
-        """pywebview reports a moved window in physical pixels; the pet saves when Buddy comes to rest."""
+        """pywebview reports a moved window in logical pixels (DIPs, points); the pet saves when Buddy comes to rest.
+
+        Read as physical pixels, at 150 % every move (growing the window for the bubble moves it too)
+        sent Buddy two thirds of the way to the screen's top-left corner.
+        """
         try:
-            factor = self._factor()
-            self.pet.moved(float(x) / factor, float(y) / factor)
+            self.pet.moved(float(x), float(y))
         except Exception:
             pass
 
@@ -481,13 +496,18 @@ class BuddyWindowHost:
             _run_script(window, CHANGED_EVENT_SCRIPT)
         return value
 
-    def show_main(self, conversation_id: object, target: object = None) -> bool:
+    def show_main(self, conversation_id: object, target: object = None, install_page: object = None) -> bool:
         """Bring the main window forward, asking it to open a conversation, or a Proactive place (*target*:
-        For you, Drafts, a draft or a moment's "Why this?")."""
+        For you, Drafts, a draft or a moment's "Why this?"), or Add from link or file from an install link
+        (*install_page*, EC-M1)."""
 
         if conversation_id is not None and not valid_conversation_id(conversation_id):
             return False
         if target is not None and (conversation_id is not None or not valid_main_target(target)):
+            return False
+        if install_page is not None and (
+            conversation_id is not None or target is not None or not valid_install_page(install_page)
+        ):
             return False
         window = self._main_window()
         if window is None:
@@ -513,6 +533,12 @@ class BuddyWindowHost:
                 "window.dispatchEvent(new CustomEvent('row-bot-open-target', "
                 "{ detail: " + json.dumps(str(target)) + " }));",
             )
+        elif install_page is not None:
+            _run_script(
+                window,
+                "window.dispatchEvent(new CustomEvent('row-bot-open-install-link', "
+                "{ detail: " + json.dumps(str(install_page)) + " }));",
+            )
         return True
 
 
@@ -537,9 +563,8 @@ def pet_callback(host: BuddyWindowHost) -> Callable[[dict[str, Any]], dict[str, 
             if action == "hit":
                 host.pet.hit(parse_hit_mask(payload))
                 return {"accepted": True}
-            if action == "drag" and set(payload) == {"action", "phase"} and payload["phase"] in {"start", "end"}:
-                host.pet.drag(payload["phase"])
-                return {"accepted": True}
+            if action == "drag" and set(payload) == {"action", "phase"} and payload["phase"] in {"start", "move", "end"}:
+                return {"accepted": host.pet.drag(payload["phase"])}
             if action == "state" and set(payload) == {"action"}:
                 return host.pet.state()
         except ValueError:

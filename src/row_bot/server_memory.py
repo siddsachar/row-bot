@@ -25,6 +25,7 @@ import tempfile
 import threading
 from typing import Any, Callable
 
+from row_bot import file_replace
 from row_bot.data_paths import get_row_bot_data_dir
 
 logger = logging.getLogger(__name__)
@@ -149,7 +150,7 @@ def _write(state: dict[str, Any]) -> None:
     try:
         with os.fdopen(handle, "w", encoding="utf-8") as file:
             json.dump(state, file, indent=2)
-        os.replace(temporary, path)
+        file_replace.replace(temporary, path)
     finally:
         Path(temporary).unlink(missing_ok=True)
 

@@ -160,9 +160,10 @@ def command_ok(command: str, folder: str = "") -> bool:
 
     if has_shell_control_operator(text) or classify_command_action(text) not in _COMMAND_CLASSES:
         return False
-    from row_bot.tools.shell_tool import names_private_data
+    from row_bot.tools.command_paths import Reach
+    from row_bot.tools.shell_tool import private_data_reach
 
-    return not names_private_data(text, folder or None)
+    return private_data_reach(text, folder or None) is Reach.NO
 
 
 def _folder(value: Any) -> str:
@@ -285,7 +286,7 @@ def conversations_here() -> list[str]:
     return found
 
 
-def _shared_here() -> bool:
+def shared_here() -> bool:
     """Whether this action is in a conversation other people share, or under one (a helper's). Fails closed."""
 
     try:
@@ -320,7 +321,7 @@ def candidate(payload: Mapping[str, Any], risks: Iterable[str] = (), *, person_o
     except Exception:
         logger.debug("No rule scope for %s", tool[:80], exc_info=True)
         return None
-    if scope is None or _shared_here():
+    if scope is None or shared_here():
         return None
     return scope
 
@@ -426,6 +427,8 @@ def match(scope: Scope | None) -> Rule | None:
         if not path.is_file():
             return None
         with closing(sqlite3.connect(str(path), timeout=1)) as connection:
+            if not connection.execute("SELECT 1 FROM sqlite_master WHERE name = 'approval_rules'").fetchone():
+                return None  # The file is the activity log's; no rule was ever saved in it.
             connection.row_factory = sqlite3.Row
             rows = connection.execute("SELECT * FROM approval_rules WHERE enabled = 1 AND kind = ? AND tool = ?",
                                       (scope.kind, scope.tool)).fetchall()

@@ -185,6 +185,30 @@ def test_linked_or_hardlinked_manifest_fails_closed(plugin_modules, tmp_path):
         commands.read_plugin_catalog(validate=_valid)
 
 
+@pytest.mark.parametrize("broken", ["not json", "no name", "no file", "another package's"])
+def test_an_unreadable_manifest_hides_only_its_own_package(plugin_modules, broken):
+    _installed(plugin_modules)
+    plugin_dir = _installed(plugin_modules, plugin_id="broken-kit")
+    source = plugin_dir / "plugin.json"
+    if broken == "not json":
+        source.write_text("{ not json", encoding="utf-8")
+    elif broken == "no name":
+        source.write_text(json.dumps({"id": "broken-kit"}), encoding="utf-8")
+    elif broken == "no file":
+        source.unlink()
+    else:
+        source.write_text(json.dumps(manifest_payload("sample-plugin")), encoding="utf-8")
+
+    items = {row["plugin_id"]: row for row in commands.read_plugin_catalog(validate=_valid)["items"]}
+
+    assert items["sample-plugin"]["name"] == "Sample Plugin" and items["sample-plugin"]["health"] == "unknown"
+    assert items["broken-kit"]["health"] == "load_failed"
+    assert items["broken-kit"]["capabilities"]["remove"]["available"]
+    detail = commands.read_plugin_detail("broken-kit", validate=_valid)
+    for capabilities in (items["broken-kit"]["capabilities"], detail["capabilities"]):
+        assert not any(capabilities[action]["available"] for action in ("enable", "test", "update"))
+
+
 def test_unproven_hardlinked_state_fails_closed(plugin_modules, tmp_path):
     _installed(plugin_modules)
     state = plugin_modules["state"]

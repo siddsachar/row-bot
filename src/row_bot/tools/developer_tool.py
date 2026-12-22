@@ -12,6 +12,8 @@ from langchain_core.tools import StructuredTool
 from langgraph.types import interrupt
 from pydantic import BaseModel, Field
 
+from row_bot import text_files
+from row_bot.data_paths import private_data_dirs
 from row_bot.developer import change_ledger
 from row_bot.developer import edits as developer_edits
 from row_bot.developer.git import (
@@ -35,6 +37,7 @@ from row_bot.developer.sandbox_runtime import (
     list_pending_changes,
     mark_pending_change_imported,
     restore_shadow_files,
+    sandbox_shadow_path,
     set_pending_change_aside,
     write_file_in_docker_sandbox,
 )
@@ -83,7 +86,17 @@ def _inside(root: pathlib.Path, rel_path: str) -> pathlib.Path:
         target.relative_to(root)
     except ValueError as exc:
         raise ValueError(f"Path escapes workspace: {rel_path}") from exc
+    if any(target.is_relative_to(folder) for folder in _private_folders(root)):
+        from row_bot.tools.filesystem_tool import PRIVATE_DATA_PATH_REFUSAL
+
+        raise ValueError(PRIVATE_DATA_PATH_REFUSAL)
     return target
+
+
+def _private_folders(root: pathlib.Path) -> list[pathlib.Path]:
+    """Row-Bot's private folders beneath a code folder, such as one opened on the whole home folder."""
+    folders = [folder.expanduser().resolve() for folder in private_data_dirs()]
+    return [folder for folder in folders if root in folder.parents]
 
 
 def _workspace_rel(root: pathlib.Path, path: pathlib.Path) -> str:
@@ -213,7 +226,10 @@ def _search(query: str, glob: str = "", limit: int = 80) -> str:
         args.extend(["--glob", f"!{ignored}/**"])
     if glob:
         args.extend(["--glob", glob])
-    args.append(query)
+    private = _private_folders(root)
+    for folder in private:
+        args.extend(["--glob", f"!/{_workspace_rel(root, folder)}/**"])
+    args.extend(["--regexp", query])  # Text that begins with "-" is never an option.
     try:
         proc = subprocess.run(args, cwd=str(root), capture_output=True, text=True, timeout=30)
         output = proc.stdout.strip()
@@ -225,6 +241,8 @@ def _search(query: str, glob: str = "", limit: int = 80) -> str:
                 continue
             rel = _workspace_rel(root, file)
             if any(part in {".git", "node_modules", ".venv", "venv", "__pycache__"} for part in file.parts):
+                continue
+            if any(folder in file.resolve().parents for folder in private):
                 continue
             try:
                 for idx, line in enumerate(file.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
@@ -815,6 +833,7 @@ class _WriteFileInput(BaseModel):
     content: str = Field(description="Complete UTF-8 text content for the file.")
     summary: str = Field(default="", description="Short summary of the intended file change.")
     expected_sha256: str = Field(default="", description="SHA256 from developer_read_file when replacing an existing file. Leave empty only for a new file.")
+    allow_shorter: bool = Field(default=False, description="Only if a long file should lose most of its text.")
 
 
 class _ImportMediaInput(BaseModel):
@@ -848,9 +867,15 @@ def _import_media(media_ref: str, path: str) -> str:
     return f"Imported {path} as change set {change_set.id}."
 
 
-def _write_file(path: str, content: str, summary: str = "", expected_sha256: str = "") -> str:
-    workspace, _root = _active_workspace(write=True)
+def _write_file(path: str, content: str, summary: str = "", expected_sha256: str = "",
+                allow_shorter: bool = False) -> str:
+    workspace, root = _active_workspace(write=True)
     thread_id = get_thread_id()
+    if workspace.execution_mode == "docker" and sandbox_shadow_path(workspace.id).is_dir():
+        root = sandbox_shadow_path(workspace.id).resolve()  # The sandbox's own copy is the one this write replaces.
+    existing = developer_edits._validate_relative_path(root, path)
+    if not allow_shorter and existing.is_file() and text_files.much_shorter(old := existing.read_bytes(), content):
+        return text_files.shorter_refusal(path, old, content, edit_with="developer_apply_patch")
     if workspace.execution_mode == "docker":
         decision = developer_edits.ordinary_edit_decision(_active_approval_mode())
         if decision.decision == "block":

@@ -34,9 +34,9 @@ def test_hatch_passes_exact_auth_to_each_media_scope_and_never_saves_credentials
 
     monkeypatch.setattr(image, "_edit_image", edit)
     result = r.start(validate_provider=captured)
-    assert result.status == "completed" and result.completed_clips == 7
+    assert result.status == "completed" and result.completed_clips == 9
     # One image model paints the character and every expression; no video scope.
-    assert seen == [("image", "synthetic-secret-image")] * 7
+    assert seen == [("image", "synthetic-secret-image")] * 9
     assert current_media_auth() is None
     for path in r.root.rglob("*.json"):
         assert "synthetic-secret" not in path.read_text()

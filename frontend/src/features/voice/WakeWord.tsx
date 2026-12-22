@@ -5,11 +5,13 @@ import { useOptionalRuntime, useRuntime } from '../../runtime';
 import { useBackgroundReady } from '../../shell-settled';
 import { usePhone } from '../../ui/on-your-computer';
 import { Button, Hint, IconButton } from '../../ui/primitives';
+import { answerBuddyTalk } from '../buddy/talk';
 import {
   WakeListener,
   announceWakeWord,
   setWakeListener,
   useWakeWord,
+  openChatVoice,
   useWakeWordEnabled,
   wakeOpenChat,
   type WakeSnapshot,
@@ -21,29 +23,40 @@ import {
  * or a browser the handshake places on a hosted or other server, never shows it.
  */
 export function useWakeWordAvailable(): boolean | null {
+  return useWakeWordHost().available;
+}
+
+/** The same, with whether the person has it on. */
+function useWakeWordHost(): { available: boolean | null; on: boolean } {
   const controller = useOptionalRuntime()?.controller;
   const phone = usePhone();
   const here = usePlace().kind === 'this_computer';
-  const [reason, setReason] = useState<string | null>(null);
+  const [host, setHost] = useState<{ reason: string; on: boolean } | null>(
+    null,
+  );
   useEffect(() => {
     if (!controller) return;
     const abort = new AbortController();
     controller
-      .dictationCapability(abort.signal)
-      .then((value) => {
+      .dictationCapability(abort.signal, true)
+      .then(({ wake_reason, wake_on }) => {
         if (!abort.signal.aborted)
-          setReason(
-            (value as { wake_reason?: string }).wake_reason ??
-              'host_unavailable',
-          );
+          setHost({
+            reason: wake_reason ?? 'host_unavailable',
+            on: wake_on === true,
+          });
       })
       .catch(() => {
-        if (!abort.signal.aborted) setReason('host_unavailable');
+        if (!abort.signal.aborted)
+          setHost({ reason: 'host_unavailable', on: false });
       });
     return () => abort.abort();
   }, [controller]);
-  if (phone || !here || !controller) return false;
-  return reason === null ? null : reason === 'available';
+  if (phone || !here || !controller) return { available: false, on: false };
+  return {
+    available: host && host.reason === 'available',
+    on: host?.on ?? false,
+  };
 }
 
 /**
@@ -62,22 +75,15 @@ function WakeWordListening({
   startInNewChat(): Promise<unknown>;
 }) {
   const { controller } = useRuntime();
-  const available = useWakeWordAvailable();
+  const { available, on } = useWakeWordHost();
   const enabled = useWakeWordEnabled();
   useEffect(() => {
-    if (!available) return;
-    const abort = new AbortController();
-    void controller
-      .settingsSnapshot(abort.signal)
-      .then((snapshot) => {
-        if (!abort.signal.aborted && snapshot)
-          announceWakeWord(snapshot.voice.runtime.wake_word === true);
-      })
-      .catch(() => undefined);
-    return () => abort.abort();
-  }, [available, controller]);
+    if (available) announceWakeWord(on);
+  }, [available, on]);
   const newChat = useRef(startInNewChat);
   newChat.current = startInNewChat;
+  // The desktop pet's Talk starts voice in the chat this window shows.
+  useEffect(() => answerBuddyTalk(openChatVoice), []);
   useEffect(() => {
     if (!available || !enabled) return;
     const listener = new WakeListener({

@@ -27,6 +27,8 @@ from typing import Any, Iterable, Iterator
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, Field
 
+from row_bot import file_replace
+
 logger = logging.getLogger(__name__)
 
 # About 25K tokens at the ~4 characters a token Row-Bot estimates with (Claude Code's default).
@@ -151,6 +153,41 @@ class ConversationSlots:
             return self._items.pop(key, None)
 
 
+class ConversationLists(ConversationSlots):
+    """Every item each conversation's tools made (pictures, clips), in order, for its own reply only (R17): a chat
+    app's turn that made two pictures sends both. ``take`` is the newest (and clears the rest); ``take_all`` is
+    every one, oldest first. At most ``MOST`` per conversation: the newest are kept, and ``left_out`` counts the
+    rest until they are taken, so the reply can say so."""
+
+    MOST = 10
+
+    def put(self, value: Any) -> None:
+        thread_id = current_thread_id()
+        with self._lock:
+            items, left_out = self._items.pop(thread_id, ([], 0))
+            items = items + [value]
+            self._items[thread_id] = (items[-self.MOST:], left_out + max(0, len(items) - self.MOST))
+            while len(self._items) > self._KEEP:
+                self._items.pop(next(iter(self._items)))
+
+    def take(self, thread_id: str | None = None) -> Any:
+        items = self.take_all(thread_id)
+        return items[-1] if items else None
+
+    def take_all(self, thread_id: str | None = None) -> list:
+        """This conversation's items (``None``: the running one's), oldest first, removed with the count of those
+        left out; never another conversation's."""
+        key = current_thread_id() if thread_id is None else str(thread_id)
+        with self._lock:
+            items, _left_out = self._items.pop(key, ([], 0))
+            return list(items)
+
+    def left_out(self, thread_id: str) -> int:
+        """How many of *thread_id*'s items were left out (the oldest, past ``MOST``) since they were last taken."""
+        with self._lock:
+            return self._items.get(str(thread_id), ([], 0))[1]
+
+
 def _thread_folder(thread_id: str | None) -> Path:
     tid = current_thread_id() if thread_id is None else thread_id
     return outputs_root() / thread_folder_name(tid)
@@ -174,7 +211,7 @@ def spill(text: str, *, thread_id: str | None = None, source: str = "", external
         if not path.exists():
             partial = folder / f"{handle}.{os.getpid()}.part"
             partial.write_bytes(data)
-            os.replace(partial, path)
+            file_replace.replace(partial, path)
             _keep_newest(folder, keep=path)
         _remember_source(folder / f"{handle}.json", source=source, external=external,
                          fenced="<EXTERNAL_CONTENT" in text)
@@ -196,7 +233,7 @@ def _remember_source(path: Path, *, source: str, external: bool, fenced: bool) -
     if record != known:
         partial = path.with_name(f"{path.stem}.{os.getpid()}.part")
         partial.write_text(json.dumps(record), encoding="utf-8")
-        os.replace(partial, path)
+        file_replace.replace(partial, path)
 
 
 def _read_source(path: Path) -> dict | None:

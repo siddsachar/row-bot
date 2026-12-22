@@ -148,6 +148,28 @@ test('the header says what the chat waits for, and opens its details (V18)', asy
   await expect(details).toHaveCount(0);
 });
 
+test('a watch made before the window’s live stream says where things stand still shows', async ({
+  page,
+}) => {
+  // The window's screens read as they open; its first live frame came after
+  // the watch was made, so nothing read the waits again (CI, 14 Dec).
+  const hold = await page.request.post('/__b4_fixture/live/hold', {
+    headers: fixtureHeaders(),
+  });
+  expect(hold.ok(), await hold.text()).toBe(true);
+  const conversation = await newConversation(page);
+  await seed(page, conversation, 'watching');
+  const release = await page.request.post('/__b4_fixture/live/release', {
+    headers: fixtureHeaders(),
+  });
+  expect(release.ok(), await release.text()).toBe(true);
+  await expect(
+    page
+      .locator('header.conversation-heading')
+      .locator('.conversation-waiting-chip'),
+  ).toHaveText('Watching PR 590 is ready to merge');
+});
+
 test('/watch with a page sets a watch at once, with no model call, and the palette says how', async ({
   page,
 }, info) => {

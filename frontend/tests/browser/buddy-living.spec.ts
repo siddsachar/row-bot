@@ -1,6 +1,6 @@
 import type { Locator, Page } from '@playwright/test';
 import { expect, screenshot, test } from './evidence';
-import { leaveDocument } from './unified-helpers';
+import { drawsBuddy, leaveDocument } from './unified-helpers';
 
 // 5.3.4: Buddy is a living illustration. It draws itself (WebGL2) with real
 // transparency: no frame, no disc, whatever is behind it showing through
@@ -78,6 +78,7 @@ for (const appearance of ['light', 'dark'] as const) {
     await expect(page.locator('.connection-status.connected')).toHaveText(
       'Connected',
     );
+    test.skip(!(await drawsBuddy(page)), 'This browser has no WebGL here');
     // Overview's greeting, at every width.
     await standsFree(
       page,
@@ -93,3 +94,48 @@ for (const appearance of ['light', 'dark'] as const) {
     await screenshot(page, info, `buddy-living-${appearance}`);
   });
 }
+
+test('the Minimal look puts an orb where Buddy stands, and back', async ({
+  page,
+}, info) => {
+  test.skip(
+    page.viewportSize()!.width < 1024,
+    "The look shows in the expanded sidebar's portrait",
+  );
+  const headers = {
+    'X-Fixture-Token': process.env.ROW_BOT_BROWSER_CONTROL_TOKEN!,
+    Origin: new URL(process.env.ROW_BOT_BROWSER_BASE_URL!).origin,
+  };
+  expect(
+    (await page.request.post('/__p4_fixture/buddy', { headers })).ok(),
+  ).toBe(true);
+  try {
+    await leaveDocument(page, () => page.goto('/app-v2/settings/buddy'));
+    const looks = page.getByRole('group', { name: 'Buddy looks' });
+    await looks.getByRole('button', { name: /^Minimal · Ready$/ }).click();
+    await expect(
+      looks.getByRole('button', { name: /^Minimal · Ready$/ }),
+    ).toHaveAttribute('aria-pressed', 'true');
+    // Saved when chosen; with no chat open the sidebar reads the global Buddy when the page loads.
+    await expect(
+      page.locator('.toast').getByRole('button', { name: 'Undo', exact: true }),
+    ).toBeVisible();
+    await leaveDocument(page, () => page.reload());
+    const portrait = page.locator('.navigation .buddy-avatar-frame').first();
+    await expect(portrait).toHaveAttribute('data-media', 'orb');
+    await expect(portrait.locator('.buddy-orb')).toBeVisible();
+    // No character art is fetched for it: the orb is drawn by the page.
+    await expect(portrait.locator('canvas, img')).toHaveCount(0);
+    for (const appearance of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme: appearance });
+      await expect(page.locator('html')).toHaveAttribute(
+        'data-theme',
+        appearance,
+      );
+      await page.waitForTimeout(400);
+      await screenshot(page, info, `buddy-minimal-${appearance}`);
+    }
+  } finally {
+    await page.request.post('/__p4_fixture/buddy', { headers });
+  }
+});

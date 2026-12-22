@@ -6,6 +6,7 @@ import {
   useSyncExternalStore,
 } from 'react';
 import { Button } from '../ui/primitives';
+import { useRootMark } from '../ui/root-mark';
 import { appPwaClient, followThemeColor, PwaClient } from './client';
 
 export default function PwaStatus({ client }: { client?: PwaClient }) {
@@ -22,10 +23,10 @@ export default function PwaStatus({ client }: { client?: PwaClient }) {
   }, [owned]);
   useEffect(() => followThemeColor(), []);
   const visible =
-    state.phase === 'offline' ||
-    state.updateAvailable ||
-    state.installAvailable ||
-    Boolean(actionError);
+    state.phase === 'offline'
+      ? !state.bannerShown
+      : state.installAvailable || Boolean(actionError);
+  useRootMark('pwa-status', visible);
   // The composer keeps clear of it (styles.css), so it needs the height,
   // which grows when the text wraps on a narrow screen.
   const status = useRef<HTMLElement>(null);
@@ -61,10 +62,8 @@ export default function PwaStatus({ client }: { client?: PwaClient }) {
     >
       <span role="status" aria-live="polite">
         {state.phase === 'offline' &&
-          'Row-Bot is offline. Your unsent draft stays on this device.'}
-        {state.updateAvailable &&
-          state.phase !== 'offline' &&
-          'A new version of Row-Bot is ready.'}
+          !state.bannerShown &&
+          'This device is offline. Your unsent message is kept.'}
         {actionError}
       </span>
       {state.installAvailable && (
@@ -81,23 +80,6 @@ export default function PwaStatus({ client }: { client?: PwaClient }) {
           }}
         >
           Install app
-        </Button>
-      )}
-      {state.updateAvailable && (
-        <Button
-          data-testid="pwa-apply-update"
-          onClick={() => {
-            const result = owned.applyUpdate();
-            setActionError(
-              result === 'user_activation_required'
-                ? 'Choose Update again from a direct click.'
-                : result === 'unavailable'
-                  ? 'The update is no longer waiting.'
-                  : '',
-            );
-          }}
-        >
-          Update and reload
         </Button>
       )}
     </aside>

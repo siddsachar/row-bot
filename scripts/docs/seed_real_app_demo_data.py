@@ -723,7 +723,7 @@ def _seed_monitor_health(data_dir: Path) -> None:
         "dream-cycle": entry("Dream Cycle", "ok", "Last: last night", "Preferences"),
         "tracker": entry("Tracker", "ok", "Enabled", "Tracker"),
         "knowledge": entry("Knowledge", "ok", "36 memories", "Knowledge"),
-        "faiss-index": entry("FAISS Index", "ok", "36 vectors", "Knowledge"),
+        "memory-index": entry("Memory Index", "ok", "Its records are up to date.", "Memory"),
         "wiki-vault": entry("Wiki Vault", "ok", "36 pages", "Knowledge"),
         "documents": entry("Documents", "ok", "1 document indexed", "Documents"),
         "disk": entry("Disk", "ok", "212.4 GB free", "System"),

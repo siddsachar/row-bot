@@ -2,6 +2,7 @@ import AxeBuilder from '@axe-core/playwright';
 import {
   test as base,
   expect,
+  type BrowserContext,
   type Page,
   type TestInfo,
 } from '@playwright/test';
@@ -77,6 +78,48 @@ function assertConsoleEvidence(
     for (const entry of matched) remaining.splice(remaining.indexOf(entry), 1);
   }
   expect(remaining, 'Unexplained console errors').toEqual([]);
+}
+
+/** Keeps the app's service worker from registering; sandboxed frames have none to ask. */
+export async function blockServiceWorkers(
+  context: BrowserContext,
+): Promise<void> {
+  await context.addInitScript(() => {
+    let workers: ServiceWorkerContainer | undefined;
+    try {
+      workers = navigator.serviceWorker;
+    } catch (error) {
+      if (!(error instanceof DOMException && error.name === 'SecurityError'))
+        throw error;
+    }
+    if (workers)
+      workers.register = async () => {
+        throw new DOMException(
+          'Fixture blocks service workers',
+          'NotAllowedError',
+        );
+      };
+  });
+}
+
+/**
+ * Playwright's WebKit sends no click after a tap whose pointerdown the page cancelled. A real iPhone
+ * does (only the mouse events are dropped), and the app relies on it: Send keeps the keyboard open.
+ * Here the page still reads the press as cancelled, and the browser goes on to the click.
+ */
+async function tapClicksLikeAnIPhone(context: BrowserContext): Promise<void> {
+  await context.addInitScript(() => {
+    const cancel = Event.prototype.preventDefault;
+    Event.prototype.preventDefault = function preventDefault(this: Event) {
+      if (
+        this instanceof PointerEvent &&
+        this.type === 'pointerdown' &&
+        this.pointerType === 'touch'
+      )
+        Object.defineProperty(this, 'defaultPrevented', { value: true });
+      else cancel.call(this);
+    };
+  });
 }
 
 export async function assertLocalContentPolicy(page: Page): Promise<void> {
@@ -155,6 +198,12 @@ export const test = base.extend<{
         blockedExternal: [],
       };
       const origin = new URL(baseURL!).origin;
+      if (browserName === 'webkit') {
+        await tapClicksLikeAnIPhone(context);
+        // A request WebKit's service worker passes on never reaches page.route(): the spec's
+        // prepared answers would not arrive after a reload.
+        await blockServiceWorkers(context);
+      }
       if (nativeNetwork) await assertLocalContentPolicy(page);
       else
         await context.route(
@@ -164,8 +213,22 @@ export const test = base.extend<{
             await route.abort();
           },
         );
+      const heard = new Set<string>();
+      // Firefox: the assets each document of a page asked for, a new set at
+      // each navigation of its main frame, and the worker messages to weigh
+      // against them once the test is over.
+      const documents = new Map<Page, Set<string>[]>();
+      const leaving: { observed: Page; url: string; text: string }[] = [];
       const observe = (observed: Page) => {
+        const asked: Set<string>[] = [new Set()];
+        documents.set(observed, asked);
         observed.on('request', (request) => {
+          if (
+            request.isNavigationRequest() &&
+            request.frame() === observed.mainFrame()
+          )
+            asked.push(new Set());
+          else asked.at(-1)!.add(request.url());
           const url = new URL(request.url());
           if (
             ['http:', 'https:'].includes(url.protocol) &&
@@ -183,6 +246,70 @@ export const test = base.extend<{
             event.text().includes('status=2152398850 ')
           )
             return;
+          // An installed Edge or Chrome keeps sandboxed frames in a process of
+          // their own, and repeats that process's log whenever another frame
+          // opens there: the same message, from the same frame, at the same time.
+          const message = `${event.timestamp()} ${event.location().url} ${event.text()}`;
+          if (event.location().url && heard.has(message)) return;
+          heard.add(message);
+          // Firefox reports audio still starting when its page is left.
+          if (
+            browserName === 'firefox' &&
+            event.text().includes('InvalidStateError: Navigated away from page')
+          )
+            return;
+          // Firefox logs this when a worker's answer lands just as a navigation
+          // tears its page down, a race in Firefox and not a failed answer (an
+          // answer at 280 ms against a leave at 300 ms logged it in 4 of 6, at
+          // 200, 320 or 400 ms never), so it is let through only for an asset a
+          // document asked for before its page went elsewhere.
+          const torn =
+            browserName === 'firefox'
+              ? /^\[JavaScript Error: "Failed to load ‘([^’]+)’\. A ServiceWorker intercepted the request and encountered an unexpected error\." \{file: "([^"]+)\/app-v2\/service-worker\.js" line: \d+\}\]$/.exec(
+                  event.text(),
+                )
+              : null;
+          if (
+            torn &&
+            torn[2] === origin &&
+            new URL(torn[1]).origin === origin &&
+            new URL(torn[1]).pathname.startsWith('/app-v2/assets/')
+          ) {
+            leaving.push({ observed, url: torn[1], text: event.text() });
+            return;
+          }
+          // WebKit logs a microphone link closed while it was still opening.
+          if (
+            browserName === 'webkit' &&
+            /\/api\/v1\/voice\/stream' failed: WebSocket is closed before the connection is established\.$/.test(
+              event.text(),
+            )
+          )
+            return;
+          // WebKit logs a picture still loading when its page is left, without a
+          // reason; a failed request says why after a colon.
+          if (
+            browserName === 'webkit' &&
+            event.text() === 'Failed to load resource'
+          )
+            return;
+          // The WebKit set-up above runs in every frame; a script-free design
+          // preview refuses it, as it should.
+          if (
+            browserName === 'webkit' &&
+            event
+              .text()
+              .startsWith("Blocked script execution in 'about:srcdoc'")
+          )
+            return;
+          // WebKit looks up a page's made-up host before the runner can abort it.
+          if (
+            browserName === 'webkit' &&
+            localSinks.some((sink) =>
+              event.text().includes(`“${new URL(sink).hostname}”`),
+            )
+          )
+            return;
           evidence.console.push({
             type: event.type(),
             text: safeText(event.text()),
@@ -193,7 +320,8 @@ export const test = base.extend<{
           // cancels as an access-control failure; other engines just drop it.
           if (
             browserName === 'webkit' &&
-            error.message.startsWith(`Fetch API cannot load ${origin}/`) &&
+            // Playwright splits the message at the address's first colon and keeps only what follows.
+            error.message.includes(`/${new URL(origin).host}/`) &&
             error.message.endsWith(' due to access control checks.')
           )
             return;
@@ -232,6 +360,12 @@ export const test = base.extend<{
       observe(page);
       context.on('page', observe);
       await use(evidence);
+      // Playwright passes such a message on before its navigation's request.
+      for (const { observed, url, text } of leaving) {
+        const asked = documents.get(observed)!;
+        if (!asked.slice(0, -1).some((document) => document.has(url)))
+          evidence.console.push({ type: 'error', text: safeText(text) });
+      }
       await writeEvidence(testInfo, 'browser-observations', evidence);
       expect(
         evidence.pageErrors,
@@ -377,6 +511,23 @@ export async function accessibility(
   name: string,
   options: { opaquePreview?: boolean } = {},
 ): Promise<void> {
+  // A system appearance follows the colour scheme a test just emulated only
+  // once the page hears the change: until then no colour has started to
+  // change, so there is nothing to wait for below and the scan catches the
+  // colours on their way (a dark row with light-theme text). Bounded.
+  await page
+    .waitForFunction(
+      () => {
+        const root = document.documentElement.dataset;
+        const scheme = matchMedia('(prefers-color-scheme: dark)').matches
+          ? 'dark'
+          : 'light';
+        return root.appearance !== 'system' || root.theme === scheme;
+      },
+      undefined,
+      { timeout: 2000 },
+    )
+    .catch(() => undefined);
   // Scan what stays on screen: a card still fading in (Overview's staggered
   // entrance) measures as low contrast. Endless animations (spinners) are
   // left running, and the wait is bounded.

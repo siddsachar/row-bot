@@ -25,6 +25,11 @@ def test_a_named_link_arrives_in_telegram_as_a_link_not_raw_markdown() -> None:
         # Only http and https become links; any other scheme stays as written.
         ("[run me](javascript:alert(1))", "[run me](javascript:alert(1))"),
         ("[a file](file:///etc/passwd)", "[a file](file:///etc/passwd)"),
+        # An address keeps its own brackets, and only those.
+        (
+            "(see [ISBN](https://en.wikipedia.org/wiki/ISBN_(identifier)))",
+            '(see <a href="https://en.wikipedia.org/wiki/ISBN_(identifier)">ISBN</a>)',
+        ),
         # A quote can't close the address early; markup in the text stays text.
         (
             '[shop](https://shop.example/a"onclick="x)',

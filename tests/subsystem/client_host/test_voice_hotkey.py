@@ -216,3 +216,84 @@ def test_a_window_without_the_hotkey_never_offers_it() -> None:
     discovered = bridge.native_client_dispatch(proof, "discover", {})
     assert "voice_hotkey" not in discovered["value"]["capabilities"]
     assert bridge.native_client_dispatch(proof, "voice_hotkey", {"key": "f13"})["status"] == "unavailable"
+
+
+class FakeCarbon:
+    """Carbon's side on a Mac: the handler hears pressed (5) and released (6); calls are noted with their thread."""
+
+    def __init__(self, taken: bool = False) -> None:
+        self.taken = taken
+        self.on_event: Callable[[int], None] | None = None
+        self.calls: list[tuple[str, object]] = []
+        self.threads: set[str] = set()
+
+    def _note(self, name: str, value: object) -> None:
+        self.calls.append((name, value))
+        self.threads.add(threading.current_thread().name)
+
+    def install(self, on_event):
+        self._note("install", None)
+        self.on_event = on_event
+        return "handler"
+
+    def register(self, code, modifiers):
+        self._note("register", (code, modifiers))
+        return None if self.taken else "hotkey"
+
+    def unregister(self, hotkey):
+        self._note("unregister", hotkey)
+
+    def remove(self, handler):
+        self._note("remove", handler)
+
+
+class MainThread:
+    """The app's main run loop: work handed to it runs on its own thread, as Cocoa's would."""
+
+    def __init__(self) -> None:
+        self.work: queue.Queue = queue.Queue()
+        self.thread = threading.Thread(target=self._run, name="main-run-loop", daemon=True)
+        self.thread.start()
+
+    def _run(self) -> None:
+        while True:
+            work, reply = self.work.get()
+            reply.put(work())
+
+    def __call__(self, work):
+        reply: queue.Queue = queue.Queue()
+        self.work.put((work, reply))
+        return reply.get(timeout=WAIT)
+
+
+def test_macos_holds_the_key_from_carbons_press_to_its_release_on_the_main_run_loop():
+    from row_bot.voice_hotkey import _MacOS
+
+    carbon = FakeCarbon()
+    main = MainThread()
+    holds: queue.Queue[bool] = queue.Queue()
+    hotkey = HoldHotkey(lambda: _MacOS(main, carbon), poll=0.001)
+
+    assert hotkey.arm("ctrl+alt+space", "window-1", holds.put)
+    # Space with Control and Option, registered where Carbon delivers it.
+    assert ("register", (49, 0x1000 | 0x0800)) in carbon.calls
+    assert carbon.threads == {"main-run-loop"}
+
+    carbon.on_event(5)
+    assert holds.get(timeout=WAIT) is True
+    carbon.on_event(6)
+    assert holds.get(timeout=WAIT) is False
+
+    assert hotkey.disarm("window-1")
+    assert carbon.calls[-2:] == [("unregister", "hotkey"), ("remove", "handler")]
+    assert carbon.threads == {"main-run-loop"}
+
+
+def test_macos_says_no_when_another_app_has_the_key_and_leaves_nothing_installed():
+    from row_bot.voice_hotkey import _MacOS
+
+    carbon = FakeCarbon(taken=True)
+    hotkey = HoldHotkey(lambda: _MacOS(MainThread(), carbon))
+    assert not hotkey.arm("f13", "window-1", lambda _held: None)
+    assert ("register", (105, 0)) in carbon.calls and ("remove", "handler") in carbon.calls
+    assert hotkey.armed is None

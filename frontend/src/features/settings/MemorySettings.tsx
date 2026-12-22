@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import type {
   EntitySummaryPage,
   KnowledgeMaintenanceReceipt,
@@ -6,9 +6,15 @@ import type {
   KnowledgeSettingsSnapshot,
   WikiSettingsSnapshot,
 } from '../../api/types';
-import { clientError } from '../../api/errors';
-import { BrushCleaning, ChevronRight, Import, Laptop } from 'lucide-react';
-import { Button, IconButton, Toggle } from '../../ui/primitives';
+import { clientError, cutShort } from '../../api/errors';
+import {
+  Brain,
+  BrushCleaning,
+  ChevronRight,
+  Import,
+  Laptop,
+} from 'lucide-react';
+import { Button, Toggle } from '../../ui/primitives';
 import { AppLink } from '../../ui/app-link';
 import { OnYourComputer, usePhone } from '../../ui/on-your-computer';
 import '../../ui/styles/phone-memory.css';
@@ -193,9 +199,17 @@ export default function MemorySettings({
         setError(
           'The memory setting outcome is still uncertain. No action was repeated.',
         );
-    } catch {
+    } catch (cause) {
+      const ended = cutShort(cause);
+      if (ended) {
+        setMemoryCommand(null);
+        void settingsMutation
+          .refreshSnapshot?.()
+          .then(settingsMutation.onSnapshot, () => undefined);
+      }
       setError(
-        'The memory setting outcome is still uncertain. No action was repeated.',
+        ended ||
+          'The memory setting outcome is still uncertain. No action was repeated.',
       );
     } finally {
       setMemoryPending(false);
@@ -241,9 +255,16 @@ export default function MemorySettings({
     if (!maintenance || !deletePending) return;
     try {
       finish(await maintenance.receipt(deletePending));
-    } catch {
+    } catch (cause) {
+      const ended = cutShort(cause);
+      if (ended) {
+        setDeletePending(null);
+        setReview(null);
+        onMutation?.();
+      }
       setError(
-        'The deletion outcome is still unconfirmed. No action was repeated.',
+        ended ||
+          'The deletion outcome is still unconfirmed. No action was repeated.',
       );
     }
   }
@@ -323,57 +344,27 @@ export default function MemorySettings({
               <ChevronRight size={18} aria-hidden />
             </AppLink>
           ) : (
-            <SettingsItem
-              label="Knowledge"
-              help="Browse, search and edit memories, review the ones Row-Bot was unsure about, and see what recall used."
-              bind={false}
-              control={
-                <AppLink className="button secondary" to="/?tab=knowledge">
-                  Open Knowledge
-                </AppLink>
-              }
+            <OpenRow
+              icon={<Brain size={16} />}
+              label="Your memories"
+              help="Browse, search and edit them in Home › Knowledge, check the ones Row-Bot was unsure about, and see what recall used."
+              to="/?tab=knowledge"
             />
           )}
           {importIO && !phone && (
-            <SettingsItem
+            <OpenRow
+              icon={<Import size={16} />}
               label="Import memories"
-              help={
-                <>
-                  Bring what ChatGPT, Claude, Gemini or another assistant knows
-                  about you. You check everything before it is saved. To bring
-                  everything over from Hermes Agent or OpenClaw, use{' '}
-                  <AppLink to="/settings/data#migration">
-                    Data › Import from another assistant
-                  </AppLink>
-                  .
-                </>
-              }
-              bind={false}
-              control={
-                <IconButton
-                  label="Import memories"
-                  variant="secondary"
-                  onClick={() => setImporting(true)}
-                >
-                  <Import size={16} aria-hidden />
-                </IconButton>
-              }
+              help="What ChatGPT, Claude, Gemini or another assistant knows about you; you check each one before it is saved. Everything from Hermes Agent or OpenClaw is in Data › Import from another assistant."
+              onClick={() => setImporting(true)}
             />
           )}
           {reviewIO && !phone && (
-            <SettingsItem
+            <OpenRow
+              icon={<BrushCleaning size={16} />}
               label="Review memory"
               help="Row-Bot suggests what to keep, merge, rewrite or remove, each with a reason. Nothing changes until you approve, and you can undo it."
-              bind={false}
-              control={
-                <IconButton
-                  label="Review memory"
-                  variant="secondary"
-                  onClick={() => setReviewing({})}
-                >
-                  <BrushCleaning size={16} aria-hidden />
-                </IconButton>
-              }
+              onClick={() => setReviewing({})}
             />
           )}
         </SettingsGroup>
@@ -405,12 +396,12 @@ export default function MemorySettings({
       {error && <p role="alert">{error}</p>}
       {snapshot && (
         <SettingsDangerZone
-          meta="Permanent actions on the whole knowledge store"
+          meta="Permanent actions on all your memories"
           open={dangerOpen}
           onOpenChange={setDangerOpen}
         >
           <DangerAction
-            title="Delete all knowledge"
+            title="Delete all memories"
             description="Permanently deletes every saved memory. You see exactly what will go before you confirm. Wiki files Row-Bot wrote and its search indexes go too; your other files in the vault are kept."
           >
             <Button
@@ -420,17 +411,17 @@ export default function MemorySettings({
               }
               onClick={() => void beginDeleteAll()}
             >
-              Delete all knowledge ({snapshot.entities.toLocaleString()})
+              Delete all memories ({snapshot.entities.toLocaleString()})
             </Button>
           </DangerAction>
           {review && (
             <section
               className="settings-reviewed-action stack"
-              aria-label="Reviewed knowledge deletion"
+              aria-label="Reviewed memory deletion"
             >
               <p>
                 {review.entity_count.toLocaleString()}{' '}
-                {review.entity_count === 1 ? 'entry' : 'entries'} will be
+                {review.entity_count === 1 ? 'memory' : 'memories'} will be
                 removed. Related graph links, local search indexes, and
                 Row-Bot-managed Wiki files will be cleaned up; external files
                 are preserved.
@@ -498,6 +489,56 @@ export default function MemorySettings({
 }
 
 /** How many memories there are and how well they connect. */
+/**
+ * A row that opens something (a dialog, or Home › Knowledge), with a chevron
+ * at its end (audit #9): the whole row is the button, not an icon on the right.
+ */
+function OpenRow({
+  icon,
+  label,
+  help,
+  to,
+  onClick,
+}: {
+  icon: ReactNode;
+  label: string;
+  help: string;
+  to?: string;
+  onClick?: () => void;
+}) {
+  const id = useId();
+  const body = (
+    <>
+      <span className="settings-row-icon" data-tone="neutral" aria-hidden>
+        {icon}
+      </span>
+      <span className="settings-row-text">
+        <span className="settings-row-label" id={`${id}-label`}>
+          {label}
+        </span>
+        <span className="settings-row-help" id={`${id}-help`}>
+          {help}
+        </span>
+      </span>
+      <ChevronRight size={16} aria-hidden />
+    </>
+  );
+  const props = {
+    className: 'settings-divided settings-row-open',
+    'aria-labelledby': `${id}-label`,
+    'aria-describedby': `${id}-help`,
+  };
+  return to ? (
+    <AppLink {...props} to={to}>
+      {body}
+    </AppLink>
+  ) : (
+    <button type="button" {...props} onClick={onClick}>
+      {body}
+    </button>
+  );
+}
+
 function GraphHealth({ snapshot }: { snapshot: KnowledgeSettingsSnapshot }) {
   return (
     <SettingsGroup title="How your memories link" anchor="memory-graph">

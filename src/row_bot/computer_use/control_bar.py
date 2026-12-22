@@ -11,9 +11,11 @@ run inside the server, and Tk keeps the main thread it needs on macOS. The
 server talks to it over stdin and stdout, one JSON object per line:
 
 - to the helper: ``{"words": "...", "near": [x, y, w, h]}``, ``{"avoid": [x, y]}``,
-  ``{"busy": true}`` (Row-Bot's own input is under way), ``{"quit": true}``;
+  ``{"busy": true}`` (Row-Bot's own input is under way), ``{"bar": false}`` (Buddy's pill shows
+  instead: the bar hides while Esc and the person's input are still watched), ``{"quit": true}``;
 - from the helper: ``{"event": "ready"}``, ``{"event": "stop", "by": "esc" | "button"}``,
-  ``{"event": "input", "kind": "mouse" | "key"}``.
+  ``{"event": "input", "kind": "mouse" | "key"}``, ``{"event": "reach", "stop": true}`` (macOS: whether the
+  pill or the bar shows on the desktop in view; the bar comes by itself where the pill doesn't show).
 
 Windows: low-level mouse and keyboard hooks see every event with the flag
 Windows sets on injected input, so Row-Bot's own input (Cua Driver's) is told
@@ -32,7 +34,7 @@ import subprocess
 import sys
 import threading
 import time
-from typing import Any, Callable
+from typing import Any, Callable, Iterable
 
 logger = logging.getLogger(__name__)
 
@@ -51,9 +53,12 @@ _MOUSE_BUTTONS = frozenset({0x0201, 0x0204, 0x0207, 0x020B, 0x020A, 0x020E})  # 
 class InputWatch:
     """Tells the person's own mouse and keyboard from Row-Bot's (pure: the OS glue feeds it)."""
 
-    def __init__(self, emit: Callable[[dict[str, Any]], None], clock: Callable[[], float] = time.monotonic) -> None:
+    def __init__(self, emit: Callable[[dict[str, Any]], None], clock: Callable[[], float] = time.monotonic,
+                 on_pill: Callable[[int, int], bool] | None = None) -> None:
         self._emit = emit
         self._clock = clock
+        # Whether a point is on Buddy's pill: going to its Stop (or Deny, Approve) isn't taking over.
+        self._on_pill = on_pill
         self._last: tuple[int, int] | None = None
         self._travel = 0
         self._reported = -1e9
@@ -70,6 +75,9 @@ class InputWatch:
     def mouse(self, message: int, x: int, y: int, injected: bool) -> None:
         if injected:
             self._last = None  # Row-Bot moved the pointer: measure the person's travel from where it is now.
+            return
+        if self._on_pill is not None and self._on_pill(x, y):
+            self._last, self._travel = (x, y), 0
             return
         if message == WM_MOUSEMOVE:
             if self._last is not None:
@@ -108,9 +116,12 @@ class HidPoll:
         self._quiet_until = 0.0
         self._escape_down = False
 
-    def step(self, now: float, since: float, escape: bool) -> None:
-        """One poll: *since* is the HID idle time in seconds, *escape* whether Esc is held."""
+    def step(self, now: float, since: float, escape: bool, *, keys_since: float = 0.0, on_pill: bool = False) -> None:
+        """One poll: *since* is the HID idle time in seconds, *escape* whether Esc is held. With the pointer *on_pill*
+        only the keyboard counts (*keys_since*, its own idle time): going to its Stop isn't taking over."""
 
+        if on_pill:
+            since = keys_since
         if self._watch.busy:
             self._quiet_until = now + self.QUIET_SECONDS
         fresh = since < self.ACTIVE_SECONDS or (self._previous is not None and since + 0.02 < self._previous)
@@ -125,11 +136,38 @@ class HidPoll:
         self._escape_down = escape
 
 
+class StopReach:
+    """macOS has several desktops, and an app in full screen its own: a Stop must show on the one in view (pure).
+
+    The bar shows where the pill doesn't, though the pill's page is up. The pill gets ``FIRST`` seconds to come,
+    and ``AWAY`` seconds to follow to another desktop.
+    """
+
+    FIRST = 2.0
+    AWAY = 0.6
+
+    def __init__(self) -> None:
+        self._seen = False
+        self._since: float | None = None
+
+    def bar(self, now: float, *, wanted: bool, pill: bool) -> bool:
+        """Whether the bar should show: Row-Bot asked for it, or the pill isn't in view."""
+
+        if pill:
+            self._seen, self._since = True, None
+            return wanted
+        if self._since is None:
+            self._since = now
+        return wanted or now - self._since >= (self.AWAY if self._seen else self.FIRST)
+
+
 # ── The server side ──────────────────────────────────────────────────────────
 
 
 class ControlBar:
     """The helper process for one session: show the bar, move it, hear Stop and the person's input."""
+
+    BUSY_WAIT = 0.5
 
     def __init__(
         self,
@@ -137,6 +175,7 @@ class ControlBar:
         on_stop: Callable[[str], None],
         on_input: Callable[[str], None],
         launch: Callable[[], subprocess.Popen] | None = None,
+        acked: bool = sys.platform == "darwin",
     ) -> None:
         self._on_stop = on_stop
         self._on_input = on_input
@@ -144,6 +183,10 @@ class ControlBar:
         self._process: subprocess.Popen | None = None
         self._lock = threading.Lock()
         self.pid = 0
+        # macOS: whether a Stop shows on the desktop in view, once the helper has looked.
+        self.reach: bool | None = None
+        # macOS: Row-Bot's own Esc must never read as the person's, so busy waits until the helper has it.
+        self._acked, self._busy_heard = acked, threading.Event()
 
     def _send(self, message: dict[str, Any]) -> None:
         with self._lock:
@@ -169,12 +212,21 @@ class ControlBar:
         self._send({"words": str(words)[:120], "near": list(near) if near else None})
 
     def busy(self, flag: bool) -> None:
+        self._busy_heard.clear()
         self._send({"busy": bool(flag)})
+        if flag and self._acked and self._process is not None and not self._busy_heard.wait(self.BUSY_WAIT):
+            self._acked = False  # A helper that doesn't answer doesn't slow every step.
+            logger.warning("The Stop bar didn't confirm Row-Bot's own input in %g s", self.BUSY_WAIT)
 
     def avoid(self, point: tuple[float, float]) -> None:
         """Move the bar if it covers the point Row-Bot is about to click."""
 
         self._send({"avoid": [round(point[0]), round(point[1])]})
+
+    def bar(self, shown: bool) -> None:
+        """Show or hide the bar itself; Esc and the person's input are watched either way."""
+
+        self._send({"bar": bool(shown)})
 
     def close(self) -> None:
         with self._lock:
@@ -202,6 +254,10 @@ class ControlBar:
                     self._on_stop(str(event.get("by") or "button"))
                 elif event.get("event") == "input":
                     self._on_input(str(event.get("kind") or "mouse"))
+                elif event.get("event") == "busy":
+                    self._busy_heard.set()
+                elif event.get("event") == "reach":
+                    self.reach = event.get("stop") is True
             except Exception:
                 logger.warning("The Stop bar's event wasn't handled", exc_info=True)
 
@@ -234,6 +290,15 @@ _STOP_HOVER = "#5E2733"
 _STOP_TEXT = "#F4AFB8"
 
 
+def take_busy(command: dict[str, Any], watch: InputWatch, output: Callable[[dict[str, Any]], None]) -> None:
+    """The helper hears that Row-Bot's own input starts or ends, as the line comes in (not on Tk's next turn), and says
+    so after: the server sends the input only then."""
+
+    if "busy" in command:
+        watch.busy = bool(command["busy"])
+        output({"event": "busy", "busy": watch.busy})
+
+
 class _Output:
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -245,6 +310,106 @@ class _Output:
                 sys.stdout.flush()
             except (OSError, ValueError):
                 pass
+
+
+class _PillArea:  # pragma: no cover - needs a real Windows desktop
+    """Windows: whether a point (physical pixels) is on Buddy's pill, its window found by title (looked up at
+    most every ``EVERY`` seconds, since the hook sees every mouse move)."""
+
+    EVERY = 0.25
+
+    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
+        import ctypes
+        from ctypes import wintypes
+
+        self._user32 = ctypes.WinDLL("user32", use_last_error=True)
+        self._user32.FindWindowW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR]
+        self._user32.FindWindowW.restype = wintypes.HWND
+        self._user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+        self._user32.IsWindowVisible.argtypes = [wintypes.HWND]
+        self._rect_type, self._byref = wintypes.RECT, ctypes.byref
+        from row_bot.buddy.stage_host import PILL_TITLE
+
+        self._title = PILL_TITLE
+        self._clock = clock
+        self._looked = -1e9
+        self._rect: tuple[int, int, int, int] | None = None
+
+    def __call__(self, x: int, y: int) -> bool:
+        now = self._clock()
+        if now - self._looked >= self.EVERY:
+            self._looked, self._rect = now, None
+            hwnd = self._user32.FindWindowW(None, self._title)
+            box = self._rect_type()
+            if hwnd and self._user32.IsWindowVisible(hwnd) and self._user32.GetWindowRect(hwnd, self._byref(box)):
+                self._rect = (box.left, box.top, box.right, box.bottom)
+        rect = self._rect
+        return rect is not None and rect[0] <= x < rect[2] and rect[1] <= y < rect[3]
+
+
+def mac_pill_rect(windows: Iterable[Any], size: tuple[float, float], ours: Callable[[int], bool],
+                  ) -> tuple[float, float, float, float] | None:
+    """Where Buddy's pill is among macOS's windows: one of this Row-Bot's own (*ours*, by its process), of the
+    pill's size, floating above the apps'. Window titles would need a permission."""
+
+    for window in windows:
+        box = window.get("kCGWindowBounds") or {}
+        if (window.get("kCGWindowLayer") and (box.get("Width"), box.get("Height")) == size
+                and ours(int(window.get("kCGWindowOwnerPID") or 0))):
+            return box["X"], box["Y"], box["X"] + box["Width"], box["Y"] + box["Height"]
+    return None
+
+
+def same_row_bot() -> Callable[[int], bool]:
+    """Whether a process is this Row-Bot's own window process: Row-Bot's launcher starts the server (which
+    started this helper) and the windows, side by side."""
+
+    import psutil
+
+    try:
+        launcher = psutil.Process(os.getppid()).ppid()
+    except psutil.Error:
+        launcher = 0
+
+    def ours(pid: int) -> bool:
+        try:
+            return launcher > 1 and pid > 0 and psutil.Process(pid).ppid() == launcher
+        except psutil.Error:
+            return False
+
+    return ours
+
+
+class _MacPillArea:  # pragma: no cover - needs a Mac
+    """macOS: whether the pointer is on Buddy's pill."""
+
+    EVERY = 0.25
+
+    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
+        import Quartz
+
+        from row_bot.buddy.stage_host import PILL_HEIGHT, PILL_WIDTH
+
+        self._quartz, self._size, self._clock = Quartz, (PILL_WIDTH, PILL_HEIGHT), clock
+        self._looked = -1e9
+        self._ours = same_row_bot()
+        self._rect: tuple[float, float, float, float] | None = None
+
+    def look(self) -> tuple[bool, bool]:
+        """Whether the pill, and this process's own bar, show on the desktop in view."""
+
+        rows = self._quartz.CGWindowListCopyWindowInfo(self._quartz.kCGWindowListOptionOnScreenOnly, 0) or ()
+        self._looked, self._rect = self._clock(), mac_pill_rect(rows, self._size, self._ours)
+        own = any(row.get("kCGWindowLayer") and int(row.get("kCGWindowOwnerPID") or 0) == os.getpid() for row in rows)
+        return self._rect is not None, own
+
+    def __call__(self) -> bool:
+        if self._clock() - self._looked >= self.EVERY:
+            self.look()
+        if self._rect is None:
+            return False
+        point = self._quartz.CGEventGetLocation(self._quartz.CGEventCreate(None))
+        return self._rect[0] <= point.x < self._rect[2] and self._rect[1] <= point.y < self._rect[3]
 
 
 def _watch_windows(watch: InputWatch) -> None:  # pragma: no cover - needs a real Windows desktop
@@ -293,21 +458,33 @@ def _watch_windows(watch: InputWatch) -> None:  # pragma: no cover - needs a rea
         pass
 
 
-def _watch_macos(watch: InputWatch, stop: threading.Event) -> None:  # pragma: no cover - needs a Mac
+def _watch_macos(watch: InputWatch, stop: threading.Event, graphics: Any = None, interval: float = 0.05) -> None:
+    """macOS: poll CoreGraphics (*graphics*) for the person's input and Esc until *stop*."""
+
     import ctypes
     import ctypes.util
 
-    path = ctypes.util.find_library("CoreGraphics") or "/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics"
-    graphics = ctypes.CDLL(path)
+    if graphics is None:  # pragma: no cover - needs a Mac
+        path = (ctypes.util.find_library("CoreGraphics")
+                or "/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
+        graphics = ctypes.CDLL(path)
     graphics.CGEventSourceSecondsSinceLastEventType.argtypes = [ctypes.c_int32, ctypes.c_uint32]
     graphics.CGEventSourceSecondsSinceLastEventType.restype = ctypes.c_double
     graphics.CGEventSourceKeyState.argtypes = [ctypes.c_int32, ctypes.c_uint16]
     graphics.CGEventSourceKeyState.restype = ctypes.c_bool
-    hid, any_input, escape = 1, 0xFFFFFFFF, 53
+    # Esc from a remote desktop (DeskIn, Screen Sharing) shows in the session's key state only, not the HID system's.
+    session, hid, any_input, key_down, escape = 0, 1, 0xFFFFFFFF, 10, 53
     poll = HidPoll(watch)
-    while not stop.wait(0.05):
+    try:
+        on_pill = _MacPillArea()
+    except Exception:
+        logger.debug("The pill's place can't be read", exc_info=True)
+        on_pill = None
+    while not stop.wait(interval):
         poll.step(time.monotonic(), graphics.CGEventSourceSecondsSinceLastEventType(hid, any_input),
-                  bool(graphics.CGEventSourceKeyState(hid, escape)))
+                  bool(graphics.CGEventSourceKeyState(hid, escape) or graphics.CGEventSourceKeyState(session, escape)),
+                  keys_since=graphics.CGEventSourceSecondsSinceLastEventType(hid, key_down),
+                  on_pill=on_pill is not None and on_pill())
 
 
 def _monitor_area(near: list[float] | None) -> tuple[int, int, int, int, float] | None:
@@ -342,6 +519,49 @@ def _monitor_area(near: list[float] | None) -> tuple[int, int, int, int, float] 
     return work.left, work.top, work.right, work.bottom, scale
 
 
+def _on_every_mac_desktop() -> None:  # pragma: no cover - needs a Mac
+    """The bar shows on every desktop, over an app in full screen too: its Stop must always be in reach."""
+
+    if sys.platform != "darwin":
+        return
+    try:
+        from AppKit import NSApplication
+
+        for window in NSApplication.sharedApplication().windows():
+            if not window.isVisible():  # Tk keeps an empty window of its own.
+                continue
+            # NSWindowCollectionBehavior: joins all Spaces, stays out of the window cycle, beside full screen.
+            window.setCollectionBehavior_((1 << 0) | (1 << 6) | (1 << 8))
+            window.setLevel_(25)  # NSStatusWindowLevel, as Buddy's pill: Tk's "-topmost" leaves it among the apps'.
+            window.orderFrontRegardless()
+    except Exception:
+        logger.debug("The Stop bar stays on one desktop", exc_info=True)
+
+
+class _MacFront:  # pragma: no cover - needs a Mac
+    """Tk makes its process the app in front as it starts: hand that back to the app Row-Bot is using."""
+
+    def __init__(self) -> None:
+        from AppKit import NSWorkspace
+
+        self._workspace, self._app = NSWorkspace.sharedWorkspace(), None
+        self.keep()
+
+    def keep(self) -> None:
+        from AppKit import NSApplication
+
+        front = self._workspace.frontmostApplication()
+        if front is None:
+            return
+        if front.processIdentifier() != os.getpid():
+            self._app = front
+        elif self._app is not None:
+            ours = NSApplication.sharedApplication()
+            if ours.respondsToSelector_("yieldActivationToApplication:"):  # macOS 14 and later ask for this first.
+                ours.yieldActivationToApplication_(self._app)
+            self._app.activateWithOptions_(0)
+
+
 def main() -> None:  # pragma: no cover - the helper process; exercised by the platform smoke
     # The window in front (the app Row-Bot is about to use): Tk makes its own window the foreground one,
     # hidden, as it creates it, and the bar hands the foreground straight back before it shows.
@@ -354,19 +574,28 @@ def main() -> None:  # pragma: no cover - the helper process; exercised by the p
         except Exception:
             pass
         in_front = ctypes.windll.user32.GetForegroundWindow()
+    mac_front: _MacFront | None = None
+    if sys.platform == "darwin":
+        try:
+            mac_front = _MacFront()
+        except Exception:
+            logger.debug("The app in front can't be read", exc_info=True)
     import tkinter as tk
 
     output = _Output()
     commands: queue.Queue[dict[str, Any]] = queue.Queue()
-    watch = InputWatch(output)
+    watch = InputWatch(output, on_pill=_PillArea() if sys.platform == "win32" else None)
     stopping = threading.Event()
 
     def read() -> None:
         for line in sys.stdin:
             try:
-                commands.put(json.loads(line))
+                command = json.loads(line)
             except ValueError:
                 continue
+            if isinstance(command, dict):
+                take_busy(command, watch, output)
+                commands.put(command)
         commands.put({"quit": True})
 
     root = tk.Tk()
@@ -407,7 +636,16 @@ def main() -> None:  # pragma: no cover - the helper process; exercised by the p
     stop.bind("<Enter>", lambda _e: stop.configure(background=_STOP_HOVER))
     stop.bind("<Leave>", lambda _e: stop.configure(background=_STOP_BACKGROUND))
 
-    state: dict[str, Any] = {"near": None, "top": False, "rect": (0, 0, 0, 0), "shown": False}
+    state: dict[str, Any] = {"near": None, "top": False, "rect": (0, 0, 0, 0), "shown": False, "bar": True, "told": False}
+    # macOS: the bar also shows on a desktop where the pill doesn't.
+    desktops: _MacPillArea | None = None
+    reach, reached = StopReach(), None
+    if sys.platform == "darwin":
+        try:
+            desktops = _MacPillArea()
+        except Exception:
+            logger.debug("The desktop in view can't be read", exc_info=True)
+            output({"event": "reach", "stop": False})
 
     def place() -> None:
         root.update_idletasks()
@@ -438,6 +676,40 @@ def main() -> None:  # pragma: no cover - the helper process; exercised by the p
         except Exception:
             pass
 
+    def show_bar(shown: bool) -> None:
+        if shown and not state["shown"]:
+            root.deiconify()
+            _on_every_mac_desktop()
+            root.update_idletasks()
+            place()
+            output({"event": "ready", "pid": os.getpid(), "rect": list(state["rect"])})
+        elif not shown and state["shown"]:
+            root.withdraw()
+        state["shown"] = shown
+
+    def look() -> None:
+        """macOS: bring the bar where the pill isn't in view, and say whether a Stop is."""
+
+        nonlocal reached
+        if stopping.is_set():
+            return
+        try:
+            pill, bar = desktops.look()
+        except Exception:
+            logger.debug("The desktop in view can't be read", exc_info=True)
+            pill = bar = False
+        if mac_front is not None:
+            mac_front.keep()
+        if state["told"]:
+            show_bar(reach.bar(time.monotonic(), wanted=state["bar"], pill=pill))
+            if state["shown"] and not bar:
+                _on_every_mac_desktop()
+        now = pill or (state["shown"] and bar)
+        if now is not reached:
+            reached = now
+            output({"event": "reach", "stop": now})
+        root.after(200, look)
+
     def poll() -> None:
         while True:
             try:
@@ -448,18 +720,17 @@ def main() -> None:  # pragma: no cover - the helper process; exercised by the p
                 stopping.set()
                 root.destroy()
                 return
+            if "bar" in command:
+                state["bar"] = bool(command["bar"])
+                if not state["bar"] and desktops is None:
+                    show_bar(False)
             if "words" in command:
                 words.configure(text=str(command.get("words") or "")[:120])
                 state["near"] = command.get("near") or state["near"]
+                state["told"] = True
                 place()
-                if not state["shown"]:
-                    root.deiconify()
-                    root.update_idletasks()
-                    place()
-                    state["shown"] = True
-                    output({"event": "ready", "pid": os.getpid(), "rect": list(state["rect"])})
-            if "busy" in command:
-                watch.busy = bool(command["busy"])
+            if state["bar"] and state["told"]:
+                show_bar(True)
             if command.get("avoid"):
                 px, py = command["avoid"]
                 x0, y0, x1, y1 = state["rect"]
@@ -483,6 +754,8 @@ def main() -> None:  # pragma: no cover - the helper process; exercised by the p
     elif sys.platform == "darwin":
         threading.Thread(target=_watch_macos, args=(watch, stopping), daemon=True).start()
     root.after(0, poll)
+    if desktops is not None:
+        root.after(0, look)
     root.mainloop()
 
 

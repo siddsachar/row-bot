@@ -20,8 +20,9 @@ import {
 // \[ … \] and $…$. A single $ is maths only where it can't be a price: no
 // digit right after the opening $, no space just inside either $, and its
 // closing $ on the same line ("$5 and $10" stays text).
+// An address may hold balanced brackets, one level deep (…/ISBN_(identifier)).
 const INLINE =
-  /(`[^`\n]+`|\$\$[^\n]+?\$\$|\\\([^\n]+?\\\)|\\\[[^\n]+?\\\]|(?<![\\$\p{L}\p{N}])\$(?![\s\d$])[^$\n]*?[^\s\\$]\$(?![\p{L}\p{N}$])|\[[^\]\n]+\]\([^\s)]+\)|\*\*[^*\n]+\*\*|(?<![\p{L}\p{N}_])__[^_\n]+__(?![\p{L}\p{N}_])|~~[^~\n]+~~|\*[^*\n]+\*|(?<![\p{L}\p{N}_])_[^_\n]+_(?![\p{L}\p{N}_])|https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"\]])/gu;
+  /(`[^`\n]+`|\$\$[^\n]+?\$\$|\\\([^\n]+?\\\)|\\\[[^\n]+?\\\]|(?<![\\$\p{L}\p{N}])\$(?![\s\d$])[^$\n]*?[^\s\\$]\$(?![\p{L}\p{N}$])|\[[^\]\n]+\]\((?!\))[^\s()]*(?:\([^\s()]*\)[^\s()]*)*\)|\*\*[^*\n]+\*\*|(?<![\p{L}\p{N}_])__[^_\n]+__(?![\p{L}\p{N}_])|~~[^~\n]+~~|\*[^*\n]+\*|(?<![\p{L}\p{N}_])_[^_\n]+_(?![\p{L}\p{N}_])|https?:\/\/[^\s<>()]+(?:\([^\s<>()]*\)[^\s<>()]*)*(?<![.,;:!?'"\]]))/gu;
 const CITATION = /^\[?\^?(\d{1,3})\]?$/;
 /** Where a kept-out key's short note points, so it shows as a chip (V17). */
 export const KEPT_OUT_TARGET = '#kept-out';
@@ -99,7 +100,9 @@ function SettingsChip({ to, label }: SettingsLink) {
  * opened in place. A Settings link to a page or row that isn't there reads
  * as its words. Null for any other link.
  */
-function inAppLink(label: string, target: string, key: number): ReactNode {
+function inAppLink(words: string, target: string, key: number): ReactNode {
+  // A chip has its own look: its words without their bold, code or strike marks.
+  const label = words.replace(/(\*\*|__|~~|`)(.+?)\1/g, '$2');
   // A key Row-Bot kept out of the person's message (V17): a quiet chip in its
   // place. It names nothing and opens nothing.
   if (target === KEPT_OUT_TARGET)
@@ -152,8 +155,10 @@ function inline(text: string, links = true): ReactNode[] {
       return <code key={index}>{part.slice(1, -1)}</code>;
     const math = mathToken(part);
     if (math?.tex) return <MathTex key={index} {...math} />;
-    const link = /^\[([^\]]+)\]\(([^\s)]+)\)$/.exec(part);
-    if (link && !links) return <Fragment key={index}>{link[1]}</Fragment>;
+    const link =
+      /^\[([^\]]+)\]\(((?!\))[^\s()]*(?:\([^\s()]*\)[^\s()]*)*)\)$/.exec(part);
+    if (link && !links)
+      return <Fragment key={index}>{inline(link[1], false)}</Fragment>;
     if (link) {
       const place = inAppLink(link[1], link[2], index);
       if (place) return place;
@@ -169,7 +174,7 @@ function inline(text: string, links = true): ReactNode[] {
           rel="noreferrer noopener"
           title={domain(href)}
         >
-          {link[1]}
+          {inline(link[1], false)}
         </a>
       ) : (
         <Fragment key={index}>{part}</Fragment>

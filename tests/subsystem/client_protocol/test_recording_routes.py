@@ -236,6 +236,8 @@ def test_an_approval_card_carries_the_tools_own_question():
     projected = project_approval_context(approval_request("http://localhost:5173"))
     assert projected["question"] == "Allow Row-Bot's browser to open localhost:5173 in this chat?"
     assert projected["reason"].startswith("localhost:5173 is on this computer.")
-    # Two actions resolved together keep the generic question.
-    assert "question" not in project_approval_context([approval_request("http://localhost:5173"),
-                                                       approval_request("http://localhost:3000")])
+    # Two actions asked together are asked as two, each in its own words.
+    both = project_approval_context([approval_request("http://localhost:5173"),
+                                     approval_request("http://localhost:3000")])
+    assert both["question"] == "Allow these 2 actions?"
+    assert "localhost:5173" in both["actions"][0] and "localhost:3000" in both["actions"][1]

@@ -45,7 +45,9 @@ The bar also says which resources spoken requests can change, what to do when an
 
 Open the **Talk** menu in a chat and choose a Live voice provider. Each one shows its approximate price a minute (from the provider's published prices, with the date checked); the provider bills your key, not Row-Bot. A provider without a saved key says so and links to Providers. Before you use a provider the first time in a browser, a panel says plainly that your voice, the chat's recent messages, the agent profile's name and a few related memories go to that provider while you talk (in an incognito chat, no memories), and you choose **Start** with the provider's name to go on. Live voice then runs in the same voice bar as Row-Bot Voice, with its captions and controls. It is always hands-free: push to talk is for Row-Bot Voice.
 
-Your provider key never leaves the computer running Row-Bot. For Gemini Live and Grok Voice, the page connects only to Row-Bot, which relays your voice and the provider's speech. For OpenAI Realtime, Row-Bot sets up the call with a short-lived credential it keeps, and the call's audio then goes directly between your browser and OpenAI. Row-Bot Voice, on your own computer, stays the default.
+Live voice goes on for as long as you use it, and stops after five minutes when nobody talks, because it is paid by the minute. Minutes on mute, or sharing without a word, count as quiet; minutes Row-Bot spends working on something don't, up to 30 minutes after you last talked. The bar says so a minute before: say something or press a button there to keep it on, or **Start again** afterwards. OpenAI also ends it after an hour, with the same warning.
+
+Your provider key never leaves the computer running Row-Bot. For Gemini Live and Grok Voice, the page connects only to Row-Bot, which relays your voice and the provider's speech. For OpenAI Realtime, Row-Bot sets up the connection with a short-lived credential it keeps, and the audio then goes directly between your browser and OpenAI. Row-Bot Voice, on your own computer, stays the default.
 
 ## Show Row-Bot Your Camera Or Screen
 
@@ -93,7 +95,7 @@ If the microphone you chose is disconnected while you talk, Row-Bot keeps listen
 
 ## Push To Talk
 
-Hands-free is the default: Row-Bot hears when you start and stop. Turn on **Push to talk** under Settings › Voice › Talk to have it listen only while you hold **Hold to talk** in the voice bar, or hold **Space** while you aren't typing in Row-Bot's window. In the Windows app you can also choose a key to hold anywhere, even while another app is in front (**Hold a key to talk**: Ctrl + Alt + Space, Ctrl + Shift + Space or F13). It is off until you choose one, works only while voice is open with push to talk, and Row-Bot listens for that one key only; while it is on, other apps don't get that key. On a Mac this isn't offered yet.
+Hands-free is the default: Row-Bot hears when you start and stop. Turn on **Push to talk** under Settings › Voice › Talk to have it listen only while you hold **Hold to talk** in the voice bar, or hold **Space** while you aren't typing in Row-Bot's window. In the Windows and Mac apps you can also choose a key to hold anywhere, even while another app is in front (**Hold a key to talk**: Ctrl + Alt + Space, Ctrl + Shift + Space or F13; on a Mac, Control + Option + Space, Control + Shift + Space or F13). It is off until you choose one, works only while voice is open with push to talk, and Row-Bot listens for that one key only; while it is on, other apps don't get that key. A Mac asks for no permission for it.
 
 ## Home And Phones
 
@@ -120,7 +122,7 @@ See [Settings: Buddy](/docs/settings/buddy) for the complete drag, messaging, ap
 
 ## Talk To Buddy
 
-Buddy's bubble accepts typed messages for the thread named at its top. It does not contain a separate microphone control: Talk and Dictate remain in the full Row-Bot thread, where device state, transcription, and provider disclosure are visible. Use **Open full thread**, start Talk or Dictate there, and Buddy will continue reflecting that selected conversation.
+Buddy's bubble accepts typed messages for the thread named at its top, and its **Talk to Row-Bot** button (the microphone) starts Row-Bot Voice in that thread without leaving what you are doing. Row-Bot's own window does the listening, with the same microphone, checks and voice bar as its Talk button, so nothing about voice changes: the window can stay in the background. While voice is on, Buddy shows that it is listening and the button reads **End voice**. If Row-Bot's window shows another chat (or none), the button opens Buddy's thread there first and starts voice in it. Dictate stays in the full thread.
 
 While you talk, Buddy shows that it is listening and its mouth moves with Row-Bot's voice, with Row-Bot Voice, Live voice and Read aloud alike, in the sidebar and as the desktop pet. Undocking Buddy does not change which voice provider is used, create a new voice session, or bypass tool approvals.
 

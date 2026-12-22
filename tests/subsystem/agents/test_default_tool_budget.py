@@ -28,8 +28,10 @@ pytestmark = pytest.mark.subsystem
 # owner chose about 36,000 to keep the helper, page, wait, process and setup tools bound, with room for the
 # next few tools: the plain chat was 35,920 when this was set (16 Nov 2026). Raised to 39,000 (4 Dec 2026, 5.4.1)
 # to bind sandbox (1,848 characters, its detail in its help action): offered on demand, the model reached for one
-# in 3 of 15 runs where the person wanted something tried or shown safely; bound, in 13 to 15 of 15.
-BUDGET = 39_000
+# in 3 of 15 runs where the person wanted something tried or shown safely; bound, in 13 to 15 of 15. Raised to 40,000
+# (18 Dec 2026, 5.5.2) for workspace_edit_file and the write tool's stop (about 830 characters): without a way to edit
+# part of a file, a model rewrote a 2,003-line file with its first 25 lines (GitHub #1495).
+BUDGET = 40_000
 SNAPSHOT = Path(__file__).resolve().parents[2] / "snapshots" / "tools" / "plain_chat_tool_set.txt"
 OPTIONAL_DEFAULT_MODULES = ("row_bot.tools.developer_tool", "row_bot.tools.chart_tool", "row_bot.tools.browser_tool")
 MODEL = "anthropic:claude-test"
@@ -143,6 +145,36 @@ def test_a_tool_offered_on_demand_runs_when_called_by_its_own_name(plain_chat):
     plain_chat.run(call_by_name)
 
     assert seen == ["speak"]
+
+
+def test_searching_again_for_a_found_tool_says_to_call_it_and_a_search_loop_ends_the_turn(plain_chat):
+    """A qwen3.8:27b run searched for row_bot_docs 118 times, saying each time it would call it. The search
+    says how to call what it found; searching again says so plainly; a fifth identical search ends the turn."""
+    from row_bot.agent_budget import AgentNoProgress, ExecutionBudget, activate_execution_budget, pre_model_budget_hook
+
+    def turn_state():
+        return {"messages": [], "execution_budget": ExecutionBudget(
+            max_iterations=20, logical_turn_id="turn", budget_id=f"budget-{uuid.uuid4().hex}").to_state()}
+
+    def search_in_a_loop(graph, on_demand):
+        search = graph.tools.tools_by_name["tool_search"]
+        state = turn_state()
+        activate_execution_budget(state["execution_budget"])
+        replies = [json.loads(search.invoke({"query": "speak", "limit": 1})) for _ in range(5)]
+        with pytest.raises(AgentNoProgress):
+            pre_model_budget_hook(state)
+        activate_execution_budget(turn_state()["execution_budget"])  # the next turn starts afresh
+        return replies, json.loads(search.invoke({"query": "speak", "limit": 1}))
+
+    replies, next_turn = plain_chat.run(search_in_a_loop)
+
+    first, again = replies[0], replies[1]
+    assert first["results"][0]["name"] == "speak" and "input_schema" in first["results"][0]
+    assert "speak(...) by its name" in first["next"]
+    assert again["results"] == [{"name": "speak", "source": "core"}]
+    assert "don't search again" in again["next"] and "speak(...) by its name" in again["next"]
+    assert [reply.get("error_code") for reply in replies[3:]] == ["repeated_action_blocked", "no_progress"]
+    assert "input_schema" in next_turn["results"][0]
 
 
 @pytest.mark.parametrize("low_latency", ["0", "1"])

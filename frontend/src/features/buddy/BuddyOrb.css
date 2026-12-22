@@ -1,0 +1,119 @@
+/* The Minimal look: an orb with a soft glow, in the app's accent. */
+.buddy-orb {
+  --orb-hue: 96 165 250;
+  --orb-voice: 0;
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.buddy-orb[data-mood='waiting'] {
+  --orb-hue: 245 180 60;
+}
+
+.buddy-orb[data-mood='error'] {
+  --orb-hue: 239 96 96;
+}
+
+.buddy-orb-core,
+.buddy-orb-ring {
+  position: absolute;
+  left: var(--orb-x);
+  top: var(--orb-y);
+  width: var(--orb-d);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  translate: -50% -50%;
+}
+
+.buddy-orb-core {
+  background:
+    radial-gradient(
+      circle at 36% 32%,
+      rgb(255 255 255 / 0.95),
+      rgb(255 255 255 / 0) 42%
+    ),
+    conic-gradient(
+      from 0deg,
+      rgb(var(--orb-hue)),
+      rgb(var(--orb-hue) / 0.72),
+      rgb(var(--orb-hue)),
+      rgb(var(--orb-hue) / 0.82),
+      rgb(var(--orb-hue))
+    );
+  box-shadow:
+    0 0 calc(10px + var(--orb-voice) * 18px) rgb(var(--orb-hue) / 0.55),
+    0 0 calc(28px + var(--orb-voice) * 24px) rgb(var(--orb-hue) / 0.28);
+  scale: calc(1 + var(--orb-voice) * 0.12);
+  animation: buddy-orb-breathe 4s ease-in-out infinite;
+}
+
+.buddy-orb[data-mood='thinking'] .buddy-orb-core,
+.buddy-orb[data-mood='working'] .buddy-orb-core {
+  animation:
+    buddy-orb-turn 2.4s linear infinite,
+    buddy-orb-breathe 1.6s ease-in-out infinite;
+}
+
+.buddy-orb[data-mood='done'] .buddy-orb-core,
+.buddy-orb-core[data-pulse='true'] {
+  animation: buddy-orb-pulse 0.6s ease-out 1;
+}
+
+/* Listening: a ring around the orb, breathing outward. */
+.buddy-orb-ring {
+  border: 2px solid rgb(var(--orb-hue) / 0.7);
+  opacity: 0;
+}
+
+.buddy-orb[data-listening='true'] .buddy-orb-ring {
+  opacity: 1;
+  animation: buddy-orb-listen 1.8s ease-out infinite;
+}
+
+@keyframes buddy-orb-breathe {
+  50% {
+    filter: brightness(1.08);
+    transform: scale(1.03);
+  }
+}
+
+@keyframes buddy-orb-turn {
+  to {
+    rotate: 1turn;
+  }
+}
+
+@keyframes buddy-orb-pulse {
+  40% {
+    transform: scale(1.12);
+    filter: brightness(1.2);
+  }
+}
+
+@keyframes buddy-orb-listen {
+  from {
+    transform: scale(1);
+    opacity: 0.9;
+  }
+  to {
+    transform: scale(1.35);
+    opacity: 0;
+  }
+}
+
+.buddy-orb[data-still='true'] .buddy-orb-core,
+.buddy-orb[data-still='true'] .buddy-orb-ring {
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .buddy-orb .buddy-orb-core,
+  .buddy-orb .buddy-orb-ring {
+    animation: none;
+  }
+
+  .buddy-orb-core {
+    scale: 1;
+  }
+}

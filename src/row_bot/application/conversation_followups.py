@@ -56,8 +56,8 @@ def _about(seconds: float) -> str:
     return f"{count} {unit}{'' if count == 1 else 's'}"
 
 # "proactive": the person acted on a Proactive Row-Bot moment that carries on in this chat. "watch": a watch saw a
-# change (B4), apart from a one-time wait's "wait".
-FollowupKind = Literal["goal", "resource", "workflow", "linked", "wait", "carry_on", "proactive", "watch"]
+# change (B4), apart from a one-time wait's "wait". "setup": Row-Bot restarted to finish computer use's setup.
+FollowupKind = Literal["goal", "resource", "workflow", "linked", "wait", "carry_on", "proactive", "watch", "setup"]
 
 # A reply that says what it will do next and then ends gets one turn to do it (R1, 12 Nov): a model writes
 # "Next I'll …" with no tool call, which ends its turn, and nothing was left to bring it back.
@@ -184,14 +184,45 @@ def _carry_on(conversation_id: str, *, status: str, assistant_text: str, followu
 
 
 def _missing_files(conversation_id: str, reply: str) -> list[str]:
-    """Files the reply says it saved that are in none of the chat's folders or its own files; [] on doubt."""
+    """Files the reply says it saved that are in none of the chat's folders or its own files; [] on doubt. One this
+    turn deleted, or that a sandbox's step names (its files are its own), isn't missing."""
     from row_bot.file_claims import claimed_missing
 
     try:
-        return claimed_missing(reply, _file_roots(conversation_id), known_names=_chat_file_names(conversation_id))
+        missing = claimed_missing(reply, _file_roots(conversation_id), known_names=_chat_file_names(conversation_id))
+        steps = _delete_and_sandbox_steps(conversation_id) if missing else ""
+        return [name for name in missing if not re.search(
+            rf"(?<![\w.-]){re.escape(re.split(r'[\\/]', name)[-1])}(?![\w-])", steps, re.IGNORECASE)]
     except Exception:
         _LOG.warning("The file check after a reply was skipped for %s", conversation_id, exc_info=True)
         return []
+
+
+def _delete_and_sandbox_steps(conversation_id: str) -> str:
+    """What the latest turn's deleting steps were given, and what its sandbox steps were given and answered, those
+    on a sandbox's pages in the browser too."""
+    from row_bot import sandboxes, threads
+    from row_bot.application.conversation_traces import classify_tool_result
+    from row_bot.developer.runtime import classify_command_action
+    from row_bot.turn_context import is_person_message
+
+    results: dict[str, Any] = {}
+    steps: list[str] = []
+    for message in reversed(threads.get_latest_checkpoint_messages(conversation_id)):
+        if is_person_message(message):
+            break
+        if getattr(message, "type", "") == "tool":
+            results[message.tool_call_id] = message.content
+        for call in getattr(message, "tool_calls", None) or []:
+            args = call["args"]
+            result = str(results.get(call["id"], ""))
+            if call["name"] == "sandbox" or call["name"].startswith("browser_") and any(
+                    sandboxes.at(page) for page in set(re.findall(r"http://127\.0\.0\.1:\d{1,5}", result))):
+                steps += [*map(str, args.values()), result]
+            elif (call["name"] == "workspace_delete_file" or classify_command_action(args.get("command", "")) == "delete"
+                  ) and classify_tool_result(results.get(call["id"], "")) == "succeeded":
+                steps += map(str, args.values())
+    return "\n".join(steps)
 
 
 def _file_roots(conversation_id: str) -> list:
@@ -218,6 +249,9 @@ def _file_roots(conversation_id: str) -> list:
         folder = get_workspace(workspace_id) if workspace_id else None
         if folder is not None and folder.path and Path(folder.path).is_dir():
             roots.append(Path(folder.path).resolve())
+            if folder.execution_mode == "docker":  # Until they are imported, changes are in the sandbox's copy.
+                from row_bot.developer.sandbox_runtime import prepared_shadow_workspace
+                roots.append(prepared_shadow_workspace(folder))
     except Exception:
         _LOG.debug("No code folder for the file check of %s", conversation_id, exc_info=True)
     return roots
@@ -252,6 +286,8 @@ class Followup:
     # Which carry-on in a row this is (1 for the first). A repeat needs the check's clear YES (``strict``).
     depth: int = 0
     strict: bool = False
+    # The turn this one goes on from: what other conversations asked it is answered by this one's reply.
+    goes_on_from: str = ""
 
 
 def _still_working(conversation_id: str, reply: str, model_ref: str, *, unchecked: bool,
@@ -299,15 +335,35 @@ def followup_after(conversation_id: str, reply: str, model_ref: str, *, headless
 _PENDING: dict[str, Followup] = {}
 
 
-def after_tool_turned_on(conversation_id: str, label: str) -> None:
-    """A tool turned on mid-turn reaches the model only in its next turn: Row-Bot starts that turn itself."""
-    if not conversation_id:
-        return
+def after_tool_turned_on(conversation_id: str, label: str) -> bool:
+    """A tool turned on mid-turn reaches the model only in its next turn: Row-Bot starts that turn itself.
+
+    False, and nothing is scheduled, where it starts none with that tool: a helper, a check in the background and a
+    ``row-bot run`` keep the tools they began with, and a chat app's next turn is the person's next message.
+    """
+    from row_bot.runtime.executions import current_execution
+
+    turn = current_execution()
+    if turn is None or not turn.followups or turn.conversation_id != conversation_id:
+        return False
     schedule(conversation_id, Followup(
         kind="carry_on",
         prompt=(f"This is Row-Bot, not the person: {label} is now on and ready. Carry on with what the "
                 "person asked, using it."),
         note=f"Carrying on with {label}"))
+    return True
+
+
+def no_next_turn(tool: str) -> str:
+    """What the model hears about *tool*, which this turn doesn't have, where Row-Bot starts no next turn itself."""
+    from row_bot.agent import get_active_runtime_context
+
+    if get_active_runtime_context().get("runtime_surface") == "channel":
+        return (f"This turn keeps the tools it began with, without {tool}: don't look for that now. The person's next "
+                "message brings it, so say in one short line that any message from them goes on with this; they "
+                "needn't ask again.")
+    return (f"This run keeps the tools it began with to its end, without {tool}: don't look for that here, and no later "
+            "message in it brings it. Finish with the tools you have, and say what couldn't be done without it.")
 
 
 def schedule(conversation_id: str, followup: Followup) -> None:
@@ -337,8 +393,9 @@ def take(conversation_id: str) -> Followup | None:
 
 
 def start(service: Any, conversation_id: str, followup: Followup, *, model_ref: str = "",
-          runtime_surface: str = "normal_chat") -> dict | None:
-    """Start a follow-up turn now; returns the submit receipt or ``None``.
+          runtime_surface: str = "normal_chat", submission_id: str = "") -> dict | None:
+    """Start a follow-up turn now; returns the submit receipt or ``None``. ``submission_id``: the id its first
+    message gets, for a caller that must know it before the turn runs.
 
     The model is the one the last turn used, else the conversation's saved
     choice. Bindings are read fresh, so a resource created in the previous
@@ -353,7 +410,7 @@ def start(service: Any, conversation_id: str, followup: Followup, *, model_ref: 
         _LOG.info("Follow-up for %s skipped: no model", conversation_id)
         return None
     payload = {
-        "submission_id": str(uuid.uuid4()),
+        "submission_id": submission_id or str(uuid.uuid4()),
         "text": followup.prompt,
         "model_selection": {"provider_id": parsed[0], "model_ref": model},
     }
@@ -390,6 +447,8 @@ def after_finish(service: Any, handle: Any, status: str) -> None:
         if wait:
             _schedule(wait, lambda: _after_limit_reset(service, conversation_id))
             return
+        if handle.cancel_scope.reason == "shutdown":
+            return  # Row-Bot is closing: the next start pauses the goal or goes on with it.
         goal = live_goal(conversation_id)
         # Stop can land while the goal step was still deciding.
         if goal is not None and goal.get("status") == "active" and status != "waiting_approval":
@@ -412,7 +471,11 @@ def after_finish(service: Any, handle: Any, status: str) -> None:
         # waits and runs after their answer turn, once the goal is active again.
         schedule(conversation_id, followup)
         return
+    if followup.kind in {"carry_on", "resource"}:
+        followup = replace(followup, goes_on_from=handle.generation_id)
     if followup.check_reply:
+        from row_bot import linked_conversations
+        linked_conversations.hold(handle.generation_id)
         # The check asks a model, so it runs on its own thread: this one holds the command lock (S1).
         _schedule(0, lambda: _carry_on_if_still_working(service, handle, followup))
         return
@@ -422,17 +485,21 @@ def after_finish(service: Any, handle: Any, status: str) -> None:
 
 def _carry_on_if_still_working(service: Any, handle: Any, followup: Followup) -> None:
     """Start the carry-on turn the word rule found, if the chat's model agrees the reply stopped mid-work."""
-    conversation_id = handle.conversation_id
-    if not _still_working(conversation_id, followup.check_reply, handle.model_ref, unchecked=followup.unchecked,
-                          strict=followup.strict):
-        return  # Done, or handing over to the person: nothing to carry on.
+    from row_bot import linked_conversations
     from row_bot.application.client_platform import _COMMAND_LOCK
 
-    with _COMMAND_LOCK:
-        if service.registry.active(conversation_id) or pending(conversation_id) is not None:
-            return  # The person wrote in the meantime: their message goes first.
-        start(service, conversation_id, followup, model_ref=handle.model_ref,
-              runtime_surface=handle.runtime_surface)
+    conversation_id = handle.conversation_id
+    try:
+        if not _still_working(conversation_id, followup.check_reply, handle.model_ref, unchecked=followup.unchecked,
+                              strict=followup.strict):
+            return  # Done, or handing over to the person: nothing to carry on.
+        with _COMMAND_LOCK:
+            if service.registry.active(conversation_id) or pending(conversation_id) is not None:
+                return  # The person wrote in the meantime: their message goes first.
+            start(service, conversation_id, followup, model_ref=handle.model_ref,
+                  runtime_surface=handle.runtime_surface)
+    finally:  # Nothing when it goes on: the next turn answers then.
+        linked_conversations.ends_here(conversation_id, handle.generation_id)
 
 
 # ------------------------------------------------------------------ goals
@@ -461,7 +528,8 @@ def live_goal(conversation_id: str) -> dict[str, Any] | None:
 def after_platform_turn(conversation_id: str, *, generation_id: str, status: str,
                         assistant_text: str, model_ref: str, goal_id: str = "",
                         error_text: str = "", followup_kind: str = "", service: Any = None,
-                        last_reply: str = "", followup_depth: int = 0, used_tools: bool = False) -> None:
+                        last_reply: str = "", followup_depth: int = 0, used_tools: bool = False,
+                        answered_later: bool = False) -> None:
     """Advance the conversation's goal after one of its turns ended.
 
     Completed turns count toward the goal and may schedule the next step;
@@ -471,9 +539,12 @@ def after_platform_turn(conversation_id: str, *, generation_id: str, status: str
     still counts, so the card reads "Done · Turn 3 of 3". A provider limit
     with a reset time makes the goal wait instead (``error_text``). A goal
     that looks done and has a check runs its check now instead of a next
-    turn (B3).
+    turn (B3). With ``answered_later`` the turn waits for its agents: the
+    answer that comes when they end is the goal's step (``after_agents_ended``).
+    So it is while chats it started or messaged still owe it an answer (5.5.2).
     """
-    from row_bot import goals
+    from row_bot import goals, linked_conversations
+    answered_later = answered_later or linked_conversations.awaits_answer(conversation_id)
     if goal_id:
         try:
             _count_turn_tokens(conversation_id, goal_id)
@@ -489,9 +560,12 @@ def after_platform_turn(conversation_id: str, *, generation_id: str, status: str
                                  assistant_text=assistant_text, model_override=model_ref)
             except Exception:
                 _LOG.exception("Counting the goal's last turn failed for %s", conversation_id)
-        else:
+        elif not answered_later:
             _carry_on(conversation_id, status=status, assistant_text=assistant_text, followup_kind=followup_kind,
                       last_reply=last_reply, depth=followup_depth, used_tools=used_tools)
+        return
+    if status == "completed" and answered_later:
+        discard(conversation_id, "goal")  # A step that was due waits for them too: the person's message came first.
         return
     try:
         if status == "completed":
@@ -593,24 +667,36 @@ def start_goal_check(service: Any, conversation_id: str, goal: dict[str, Any]) -
 
 
 def _after_goal_check(service: Any, conversation_id: str, decision: Any) -> None:
-    if not decision.should_continue or not decision.goal:
-        return
+    if decision.should_continue and decision.goal:
+        _next_goal_turn(service, conversation_id, decision, after="its check",
+                        doing=f" · fixing what {decision.goal.get('check_command')} reported")
+
+
+def after_agents_ended(service: Any, conversation_id: str, decision: Any, *, model_ref: str) -> None:
+    """The answer that came when the turn's agents ended was the goal's step: run its check or its next turn."""
+    if decision.goal and decision.goal.get("check_state") == "pending":
+        start_goal_check(service, conversation_id, decision.goal)
+    elif decision.should_continue and decision.goal:
+        _next_goal_turn(service, conversation_id, decision, after="its agents ended", model_ref=model_ref)
+
+
+def _next_goal_turn(service: Any, conversation_id: str, decision: Any, *, after: str, doing: str = "",
+                    model_ref: str = "") -> None:
     from row_bot import goals
     from row_bot.application.client_platform import _COMMAND_LOCK
 
     goal = decision.goal
-    followup = Followup(kind="goal", prompt=decision.continuation_prompt,
-                        note=f"{goal_note(goal)} · fixing what {goal.get('check_command')} reported",
+    followup = Followup(kind="goal", prompt=decision.continuation_prompt, note=f"{goal_note(goal)}{doing}",
                         goal_id=str(goal.get("id") or ""))
-    # A turn that is still finishing (or one the person started) goes first: the fix turn follows it.
+    # A turn that is still finishing (or one the person started) goes first: this one follows it.
     with _COMMAND_LOCK:
         if service.registry.active(conversation_id):
             schedule(conversation_id, followup)
             return
-        started = start(service, conversation_id, followup)
+        started = start(service, conversation_id, followup, model_ref=model_ref)
     if started is None:
         goals.set_goal_status(str(goal["id"]), "paused",
-                              reason="The goal couldn't continue after its check. Choose a model, then resume it.",
+                              reason=f"The goal couldn't continue after {after}. Choose a model, then resume it.",
                               verdict="paused", expected_revision=int(goal.get("revision") or 0))
 
 
@@ -654,6 +740,98 @@ def continue_goals_after_restart(service: Any) -> int:
     return len(goals_left)
 
 
+COMPUTER_USE_SETUP_NOTE = "Computer use is set up: carrying on"
+COMPUTER_USE_SETUP_PROMPT = (
+    "This is Row-Bot, not the person: Row-Bot restarted to finish setting up computer use, and it is ready "
+    "now. Carry on with the request that needed it.")
+
+
+def chat_waiting_for_setup(service: Any, conversation_id: str = "") -> tuple[str, str]:
+    """The chat to carry on after the restart for computer use, and its latest saved revision now.
+
+    Only a chat whose latest turn needed computer use set up (its step stopped there, or Row-Bot showed the
+    setup card), ended normally (not stopped) and isn't running: *conversation_id* when given, else the last
+    chat whose step stopped there. ("", "") for none.
+    """
+    from row_bot import threads
+    from row_bot.computer_use.service import get_computer_use_service
+
+    computer = get_computer_use_service()
+    conversation_id = conversation_id or computer.waiting_for_setup()
+    if not conversation_id or service.registry.active(conversation_id):
+        return "", ""
+    generation = service.projection.snapshot(conversation_id).get("generation") or {}
+    if generation.get("status") != "completed":
+        return "", ""
+    found = computer.problem(conversation_id)
+    stopped_at_setup = (found is not None and found[0].code.startswith("setup")
+                        and found[1] == str(generation.get("generation_id") or ""))
+    if not stopped_at_setup and not _latest_turn_shows_setup_card(conversation_id):
+        return "", ""  # It never needed setup, or the person wrote again since: theirs to carry on.
+    return conversation_id, threads.get_latest_checkpoint_revision(conversation_id)
+
+
+def _latest_turn_shows_setup_card(conversation_id: str) -> bool:
+    """Whether the chat's latest turn showed computer use's setup card: while it is off, the model offers
+    setup and the computer tool never runs, so no problem is noted for the chat."""
+    from row_bot import threads
+    from row_bot.application.conversation_traces import specialize_tool_result
+    from row_bot.turn_context import is_person_message
+
+    for message in reversed(threads.get_latest_checkpoint_messages(conversation_id)):
+        if is_person_message(message):
+            return False
+        if getattr(message, "type", "") != "tool":
+            continue
+        shown = specialize_tool_result({"name": message.name, "content": message.content})
+        if shown is not None and shown.kind == "computer_use_setup":
+            return True
+    return False
+
+
+def continue_after_computer_use_setup(service: Any) -> str:
+    """After Row-Bot restarted for a macOS permission, the chat that waited for computer use carries on.
+
+    Computer use is checked first, as the setup card's Check does: that is what the restart was for. The
+    chat: once, and only when the person pressed Restart in setup moments ago, it is just as it was then
+    and computer use is ready now. The turn is an ordinary one: Cua's notice, Ask's approvals and every
+    other ask still come first. Returns the chat ("" for none).
+    """
+    from row_bot import threads
+    from row_bot.computer_use import mac_grants
+    from row_bot.computer_use.readiness import ReadinessCode, readiness
+
+    finishing = mac_grants.restarted_to_finish()
+    conversation_id, revision = mac_grants.take_resume()
+    if finishing:
+        _check_computer_use()
+    if not conversation_id:
+        return ""
+    if (not revision or threads.get_latest_checkpoint_revision(conversation_id) != revision
+            or service.registry.active(conversation_id) or pending(conversation_id) is not None):
+        _LOG.info("The chat changed before the restart finished: it doesn't carry on by itself")
+        return ""
+    state = readiness()
+    if state.code not in {ReadinessCode.READY, ReadinessCode.DEGRADED}:
+        _LOG.info("Computer use isn't ready after the restart (%s): the chat waits", state.code.value)
+        return ""
+    receipt = start(service, conversation_id, Followup(
+        kind="setup", prompt=COMPUTER_USE_SETUP_PROMPT, note=COMPUTER_USE_SETUP_NOTE))
+    return conversation_id if receipt is not None else ""
+
+
+def _check_computer_use() -> None:
+    """The setup card's Check, for the person who pressed Restart to finish; the card still has it if this fails."""
+    from row_bot.computer_use.readiness import ReadinessCode, readiness, run_cua_diagnostics
+
+    if readiness().code is not ReadinessCode.DEGRADED:
+        return  # Checked already, or something else is missing: the card says what.
+    try:
+        run_cua_diagnostics()
+    except Exception:
+        _LOG.warning("Computer use couldn't be checked after the restart", exc_info=True)
+
+
 def after_goal_change(service: Any, conversation_id: str, operation: str,
                       goal: dict[str, Any] | None) -> None:
     """Start, resume, pause or end the goal's turns after a goal command."""
@@ -672,6 +850,19 @@ def after_goal_change(service: Any, conversation_id: str, operation: str,
         start_goal_turn(service, conversation_id, goal, initial=operation == "start")
     elif operation in {"pause", "complete", "clear"}:
         discard(conversation_id, "goal")
+
+
+def stop_between_steps(conversation_id: str) -> None:
+    """The person's Stop while no turn runs: a goal between two steps (a provider limit, its check) pauses."""
+    from row_bot import goal_checks, goals
+
+    goal = live_goal(conversation_id)
+    if goal is None or goal["status"] != "active":
+        return
+    goal_checks.stop_conversation(conversation_id)
+    discard(conversation_id, "goal")
+    goals.set_goal_status(str(goal["id"]), "paused", reason="You stopped it.", verdict="paused",
+                          expected_revision=int(goal.get("revision") or 0))
 
 
 def after_approval(conversation_id: str, *, approved: bool) -> None:

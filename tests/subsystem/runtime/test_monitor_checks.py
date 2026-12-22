@@ -137,7 +137,7 @@ def test_local_checks_run_after_start_and_every_15_minutes_without_the_network(p
     health = client_diagnosis.read_system_health()
     ids = {check["id"] for check in health["checks"]}
     assert {"model", "tunnel", "workflows", "knowledge", "dream-cycle", "wiki-vault", "disk",
-            "threads-db", "faiss-index", "documents"} <= ids
+            "threads-db", "memory-index", "documents"} <= ids
     assert not ids & {"ollama", "github", "network", "gmail-oauth", "calendar-oauth", "x-oauth"}
     assert all(check["network"] is False and check["stale"] is False for check in health["checks"])
 
@@ -208,6 +208,30 @@ def test_account_sign_in_checks_follow_the_switch(profile, monkeypatch):
     client_diagnosis.set_hourly_network_checks(True)
     app_module._periodic_oauth_check()
     assert calls == ["accounts", "github"]
+
+
+def test_an_account_that_couldnt_be_reached_is_no_account_issue(profile, monkeypatch):
+    """No network isn't the account's fault: no toast, and the words kept for Settings are plain (T, 18 Dec)."""
+    from row_bot import app as app_module, github_account
+    from row_bot.tools import registry
+
+    def unreachable(*_args, **_kwargs):
+        raise OSError("[WinError 10051] A socket operation was attempted to an unreachable network")
+
+    token = github_account.GitHubToken("fixture-token", "environment", "fp")
+    monkeypatch.setattr(github_account.urllib.request, "urlopen", unreachable)
+    offline = github_account.check_github_token_access(token)
+    assert offline.message == "Row-Bot couldn't reach GitHub. Check your internet connection, then try again."
+    monkeypatch.setattr(github_account, "get_verified_github_account_status", lambda **_options: offline)
+    assert app_module._check_github_account_health() == []
+
+    gmail = SimpleNamespace(is_authenticated=lambda: True,
+                            check_token_health=lambda: ("error", "Token check failed: TransportError"))
+    monkeypatch.setattr(registry, "is_enabled", lambda name: name == "gmail")
+    monkeypatch.setattr(registry, "get_tool", lambda _name: gmail)
+    assert app_module._check_oauth_tokens() == []
+    gmail.check_token_health = lambda: ("expired", "Sign in again")
+    assert len(app_module._check_oauth_tokens()) == 1, "a sign-in that ran out is still said"
 
 
 def test_a_channel_started_or_stopped_is_checked_again_now(profile, monkeypatch):

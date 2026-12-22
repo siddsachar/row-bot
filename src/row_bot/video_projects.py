@@ -49,8 +49,10 @@ import uuid
 import wave
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any, Literal
+
+from row_bot import file_replace
 
 logger = logging.getLogger(__name__)
 
@@ -101,6 +103,8 @@ RECIPES: dict[str, dict[str, Any]] = {
 EXPORTS = SHAPES + ("gif",)
 _FOLDER = "video-projects"
 _LOCK = threading.RLock()
+# Exports asked for whose edit isn't saved with the version yet: (project, version number, shape).
+_EXPORTS_STARTING: set[tuple[str, int, str]] = set()
 
 
 class ProjectError(ValueError):
@@ -166,6 +170,8 @@ class Version:
     exports: dict[str, str] = field(default_factory=dict)
     # Why an export in a shape didn't come out (shape -> words): it used to fail and say nothing (R5).
     export_problems: dict[str, str] = field(default_factory=dict)
+    # The same for the person, in the Video panel: plain words, never a path or a program's own text.
+    export_reasons: dict[str, str] = field(default_factory=dict)
     # Use the brand kit (its colour, captions, logo, intro and outro).
     brand: bool = True
     # This video's own voice and speed for its lines ("" and 0: the brand kit's).
@@ -238,7 +244,7 @@ def _save(project: Project) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     partial = path.with_name(f"{path.name}.{os.getpid()}.{uuid.uuid4().hex[:6]}.part")
     partial.write_text(json.dumps(asdict(project)), encoding="utf-8", newline="\n")
-    os.replace(partial, path)
+    file_replace.replace(partial, path)
 
 
 def _scene_from(data: dict[str, Any]) -> Scene:
@@ -288,6 +294,8 @@ def _load(path: Path) -> Project | None:
                          if key in EXPORTS},
                 export_problems={str(key): str(value)[:300]
                                  for key, value in (item.get("export_problems") or {}).items() if key in EXPORTS},
+                export_reasons={str(key): str(value)[:300]
+                                for key, value in (item.get("export_reasons") or {}).items() if key in EXPORTS},
                 edit_id=str(item.get("edit_id") or ""), problem=str(item.get("problem") or ""),
                 logline=str(item.get("logline") or ""),
                 cast={str(key): str(value) for key, value in (item.get("cast") or {}).items()},
@@ -996,6 +1004,22 @@ def _update(project: Project, number: int, **changes: Any) -> None:
         _save(fresh)
 
 
+def _set_export(project: Project, number: int, shape: str, *, edit_id: str = "", problem: str = "",
+                reason: str = "") -> None:
+    """One shape's export, its problem (and the *reason* the person reads), or neither; the other shapes' stay, also when two end at once."""
+    with _LOCK:
+        fresh = get(project.project_id, project.conversation_id)
+        version = fresh.version(number) if fresh is not None else None
+        if version is None:
+            return
+        exports = {key: value for key, value in version.exports.items() if key != shape}
+        problems = {key: value for key, value in version.export_problems.items() if key != shape}
+        reasons = {key: value for key, value in version.export_reasons.items() if key != shape}
+        _update(project, number, exports={**exports, shape: edit_id} if edit_id else exports,
+                export_problems={**problems, shape: problem} if problem else problems,
+                export_reasons={**reasons, shape: reason} if reason else reasons)
+
+
 def narrator(version: Version) -> tuple[str, float]:
     """The voice and speed a version's lines are said in: its own, else the brand kit's."""
     from row_bot import video_brand
@@ -1046,7 +1070,8 @@ def _says_lines(version: Version) -> bool:
 
 
 def export(project: Project, shape: str, number: int | None = None, *, download: bool = False) -> Version:
-    """The same version in another shape, or as a GIF, in the background (a made version's export)."""
+    """The same version in another shape, or as a GIF, in the background (a made version's export). One being made
+    isn't made again."""
     project = get(project.project_id, project.conversation_id) or project
     version = project.version(number)
     if version is None:
@@ -1058,11 +1083,29 @@ def export(project: Project, shape: str, number: int | None = None, *, download:
     made = video_edits.get(version.edit_id) if version.edit_id else None
     if made is None or made.status != "saved":
         raise ProjectError("Make this version first: its exports come from it.")
-    if shape in version.export_problems or shape in version.exports:  # Made again: the last one's gone.
-        _update(project, version.number,
-                exports={key: value for key, value in version.exports.items() if key != shape},
-                export_problems={key: value for key, value in version.export_problems.items() if key != shape})
+    starting = (project.project_id, version.number, shape)
+    with _LOCK:
         version = (get(project.project_id, project.conversation_id) or project).version(version.number) or version
+        last = video_edits.get(version.exports.get(shape, ""))
+        if starting in _EXPORTS_STARTING or (last is not None and last.active):
+            return version
+        _EXPORTS_STARTING.add(starting)
+        _set_export(project, version.number, shape)  # Made again: the last one's gone.
+    try:
+        _start_export(project, version, made, shape, download)
+    except ValueError as error:  # A GIF's video that can't be found: said like any other shape's problem.
+        _EXPORTS_STARTING.discard(starting)
+        _set_export(project, version.number, shape, problem=str(error)[:300], reason=GIF_REASON)
+    except BaseException:
+        _EXPORTS_STARTING.discard(starting)
+        raise
+    return project.version(version.number) or version
+
+
+def _start_export(project: Project, version: Version, made: Any, shape: str, download: bool) -> None:
+    from row_bot import video_edits
+
+    starting = (project.project_id, version.number, shape)
     if shape == "gif":
         from row_bot.media_sources import resolve
 
@@ -1071,13 +1114,16 @@ def export(project: Project, shape: str, number: int | None = None, *, download:
                                                                                project.conversation_id),
             output_name=_file_name(project.title, ".gif"), download=download, gif=True,
             role="draft", output_id=project.project_id, version=version.number))
-        _update(project, version.number, exports={**version.exports, shape: edit.edit_id})
+        _set_export(project, version.number, shape, edit_id=edit.edit_id)
+        _EXPORTS_STARTING.discard(starting)
     else:
-        thread = threading.Thread(target=_make, args=(project.project_id, project.conversation_id, version.number,
-                                                      download, shape), daemon=True,
-                                  name=f"row-bot-{project.project_id}-{shape}")
-        thread.start()
-    return project.version(version.number) or version
+        def run() -> None:
+            try:
+                _make(project.project_id, project.conversation_id, version.number, download, shape)
+            finally:
+                _EXPORTS_STARTING.discard(starting)
+
+        threading.Thread(target=run, daemon=True, name=f"row-bot-{project.project_id}-{shape}").start()
 
 
 def make(project: Project, number: int | None = None, *, download: bool = False) -> Version:
@@ -1145,7 +1191,8 @@ def _free_old_videos(project: Project, making: int) -> None:
                 logger.debug("An old video draft was already gone", exc_info=True)
     for item in others:
         if _video(item.edit_id) in removed:
-            _update(project, item.number, status="", edit_id="", exports={}, export_problems={}, problem=NOT_KEPT)
+            _update(project, item.number, status="", edit_id="", exports={}, export_problems={}, export_reasons={},
+                    problem=NOT_KEPT)
         elif any(_video(edit_id) in removed for edit_id in item.exports.values()):
             _update(project, item.number, exports={shape: edit_id for shape, edit_id in item.exports.items()
                                                    if _video(edit_id) not in removed})
@@ -1286,6 +1333,24 @@ def refused_words(refused: list[tuple[int, str]]) -> str:
             "this video to read it. To ask the person, change the video again with those scenes.")
 
 
+EXPORT_REASON = "Something went wrong. Try again."
+GIF_REASON = "The video it's made from can't be found. Make this version again first."
+SOUND_REASON = "A voice, music or sound file in it can't be found or read any more."
+
+
+def _footage_reason(missing: list[tuple[int, str]], refused: list[tuple[int, str]]) -> str:
+    """``missing_words`` and ``refused_words`` for the person: a file by its name alone, never where it is."""
+    def shown(scenes: list[tuple[int, str]]) -> str:
+        names = [(number, PureWindowsPath(source)) for number, source in scenes[:5]]
+        return ", ".join(f"scene {number}" + (f" ({name.name})" if name.suffix else "") for number, name in names) + (
+            f" and {len(scenes) - 5} more" if len(scenes) > 5 else "")
+
+    return " ".join(words for words in (
+        missing and f"Footage can't be found: {shown(missing)}. Put it back and try again, or give it other footage.",
+        refused and f"Row-Bot isn't allowed to read the footage of {shown(refused)}. Ask it in the chat to use that "
+                    "file again.") if words)
+
+
 def scene_footage(source: str, ref: str) -> Any:
     """What the finished check knows of a scene's footage beyond its cut (``video_check.Footage``): what its
     recording logged being done, and the character or style its file is tagged with in Library › Media."""
@@ -1313,6 +1378,7 @@ def _make(project_id: str, conversation_id: str, number: int, download: bool, sh
     version = project.version(number) if project is not None else None
     if project is None or version is None:
         return
+    reason = ""
     try:
         narrated = narrator(version)
         for scene in needs_voice(version):  # Each line in its speaker's voice, with the person's pronunciations.
@@ -1333,6 +1399,7 @@ def _make(project_id: str, conversation_id: str, number: int, download: bool, sh
             _update(project, number, scenes=version.scenes, status="rendering")
         found, missing, refused = footage(project, version)
         if missing or refused:
+            reason = _footage_reason(missing, refused)
             raise SourceError(" ".join(words for words in (missing and missing_words(missing),
                                                            refused and refused_words(refused)) if words))
         used = {scene.source for scene in version.scenes if scene.source}
@@ -1397,23 +1464,26 @@ def _make(project_id: str, conversation_id: str, number: int, download: bool, sh
             conversation_id=conversation_id, kind="video", sources=media, steps=steps,
             output_name=_file_name(project.title, ".mp4", shape.replace(":", "x")),
             download=download, sounds=sounds, check=True,
+            silent=not (version.voice_lines or version.narration or version.music
+                        or any(scene.effects for scene in version.scenes)),
             footage=[known.get(scene.source, Footage()) for scene in version.scenes],
             role="draft", output_id=project.project_id, version=number, scene_cache=scene_cache(project),
             score=(version.music_mood or kit.music_mood) if fitted else "", on_beat=version.on_beat,
             loudness=kit.loudness if version.brand else None, covers=covers,
         ))
         if shape:
-            fresh = get(project_id, conversation_id)
-            current = fresh.version(number) if fresh else None
-            _update(project, number, exports={**(current.exports if current else {}), shape: edit.edit_id})
+            _set_export(project, number, shape, edit_id=edit.edit_id)
         else:
             _update(project, number, status="rendering", edit_id=edit.edit_id)
     except (SourceError, ValueError) as error:
-        _record_failure(project_id, conversation_id, number, shape, str(error)[:300])
+        reason = reason or (str(error) if isinstance(error, sound.SoundError)
+                            else SOUND_REASON if isinstance(error, SourceError) else EXPORT_REASON)
+        _record_failure(project_id, conversation_id, number, shape, str(error)[:300], reason[:300])
         logger.info("A video project's video couldn't be made: %s", error)
     except Exception:
         logger.warning("A video project's video couldn't be made", exc_info=True)
-        _record_failure(project_id, conversation_id, number, shape, "Something went wrong while making the video.")
+        _record_failure(project_id, conversation_id, number, shape, "Something went wrong while making the video.",
+                        EXPORT_REASON)
 
 
 def caption_words(project: Project, version: Version, sounds: dict[str, tuple[Any, bytes, str]],
@@ -1512,16 +1582,16 @@ def scene_cache(project: Project) -> Path:
     return _path(project.conversation_id, project.project_id).with_name(f"{project.project_id}-scenes")
 
 
-def _record_failure(project_id: str, conversation_id: str, number: int, shape: str, words: str) -> None:
-    """A version's video that didn't come out says why; so does an export in another shape (R5)."""
+def _record_failure(project_id: str, conversation_id: str, number: int, shape: str, words: str, reason: str) -> None:
+    """A version's video that didn't come out says why; so does an export in another shape (R5), with the *reason*
+    its row in the Video panel shows."""
     project = get(project_id, conversation_id)
     if project is None:
         return
     if not shape:
         _update(project, number, status="failed", problem=words)
         return
-    current = project.version(number)
-    _update(project, number, export_problems={**(current.export_problems if current else {}), shape: words})
+    _set_export(project, number, shape, problem=words, reason=reason)
 
 
 # ── Reading ─────────────────────────────────────────────────────────────────
@@ -1576,6 +1646,10 @@ def view(project: Project, number: int | None = None) -> dict[str, Any]:
     from row_bot import video_edits
 
     version = project.version(number) or project.latest
+    # Exports asked for a moment ago, before their edit is saved. Read first, then what is saved: one that moved on
+    # in between is in the second.
+    starting = [shape for shape in EXPORTS if (project.project_id, version.number, shape) in _EXPORTS_STARTING]
+    saved = (get(project.project_id, project.conversation_id) or project).version(version.number) or version
     edit = video_edits.get(version.edit_id) if version.edit_id else None
     marks = list(edit.marks) if edit is not None and len(edit.marks) == len(version.scenes) + 1 else []
     makes = list(edit.scene_makes) if edit is not None and len(edit.scene_makes) == len(version.scenes) else []
@@ -1635,7 +1709,10 @@ def view(project: Project, number: int | None = None) -> dict[str, Any]:
                       if marks and edit is not None and edit.status == "saved" else [])],
         "review_sheet": edit.sheet if edit is not None and _status(version, edit) == "made" else "",
         "exports": [{"shape": shape, "edit": video_edits.view(found)} for shape in EXPORTS
-                    if (found := video_edits.get(version.exports.get(shape, ""))) is not None],
+                    if (found := video_edits.get(saved.exports.get(shape, ""))) is not None],
+        "exports_starting": starting,
+        "export_problems": [{"shape": shape, "reason": saved.export_reasons.get(shape) or EXPORT_REASON}
+                            for shape in EXPORTS if shape in saved.export_problems],
         # Its publish kit, when the person named a platform (C10); None none.
         "publish": {key: value for key, value in version.publish.items() if key != "thumbnail_from"} or None,
     }
@@ -1682,7 +1759,7 @@ def scene_frame(project: Project, scene_id: str, number: int | None = None) -> b
     kept.parent.mkdir(parents=True, exist_ok=True)
     partial = kept.with_name(f"{kept.name}.{uuid.uuid4().hex[:6]}.part")
     partial.write_bytes(frame)
-    os.replace(partial, kept)
+    file_replace.replace(partial, kept)
     return frame
 
 

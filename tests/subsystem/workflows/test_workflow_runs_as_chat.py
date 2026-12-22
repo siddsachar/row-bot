@@ -48,14 +48,14 @@ def reply(text: str, *before):
     return (*before, CheckpointCommit((AIMessage(content=text, id=native_id),), native_id), ("done", text))
 
 
-def posted(label: str = "posted", approval: str = ""):
+def posted(label: str = "posted", approval: str = "", link: str = POST_LINK):
     """A turn whose x_post call went through: its call, X's answer and the reply, as the chat saves them;
     ``approval`` is the line an approved call's result opens with."""
     call_id = fixture_id(label + ":call")
     call = AIMessage(content="", id=fixture_id(label + ":call-message"),
                      tool_calls=[{"name": "x_post", "args": {"account": "@row_bot_ai", "text": POST_TEXT},
                                   "id": call_id}])
-    result = ToolMessage(content=f"{approval}Posted on X as @row_bot_ai: {POST_LINK}", name="x_post",
+    result = ToolMessage(content=f"{approval}Posted on X as @row_bot_ai: {link}", name="x_post",
                          tool_call_id=call_id, id=fixture_id(label + ":result"))
     final = AIMessage(content="Posted.", id=fixture_id(label + ":assistant"))
     return (CheckpointCommit((call, result, final), final.id), ("done", "Posted."))
@@ -157,27 +157,155 @@ def test_a_runs_notice_quotes_its_answer_not_the_line_it_opened_with(workflows, 
     assert (done["status"], done["notice"]) == ("completed", answer)
 
 
-def test_a_runs_channels_get_its_answer_not_the_lines_it_worked_through(workflows, platform, monkeypatch):  # noqa: F811
-    """F4: the delivered message opened with "Let me take a look at what's in the inbox." and each step's line,
-    and the replies it drafted were cut off when it kept its notes for the next run after writing them."""
+def _inbox_run(*steps):
+    """An inbox run (F4): it opens with a progress line, reads a file, then writes *steps* (words, or keeping its
+    notes for the next run)."""
     from row_bot.agent import ToolCallPayload
-    opening = "Let me take a look at what's in the inbox."
-    answer = "Reply to Maya: thanks for waiting, I'm checking order 1042 now."
-    notes = "Notes for the next run are updated."  # Live tokens carry no break between steps.
     read = ToolCallPayload("Read file", raw_name="workspace_read_file", call_id="read-1")
     keep = ToolCallPayload("Update workflow", raw_name="task_update", call_id="notes-1")
-    fake = Recording(reply(f"{opening}\n\n{answer}\n\n{notes}", ("token", opening), ("tool_call", read),
-                           ("tool_done", {"tool_call_id": "read-1", "name": "Read file"}), ("token", answer),
-                           ("tool_call", keep), ("tool_done", {"tool_call_id": "notes-1", "name": "Update workflow"}),
-                           ("token", notes)))
+    events = []
+    for step in steps:
+        events += ([("tool_call", keep), ("tool_done", {"tool_call_id": "notes-1", "name": "Update workflow"})]
+                   if step is KEEP else [("token", step)])
+    words = [step for step in steps if step is not KEEP]
+    return Recording(reply("\n\n".join([INBOX_OPENING, *words]), ("token", INBOX_OPENING), ("tool_call", read),
+                           ("tool_done", {"tool_call_id": "read-1", "name": "Read file"}), *events))
+
+
+KEEP = object()  # The run keeps its notes for the next run (task_update).
+INBOX_OPENING = "Let me take a look at what's in the inbox."
+INBOX_ANSWER = "Reply to Maya: thanks for waiting, I'm checking order 1042 now."
+
+
+def test_a_runs_channels_get_its_answer_not_the_lines_it_worked_through(workflows, platform, monkeypatch):  # noqa: F811
+    """F4: the delivered message opened with "Let me take a look at what's in the inbox." and each step's line.
+    Told to keep its notes first and end with its result, the run's notice is that result."""
+    notes = "Keeping the notes for the next run."  # Live tokens carry no break between steps.
     delivered: list[str] = []
     monkeypatch.setattr(workflows, "_deliver_to_channels", lambda task, text, **_: (delivered.append(text), ("", ""))[1])
     task = create(workflows, "Draft replies to the inbox.", name="Email replies")
 
+    done = run(workflows, platform, _inbox_run(notes, KEEP, INBOX_ANSWER), task)
+
+    assert (done["status"], done["notice"]) == ("completed", INBOX_ANSWER)
+    assert delivered == [f"Finished · nothing was posted or sent\n\n{notes}\n\n{INBOX_ANSWER}"]
+
+
+def test_a_run_that_keeps_its_notes_after_its_answer_is_noticed_by_what_it_wrote_last(workflows, platform):  # noqa: F811
+    """The trade-off of the rule: a run that still writes its answer before keeping its notes (F4's order) and a
+    line after them is noticed by that line, what it wrote last; it's told the other order."""
+    notes = "Notes for the next run are updated."
+    task = create(workflows, "Draft replies to the inbox.", name="Email replies")
+
+    done = run(workflows, platform, _inbox_run(INBOX_ANSWER, KEEP, notes), task)
+
+    assert (done["status"], done["notice"]) == ("completed", notes)
+
+
+def test_a_run_that_keeps_its_notes_after_its_answer_and_stops_is_noticed_by_its_answer(workflows, platform):  # noqa: F811
+    task = create(workflows, "Draft replies to the inbox.", name="Email replies")
+
+    done = run(workflows, platform, _inbox_run(INBOX_ANSWER, KEEP), task)
+
+    assert (done["status"], done["notice"]) == ("completed", INBOX_ANSWER)
+
+
+VERIFIED = "Verified. The file is correct. Now I'll update the task notes for the next run."
+
+
+def _receipts_run(*before_check):
+    """A receipts run as the launch clips saw it (14 Dec): it saves the CSV, says what it found, reads the file
+    back, says it's right and that it will keep its notes, then keeps them and stops."""
+    from row_bot.agent import ToolCallPayload
+    write = ToolCallPayload("Write file", raw_name="workspace_write_file", call_id="write-1")
+    check = ToolCallPayload("Read file", raw_name="workspace_read_file", call_id="read-1")
+    keep = ToolCallPayload("Update workflow", raw_name="task_update", call_id="notes-1")
+    call = AIMessage(content="", id=fixture_id("receipts:call"), tool_calls=[
+        {"name": "workspace_write_file", "args": {"file_path": "receipts-2026-12.csv"}, "id": "write-1"}])
+    saved = ToolMessage(content="Saved receipts-2026-12.csv in the workspace (~/Row-Bot/receipts-2026-12.csv).",
+                        name="workspace_write_file", tool_call_id="write-1", id=fixture_id("receipts:saved"))
+    final = AIMessage(content=VERIFIED, id=fixture_id("receipts:assistant"))
+    return (("tool_call", write), ("tool_done", {"tool_call_id": "write-1", "name": "Write file"}), *before_check,
+            ("tool_call", check), ("tool_done", {"tool_call_id": "read-1", "name": "Read file"}), ("token", VERIFIED),
+            ("tool_call", keep), ("tool_done", {"tool_call_id": "notes-1", "name": "Update workflow"}),
+            CheckpointCommit((call, saved, final), final.id), ("done", VERIFIED))
+
+
+def test_a_runs_notice_is_its_result_not_the_line_saying_it_will_keep_its_notes(workflows, platform):  # noqa: F811
+    """Launch clips, 14 Dec: the "Nightly receipts" notice was "Verified. … Now I'll update the task notes for the
+    next run.", the line before its notes, not what the run found."""
+    result = "December total: 312.40 across 14 receipts, in receipts-2026-12.csv."
+    fake = Recording(_receipts_run(("token", result)))
+    task = create(workflows, "Total this month's receipts into a CSV.", name="Nightly receipts")
+
     done = run(workflows, platform, fake, task)
 
-    assert (done["status"], done["notice"]) == ("completed", answer)
-    assert delivered == [f"Finished · nothing was posted or sent\n\n{answer}\n\n{notes}"]
+    assert (done["status"], done["notice"]) == ("completed", result)
+
+
+def test_a_run_that_only_says_what_it_does_next_is_noticed_by_the_files_it_saved(workflows, platform):  # noqa: F811
+    fake = Recording(_receipts_run())
+    task = create(workflows, "Total this month's receipts into a CSV.", name="Nightly receipts")
+
+    done = run(workflows, platform, fake, task)
+
+    assert (done["status"], done["notice"]) == ("completed", "Finished: saved receipts-2026-12.csv.")
+
+
+@pytest.mark.parametrize("progress,result,notice", [
+    # Both "Nightly receipts" runs in the launch clips (14 Dec).
+    (VERIFIED, "Added 3 new receipts; your December total so far is **$52.10**.",
+     "Added 3 new receipts; your December total so far is $52.10."),
+    ("Updating the task notes for the next run.", "Added 3 new receipts; your December total so far is **$52.10**.",
+     "Added 3 new receipts; your December total so far is $52.10."),
+    ("", "Added 3 new receipts; your December total so far is $52.10.",  # As it's told: notes, then the result.
+     "Added 3 new receipts; your December total so far is $52.10."),
+    ("Geprüft. Jetzt halte ich die Notizen für den nächsten Lauf fest.",
+     "3 neue Belege; deine Dezember-Summe liegt bei 52,10 $.", "3 neue Belege; deine Dezember-Summe liegt bei 52,10 $."),
+])
+def test_a_runs_notice_is_the_result_it_writes_after_keeping_its_notes(  # noqa: F811
+        workflows, platform, progress, result, notice):  # noqa: F811
+    """A run said what it would do next with its task_update call and wrote the result after it: the notice is
+    that result, whatever the words."""
+    from row_bot.agent import ToolCallPayload
+    keep = ToolCallPayload("Update workflow", raw_name="task_update", call_id="notes-1")
+    call = AIMessage(content=progress, id=fixture_id("receipts:notes"), tool_calls=[
+        {"name": "task_update", "args": {"notes": "Receipts up to 14 Dec."}, "id": "notes-1"}])
+    kept = ToolMessage(content="Updated task. Notes: 22 characters kept", name="task_update",
+                       tool_call_id="notes-1", id=fixture_id("receipts:kept"))
+    final = AIMessage(content=result, id=fixture_id("receipts:result"))
+    fake = Recording(((("token", progress),) if progress else ()) + (("tool_call", keep),
+                      ("tool_done", {"tool_call_id": "notes-1", "name": "Update workflow"}), ("token", result),
+                      CheckpointCommit((call, kept, final), final.id), ("done", result)))
+    task = create(workflows, "Total this month's receipts into a CSV.", name="Nightly receipts")
+
+    done = run(workflows, platform, fake, task)
+
+    assert (done["status"], done["notice"]) == ("completed", notice)
+
+
+def test_a_result_after_the_notes_that_mentions_what_comes_next_is_still_the_notice(workflows, platform):  # noqa: F811
+    """qwen3.8:27b, 15 Dec: an inbox run saved replies.md, kept its notes, then wrote its result, which ends on a
+    drafted reply that says "I'll send"; its notice was "Finished: saved replies.md.", not that result."""
+    from row_bot.agent import ToolCallPayload
+    result = ("Done — I drafted short replies to both inbox emails and saved them in replies.md.\n\n- **Maya (Order "
+              "1042):** told her I'm locating it.\n- **Tom (Invoice copy):** Confirmed I'll send last month's invoice.")
+    write = ToolCallPayload("Write file", raw_name="workspace_write_file", call_id="write-1")
+    keep = ToolCallPayload("Update workflow", raw_name="task_update", call_id="notes-1")
+    call = AIMessage(content="", id=fixture_id("inbox:call"), tool_calls=[
+        {"name": "workspace_write_file", "args": {"file_path": "replies.md"}, "id": "write-1"}])
+    saved = ToolMessage(content="Saved replies.md in the workspace (~/Row-Bot/replies.md).",
+                        name="workspace_write_file", tool_call_id="write-1", id=fixture_id("inbox:saved"))
+    final = AIMessage(content=result, id=fixture_id("inbox:result"))
+    fake = Recording((("tool_call", write), ("tool_done", {"tool_call_id": "write-1", "name": "Write file"}),
+                      ("tool_call", keep), ("tool_done", {"tool_call_id": "notes-1", "name": "Update workflow"}),
+                      ("token", result), CheckpointCommit((call, saved, final), final.id), ("done", result)))
+    task = create(workflows, "Draft replies to the inbox.", name="Email replies")
+
+    done = run(workflows, platform, fake, task)
+
+    assert (done["status"], done["notice"]) == (
+        "completed", "Done — I drafted short replies to both inbox emails and saved them in replies.md.")
 
 
 @pytest.mark.parametrize("heading", ["## Meetings & schedule", "**Meetings & schedule**"])
@@ -190,6 +318,31 @@ def test_a_runs_notice_skips_an_answer_that_opens_with_a_heading(workflows, plat
     done = run(workflows, platform, fake, task)
 
     assert (done["status"], done["notice"]) == ("completed", said)
+
+
+@pytest.mark.parametrize(("answer", "notice"), [
+    # qwen3.8:27b, 15 Dec: the total was after the table, and the notice stopped at the colon.
+    ("Done — I added all three receipts to receipts-2026-12.csv:\n\n| Date | Shop | Amount |\n|------|------|------|\n"
+     "| Dec 3 | Green Leaf Grocer | 10.60 |\n\nYour December total so far: **35.50**.",
+     "Done — I added all three receipts to receipts-2026-12.csv: Your December total so far: 35.50."),
+    ("Saved the summary:\n\n## Totals\n\n```csv\nshop,amount\n```\n\n- **Spent:** 35.50 this month.",
+     "Saved the summary: Spent: 35.50 this month."),
+    ("Here's the table:\n\n| Shop | Amount |\n|---|---|\n| Corner Cafe | 8.40 |", "Here's the table:"),
+    # qwen3.8:27b, 15 Dec: a bold last line is what was said, not a section's title; a bold line over a table is.
+    ("Done. I created receipts-2026-12.csv with all of them:\n\n| Date | Amount |\n|---|---|\n| 3 Dec | 10.60 |\n\n"
+     "**Your December total so far: 35.50**", "Done. I created receipts-2026-12.csv with all of them: Your December total "
+     "so far: 35.50"),
+    ("Done, all three:\n\n**receipts-2026-12.csv**\n| Date | Amount |\n|---|---|\n\n**Total: 35.50** across 3 receipts.",
+     "Done, all three: Total: 35.50 across 3 receipts."),
+])
+def test_a_runs_notice_that_ends_with_a_colon_goes_on_with_its_next_line_of_prose(  # noqa: F811
+        workflows, platform, answer, notice):  # noqa: F811
+    fake = Recording(reply(answer, ("token", answer)))
+    task = create(workflows, "Total this month's receipts into a CSV.", name="Nightly receipts")
+
+    done = run(workflows, platform, fake, task)
+
+    assert (done["status"], done["notice"]) == ("completed", notice)
 
 
 @pytest.mark.parametrize(("answer", "notice"), [
@@ -206,6 +359,38 @@ def test_a_runs_notice_is_plain_text_without_a_list_marker_or_emphasis(workflows
     done = run(workflows, platform, fake, task)
 
     assert (done["status"], done["notice"]) == ("completed", notice)
+
+
+@pytest.mark.parametrize("result", ["{link}", "{link}.", "done (see {link})"])
+def test_an_outside_actions_link_keeps_the_brackets_in_its_address(workflows, platform, result):  # noqa: F811
+    link = "https://en.wikipedia.org/wiki/ISBN_(identifier)"
+    task = create(workflows)
+
+    done = run(workflows, platform, Recording(posted(link=result.format(link=link))), task)
+
+    assert json.loads(done["actions_json"])[0]["link"] == link
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_a_turn_that_ends_at_once_still_says_what_the_run_did_and_is_never_tried_again(workflows, platform, monkeypatch,  # noqa: F811
+                                                                                       fails):
+    """The turn is over before the run's start has returned: what it posted is known, so a failure posts nothing twice."""
+    turn = posted()
+    fake = Recording((turn[0], ("error", "The provider closed the connection.")) if fails else turn)
+    start = platform._start
+
+    def ended_first(*args, **kwargs):
+        receipt = start(*args, **kwargs)
+        assert platform.registry.get(receipt["execution_id"]).producer_done.wait(10)
+        return receipt
+
+    monkeypatch.setattr(platform, "_start", ended_first)
+
+    done = run(workflows, platform, fake, create(workflows))
+
+    assert done["status"] == ("failed" if fails else "completed")
+    assert json.loads(done["actions_json"])[0]["link"] == POST_LINK
+    assert len(fake.prompts) == 1
 
 
 def test_a_post_asks_on_its_full_card_and_the_run_ends_with_the_posts_link(workflows, platform):  # noqa: F811
@@ -334,6 +519,63 @@ def test_a_passing_failure_tries_again_but_never_after_something_went_out(workfl
     done = run(workflows, platform, fake, create(workflows, name="Posts once"))
     assert done["status"] == "failed"
     assert len(fake.calls) == 1, "a turn that already posted is never run again"
+
+
+def test_a_run_whose_model_isnt_signed_in_ends_at_once_in_plain_words(workflows, platform, monkeypatch):  # noqa: F811
+    """Trying again can't help until the person signs in (N17: three tries over 2.5 minutes)."""
+    from row_bot.providers import codex
+    from row_bot.providers.runtime import require_signed_in
+
+    monkeypatch.setattr(codex, "codex_runtime_available", lambda: False)
+
+    class SignedOut(Recording):
+        def stream(self, text, *_args, **_kwargs):
+            self.prompts.append(text)
+            require_signed_in("codex")
+            yield
+
+    fake = SignedOut()
+    done = run(workflows, platform, fake, create(workflows))
+
+    assert (done["status"], len(fake.prompts)) == ("failed", 1)
+    assert done["notice"] == ("The run didn't finish: ChatGPT isn't signed in. Sign in again in Settings › Models, "
+                              "then try again.")
+    generation = platform.snapshot(done["thread_id"])["generation"]
+    assert generation["failure_reason"] == "Sign in to ChatGPT again.", "a reload offers the sign-in, not Resume"
+
+
+def test_a_run_waiting_to_try_again_says_so_in_its_chat_and_its_panel_until_it_does(  # noqa: F811
+        workflows, platform, monkeypatch):
+    from row_bot import workflow_turns
+    from row_bot.application.client_platform import settle_background
+    from row_bot.task_views import list_saved_tasks
+    waiting: list = []
+    monkeypatch.setattr(workflow_turns, "_later", lambda _seconds, act: waiting.append(act))
+    task = create(workflows)
+    fake = Recording((("error", "The provider is busy."),), reply("Done on the second try."))
+
+    def settled() -> None:
+        for handle in platform.registry.active(thread_id):
+            assert handle.producer_done.wait(10)
+        assert settle_background(10)
+
+    def line() -> dict:
+        return next(row for row in platform.snapshot(thread_id)["rows"] if row.get("note") == "continuation")
+
+    def panel():
+        return next(item for item in list_saved_tasks().items if item.id == task["id"]).active_run
+
+    monkeypatch.setitem(globals(), "settle", lambda *_args: None)  # The run is still going.
+    thread_id = run(workflows, platform, fake, task)["thread_id"]
+    settled()
+    assert line()["run_retry"] == "Trying again in 30 seconds: The provider is busy."
+    assert "run_failure" not in line() and panel().retrying is True
+
+    [again] = waiting
+    again()
+    settled()
+    assert line().get("run_retry") is None and panel() is None
+    assert latest(workflows, task["id"])["status"] == "completed"
 
 
 def test_a_run_whose_turn_cannot_start_ends_failed_with_a_reason(workflows, platform, monkeypatch):  # noqa: F811

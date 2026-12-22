@@ -199,17 +199,17 @@ def test_google_and_x_sign_ins_move_into_the_keychain_once_verified_and_read_as_
     assert not any(secret in json.dumps(ways) for secret in (*SIGN_IN_SECRETS, *KEYS.values()))
 
 
-def test_gmail_and_calendar_signed_in_apart_before_3_12_are_never_merged_and_google_asks_for_a_new_sign_in(v5):
+def test_gmail_and_calendar_signed_in_apart_before_3_12_are_never_merged_and_gmail_keeps_working(v5):
     """A folder whose Gmail and Calendar each signed in on their own (before 3.12), which 5.0.0 kept as two
-    grants: Gmail's moves, Calendar's file is never deleted, and Google reads as needing a new sign-in."""
+    grants: Gmail's moves and keeps working (a Gmail-only grant, G1), and Calendar's file is never deleted."""
     calendar = v5.root / "calendar/token.json"
     own = {**json.loads(calendar.read_text(encoding="utf-8")), "refresh_token": "fixture-calendar-refresh-token"}
     calendar.write_text(json.dumps(own), encoding="utf-8")
     assert account_tokens.migrate() == {"migrated": 3, "kept": 1}
     assert json.loads(calendar.read_text(encoding="utf-8")) == own and not (v5.root / "gmail/token.json").exists()
     assert account_tokens.read("google")["refresh_token"] == "fixture-google-refresh-token"
-    google = _items("builtin")["Google account"]
-    assert (google["readiness"], google["next_action"]["label"]) == ("needs_sign_in", "Sign in again")
+    assert account_tokens.google_granted() == {"gmail"}
+    assert _items("builtin")["Google account"]["readiness"] == "ready"
 
 
 def test_a_sign_in_the_keychain_cannot_keep_stays_in_its_file_and_keeps_working(v5):

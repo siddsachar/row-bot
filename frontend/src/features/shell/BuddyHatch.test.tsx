@@ -223,7 +223,7 @@ describe('Buddy Hatch explicit controls', () => {
     input.refresh = vi.fn(async () => input.result!);
     render(<BuddyHatch {...input} />);
     fireEvent.click(
-      screen.getByRole('button', { name: 'Refresh Hatch status' }),
+      screen.getByRole('button', { name: 'Check on the new look' }),
     );
     await act(async () => {});
     expect(input.refresh).toHaveBeenCalledExactlyOnceWith('command-one');
@@ -257,7 +257,7 @@ describe('Buddy Hatch explicit controls', () => {
     });
     render(<BuddyHatch {...input} />);
     generateNew();
-    await screen.findByText('Hatch needs attention');
+    await screen.findByText(/couldn’t tell whether the new look started/);
     expect(
       screen.queryByRole('button', { name: 'Confirm Hatch action' }),
     ).not.toBeInTheDocument();

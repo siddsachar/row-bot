@@ -1,5 +1,5 @@
 import json
-import pathlib
+import os
 
 import pytest
 
@@ -37,16 +37,16 @@ def _sharing_violation() -> OSError:
 
 def test_provider_metadata_retries_a_transient_windows_sharing_violation(tmp_path, monkeypatch):
     path = tmp_path / "providers.json"
-    real_replace = pathlib.Path.replace
+    real_replace = os.replace
     attempts = []
 
-    def flaky_replace(self, target):
+    def flaky_replace(source, target):
         attempts.append(target)
         if len(attempts) == 1:
             raise _sharing_violation()
-        return real_replace(self, target)
+        return real_replace(source, target)
 
-    monkeypatch.setattr(pathlib.Path, "replace", flaky_replace)
+    monkeypatch.setattr(os, "replace", flaky_replace)
     monkeypatch.setattr(config.time, "sleep", lambda _seconds: None)
 
     config.write_provider_metadata(path, {"version": 1})
@@ -60,11 +60,11 @@ def test_provider_metadata_raises_other_errors_and_removes_the_temp_file(tmp_pat
     path = tmp_path / "providers.json"
     attempts = []
 
-    def failing_replace(self, target):
+    def failing_replace(source, target):
         attempts.append(target)
         raise PermissionError(13, "Permission denied")
 
-    monkeypatch.setattr(pathlib.Path, "replace", failing_replace)
+    monkeypatch.setattr(os, "replace", failing_replace)
     monkeypatch.setattr(config.time, "sleep", lambda _seconds: None)
 
     with pytest.raises(PermissionError):

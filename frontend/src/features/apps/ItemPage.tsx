@@ -67,7 +67,8 @@ const WAYS: Record<string, string> = {
 /** How an account built into Row-Bot connects: none of them takes a key. */
 const BUILT_IN_ACCOUNTS: Record<string, string> = {
   'builtin:account:google': 'your own Google sign-in',
-  'builtin:account:microsoft': 'your own Microsoft app and sign-in',
+  'builtin:account:microsoft':
+    "Row-Bot's Microsoft app, or your own if you'd rather register one",
   'builtin:account:x': 'your own X app and sign-in',
 };
 
@@ -76,13 +77,14 @@ function builtInLine(id: string, name: string) {
   return `Part of Row-Bot: it works through ${how}.`;
 }
 
-function WayText({ way }: { way: IntegrationWay }) {
+function WayText({ way, purpose }: { way: IntegrationWay; purpose?: string }) {
   const place = usePlace();
   return (
     <span className="app-way-text">
       <strong>{way.name}</strong>
       <small>
         {[
+          purpose ?? '',
           way.method === 'local'
             ? `Runs on ${place.name}`
             : (WAYS[way.method] ?? ''),
@@ -485,6 +487,15 @@ function Detail({
   if (!detail || !entry) return <Skeleton label="Opening details" />;
   const about = detail.about;
   const app = entry.app ? catalog.get(entry.app.id) : undefined;
+  // An app you can both chat through and let Row-Bot work in says which way is which.
+  const isChannel = (way: IntegrationWay) =>
+    way.id.startsWith('builtin:channel:');
+  const purposeOf = (way: IntegrationWay) =>
+    !entry.app || !(about.ways ?? []).some(isChannel)
+      ? undefined
+      : isChannel(way)
+        ? `Chat with Row-Bot from ${entry.app.name}`
+        : `Row-Bot works in ${entry.app.name} for you`;
   // The app its note points to ("For one mailbox, use Outlook").
   const seeAlso = app?.see_also ? catalog.get(app.see_also) : undefined;
   const status = statusOf(entry);
@@ -494,7 +505,11 @@ function Detail({
   const blocking = entry.blockers.find(
     (b) => b.severity === 'blocking' && b.message,
   )?.message;
-  const reason = action.kind === 'fix' ? blocking : undefined;
+  // Its plan can say the same (a package that can't be read), below.
+  const reason =
+    action.kind === 'fix' && blocking !== detail.plan?.unsupported_reason
+      ? blocking
+      : undefined;
   const tryIt = () => {
     const prompt =
       entry.kind === 'skill'
@@ -881,12 +896,12 @@ function Detail({
                 <li key={way.id}>
                   {way.id === entry.id ? (
                     <span className="app-way" aria-current="true">
-                      <WayText way={way} />
+                      <WayText way={way} purpose={purposeOf(way)} />
                       <span className="app-chip">This one</span>
                     </span>
                   ) : (
                     <Link className="app-way" to={idPath('app', way.id)}>
-                      <WayText way={way} />
+                      <WayText way={way} purpose={purposeOf(way)} />
                       {state && (
                         <StatusDot tone={state[0]} label={state[1]} showLabel />
                       )}

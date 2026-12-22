@@ -34,7 +34,7 @@ MODELS = {name: getattr(schemas, name) for name in (
     "BrowserPaneAction", "BrowserSite", "BrowserSitePage", "BrowserSitesClear", "BrowserSitesCleared",
     "BrowserDemoSummary", "BrowserDemoStep", "BrowserDemoView", "BrowserDemoNarration", "BrowserDemoPage",
     "BrowserDemoAlways",
-    "ComputerUseSnapshot", "ComputerUsePreview", "ComputerUseCommand", "ComputerUseReceipt",
+    "ComputerUseSnapshot", "ComputerUsePreview", "ComputerUseCommand", "ComputerUseReceipt", "PresenceEvent",
     "Snapshot", "TranscriptPage", "SubscriptionView",
     "EventPage", "Choices", "HandshakeView", "ApprovalView", "ResourceView", "Acknowledgement",
     "Acknowledged", "Unsubscribed", "UploadRequest", "UploadView", "UploadCompletion", "UploadCancelled",
@@ -57,7 +57,7 @@ MODELS = {name: getattr(schemas, name) for name in (
     "McpRuntimeReviewRequest", "McpRuntimeReview", "McpRuntimeOutcome",
     "McpPolicyPage", "McpPolicyRequest", "McpPolicyReview",
     "McpChatState", "McpChatReviewRequest", "McpChatReview", "McpChatOutcome",
-    "ProblemLink", "AttentionProblem", "AttentionUpdate", "AttentionSnapshot", "MemoryNoticeDismissed", "PendingApproval", "PendingApprovalPage",
+    "ProblemLink", "AttentionProblem", "AttentionUpdate", "AttentionSnapshot", "MemoryNoticeDismissed", "WorkflowFailureDismissed", "PendingApproval", "PendingApprovalPage",
     "ScheduledPost", "ScheduledPostPage", "ScheduledPostCancelled", "ScheduledPostRetry", "ScheduledPostRetried",
     "ScheduledPostEdited", "XPostEdit",
     "RuntimeInstallationSnapshot", "RuntimeInstallationReviewRequest", "RuntimeInstallationReview", "RuntimeInstallationReceipt",
@@ -87,7 +87,7 @@ MODELS = {name: getattr(schemas, name) for name in (
     "InsightsSnapshot", "InsightCommand", "InsightReceipt",
     "LearningSnapshot", "LearningTraining", "LearningDownload", "LearningHardware", "LearningModelSearch", "LearningConversation", "LearningLessonPage", "LearningCommand", "LearningReceipt", "LearningVersionDetails",
     "KnowledgeEditorState", "KnowledgeReviewRequest", "KnowledgeReview", "KnowledgeReceipt",
-    "KnowledgeGraphSnapshot", "BackgroundProcessView", "BackgroundProcessPage", "BackgroundProcessOutput", "RecordingView", "RecordingPage", "VideoEditView", "VideoEditPage", "VideoScene", "VideoSceneWrite", "VideoVersionView", "VideoBrand", "AppearancePreference", "VideoExportView", "RowBotSandboxView", "RowBotSandboxPage", "WatchWorkflowDraft", "WatchView", "WaitView", "WaitPage", "WatchCreate", "WatchControl", "ProactiveAction", "ProactiveMomentView", "ProactiveMomentPage", "ProactiveEvidence", "ProactiveActivityEntry", "ProactiveMomentDetail", "ProactiveFeedback", "ProactiveActivityPage", "ProactiveLevelView", "ProactiveSourceView", "ProactiveKindView", "ProactiveRuleView", "ProactiveSettingsView", "ProactiveSettingsChange", "ProactiveRuleWrite", "ProactiveDraftView", "ProactiveDraftPage", "ProactiveBoundary", "ProactiveBoundaryNoted", "ProactiveKindCounts", "ProactiveDraftSendCard", "ProactiveDraftEdit", "ProactiveDraftSendAnswer", "ProactiveDraftSendOutcome", "ProactivePreviewItem", "ProactivePreviewLevel", "ProactivePreview", "RowBotSandboxCreate", "RowBotSandboxLink", "RowBotSandboxDiagnostics", "RowBotSandboxItem", "RowBotSandboxItems", "RowBotSandboxBring", "RowBotSandboxBrought", "RowBotSandboxKeepRequest", "RowBotSandboxKeepView", "VideoProjectExport", "VideoProjectView", "VideoProjectChange", "VideoProjectRestore", "VideoSceneApproval", "DeliveryView", "DeliveryPage", "PageDecisionView", "PageView", "PagePage", "MediaItem", "MediaPage", "MediaTagsWrite", "MediaTags", "OutputVersionView", "OutputView", "OutputCounts", "OutputPage", "PageTheme", "PageFrameRequest", "PageFrame", "AttachmentFrame", "PageStateWrite", "PageDecisionWrite", "WorkspaceFolderPage", "SandboxJobView", "SandboxJobPage", "SandboxStatusView", "SandboxStartPayload", "LocalAddressGrantView", "LocalAddressPage", "MonitorSnapshot", "MonitorLogs", "SystemDiagnosis", "SystemDiagnosisSettings", "InstallCountSnapshot", "InstallCountChoice", "InstallCountDeletion", "UpdateRelease", "UpdateEngineView", "UpdateHostRequest", "UpdateHostView", "UpdateHeldBack", "UpdateSnapshot", "UpdateCommand", "UpdateReceipt", "MigrationScanRequest", "MigrationSource", "MigrationSources", "MigrationPreviewSummary", "MigrationPreviewItem", "MigrationPreview", "MigrationApplyReviewRequest", "MigrationApplyReview", "MigrationApplyCommand", "MigrationFailedItem", "MigrationApplyReceipt", "OnboardingSnapshot", "OnboardingCommand", "OnboardingReceipt", "LocalRuntimeSnapshot", "LocalModelRuntimeView", "LocalModelInstallRequest", "LocalModelRemoveRequest", "SpeechModelsView", "SpeechModelInstallRequest", "SpeechModelRemoveRequest", "LocalServersSnapshot", "LocalServerConnectRequest", "LocalServerConnection", "ModelTestResult", "ProviderKeyCheckRequest", "ProviderKeyCheck", "DreamRunRequest", "DreamRunReview", "DreamRunCommand", "DreamRunReceipt", "PaymentsLinkView", "PaymentsAllowanceView", "PaymentsRecordView", "PaymentsView", "PaymentsSettingsChange", "PaymentsPause", "PaymentsAllowanceWrite", "PaymentsLinkSignIn",
+    "KnowledgeGraphSnapshot", "BackgroundProcessView", "BackgroundProcessPage", "BackgroundProcessOutput", "RecordingView", "RecordingPage", "VideoEditView", "VideoEditPage", "VideoScene", "VideoSceneWrite", "VideoVersionView", "VideoBrand", "AppearancePreference", "VideoExportView", "RowBotSandboxView", "RowBotSandboxPage", "WatchWorkflowDraft", "WatchView", "WaitView", "WaitPage", "WatchCreate", "WatchControl", "ProactiveAction", "ProactiveMomentView", "ProactiveMomentPage", "ProactiveEvidence", "ProactiveActivityEntry", "ProactiveMomentDetail", "ProactiveFeedback", "ProactiveActivityPage", "ProactiveLevelView", "ProactiveSourceView", "ProactiveKindView", "ProactiveRuleView", "ProactiveSettingsView", "ProactiveSettingsChange", "ProactiveRuleWrite", "ProactiveDraftView", "ProactiveDraftPage", "ProactiveBoundary", "ProactiveBoundaryNoted", "ProactiveKindCounts", "ProactiveDraftSendCard", "ProactiveDraftEdit", "ProactiveDraftSendAnswer", "ProactiveDraftSendOutcome", "ProactivePreviewItem", "ProactivePreviewLevel", "ProactivePreview", "RowBotSandboxCreate", "RowBotSandboxLink", "RowBotSandboxDiagnostics", "RowBotSandboxItem", "RowBotSandboxItems", "RowBotSandboxBring", "RowBotSandboxBrought", "RowBotSandboxKeepRequest", "RowBotSandboxKeepView", "VideoProjectExport", "VideoProjectView", "VideoProjectChange", "VideoProjectRestore", "VideoSceneApproval", "DeliveryView", "DeliveryPage", "PageDecisionView", "PageView", "PagePage", "MediaItem", "MediaPage", "MediaTagsWrite", "MediaTags", "OutputVersionView", "OutputView", "OutputCounts", "OutputPage", "PageTheme", "PageFrameRequest", "PageFrame", "AttachmentFrame", "PageStateWrite", "PageDecisionWrite", "WorkspaceFolderPage", "SandboxJobView", "SandboxJobPage", "SandboxStatusView", "SandboxStartPayload", "LocalAddressGrantView", "LocalAddressPage", "MonitorSnapshot", "MonitorLogs", "SystemDiagnosis", "SystemDiagnosisSettings", "InstallCountSnapshot", "InstallCountChoice", "InstallCountDeletion", "UpdateRelease", "UpdateEngineView", "UpdateHostRequest", "UpdateHostView", "UpdateHeldBack", "UpdateSnapshot", "UpdateCommand", "UpdateReceipt", "MigrationScanRequest", "MigrationSource", "MigrationSources", "MigrationPreviewSummary", "MigrationPreviewItem", "MigrationPreview", "MigrationApplyReviewRequest", "MigrationApplyReview", "MigrationApplyCommand", "MigrationFailedItem", "MigrationApplyReceipt", "OnboardingSnapshot", "OnboardingCommand", "OnboardingReceipt", "LocalRuntimeSnapshot", "LocalModelRuntimeView", "LocalModelInstallRequest", "LocalModelRemoveRequest", "SettingsDownloadsView", "SpeechModelsView", "SpeechModelInstallRequest", "SpeechModelRemoveRequest", "LocalServersSnapshot", "LocalServerConnectRequest", "LocalServerConnection", "ModelTestResult", "ProviderKeyCheckRequest", "ProviderKeyCheck", "DreamRunRequest", "DreamRunReview", "DreamRunCommand", "DreamRunReceipt", "PaymentsLinkView", "PaymentsAllowanceView", "PaymentsRecordView", "PaymentsView", "PaymentsSettingsChange", "PaymentsPause", "PaymentsAllowanceWrite", "PaymentsLinkSignIn",
     "KnowledgeMaintenanceRequest", "KnowledgeMaintenanceReview", "KnowledgeMaintenanceCommand", "KnowledgeMaintenanceReceipt",
     "KnowledgeRelationPage", "KnowledgeRelationReviewRequest", "KnowledgeRelationReview", "KnowledgeRelationReceipt",
     "SubscriptionAccountsSnapshot", "SubscriptionFlowSnapshot", "SubscriptionActionReview",
@@ -189,6 +189,7 @@ OPERATIONS = (
     ("get", "/conversations/{conversation_id}/computer", None, "ComputerUseSnapshot"),
     ("get", "/conversations/{conversation_id}/computer/preview", None, "ComputerUsePreview"),
     ("post", "/conversations/{conversation_id}/computer/commands", "ComputerUseCommand", "ComputerUseReceipt"),
+    ("get", "/presence/live", None, "PresenceEvent"),
     ("get", "/conversations/{conversation_id}/transcript", None, "TranscriptPage"),
     ("get", "/conversations/{conversation_id}/content/{message_id}", None, "LazyContent"),
     ("get", "/conversations/{conversation_id}/text/{message_id}", None, "LazyContent"),
@@ -307,6 +308,7 @@ OPERATIONS = (
     ("post", "/row-bot-sandboxes", "RowBotSandboxCreate", "RowBotSandboxView"),
     ("post", "/row-bot-sandboxes/{sandbox_id}/link", None, "RowBotSandboxLink"),
     ("get", "/row-bot-sandboxes/{sandbox_id}/diagnostics", None, "RowBotSandboxDiagnostics"),
+    ("get", "/sandbox-standing", None, "SandboxStanding"),
     ("get", "/row-bot-sandboxes/{sandbox_id}/items", None, "RowBotSandboxItems"),
     ("post", "/row-bot-sandboxes/{sandbox_id}/bring", "RowBotSandboxBring", "RowBotSandboxBrought"),
     ("post", "/row-bot-sandboxes/{sandbox_id}/keep", "RowBotSandboxKeepRequest", "RowBotSandboxKeepView"),
@@ -328,6 +330,7 @@ OPERATIONS = (
     ("post", "/pages/{page_id}/decisions", "PageDecisionWrite", "PageView"),
     ("get", "/monitor/attention", None, "AttentionSnapshot"),
     ("delete", "/monitor/memory-notice", None, "MemoryNoticeDismissed"),
+    ("delete", "/monitor/workflow-failures/{task_id}", None, "WorkflowFailureDismissed"),
     ("get", "/monitor/approvals", None, "PendingApprovalPage"),
     ("get", "/monitor/scheduled-posts", None, "ScheduledPostPage"),
     ("delete", "/monitor/scheduled-posts/{post_id}", None, "ScheduledPostCancelled"),
@@ -365,6 +368,7 @@ OPERATIONS = (
     ("post", "/local-runtime/stop", None, "LocalModelRuntimeView"),
     ("post", "/local-runtime/remove", "LocalModelRemoveRequest", "LocalModelRuntimeView"),
     ("post", "/local-runtime/repair", None, "LocalModelRuntimeView"),
+    ("get", "/settings/downloads", None, "SettingsDownloadsView"),
     ("get", "/voice/speech-models", None, "SpeechModelsView"),
     ("post", "/voice/speech-models/install", "SpeechModelInstallRequest", "SpeechModelsView"),
     ("post", "/voice/speech-models/stop", None, "SpeechModelsView"),
@@ -618,7 +622,7 @@ OPERATIONS = (
     ("delete", "/uploads/{upload_id}", None, "UploadCancelled"),
     ("get", "/attachments/{reference}/metadata", None, "AttachmentView"),
     ("get", "/attachments/{reference}/thumbnail", None, "bytes"),
-    ("get", "/attachments/{reference}/webm", None, "bytes"),
+    ("get", "/attachments/{reference}/display", None, "bytes"),
     ("get", "/attachments/{reference}", None, "bytes"),
     ("post", "/attachments/{reference}/save", None, "ExportSaved"),
     ("post", "/attachments/{reference}/frame", None, "AttachmentFrame"),
@@ -706,15 +710,41 @@ OPENED_BY_CLICK = (
     "/settings/models/local-model",
     "/storage/areas/{area_id}/free-up",
     "/row-bot-sandboxes/{sandbox_id}/items",
+    # A chat's Outputs and Library's Media.
+    "/outputs",
     # Settings' own page and the screens that open on it: opening one is the person's click.
     "/settings/snapshot",
 )
 
 
+# What a design's panel reads as it shows, beside its preview (OPENED_BY_CLICK): its editing state, palette,
+# lifecycle, controls, review, presentation and publication. The server counts each as a view; paced as
+# queries, a design opened again and again sends more than the server's view lane takes (429s).
+ARTIFACT_PANEL_READS = (
+    "/conversations/{conversation_id}/artifacts/{binding_id}/editing",
+    "/conversations/{conversation_id}/artifacts/{binding_id}/palette",
+    "/conversations/{conversation_id}/artifacts/{binding_id}/lifecycle",
+    "/conversations/{conversation_id}/artifacts/{binding_id}/design-controls",
+    "/conversations/{conversation_id}/artifacts/{binding_id}/design-review",
+    "/conversations/{conversation_id}/artifacts/{binding_id}/presentation",
+    "/conversations/{conversation_id}/artifacts/{binding_id}/publication",
+)
+
+
+def _paths_pattern(listed: tuple[str, ...]) -> str:
+    """One regular expression for these routes, matching a path with or without its query."""
+    paths = [re.sub(r"\\\{[a-z_]+\\\}", "[^/?]+", re.escape(path)).replace("/", "\\/") for path in listed]
+    return "/^(?:" + "|".join(paths) + ")(?:\\?|$)/"
+
+
 def opened_by_click_pattern() -> str:
     """One regular expression for OPENED_BY_CLICK, matching a path with or without its query."""
-    paths = [re.sub(r"\\\{[a-z_]+\\\}", "[^/?]+", re.escape(path)).replace("/", "\\/") for path in OPENED_BY_CLICK]
-    return "/^(?:" + "|".join(paths) + ")(?:\\?|$)/"
+    return _paths_pattern(OPENED_BY_CLICK)
+
+
+def artifact_panel_pattern() -> str:
+    """One regular expression for ARTIFACT_PANEL_READS, matching a path with or without its query."""
+    return _paths_pattern(ARTIFACT_PANEL_READS)
 
 
 # Byte responses that carry synthesized speech for the browser to play.
@@ -823,7 +853,21 @@ function proofHeaders(proof?: SessionProof): Record<string, string> {
 }
 // Client pacing leaves headroom under the server's independently enforced
 // budgets. Pending work is bounded and abortable; no mutation is replayed.
-const budgets = new WeakMap<SessionProof, Map<string, {tokens:number; at:number; waiting:number; queue:object[]}>>();
+// Kept by session, not by proof: a page that reconnects resumes its session with a new proof, and the server
+// goes on counting where it was.
+type Bucket = {tokens:number; at:number; waiting:number; queue:object[]};
+const budgets = new Map<string, Map<string, Bucket>>();
+function refilled(session: string, lane: string): {rate:number; bucket:Bucket} {
+  let lanes = budgets.get(session);
+  if (!lanes) { lanes = new Map(); budgets.set(session, lanes); }
+  const [capacity, rate] = lane === 'terminal' ? [200, 100] : lane === 'query' ? [20, 2] : lane === 'view' ? [50, 4] : lane === 'media' ? [100, 20] : lane === 'observation' ? [100, 10] : [8, 1];
+  const now = performance.now();
+  let bucket = lanes.get(lane);
+  if (!bucket) { bucket = {tokens:capacity,at:now,waiting:0,queue:[]}; lanes.set(lane,bucket); }
+  bucket.tokens = Math.min(capacity, bucket.tokens + Math.max(0, now - bucket.at) * rate / 1000);
+  bucket.at = now;
+  return {rate, bucket};
+}
 async function pace(proof: SessionProof | undefined, path: string, method: string, signal?: AbortSignal, body?: unknown): Promise<void> {
   if (!proof) return;
   // An approval card reads what it asks about, a sent-files card what was
@@ -838,17 +882,22 @@ async function pace(proof: SessionProof | undefined, path: string, method: strin
   // each of these as a view read too.)
   const view = /^\/conversations\/[^/?]+(?:\/(?:open|workspace|delegated|answer-state|goals|links))?(?:\?|$)/.test(path)
     || /^\/approvals\/[^/?]+(?:\?|$)/.test(path)
-    // A surface's values filled in on this computer, and the Home Board, are read as they are shown.
-    || method === 'POST' && /^\/conversations\/[^/]+\/surface-data$/.test(path)
     // A product card's facts and photos (J3), read as the card shows.
     || method === 'GET' && /^\/conversations\/[^/]+\/products\/prod-[0-9a-f]{10}$/.test(path)
+    // The Home Board, read as it is shown.
     || method === 'GET' && path === '/boards'
     // A guide Row-Bot cited, the rest of a reply, a memory, a file or a workflow's runs: what the
     // person's click opened in place (OPENED_BY_CLICK in the generator).
     || method === 'GET' && __OPENED_BY_CLICK__.test(path)
+    // What a design's panel reads as it shows: the server counts these as views too (ARTIFACT_PANEL_READS).
+    || method === 'GET' && __ARTIFACT_PANEL_READS__.test(path)
     // A sandbox's card in a chat reads its sandbox, and again while it starts (§5).
     || method === 'GET' && /^\/(?:deliveries\/[^/?]+|video-edits(?:\/[^/?]+)?|video-projects\/[^/?]+|pages\/page-[0-9a-f]{8}|monitor\/scheduled-posts|row-bot-sandboxes)(?:\?|$)/.test(path)
     || method === 'GET' && /^(?:\/conversations\/[^/?]+)?\/buddy(?:\/packs(?:\/[^/?]+)?)?(?:\?|$)/.test(path);
+  // Reads sent as a POST, read as they show: a surface's values filled in on this computer, and the
+  // composer's state (its slash commands, what the draft can do). The server counts them as views, so they
+  // are paced as views, not as commands in the mutation lane.
+  const viewPost = method === 'POST' && /^\/conversations\/[^/]+\/(?:surface-data|composer\/query)$/.test(path);
   // Following a computer-use session (about once a second) is observation.
   const observation = path.startsWith('/events') || path.startsWith('/live') || /^\/conversations\/[^/]+\/subscriptions$/.test(path) || /^\/subscriptions\/[^/]+$/.test(path)
     || method === 'GET' && /^\/conversations\/[^/]+\/computer(?:\/preview)?(?:\?|$)/.test(path);
@@ -868,13 +917,10 @@ async function pace(proof: SessionProof | undefined, path: string, method: strin
   // Pictures and media a screen shows (a storyboard's frames, a chat's thumbnails, a product's photos): many at
   // once as a page opens, so they have their own lane and never hold up a card's read. The server counts
   // them in the same lane, so what the client lets through it also answers.
-  const media = method === 'GET' && /^(?:\/attachments\/[^/?]+(?:\/(?:thumbnail|webm))?|\/video-projects\/[^/?]+\/scenes\/[^/?]+\/frame|\/conversations\/[^/?]+\/(?:products\/[^/?]+\/images\/\d+|artifacts\/[^/?]+\/assets\/[^/?]+\/thumbnail)|(?:\/conversations\/[^/?]+)?\/buddy\/packs\/[^/?]+\/media\/[^/?]+)(?:\?|$)/.test(path);
-  const lane = terminal ? 'terminal' : observation ? 'observation' : media ? 'media' : method === 'GET' ? (view ? 'view' : 'query') : 'mutation';
-  let lanes = budgets.get(proof);
-  if (!lanes) { lanes = new Map(); budgets.set(proof, lanes); }
-  const [capacity, rate] = lane === 'terminal' ? [200, 100] : lane === 'query' ? [20, 2] : lane === 'view' ? [50, 4] : lane === 'media' ? [100, 20] : lane === 'observation' ? [100, 10] : [8, 1];
-  let bucket = lanes.get(lane);
-  if (!bucket) { bucket = {tokens:capacity,at:performance.now(),waiting:0,queue:[]}; lanes.set(lane,bucket); }
+  const media = method === 'GET' && /^(?:\/attachments\/[^/?]+(?:\/(?:thumbnail|display))?|\/video-projects\/[^/?]+\/scenes\/[^/?]+\/frame|\/conversations\/[^/?]+\/(?:products\/[^/?]+\/images\/\d+|artifacts\/[^/?]+\/assets\/[^/?]+\/thumbnail)|(?:\/conversations\/[^/?]+)?\/buddy\/packs\/[^/?]+\/media\/[^/?]+)(?:\?|$)/.test(path)
+    || method === 'POST' && /^\/attachments\/[^/?]+\/frame(?:\?|$)/.test(path);
+  const lane = terminal ? 'terminal' : observation ? 'observation' : media ? 'media' : viewPost ? 'view' : method === 'GET' ? (view ? 'view' : 'query') : 'mutation';
+  const {rate, bucket} = refilled(proof.client_session_id, lane);
   if (bucket.waiting >= 128) throw {code:'rate_limited'};
   // First come, first served: a request that is waiting is never overtaken by
   // a newer one, so a card read can't starve behind a stream of fresh reads.
@@ -884,9 +930,7 @@ async function pace(proof: SessionProof | undefined, path: string, method: strin
   try {
     while (true) {
       signal?.throwIfAborted();
-      const now = performance.now();
-      bucket.tokens = Math.min(capacity, bucket.tokens + Math.max(0, now - bucket.at) * rate / 1000);
-      bucket.at = now;
+      refilled(proof.client_session_id, lane);
       const ahead = bucket.queue.indexOf(turn);
       if (ahead === 0 && bucket.tokens >= 1) { bucket.tokens--; return; }
       await new Promise<void>((resolve,reject) => {
@@ -918,7 +962,10 @@ const query = (values: Record<string, string | number | undefined>) => '?' + new
 
 export async function handshake(baseUrl: string, body: Handshake, signal?: AbortSignal): Promise<HandshakeView> {
   validateWire<Handshake>('Handshake', body);
-  return jsonRequest(baseUrl, '/handshake', 'HandshakeView', undefined, 'POST', body, undefined, signal);
+  const view = await jsonRequest<HandshakeView>(baseUrl, '/handshake', 'HandshakeView', undefined, 'POST', body, undefined, signal);
+  // The server counts a sign-in as one of the session's reads. It never waits here, but the next reads make room.
+  refilled(view.client_session_id, 'query').bucket.tokens--;
+  return view;
 }
 export const listConversations = (base: string, proof: SessionProof, limit = 50, cursor?: string, signal?: AbortSignal, group = 'all'): Promise<ConversationPage> =>
   jsonRequest(base, '/conversations' + query({limit,cursor,group:group === 'all' ? undefined : group}), 'ConversationPage', proof, 'GET', undefined, undefined, signal);
@@ -1175,7 +1222,7 @@ export const getRowBotSandboxes = (base: string, proof: SessionProof, signal?: A
 export const createRowBotSandbox = (base: string, proof: SessionProof, body: RowBotSandboxCreate, signal?: AbortSignal): Promise<RowBotSandboxView> =>
   jsonRequest(base, '/row-bot-sandboxes', 'RowBotSandboxView', proof, 'POST', validateWire('RowBotSandboxCreate', body), undefined, signal);
 /** Start, stop, reset (to its saved starting point, else its pack), back to its pack, or save its starting point. */
-export const actOnRowBotSandbox = (base: string, proof: SessionProof, sandbox: string, action: 'start' | 'stop' | 'reset' | 'reset-to-pack' | 'save' | 'save-restart', signal?: AbortSignal): Promise<RowBotSandboxView> =>
+export const actOnRowBotSandbox = (base: string, proof: SessionProof, sandbox: string, action: 'start' | 'stop' | 'reset' | 'reset-to-pack' | 'save' | 'save-restart' | 'stop-use', signal?: AbortSignal): Promise<RowBotSandboxView> =>
   jsonRequest(base, `/row-bot-sandboxes/${id(sandbox)}/${action}`, 'RowBotSandboxView', proof, 'POST', undefined, undefined, signal);
 /** Copy diagnostics (X8): its logs and settings without a key, and what that is. */
 export const rowBotSandboxDiagnostics = (base: string, proof: SessionProof, sandbox: string, signal?: AbortSignal): Promise<RowBotSandboxDiagnostics> =>
@@ -1274,6 +1321,9 @@ export const getAttention = (base: string, proof: SessionProof, signal?: AbortSi
 /** The person read the out-of-memory notice (U8): it stays away until the next such restart. */
 export const dismissMemoryNotice = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<MemoryNoticeDismissed> =>
   jsonRequest(base, '/monitor/memory-notice', 'MemoryNoticeDismissed', proof, 'DELETE', undefined, undefined, signal);
+/** The person dismissed a workflow's failed run from Needs you: it comes back only when a newer run needs them. */
+export const dismissWorkflowFailure = (base: string, proof: SessionProof, task: string, signal?: AbortSignal): Promise<WorkflowFailureDismissed> =>
+  jsonRequest(base, `/monitor/workflow-failures/${id(task)}`, 'WorkflowFailureDismissed', proof, 'DELETE', undefined, undefined, signal);
 export const getPendingApprovals = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<PendingApprovalPage> =>
   jsonRequest(base, '/monitor/approvals', 'PendingApprovalPage', proof, 'GET', undefined, undefined, signal);
 export const getScheduledPosts = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<ScheduledPostPage> =>
@@ -1346,6 +1396,8 @@ export const removeLocalModelRuntime = (base: string, proof: SessionProof, body:
   jsonRequest(base, '/local-runtime/remove', 'LocalModelRuntimeView', proof, 'POST', validateWire('LocalModelRemoveRequest', body), undefined, signal);
 export const repairLocalModelRuntime = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<LocalModelRuntimeView> =>
   jsonRequest(base, '/local-runtime/repair', 'LocalModelRuntimeView', proof, 'POST', undefined, undefined, signal);
+export const getSettingsDownloads = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<SettingsDownloadsView> =>
+  jsonRequest(base, '/settings/downloads', 'SettingsDownloadsView', proof, 'GET', undefined, undefined, signal);
 export const getSpeechModels = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<SpeechModelsView> =>
   jsonRequest(base, '/voice/speech-models', 'SpeechModelsView', proof, 'GET', undefined, undefined, signal);
 export const installSpeechModel = (base: string, proof: SessionProof, body: SpeechModelInstallRequest, signal?: AbortSignal): Promise<SpeechModelsView> =>
@@ -1798,6 +1850,40 @@ export async function* observeBrowserLive(base: string, proof: SessionProof, con
     finally { reader.releaseLock(); }
   }
 }
+/** Buddy's stage (this computer's desktop app only): the scene, then each presence event in order. */
+export async function* observePresence(base: string, proof: SessionProof, surface: 'stage' | 'pill',
+  signal?: AbortSignal): AsyncGenerator<PresenceEvent> {
+  signal?.throwIfAborted();
+  const response = await fetch(`${base}/api/v1/presence/live` + query({surface}), {
+    credentials: 'same-origin', cache: 'no-store', headers: proofHeaders(proof), signal,
+  });
+  if (!response.ok) throw validateWire<Problem>('Problem', await response.json());
+  if (!response.body) throw new Error('protocol_incompatible');
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder('utf-8', {fatal: true});
+  let buffer = '';
+  try {
+    while (true) {
+      const part = await reader.read();
+      buffer += decoder.decode(part.value, {stream: !part.done});
+      let cut: number;
+      while ((cut = buffer.indexOf('\n\n')) >= 0) {
+        const frame = buffer.slice(0,cut); buffer = buffer.slice(cut+2);
+        if (frame.length > 65536) throw new Error('protocol_incompatible');
+        const fields = Object.fromEntries(frame.split('\n').filter(l => l && !l.startsWith(':')).map(l => {
+          const at = l.indexOf(':'); return [l.slice(0,at),l.slice(at+1).trimStart()];
+        }));
+        if (fields.event === 'presence') yield validateWire<PresenceEvent>('PresenceEvent', JSON.parse(fields.data));
+        else if (fields.event) throw new Error('protocol_incompatible');
+      }
+      if (buffer.length > 65536) throw new Error('protocol_incompatible');
+      if (part.done) return;
+    }
+  } finally {
+    try { await reader.cancel(); } catch { /* The stream is already retired. */ }
+    finally { reader.releaseLock(); }
+  }
+}
 /** The addresses on this computer a conversation's browser may open now (F4). */
 export const getBrowserLocalAddresses = (base: string, proof: SessionProof, conversation: string, signal?: AbortSignal): Promise<LocalAddressPage> =>
   jsonRequest(base, `/conversations/${id(conversation)}/browser/local-addresses`, 'LocalAddressPage', proof, 'GET', undefined, undefined, signal);
@@ -2146,9 +2232,9 @@ export const poll = (base: string, proof: SessionProof, subscription_id: string,
   jsonRequest(base, '/events/poll' + query({subscription_id,cursor,notices_after:notices?.after,notices_epoch:notices?.epoch}), 'EventPage', proof, 'GET', undefined, undefined, signal);
 export const getNotices = (base: string, proof: SessionProof, notices?: NoticePosition, signal?: AbortSignal): Promise<NoticePage> =>
   jsonRequest(base, '/notices' + query({after:notices?.after,epoch:notices?.epoch}), 'NoticePage', proof, 'GET', undefined, undefined, signal);
-/** App-wide live updates (B407), long-polled: the frame once its revision passes `after` (or after 25 s). */
+/** App-wide live updates (B407), long-polled: the frame once its revision passes `after` (or after 25 s). A first poll asks for the baseline. */
 export const pollLive = (base: string, proof: SessionProof, position?: {after: number; epoch: string}, signal?: AbortSignal): Promise<LiveFrame> =>
-  jsonRequest(base, '/live/poll' + query({after:position?.after,epoch:position?.epoch}), 'LiveFrame', proof, 'GET', undefined, undefined, signal);
+  jsonRequest(base, '/live/poll' + query({after:position?.after,epoch:position?.epoch,baseline:position ? undefined : 1}), 'LiveFrame', proof, 'GET', undefined, undefined, signal);
 export const acknowledge = (base: string, proof: SessionProof, subscription: string, cursor: string, signal?: AbortSignal): Promise<Acknowledged> =>
   jsonRequest(base, `/subscriptions/${id(subscription)}/ack`, 'Acknowledged', proof, 'PUT', {cursor}, undefined, signal);
 export const unsubscribe = (base: string, proof: SessionProof, subscription: string, signal?: AbortSignal, keepalive = false): Promise<Unsubscribed> =>
@@ -2188,20 +2274,21 @@ export async function readAttachment(base: string, proof: SessionProof, referenc
 export async function readAttachmentThumbnail(base: string, proof: SessionProof, reference: string, signal?: AbortSignal): Promise<Blob> {
   const path = `/attachments/${id(reference)}/thumbnail`;
   await pace(proof, path, 'GET', signal);
+  // The browser keeps the picture as the server allows (privately, for a day): a list shown again asks for nothing.
   const response = await fetch(`${base}/api/v1${path}`, {
-    credentials: 'same-origin', cache: 'no-store', headers: proofHeaders(proof), signal,
+    credentials: 'same-origin', headers: proofHeaders(proof), signal,
   });
   if (!response.ok) throw validateWire<Problem>('Problem', await response.json());
   const data = await response.blob();
   if (data.size > 262144) throw new Error('protocol_incompatible');
   return data;
 }
-/** A video attachment as WebM, for a player that can't play its H.264 (G1). */
-export async function readAttachmentWebm(base: string, proof: SessionProof, reference: string, signal?: AbortSignal): Promise<Blob> {
-  const path = `/attachments/${id(reference)}/webm`;
+/** A picture as a chat shows it: at most 1,600 px, or the file itself where a copy has nothing to give. */
+export async function readAttachmentDisplay(base: string, proof: SessionProof, reference: string, signal?: AbortSignal): Promise<Blob> {
+  const path = `/attachments/${id(reference)}/display`;
   await pace(proof, path, 'GET', signal);
   const response = await fetch(`${base}/api/v1${path}`, {
-    credentials: 'same-origin', cache: 'no-store', headers: proofHeaders(proof), signal,
+    credentials: 'same-origin', headers: proofHeaders(proof), signal,
   });
   if (!response.ok) throw validateWire<Problem>('Problem', await response.json());
   const data = await response.blob();
@@ -2210,9 +2297,10 @@ export async function readAttachmentWebm(base: string, proof: SessionProof, refe
 }
 export const getAttachmentMetadata = (base: string, proof: SessionProof, reference: string, signal?: AbortSignal): Promise<AttachmentView> =>
   jsonRequest(base, `/attachments/${id(reference)}/metadata`, 'AttachmentView', proof, 'GET', undefined, undefined, signal);
-/** A PDF attachment's preview address, for a frame (Safari blanks a blob: frame under the page's policy). */
-export const createAttachmentFrame = (base: string, proof: SessionProof, reference: string, signal?: AbortSignal): Promise<AttachmentFrame> =>
-  jsonRequest(base, `/attachments/${id(reference)}/frame`, 'AttachmentFrame', proof, 'POST', {}, undefined, signal);
+/** An attachment's own address: a PDF's for a frame (Safari blanks a blob: frame under the page's policy), a video's or
+ *  sound's for a player, which reads only the parts it plays. `webm`: the video's WebM copy (G1). */
+export const createAttachmentFrame = (base: string, proof: SessionProof, reference: string, signal?: AbortSignal, webm = false): Promise<AttachmentFrame> =>
+  jsonRequest(base, `/attachments/${id(reference)}/frame${webm ? '?as=webm' : ''}`, 'AttachmentFrame', proof, 'POST', {}, undefined, signal);
 export const saveAttachmentExport = (base: string, proof: SessionProof, reference: string, signal?: AbortSignal): Promise<ExportSaved> =>
   jsonRequest(base, `/attachments/${id(reference)}/save`, 'ExportSaved', proof, 'POST', {}, undefined, signal);
 /** One file to save (5.3.3): its reference goes to the Save dialog, a download, or Exports while reconnecting. */
@@ -2233,9 +2321,9 @@ export const getArtifactExport = (base: string, proof: SessionProof, conversatio
 export const suggestArtifactBrand = (base: string, proof: SessionProof, conversation: string, binding: string, body: ArtifactBrandSuggestionRequest, signal?: AbortSignal): Promise<ArtifactBrandSuggestion> =>
   jsonRequest(base, `/conversations/${id(conversation)}/artifacts/${id(binding)}/brand-suggestion`, 'ArtifactBrandSuggestion', proof, 'POST', body, undefined, signal);
 export async function* observeEvents(base: string, proof: SessionProof, subscription_id: string,
-  cursor: string, signal?: AbortSignal, notices?: NoticePosition): AsyncGenerator<EventRecord | StreamReset | {notice: NoticeFrame}> {
+  cursor: string, signal?: AbortSignal, notices?: NoticePosition, live = false): AsyncGenerator<EventRecord | StreamReset | {notice: NoticeFrame} | {live: LiveFrame}> {
   signal?.throwIfAborted();
-  const response = await fetch(`${base}/api/v1/events` + query({subscription_id,cursor,notices_after:notices?.after,notices_epoch:notices?.epoch}), {
+  const response = await fetch(`${base}/api/v1/events` + query({subscription_id,cursor,notices_after:notices?.after,notices_epoch:notices?.epoch,live:live ? 1 : undefined}), {
     credentials: 'same-origin', cache: 'no-store', headers: proofHeaders(proof), signal,
   });
   if (!response.ok) throw validateWire<Problem>('Problem', await response.json());
@@ -2261,6 +2349,9 @@ export async function* observeEvents(base: string, proof: SessionProof, subscrip
         if (fields.event === 'notice') {
           yield {notice: validateWire<NoticeFrame>('NoticeFrame', JSON.parse(fields.data))}; continue;
         }
+        if (fields.event === 'live') {
+          yield {live: validateWire<LiveFrame>('LiveFrame', JSON.parse(fields.data))}; continue;
+        }
         if (fields.event !== 'domain') throw new Error('protocol_incompatible');
         const event = JSON.parse(fields.data);
         if (!isEvent(event) || !fields.id) throw new Error('protocol_incompatible');
@@ -2279,7 +2370,7 @@ export async function* observeEvents(base: string, proof: SessionProof, subscrip
 /** App-wide live updates (B407): which background state changed, as topic revisions only. */
 export async function* observeLive(base: string, proof: SessionProof, signal?: AbortSignal): AsyncGenerator<LiveFrame> {
   signal?.throwIfAborted();
-  const response = await fetch(`${base}/api/v1/live`, {
+  const response = await fetch(`${base}/api/v1/live?baseline=1`, {
     credentials: 'same-origin', cache: 'no-store', headers: proofHeaders(proof), signal,
   });
   if (!response.ok) throw validateWire<Problem>('Problem', await response.json());
@@ -2441,7 +2532,8 @@ export async function sendApprovalCommand(base: string, approval: string, comman
   if (!isCommand(command) || command.type !== 'approval.resolve') throw new Error('invalid_command');
   return jsonRequest(base, `/approvals/${id(approval)}/commands`, 'CommandReceipt', proof, 'POST', command, key, signal);
 }
-'''.strip().replace("__OPENED_BY_CLICK__", opened_by_click_pattern()))
+'''.strip().replace("__OPENED_BY_CLICK__", opened_by_click_pattern())
+          .replace("__ARTIFACT_PANEL_READS__", artifact_panel_pattern()))
     return "\n".join(lines) + "\n"
 
 
@@ -2535,6 +2627,12 @@ def outputs() -> dict[Path, str]:
         elif suffix in {"/notices", "/live/poll"}:
             query_parameters = [("after", False, {"type": "integer", "minimum": 0}),
                                 ("epoch", False, {"type": "string", "maxLength": 128})]
+            if suffix == "/live/poll":
+                query_parameters.append(("baseline", False, {"type": "boolean"}))
+        elif suffix == "/live":
+            query_parameters = [("baseline", False, {"type": "boolean"})]
+        elif suffix == "/presence/live":
+            query_parameters = [("surface", False, {"type": "string", "enum": ["stage", "pill"]})]
         elif suffix.endswith("/chunks"):
             query_parameters = [("offset", True, {"type": "integer", "minimum": 0, "maximum": 26214400})]
         elif suffix == "/uploads":
@@ -2558,12 +2656,12 @@ def outputs() -> dict[Path, str]:
             parameters.append({"name": "Idempotency-Key", "in": "header", "required": True,
                                "schema": {"type": "string", "format": "uuid"}})
         response_schema = ({"type": "string", "format": "binary", "maxLength":
-                            209715200 if suffix.endswith(("/attachments/{reference}", "/attachments/{reference}/webm")) else
+                            209715200 if suffix.endswith("/attachments/{reference}") else
                             65536 if suffix.endswith("/webhook-configuration") else
                             8388608 if suffix.endswith(SPEECH_OUTPUTS) else
                             1048576 if suffix.endswith("/voice/realtime/{lease_id}/exchange") else 26214400} if response == "bytes"
                            else {"$ref": f"./{response}.schema.json"})
-        mime = "text/event-stream" if suffix in {"/events", "/live", "/conversations/{conversation_id}/browser/live"} else "application/sdp" if suffix.endswith("/voice/realtime/{lease_id}/exchange") else "audio/wav" if suffix.endswith(SPEECH_OUTPUTS) else "application/octet-stream" if response == "bytes" else "application/json"
+        mime = "text/event-stream" if suffix in {"/events", "/live", "/presence/live", "/conversations/{conversation_id}/browser/live"} else "application/sdp" if suffix.endswith("/voice/realtime/{lease_id}/exchange") else "audio/wav" if suffix.endswith(SPEECH_OUTPUTS) else "application/octet-stream" if response == "bytes" else "application/json"
         operation = {"parameters": parameters, "responses": {
             "200": {"description": "Authenticated result", "content": {mime: {"schema": response_schema}}},
             "default": {"description": "Safe problem", "content": {"application/problem+json": {
@@ -2580,14 +2678,20 @@ def outputs() -> dict[Path, str]:
         if suffix == "/conversations/{conversation_id}/browser/live":
             operation["description"] = ("SSE state data validates BrowserPaneState; frame data validates BrowserFrame "
                                         "(the latest JPEG only; frames are dropped, never queued).")
+        if suffix == "/presence/live":
+            operation["description"] = ("This computer's desktop app only. SSE presence data validates PresenceEvent: "
+                                        "the scene since the latest state first, then each event in order; an "
+                                        "intent comes before the input it announces.")
         if suffix == "/events":
             operation["description"] = "SSE domain data validates Event; snapshot_required data validates StreamReset; notice data validates NoticeFrame. IDs are signed cursors; notice frames carry none."
         if suffix == "/live":
             operation["description"] = ("SSE live data validates LiveFrame: topic names and revisions only, never content. "
-                                        "The first frame is sent at once; later frames when a revision moves on (bursts coalesce).")
+                                        "The first frame is sent at once; later frames when a revision moves on (bursts coalesce). "
+                                        "With `baseline`, the first frame also carries the revisions as the window signed in.")
         if suffix == "/live/poll":
             operation["description"] = ("Long poll: answers with the LiveFrame once its revision passes `after` (at once for "
-                                        "another epoch), or after 25 seconds.")
+                                        "another epoch), or after 25 seconds. With `baseline`, it also carries the "
+                                        "revisions as the window signed in.")
         if suffix == "/documents/uploads/commands":
             operation["requestBody"] = {"required": True, "content": {
                 "application/vnd.row-bot.document-upload-v1": {"schema": {"type": "string", "format": "binary",

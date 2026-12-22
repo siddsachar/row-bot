@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import io
 import re
+import shutil
 
 import pytest
 from PIL import Image
@@ -17,7 +18,7 @@ from row_bot.video_editing import (
     parse_probe, parse_srt, parse_steps, progress_seconds,
 )
 
-pytestmark = pytest.mark.subsystem
+pytestmark = [pytest.mark.subsystem, pytest.mark.platform]
 
 HD = VideoInfo(duration=6.0, width=640, height=360, fps=30.0, has_audio=True)
 SILENT = VideoInfo(duration=4.0, width=320, height=240, fps=25.0, has_audio=False)
@@ -429,7 +430,7 @@ def test_a_review_sheets_stills_come_from_one_short_command_however_many_there_a
 
     args = stills_arguments("output.mp4", [1.0 + index for index in range(24)], "review-%02d.jpg", max_width=960)
     assert len(args) < 30 and args.count("-i") == 1
-    assert "gte(t,1)*lt(prev_t,1)+gte(t,2)*lt(prev_t,2)" in args[args.index("-vf") + 1]
+    assert "gte(t,1)*(isnan(prev_t)+lt(prev_t,1))+gte(t,2)*" in args[args.index("-vf") + 1]
     assert args[-1] == "file:review-%02d.jpg"
 
 
@@ -550,3 +551,25 @@ def test_a_long_caption_shows_phrase_by_phrase_over_its_own_time_never_cut_short
     assert shown[0][0] == 0.5 and shown[-2][1] == pytest.approx(5.5, abs=1e-3), "within the cue's own time"
     assert all(a[1] == pytest.approx(b[0], abs=1e-3) for a, b in zip(shown, shown[1:])), "one after another"
     assert shown[-1] == (5.5, 6.0)
+
+
+@pytest.mark.slow
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="No ffmpeg on this computer")
+def test_stills_read_in_one_pass_include_a_frame_asked_for_at_the_start(tmp_path):
+    """Past a few frames edit_video reads the video once for all of them; a frame at 0:00 was dropped, and every
+    later frame then carried the label of the one before it."""
+    import subprocess
+
+    from row_bot import ffmpeg_runtime
+    from row_bot.video_editing import stills_arguments
+
+    real = ffmpeg_runtime.find()
+    subprocess.run([real.executable, "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
+                    "testsrc2=size=160x90:rate=25:duration=3", "-pix_fmt", "yuv420p", str(tmp_path / "clip.mp4")],
+                   check=True)
+
+    subprocess.run(real.command(*stills_arguments("clip.mp4", [0.0, 1.0, 2.0], "frame-%02d.jpg")), cwd=tmp_path,
+                   capture_output=True, check=True)
+
+    assert sorted(path.name for path in tmp_path.glob("frame-*.jpg")) == ["frame-01.jpg", "frame-02.jpg",
+                                                                         "frame-03.jpg"]

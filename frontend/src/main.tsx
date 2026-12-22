@@ -1,4 +1,5 @@
 import './platform/random-uuid';
+import './feature-styles';
 import { createBuddySessions } from './features/buddy/buddy-sessions';
 import {
   OpenConversationRequests,
@@ -9,9 +10,10 @@ import { shareBuddyVoice } from './features/buddy/living/voice';
 import { reloadAfterUpdate } from './api/stale-build';
 import { keepNativeLease } from './native-lease';
 import { keepAccessSessionRenewed } from './api/access-renewal';
+import { explainSlowStart } from './slow-start';
 import { claimLauncherSignIn, forgetSetupCode } from './api/sign-in';
 import { createKnowledgeSessions } from './features/knowledge/knowledge-sessions';
-import { Component, lazy, Suspense, type ReactNode } from 'react';
+import { Component, Suspense, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { createClientController } from './api';
@@ -33,10 +35,11 @@ import { setPlace } from './api/place';
 import { setMemoryLimit } from './api/server-memory';
 import { EmptyState, ErrorState, Skeleton } from './ui/primitives';
 import Workspace, { panelMetrics } from './features/shell/Workspace';
+import { loadHomeTab } from './features/shell/Home';
 import { EditMenu } from './features/shell/EditMenu';
 import DesktopReconnecting from './features/shell/DesktopReconnecting';
 import SignedInNotice from './features/shell/SignedInNotice';
-import { resourcePanelMetrics } from './features/panels/ResourcePanel';
+import { resourcePanelMetrics } from './features/panels/resource-panel-metrics';
 import { createWorkspaceEditSessions } from './features/panels/workspace-edit-sessions';
 import { createWorkspaceProcessSessions } from './features/panels/workspace-process-sessions';
 import { createWorkspaceImportSessions } from './features/panels/workspace-import-sessions';
@@ -65,23 +68,31 @@ import { createPluginSettingsSession } from './features/settings/PluginSettings'
 import { createSkillsSettingsSession } from './features/settings/SkillsSettings';
 import { createGoalProfileSettingsSession } from './features/settings/GoalProfileSettings';
 import { createConversationActionsSession } from './features/settings/ConversationActions';
-import BrowserWindow from './features/browser/BrowserWindow';
+import { loadedPage } from './features/shell/loaded-page';
 import {
   bindActiveConversationSession,
   browserSessionStorage,
 } from './active-conversation-session';
 import './ui/styles/index.css';
+import './later-styles';
 
 // The component gallery is a design-system check for development and fixture
 // builds; a production build leaves it out and /primitives is an unknown view.
 const Gallery =
   import.meta.env.DEV || import.meta.env.VITE_ENABLE_FIXTURES === '1'
-    ? lazy(() => import('./features/shell/Gallery'))
+    ? loadedPage(() => import('./features/shell/Gallery'))
     : null;
-const LibraryPage = lazy(() => import('./features/shell/LibraryPage'));
-const Onboarding = lazy(() => import('./features/shell/Onboarding'));
-const SettingRoute = lazy(() => import('./features/settings/SettingRoute'));
-const SettingsIndex = lazy(() => import('./features/settings/SettingsIndex'));
+const BrowserWindow = loadedPage(
+  () => import('./features/browser/BrowserWindow'),
+);
+const LibraryPage = loadedPage(() => import('./features/shell/LibraryPage'));
+const Onboarding = loadedPage(() => import('./features/shell/Onboarding'));
+const SettingRoute = loadedPage(
+  () => import('./features/settings/SettingRoute'),
+);
+const SettingsIndex = loadedPage(
+  () => import('./features/settings/SettingsIndex'),
+);
 
 function createConversationActionSessions() {
   const sessions = new Map<
@@ -155,6 +166,9 @@ async function start() {
   installInputModality();
   // A setup page's sign-in link opened in a browser already signed in: its code leaves the address (A1).
   forgetSetupCode();
+  const opened = explainSlowStart(
+    document.querySelector('#root [role=status]'),
+  );
   // The window or browser the launcher opened signs in before the first handshake (A0).
   await claimLauncherSignIn();
   const query = new URLSearchParams(location.search).get('fixture');
@@ -178,7 +192,10 @@ async function start() {
     location.pathname.replace(/^\/app-v2(?:\/|$)/, '/') || '/',
     browserSessionStorage(),
   );
+  const homeTab = loadHomeTab(new URLSearchParams(location.search).get('tab'));
   await controller.start();
+  await homeTab;
+  opened();
   // Background state reaches the sidebar, Home and Monitor at once (B407).
   provideLive(controller.live);
   // Proactive: opening the window is a break (the day's first brings the brief).
@@ -431,37 +448,42 @@ async function start() {
       </RenderBoundary>
     </ThemeProvider>,
   );
-  reloadAfterUpdate();
+  const hasUnsavedDraft = () =>
+    controller.hasUnsavedDraft() ||
+    workspaceEditSessions.hasRetained() ||
+    workspaceProcessSessions.hasRetained() ||
+    workspaceImportSessions.hasRetained() ||
+    workspaceUndoSessions.hasRetained() ||
+    taskEditSessions.hasRetained() ||
+    providerSettingsSessions.hasRetained() ||
+    defaultModelOwner.hasRetained() ||
+    capabilitySettingsOwner.hasRetained() ||
+    buddyOwner.hasRetained() ||
+    subscriptionAccountsOwner.hasRetained() ||
+    subscriptionOptionsOwner.hasRetained() ||
+    subscriptionProbesOwner.hasRetained() ||
+    runtimeInstallationsOwner.hasRetained() ||
+    documentRemovalsOwner.hasRetained() ||
+    documentQueueOwner.hasRetained() ||
+    documentUploadOwner.hasRetained() ||
+    documentProcessingOwner.hasRetained() ||
+    wikiOwner.hasRetained() ||
+    channelOwner.hasRetained() ||
+    pluginOwner.hasRetained() ||
+    skillsOwner.hasRetained() ||
+    goalProfileOwner.hasRetained() ||
+    conversationActionsOwner.hasRetained() ||
+    knowledgeOwner.hasRetained() ||
+    providerConfigurationOwner.hasRetained() ||
+    artifactDesignSessions.hasRetained();
+  const reload = reloadAfterUpdate();
+  // Never over something the person typed: the page then says what failed.
+  controller.onRefusedAnswer = () => {
+    if (!hasUnsavedDraft()) void reload();
+  };
   bindPageLifecycle({
     setOnline: (value) => controller.setOnline(value),
-    hasUnsavedDraft: () =>
-      controller.hasUnsavedDraft() ||
-      workspaceEditSessions.hasRetained() ||
-      workspaceProcessSessions.hasRetained() ||
-      workspaceImportSessions.hasRetained() ||
-      workspaceUndoSessions.hasRetained() ||
-      taskEditSessions.hasRetained() ||
-      providerSettingsSessions.hasRetained() ||
-      defaultModelOwner.hasRetained() ||
-      capabilitySettingsOwner.hasRetained() ||
-      buddyOwner.hasRetained() ||
-      subscriptionAccountsOwner.hasRetained() ||
-      subscriptionOptionsOwner.hasRetained() ||
-      subscriptionProbesOwner.hasRetained() ||
-      runtimeInstallationsOwner.hasRetained() ||
-      documentRemovalsOwner.hasRetained() ||
-      documentQueueOwner.hasRetained() ||
-      documentUploadOwner.hasRetained() ||
-      documentProcessingOwner.hasRetained() ||
-      wikiOwner.hasRetained() ||
-      channelOwner.hasRetained() ||
-      pluginOwner.hasRetained() ||
-      skillsOwner.hasRetained() ||
-      goalProfileOwner.hasRetained() ||
-      conversationActionsOwner.hasRetained() ||
-      knowledgeOwner.hasRetained() ||
-      providerConfigurationOwner.hasRetained() ||
-      artifactDesignSessions.hasRetained(),
+    hasUnsavedDraft,
     dispose: () => {
       workspaceEditSessions.dispose();
       workspaceProcessSessions.dispose();

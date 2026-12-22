@@ -38,6 +38,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, BinaryIO, Literal
 
+from row_bot import file_replace
+
 logger = logging.getLogger(__name__)
 
 DELIVERY_ID = re.compile(r"send-[0-9a-f]{8}")
@@ -365,7 +367,7 @@ def _save(delivery: Delivery) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         partial = path.with_name(f"{path.name}.{os.getpid()}.part")
         partial.write_text(json.dumps(asdict(delivery)), encoding="utf-8", newline="\n")
-        os.replace(partial, path)
+        file_replace.replace(partial, path)
     except OSError:
         logger.warning("Could not save a delivery's record", exc_info=True)
 
@@ -862,8 +864,8 @@ def summary(delivery: Delivery) -> str:
     if delivery.status == "sent":
         if delivery.target == "devices":
             copied = any(item.sent and not item.media_ref for item in delivery.files)
-            return (head + f"sent {_names(delivery)} to the person's devices: it shows in this chat on each "
-                    "device signed in to Row-Bot" + (f", and a file too large for a chat downloads for "
+            return (head + f"sent {_names(delivery)} to the person's devices: it shows in this conversation in "
+                    "the Row-Bot app, on each device signed in" + (f", and a file too large for a chat downloads for "
                                                      f"{DEVICE_KEEP_DAYS} days." if copied else "."))
         return head + f"sent {_names(delivery)} to {where}."
     if delivery.status == "partly_sent":

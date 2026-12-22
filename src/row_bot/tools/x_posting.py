@@ -33,7 +33,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from row_bot import x_accounts
+from row_bot import file_replace, x_accounts
 from row_bot.data_paths import get_row_bot_data_dir
 from row_bot.x_accounts import XAccount
 
@@ -488,7 +488,7 @@ def _save_scheduled(items: list[dict[str, Any]]) -> None:
     keep = [item for item in items if item.get("status") == "scheduled"
             or str(item.get("settled_at") or "") >= _stamp(_now() - timedelta(days=7))]
     temporary.write_text(json.dumps(keep, indent=1), encoding="utf-8")
-    os.replace(temporary, path)
+    file_replace.replace(temporary, path)
 
 
 def schedule(account: XAccount, action: str, text: str, target: str, media: list[Media],
@@ -695,7 +695,7 @@ def _save_operations(items: list[dict[str, Any]]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
     temporary.write_text(json.dumps(items[-_MAX_OPERATIONS:], indent=1), encoding="utf-8")
-    os.replace(temporary, path)
+    file_replace.replace(temporary, path)
 
 
 def operations() -> list[dict[str, Any]]:

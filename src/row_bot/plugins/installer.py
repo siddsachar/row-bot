@@ -26,6 +26,7 @@ from typing import Any
 from urllib.parse import urlparse
 from urllib.request import url2pathname
 
+from row_bot import file_replace
 from row_bot.data_paths import get_row_bot_data_dir
 
 logger = logging.getLogger(__name__)
@@ -474,12 +475,12 @@ def install_plugin(
                 previous.parent.mkdir(parents=True, exist_ok=True)
                 if previous.exists():
                     shutil.rmtree(previous)
-                dest.rename(previous)
+                file_replace.rename(dest, previous)
             try:
-                staged.rename(dest)
+                file_replace.rename(staged, dest)
             except BaseException:
                 if _updating and previous.exists() and not dest.exists():
-                    previous.rename(dest)
+                    file_replace.rename(previous, dest)
                 state.set_plugin_package_state(plugin_id, previous_state)
                 raise
             state.publish_plugin_package(plugin_id, candidate, updating=_updating)
@@ -525,7 +526,7 @@ def recover_plugin_publication(plugin_id: str) -> InstallResult:
             return InstallResult(True, plugin_id, "The previous package remains installed.")
     previous = contained_path(DATA_DIR, "plugin_revisions/" + plugin_id + "/previous")
     if not dest.exists() and previous.exists() and compute_plugin_checksum(previous) == package.get("digest"):
-        previous.rename(dest)
+        file_replace.rename(previous, dest)
         state.set_plugin_package_state(plugin_id, {k: v for k, v in package.items() if k != "pending"})
         return InstallResult(True, plugin_id, "Restored the interrupted previous package.")
     return InstallResult(False, plugin_id, "Publication remains uncertain. Inspect local package files before retrying.", code="plugin_publication_uncertain")

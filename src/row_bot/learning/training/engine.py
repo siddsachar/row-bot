@@ -150,9 +150,16 @@ def _remove_tree(path: Path) -> None:
 
 
 def _write_json(path: Path, value: dict[str, Any]) -> None:
+    # The engine's status reads installed.json whenever the download's view is shown.
+    from row_bot.learning import atomic
+
     temporary = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
     temporary.write_text(json.dumps(value, indent=1, sort_keys=True), encoding="utf-8", newline="\n")
-    os.replace(temporary, path)
+    try:
+        atomic.replace(temporary, path)
+    except OSError:
+        temporary.unlink(missing_ok=True)
+        raise
 
 
 def _read_json(path: Path, limit: int = 1024 * 1024) -> dict[str, Any] | None:

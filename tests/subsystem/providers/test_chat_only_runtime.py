@@ -322,6 +322,17 @@ def test_friendly_api_error_does_not_call_generic_400_tool_error(monkeypatch):
     assert "API error" in message
 
 
+@pytest.mark.parametrize("said", [
+    "[WinError 10061] No connection could be made because the target machine actively refused it",
+    "[Errno 111] Connection refused", "[Errno 11001] getaddrinfo failed"])
+def test_a_model_whose_server_is_off_is_said_in_plain_words(said):
+    from row_bot import agent
+
+    message = agent._friendly_api_error(said, "model:custom_openai_home:my-model")
+    assert "my-model" in message and "start it" in message
+    assert "WinError" not in message and "Errno" not in message
+
+
 def test_friendly_rate_limit_error_keeps_the_providers_wait():
     """B244: a goal waits for the reset only if the message still says when."""
     import row_bot.agent as agent

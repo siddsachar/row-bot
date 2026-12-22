@@ -40,6 +40,8 @@ def overlay_lifecycle(webview: Any, script: Any, report: dict[str, Any]) -> None
     report["main_hide"] = main.dispatch("buddy_placement", {"action": "hide"})
     report["tear_off"] = main.dispatch("buddy_placement", {"action": "tear_off", "x": 900, "y": 600})
     report["config_after_tear_off"] = _config()
+    room = script._BUDDY.pet.window_at(816, 503)
+    report["buddy_window"] = {"x": room.x, "width": room.width, "height": room.height}
 
     buddy = webview.windows[1]
     report["buddy_url"] = buddy.url
@@ -94,7 +96,8 @@ def overlay_lifecycle(webview: Any, script: Any, report: dict[str, Any]) -> None
     report["scale"] = script._screen_scale()
     # A drag: the page says it started, the window moves (physical pixels), Buddy's box follows in DIPs.
     report["pet_drag"] = buddy.dispatch("buddy_pet", {"action": "drag", "phase": "start"})
-    report["moved"] = buddy.events.moved.fire(1234, 567)
+    window = script._BUDDY.pet.window_at(1234, 567)
+    report["moved"] = buddy.events.moved.fire(window.x, window.y)
     report["pet_after_move"] = list(script._BUDDY.pet.position())
     report["pet_state"] = buddy.dispatch("buddy_pet", {"action": "state"})
     report["pet_bad"] = buddy.dispatch("buddy_pet", {"action": "teleport", "x": 1})

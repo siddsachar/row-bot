@@ -5,7 +5,7 @@ import type {
   CustomToolSnapshot,
 } from '../../api/types';
 import type { ClientController } from '../../api/controller';
-import { clientError } from '../../api/errors';
+import { clientError, cutShort } from '../../api/errors';
 import { readRetainedCommand, retainCommand } from '../../api/retained-command';
 import { Button, ErrorState, Field, Input, Toggle } from '../../ui/primitives';
 import { CommandApprovalCard } from '../shell/ApprovalCard';
@@ -137,6 +137,13 @@ export default function CustomToolBuilder({
       if (receipt.status !== 'uncertain') remember('');
     } catch (cause) {
       setError(clientError(cause).message);
+      if (cutShort(cause)) {
+        remember('');
+        setMessage('');
+        void controller
+          .customTools(conversation, binding)
+          .then(setSnapshot, () => undefined);
+      }
     } finally {
       setBusy(false);
     }

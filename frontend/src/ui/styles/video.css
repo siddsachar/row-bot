@@ -59,6 +59,8 @@
   justify-content: center;
   gap: var(--space-2);
   aspect-ratio: 16 / 9;
+  /* The player's own limit: the video takes this box's place exactly. */
+  max-height: 52vh;
   border: 1px dashed var(--border-subtle);
   border-radius: var(--radius-card);
   color: var(--text-muted);
@@ -594,6 +596,10 @@ button.video-scene-frame {
   justify-content: space-between;
   gap: var(--space-2);
   min-height: 36px;
+}
+/* As wide as the other rows' beside a long reason. */
+.video-export > .button {
+  flex: none;
 }
 .video-export-name {
   display: flex;

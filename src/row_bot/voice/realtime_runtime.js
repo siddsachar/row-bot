@@ -121,6 +121,10 @@ export async function startRealtimeRuntime(options) {
       dc.send(encoded);
       return true;
     },
+    // A session lasts as long as it is used: the oldest of what it remembers goes.
+    forgetOldest(kept) {
+      while (kept.size >= 200) kept.delete(kept.keys().next().value);
+    },
     async stop() {
       if (isCurrent()) window.RowBotRealtimeActivation = null;
       this.outputQueue = [];
@@ -314,7 +318,8 @@ export async function startRealtimeRuntime(options) {
       if (!item || item.type !== 'function_call') return false;
       const callId = String(item.call_id || item.id || '');
       if (!callId || this.handledCallIds.has(callId)) return false;
-      if (callId.length > 128 || this.handledCallIds.size >= 200) return this.failLimit();
+      if (callId.length > 128) return this.failLimit();
+      this.forgetOldest(this.handledCallIds);
       this.handledCallIds.add(callId);
       const argumentsText = String(item.arguments || this.functionArgumentDeltas[callId] || this.functionArgumentDeltas[item.id] || '');
       delete this.functionArgumentDeltas[callId];
@@ -349,7 +354,8 @@ export async function startRealtimeRuntime(options) {
     const response = payload.response || {};
     const responseId = String(response.id || payload.response_id || '');
     if (responseId && !responseIdentities.has(responseId)) {
-      if (responseId.length > 128 || responseIdentities.size >= 200) { runtime.failLimit(); return; }
+      if (responseId.length > 128) { runtime.failLimit(); return; }
+      runtime.forgetOldest(responseIdentities);
       const meta = response.metadata || {};
       // Row-Bot's own responses carry its metadata (OpenAI echoes it), else are known by order.
       const rowBot = Boolean(meta.row_bot_origin) || runtime.awaitingRowBotResponse;

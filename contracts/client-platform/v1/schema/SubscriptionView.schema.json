@@ -34,6 +34,20 @@
           "title": "Attachment Ref",
           "type": "string"
         },
+        "height": {
+          "anyOf": [
+            {
+              "maximum": 65535,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Height"
+        },
         "id": {
           "maxLength": 128,
           "minLength": 1,
@@ -68,6 +82,20 @@
           "const": "attachment",
           "title": "Type",
           "type": "string"
+        },
+        "width": {
+          "anyOf": [
+            {
+              "maximum": 65535,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Width"
         }
       },
       "required": [
@@ -1099,6 +1127,20 @@
     "TraceMediaReference": {
       "additionalProperties": false,
       "properties": {
+        "height": {
+          "anyOf": [
+            {
+              "maximum": 65535,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Height"
+        },
         "media_ref": {
           "maxLength": 256,
           "minLength": 1,
@@ -1133,6 +1175,20 @@
           ],
           "title": "Role",
           "type": "string"
+        },
+        "width": {
+          "anyOf": [
+            {
+              "maximum": 65535,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Width"
         }
       },
       "required": [
@@ -1598,6 +1654,11 @@
           "default": null,
           "title": "Message Id"
         },
+        "mid_turn": {
+          "default": false,
+          "title": "Mid Turn",
+          "type": "boolean"
+        },
         "note": {
           "anyOf": [
             {
@@ -1655,6 +1716,19 @@
           ],
           "default": null,
           "title": "Run Failure"
+        },
+        "run_retry": {
+          "anyOf": [
+            {
+              "maxLength": 512,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Run Retry"
         },
         "tool_call_id": {
           "default": "",

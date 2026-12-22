@@ -8,6 +8,7 @@ import {
   type LivingBuddyHandle,
 } from './living/LivingBuddy';
 import type { Framing } from './living/renderer';
+import { BuddyOrb } from './BuddyOrb';
 import './BuddyAvatar.css';
 
 export {
@@ -57,10 +58,12 @@ export function BuddyAvatar({
 }) {
   const [still, setStill] = useState('');
   const unloading = usePageUnloading();
-  const living = !preview && isLivingPack(pack);
+  // The Minimal look draws itself: no art to load, in previews too.
+  const orb = !!pack?.available && pack.runtime === 'orb';
+  const living = !orb && !preview && isLivingPack(pack);
   // A living Buddy draws its own art: its still is read only where it can't.
   const [livingStill, setLivingStill] = useState(false);
-  const asset = living && !livingStill ? '' : stillAsset(pack);
+  const asset = orb || (living && !livingStill) ? '' : stillAsset(pack);
   const packId = pack?.id ?? '';
   const revision = pack?.revision ?? '';
   useEffect(() => {
@@ -105,11 +108,13 @@ export function BuddyAvatar({
     ? 'fallback'
     : !pack.available
       ? 'unavailable'
-      : living
-        ? 'living'
-        : still
-          ? 'still'
-          : 'fallback';
+      : orb
+        ? 'orb'
+        : living
+          ? 'living'
+          : still
+            ? 'still'
+            : 'fallback';
   // No blob: image starts loading while the page unloads (see media.ts).
   const shown = unloading ? '' : still;
   const image = (
@@ -136,7 +141,14 @@ export function BuddyAvatar({
       data-preview={preview ? 'true' : 'false'}
       aria-hidden="true"
     >
-      {living ? (
+      {orb ? (
+        <BuddyOrb
+          snapshot={shownSnapshot}
+          framing={framing}
+          preview={preview}
+          handle={handle}
+        />
+      ) : living ? (
         <LivingBuddy
           conversation={conversation}
           pack={pack}

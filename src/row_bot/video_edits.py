@@ -30,6 +30,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Literal
 
+from row_bot import file_replace
 from row_bot.video_editing import ASPECTS, clock, moment_words, shape_of
 
 logger = logging.getLogger(__name__)
@@ -120,6 +121,8 @@ class Request:
     sounds: dict[str, tuple[Any, bytes, str]] = field(default_factory=dict)
     # Give the finished video the whole finished check (``video_check``) and its review sheet (a video project's).
     check: bool = False
+    # It was asked for with no voice, music or effects: having no sound is right, not something to fix.
+    silent: bool = False
     # A video project's scenes: what the check knows of each one's footage (``video_check.Footage``), in order.
     footage: list[Any] = field(default_factory=list)
     # Make a looping GIF of the one source video instead (a video project's export).
@@ -192,7 +195,7 @@ def _save(edit: VideoEdit) -> None:
         partial = path.with_name(f"{path.name}.{os.getpid()}.{uuid.uuid4().hex[:6]}.part")
         partial.write_text(json.dumps({name: getattr(edit, name) for name in _SAVED_FIELDS}), encoding="utf-8",
                            newline="\n")
-        os.replace(partial, path)
+        file_replace.replace(partial, path)
     except OSError:
         logger.warning("Could not save a video edit's record", exc_info=True)
 
@@ -432,7 +435,7 @@ def _copy_in(edit: VideoEdit, source: Any, ffmpeg: Any, folder: Path, name: str)
         encoding="utf-8", newline="\n")
     _set(edit, detail="Joining the recording's parts")
     _run_process(edit, ffmpeg, join_arguments(listing.name, f"{stem}-joined.mp4"), folder, "Join recording parts")
-    os.replace(folder / f"{stem}-joined.mp4", folder / name)
+    file_replace.replace(folder / f"{stem}-joined.mp4", folder / name)
     for path in [*parts[1:], listing]:
         path.unlink(missing_ok=True)
 
@@ -718,7 +721,7 @@ def _check_video(edit: VideoEdit, ffmpeg: Any, folder: Path, plan: Any, request:
             found += video_check.look(sheet, [scene.line or scene.card for scene in step.scenes]
                                       if step is not None and step.op == "scenes" else [])
     checks = video_check.checks(info, measures, found, narrated=plan.narrated, review=plan.review,
-                                target=request.loudness if plan.mix is not None else None)
+                                target=request.loudness if plan.mix is not None else None, silent=request.silent)
     _set(edit, checks=checks.lines, checks_passed=checks.passed, detail="")
 
 
@@ -794,7 +797,7 @@ def _keep(cache: Path | None, made: Path, name: str) -> Path:
     if cache is None:
         return made
     cache.mkdir(parents=True, exist_ok=True)
-    os.replace(made, cache / name)
+    file_replace.replace(made, cache / name)
     return cache / name
 
 
@@ -1131,6 +1134,8 @@ def status_words(edit: VideoEdit) -> str:
 
 def view(edit: VideoEdit) -> dict[str, Any]:
     """The client's view of one edit."""
+    from row_bot.application.media_sizes import media_size
+
     fraction, received, total = progress(edit)
     return {
         "edit_id": edit.edit_id,
@@ -1149,6 +1154,7 @@ def view(edit: VideoEdit) -> dict[str, Any]:
         "media_ref": edit.media_ref or None,
         "mime_type": edit.mime_type or None,
         "size_bytes": edit.size_bytes or None,
+        **media_size(edit.media_ref, edit.mime_type),
         "frame_count": len(edit.frame_refs),
         "stopped_by": edit.stopped_by if edit.stopped_by in {"you", "agent", "conversation", "quit"} else "",
         "problem": edit.problem,
@@ -1160,25 +1166,30 @@ def view(edit: VideoEdit) -> dict[str, Any]:
 def summary(edit: VideoEdit) -> str:
     """The tool result's first line: ``Video edit edit-…: …`` (the chat's card follows it by that id), and a saved
     video's output (``media_sources.identity``)."""
+    from row_bot.tools.vision_tool import pictures_unseen
+
     head = f"Video edit {edit.edit_id}: "
     if edit.status == "saved" and edit.moments:
         lines = [f"{index}. {clock(start)}–{clock(end)}" + (f" “{moment_words(text)}”" if text else "")
                  for index, (start, end, text) in enumerate(edit.moments, start=1)]
         said = any(text for _start, _end, text in edit.moments)
+        look = pictures_unseen() or ("Look at them with analyze_image, "
+                                     f"files=['{edit.edit_id}'], to find what's shown")
         return (head + f"found {len(edit.moments)} moments in {edit.summary.removeprefix('Moments in ')}, each a shot "
                 "or a stretch of what's said" + ("" if said else " (no speech was heard)") + ":\n" + "\n".join(lines)
-                + f"\nA frame of each is in this chat's files (working files): look at them with analyze_image, "
-                f"files=['{edit.edit_id}'], to find what's shown. Cut to a moment by its times: a video scene's start "
-                "and end, or edit_video trim.")
+                + f"\nA frame of each is in this chat's files (working files). {look}. Cut to a moment by its times: "
+                "a video scene's start and end, or edit_video trim.")
     if edit.status == "saved" and edit.kind == "frames":
         moments = ", ".join(clock(moment) for moment in edit.frame_times[:12])
         stem = Path(edit.output_name).stem or "frame"
         first, last = ((edit.frame_names[0], edit.frame_names[-1]) if edit.frame_names
                        else (f"{stem}-01.jpg", f"{stem}-{len(edit.frame_refs):02d}.jpg"))
+        unseen = pictures_unseen()
+        look = unseen or f"Look at them with analyze_image, files=['{edit.edit_id}']"
+        small = "." if unseen else ": name one to read small text."
         return (head + f"saved {len(edit.frame_refs)} frames (at {moments}) to this chat's files as working files "
-                "(the person doesn't see them). Look at them with analyze_image, files=['" + edit.edit_id + "']. "
-                f"Each is also a full-size still ({first} to {last}, or {edit.edit_id}/{first}): name one to read "
-                "small text.")
+                f"(the person doesn't see them). {look}. "
+                f"Each is also a full-size still ({first} to {last}, or {edit.edit_id}/{first}){small}")
     if edit.status == "saved":
         from row_bot.recordings import size_words
 

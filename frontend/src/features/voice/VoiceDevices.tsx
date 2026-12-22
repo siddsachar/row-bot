@@ -7,6 +7,7 @@ import { SettingsItem } from '../settings/anatomy';
 import {
   chooseVoiceHotkey,
   HOTKEY_LABEL,
+  MAC_HOTKEY_LABEL,
   useVoiceHotkey,
 } from './push-to-talk';
 import {
@@ -231,21 +232,23 @@ export function DeviceSettings() {
 }
 
 /**
- * Settings › Voice, with push to talk on, in the Windows desktop app: a key to
+ * Settings › Voice, with push to talk on, in the Windows and macOS desktop apps: a key to
  * hold anywhere to talk, chosen on this computer (off by default).
  */
 export function HotkeySetting() {
   const platform = useOptionalRuntime()?.platform;
   const key = useVoiceHotkey();
   const [offered, setOffered] = useState(false);
+  const [mac, setMac] = useState(false);
   useEffect(() => {
     let live = true;
     void platform?.discover().then((result) => {
-      if (live)
-        setOffered(
-          result.status === 'ok' &&
-            result.value.capabilities.includes('voice_hotkey'),
-        );
+      if (!live) return;
+      setOffered(
+        result.status === 'ok' &&
+          result.value.capabilities.includes('voice_hotkey'),
+      );
+      setMac(result.status === 'ok' && result.value.platform === 'macos');
     });
     return () => {
       live = false;
@@ -267,7 +270,7 @@ export function HotkeySetting() {
           <option value="">Off</option>
           {VOICE_HOTKEYS.map((value) => (
             <option key={value} value={value}>
-              {HOTKEY_LABEL[value]}
+              {(mac ? MAC_HOTKEY_LABEL : HOTKEY_LABEL)[value]}
             </option>
           ))}
         </Select>

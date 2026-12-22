@@ -469,9 +469,21 @@ def _read_manifest(runtime_id: str) -> dict[str, Any]:
     try:
         data = _manifest_bytes(runtime_id)
         value = _manifest_json(data) if data else {}
-        return value if isinstance(value, dict) else {}
+        return _by_present_names(runtime_id, value) if isinstance(value, dict) else {}
     except Exception:
         return {}
+
+
+def _by_present_names(runtime_id: str, manifest: dict[str, Any]) -> dict[str, Any]:
+    """The manifest with its paths by the runtimes folder's name now: they may have been saved by a link's."""
+    from row_bot.data_paths import under_present_name
+
+    folder = runtimes_dir() / runtime_id
+    named = {key: str(under_present_name(manifest[key], folder)) for key in ("root", "bin_dir", "executable_path")
+             if isinstance(manifest.get(key), str) and manifest[key]}
+    if isinstance(manifest.get("previous_manifest"), dict):
+        named["previous_manifest"] = _by_present_names(runtime_id, manifest["previous_manifest"])
+    return {**manifest, **named}
 
 
 def owned_manifest(runtime_id: str) -> dict[str, Any]:
@@ -733,13 +745,14 @@ _HOSTS = frozenset({"nodejs.org", "api.github.com", "github.com", "objects.githu
 
 
 def _fetched(url: str, maximum: int, *, method: str = "GET", timeout: float = 30, meta: dict | None = None,
-             check: Callable[[], None] = lambda: None, duration: float | None = None) -> bytes:
+             check: Callable[[], None] = lambda: None, duration: float | None = None,
+             received: Callable[[int, int | None], None] | None = None) -> bytes:
     """One bounded fetch through the one safe path: https only, reviewed hosts, each redirect hop
     checked again, a size cap, one deadline, and the system proxy for these hosts only."""
     from row_bot.integrations.safe import fetch
     try:
         return fetch(_safe_url(url), hosts=_HOSTS, max_bytes=maximum, timeout=timeout, redirects=5, method=method, meta=meta,
-                     check=check, duration=duration, headers={"User-Agent": "Row-Bot-MCP-Runtime-Installer/1.0"},
+                     check=check, duration=duration, progress=received, headers={"User-Agent": "Row-Bot-MCP-Runtime-Installer/1.0"},
                      refused="runtime_source_refused", too_large="runtime_download_too_large")
     except ValueError as exc:  # A refused host or an oversized answer fails like any other runtime problem.
         if str(exc) in {"runtime_source_refused", "runtime_download_too_large"}:
@@ -752,11 +765,13 @@ def _remote_bytes(url, maximum=METADATA_BYTE_LIMIT):
 
 
 def _download(url: str, destination: Path, progress: Callable[[str], None] | None = None,
-              *, validate: Callable[[], None] = lambda: None) -> None:
+              *, validate: Callable[[], None] = lambda: None,
+              received: Callable[[int, int | None], None] | None = None) -> None:
     if progress:
         progress("Downloading the reviewed runtime archive")
     validate()
-    data = _fetched(url, ARCHIVE_BYTE_LIMIT, timeout=20, duration=ARCHIVE_DOWNLOAD_SECONDS, check=validate)
+    data = _fetched(url, ARCHIVE_BYTE_LIMIT, timeout=20, duration=ARCHIVE_DOWNLOAD_SECONDS, check=validate,
+                    received=received)
     with destination.open("xb") as handle:
         handle.write(data)
         handle.flush()
@@ -1280,7 +1295,8 @@ def read_runtime_installation_proof(runtime_id: str, command_id: str, proof: dic
 
 def install_pinned_archive_runtime(runtime_id: str, *, version: str, url: str, sha256: str,
     asset_name: str, executable_candidates: tuple[str, ...], progress: Callable[[str], None] | None = None,
-    cancelled: Callable[[], bool] | None = None, preserve_top_level_directory: bool = False) -> RuntimeInstallResult:
+    cancelled: Callable[[], bool] | None = None, preserve_top_level_directory: bool = False,
+    received: Callable[[int, int | None], None] | None = None) -> RuntimeInstallResult:
     """Compatible pinned helper; size is captured from its one bounded download.
 
     Existing signed Cua bundle layout, doctor and rollback semantics remain.
@@ -1295,7 +1311,7 @@ def install_pinned_archive_runtime(runtime_id: str, *, version: str, url: str, s
     with tempfile.TemporaryDirectory(prefix="row-bot-runtime-download-") as temporary:
         # Do not apply this private-root canonicalization to user/runtime paths.
         archive = Path(temporary).resolve(strict=True) / asset_name
-        _download(url, archive, progress)
+        _download(url, archive, progress, received=received)
         with _owned_directory(archive.parent) as directory:
             data = directory.read(archive.name, ARCHIVE_BYTE_LIMIT)
         if cancelled and cancelled():

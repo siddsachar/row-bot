@@ -331,7 +331,7 @@
   cursor: not-allowed;
 }
 /* With the setting that fixes it (R26): the words, then the button under them. */
-.conversation-voice-error:has(.error-fix) {
+.conversation-voice-error:has(.error-fix, .voice-recovery) {
   display: grid;
   justify-items: start;
   gap: 8px;
@@ -439,6 +439,12 @@
   flex: none;
   margin-top: 2px;
   color: var(--text-muted);
+}
+.voice-again.button {
+  flex: none;
+  margin-inline-end: 4px;
+  white-space: nowrap;
+  border-radius: 999px;
 }
 .voice-hold.button {
   margin-inline-end: 4px;

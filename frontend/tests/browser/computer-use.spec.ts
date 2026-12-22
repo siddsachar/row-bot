@@ -1,4 +1,4 @@
-import type { Page, TestInfo } from '@playwright/test';
+import type { Locator, Page, TestInfo } from '@playwright/test';
 import { assertNoOverflow, expect, screenshot, test } from './evidence';
 import { fixtureHeaders } from './surface-helpers';
 import { composer, newConversation } from './unified-helpers';
@@ -182,22 +182,25 @@ test('using the computer yourself pauses Row-Bot, which goes on by itself once y
   );
 });
 
-test('when computer use isn’t set up, the chat says so and how to fix it', async ({
+test('when computer use isn’t set up, the chat shows its setup steps right there', async ({
   page,
 }, info) => {
   await page.setViewportSize(DESKTOP);
   await newConversation(page);
   await send(page, 'n12b not set up fixture');
 
-  const problem = transcript(page).getByRole('alert').filter({
-    hasText: "Computer use isn't set up yet: Cua Driver isn't installed.",
-  });
-  await expect(problem).toContainText('Set up… › Install.');
+  // Setup is the person's to finish, so its own steps sit in the chat (CU-MAC-GRANTS), not a link away.
+  const step = transcript(page).locator('.computer-step[data-setup]');
+  const problem = step.getByRole('alert');
+  await expect(problem).toContainText("Computer use isn't set up yet.");
+  await expect(problem).toContainText(
+    'Only you can do these steps, here or in Settings › System.',
+  );
   await expect(
-    problem.getByRole('link', { name: 'Open computer use settings' }),
+    step.getByRole('list', { name: 'Set up computer use' }),
   ).toBeVisible();
   await everywhere(page, info, 'computer-not-set-up', () =>
-    problem.scrollIntoViewIfNeeded(),
+    step.scrollIntoViewIfNeeded(),
   );
 });
 
@@ -226,3 +229,89 @@ test('Settings › Browser and computer use, with computer use on', async ({
       .scrollIntoViewIfNeeded(),
   );
 });
+
+test('a Mac permission asks on its own row, and what it says sits under the row', async ({
+  page,
+}, info) => {
+  await page.setViewportSize(DESKTOP);
+  await newConversation(page);
+  await send(page, 'n12b not set up fixture');
+  const card = transcript(page).locator('.computer-step[data-setup]');
+  await expect(card).toBeVisible();
+  await post(page, '/__n12b_fixture/mac-permissions');
+  await page.reload();
+  await asksRowByRow(page, info, card, 'computer-mac-permissions-chat');
+
+  await post(page, '/__n12b_fixture/mac-permissions');
+  await page.goto('/app-v2/settings/system');
+  await page
+    .locator('[data-setting-anchor="browser-computer-use"]')
+    .getByRole('button', { name: 'Set up…' })
+    .click();
+  const dialog = page.getByRole('dialog', { name: 'Browser and computer use' });
+  // The sites above load after the dialog opens and push the rows down.
+  await expect(
+    dialog.getByRole('button', { name: 'Sign out of all…' }),
+  ).toBeVisible();
+  await asksRowByRow(page, info, dialog, 'computer-mac-permissions-settings');
+});
+
+test('a Mac with both permissions on always shows the next step', async ({
+  page,
+}, info) => {
+  await page.setViewportSize(DESKTOP);
+  await newConversation(page);
+  await send(page, 'n12b not set up fixture');
+  const card = transcript(page).locator('.computer-step[data-setup]');
+  await expect(card).toBeVisible();
+  for (const [on, label] of [
+    ['restart', 'Restart Row-Bot to finish'],
+    ['check', 'Check setup'],
+  ] as const) {
+    await post(page, `/__n12b_fixture/mac-permissions?on=${on}`);
+    await page.reload();
+    const next = card.getByRole('button', { name: label });
+    await expect(next).toBeVisible();
+    await expect(card.getByRole('button', { name: /^Allow/ })).toHaveCount(0);
+    await everywhere(page, info, `computer-mac-both-on-${on}`, () =>
+      next.scrollIntoViewIfNeeded(),
+    );
+  }
+});
+
+async function asksRowByRow(
+  page: Page,
+  info: TestInfo,
+  place: Locator,
+  name: string,
+) {
+  const rows = place
+    .getByRole('list', { name: 'macOS permissions' })
+    .getByRole('listitem');
+  await expect(rows).toHaveCount(2);
+  for (const [row, permission] of [
+    [rows.nth(0), 'Accessibility'],
+    [rows.nth(1), 'Screen Recording'],
+  ] as const) {
+    const allow = row.getByRole('button', { name: `Allow ${permission}` });
+    await allow.click();
+    await expect(row.getByRole('status')).toContainText('Press Allow again');
+    // Denied: still there to ask again, which also opens the permission's settings.
+    await allow.click();
+    await expect(row.getByRole('status')).toContainText(
+      `Opened macOS ${permission} settings.`,
+    );
+  }
+  const settle = async () => {
+    await rows.nth(1).scrollIntoViewIfNeeded();
+    for (const row of await rows.all()) {
+      const words = (await row.locator('.mac-permission-words').boundingBox())!;
+      const said = (await row.getByRole('status').boundingBox())!;
+      expect(words.width).toBeGreaterThan(120);
+      expect(words.height).toBeLessThan(90);
+      expect(said.y).toBeGreaterThanOrEqual(words.y + words.height);
+      expect(said.width).toBeGreaterThan(words.width * 0.8);
+    }
+  };
+  await everywhere(page, info, name, settle);
+}

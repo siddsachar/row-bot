@@ -15,8 +15,8 @@ type Block = TranscriptRow['blocks'][number];
  */
 export function plainText(value: string): string {
   let text = value
-    .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/!\[([^\]]*)\]\([^()]*(?:\([^()]*\)[^()]*)*\)/g, '$1')
+    .replace(/\[([^\]]+)\]\([^()]*(?:\([^()]*\)[^()]*)*\)/g, '$1')
     .replace(/^[ \t]*```[^\n]*$/gm, '')
     .replace(/^[ \t]{0,3}#{1,6}[ \t]+/gm, '')
     .replace(/^[ \t]*(?:[-+*]|\d+[.)])[ \t]+/gm, '')
@@ -76,6 +76,24 @@ export function stepsText(steps: readonly TraceItem[]): string {
   return steps.length > 3
     ? [`Used ${steps.length} tools`, ...shown].join('\n')
     : shown.join('\n');
+}
+
+/** A finished reply in a line, for the desktop pet's peek: "Done: " and its first words. */
+export function peekLine(text: string, most = 90): string {
+  const line =
+    text
+      .split('\n')
+      .map((part) =>
+        part
+          .replace(/\[([^\]]*)\]\([^()]*(?:\([^()]*\)[^()]*)*\)/g, '$1')
+          .replace(/[*_`#>]/g, '')
+          .replace(/^\s*(?:[-+]|\d+\.)\s+/, '')
+          .trim(),
+      )
+      .find(Boolean) ?? '';
+  const short =
+    line.length > most ? `${line.slice(0, most - 1).trimEnd()}…` : line;
+  return short ? `Done: ${short}` : 'Done';
 }
 
 /**

@@ -8,6 +8,7 @@ import {
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, expect, it, vi } from 'vitest';
 import type { ClientController } from '../../api/controller';
+import { setPlace } from '../../api/place';
 import type { LocalModelRuntimeView } from '../../api/types';
 import { OverlayProvider } from '../../ui/overlays';
 import LocalModelsSettings from './LocalModelsSettings';
@@ -20,6 +21,8 @@ const mock = vi.hoisted(() => ({
     stopLocalModelRuntime: vi.fn(),
     removeLocalModelRuntime: vi.fn(),
     repairLocalModelRuntime: vi.fn(),
+    localServers: vi.fn(),
+    connectLocalServer: vi.fn(),
   },
 }));
 
@@ -98,9 +101,9 @@ const card = (provider_id: string, display_name: string, models: number) => ({
   billing: 'local' as const,
 });
 
-function show() {
+function show(at = '/settings/models') {
   render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={[at]}>
       <OverlayProvider>
         <LocalModelsSettings
           controller={mock.controller as unknown as ClientController}
@@ -201,7 +204,7 @@ it('one model can be removed on its own', async () => {
   );
 });
 
-it('Add offers every way to run models locally, Row-Bot’s download among them; Repair checks the computer again', async () => {
+it('Add offers the ways not already here; Row-Bot’s download adds a model from its own card; Repair checks the computer again', async () => {
   mock.controller.localModelRuntime.mockResolvedValue(view(['qwen3.8-27b-q2']));
   mock.controller.repairLocalModelRuntime.mockResolvedValue(
     view(['qwen3.8-27b-q2']),
@@ -216,16 +219,35 @@ it('Add offers every way to run models locally, Row-Bot’s download among them;
   const ways = screen.getByRole('list', {
     name: 'Ways to run models on this computer',
   });
-  expect(within(ways).getAllByRole('listitem')).toHaveLength(5);
+  // Ollama is connected and Row-Bot's download is set up: both are listed
+  // above, so neither is offered again (S7).
+  expect(within(ways).getAllByRole('listitem')).toHaveLength(3);
+  expect(within(ways).queryByText('Ollama')).toBeNull();
   expect(
-    within(ways).getByRole('link', { name: 'Set up Ollama' }),
-  ).toHaveAttribute('href', '/settings/models?add=custom-endpoint&type=ollama');
-  fireEvent.click(
-    within(ways).getByRole('button', {
-      name: 'Set up Download with Row-Bot (llama.cpp)',
-    }),
+    within(ways).queryByText('Download with Row-Bot (llama.cpp)'),
+  ).toBeNull();
+  // LM Studio is connected too, but a second server can be added.
+  expect(
+    within(ways).getByRole('link', { name: 'Set up LM Studio' }),
+  ).toHaveAttribute(
+    'href',
+    '/settings/models?add=custom-endpoint&type=lmstudio',
   );
-  fireEvent.click(screen.getByRole('button', { name: 'Choose another model' }));
+
+  // Another model goes in through the download's own card.
+  // It opens as a list to pick from, not the download's status: the one
+  // already downloaded says so and isn't selected.
+  fireEvent.click(screen.getByRole('button', { name: 'Add a model' }));
+  expect(screen.getByText('Choose a model to download')).toBeVisible();
+  expect(screen.queryByText(/is on this computer and ready/)).toBeNull();
+  expect(
+    screen.queryByRole('button', { name: 'Choose another model' }),
+  ).toBeNull();
+  const have = within(
+    screen.getByRole('list', { name: 'Models for this computer' }),
+  ).getByRole('button', { name: /Qwen3.8 27B/ });
+  expect(have).toHaveTextContent('Downloaded');
+  expect(have).toHaveAttribute('aria-pressed', 'false');
   fireEvent.click(screen.getByRole('button', { name: /Qwen3.5 4B/ }));
   expect(screen.getByRole('button', { name: 'Download 2.7 GB' })).toBeVisible();
 
@@ -239,6 +261,42 @@ it('Add offers every way to run models locally, Row-Bot’s download among them;
       'Checked: NVIDIA GeForce RTX 4070 (12 GB) · NVIDIA (CUDA 13).',
     ),
   ).toBeVisible();
+});
+
+it('Add offers Ollama while it isn’t connected', async () => {
+  mock.controller.localModelRuntime.mockResolvedValue(view([]));
+  mock.controller.liveProviderStatus.mockResolvedValue({
+    schema_version: 1,
+    providers: [card('custom_openai_lmstudio-1234', 'LM Studio', 2)],
+  });
+  show();
+
+  fireEvent.click(
+    await screen.findByRole('button', {
+      name: 'Add a way to run models locally',
+    }),
+  );
+  const ways = screen.getByRole('list', {
+    name: 'Ways to run models on this computer',
+  });
+  expect(within(ways).getAllByRole('listitem')).toHaveLength(5);
+  expect(
+    within(ways).getByRole('link', { name: 'Get Ollama' }),
+  ).toHaveAttribute('href', 'https://ollama.com/download');
+});
+
+it('Add a provider › Download with Row-Bot opens the chooser on the download’s card once it is set up', async () => {
+  mock.controller.localModelRuntime.mockResolvedValue(view(['qwen3.8-27b-q2']));
+  show('/settings/models#download-with-row-bot');
+
+  expect(await screen.findByText('Choose a model to download')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Add a model' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  expect(
+    screen.queryByRole('list', { name: 'Ways to run models on this computer' }),
+  ).toBeNull();
 });
 
 it('on a Mac, Repair checks this Mac’s memory, not a graphics card (M2)', async () => {
@@ -317,4 +375,78 @@ it('a model downloaded before it could see images offers its image reader; one t
       0.6 * GB,
     ),
   );
+});
+
+const lmStudio = (provider_id: string | null) => ({
+  schema_version: 1,
+  servers: [
+    {
+      kind: 'lmstudio',
+      label: 'LM Studio',
+      port: 1234,
+      base_url: 'http://127.0.0.1:1234/v1',
+      models: ['qwen3.8-27b', 'gemma-4'],
+      provider_id,
+    },
+  ],
+});
+
+it('Add shows a server that is already running, as setup does, and connects it', async () => {
+  mock.controller.localModelRuntime.mockResolvedValue(view([]));
+  mock.controller.liveProviderStatus.mockResolvedValue({
+    schema_version: 1,
+    providers: [card('ollama', 'Ollama', 3)],
+  });
+  mock.controller.localServers.mockResolvedValue(lmStudio(null));
+  mock.controller.connectLocalServer.mockImplementation(async () => {
+    mock.controller.localServers.mockResolvedValue(
+      lmStudio('custom_openai_lmstudio-1234'),
+    );
+    mock.controller.liveProviderStatus.mockResolvedValue({
+      schema_version: 1,
+      providers: [
+        card('ollama', 'Ollama', 3),
+        card('custom_openai_lmstudio-1234', 'LM Studio', 2),
+      ],
+    });
+    return {};
+  });
+  show();
+  const add = await screen.findByRole('button', {
+    name: 'Add a way to run models locally',
+  });
+  // Nothing is asked until the person opens Add.
+  expect(mock.controller.localServers).not.toHaveBeenCalled();
+  fireEvent.click(add);
+
+  expect(
+    await screen.findByText('Running on port 1234 · 2 models'),
+  ).toBeVisible();
+  expect(screen.queryByRole('link', { name: 'Set up LM Studio' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Connect LM Studio' }));
+
+  expect(
+    await screen.findByRole('link', { name: 'Manage LM Studio' }),
+  ).toBeVisible();
+  expect(mock.controller.connectLocalServer).toHaveBeenCalledWith(
+    'lmstudio',
+    1234,
+  );
+  expect(screen.getByText('LM Studio is connected.')).toBeVisible();
+  expect(screen.queryByText('Running on port 1234 · 2 models')).toBeNull();
+});
+
+it('names the server Row-Bot runs on, not this computer', async () => {
+  setPlace({ kind: 'hosted' });
+  try {
+    mock.controller.localModelRuntime.mockResolvedValue(view([]));
+    show();
+    const group = await screen.findByRole('region', { name: 'Local' });
+    expect(group).toHaveTextContent(
+      'Models that run on your Row-Bot server: private and free.',
+    );
+    expect(group).not.toHaveTextContent('this computer');
+  } finally {
+    setPlace(null);
+  }
 });

@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { useClientState, useRuntime } from '../../runtime';
 import { useBackgroundReady } from '../../shell-settled';
 import { AppLink } from '../../ui/app-link';
+import { useRootMark } from '../../ui/root-mark';
 import { needsCount, useAttention } from './needs';
 import { usePendingApprovals } from './pending-approvals';
 
@@ -47,8 +48,10 @@ const TABS: { id: PhoneTab; label: string; to: string; icon: ReactNode }[] = [
  * conversation and a panel sheet take the whole height instead.
  */
 export default function PhoneTabBar({ current }: { current: PhoneTab }) {
+  // Notices stand above it.
+  useRootMark('phone-tabs');
   const { controller } = useRuntime();
-  const state = useClientState();
+  const state = useClientState('conversations');
   // Home's count is read once the first screen is up.
   const ready = useBackgroundReady();
   const attention = useAttention(

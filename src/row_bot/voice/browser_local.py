@@ -11,7 +11,7 @@ from typing import Any, Callable
 import wave
 
 from row_bot.tts import TTSService
-from row_bot.voice import SAMPLE_RATE, VoiceService, get_voice_service
+from row_bot.voice import SAMPLE_RATE, VoiceService, decoding, get_voice_service
 from row_bot.voice.provider_base import SynthesizedSpeech, VoiceProviderError, VoiceProviderStatus
 from row_bot.voice.providers import (
     SpeechMode,
@@ -30,6 +30,7 @@ MAX_TEXT_CHARS = 1_000
 MAX_OUTPUT_BYTES = 8 * 1024 * 1024
 MAX_TRANSCRIPT_CHARS = 20_000
 DECODE_TIMEOUT_SECONDS = 60
+DECODER = decoding.DECODER
 REQUESTS_PER_MINUTE = 12
 GLOBAL_CONCURRENCY = 2
 
@@ -91,13 +92,11 @@ class BrowserLocalVoiceService:
         voice_service: VoiceService | None = None,
         tts_service: TTSService | None = None,
         runner: Callable[..., Any] = subprocess.run,
-        ffmpeg_path: str | None = None,
         now: Callable[[], float] = time.monotonic,
     ) -> None:
         self.voice_service = voice_service or get_voice_service()
         self.tts_service = tts_service or TTSService()
         self._runner = runner
-        self._ffmpeg_path = ffmpeg_path
         self._now = now
         self._guard = threading.Lock()
         self._session_locks: dict[str, threading.Lock] = {}
@@ -196,60 +195,20 @@ class BrowserLocalVoiceService:
     def install_kokoro(
         self,
         session_key: str,
-        progress: Callable[[float], None] | None = None,
+        progress: Callable[[int], None] | None = None,
     ) -> None:
         with self._job(session_key):
             self.tts_service.download_model(progress)
 
-    def ffmpeg_command(self) -> list[str] | None:
-        """How to start the ffmpeg that decodes browser audio: the one on PATH, else the one Row-Bot downloaded
-        into its data folder (a Mac app's PATH has no ffmpeg; M7). None when there is neither."""
-        if self._ffmpeg_path:
-            return [self._ffmpeg_path]
-        from row_bot import ffmpeg_runtime
-
-        found = ffmpeg_runtime.find()
-        return found.command() if found else None
-
     def _decode(self, audio_bytes: bytes, *, max_seconds: int = MAX_UTTERANCE_SECONDS) -> bytes:
-        ffmpeg = self.ffmpeg_command()
-        if not ffmpeg:
-            raise BrowserVoiceError("ffmpeg_unavailable", status_code=503)
-        command = [
-            *ffmpeg,
-            "-nostdin",
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-i",
-            "pipe:0",
-            "-t",
-            str(max_seconds),
-            "-vn",
-            "-ac",
-            "1",
-            "-ar",
-            str(SAMPLE_RATE),
-            "-f",
-            "s16le",
-            "pipe:1",
-        ]
+        """A recording as 16 kHz mono 16-bit PCM, decoded by Row-Bot's own PyAV in a process of its own."""
         try:
-            completed = self._runner(
-                command,
-                input=audio_bytes,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                timeout=DECODE_TIMEOUT_SECONDS,
-                check=False,
-            )
-        except subprocess.TimeoutExpired as exc:
-            raise BrowserVoiceError("audio_decode_timeout", status_code=408) from exc
-        except OSError as exc:
-            raise BrowserVoiceError("audio_decode_unavailable", status_code=503) from exc
-        if int(getattr(completed, "returncode", 1)) != 0:
-            raise BrowserVoiceError("malformed_audio")
-        pcm = bytes(getattr(completed, "stdout", b"") or b"")
+            pcm = decoding.decoded_apart(audio_bytes, rate=SAMPLE_RATE, seconds=max_seconds,
+                                         timeout=DECODE_TIMEOUT_SECONDS, decoder=DECODER, runner=self._runner)
+        except decoding.DecodeError as error:
+            code, status = {"unavailable": ("audio_decode_unavailable", 503),
+                            "timeout": ("audio_decode_timeout", 408)}.get(error.code, ("malformed_audio", 400))
+            raise BrowserVoiceError(code, status_code=status) from None
         max_decoded = SAMPLE_RATE * 2 * max_seconds
         if len(pcm) < SAMPLE_RATE // 10 or len(pcm) > max_decoded:
             raise BrowserVoiceError("audio_duration_invalid")

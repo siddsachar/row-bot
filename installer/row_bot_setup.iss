@@ -1,5 +1,5 @@
 ; =============================================================================
-; Row-Bot v5.5.0 - Inno Setup Script
+; Row-Bot v5.5.2 - Inno Setup Script
 ; Self-contained per-user installer: bundles embedded Python with all pip
 ; packages pre-installed. No internet downloads at install time.
 ; =============================================================================
@@ -100,7 +100,7 @@
 #endif
 
 #define MyAppName      "Row-Bot"
-#define MyAppVersion   "5.5.0"
+#define MyAppVersion   "5.5.2"
 #define MyAppPublisher "Row-Bot"
 #define MyAppURL       "https://row-bot.ai"
 #define MyAppUserModelID "ai.row-bot.desktop"
@@ -180,6 +180,14 @@ Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\Row-Bot.exe"; AppUserModel
 ; The desktop shortcut comes with the first install only: an upgrade never brings back one the user removed.
 Name: "{autodesktop}\{#MyAppName}";  Filename: "{app}\Row-Bot.exe"; AppUserModelID: "{#MyAppUserModelID}"; Comment: "Launch Row-Bot"; Check: IsFirstInstall
 
+[Registry]
+; row-bot:// install links (EC-M1): a web page's "Add to Row-Bot" opens Add from link or file, filled in, for the
+; person to look up and review. The link is passed alone; launcher.py refuses one with anything beside it.
+Root: HKA; Subkey: "Software\Classes\row-bot"; ValueType: string; ValueName: ""; ValueData: "URL:Row-Bot"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\row-bot"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\row-bot\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\Row-Bot.exe"",0"
+Root: HKA; Subkey: "Software\Classes\row-bot\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\Row-Bot.exe"" --open-link ""%1"""
+
 [Run]
 ; Starts Row-Bot when Setup is done, also after /SILENT and /VERYSILENT (the
 ; 5.1 updater runs this installer silently). /NOLAUNCH skips it (CI smokes).
@@ -212,6 +220,8 @@ var
   DeleteDataFolder: Boolean;
   { An earlier Row-Bot (this user's, or a 5.x install for all users) is being replaced. }
   Updating: Boolean;
+  { Where Row-Bot.exe was, and the name it has while its replacement is installed. }
+  LauncherPath, LauncherAside: string;
 
 function HasParam(const Name: string): Boolean;
 var
@@ -295,18 +305,32 @@ begin
 end;
 
 { A running Row-Bot.exe cannot be replaced, but it can be renamed; the new one
-  then starts the new version and the old copy is deleted by the next install. }
-procedure MoveRunningLauncherAside;
-var
-  Launcher: string;
+  then starts the new version. The old copy is deleted by this install ([InstallDelete]) or, while it runs,
+  by the next one. }
+procedure MoveLauncherAside;
 begin
-  Launcher := ExpandConstant('{app}\Row-Bot.exe');
-  if FileExists(Launcher) and not DeleteFile(Launcher) then
-    if MoveFileEx(Launcher, Launcher + '.' + GetDateTimeString('yyyymmddhhnnsszzz', #0, #0) + '.old',
-      MOVEFILE_WRITE_THROUGH) then
-      Log('Moved the running Row-Bot.exe aside')
+  LauncherPath := ExpandConstant('{app}\Row-Bot.exe');
+  if not FileExists(LauncherPath) then
+    Exit;
+  LauncherAside := LauncherPath + '.' + GetDateTimeString('yyyymmddhhnnsszzz', #0, #0) + '.old';
+  if MoveFileEx(LauncherPath, LauncherAside, MOVEFILE_WRITE_THROUGH) then
+    Log('Moved Row-Bot.exe aside')
+  else
+  begin
+    LauncherAside := '';
+    Log('Could not move Row-Bot.exe aside');
+  end;
+end;
+
+{ Setup stopped before it replaced anything (a program using Row-Bot's files could not be closed): the
+  Row-Bot that was there still opens. }
+procedure DeinitializeSetup;
+begin
+  if (LauncherAside <> '') and FileExists(LauncherAside) and not FileExists(LauncherPath) then
+    if MoveFileEx(LauncherAside, LauncherPath, MOVEFILE_WRITE_THROUGH) then
+      Log('Put the earlier Row-Bot.exe back')
     else
-      Log('Could not move the running Row-Bot.exe aside');
+      Log('Could not put the earlier Row-Bot.exe back');
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
@@ -316,7 +340,7 @@ begin
     not FileExists(ExpandConstant('{app}\Row-Bot.exe'));
   Updating := not FirstInstall or LegacyInstallPresent;
   LegacyInstallPending := not RemoveLegacyInstall;
-  MoveRunningLauncherAside;
+  MoveLauncherAside;
 end;
 
 { state.json: this version becomes active and the one it replaces stays as

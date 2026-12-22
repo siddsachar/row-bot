@@ -248,7 +248,7 @@ def read_parent_steering(
     conn = _conn()
     try:
         rows = conn.execute(
-            "SELECT rowid AS sequence, id, source_event_id, content, consumed_at "
+            "SELECT rowid AS sequence, id, source_event_id, content, consumed_at, payload_json "
             "FROM agent_orchestration_messages WHERE orchestration_id = ? "
             "AND kind = 'event.parent_steering' AND rowid > ? ORDER BY rowid LIMIT ?",
             (orchestration_id, after, limit + 1),
@@ -265,7 +265,9 @@ def read_parent_steering(
         tuple(ParentSteeringItem(
             id=str(row["source_event_id"]).removeprefix("steering:"),
             event_id=str(row["id"]), text=str(row["content"]),
-            state="consumed" if row["consumed_at"] else "queued",
+            # One the chat shows waits no more, though the pass that reads it has not ended.
+            state="consumed" if row["consumed_at"] or _parse_object(row["payload_json"]).get("message_id")
+            else "queued",
         ) for row in page), next_cursor, has_more,
     )
 
@@ -1750,12 +1752,17 @@ def _format_thread_events(
     events: Sequence[ThreadEvent],
     *,
     limit: int = 24000,
+    declined: bool = False,
 ) -> str:
     """Create bounded factual context, not user-facing narration."""
 
     blocks = [
         "Thread orchestration events for the same parent turn.",
         f"Original objective: {orchestration.get('root_objective', '')}",
+        "The person said no to an action in this turn, so it stopped there and no tools are available now. "
+        "Tell them in a line or two what the event facts below found. Don't go on with the work, and don't "
+        "suggest another way to do what they declined."
+        if declined else
         "Continue as the original parent. Use the event facts below, delegate "
         "later work if useful, and answer the user naturally.",
     ]
@@ -1797,7 +1804,7 @@ def _mark_events_consumed(orchestration_id: str, event_ids: Sequence[str]) -> No
     try:
         conn.execute("BEGIN IMMEDIATE")
         receipts = conn.execute(
-            "SELECT source_event_id FROM agent_orchestration_messages "
+            "SELECT source_event_id, payload_json FROM agent_orchestration_messages "
             f"WHERE orchestration_id = ? AND id IN ({placeholders}) "
             "AND kind = 'event.parent_steering' AND consumed_at = '' ORDER BY rowid",
             (orchestration_id, *clean_ids),
@@ -1811,12 +1818,40 @@ def _mark_events_consumed(orchestration_id: str, event_ids: Sequence[str]) -> No
         conn.commit()
     finally:
         conn.close()
-    if receipts:
+    unsaid = [str(row["source_event_id"]).removeprefix("steering:") for row in receipts
+              if not _parse_object(row["payload_json"]).get("message_id")]
+    if unsaid:
         orchestration = get_orchestration(orchestration_id)
         if orchestration:
-            _publish_parent_steering(orchestration, "steering.consumed", [
-                str(row["source_event_id"]).removeprefix("steering:") for row in receipts
-            ])
+            _publish_parent_steering(orchestration, "steering.consumed", unsaid)
+
+
+def _show_steering(orchestration: Mapping[str, Any], events: Sequence[ThreadEvent]) -> None:
+    """The pass reads these now: a follow-up to the agents the chat does not hold yet joins it as the person's
+    message, so what the pass writes follows it."""
+    from langchain_core.messages import HumanMessage
+
+    from row_bot import threads
+
+    unseen = [event for event in events if event.kind == "parent_steering" and not event.payload.get("message_id")]
+    if not unseen:
+        return
+    ids = [event.source_event_id.removeprefix("steering:") for event in unseen]
+    if not threads.append_checkpoint_messages(
+            str(orchestration["parent_thread_id"]),
+            [HumanMessage(content=event.content, id=message_id) for event, message_id in zip(unseen, ids)]):
+        return  # Not in the chat, so they stay listed until the pass ends.
+    conn = _conn()
+    try:
+        for event, message_id in zip(unseen, ids):
+            event.payload["message_id"] = message_id
+            conn.execute("UPDATE agent_orchestration_messages SET payload_json = ? WHERE id = ?",
+                         (_json_text(event.payload), event.id))
+        conn.commit()
+    finally:
+        conn.close()
+    _tell_open_pages(orchestration)
+    _publish_parent_steering(orchestration, "steering.consumed", ids)
 
 
 def _joined_work_pending(orchestration_id: str) -> bool:
@@ -1934,6 +1969,8 @@ def complete_parent_pass(
                 continuation_state=state,
                 delivery_context=delivery,
             )
+            if not foreground:
+                _tell_open_pages(orchestration)
             return ParentPassResult(
                 orchestration_id=orchestration_id,
                 parent_state="waiting_approval",
@@ -2014,6 +2051,8 @@ def complete_parent_pass(
     except Exception:
         logger.debug("Could not touch parent thread after checkpoint pass", exc_info=True)
     if not foreground:
+        _keep_waiting_messages(final_row)
+        _tell_open_pages(final_row)
         _deliver_once(
             final_row,
             kind=output_kind,
@@ -2021,9 +2060,11 @@ def complete_parent_pass(
             message_key=message_id,
         )
         _tell_voice(final_row, text)
+        if not waiting:
+            _answer_linked(final_row, "completed", reply=text)
     if waiting and _parent_wake_ready(orchestration_id):
         request_parent_wake(orchestration_id)
-    if not waiting:
+    if not waiting and not foreground:  # A turn the surface runs itself moves its goal on when it ends.
         _notify_surface_completion(final_row, text)
     return ParentPassResult(
         orchestration_id=orchestration_id,
@@ -2045,7 +2086,8 @@ def release_parent_pass(
     The turn failed or its runner did, so nothing would ever finish the pass
     and the chat kept showing its agents at work. Agents still working wake the
     parent when they finish; once all have finished, a result the parent never
-    read asks for Resume, as after a restart (B220), and anything else is done.
+    read asks for Resume, unless the chat already moved on, as after a restart
+    (B220), and anything else is done.
     Returns the new status, or "" when the pass was not open.
     """
 
@@ -2074,7 +2116,12 @@ def release_parent_pass(
         ]
         if any(status not in TERMINAL_MEMBER_STATUSES | {"interrupted"} for status in statuses):
             status, parent_state = "waiting_children", "waiting"
-        elif "interrupted" in statuses or _parent_work_pending(conn, row):
+        elif "interrupted" in statuses or (
+            _parent_work_pending(conn, row)
+            and not _conversation_moved_on(
+                conn, str(row["parent_thread_id"]), str(row["parent_generation_id"])
+            )
+        ):
             status = parent_state = "interrupted"
         else:
             status, parent_state = _completion_status(statuses), "completed"
@@ -2105,6 +2152,48 @@ def release_parent_pass(
             terminal=True,
         )
     return status
+
+
+def turn_goes_on(parent_thread_id: str, *, paused: str, generation_id: str) -> None:
+    """The turn that paused for the person's answer goes on as another run: the agents it started are still its
+    own, or nothing would close their group when the turn ends and the chat kept showing them at work."""
+
+    if not paused or paused == generation_id:
+        return
+    _ensure_schema()
+    statuses = sorted(ACTIVE_ORCHESTRATION_STATUSES | {"interrupted"})
+    with contextlib.closing(_conn()) as conn, conn:
+        conn.execute(
+            "UPDATE agent_orchestrations SET parent_generation_id = ? "
+            "WHERE parent_thread_id = ? AND parent_generation_id = ? "
+            f"AND status IN ({', '.join('?' for _ in statuses)})",
+            (generation_id, parent_thread_id, paused, *statuses),
+        )
+
+
+def turn_declined(parent_thread_id: str, generation_id: str) -> None:
+    """The person said no and the turn ends there: agents still working are reported when they end, and the work
+    isn't taken up again (``_run_parent_thread``)."""
+
+    orchestration = get_generation_orchestration(parent_thread_id, generation_id)
+    if not orchestration:
+        return
+    with contextlib.closing(_conn()) as conn, conn:
+        conn.execute(
+            "UPDATE agent_orchestrations SET continuation_state_json = ? WHERE id = ?",
+            (_json_text({**(orchestration.get("continuation_state_json") or {}), "declined": True}),
+             str(orchestration["id"])),
+        )
+
+
+def turn_never_goes_on(parent_thread_id: str, paused: set[str]) -> None:
+    """These turns waited for the person and end unanswered (Stop, a day without an answer, a new message): so
+    does their hold on the agents they started."""
+
+    for generation_id in paused:
+        orchestration = get_generation_orchestration(parent_thread_id, generation_id) if generation_id else None
+        if orchestration:
+            release_parent_pass(str(orchestration["id"]), reason="The turn waited for an answer and ended without it")
 
 
 def arm_parent_wait(
@@ -2244,8 +2333,10 @@ def route_parent_steering(
     parent_thread_id: str,
     incoming_generation_id: str,
     content: str,
+    message_id: str = "",
 ) -> dict[str, Any] | None:
-    """Route a later user message into the waiting original parent turn."""
+    """Route a later user message into the waiting original parent turn. *message_id* is its id in the chat
+    when the chat already holds it."""
 
     text = str(content or "").strip()
     if not parent_thread_id or not incoming_generation_id or not text:
@@ -2270,16 +2361,34 @@ def route_parent_steering(
             ).fetchone()
         finally:
             conn.close()
+        from row_bot.threads import admitted_human_metadata
+
+        # Read now: a pass that is running saves the chat as it read it, without this message.
         record_thread_event(
             str(orchestration["id"]), kind="parent_steering", content=text,
             source_event_id=source_event_id,
-            payload={"incoming_generation_id": str(incoming_generation_id)},
+            payload={"incoming_generation_id": str(incoming_generation_id), "message_id": str(message_id),
+                     "message_extra": admitted_human_metadata(parent_thread_id, message_id)},
             request_wake=False,
         )
         if existing is None:
             _publish_parent_steering(orchestration, "steering.queued", [str(incoming_generation_id)])
         request_parent_wake(str(orchestration["id"]))
     return get_orchestration(str(orchestration["id"])) or orchestration
+
+
+def parent_steering_recorded(parent_thread_id: str, incoming_generation_id: str) -> bool:
+    """Whether ``route_parent_steering`` kept this message for the turn that waits for its agents."""
+    _ensure_schema()
+    conn = _conn()
+    try:
+        return conn.execute(
+            "SELECT 1 FROM agent_orchestration_messages m JOIN agent_orchestrations o ON o.id = m.orchestration_id "
+            "WHERE o.parent_thread_id = ? AND m.source_event_id = ? LIMIT 1",
+            (parent_thread_id, f"steering:{incoming_generation_id}"),
+        ).fetchone() is not None
+    finally:
+        conn.close()
 
 
 def _claim_parent_lease(orchestration_id: str) -> tuple[dict[str, Any], str] | None:
@@ -2711,6 +2820,9 @@ def _run_parent_thread(orchestration_id: str) -> None:
                 conn.close()
             return
         continuation = orchestration.get("continuation_state_json") or {}
+        if any(event.kind == "parent_steering" for event in events):
+            continuation.pop("declined", None)  # The person wrote since: their message goes on as any other.
+        declined = bool(continuation.get("declined"))
         saved_config = continuation.get("config")
         config = copy.deepcopy(saved_config) if isinstance(saved_config, dict) else {
             "configurable": {}
@@ -2746,15 +2858,18 @@ def _run_parent_thread(orchestration_id: str) -> None:
                 conn.commit()
             finally:
                 conn.close()
+        _show_steering(orchestration, events)
         config.setdefault("configurable", {})["thread_event_messages"] = [
             {
                 "role": "human" if event.kind == "parent_steering" else "assistant",
                 "content": (
                     event.content
                     if event.kind == "parent_steering"
-                    else _format_thread_events(orchestration, [event])
+                    else _format_thread_events(orchestration, [event], declined=declined)
                 ),
                 "source_event_id": event.source_event_id,
+                **({key: event.payload[key] for key in ("message_id", "message_extra") if event.payload.get(key)}
+                   if event.kind == "parent_steering" else {}),
             }
             for event in events
         ]
@@ -2763,9 +2878,11 @@ def _run_parent_thread(orchestration_id: str) -> None:
             for name in continuation.get("enabled_tool_names") or []
             if str(name or "").strip()
         ]
-        context = _format_thread_events(orchestration, events)
+        context = _format_thread_events(orchestration, events, declined=declined)
         executor = _PARENT_EXECUTOR or _default_parent_executor
-        output = executor(orchestration, context, enabled_tools, config)
+        # An empty list alone still leaves plugins and connected apps.
+        output = executor(orchestration, context, enabled_tools, config if not declined else {
+            **config, "configurable": {**(config.get("configurable") or {}), "tool_allowlist": []}})
         # Event-only Goal/workflow starts establish a fresh logical turn once.
         # Later waves must resume the budget checkpointed by that first pass.
         config.setdefault("configurable", {}).pop("thread_event_new_turn", None)
@@ -2795,7 +2912,8 @@ def _run_parent_thread(orchestration_id: str) -> None:
     except Exception as exc:
         logger.exception("Original parent wake failed for %s", orchestration_id)
         if lease_owner:
-            release_parent_pass(orchestration_id, reason=str(exc), lease_owner=lease_owner)
+            if release_parent_pass(orchestration_id, reason=str(exc), lease_owner=lease_owner) != "waiting_children":
+                _answer_linked(get_orchestration(orchestration_id) or {}, "interrupted", reason=str(exc))
             lease_owner = ""
     finally:
         if lease_owner:
@@ -3775,6 +3893,39 @@ def _run_synthesis(orchestration_id: str) -> None:
             _SYNTHESIS_THREADS.pop(orchestration_id, None)
 
 
+def _keep_waiting_messages(orchestration: Mapping[str, Any]) -> None:
+    """Put back what the person sent while the pass ran: it saved the chat as it read it, without them."""
+    from langchain_core.messages import HumanMessage
+
+    from row_bot import threads
+
+    thread_id = str(orchestration.get("parent_thread_id") or "")
+    waiting = [event for event in pending_thread_events(str(orchestration.get("id") or ""))
+               if event.kind == "parent_steering" and event.payload.get("message_id")]
+    if not waiting:
+        return
+    with threads.checkpoint_mutation(thread_id):
+        kept = {str(getattr(message, "id", "")) for message in threads.get_latest_checkpoint_messages(thread_id)}
+        lost = [HumanMessage(content=event.content, id=event.payload["message_id"],
+                             additional_kwargs=dict(event.payload.get("message_extra") or {}))
+                for event in waiting if event.payload["message_id"] not in kept]
+        if lost:
+            threads.append_checkpoint_messages(thread_id, lost)
+
+
+def _tell_open_pages(orchestration: Mapping[str, Any]) -> None:
+    """A background pass wrote into its chat: pages that show the chat read it in."""
+    import sys
+
+    platform = sys.modules.get("row_bot.application.client_platform")
+    if platform is None:
+        return  # No client is served by this process, so no page is open.
+    try:
+        platform.client_platform_service.conversation_changed(str(orchestration.get("parent_thread_id") or ""))
+    except Exception:
+        logger.debug("Open pages did not hear of a later answer", exc_info=True)
+
+
 def _tell_voice(orchestration: Mapping[str, Any], text: str) -> None:
     """A background pass's answer, for a Row-Bot Voice session open in its chat: said at the next pause (V3)."""
     import sys
@@ -3786,6 +3937,17 @@ def _tell_voice(orchestration: Mapping[str, Any], text: str) -> None:
         platform.client_platform_service.voice_later_answer(str(orchestration.get("parent_thread_id") or ""), text)
     except Exception:
         logger.debug("Voice did not hear a later answer", exc_info=True)
+
+
+def _answer_linked(orchestration: Mapping[str, Any], status: str, *, reply: str = "", reason: str = "") -> None:
+    """The other conversation whose message started this work hears how it ended, now that it has."""
+    try:
+        from row_bot.linked_conversations import after_turn
+
+        after_turn(str(orchestration.get("parent_thread_id") or ""), status=status, reply=reply, reason=reason,
+                   generation_id=str(orchestration.get("parent_generation_id") or ""))
+    except Exception:
+        logger.warning("A later answer did not reach the conversation that asked", exc_info=True)
 
 
 def _notify_surface_completion(orchestration: Mapping[str, Any], text: str) -> None:
@@ -4094,6 +4256,7 @@ def stop_thread_work(parent_thread_id: str, parent_generation_id: str = "") -> l
         raise
     finally:
         conn.close()
+    ended: set[str] = set()
     for orchestration_id in ids:
         for member in list_members(orchestration_id, include_runs=False):
             if member["status"] not in TERMINAL_MEMBER_STATUSES:
@@ -4101,6 +4264,10 @@ def stop_thread_work(parent_thread_id: str, parent_generation_id: str = "") -> l
         terminal_row = get_orchestration(orchestration_id)
         if terminal_row:
             _emit_orchestration_buddy_event(terminal_row, terminal=True)
+            ended.add(str(terminal_row["parent_generation_id"]))
+    if ended:
+        from row_bot.linked_conversations import PERSON_STOPPED, never_goes_on
+        never_goes_on(str(parent_thread_id), ended, PERSON_STOPPED)
     return ids
 
 

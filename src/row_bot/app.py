@@ -52,8 +52,14 @@ if __name__ == "__main__":
     # Every way a server starts runs this (`python app.py`, the launcher's server for the app, `row-bot serve`
     # and the container, a sandbox's `-m row_bot.app`): it holds the data folder's lock while it runs, so chats
     # can't be compacted under it, and it doesn't start while they are (W6). First, before anything opens the folder.
-    from row_bot.data_folder_lock import hold_for_server
+    # Before even that, the launcher's key leaves the environment: it opens no folder and starts nothing.
+    from row_bot.access.launcher_control import take_launch_secret
 
+    take_launch_secret()
+    from row_bot.data_folder_lock import hold_for_server
+    from row_bot.data_paths import use_real_data_folder
+
+    use_real_data_folder()
     hold_for_server()
     # A confirmed restore from a backup applies here, before anything below opens
     # the profile's databases; the current profile is kept aside (decision 21).
@@ -71,7 +77,7 @@ if __name__ == "__main__":
     python_for_children()
 from row_bot.brand import APP_DISPLAY_NAME, APP_PING_ID, APP_USER_AGENT
 from row_bot.data_paths import get_row_bot_data_dir
-from row_bot.access.launcher_control import LAUNCH_SECRET_ENV
+from row_bot.access.launcher_control import launch_secret
 from row_bot.docs_capture import (
     docs_capture_disable_autostart,
     is_docs_read_only_real_data_capture,
@@ -285,14 +291,21 @@ async def _repair_orchestration_recovery_batch(after_id: str = "") -> None:
 
     from row_bot.agent_orchestrator import repair_interrupted_orchestrations_batch
 
-    result = await asyncio.to_thread(
-        repair_interrupted_orchestrations_batch,
-        limit=20,
-        after_id=after_id,
-    )
+    result: dict = {}
+    try:
+        result = await asyncio.to_thread(
+            repair_interrupted_orchestrations_batch,
+            limit=20,
+            after_id=after_id,
+        )
+    except Exception:  # What conversations owe each other is still settled below.
+        logger.warning("Deferred orchestration recovery failed", exc_info=True)
     if int(result.get("processed") or 0):
         logger.info("Deferred orchestration recovery: %s", result)
-    if result.get("has_more"):
+    if not result.get("has_more"):
+        # Which agents still work is known now: the conversations waiting for them can be told.
+        await _recover_linked_conversations()
+    else:
         await asyncio.sleep(0)
         _schedule_background_task(
             _repair_orchestration_recovery_batch(
@@ -314,6 +327,26 @@ async def _continue_goals_after_restart() -> None:
     continued = await asyncio.to_thread(continue_goals_after_restart, client_platform_service)
     if continued:
         logger.info("Continued %d goal(s) after the restart", continued)
+
+
+async def _recover_linked_conversations() -> None:
+    """What conversations still owed each other when Row-Bot closed: due results and waiting messages. They are
+    delivered only after a restart Row-Bot caused, like goals."""
+
+    from row_bot.application.client_platform import client_platform_service
+    from row_bot.linked_conversations import recover
+
+    await asyncio.to_thread(recover, client_platform_service)
+
+
+async def _continue_after_computer_use_setup() -> None:
+    """After Row-Bot restarted for a macOS permission, the chat that waited for computer use carries on."""
+
+    from row_bot.application.client_platform import client_platform_service
+    from row_bot.application.conversation_followups import continue_after_computer_use_setup
+
+    if await asyncio.to_thread(continue_after_computer_use_setup, client_platform_service):
+        logger.info("A chat carried on after the restart for computer use")
 
 
 async def _auto_start_channel_background(channel) -> None:
@@ -511,9 +544,8 @@ def _check_oauth_tokens(at_startup: bool = False) -> list[str]:
                 warnings.append(msg)
                 _safe_console_print(f"[oauth] {msg}")
             elif status == "error":
-                msg = f"⚠️ {display} token error: {detail}"
-                warnings.append(msg)
-                _safe_console_print(f"[oauth] {msg}")
+                # It couldn't be asked (no network, a busy service): nothing for the person to fix in the account.
+                logger.info("%s sign-in couldn't be checked: %s", display, detail)
         except Exception as exc:
             logger.warning("OAuth check failed for %s: %s", display, exc)
 
@@ -534,8 +566,7 @@ def _check_github_account_health(at_startup: bool = False) -> list[str]:
             github_account.GITHUB_STATE_INVALID_TOKEN,
             github_account.GITHUB_STATE_RATE_LIMITED,
             github_account.GITHUB_STATE_SECONDARY_LIMITED,
-            github_account.GITHUB_STATE_OFFLINE,
-        }:
+        }:  # Not when GitHub couldn't be reached: that isn't the account's fault.
             msg = f"GitHub account needs attention: {status.settings_message or status.message}"
             warnings.append(msg)
             _safe_console_print(f"[github] {msg}")
@@ -603,6 +634,31 @@ async def _run_startup_sequence_guarded():
         logger.info(
             "startup.phase name=startup_sequence_total duration_ms=%.1f success=true",
             (time.perf_counter() - startup_total_started) * 1000.0,
+        )
+
+
+async def _open_document_queue() -> None:
+    """Start-up's step for the saved document queue. Trouble with it never stops start-up."""
+    try:
+        from row_bot.document_jobs import open_document_queue
+
+        with _startup_phase("document_ingestion_supervisor"):
+            opened = await asyncio.to_thread(open_document_queue)
+        if not opened:
+            _startup_warning(
+                "Row-Bot can't read your document queue right now, so new documents wait. It keeps trying, and "
+                "carries on by itself when it can. Documents already added stay searchable.",
+                source="documents",
+            )
+    except Exception as exc:
+        logger.warning(
+            "Document ingestion startup recovery skipped (non-fatal): %s",
+            exc,
+        )
+        _startup_warning(
+            "Document ingestion could not start. Existing document search remains available; "
+            "restart Row-Bot or review System Diagnosis before uploading more files.",
+            source="documents",
         )
 
 
@@ -829,21 +885,7 @@ async def _run_startup_sequence():
         await asyncio.to_thread(schedule_idle_extraction)
 
     _set("Recovering document ingestion…")
-    try:
-        from row_bot.document_jobs import ensure_document_supervisor
-
-        with _startup_phase("document_ingestion_supervisor"):
-            await asyncio.to_thread(ensure_document_supervisor)
-    except Exception as exc:
-        logger.warning(
-            "Document ingestion startup recovery skipped (non-fatal): %s",
-            exc,
-        )
-        _startup_warning(
-            "Document ingestion could not start. Existing document search remains available; "
-            "restart Row-Bot or review System Diagnosis before uploading more files.",
-            source="documents",
-        )
+    await _open_document_queue()
 
     _set("🌙 Starting dream cycle daemon…")
     with _startup_phase("dream_cycle_daemon"):
@@ -939,7 +981,8 @@ async def _run_startup_sequence():
             )
         for r in results:
             if not r.success and r.error:
-                _startup_warning(f"The plugin '{r.plugin_id}' didn't load: {r.error}", source="plugins")
+                # Why is in the log (the loader wrote it) and, in words, on its page in Apps.
+                _startup_warning(f"{r.plugin_id} didn't load. Open it in Apps to see what it needs.", source="plugins")
             elif getattr(r, "stale", False):
                 _startup_warning(
                     f"The legacy plugin '{r.plugin_id}' moved to stale plugins.", source="plugins"
@@ -1241,6 +1284,10 @@ async def _run_startup_sequence():
         _continue_goals_after_restart(),
         name="row-bot-goal-continuation",
     )
+    _schedule_background_task(
+        _continue_after_computer_use_setup(),
+        name="row-bot-computer-use-continuation",
+    )
     _schedule_agent_graph_prewarm()
     _schedule_local_embedding_prewarm()
     _schedule_auto_start_channels(auto_start_channels)
@@ -1255,7 +1302,7 @@ async def _run_startup_sequence():
 
 def _launcher_request_authorized(request: Request) -> bool:
     """Validate the ephemeral secret shared only with the owning launcher."""
-    expected = os.environ.get(LAUNCH_SECRET_ENV, "")
+    expected = launch_secret()
     authorization = str(request.headers.get("authorization") or "")
     return bool(
         len(expected) >= 32
@@ -1384,6 +1431,14 @@ async def _cleanup_runtime(reason: str = "shutdown") -> bool:
         _install_count.stop()
     from row_bot.application.lifecycle import application_lifecycle
     runtime_shutdown = await application_lifecycle.shutdown()
+    # A Claude Code waiting for a chat's next step (an approval, say) would outlive Row-Bot and keep an update
+    # from replacing the app's files. The launcher's quit ends in os._exit, so its atexit never runs.
+    _claude_plan = sys.modules.get("row_bot.providers.transports.claude_plan_cli")
+    if _claude_plan is not None:
+        try:
+            await asyncio.to_thread(_claude_plan.stop_waiting_runs)
+        except Exception:
+            logger.debug("Stopping waiting Claude Code runs failed", exc_info=True)
     if runtime_shutdown["status"] != "quiesced":
         logger.warning("Execution cancellation is pending; owned tool resources remain available")
         _shutdown_cleanup_started = False
@@ -1532,7 +1587,7 @@ app.add_route("/favicon.ico", _favicon_handler, methods=["GET"])
 app.add_route("/healthz", _health_handler, methods=["GET"])
 app.add_route("/readyz", _ready_handler, methods=["GET"])
 
-from starlette.middleware.gzip import GZipMiddleware
+from row_bot.compression import TextGZipMiddleware
 from row_bot.access.middleware import AccessMiddleware
 from row_bot.access.config import AccessConfig, canonical_host
 from row_bot.access.access_routes import (
@@ -1669,9 +1724,9 @@ app.add_middleware(
     runtime_policy=_runtime_access_policy,
     session_authenticator=_access_registration.authenticator,
 )
-# Outermost, so responses leave compressed; Starlette never compresses
-# text/event-stream, so the event stream is neither gzipped nor buffered.
-app.add_middleware(GZipMiddleware)
+# Outermost, so text leaves compressed; the event stream is neither gzipped
+# nor buffered, and media leaves as it is (``compression``).
+app.add_middleware(TextGZipMiddleware)
 
 
 @on_shutdown

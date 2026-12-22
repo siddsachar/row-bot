@@ -43,6 +43,7 @@ async function expectFocusedHome(page: Page) {
 async function findDocumentRow(
   page: Page,
   target: { document_id: string; name: string },
+  { removed = false } = {},
 ) {
   const search = page.getByRole('searchbox', {
     name: 'Search documents',
@@ -52,14 +53,16 @@ async function findDocumentRow(
   await search.fill(target.name);
   await search.press('Enter');
   // The row is the one whose own Remove button names the document (the
-  // saved id is no longer shown, U59).
+  // saved id is no longer shown, U59); a removed document has no Remove
+  // button (S5), so its row is the one that names it.
+  const remove = { name: `Remove ${target.name}`, exact: true };
   const row = page.getByRole('listitem').filter({
-    has: page.getByRole('button', {
-      name: `Remove ${target.name}`,
-      exact: true,
-    }),
+    has: removed
+      ? page.getByText(target.name, { exact: true })
+      : page.getByRole('button', remove),
   });
   await expect(row).toBeVisible();
+  if (removed) await expect(row.getByRole('button', remove)).toHaveCount(0);
   return row;
 }
 
@@ -691,7 +694,8 @@ test('Document processing reviews the selected conversation and runs the admitte
     headers,
   });
   expect(setup.ok()).toBe(true);
-  const { conversation_id, pending_knowledge_embeddings } = await setup.json();
+  const { conversation_id, pending_knowledge_embeddings, person_saved } =
+    await setup.json();
   expect(Number.isSafeInteger(pending_knowledge_embeddings)).toBe(true);
   expect(pending_knowledge_embeddings).toBeGreaterThanOrEqual(0);
   const opened = page.waitForResponse((response) =>
@@ -711,11 +715,13 @@ test('Document processing reviews the selected conversation and runs the admitte
     name: 'Document uploads',
     exact: true,
   });
+  // A file of its own for each attempt: the same bytes again are a duplicate.
+  const label = `${info.project.name} ${info.repeatEachIndex}.${info.retry}`;
   await upload.getByLabel('Choose documents', { exact: true }).setInputFiles({
-    name: `Reviewed ${info.project.name}.txt`,
+    name: `Reviewed ${label}.txt`,
     mimeType: 'text/plain',
     buffer: Buffer.from(
-      `Synthetic reviewed source bytes for the canonical document processing pipeline: ${info.project.name}.`,
+      `Synthetic reviewed source bytes for the canonical document processing pipeline: ${label}.`,
     ),
   });
   // Uploads are reviewed by the server and staged paused in one step; "Add
@@ -731,7 +737,7 @@ test('Document processing reviews the selected conversation and runs the admitte
   const uploadResponse = await uploaded;
   expect(uploadResponse.ok()).toBe(true);
   const { batch_id } = await uploadResponse.json();
-  const fileName = `Reviewed ${info.project.name}.txt`;
+  const fileName = `Reviewed ${label}.txt`;
   const processing = page.getByRole('region', {
     name: 'Document processing',
     exact: true,
@@ -807,18 +813,35 @@ test('Document processing reviews the selected conversation and runs the admitte
   ).toHaveLength(1);
   expect(
     result.embedding_inputs.filter((value: string) =>
-      value.startsWith(`media | Reviewed ${info.project.name}`),
+      value.startsWith(`media | Reviewed ${label}`),
     ),
   ).toHaveLength(1);
   // The canonical worker embeds the source body and media metadata, saves and
   // embeds the newly extracted knowledge, then drains the pending projections
-  // captured before admission. The person entity is new only to the first
-  // run in this server's data folder: a later project's run finds it saved.
-  const person = result.embedding_inputs.filter((value: string) =>
-    value.startsWith('person | User |'),
-  ).length;
-  expect(person).toBeLessThanOrEqual(1);
-  expect(result.embeddings).toBe(pending_knowledge_embeddings + 2 + person);
+  // captured before admission. The person entity is new unless an earlier run
+  // or spec in this server saved it: then it is one of those pending already.
+  expect(result.embeddings).toBe(
+    pending_knowledge_embeddings + 2 + (person_saved ? 0 : 1),
+  );
+  // Every saved memory is in the index afterwards.
+  expect(result.not_searchable).toEqual([]);
+  // The queue reads the finished batch (it polls while one runs); the panel
+  // keeps the batch it started, with Check processing.
+  await page
+    .getByRole('button', { name: 'Refresh queue', exact: true })
+    .click();
+  // The row states the batch status in words beside its actions.
+  await expect(
+    page
+      .locator('.document-batch-row')
+      .filter({
+        has: page.getByRole('button', {
+          name: `Show files in ${fileName}`,
+          exact: true,
+        }),
+      })
+      .getByText('Completed', { exact: true }),
+  ).toBeVisible();
   await processing
     .getByRole('button', {
       name: 'Check processing',
@@ -838,21 +861,6 @@ test('Document processing reviews the selected conversation and runs the admitte
     chats: 3,
     starts: 1,
   });
-  await page
-    .getByRole('button', { name: 'Refresh queue', exact: true })
-    .click();
-  // The row states the batch status in words beside its actions.
-  await expect(
-    page
-      .locator('.document-batch-row')
-      .filter({
-        has: page.getByRole('button', {
-          name: `Show files in ${fileName}`,
-          exact: true,
-        }),
-      })
-      .getByText('Completed', { exact: true }),
-  ).toBeVisible();
   await writeEvidence(info, 'document-processing-result.json', {
     result,
     original_receipt_no_repeat: true,
@@ -1015,7 +1023,7 @@ test('Document queue reviews pause resume cancellation and clearing while preser
     await accessibility(page, info, `document-queue-review-${appearance}`);
   }
   await confirmation
-    .getByRole('button', { name: 'Confirm cancellation', exact: true })
+    .getByRole('button', { name: 'Cancel the rest', exact: true })
     .click();
   await expect(status).toHaveText('Cancelled.');
   expect((await saved()).status).toBe('cancelled');
@@ -1029,7 +1037,9 @@ test('Document queue reviews pause resume cancellation and clearing while preser
   await confirmation
     .getByRole('button', { name: 'Confirm clear selected', exact: true })
     .click();
-  await expect(status).toHaveText('Cleared 1 finished upload from the list.');
+  // The queue says nothing once it is empty, so when this was its only upload
+  // the sentence leaves with it: the upload itself is gone either way.
+  await expect(queue.getByText('Synthetic queue.txt')).toHaveCount(0);
   expect(await saved()).toEqual({
     status: null,
     paused: null,
@@ -1140,7 +1150,7 @@ test('Knowledge adds memory, searches the library, retains editor drafts, and co
   ).toBe(true);
   await page.goto('/app-v2/settings/knowledge');
   await expect(page.getByRole('searchbox')).toHaveCount(0);
-  await page.getByRole('link', { name: 'Open Knowledge', exact: true }).click();
+  await page.getByRole('link', { name: 'Your memories', exact: true }).click();
   // `/?tab=knowledge` under the /app-v2 base: with or without its slash.
   await expect(page).toHaveURL(/\/app-v2\/?\?tab=knowledge$/);
   // Phase 13: Add memory opens a blank editor (closing it keeps nothing).
@@ -1188,7 +1198,7 @@ test('Knowledge adds memory, searches the library, retains editor drafts, and co
     path: '/app-v2/settings/knowledge',
     headingName: 'Memory',
   });
-  await page.getByRole('link', { name: 'Open Knowledge', exact: true }).click();
+  await page.getByRole('link', { name: 'Your memories', exact: true }).click();
   inspector = await openKnowledgeMemory(page, 'Phase 4 knowledge 002');
   await inspector
     .getByRole('button', { name: 'Edit memory', exact: true })
@@ -1965,7 +1975,7 @@ test('MCP connection setup survives navigation and turns the owned fake session 
   await turnOff(page);
 });
 
-test('Document removal retains its review and original partial cleanup until explicit recovery', async ({
+test('A document is removed from its row, and one that stopped part way is finished there', async ({
   page,
 }, info) => {
   const seeded = await page.request.post('/__p4_fixture/document-removal', {
@@ -1978,59 +1988,81 @@ test('Document removal retains its review and original partial cleanup until exp
   const target = await seeded.json();
   await page.goto('/app-v2/settings/documents');
   let row = await findDocumentRow(page, target);
+  await expect(row).toContainText('Completed');
+  // Removing every document says how many, and can still be called off.
+  await page.getByText('Danger zone', { exact: true }).click();
+  await page
+    .getByRole('button', { name: 'Remove all documents', exact: true })
+    .click();
+  const askAll = page.getByRole('alertdialog', {
+    name: /^Remove (your only document|all \d+ documents)\?$/,
+  });
+  await expect(askAll).toBeVisible();
+  for (const appearance of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: appearance });
+    await screenshot(page, info, `document-remove-all-ask-${appearance}`);
+    await accessibility(page, info, `document-remove-all-ask-${appearance}`);
+  }
+  await askAll.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(askAll).toHaveCount(0);
   await row
     .getByRole('button', { name: `Remove ${target.name}`, exact: true })
     .click();
-  const removal = page.getByRole('region', {
-    name: 'Document removal',
+  const ask = page.getByRole('alertdialog', {
+    name: `Remove ${target.name}?`,
     exact: true,
   });
-  await removal
-    .getByRole('button', { name: 'Remove document', exact: true })
-    .click();
+  await expect(ask).toBeVisible();
+  for (const appearance of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: appearance });
+    await screenshot(page, info, `document-removal-ask-${appearance}`);
+    await accessibility(page, info, `document-removal-ask-${appearance}`);
+  }
+  await ask.getByRole('button', { name: 'Remove', exact: true }).click();
+  const unfinished = page
+    .getByRole('alert')
+    .filter({ hasText: `Removing ${target.name} didn't finish.` });
+  await expect(unfinished).toBeVisible();
+  // It waits where the documents are, also after leaving the page.
   await openHomeThroughNavigation(page);
   await expectFocusedHome(page);
   await openDocumentsFromHome(page);
-  await removal
-    .getByRole('button', { name: 'Confirm document removal', exact: true })
-    .click();
-  await expect(
-    removal.getByText('Removal is incomplete. Completed stages are saved.', {
-      exact: true,
-    }),
-  ).toBeVisible();
-  await removal
-    .getByRole('button', { name: 'Refresh original removal', exact: true })
-    .click();
-  await expect(
-    removal.getByText('Removal is incomplete. Completed stages are saved.', {
-      exact: true,
-    }),
-  ).toBeVisible();
-  await removal
-    .getByRole('button', { name: 'Continue cleanup', exact: true })
-    .click();
-  await removal
-    .getByRole('button', { name: 'Confirm remaining cleanup', exact: true })
-    .click();
-  await expect(
-    removal.getByText('Removal complete.', { exact: true }),
-  ).toBeVisible();
-  await expect(
-    removal.getByText('Derived knowledge removed: 1', { exact: true }),
-  ).toBeVisible();
+  await expect(unfinished).toBeVisible();
   for (const appearance of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme: appearance });
     await assertNoOverflow(page);
     await screenshot(page, info, `document-removal-${appearance}`);
     await accessibility(page, info, `document-removal-${appearance}`);
   }
-  await page.reload();
+  await unfinished
+    .getByRole('button', {
+      name: `Finish removing: ${target.name}`,
+      exact: true,
+    })
+    .click();
   await expect(
-    page.getByRole('heading', { name: 'Documents', exact: true }),
+    page.getByText(`Removed ${target.name} and 1 memory from it.`, {
+      exact: true,
+    }),
   ).toBeVisible();
-  // The canonical owner retains ingestion history, while removing search data.
-  row = await findDocumentRow(page, target);
+  await expect(unfinished).toHaveCount(0);
+  // The open page says so at once: Removed, with nothing left to remove (S5).
+  row = await findDocumentRow(page, target, { removed: true });
+  await expect(row).toContainText('Removed');
+  await expect(row).not.toContainText('Completed');
+  for (const appearance of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: appearance });
+    await expect(row).toContainText('Removed');
+    await assertNoOverflow(page);
+    await screenshot(page, info, `document-removed-${appearance}`);
+  }
+  await page
+    .getByLabel('Saved document status', { exact: true })
+    .selectOption('completed');
+  await expect(row).toHaveCount(0);
+  await page
+    .getByLabel('Saved document status', { exact: true })
+    .selectOption('removed');
   await row.locator('summary').click();
   await expect(
     row.getByText('Removed from search. Its history is kept.', {
@@ -2403,18 +2435,18 @@ test.describe('Knowledge settings', () => {
     await dangerZone.locator('summary').click();
     await expect(dangerZone).toHaveAttribute('open', '');
     const deleteAll = page.getByRole('button', {
-      name: /Delete all knowledge/,
+      name: /Delete all memories/,
     });
     await expect(deleteAll).toBeEnabled();
     await deleteAll.click();
     await expect(
-      page.getByRole('region', { name: 'Reviewed knowledge deletion' }),
-    ).toContainText(`${total - 1} entries`);
+      page.getByRole('region', { name: 'Reviewed memory deletion' }),
+    ).toContainText(`${total - 1} memories`);
     await page
       .getByRole('button', { name: 'Confirm permanent deletion' })
       .click();
     await expect(
-      page.getByRole('button', { name: 'Delete all knowledge (0)' }),
+      page.getByRole('button', { name: 'Delete all memories (0)' }),
     ).toBeDisabled();
   });
 });

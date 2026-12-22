@@ -84,6 +84,26 @@ def test_provider_keys_reach_the_live_eval_only_when_a_person_starts_it() -> Non
     assert "secrets." not in str(workflow["jobs"]["live-e2e"])
 
 
+def test_every_shard_of_a_split_job_runs() -> None:
+    """A shard left out of a matrix, or a step tied to one that isn't there, would drop checks without a failure."""
+    split = 0
+    for path in WORKFLOWS:
+        for name, job in _load(path).get("jobs", {}).items():
+            matrix = job.get("strategy", {}).get("matrix", {})
+            groups: dict[str, list[str]] = {}
+            for entry in matrix.get("include", []):
+                if "shard" in entry:
+                    groups.setdefault(entry["os"], []).append(entry["shard"])
+            if "shard" in matrix:
+                groups["all"] = matrix["shard"]
+            for shards in groups.values():
+                assert shards == [f"{index}/{len(shards)}" for index in range(1, len(shards) + 1)], f"{path.name}: {name}"
+            named = set(re.findall(r"matrix\.shard == '([^']+)'", str(job.get("steps", "")).replace("\\'", "'")))
+            assert named <= {shard for shards in groups.values() for shard in shards}, f"{path.name}: {name}"
+            split += bool(groups)
+    assert split
+
+
 def test_ci_ok_passes_only_when_every_required_job_did() -> None:
     workflow = _load(Path(".github/workflows/ci.yml"))
     jobs = workflow["jobs"]

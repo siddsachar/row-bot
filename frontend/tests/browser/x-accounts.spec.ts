@@ -5,6 +5,7 @@ import {
   blockFixtureServiceWorkers,
   composer,
   dismissNotices,
+  drawsBuddy,
   newConversation,
 } from './unified-helpers';
 
@@ -160,7 +161,8 @@ test('the post is edited on its card: the text against the account’s limit, a 
     name: 'Approval required: Post to X as @rowbot_ai?',
   });
   await expect(card.getByText(/Row-Bot 5\.3 is out\./)).toBeVisible();
-  await card.getByRole('button', { name: 'Edit the post' }).click();
+  await card.getByRole('button', { name: 'More choices' }).click();
+  await page.getByRole('menuitem', { name: 'Edit the post' }).click();
   const text = card.getByRole('textbox', {
     name: 'Edit the post as @rowbot_ai',
   });
@@ -372,9 +374,10 @@ test('a scheduled post’s file gone from the computer says so in Review, and is
   await page.goto('/app-v2/?tab=overview');
   await dismissNotices(page);
   // Buddy is drawn before any picture is taken.
-  await expect(
-    page.locator('.living-buddy[data-runtime="live"]').first(),
-  ).toBeVisible({ timeout: 15_000 });
+  if (await drawsBuddy(page))
+    await expect(
+      page.locator('.living-buddy[data-runtime="live"]').first(),
+    ).toBeVisible({ timeout: 15_000 });
   const scheduled = page.getByRole('list', { name: 'Scheduled posts' });
   await expect(
     scheduled.getByRole('img', {

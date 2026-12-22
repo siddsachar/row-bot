@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { expect, it } from 'vitest';
+import { setPlace } from '../../api/place';
 import { LearningIntro } from './LearningIntro';
 import type { LearningIO } from './learning-state';
 import { fakeIO, learningSnapshot } from './test-data';
@@ -106,4 +107,20 @@ it('with a default model on this computer it names no token cap (FL10)', () => {
   ).toHaveTextContent(
     'What it records stays on this computer. Finding and testing fixes uses qwen3.8:27b (your default model), on this computer.',
   );
+});
+
+it('says where Row-Bot runs, not "this computer", on a server', () => {
+  setPlace({ kind: 'hosted' });
+  try {
+    show(fakeIO(introduced()));
+    const note = screen.getByRole('region', {
+      name: 'Row-Bot learns from your corrections',
+    });
+    expect(note).toHaveTextContent(
+      'What it records stays on your Row-Bot server.',
+    );
+    expect(note).not.toHaveTextContent('this computer');
+  } finally {
+    setPlace(null);
+  }
 });

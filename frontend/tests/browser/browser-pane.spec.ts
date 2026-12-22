@@ -1,4 +1,4 @@
-import type { Page, TestInfo } from '@playwright/test';
+import type { Page, Request, TestInfo } from '@playwright/test';
 import { assertNoOverflow, expect, screenshot, test } from './evidence';
 import { fixtureHeaders } from './surface-helpers';
 import { composer, newConversation, revealContext } from './unified-helpers';
@@ -44,8 +44,11 @@ const RUNNING = {
 type Fit = { width: number; height: number; scale: number };
 const DESKTOP_PAGE: Fit = { width: 1280, height: 800, scale: 1 };
 
-/** The fixture page as Row-Bot's browser shows it: a JPEG of the page at its size and pixel ratio. */
-async function still(page: Page, name: Still, fit: Fit): Promise<string> {
+/**
+ * The fixture page as Row-Bot's browser shows it: a JPEG of the page at its
+ * size and pixel ratio, and a control's box on it in the page's CSS pixels.
+ */
+async function still(page: Page, name: Still, fit: Fit, control = 'body') {
   const browser = page.context().browser();
   if (!browser)
     throw new Error('The spec needs its own browser to picture pages');
@@ -56,9 +59,14 @@ async function still(page: Page, name: Still, fit: Fit): Promise<string> {
   });
   const tab = await context.newPage();
   await tab.goto(new URL(`/__n12_fixture/site/${name}`, page.url()).href);
+  const box = await tab.locator(control).first().boundingBox();
+  if (!box) throw new Error(`No ${control} on ${name}`);
   const jpeg = await tab.screenshot({ type: 'jpeg', quality: 75 });
   await context.close();
-  return jpeg.toString('base64');
+  return {
+    image: jpeg.toString('base64'),
+    box: [box.x, box.y, box.width, box.height],
+  };
 }
 
 async function show(
@@ -128,7 +136,7 @@ async function paint(
 ) {
   const fit = await settledFit(page, conversation);
   await show(page, conversation, state, {
-    image: await still(page, name, fit),
+    image: (await still(page, name, fit)).image,
     fit,
   });
 }
@@ -296,6 +304,41 @@ test('the Browser pane in every state, from nothing open to a crash', async ({
   await everywhere(page, info, 'pane-crash', () => paneInView(page));
   await crash.getByRole('button', { name: 'Restart' }).click();
   await expect(pane(page).getByRole('alert')).toHaveCount(0);
+});
+
+test('while Row-Bot acts, the pane rings the control it is about to use, as Buddy does on the desktop', async ({
+  page,
+}, info) => {
+  await page.setViewportSize(DESKTOP);
+  const conversation = await newConversation(page);
+  await openPane(page);
+  const aimed = async () => {
+    const fit = await settledFit(page, conversation);
+    const { image, box: target } = await still(page, 'claim', fit, 'button');
+    await show(
+      page,
+      conversation,
+      { ...RUNNING, acting: 'Clicking button "Next"', target },
+      { image, fit },
+    );
+    // The ring sits on the button in the picture (1:1 with the page here).
+    const picture = await pane(page).locator('.browser-picture').boundingBox();
+    const ring = pane(page).locator('.browser-aim');
+    await expect(async () => {
+      const box = await ring.boundingBox();
+      const across = (picture?.width ?? 0) / fit.width;
+      expect(
+        Math.abs((box?.x ?? 0) - ((picture?.x ?? 0) + target[0] * across)),
+      ).toBeLessThan(2);
+      expect(Math.abs((box?.width ?? 0) - target[2] * across)).toBeLessThan(2);
+    }).toPass();
+  };
+  await aimed();
+  await expect(pane(page)).toContainText('Row-Bot: Clicking "Next"');
+  await everywhere(page, info, 'pane-aim', () => paneInView(page), aimed);
+  // Done: no ring.
+  await show(page, conversation, { ...RUNNING });
+  await expect(pane(page).locator('.browser-aim')).toHaveCount(0);
 });
 
 test('a question with no recommended option offers each alike above the page, none picked for the person', async ({
@@ -467,6 +510,57 @@ test('a turn using the browser shows live in the chat, then asks before paying',
   await expect(
     transcript.getByText(/Booked: a plumber comes tomorrow/),
   ).toBeVisible();
+});
+
+test('a card approves with the pane popped out beside it', async ({
+  page,
+  context,
+}, info) => {
+  test.skip(info.project.name.endsWith('phone'), 'windows side by side');
+  // A browser allows six connections to one address, all its windows
+  // together. The pane, the step and the card each held one, so the pop-out
+  // took the last and no request of either window was answered.
+  const held = new Set<Request>();
+  context.on('request', (request) => {
+    if (/\/(events|live)$/.test(new URL(request.url()).pathname))
+      held.add(request);
+  });
+  context.on('requestfinished', (request) => held.delete(request));
+  context.on('requestfailed', (request) => held.delete(request));
+
+  await page.setViewportSize(DESKTOP);
+  const conversation = await newConversation(page);
+  await openPane(page);
+  await composer(page).fill('n12 claim fixture');
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  const waiting = { ...RUNNING, waiting: 'Waiting for your OK in the chat' };
+  await paint(page, conversation, waiting, 'checkout');
+  const released = await page.request.post('/__n12_fixture/release', {
+    headers: fixtureHeaders(),
+    data: { conversation_id: conversation },
+  });
+  expect(released.ok()).toBe(true);
+  const card = page.getByRole('complementary', {
+    name: 'Approval required: Pay on homecover.example?',
+  });
+  // The card's picture and the pane's, from one stream.
+  await expect(card.locator('.browser-thumb img')).toBeVisible();
+  const live = { name: 'Live page: Make a claim · 1 of 5' };
+  await expect(pane(page).getByRole('img', live)).toBeVisible();
+
+  const popped = await context.newPage();
+  await popped.setViewportSize(DESKTOP);
+  await popped.goto(`/app-v2/browser/${encodeURIComponent(conversation)}`);
+  await expect(pane(popped).getByRole('img', live)).toBeVisible();
+  await card.getByRole('button', { name: 'Approve', exact: true }).click();
+  await expect(
+    page
+      .getByRole('log', { name: 'Conversation' })
+      .getByText(/Booked: a plumber comes tomorrow/),
+  ).toBeVisible();
+  // Each window: its chat's events and one picture.
+  await expect.poll(() => held.size).toBe(4);
+  await popped.close();
 });
 
 test('Settings › Browser lists the signed-in sites with Sign out', async ({

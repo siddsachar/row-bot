@@ -206,6 +206,42 @@ def test_each_attention_problem_offers_its_one_fix(tmp_path, monkeypatch):
     ]
 
 
+def test_apps_that_wont_load_never_empty_the_attention_list(tmp_path, monkeypatch):
+    """A package that won't load is listed with the rest, whatever it is called: one whose manifest can't be read
+    goes by its folder's name, and a package's channel by its own. Each is listed once, though Apps says it too."""
+    from types import SimpleNamespace
+
+    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path / "profile"))
+    longest = "a" * 64  # As long as a package's id can be.
+    failed = [SimpleNamespace(plugin_id=plugin_id, success=False)
+              for plugin_id in ("weather-kit", longest, "My plugin (copy) 100%", "b" * 200)]
+    channel = SimpleNamespace(name="Team chat/é", display_name="Team chat", is_configured=lambda: True,
+                              is_running=lambda: False)
+    monkeypatch.setattr(client_monitor, "_MODULE", {
+        "row_bot.plugins.loader": SimpleNamespace(get_load_results=lambda: failed),
+        "row_bot.integrations.facts": SimpleNamespace(inventory=lambda: ([
+            {"id": f"plugin:{name}", "name": name, "readiness": "attention", "lifecycle": "installed"}
+            for name in ("weather-kit", "late-kit")], [])),
+        "row_bot.channels.registry": SimpleNamespace(all_channels=lambda: [channel]),
+        "row_bot.channels.config": SimpleNamespace(get=lambda _name, _key, _default=None: True),
+        "row_bot.tunnel": SimpleNamespace(tunnel_manager=SimpleNamespace(status=lambda: ("error", "agent failed"))),
+    })
+    client, _, _ = client_app()
+    with client:
+        _, headers = bootstrap(client)
+        response = client.get("/api/v1/monitor/attention", headers=headers)
+    assert response.status_code == 200, response.text
+    assert [(problem["title"][:40], problem["fix"]["href"]) for problem in response.json()["problems"]] == [
+        ("Team chat stopped", "/settings/apps"),
+        ("Your public tunnel isn't running", "/settings/access#tunnel"),
+        ("weather-kit didn't load", "/settings/apps/item?id=plugin:weather-kit"),
+        ("a" * 40, f"/settings/apps/item?id=plugin:{longest}"),
+        ("My plugin (copy) 100% didn't load", "/settings/apps"),
+        ("b" * 40, "/settings/apps"),
+        ("late-kit needs attention", "/settings/apps/item?id=plugin:late-kit&fix=1"),
+    ]
+
+
 def test_a_running_sandbox_without_a_model_needs_the_person_until_it_has_one(tmp_path, monkeypatch):
     """W12: a sandbox is up but its chats can't answer until the person signs it in once."""
     from types import SimpleNamespace

@@ -5,15 +5,11 @@ Discord bot using discord.py with Gateway Intents (WebSocket).
 
 Setup:
     1. Go to https://discord.com/developers/applications → **New Application**
-    2. Under **Bot**, click **Add Bot** → copy the **Bot Token**
-    3. Enable **Privileged Gateway Intents**:
-       ``MESSAGE CONTENT``, ``SERVER MEMBERS`` (optional)
-    4. Under **OAuth2 → URL Generator**, select scopes ``bot`` +
-       permissions: ``Send Messages``, ``Attach Files``, ``Read Message History``,
-       ``Add Reactions``, ``Use Slash Commands``
-    5. Use the generated URL to invite the bot to your server
-    6. Paste the **Bot Token** in Settings › Apps › Discord
-    7. (Optional) Set your Discord User ID for DM-only access control
+    2. Under **Bot**, turn on **Message Content Intent**, choose **Reset Token** and copy it
+    3. Paste the **Bot Token** in Settings › Apps › Discord
+    4. Row-Bot builds the invite link from the token (its first part is the application ID), with the bot and
+       slash-command scopes and the permissions it uses (``INVITE_PERMISSIONS``); open it to add the bot
+    5. (Optional) Set your Discord User ID for DM-only access control
 
 Required keys (stored via api_keys):
     DISCORD_BOT_TOKEN  – Bot token from Developer Portal
@@ -23,6 +19,8 @@ Required keys (stored via api_keys):
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
 import logging
 import queue
 import threading
@@ -31,7 +29,13 @@ from pathlib import Path
 from typing import Any
 
 from row_bot.channels.agent_output import break_before_tool
-from row_bot.channels.base import Channel, ChannelCapabilities, ConfigField
+from row_bot.channels.base import (
+    Channel,
+    ChannelCapabilities,
+    ChannelSecretRejected,
+    ChannelStartRefused,
+    ConfigField,
+)
 from row_bot.channels.auth_store import get_channel_secret
 from row_bot.channels import commands as ch_commands
 from row_bot.channels import auth as ch_auth
@@ -60,6 +64,7 @@ _client = None                          # discord.Client
 _running = False
 _bot_loop: asyncio.AbstractEventLoop | None = None
 _bot_thread: threading.Thread | None = None
+_start_refusal = ""                     # why Discord refused the last start, said as its fix
 _pending_interrupts: dict[str, dict] = {}   # context_key -> interrupt_data
 _interrupt_by_message: dict[int, str] = {}   # approval message id -> context_key
 _interrupt_by_channel: dict[int, str] = {}   # channel_id -> latest context_key
@@ -75,6 +80,49 @@ DISCORD_MAX_LEN = 2000  # Discord message character limit
 # ──────────────────────────────────────────────────────────────────────
 def _get_bot_token() -> str:
     return get_channel_secret("discord", "DISCORD_BOT_TOKEN")
+
+
+# What the bot asks for when it is invited: Send Messages, Attach Files, Read Message History, Add Reactions,
+# Create Public Threads and Send Messages in Threads (a mention opens a thread, replies continue it).
+INVITE_PERMISSIONS = (1 << 6) | (1 << 11) | (1 << 15) | (1 << 16) | (1 << 35) | (1 << 38)
+
+_INTENT_FIX = (
+    "Discord refused the Message Content intent. In the developer portal, open your app's Bot page, turn on "
+    "Message Content Intent, save, then connect again."
+)
+_TOKEN_FIX = "Discord didn't accept this bot token. On your app's Bot page choose Reset Token, then paste the new one."
+
+
+def application_id(token: str) -> str | None:
+    """The application a bot token belongs to: its first part is the bot's ID, which is the application's.
+    None when it isn't shaped like a bot token."""
+    parts = token.strip().split(".")
+    if len(parts) != 3 or not all(parts):
+        return None
+    try:
+        decoded = base64.urlsafe_b64decode(parts[0] + "=" * (-len(parts[0]) % 4)).decode("ascii")
+    except (binascii.Error, UnicodeDecodeError, ValueError):
+        return None
+    return decoded if decoded.isdigit() and 15 <= len(decoded) <= 21 else None
+
+
+def invite_url(app_id: str) -> str:
+    """Discord's page that adds the bot to a server the person picks, with the permissions Row-Bot uses."""
+    return (
+        f"https://discord.com/oauth2/authorize?client_id={app_id}"
+        f"&scope=bot+applications.commands&permissions={INVITE_PERMISSIONS}"
+    )
+
+
+def _refusal_fix(exc: BaseException) -> str:
+    """Discord's refusal to start, said as what fixes it; empty for anything else."""
+    import discord
+
+    if isinstance(exc, discord.errors.PrivilegedIntentsRequired):
+        return _INTENT_FIX
+    if isinstance(exc, discord.errors.LoginFailure):
+        return _TOKEN_FIX
+    return ""
 
 
 def _get_allowed_user_id() -> int | None:
@@ -271,7 +319,7 @@ def build_channel_runtime_config(config: dict, purpose: str) -> dict:
 def _run_agent_sync(user_text: str, config: dict,
                     event_queue=None) -> tuple[str, dict | None, list[bytes]]:
     from row_bot.tools import registry as tool_registry
-    from row_bot.channels.media_capture import grab_vision_capture, grab_generated_image, grab_generated_video
+    from row_bot.channels.media_capture import grab_vision_capture, grab_generated_images, grab_generated_videos
 
     agent_mod = _agent_mod()
     config = build_channel_runtime_config(config, "message")
@@ -319,6 +367,10 @@ def _run_agent_sync(user_text: str, config: dict,
         if event_queue is not None:
             event_queue.put((event_type, payload))
 
+    from row_bot.channels.media_capture import note_left_out
+
+    note_left_out(config, full_answer, event_queue)
+
     from row_bot.channels.agent_output import assemble_agent_answer
 
     answer = assemble_agent_answer("".join(full_answer), tool_reports, reasoning_notices,
@@ -334,13 +386,9 @@ def _run_agent_sync(user_text: str, config: dict,
         if img:
             captured_images.append(img)
     if used_image_gen:
-        img = grab_generated_image(config)
-        if img:
-            captured_images.append(img)
+        captured_images.extend(grab_generated_images(config))
     if used_video_gen:
-        vid_path = grab_generated_video(config)
-        if vid_path:
-            captured_video_paths.append(vid_path)
+        captured_video_paths.extend(grab_generated_videos(config))
     return answer or ("" if interrupt_data else "_(No response)_"), interrupt_data, captured_images, captured_video_paths
 
 
@@ -359,7 +407,7 @@ def _resume_agent_sync(
 
     forget_earlier_media(config)  # Only what this turn makes goes out with its reply (R17).
     from row_bot.tools import registry as tool_registry
-    from row_bot.channels.media_capture import grab_vision_capture, grab_generated_image, grab_generated_video
+    from row_bot.channels.media_capture import grab_vision_capture, grab_generated_images, grab_generated_videos
 
     enabled = [t.name for t in tool_registry.get_enabled_tools()]
     full_answer: list[str] = []
@@ -401,6 +449,10 @@ def _resume_agent_sync(
         if event_queue is not None:
             event_queue.put((event_type, payload))
 
+    from row_bot.channels.media_capture import note_left_out
+
+    note_left_out(config, full_answer, event_queue)
+
     from row_bot.channels.agent_output import assemble_agent_answer
 
     answer = assemble_agent_answer("".join(full_answer), tool_reports, reasoning_notices,
@@ -416,13 +468,9 @@ def _resume_agent_sync(
         if img:
             captured_images.append(img)
     if used_image_gen:
-        img = grab_generated_image(config)
-        if img:
-            captured_images.append(img)
+        captured_images.extend(grab_generated_images(config))
     if used_video_gen:
-        vid_path = grab_generated_video(config)
-        if vid_path:
-            captured_video_paths.append(vid_path)
+        captured_video_paths.extend(grab_generated_videos(config))
     return answer or ("" if interrupt_data else "_(No response)_"), interrupt_data, captured_images, captured_video_paths
 
 
@@ -452,74 +500,6 @@ def _split_message(text: str, max_len: int = DISCORD_MAX_LEN) -> list[str]:
     return parts
 
 
-# ──────────────────────────────────────────────────────────────────────
-# Streaming: rate-limited edit consumer
-# ──────────────────────────────────────────────────────────────────────
-_STREAM_EDIT_INTERVAL = 1.5
-
-
-async def _discord_edit_consumer(sent_msg, event_queue: queue.Queue,
-                                 loop) -> str | None:
-    """Read events from queue and edit *sent_msg* progressively.
-
-    Returns the final display text, or None if it overflowed.
-    """
-    accumulated = ""
-    tool_lines: list[str] = []
-    last_edit = 0.0
-    overflow = False
-    last_sent_display = ""
-
-    while True:
-        try:
-            event = await loop.run_in_executor(
-                None, lambda: event_queue.get(timeout=0.2))
-        except Exception:
-            continue
-        if event is None:
-            break
-
-        event_type, payload = event
-        if event_type == "token":
-            accumulated += payload
-        elif event_type == "tool_call":
-            tool_lines.append(f"🔧 Using {payload}…")
-        elif event_type == "tool_done":
-            name = payload['name'] if isinstance(payload, dict) else payload
-            tool_lines.append(f"✅ {name} done")
-
-        now = time.monotonic()
-        if now - last_edit >= _STREAM_EDIT_INTERVAL and not overflow:
-            display = _build_stream_display(tool_lines, accumulated)
-            if len(display) > DISCORD_MAX_LEN:
-                overflow = True
-                continue
-            try:
-                await sent_msg.edit(content=display or "⏳")
-                last_sent_display = display
-            except Exception:
-                pass
-            last_edit = now
-
-    display = _build_stream_display(tool_lines, accumulated)
-    if display and not overflow:
-        try:
-            await sent_msg.edit(content=display)
-            last_sent_display = display
-        except Exception:
-            pass
-    return display if not overflow and last_sent_display == display else None
-
-
-def _build_stream_display(tool_lines: list[str], accumulated: str) -> str:
-    parts = []
-    if tool_lines:
-        parts.append("\n".join(tool_lines))
-    if accumulated:
-        parts.append(accumulated)
-    return ("\n\n".join(parts)) if parts else ""
-
-
 class DiscordStreamTransport:
     """Discord edit-stream transport for the shared channel streaming engine."""
 
@@ -530,7 +510,7 @@ class DiscordStreamTransport:
 
     async def send_typing(self) -> None:
         try:
-            await self.channel.trigger_typing()
+            await self.channel.typing()  # discord.py 2 has no trigger_typing(); awaiting typing() shows it once (S18).
         except Exception:
             pass
 
@@ -988,15 +968,16 @@ async def _handle_discord_task_approval_button(channel, message, *, approved: bo
 
     from row_bot.channels import approval as approval_helpers
 
-    # A payment's card is answered only in the app (D3): it is never marked answered here.
-    in_app = approval_helpers.waits_for_app(info["resume_token"])
-    if not in_app:
-        task_name = info.get("task_name", "Task")
-        action = "Approved" if approved else "Denied"
+    task_name = info.get("task_name", "Task")
+
+    async def show(text: str) -> None:
+        # The card's buttons go and it says how the request ended.
         try:
-            await message.edit(content=f"{action} - {task_name}", view=None)
+            await message.edit(content=text, view=None)
         except Exception:
             log.debug("Failed to update Discord task approval message", exc_info=True)
+
+    # The card says what happened only once the store answered (L2): a refused press never reads "Approved".
     try:
         from row_bot.tasks import respond_to_approval
 
@@ -1009,14 +990,14 @@ async def _handle_discord_task_approval_button(channel, message, *, approved: bo
                 source="discord",
             ),
         )
-        if not result:
+        if result:
+            await show(f"{approval_helpers.resolution_words('approved' if approved else 'denied')} - {task_name}")
+        else:
             reply = approval_helpers.not_taken_text(
                 info["resume_token"], "Could not process approval - it may have expired.")
-            if in_app and reply == approval_helpers.PAYMENT_IN_APP:
-                try:
-                    await message.edit(content=approval_helpers.PAYMENT_CARD_WAITS, view=None)
-                except Exception:
-                    log.debug("Could not edit a Discord payment card", exc_info=True)
+            card = approval_helpers.card_after_refusal(info["resume_token"])
+            if card is not None:
+                await show(card if card == approval_helpers.PAYMENT_CARD_WAITS else f"{card} - {task_name}")
             await channel.send(reply)
     except Exception as exc:
         log.error("Task approval error (button): %s", exc)
@@ -1575,7 +1556,7 @@ async def _process_message(client, message, is_mention: bool = False) -> None:
     except Exception:
         pass
     try:
-        await channel.trigger_typing()
+        await channel.typing()
     except Exception:
         pass
 
@@ -1672,8 +1653,9 @@ async def _process_message(client, message, is_mention: bool = False) -> None:
 # Bot lifecycle
 # ──────────────────────────────────────────────────────────────────────
 async def start_bot() -> bool:
-    """Start the Discord bot."""
-    global _client, _running, _bot_loop, _bot_thread
+    """Start the Discord bot. Raises ``ChannelStartRefused`` when Discord refuses it for a reason the person
+    can fix (the Message Content intent off, or a token it doesn't accept)."""
+    global _client, _running, _bot_loop, _bot_thread, _start_refusal
 
     if _running:
         log.info("Discord bot already running")
@@ -1697,6 +1679,7 @@ async def start_bot() -> bool:
         # A permission granted since the last start gets a fresh try.
         _thread_creation_failed.clear()
         _thread_fallback_logged.clear()
+        _start_refusal = ""
 
         @client.event
         async def on_ready():
@@ -1712,7 +1695,7 @@ async def start_bot() -> bool:
         _client = client
 
         def _run():
-            global _bot_loop
+            global _bot_loop, _start_refusal
             loop = asyncio.new_event_loop()
             _bot_loop = loop
             asyncio.set_event_loop(loop)
@@ -1727,6 +1710,7 @@ async def start_bot() -> bool:
             except asyncio.CancelledError:
                 pass
             except Exception as exc:
+                _start_refusal = _refusal_fix(exc)
                 log.error("Discord bot error: %s", exc)
             finally:
                 try:
@@ -1745,6 +1729,8 @@ async def start_bot() -> bool:
         for _ in range(30):
             if _running:
                 return True
+            if _start_refusal:
+                raise ChannelStartRefused(_start_refusal)
             await asyncio.sleep(0.5)
 
         if not _running:
@@ -1753,6 +1739,8 @@ async def start_bot() -> bool:
 
         return True
 
+    except ChannelStartRefused:
+        raise
     except ImportError:
         log.error("discord.py not installed. Run: pip install discord.py")
         return False
@@ -1814,15 +1802,11 @@ class DiscordChannel(Channel):
             "### Quick Setup\n"
             "1. Go to [discord.com/developers](https://discord.com/developers/applications) "
             "→ **New Application**\n"
-            "2. Under **Bot**, click **Add Bot** → copy the **Bot Token**\n"
-            "3. Enable **Privileged Gateway Intents**: `MESSAGE CONTENT`\n"
-            "4. **OAuth2 → URL Generator** → scopes: `bot` → "
-            "permissions: Send Messages, Attach Files, "
-            "Read Message History, Add Reactions, "
-            "Create Public Threads, Send Messages in Threads\n"
-            "5. Use the URL to invite the bot to your server\n"
-            "6. Paste the **Bot Token** below and click **Save**\n"
-            "7. Click **▶️ Start Bot**\n\n"
+            "2. Under **Bot**, turn on **Message Content Intent**, then **Reset Token** and copy it\n"
+            "3. Paste the **Bot Token** below and save it\n"
+            "4. Open **Invite the bot**: Row-Bot builds the link with every permission it uses, "
+            "including the thread ones\n"
+            "5. Connect\n\n"
             "In a server, mention the bot to start a conversation: it opens a "
             "thread for it, and replies there continue it. Without the thread "
             "permissions, a channel keeps one conversation; send `/new` to "
@@ -1853,7 +1837,7 @@ class DiscordChannel(Channel):
                 field_type="password",
                 storage="env",
                 env_key="DISCORD_BOT_TOKEN",
-                help_text="From the Discord Developer Portal, under Bot.",
+                help_text="From your app's Bot page in the Discord developer portal.",
             ),
             ConfigField(
                 key="user_id",
@@ -1864,6 +1848,18 @@ class DiscordChannel(Channel):
                 help_text="Lets Row-Bot recognise you straight away. Or pair by sending the bot a direct message.",
             ),
         ]
+
+    def check_secret(self, key: str, value: str) -> str | None:
+        # No network: a bot token's shape says whether it is one; Discord checks it when the bot connects.
+        if key == "bot_token" and application_id(value) is None:
+            raise ChannelSecretRejected(
+                "That isn't shaped like a Discord bot token. On your app's Bot page choose Reset Token and copy it."
+            )
+        return None
+
+    def setup_link(self, key: str, value: str) -> str | None:
+        app_id = application_id(value) if key == "bot_token" else None
+        return invite_url(app_id) if app_id else None
 
     async def start(self) -> bool:
         return await start_bot()

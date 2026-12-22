@@ -1133,7 +1133,7 @@ export default function TaskLibrary() {
     return result.status === 'ok';
   };
   const reach = useMemo(() => webhookReach(controller), [controller]);
-  const state = useClientState();
+  const state = useClientState('handshake');
   const navigate = useNavigate();
   const overlay = useOverlay();
   // A phone lists workflows as rows with a sheet each; the editor and

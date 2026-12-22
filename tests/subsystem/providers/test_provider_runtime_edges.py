@@ -160,3 +160,12 @@ def test_provider_snapshot_helpers_defer_to_resolution_modules(monkeypatch) -> N
     assert runtime._infer_provider("bare-model") == "inferred:bare-model"
     assert runtime.openai_model_uses_responses_api("openai/gpt-5-mini") is True
     assert runtime.openai_model_uses_responses_api("gpt-4o") is False
+
+
+def test_ollamas_model_count_leaves_out_learnings_own_models_as_setup_does(monkeypatch) -> None:
+    from row_bot.providers.model_visibility import WITHHELD_NAME
+
+    monkeypatch.setattr("row_bot.models._ollama_reachable", lambda: True)
+    monkeypatch.setattr("row_bot.models.list_local_models", lambda: ["qwen3:14b", f"{WITHHELD_NAME}-v1:latest"])
+
+    assert runtime.provider_status("ollama")["model_count"] == 1

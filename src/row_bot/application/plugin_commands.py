@@ -205,6 +205,20 @@ def _manifest(path: Path) -> tuple[object, dict[str, Any], str]:
     return manifest, raw, revision
 
 
+UNREADABLE = "Row-Bot can't read this package's plugin.json. Remove the package, then add it again."
+
+
+def _unreadable(path: Path) -> tuple[object, dict[str, Any], str]:
+    """A package whose manifest can't be read, by its folder's name: listed to be removed, never run. Its raw
+    manifest is empty, which a readable one never is."""
+    from row_bot.plugins.manifest import PluginAuthor, PluginManifest
+
+    manifest = PluginManifest(
+        id=path.name, name=path.name, version="", min_row_bot_version="", author=PluginAuthor(name=""),
+        description="", license="", path=path, diagnostics=[{"component": "unreadable", "reason": UNREADABLE}])
+    return manifest, {}, _revision(["unreadable", path.name])
+
+
 def _installed(root: Path) -> list[tuple[object, dict[str, Any], str]]:
     plugins = root / "installed_plugins"
     if not plugins.exists():
@@ -221,10 +235,15 @@ def _installed(root: Path) -> list[tuple[object, dict[str, Any], str]]:
         if _ID.fullmatch(child.name) is None:
             continue
         _safe_component(child, directory=True)
-        item = _manifest(child)
-        if item[0].id != child.name:
-            raise _error("plugin_catalog_unavailable")
-        result.append(item)
+        # A linked manifest is refused as before; one that only can't be read never hides the other packages.
+        source = child / "plugin.json"
+        if os.path.lexists(source):
+            _safe_component(source, directory=False)
+        try:
+            item = _manifest(child)
+        except PluginCommandError:
+            item = _unreadable(child)
+        result.append(item if item[0].id == child.name else _unreadable(child))
     return result
 
 
@@ -463,7 +482,7 @@ def _catalog(validate: Callable[[], None]) -> tuple[list[dict[str, Any]], str]:
     failed_to_load = _failed_to_load()
     items: list[dict[str, Any]] = []
     seen = set()
-    for manifest, _raw, manifest_revision in _installed(root):
+    for manifest, raw, manifest_revision in _installed(root):
         seen.add(manifest.id)
         record = state.get(manifest.id, {})
         if type(record) is not dict:
@@ -489,7 +508,7 @@ def _catalog(validate: Callable[[], None]) -> tuple[list[dict[str, Any]], str]:
         market = cached.get(manifest.id)
         # An enabled plugin that did not load is not "passed", whatever its
         # last explicit test said.
-        load_failed = enabled and manifest.id in failed_to_load
+        load_failed = not raw or enabled and manifest.id in failed_to_load
         item = {
             "plugin_id": manifest.id,
             "name": str(manifest.name)[:256],
@@ -501,7 +520,7 @@ def _catalog(validate: Callable[[], None]) -> tuple[list[dict[str, Any]], str]:
             "setup_complete": setup,
             "health": "load_failed" if load_failed else health["status"],
             "update_version": market["version"]
-            if market and _newer(market["version"], manifest.version)
+            if raw and market and _newer(market["version"], manifest.version)
             else None,
             "permissions": [str(value)[:64] for value in manifest.permissions[:64]],
             "provides": {
@@ -520,7 +539,7 @@ def _catalog(validate: Callable[[], None]) -> tuple[list[dict[str, Any]], str]:
                 setup=setup,
                 healthy=health["status"] == "passed",
                 market_available=market is not None,
-                update_available=bool(market and _newer(market["version"], manifest.version)),
+                update_available=bool(raw and market and _newer(market["version"], manifest.version)),
                 source_problem=market["source_problem"] if market else None,
             ),
         }
@@ -528,6 +547,9 @@ def _catalog(validate: Callable[[], None]) -> tuple[list[dict[str, Any]], str]:
         if activation_block(record):
             for action in ("enable", "test"):
                 item["capabilities"][action] = {"available": False, "code": "package_source_removed"}
+        if not raw:
+            for action in ("enable", "test"):
+                item["capabilities"][action] = {"available": False, "code": "package_unreadable"}
         item["capabilities"]["prepare"] = _prepare_capability(manifest.id)
         items.append(item)
     for plugin_id, market in cached.items():
@@ -699,7 +721,7 @@ def read_plugin_detail(
             break
     if target is None:
         raise _error("plugin_not_found")
-    manifest, _raw, manifest_revision = target
+    manifest, raw, manifest_revision = target
     record = state.get(plugin_id, {})
     if type(record) is not dict:
         raise _error("plugin_catalog_unavailable")
@@ -753,7 +775,7 @@ def read_plugin_detail(
         "health": {
             **health,
             "status": "load_failed"
-            if enabled and plugin_id in _failed_to_load()
+            if not raw or enabled and plugin_id in _failed_to_load()
             else health["status"],
         },
         "permissions": [str(value)[:64] for value in manifest.permissions[:64]],
@@ -774,6 +796,9 @@ def read_plugin_detail(
     if activation_block(record):
         for action in ("enable", "test"):
             detail["capabilities"][action] = {"available": False, "code": "package_source_removed"}
+    if not raw:
+        for action in ("enable", "test"):
+            detail["capabilities"][action] = {"available": False, "code": "package_unreadable"}
     validate()
     return detail
 

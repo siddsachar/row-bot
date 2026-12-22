@@ -19,8 +19,10 @@ from typing import Any
 
 from langchain_core.documents import Document
 
+from row_bot import file_replace
 from row_bot.data_paths import get_row_bot_data_dir
 from row_bot.document_jobs import (
+    DocumentCancelled,
     EMBEDDING_BATCH_SIZE,
     TERMINAL_JOB_STATUSES,
     UNFINISHED_TERMINAL_JOB_STATUSES,
@@ -88,7 +90,7 @@ def save_processed_file(file_path: str) -> None:
             json.dumps(sorted(processed), indent=2, ensure_ascii=False),
             encoding="utf-8",
         )
-        os.replace(temp, PROCESSED_FILES_PATH)
+        file_replace.replace(temp, PROCESSED_FILES_PATH)
 
 
 def is_file_processed(file_path: str) -> bool:
@@ -300,6 +302,23 @@ def get_vector_store():
     return _vector_store
 
 
+def _read_chunks(chunks: Iterable[Document], job: DocumentJob, service: DocumentJobService) -> Iterator[Document]:
+    """The file's chunks, with the job at "parse" only while the file is being read (T34): a failure at any other
+    moment isn't the file's."""
+    reading = True
+    try:
+        for chunk in chunks:
+            if reading:
+                service.update_progress(job.id, stage="embed", current=0, total=0)
+                reading = False
+            yield chunk
+    except DocumentCancelled:
+        raise
+    except Exception:
+        service.update_progress(job.id, stage="parse", current=0, total=0)
+        raise
+
+
 def index_document_job(job: DocumentJob, service: DocumentJobService, *,
                        embedding_config: dict | None = None, embedding=None,
                        validate: Callable[[], None] | None = None,
@@ -333,7 +352,7 @@ def index_document_job(job: DocumentJob, service: DocumentJobService, *,
         original_name=job.original_name,
         stored_name=job.stored_name,
         content_sha256=job.content_sha256,
-        chunks=chunks,
+        chunks=_read_chunks(chunks, job, service),
         work_document_dir=work_document_dir,
         embedding=embedding if embedding is not None else get_embedding_model(embedding_config),
         check_cancelled=check,
@@ -381,7 +400,7 @@ def _copy_existing_file_into_job(
                 size += len(data)
             writer.flush()
             os.fsync(writer.fileno())
-        os.replace(temp, final)
+        file_replace.replace(temp, final)
     except Exception:
         with contextlib.suppress(FileNotFoundError):
             temp.unlink()
@@ -467,7 +486,7 @@ def _recoverable_retire(path: pathlib.Path, label: str) -> pathlib.Path | None:
     retired = path.with_name(
         f"{path.name}.{label}-{datetime.now(UTC).strftime('%Y%m%dT%H%M%S')}"
     )
-    os.replace(path, retired)
+    file_replace.replace(path, retired)
     return retired
 
 
@@ -546,7 +565,7 @@ def _write_names(path: pathlib.Path, names: set[str], *, validate: Callable[[], 
         os.fsync(handle.fileno())
     if validate is not None:
         validate()
-    os.replace(temporary, path)
+    file_replace.replace(temporary, path)
 
 
 def _legacy_index_revision(path: pathlib.Path) -> dict | None:
@@ -853,7 +872,7 @@ def _remove_document_details(document_id: str, *, removal_id: str | None, retire
                 operation_copies = service.root / "retired" / result["removal_id"]
                 if operation_copies.is_dir():
                     _retained(result, "interrupted_source_copies", operation_copies)
-                for path in (pathlib.Path(str(record["staged_path"])),
+                for path in (service._saved_source(record["staged_path"]),
                              service.root / "retired" / result["removal_id"] / str(record["stored_name"])):
                     try:
                         service._validate_source_path(path)
@@ -1087,12 +1106,12 @@ def rebuild_vector_store_from_vault() -> int:
             backup = DOCUMENT_INDEX_DIR.with_name(
                 f"{DOCUMENT_INDEX_DIR.name}.rebuild-backup-{rebuild_id}"
             )
-            os.replace(DOCUMENT_INDEX_DIR, backup)
+            file_replace.replace(DOCUMENT_INDEX_DIR, backup)
         try:
-            os.replace(temp_root, DOCUMENT_INDEX_DIR)
+            file_replace.replace(temp_root, DOCUMENT_INDEX_DIR)
         except Exception:
             if backup is not None and backup.exists() and not DOCUMENT_INDEX_DIR.exists():
-                os.replace(backup, DOCUMENT_INDEX_DIR)
+                file_replace.replace(backup, DOCUMENT_INDEX_DIR)
             raise
         _recoverable_retire(VECTOR_STORE_DIR, "legacy-backup")
         clear_processed_files()

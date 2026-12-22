@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -8,6 +9,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
+import { actingWords } from './acting-words';
 import {
   ArrowLeft,
   ArrowRight,
@@ -51,17 +53,30 @@ import {
   createInputQueue,
   pageKey,
   pagePoint,
+  shownBox,
   useBrowserLive,
   usePaneSize,
   type LiveFrame,
 } from './live';
 
-/** What the pane says Row-Bot is doing: "Clicking button "Next"" reads as "Clicking "Next"". */
-export function actingWords(acting: string) {
-  return acting.replace(
-    /^(\w+ing(?: into)?) (?:button|link|textbox|searchbox|radio|checkbox|combobox|option|tab|menuitem|switch|control) /,
-    '$1 ',
-  );
+/** How long the ring stays after its action, fading out (browser.css). */
+const RING_STAYS_MS = 1100;
+
+/** The last place shown, kept a moment after it is gone. */
+function useLingering<T extends object>(value: T | null): T | null {
+  const last = useRef<T | null>(null);
+  const [, refresh] = useState(0);
+  if (value) last.current = value;
+  const gone = !value;
+  useEffect(() => {
+    if (!gone || !last.current) return;
+    const timer = setTimeout(() => {
+      last.current = null;
+      refresh((count) => count + 1);
+    }, RING_STAYS_MS);
+    return () => clearTimeout(timer);
+  }, [gone]);
+  return value ?? last.current;
 }
 
 const SIGN_IN: Record<
@@ -228,6 +243,39 @@ export default function BrowserPane({
 
   const status = state?.status ?? 'stopped';
   const acting = state?.acting ?? '';
+  // Where the picture sits in the pane: read once it shows and whenever the pane or picture changes size.
+  const [placed, setPlaced] = useState<{
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+  } | null>(null);
+  useLayoutEffect(() => {
+    const image = picture.current;
+    const next = image
+      ? {
+          left: image.offsetLeft,
+          top: image.offsetTop,
+          width: image.offsetWidth,
+          height: image.offsetHeight,
+        }
+      : null;
+    setPlaced((current) =>
+      current &&
+      next &&
+      Object.keys(next).every(
+        (key) =>
+          current[key as keyof typeof next] === next[key as keyof typeof next],
+      )
+        ? current
+        : next,
+    );
+  }, [frame?.cssWidth, frame?.cssHeight, size]);
+  const aim =
+    acting && state?.target && frame && placed
+      ? shownBox(state.target, placed, frame)
+      : null;
+  const ring = useLingering(aim);
   const waiting = state?.waiting ?? '';
   const signIn = state?.sign_in || '';
   const tabs = state?.tabs ?? [];
@@ -664,6 +712,17 @@ export default function BrowserPane({
               alt={`Live page: ${state?.title || state?.site || 'the page'}`}
               draggable={false}
             />
+          )}
+          {page && frame && ring && (
+            // Buddy's vocabulary (WP11): a ring on the control Row-Bot is about to use, its spark inside.
+            <span
+              className="browser-aim"
+              aria-hidden="true"
+              data-leaving={aim ? undefined : true}
+              style={ring}
+            >
+              <span className="browser-aim-spark" />
+            </span>
           )}
           {page && frame && connection === 'offline' && (
             <span className="browser-reconnecting" role="status">

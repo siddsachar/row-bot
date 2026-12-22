@@ -120,6 +120,8 @@ def test_compose_defaults_to_loopback_and_isolated_persistent_state() -> None:
     assert service["ports"] == [
         "${ROW_BOT_BIND_ADDRESS:-127.0.0.1}:${ROW_BOT_HOST_PORT:-8080}:8080"
     ]
+    # Docker's name for the computer that runs it, for a model server there (Linux needs it said).
+    assert service["extra_hosts"] == ["host.docker.internal:host-gateway"]
     assert "row_bot_data:/data" in service["volumes"]
     secret_mount = next(
         mount

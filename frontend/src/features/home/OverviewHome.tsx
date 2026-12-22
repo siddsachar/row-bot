@@ -1,9 +1,11 @@
 import {
   useEffect,
+  useLayoutEffect,
+  useRef,
   useState,
   type CSSProperties,
-  type FormEvent,
   type ReactNode,
+  type SyntheticEvent,
 } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
@@ -58,6 +60,8 @@ import { writeClipboardText } from '../../platform/clipboard';
 import { useRuntime } from '../../runtime';
 import { Hint, IconButton } from '../../ui/primitives';
 import { usePhone } from '../../ui/on-your-computer';
+import { useRootMark } from '../../ui/root-mark';
+import { fitField, useTouchFirst } from '../../ui/use-media';
 import { updateReminderPending, UpdateLink } from '../shell/AttentionIndicator';
 import ApprovalCard from '../shell/ApprovalCard';
 import { openMediaViewer } from '../shell/MediaPreview';
@@ -65,6 +69,8 @@ import { MediaTile, XPostEditor } from '../shell/XPostDetails';
 import { useOverlay } from '../../ui/overlays';
 import { fallbackDue } from '../../api/live-updates';
 import { useLive, useLiveUpdate } from '../../live';
+import { useLocalModelRuntime } from '../local-runtime/useLocalModelRuntime';
+import { downloadProgressWords } from '../local-runtime/words';
 import { parseTimestamp, relativeTime } from '../../ui/format';
 import { useReducedMotion } from '../buddy/BuddyAvatar';
 import { ConversationGlyph } from '../shell/ConversationGlyph';
@@ -321,29 +327,50 @@ function AskBox({
 }) {
   // Shared while Home shows: a New chat opening as the person types takes it along (M12).
   const [text, setText] = useState('');
-  const type = (value: string) => {
-    setText(value);
-    setHomeDraft(value);
-  };
   useEffect(() => () => setHomeDraft(''), []);
-  function submit(event: FormEvent) {
+  const touchFirst = useTouchFirst();
+  const [focused, setFocused] = useState(false);
+  useRootMark('phone-asking', Boolean(docked) && focused);
+  const fieldRef = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => fitField(fieldRef.current, 36, 180), [text]);
+  function submit(event: SyntheticEvent) {
     event.preventDefault();
     const value = text.trim();
     if (value && !asking) onAsk(value);
   }
+  // As in a chat: on a phone Return adds a line and the button sends.
+  const field = (
+    <textarea
+      ref={fieldRef}
+      className={docked ? 'phone-ask-input' : 'overview-ask-input'}
+      rows={1}
+      aria-label="Ask Row-Bot"
+      placeholder={docked ? 'Ask Row-Bot anything' : 'Ask Row-Bot anything…'}
+      enterKeyHint={touchFirst ? 'enter' : 'send'}
+      autoComplete="off"
+      value={text}
+      onFocus={() => setFocused(true)}
+      onBlur={() => setFocused(false)}
+      onChange={(event) => {
+        setText(event.target.value);
+        setHomeDraft(event.target.value);
+      }}
+      onKeyDown={(event) => {
+        if (
+          event.key !== 'Enter' ||
+          event.shiftKey ||
+          event.nativeEvent.isComposing ||
+          (touchFirst && !event.ctrlKey && !event.metaKey)
+        )
+          return;
+        submit(event);
+      }}
+    />
+  );
   if (docked)
     return (
       <form className="phone-ask" onSubmit={submit}>
-        <input
-          className="phone-ask-input"
-          type="text"
-          aria-label="Ask Row-Bot"
-          placeholder="Ask Row-Bot anything"
-          enterKeyHint="send"
-          autoComplete="off"
-          value={text}
-          onChange={(event) => type(event.target.value)}
-        />
+        {field}
         <div className="phone-ask-controls">
           <IconButton
             label="Add photos or files in a new chat"
@@ -392,16 +419,7 @@ function AskBox({
     );
   return (
     <form className="overview-ask" onSubmit={submit}>
-      <input
-        className="overview-ask-input"
-        type="text"
-        aria-label="Ask Row-Bot"
-        placeholder="Ask Row-Bot anything…"
-        enterKeyHint="send"
-        autoComplete="off"
-        value={text}
-        onChange={(event) => type(event.target.value)}
-      />
+      {field}
       <IconButton
         label="Add files in a new chat"
         disabled={asking}
@@ -568,6 +586,17 @@ function ScheduledMedia({
       )}
     </span>
   );
+}
+
+/** Under "Choose how Row-Bot thinks": the model Row-Bot downloads meanwhile, as it goes. */
+function ModelStepWords() {
+  const { view } = useLocalModelRuntime(true);
+  const progress = downloadProgressWords(view);
+  if (!progress)
+    return 'Row-Bot needs a model before it can answer. It takes a minute.';
+  return view?.state === 'downloading'
+    ? `${progress}. Choose it once it’s there, or another one now.`
+    : `${progress}. Choose it to start.`;
 }
 
 export default function OverviewHome({
@@ -972,8 +1001,16 @@ export default function OverviewHome({
     .sort((left, right) => left.at.getTime() - right.at.getTime())[0]?.task;
   // A kept warning that is current; a stale one may be from before a
   // channel was turned off or Row-Bot updated (B384). Red checks are needs.
+  // A sign-in whose account is already in Needs you is said there, once (H1).
+  const inNeeds = new Set(problems.map((problem) => problem.id));
   const warnings = (health?.checks ?? []).filter(
-    (check) => check.status === 'warn' && !check.stale,
+    (check) =>
+      check.status === 'warn' &&
+      !check.stale &&
+      !(
+        check.fix?.kind === 'reconnect_account' &&
+        inNeeds.has(`app:builtin:account:${check.fix.target}`)
+      ),
   );
   const saved = savedThisWeek(monitor, new Date(now.getTime() - WEEK_MS), now);
   const today: Item[] = [];
@@ -1222,7 +1259,7 @@ export default function OverviewHome({
                 Choose how Row-Bot thinks
               </strong>
               <span className="overview-row-meta">
-                Row-Bot needs a model before it can answer. It takes a minute.
+                <ModelStepWords />
               </span>
             </span>
             <Link className="button primary small" to="/setup">
@@ -1603,10 +1640,10 @@ export default function OverviewHome({
 
       {!needsModel &&
         !phone &&
-        (today.length > 0 || unread.length > 0) &&
-        !(proactiveOn && forYou) && (
+        (unread.length > 0 ||
+          (today.length > 0 && !(proactiveOn && forYou))) && (
           <Section id="overview-today" title="Today" order={3}>
-            {today.length > 0 && (
+            {today.length > 0 && !(proactiveOn && forYou) && (
               <ul className="overview-rows" aria-label="Today">
                 {today.map((item) => (
                   <Row key={item.key} item={item} />

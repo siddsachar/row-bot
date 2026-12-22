@@ -17,8 +17,10 @@ import stat
 import threading
 from uuid import uuid4
 
+from row_bot import file_replace
 from row_bot.data_paths import get_row_bot_data_dir
 from row_bot.file_ownership import directory_identity, guard_directory
+from row_bot.runtime import admissions
 
 BYTE_LIMIT = 8 * 1024 * 1024
 LOCK = threading.RLock()
@@ -124,7 +126,7 @@ def set_aside_unreadable(path: Path | None = None) -> str | None:
         require_write_available()
         kept = path.with_name(f"{path.stem}.unreadable-{uuid4().hex[:8]}{path.suffix}")
         try:
-            os.rename(path, kept)
+            file_replace.rename(path, kept)
         except OSError:
             raise ToolConfigurationError("tool_configuration_unavailable") from None
         return kept.name
@@ -139,15 +141,15 @@ def editable_document(saved: SavedToolConfiguration) -> dict:
 
 
 def recovery_required(*, excluding: tuple[str, str] | None = None) -> bool:
-    from row_bot.runtime import admissions
     try:
-        pending = admissions.read_unfinished_target_commands("settings:tools")
+        return admissions.target_held("settings:tools", excluding=excluding)
     except admissions.AdmissionError:
         raise ToolConfigurationError("tool_configuration_unavailable") from None
-    return pending["overflow"] or any((row["owner_id"], row["key"]) != excluding for row in pending["items"])
 
 
 def require_write_available(*, excluding: tuple[str, str] | None = None) -> None:
+    if admissions.close_leftovers("settings:tools"):
+        raise ToolConfigurationError("revision_conflict")  # The file was missing until now: read it again first.
     if recovery_required(excluding=excluding):
         raise ToolConfigurationError("tool_configuration_recovery_required")
 
@@ -171,9 +173,9 @@ def publish_saved(document: dict, *, expected_digest: str, command_id: str,
         return read_saved(path)
 
 
+@admissions.working
 def legacy_publish(path: Path, document: dict, *, expected_digest: str | None = None) -> SavedToolConfiguration:
     """Retain interrupted legacy writes in the existing admissions database."""
-    from row_bot.runtime import admissions
     with LOCK:
         require_write_available()
         saved = read_saved(path)

@@ -175,7 +175,13 @@ test('a downloaded voice model is removed from Voice settings after a confirm', 
     await expect(
       page.getByRole('button', { name: 'Remove the Kokoro voices' }),
     ).toHaveCount(0);
-    await expect(kokoro).toContainText('Not installed');
+    // Removed, it leaves Advanced and Set up voice offers it again.
+    await expect(kokoro).toHaveCount(0);
+    await expect(
+      page
+        .getByRole('region', { name: 'Set up voice' })
+        .getByRole('button', { name: 'Install Kokoro TTS' }),
+    ).toBeVisible();
   } finally {
     await fixture(page, '/__v8_fixture/kokoro/fresh');
   }
@@ -184,6 +190,12 @@ test('a downloaded voice model is removed from Voice settings after a confirm', 
 test('a command needing Python asks once to install it, and Storage shows and removes it', async ({
   page,
 }, info) => {
+  // Python's download is a different size on each system: the card says this one's.
+  const { python_download: size } = await fixture(
+    page,
+    '/__l31_fixture/downloads/restore',
+  );
+  expect(size).toMatch(/^about \d+ MB$/);
   await newConversation(page);
   await composer(page).fill('l35 python fixture');
   await page.getByRole('button', { name: 'Send', exact: true }).click();
@@ -191,7 +203,7 @@ test('a command needing Python asks once to install it, and Storage shows and re
     name: 'Approval required: Install Python for your projects?',
   });
   await expect(card).toContainText(
-    'Row-Bot downloads Python 3.13 (about 70 MB), checks it, and keeps it in its models folder.',
+    `Row-Bot downloads Python 3.13 (${size}), checks it, and keeps it in its models folder.`,
   );
   await expect(card).toContainText('This happens once.');
   await card.scrollIntoViewIfNeeded();

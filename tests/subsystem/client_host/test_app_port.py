@@ -146,6 +146,29 @@ def test_launcher_native_window_helper_uses_explicit_loopback(monkeypatch):
     assert captured["script"] == "SIGN_IN = ''\n" + launcher._WINDOW_SCRIPT
     assert captured["stdin_closed"] is True
 
+    assert launcher._open_window(8124, 18124, "conversations/chat-a") is not None
+    assert "http://127.0.0.1:8124/app-v2/conversations/chat-a" in captured["args"]
+
+
+def test_only_the_mac_apps_restart_for_a_permission_opens_where_the_person_pressed_it(tmp_path, monkeypatch):
+    from row_bot.computer_use import mac_grants
+
+    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path))
+    assert launcher._page_after_restart(4321) == ""  # An ordinary start opens Home.
+
+    mac_grants._save({mac_grants.RESUME_KEY: {"conversation_id": "chat-a", "revision": "rev-1",
+                                              "at": launcher.time.time()}})
+    assert launcher._page_after_restart(4321) == "conversations/chat-a"
+    assert launcher._page_after_restart(None) == ""
+    assert mac_grants.take_resume() == ("chat-a", "rev-1")  # Still the server's to take.
+    assert launcher._page_after_restart(4321) == ""
+
+    # Pressed in Settings: back to Computer use there, where the set-up shows as done.
+    mac_grants._save({mac_grants.RESUME_KEY: {"conversation_id": "", "revision": "", "at": launcher.time.time()}})
+    assert launcher._page_after_restart(4321) == "settings/system#browser-computer-use"
+    mac_grants.take_resume()
+    assert launcher._page_after_restart(4321) == ""
+
 
 def test_the_windows_one_time_sign_in_is_never_on_its_command_line(monkeypatch):
     """R5: any account on this computer can read a process's command line while the window starts, so the
@@ -165,6 +188,9 @@ def test_the_windows_one_time_sign_in_is_never_on_its_command_line(monkeypatch):
 
         def poll(self):
             return None
+
+        def wait(self):  # the launcher's window watch: a window closed normally opens no browser
+            return 0
 
     def _fake_popen(args, **kwargs):
         captured["args"], captured["env"] = args, kwargs["env"]

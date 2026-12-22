@@ -12,6 +12,7 @@ import stat
 from collections.abc import Callable
 from typing import Any
 
+from row_bot import file_replace
 from row_bot.document_jobs import (
     MAX_UPLOAD_BYTES,
     MIN_STAGING_FREE_BYTES,
@@ -140,7 +141,7 @@ async def stage_upload(
                 raise UploadRejected("The uploaded file is empty.")
             output.flush()
             os.fsync(output.fileno())
-        os.replace(temp_path, final_path)
+        file_replace.replace(temp_path, final_path)
         return service.complete_staging(job.id, digest.hexdigest(), size, final_path)
     except Exception as exc:
         try:

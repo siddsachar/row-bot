@@ -1,5 +1,4 @@
 import {
-  lazy,
   Suspense,
   useContext,
   useEffect,
@@ -7,6 +6,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import { loadedPage } from '../shell/loaded-page';
 import { ArrowLeftRight, Download, LogIn, RefreshCw } from 'lucide-react';
 import { clientError } from '../../api/errors';
 import type { ClaudeCodeInstallState, ClaudePlanStatus } from '../../api/types';
@@ -22,7 +22,10 @@ import {
 import type { SignInEnd } from './ClaudeSignInPanel';
 
 // The sign-in shows Claude Code's own terminal; its xterm code loads only then.
-const ClaudeSignInPanel = lazy(() => import('./ClaudeSignInPanel'));
+const ClaudeSignInPanel = loadedPage(
+  () => import('./ClaudeSignInPanel'),
+  'The sign-in couldn’t load.',
+);
 
 /** The provider's name, and the one line that says what it does (U11). */
 export const CLAUDE_PLAN_TITLE = 'Claude (your Claude plan)';
@@ -485,8 +488,8 @@ export default function ClaudePlanSetup({
       <p className="settings-help claude-plan-note">
         Row-Bot never sees your Claude sign-in. It starts Claude Code with its
         non-essential traffic off: no telemetry or error reports from these
-        runs. Once a day Row-Bot checks Anthropic for a newer Claude Code and
-        installs it while Claude isn’t answering.
+        runs. Every six hours Row-Bot checks Anthropic for a newer Claude Code
+        and installs it while Claude isn’t answering.
       </p>
     </div>
   );

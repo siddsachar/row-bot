@@ -1,7 +1,9 @@
-"""Outlook through the person's own Microsoft app: sign-in with the Microsoft identity platform, and Graph.
+"""Outlook through Row-Bot's Microsoft app, or the person's own: sign-in with the Microsoft identity platform, and Graph.
 
-The person registers a public client in Microsoft Entra (no secret: OAuth 2.0 with PKCE, RFC 7636). Its
-Application (client) ID and tenant are kept in the keychain (``microsoft_client``). Signing in on this computer
+Both are public clients in Microsoft Entra (no secret: OAuth 2.0 with PKCE, RFC 7636). Row-Bot's is multi-tenant
+(work, school and personal accounts) and its Application (client) ID is public, like any desktop app's
+(``ROW_BOT_CLIENT_ID``). A person who registers their own keeps its client ID and tenant in the keychain
+(``microsoft_client``), and it is used instead. Signing in on this computer
 uses the authorization code flow with a loopback address; from a phone or another computer, the device code
 flow (RFC 8628): the person enters a short code at microsoft.com/devicelogin. Only the refresh token and who
 signed in are kept, in the keychain (``microsoft``); Microsoft issues a new refresh token with each refresh,
@@ -36,6 +38,9 @@ DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code"
 SCOPES = ("offline_access", "User.Read", "Mail.ReadWrite", "Mail.Send", "Calendars.ReadWrite")
 NEEDED = ("User.Read", "Mail.ReadWrite", "Mail.Send", "Calendars.ReadWrite")
 DEFAULT_TENANT = "common"  # Work or school accounts and personal Microsoft accounts.
+# Row-Bot's own Microsoft app (O1): "Row-Bot" in Row-Bot's Entra tenant, multi-tenant with personal accounts,
+# a public client (http://localhost), no secret. Its ID is public, like any desktop app's.
+ROW_BOT_CLIENT_ID = "ffb71c7c-478d-4739-9f9e-745120f24740"
 TIMEOUT = 30
 _GUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
 _TENANT = re.compile(r"common|organizations|consumers|" + _GUID.pattern + r"|(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}")
@@ -81,12 +86,21 @@ def valid_tenant(value: str) -> bool:
     return bool(_TENANT.fullmatch(value or ""))
 
 
-def client() -> dict | None:
+def own_client() -> dict | None:
     """The person's own app registration (``client_id``, ``tenant``), or None."""
     found = account_tokens.read("microsoft_client")
     if not found or not valid_client_id(str(found.get("client_id") or "")) or not valid_tenant(str(found.get("tenant") or "")):
         return None
     return {"client_id": found["client_id"], "tenant": found["tenant"]}
+
+
+def client() -> dict | None:
+    """The app registration Outlook signs in with: the person's own when they saved one, else Row-Bot's; None
+    when there is neither."""
+    found = own_client()
+    if found is None and valid_client_id(ROW_BOT_CLIENT_ID):
+        found = {"client_id": ROW_BOT_CLIENT_ID.lower(), "tenant": DEFAULT_TENANT}
+    return found
 
 
 def save_client(client_id: str, tenant: str = "") -> None:

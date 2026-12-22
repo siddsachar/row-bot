@@ -105,7 +105,7 @@ MALFORMED_DETAIL = "the model's tool call was malformed (the runtime refused it)
 #: Trace events a developer's run keeps per task (only when it asks for them).
 TRACE_EVENTS = 160
 _APP_PREFIXES = ("calendar_", "mail_", "issues_")
-_FILE_WRITERS = frozenset({"workspace_write_file", "write_file"})
+_FILE_WRITERS = frozenset({"workspace_write_file", "workspace_edit_file", "write_file"})
 
 
 def result_problem(name: str, content: Any) -> str:
@@ -130,7 +130,7 @@ def result_problem(name: str, content: Any) -> str:
             if name == "tool_search" and found.get("ok") and not found.get("results"):
                 return "no_match"
     lowered = head[:600].lower()
-    if "is not a valid tool" in lowered:
+    if "is not a valid tool" in lowered or lowered.startswith("there is no tool named"):
         return "unknown_tool"
     if "validation error" in lowered or "error invoking tool" in lowered or "field required" in lowered:
         return "invalid_arguments"

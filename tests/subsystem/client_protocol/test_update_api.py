@@ -444,9 +444,9 @@ def test_the_launchers_restart_to_update_needs_its_launch_secret(monkeypatch):
     client = TestClient(local)
     url = "/api/launcher-apply-update"
 
-    monkeypatch.delenv(app_module.LAUNCH_SECRET_ENV, raising=False)
+    monkeypatch.setattr("row_bot.access.launcher_control._launch_secret", "")
     assert client.post(url, headers={"Authorization": "Bearer "}).status_code == 403
-    monkeypatch.setenv(app_module.LAUNCH_SECRET_ENV, secret)
+    monkeypatch.setattr("row_bot.access.launcher_control._launch_secret", secret)
     assert client.post(url).status_code == 403
     assert client.post(url, headers={"Authorization": "Bearer wrong"}).status_code == 403
     assert client.post(url, headers={"Authorization": f"Bearer {secret[:-1]}"}).status_code == 403

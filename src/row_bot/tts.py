@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 import numpy as np
+from row_bot import file_replace
 from row_bot.data_paths import get_row_bot_data_dir
 from row_bot.voice import languages
 from row_bot.voice.speech_policy import clean_for_speech
@@ -219,20 +220,22 @@ class TTSService:
     # ── Download helpers ─────────────────────────────────────────────────
 
     def download_model(
-        self, progress: Callable[[float], None] | None = None
+        self, progress: Callable[[int], None] | None = None
     ) -> None:
-        """Download the Kokoro ONNX model and voices file (refused before it starts when the disk is short)."""
+        """Download the Kokoro ONNX model and voices file (refused before it starts when the disk is short).
+        *progress* is told the bytes so far, of VOICE_DOWNLOAD_BYTES."""
         from row_bot import disk_space
 
         folder = kokoro_dir()
-        disk_space.require(folder, _MODEL_BYTES + _VOICES_BYTES)
+        disk_space.require(folder, VOICE_DOWNLOAD_BYTES)
         folder.mkdir(parents=True, exist_ok=True)
 
         logger.info("Downloading Kokoro TTS model from %s", _MODEL_URL)
         _download_file(_MODEL_URL, model_path(), progress, size=_MODEL_BYTES, sha256=_MODEL_SHA256)
 
         logger.info("Downloading Kokoro voices from %s", _VOICES_URL)
-        _download_file(_VOICES_URL, voices_path(), None, size=_VOICES_BYTES, sha256=_VOICES_SHA256)
+        _download_file(_VOICES_URL, voices_path(),
+                       (lambda done: progress(_MODEL_BYTES + done)) if progress else None, size=_VOICES_BYTES, sha256=_VOICES_SHA256)
 
     # ── Internal ─────────────────────────────────────────────────────────
 
@@ -286,19 +289,18 @@ class TTSService:
 def _download_file(
     url: str,
     dest: Path,
-    progress: Callable[[float], None] | None = None,
+    progress: Callable[[int], None] | None = None,
     *,
     size: int | None = None,
     sha256: str | None = None,
 ) -> None:
-    """Download a file with optional progress callback (0.0 → 1.0); kept only when its size and SHA-256 match."""
+    """Download a file with optional progress callback (the bytes so far); kept only when its size and SHA-256 match."""
     import hashlib
 
     import requests
 
     resp = requests.get(url, stream=True, timeout=300)
     resp.raise_for_status()
-    total = int(resp.headers.get("content-length", 0)) or int(size or 0)
     downloaded = 0
     digest = hashlib.sha256()
     partial = dest.with_name(dest.name + ".part")
@@ -308,11 +310,11 @@ def _download_file(
                 f.write(chunk)
                 digest.update(chunk)
                 downloaded += len(chunk)
-                if progress and total:
-                    progress(min(downloaded / total, 1.0))
+                if progress:
+                    progress(downloaded)
         if (size is not None and downloaded != size) or (sha256 and digest.hexdigest() != sha256):
             raise RuntimeError(f"{dest.name} didn't match the fingerprint saved in Row-Bot, so it wasn't kept.")
-        os.replace(partial, dest)
+        file_replace.replace(partial, dest)
     finally:
         partial.unlink(missing_ok=True)
 

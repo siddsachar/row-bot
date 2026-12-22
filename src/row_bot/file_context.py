@@ -165,6 +165,20 @@ def _join(head: str, hint: str, body: str) -> str:
     return f"{head}\n{hint}\n{body}".rstrip() if hint else f"{head}\n{body}".rstrip()
 
 
+def _table_part(f: dict, data: bytes, limit: int) -> str:
+    """A table's summary and the first rows that fit *limit*, so a cut ends on a whole row and says which."""
+    from row_bot.data_reader import read_data_file
+
+    name = str(f.get("name") or "")
+    head = f"[Attached data file: {name}]"
+    room = max(1_000, limit - len(_with_workspace_hint(head, "", f)) - 1)
+    path = _workspace_path(f)
+    read_on = (f"{_read_on(path, 'them')}, offset {{offset}}) before saying the file doesn't hold something."
+               if path else _read_on("", ""))
+    return _with_workspace_hint(
+        head, read_data_file(io.BytesIO(data), name=name, max_chars=room, read_on=read_on), f)
+
+
 def _vision_analysis_failed(text: str) -> bool:
     value = str(text or "").strip()
     if not value:
@@ -198,6 +212,7 @@ def process_attached_files(
     budget = file_budget(model_name)
     context_parts: list[str] = []
     pieces: dict[int, _Pieces] = {}  # context_parts' index -> its pages or lines
+    tables: dict[int, tuple[dict, bytes]] = {}  # and a table's file
     images_b64: list[str] = []
     warnings: list[str] = []
 
@@ -264,14 +279,8 @@ def process_attached_files(
 
         elif suffix in DATA_EXTENSIONS:
             try:
-                from row_bot.data_reader import read_data_file
-                buf = io.BytesIO(data)
-                summary = read_data_file(buf, name=name, max_chars=budget)
-                context_parts.append(_with_workspace_hint(
-                    f"[Attached data file: {name}]",
-                    summary,
-                    f,
-                ))
+                context_parts.append(_table_part(f, data, budget))
+                tables[len(context_parts) - 1] = (f, data)
                 attached_data_cache[name] = data
             except Exception as exc:
                 context_parts.append(_with_workspace_hint(
@@ -310,8 +319,11 @@ def process_attached_files(
                 continue
             if idx in pieces:
                 context_parts[idx] = pieces[idx].render(cap)
+                continue
+            warnings.append("📎 An attachment was cut to fit the model's context")
+            if idx in tables:
+                context_parts[idx] = _table_part(*tables[idx], cap)
             else:
-                warnings.append("📎 An attachment was cut to fit the model's context")
                 # Each file gave one part, in order.
                 path = _workspace_path(files[idx])
                 then = f"{_read_on(path, 'it')}) before saying it doesn't hold something." if path else _read_on("", "")

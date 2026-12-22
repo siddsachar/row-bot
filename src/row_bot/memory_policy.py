@@ -103,31 +103,48 @@ class MemoryRecallDecision:
     trace: dict[str, Any] = field(default_factory=dict)
 
 
-def _fallback_next_action(code: str) -> str:
+def fallback_next_action(code: str) -> str:
+    """How the person fixes a search by meaning that failed."""
+    from row_bot.embedding_providers import search_model_fix
+
+    if fix := search_model_fix(code):
+        return fix
     if code == "memory_index_pending":
         return ("It catches up by itself. If this keeps showing, open Settings › Documents › Advanced, "
                 "then under Memory index choose Rebuild.")
+    if code == "local_model_timeout":
+        return "It may still be loading: try again in a minute. If this keeps showing, restart Row-Bot."
+    if code == "local_runtime_import_failed":
+        return ""  # Its reason says what to do: the files are fine.
     if code == "local_model_missing":
-        action = "under Search model files choose Download"
-    elif code == "local_model_timeout":
-        action = "under Search model files choose Retry"
-    elif code in {"memory_index_missing", "memory_index_stale"}:
+        return "To fix it, open Settings › Documents, then under Search model files choose Download."
+    if code in {"memory_index_missing", "memory_index_stale"}:
         action = "under Memory index choose Rebuild"
+    elif code in {"document_index_stale", "document_index_unreadable"}:
+        action = "under Document index choose Rebuild"
     else:
-        action = "under Search model files choose Repair"
+        return "To fix it, open Settings › Documents, then under Search model files choose Repair."
     return f"To fix it, open Settings › Documents › Advanced, then {action}."
 
 
 def _fallback_cause(code: str, detail: str) -> tuple[str, str]:
-    """The cause to fix first: a memory index can't be rebuilt while its search model isn't downloaded."""
-    if code in {"memory_index_missing", "memory_index_stale"}:
+    """The cause to fix first: a memory index can't be built or catch up while its search model isn't
+    downloaded."""
+    if code in {"memory_index_missing", "memory_index_stale", "memory_index_pending"}:
         try:
             from row_bot.embedding_providers import get_local_embedding_status
             if get_local_embedding_status()["state"] == "missing":
-                return "local_model_missing", "The search model isn't downloaded on this computer."
+                return "local_model_missing", "The search model isn't downloaded yet."
         except Exception:
             logger.debug("Could not check the local search model", exc_info=True)
     return code, detail
+
+
+def recall_fallback_words(diagnostics: dict[str, Any]) -> str:
+    """Why searching memories by meaning failed, and how the person fixes it."""
+    code, detail = _fallback_cause(str(diagnostics.get("semantic_fallback_code") or ""),
+                                   str(diagnostics.get("semantic_fallback_detail") or ""))
+    return f"{detail} {fallback_next_action(code)}".strip()
 
 
 def _publish_fallback_notice(
@@ -143,7 +160,7 @@ def _publish_fallback_notice(
         "title": "Memory search is limited",
         "message": "Row-Bot matched your memories by their words, not their meaning, and continued.",
         "detail": detail or "Searching memories by meaning isn't available right now.",
-        "action": _fallback_next_action(code),
+        "action": fallback_next_action(code),
         "thread_id": str(thread_id or ""),
         "generation_id": str(generation_id or ""),
     }

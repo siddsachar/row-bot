@@ -45,7 +45,28 @@ def test_document_status_uses_processed_file_count(monkeypatch, tmp_path):
     assert result.settings_tab == "Documents"
 
 
-def test_home_status_has_single_faiss_check(monkeypatch):
+def test_monitor_says_how_the_memory_index_really_is(tmp_path, monkeypatch):
+    """Its row read a file Row-Bot no longer writes, so it said "Not yet created" beside a working index."""
+    import sqlite3
+
+    from row_bot import status_checks
+    from tests.fixtures.search_5_5_1 import unpack
+
+    monkeypatch.setattr(status_checks, "_DATA_DIR", tmp_path)
+    empty = status_checks.check_memory_index()
+    assert (empty.name, empty.status, empty.detail) == (
+        "Memory Index", "ok", "Nothing to index yet: no memories are saved.")
+    unpack(tmp_path)
+    ready = status_checks.check_memory_index()
+    assert ready.status == "ok" and ready.detail.startswith("Its records are up to date.")
+    with sqlite3.connect(tmp_path / "memory.db") as saved:
+        saved.execute("UPDATE knowledge_projection_state SET vector_error='failed'")
+    saved.close()
+    failed = status_checks.check_memory_index()
+    assert (failed.status, failed.detail) == ("error", "Building it failed. Rebuild to try again.")
+
+
+def test_home_status_has_each_check_once(monkeypatch):
     import socket
 
     import row_bot.github_account as github_account
@@ -61,12 +82,9 @@ def test_home_status_has_single_faiss_check(monkeypatch):
     monkeypatch.setattr(github_account, "get_verified_github_account_status", offline)
     monkeypatch.setattr(socket, "create_connection", offline)
     monkeypatch.setattr(status_checks, "_probe_cache", {})
-    faiss_check_count = sum(1 for fn in ALL_CHECKS if fn.__name__ == "check_faiss_index")
-    assert faiss_check_count == 1
-
     results = run_checks(tuple(ALL_CHECKS))
     names = [result.name for _check_id, result in results]
-    assert names.count("FAISS Index") == 1
+    assert names.count("Memory Index") == 1
     assert names.count("Disk") == 1
     assert names.count("Threads DB") == 1
 

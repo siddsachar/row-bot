@@ -3,8 +3,18 @@
 from __future__ import annotations
 
 import os
+import threading
 from pathlib import Path
 
+from langchain_community.tools.file_management import WriteFileTool
+from langchain_community.tools.file_management.utils import (
+    INVALID_PATH_TEMPLATE, BaseFileToolMixin, FileValidationError,
+)
+from langchain_core.tools import BaseTool as LangChainTool
+from pydantic import BaseModel, Field
+
+from row_bot.refusals import BLOCKED_PREFIX, is_blocked
+from row_bot import text_files
 from row_bot.data_paths import is_private_data_path
 from row_bot.tools.base import BaseTool
 from row_bot.tools import registry
@@ -70,7 +80,7 @@ class FileSystemTool(BaseTool):
 
     @property
     def destructive_tool_names(self) -> set[str]:
-        return {"workspace_move_file", "workspace_file_delete"}
+        return {"workspace_move_file", "workspace_delete_file"}
 
     @property
     def untrusted_tool_names(self) -> set[str]:
@@ -106,7 +116,7 @@ class FileSystemTool(BaseTool):
 
         # Separate custom tools from LangChain FileManagementToolkit tools. Listing and searching are
         # one tool, workspace_find; each stays its own allowed operation.
-        _CUSTOM_OPS = {"export_to_pdf", *_FIND_OPS}
+        _CUSTOM_OPS = {"write_file", "export_to_pdf", *_FIND_OPS}
         lc_selected = [op for op in selected if op not in _CUSTOM_OPS]
 
         tools = []
@@ -116,6 +126,8 @@ class FileSystemTool(BaseTool):
                 selected_tools=lc_selected,
             )
             tools = toolkit.get_tools()
+        if "write_file" in selected:  # Editing part of a file is the same permission as writing one.
+            tools += [_WriteFileTool(root_dir=root), _EditFileTool(root_dir=root)]
 
         # Wrap each built-in tool to normalise paths, add sandbox
         # redirect for out-of-workspace paths, rename to workspace_*,
@@ -214,8 +226,8 @@ PRIVATE_DATA_PATH_REFUSAL = (
 # The workspace itself is never deleted or moved away, at any approval level: not by ".", "", its own path or a
 # folder holding it. Its files and folders, named, are.
 _WHOLE_WORKSPACE_REFUSALS = {
-    "file_delete": ("file_path", "Error: You can't delete the whole workspace; delete the files you mean by name."),
-    "move_file": ("source_path", "Error: You can't move the whole workspace; move the files you mean by name."),
+    "file_delete": ("file_path", f"{BLOCKED_PREFIX}You can't delete the whole workspace; delete the files you mean by name."),
+    "move_file": ("source_path", f"{BLOCKED_PREFIX}You can't move the whole workspace; move the files you mean by name."),
 }
 
 
@@ -265,7 +277,7 @@ def outside_workspace_refusal(operation: str, paths: list[Path], *, tool: str = 
     return approval_check(
         payload,
         risks=("reaches files outside the workspace",),
-        blocked_message=f"BLOCKED: {', '.join(names)} is outside the workspace, and this chat is on Block.",
+        blocked_message=f"{BLOCKED_PREFIX}{', '.join(names)} is outside the workspace, and this chat is on Block.",
         cancelled_message="Cancelled: nothing outside the workspace was read or changed.",
     )
 
@@ -276,7 +288,85 @@ def _absolute(value: str, root_dir: str) -> Path:
 
 
 # The operations that leave a file somewhere, and the argument naming where.
-_SAVED_TO = {"write_file": "file_path", "copy_file": "destination_path", "move_file": "destination_path"}
+_SAVED_TO = {"write_file": "file_path", "edit_file": "file_path", "copy_file": "destination_path",
+             "move_file": "destination_path"}
+# One model reply can write and edit the same file in parallel: each change reads and saves the file on its own.
+_CHANGING = threading.Lock()
+
+
+class _WriteFileInput(BaseModel):
+    file_path: str
+    text: str = Field(description="The whole file, or what to append.")
+    append: bool = Field(default=False, description="Add to the end.")
+    allow_shorter: bool = Field(default=False, description="Only if a long file should lose most of its text.")
+
+
+class _WriteFileTool(WriteFileTool):
+    """LangChain's, but it stops before a write that would cut a long file (#1495) and keeps the file's line endings."""
+
+    args_schema: type[BaseModel] = _WriteFileInput
+    description: str = "Save a new text file, or replace a whole one. To change part of a file use workspace_edit_file."
+
+    def _run(self, file_path: str, text: str, append: bool = False, allow_shorter: bool = False,
+             run_manager=None) -> str:
+        try:
+            target = self.get_relative_path(file_path)
+        except FileValidationError:
+            return INVALID_PATH_TEMPLATE.format(arg_name="file_path", value=file_path)
+        try:
+            with _CHANGING:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                old = target.read_bytes() if target.exists() else None
+                data = text_files.encode_like(text, old, suffix=target.suffix, append=append)
+                if old is None:
+                    target.write_bytes(data)
+                    return ""
+                if append:
+                    with target.open("ab") as stream:
+                        stream.write(data)
+                    return ""
+                if not allow_shorter and text_files.much_shorter(old, text):
+                    return text_files.shorter_refusal(file_path, old, text, edit_with="workspace_edit_file")
+                text_files.replace_file(target, data)
+                return text_files.replaced_counts(old, text)
+        except (OSError, ValueError) as exc:
+            return f"Error: {exc}"
+
+
+class _Edit(BaseModel):
+    old_text: str = Field(description="Exact text in the file now, with enough around it to be found once.")
+    new_text: str
+    replace_all: bool = Field(default=False, description="Change every match.")
+
+
+class _EditFileInput(BaseModel):
+    file_path: str
+    edits: list[_Edit]
+
+
+class _EditFileTool(BaseFileToolMixin, LangChainTool):
+    name: str = "edit_file"
+    args_schema: type[BaseModel] = _EditFileInput
+    description: str = ("Change parts of a text file by replacing exact text; the rest stays as it is. All edits are "
+                        "made, or none.")
+
+    def _run(self, file_path: str, edits: list[_Edit], run_manager=None) -> str:
+        try:
+            target = self.get_relative_path(file_path)
+        except FileValidationError:
+            return INVALID_PATH_TEMPLATE.format(arg_name="file_path", value=file_path)
+        if not target.is_file():
+            return (f"Error: file not found: {file_path}. A file attached to this chat is copied into the workspace "
+                    "before it's changed.")
+        try:
+            with _CHANGING:
+                data, changed = text_files.apply_edits(target.read_bytes(), edits)
+                text_files.replace_file(target, data)
+            return changed
+        except text_files.EditError as exc:
+            return f"Error: nothing was changed in {file_path}. {str(exc)[:1].upper()}{str(exc)[1:]}"
+        except (OSError, ValueError) as exc:
+            return f"Error: nothing was changed in {file_path}: {exc}"
 
 
 def _make_folder_for(relative: str, root_dir: str) -> None:
@@ -295,25 +385,27 @@ def _make_folder_for(relative: str, root_dir: str) -> None:
 
 
 def _where_saved(operation: str, result, kwargs: dict, target: Path, root_dir: str):
-    """A write, copy or move result that says where the file now is (A2), so the reply can name it.
+    """A write, edit, copy or move result that says where the file now is (A2), so the reply can name it.
 
     The place is shown as the turn context names folders: ``~/…`` under the home folder, as it is elsewhere.
     A refusal or error is returned unchanged.
     """
     from row_bot.data_paths import display_path
 
-    if not isinstance(result, str) or result.startswith("Error") or not target.is_file():
+    if not isinstance(result, str) or result.startswith("Error") or is_blocked(result) or not target.is_file():
         return result
     inside = _within(target, root_dir)
     shown = os.path.relpath(target, Path(root_dir).resolve()).replace("\\", "/") if inside else target.name
-    if operation == "write_file":
-        lead = f"Added to {shown}" if kwargs.get("append") else f"Saved {shown}"
+    detail = ""
+    if operation in {"write_file", "edit_file"}:
+        lead = f"{'Edited' if operation == 'edit_file' else 'Added to' if kwargs.get('append') else 'Saved'} {shown}"
+        detail = f" {result}" if result else ""
     else:
         source = str(kwargs.get("source_path") or "").strip()
         lead = f"{'Copied' if operation == 'copy_file' else 'Moved'} {source} to {shown}"
     if inside:
-        return f"{lead} in the workspace ({display_path(target)})."
-    return f"{lead} outside the workspace: {display_path(target)}."
+        return f"{lead} in the workspace ({display_path(target)}).{detail}"
+    return f"{lead} outside the workspace: {display_path(target)}.{detail}"
 
 
 def _is_bare_name(value: str) -> bool:
@@ -357,6 +449,13 @@ def _copy_chat_file(source: str, destination: str, root_dir: str, *, exact: bool
     except (AttachmentError, OSError) as exc:
         return f"Error: {source} couldn't be saved to the workspace: {exc}"
     return f"Copied {source} from this chat to {display_path(target)} in the workspace.{shadowed}"
+
+
+# Verb first, as every other file tool reads (workspace_file_delete is still accepted, tool_names.RENAMED).
+_RENAMED = {"file_delete": "workspace_delete_file"}
+# A model once called delete on a made-up path to see whether it existed, and stopped at the approval card.
+_DESCRIPTIONS = {"file_delete": "Delete a file the person asked to delete (asks first). Not to check a path: use "
+                                "workspace_find."}
 
 
 def _wrap_tool_with_path_fix(tool, root_dir: str, *, card_tool: str = ""):
@@ -411,7 +510,7 @@ def _wrap_tool_with_path_fix(tool, root_dir: str, *, card_tool: str = ""):
             if refusal:
                 return refusal
         saving = paths.get(_SAVED_TO.get(operation, ""))
-        if saving is not None and _within(saving, root_dir):
+        if saving is not None and operation != "edit_file" and _within(saving, root_dir):
             # A copy from elsewhere into a new workspace folder ("Sandbox outputs/…") makes the folder, as it does
             # from inside the workspace.
             saving.parent.mkdir(parents=True, exist_ok=True)
@@ -439,7 +538,7 @@ def _wrap_tool_with_path_fix(tool, root_dir: str, *, card_tool: str = ""):
                 if is_private_data_path(Path(root_dir) / kwargs[key]):
                     return PRIVATE_DATA_PATH_REFUSAL
         saving = kwargs.get(_SAVED_TO.get(operation, ""))
-        if isinstance(saving, str):
+        if isinstance(saving, str) and operation != "edit_file":
             _make_folder_for(saving, root_dir)
         source = kwargs.get("source_path")
         if operation == "copy_file" and isinstance(source, str) and isinstance(saving, str):
@@ -456,9 +555,15 @@ def _wrap_tool_with_path_fix(tool, root_dir: str, *, card_tool: str = ""):
             return _where_saved(operation, result, kwargs, (Path(root_dir) / target).resolve(), root_dir)
         return result
 
+    if operation in _WHOLE_WORKSPACE_REFUSALS:
+        # Read by the approval gate before it asks: deleting or moving the whole workspace gets no card (5.6 Shell-b).
+        _wrapped.row_bot_refuses_first = lambda kwargs: _whole_workspace_refusal(operation, kwargs, root_dir)
+
     # Rename to workspace_*; the scope note goes once, on the tool that saves a new file.
-    new_name = f"workspace_{tool.name}"
-    new_desc = f"{tool.description} {_SCOPE_NOTE}" if tool.name == "write_file" else tool.description
+    new_name = _RENAMED.get(tool.name, f"workspace_{tool.name}")
+    new_desc = _DESCRIPTIONS.get(tool.name, tool.description)
+    if tool.name == "write_file":
+        new_desc = f"{new_desc} {_SCOPE_NOTE}"
 
     # Preserve the original input schema so StructuredTool passes kwargs
     # correctly.  Class-based LangChain tools expose their schema via
@@ -493,9 +598,9 @@ def _make_pdf_aware_read_tool(root_dir: str):
         file_path: str = _F(description="Relative to the workspace, or a full path. Excel: add '::Sheet'.")
         offset: int = _F(
             default=0,
-            description="First line (1-based); 0: the top, or a CSV or JSON file's summary.",
+            description="First line, or row of a table (1-based); 0: the top, with a table's summary.",
         )
-        limit: int = _F(default=PAGE_LINES, description="Most lines.")
+        limit: int = _F(default=PAGE_LINES, description="Most lines or rows.")
 
     def _page(text: str, offset: int, limit: int) -> str:
         page, footer = page_lines(
@@ -531,8 +636,8 @@ def _make_pdf_aware_read_tool(root_dir: str):
 
     def read_file(file_path: str, offset: int = 0, limit: int = PAGE_LINES) -> str:
         """Read the contents of a file. For PDF files, extracts all text
-        from every page. For CSV/Excel/JSON files, returns schema, stats,
-        and a preview. The file_path is relative to the workspace root.
+        from every page. For CSV/Excel/JSON tables, returns schema, stats
+        and the first rows, then rows from offset. The file_path is relative to the workspace root.
         For Excel files, append '::SheetName' to read a specific sheet
         (e.g. 'data.xlsx::Sheet2')."""
         notes: list[str] = []
@@ -591,19 +696,25 @@ def _make_pdf_aware_read_tool(root_dir: str):
                     size_str = f"{size_kb / 1024:.1f} MB"
                 else:
                     size_str = f"{size_kb:.0f} KB"
-                return (
-                    f"Image: {file_path} ({size_str}). "
-                    f"To look at it, use analyze_image with source='file' and file_path='{file_path}'; "
-                    f"to show it to the person, use present."
-                )
+                from row_bot.agent import tool_offered
+                from row_bot.tools.vision_tool import pictures_unseen
+
+                look = pictures_unseen() or (
+                    f"To look at it, use analyze_image with source='file' and file_path='{file_path}'")
+                show = next((f"; to show it to the person, use {name}" for name, parent in (
+                    ("present", "presentation"), ("send_file", "file_delivery")) if tool_offered(name, parent=parent)), "")
+                return f"Image: {file_path} ({size_str}). {look}{show}."
             except Exception as exc:
                 return f"Error reading image '{file_path}': {exc}"
 
         # ── Structured data files (CSV, Excel, JSON) ────────────────────
-        from row_bot.data_reader import can_read_data_files, is_data_file, read_data_file
-        if is_data_file(resolved.name) and can_read_data_files() and (
-                offset <= 0 or resolved.suffix.lower() in {".xlsx", ".xls"}):
-            return read_data_file(resolved, sheet=sheet_name, max_chars=PAGE_CHARS)
+        from row_bot.data_reader import NotATable, can_read_data_files, is_data_file, read_table
+        if is_data_file(resolved.name) and can_read_data_files():
+            try:
+                return read_table(resolved, sheet=sheet_name, offset=offset, limit=limit, max_chars=PAGE_CHARS,
+                                  read_on="Continue with offset={offset}.")
+            except NotATable as why:  # a settings file, say: read as text below
+                notes.extend([str(why)] if str(why) else [])
 
         if resolved.suffix.lower() == ".pdf":
             try:
@@ -621,7 +732,7 @@ def _make_pdf_aware_read_tool(root_dir: str):
                 return f"Error reading PDF '{file_path}': {exc}"
         else:
             try:
-                text = resolved.read_text(encoding="utf-8", errors="replace")
+                text = text_files.plain_newlines(text_files.decode(resolved.read_bytes(), "replace")[0])
                 return _page(text, offset, limit)
             except Exception as exc:
                 return f"Error reading '{file_path}': {exc}"

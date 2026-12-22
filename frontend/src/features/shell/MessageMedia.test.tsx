@@ -8,7 +8,8 @@ import { forgetMediaPreviews } from './MediaPreview';
 import { MessageMedia, type GeneratedMedia } from './TranscriptMessage';
 
 const controller = {
-  download: vi.fn(async () => new Blob(['video'], { type: 'video/mp4' })),
+  mediaAddress: vi.fn(async (reference: string) => `/media/${reference}`),
+  download: vi.fn(async () => new Blob(['%PDF-'], { type: 'application/pdf' })),
 } as unknown as ClientController;
 
 function show(media: GeneratedMedia[]) {
@@ -50,7 +51,10 @@ it('shows a presented final large, with its name, a Final mark, a player and its
   expect(within(final).queryByText(/\.mp4/)).toBeNull();
   expect(final).toHaveTextContent('For Sam, with the party clips');
   await waitFor(() =>
-    expect(final.querySelector('video')).toHaveAttribute('src', 'blob:media'),
+    expect(final.querySelector('video')).toHaveAttribute(
+      'src',
+      '/media/conversation-a:film',
+    ),
   );
   expect(
     within(final).getByRole('link', { name: 'Download Birthday montage' }),

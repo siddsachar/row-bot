@@ -15,6 +15,7 @@ from functools import wraps
 from typing import Callable, Iterator, ParamSpec, TypeVar
 from datetime import datetime
 
+from row_bot import file_replace
 from row_bot.data_paths import get_row_bot_data_dir
 from row_bot.developer.state import DeveloperWorkspace
 from row_bot.approval_policy import legacy_developer_mode_to_approval_mode
@@ -25,7 +26,6 @@ DATA_DIR = get_row_bot_data_dir()
 DEVELOPER_DIR = DATA_DIR / "developer"
 WORKSPACES_PATH = DEVELOPER_DIR / "workspaces.json"
 GIT_REPOSITORY_URL_PREFIXES = ("http://", "https://", "git@", "ssh://", "git://")
-_REPLACE_RETRY_WINERRORS = {5, 32}
 _REGISTRY_LOCK = threading.RLock()
 _P = ParamSpec("_P")
 _T = TypeVar("_T")
@@ -60,13 +60,7 @@ def _write_json_atomic(path: pathlib.Path, payload: dict) -> None:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             fd = None
             json.dump(payload, handle, ensure_ascii=False, indent=2)
-        for attempt in range(5):
-            try:
-                tmp_path.replace(path)
-                return
-            except OSError as exc:
-                if getattr(exc, "winerror", None) not in _REPLACE_RETRY_WINERRORS or attempt >= 4:
-                    raise
+        file_replace.replace(tmp_path, path)
     finally:
         if fd is not None:
             os.close(fd)

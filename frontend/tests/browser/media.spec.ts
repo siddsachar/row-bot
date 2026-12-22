@@ -16,6 +16,7 @@ import {
 } from './unified-helpers';
 import { captureBrowserDownload } from './download-helpers';
 import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 
 const FIXTURE_IMAGE = {
   bytes: 538,
@@ -35,6 +36,134 @@ function digest(bytes: Buffer) {
 test.use({ serviceWorkers: 'allow', nativeNetwork: true });
 test.beforeEach(async ({ context }) => blockFixtureServiceWorkers(context));
 
+for (const width of [1280, 390])
+  test(`a picture and a video take their place in the chat before they arrive (${width} wide)`, async ({
+    browserName,
+    page,
+  }) => {
+    test.skip(
+      browserName !== 'chromium',
+      'Other engines’ test builds may not play this video',
+    );
+    await page.setViewportSize({ width, height: 900 });
+    let arrive = () => {};
+    const held = new Promise<void>((resolve) => (arrive = resolve));
+    let address = () => {};
+    const unsigned = new Promise<void>((resolve) => (address = resolve));
+    const hold = (path: string, until: Promise<void>) =>
+      page.route(path, async (route) => {
+        await until;
+        await route.continue();
+      });
+    await hold('**/api/v1/attachments/*/display', held);
+    await hold('**/api/v1/attachments/*/frame', unsigned);
+    await hold('**/api/v1/attachment-frames/**', held);
+    await newConversation(page);
+    await composer(page).fill('rich fixture video');
+    await page.getByRole('button', { name: 'Send', exact: true }).click();
+    await expect(
+      page.getByText('Synthetic tools and media are ready.', { exact: true }),
+    ).toBeVisible();
+    await releaseProducer(page, (await fixtureState(page)).calls.at(-1)!);
+    const log = page.getByRole('log', { name: 'Conversation', exact: true });
+    const grid = log.locator('.message-media-grid');
+    await expect(
+      grid.getByText('Loading generated result…', { exact: true }),
+    ).toHaveCount(2);
+    const height = async () => (await grid.boundingBox())!.height;
+    const waiting = await height();
+    // The player has its address, and nothing of the video yet.
+    address();
+    const video = grid.getByLabel('Generated video result', { exact: true });
+    await expect(video).toBeVisible();
+    expect(Math.abs((await height()) - waiting)).toBeLessThan(1);
+    arrive();
+    await expect
+      .poll(() => video.evaluate((each: HTMLVideoElement) => each.videoWidth))
+      .toBeGreaterThan(0);
+    await expect(
+      grid.getByRole('img', { name: 'Generated result', exact: true }),
+    ).toBeVisible();
+    expect(Math.abs((await height()) - waiting)).toBeLessThan(1);
+  });
+
+for (const width of [1280, 390])
+  test(`a photo you attach keeps its place while its thumbnail shows (${width} wide)`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    let arrive = () => {};
+    const held = new Promise<void>((resolve) => (arrive = resolve));
+    await page.route('**/api/v1/attachments/*/thumbnail', async (route) => {
+      await held;
+      await route.continue();
+    });
+    await newConversation(page);
+    const photo = await page.evaluate(() => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 400;
+      canvas.height = 300;
+      const paint = canvas.getContext('2d')!;
+      paint.fillStyle = '#3a6ea5';
+      paint.fillRect(0, 0, 400, 300);
+      paint.fillStyle = '#f2c14e';
+      paint.fillRect(120, 80, 160, 140);
+      return canvas.toDataURL('image/png').split(',')[1];
+    });
+    await composer(page).fill('Here is the photo');
+    await page
+      .getByRole('button', { name: 'Add files and more', exact: true })
+      .click();
+    const chooser = page.waitForEvent('filechooser');
+    // A narrow window lists it as Files, beside Camera and Photos.
+    await page.getByRole('menuitem', { name: /^(Attach file|Files)$/ }).click();
+    await (
+      await chooser
+    ).setFiles({
+      name: 'harbour.png',
+      mimeType: 'image/png',
+      buffer: Buffer.from(photo, 'base64'),
+    });
+    await expect(
+      page.getByRole('button', { name: 'Remove harbour.png', exact: true }),
+    ).toBeVisible();
+    await page.getByRole('button', { name: 'Send', exact: true }).click();
+    const log = page.getByRole('log', { name: 'Conversation', exact: true });
+    const attached = log.locator('.rich-attachment');
+    await expect(
+      attached.getByText('Loading harbour.png…', { exact: true }),
+    ).toBeVisible();
+    // Every height the message's picture takes from now on: at each layout,
+    // and the moment anything in it changes, before the picture has loaded.
+    await attached.evaluate((figure) => {
+      const seen: number[] = [];
+      (window as unknown as { heights: number[] }).heights = seen;
+      new ResizeObserver(([entry]) =>
+        seen.push(Math.round(entry.borderBoxSize[0].blockSize)),
+      ).observe(figure);
+      new MutationObserver(() =>
+        seen.push(Math.round(figure.getBoundingClientRect().height)),
+      ).observe(figure, { childList: true, subtree: true, attributes: true });
+    });
+    const waiting = Math.round((await attached.boundingBox())!.height);
+    arrive();
+    await expect(
+      attached.getByRole('img', { name: 'harbour.png', exact: true }),
+    ).toBeVisible();
+    await expect
+      .poll(() =>
+        attached.evaluate((figure) =>
+          Math.round(figure.getBoundingClientRect().height),
+        ),
+      )
+      .toBe(waiting);
+    const heights = await page.evaluate(
+      () => (window as unknown as { heights: number[] }).heights,
+    );
+    expect(heights.filter((each) => Math.abs(each - waiting) > 1)).toEqual([]);
+    await releaseProducer(page, (await fixtureState(page)).calls.at(-1)!);
+  });
+
 test('Phase 4 generated image and video use the shared authenticated preview with playback and download', async ({
   page,
   browserName,
@@ -42,18 +171,26 @@ test('Phase 4 generated image and video use the shared authenticated preview wit
   await newConversation(page);
   let call: FixtureCall | undefined;
   let primaryFailure: { error: unknown } | undefined;
-  // Each generated result renders once, inline with the answer, and is
-  // downloaded once (B22): not again by a folded tool row or Context, whose
-  // Outputs grid reads only the picture's small thumbnail.
+  // Each generated result renders once, inline with the answer. The picture's
+  // screen copy is read once (B22): not again by a folded tool row or Context,
+  // whose Outputs grid reads only its small thumbnail. The file itself is read
+  // only to save it. The video is never read whole:
+  // its player asks for the parts it plays, at the video's own address.
   const mediaReads = new Map<string, number>();
-  let webmReads = 0;
+  const players = new Set<string>();
+  const parts: (string | undefined)[] = [];
   page.on('request', (request) => {
     const path = new URL(request.url()).pathname;
-    if (request.method() !== 'GET' || !path.startsWith('/api/v1/attachments/'))
-      return;
-    // A browser without H.264 reads the video's WebM copy once more (G1).
-    if (path.endsWith('/webm')) webmReads += 1;
-    else if (!path.endsWith('/thumbnail'))
+    if (request.method() !== 'GET') return;
+    if (path.startsWith('/api/v1/attachment-frames/')) {
+      if (request.resourceType() === 'media') {
+        players.add(path);
+        parts.push(request.headers().range);
+      }
+    } else if (
+      path.startsWith('/api/v1/attachments/') &&
+      !path.endsWith('/thumbnail')
+    )
       mediaReads.set(path, (mediaReads.get(path) ?? 0) + 1);
   });
   try {
@@ -130,9 +267,17 @@ test('Phase 4 generated image and video use the shared authenticated preview wit
         // still offer the download.
         browserName === 'chromium' ? /^playback$/ : /^(fallback|playback)$/,
       );
-    // Image and video, one read each, before any explicit retry.
+    // Before any explicit retry: the picture's copy once, to show it, and the
+    // picture once, to save it. The video never.
     expect([...mediaReads.values()]).toEqual([1, 1]);
-    expect(webmReads).toBeLessThanOrEqual(1);
+    const [copy, file] = [...mediaReads.keys()];
+    expect(copy).toBe(`${file}/display`);
+    // One address for the video, and in a browser without H.264 one more for
+    // its WebM copy (G1).
+    expect(players.size).toBeGreaterThanOrEqual(1);
+    expect(players.size).toBeLessThanOrEqual(2);
+    if (browserName === 'chromium')
+      expect(parts.every((range) => range?.startsWith('bytes='))).toBe(true);
 
     let playback:
       | {
@@ -143,7 +288,7 @@ test('Phase 4 generated image and video use the shared authenticated preview wit
           currentTime: number;
           paused: boolean;
           readyState: number;
-          sourceIsBlob: boolean;
+          sourceIsAddress: boolean;
           errorCode: number | null;
         }
       | { mode: 'download-retry-fallback'; retryStatus: number };
@@ -161,11 +306,12 @@ test('Phase 4 generated image and video use the shared authenticated preview wit
         })
         .nth(1);
       const priorUrl = await videoDownloadLink.getAttribute('href');
-      expect(priorUrl).toMatch(/^blob:/);
+      expect(priorUrl).toMatch(/\/api\/v1\/attachment-frames\//);
       const retried = page.waitForResponse(
         (response) =>
           response.url().includes('/api/v1/attachments/') &&
-          response.request().method() === 'GET',
+          response.url().endsWith('/frame') &&
+          response.request().method() === 'POST',
       );
       await retry.click();
       const retryResponse = await retried;
@@ -213,14 +359,16 @@ test('Phase 4 generated image and video use the shared authenticated preview wit
         currentTime: element.currentTime,
         paused: element.paused,
         readyState: element.readyState,
-        sourceIsBlob: element.currentSrc.startsWith('blob:'),
+        sourceIsAddress: element.currentSrc.includes(
+          '/api/v1/attachment-frames/',
+        ),
         errorCode: element.error?.code ?? null,
       }));
       expect(metadata).toMatchObject({
         width: 160,
         height: 90,
         paused: true,
-        sourceIsBlob: true,
+        sourceIsAddress: true,
         errorCode: null,
       });
       playback = { mode: 'native-playback', ...metadata };
@@ -228,17 +376,18 @@ test('Phase 4 generated image and video use the shared authenticated preview wit
       await screenshot(page, info, 'generated-video-controls');
     }
 
-    const videoDownload = await captureBrowserDownload(page, () =>
-      page
-        .getByRole('link', {
-          name: 'Download generated result',
-          exact: true,
-        })
-        .nth(1)
-        .evaluate((element: HTMLAnchorElement) => element.click()),
-    );
+    // The browser saves it itself, straight from Row-Bot.
+    const saving = page.waitForEvent('download');
+    await page
+      .getByRole('link', { name: 'Download generated result', exact: true })
+      .nth(1)
+      .evaluate((element: HTMLAnchorElement) => element.click());
+    const saved = await saving;
+    const videoDownload = {
+      name: saved.suggestedFilename(),
+      bytes: await readFile(await saved.path()),
+    };
     expect(videoDownload.name).toBe('video.mp4');
-    expect(videoDownload.mimeType).toBe(FIXTURE_VIDEO.mime);
     expect(videoDownload.bytes).toHaveLength(FIXTURE_VIDEO.bytes);
     expect(digest(videoDownload.bytes)).toBe(FIXTURE_VIDEO.sha256);
     const containerText = videoDownload.bytes.toString('latin1');
@@ -263,7 +412,7 @@ test('Phase 4 generated image and video use the shared authenticated preview wit
       },
       video: {
         bytes: videoDownload.bytes.length,
-        mime: videoDownload.mimeType,
+        mime: FIXTURE_VIDEO.mime,
         name: videoDownload.name,
         sha256: digest(videoDownload.bytes),
         fixtureTracks,

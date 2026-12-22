@@ -289,12 +289,9 @@ def test_deterministic_top_k_stale_exclusion_and_legacy_merge(tmp_path, monkeypa
             from types import SimpleNamespace
 
             self.path = str(path)
-            self.index = SimpleNamespace(d=3, ntotal=1)
+            self.found = SimpleNamespace(dimension=3, count=1)
 
-        def _embed_query(self, query):
-            return FakeEmbeddings().embed_query(query)
-
-        def similarity_search_with_score_by_vector(self, _vector, k):
+        def search(self, _vector, k):
             del k
             if pathlib.Path(self.path).parent.name == "stale":
                 raise AssertionError("stale segment must not load")
@@ -313,13 +310,13 @@ def test_deterministic_top_k_stale_exclusion_and_legacy_merge(tmp_path, monkeypa
     monkeypatch.setattr(
         document_index,
         "_load_safe_segment",
-        lambda path, _embedding, **_kwargs: Store(path),
+        lambda path, **_kwargs: Store(path),
     )
 
     facade = document_index.DocumentVectorStoreFacade(
         index_root=root,
         legacy_root=legacy,
-        embedding_factory=lambda: object(),
+        embedding_factory=FakeEmbeddings,
     )
     results = facade.similarity_search("query", k=3)
 

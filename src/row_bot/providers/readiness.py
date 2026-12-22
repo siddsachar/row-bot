@@ -55,6 +55,15 @@ def _positive_int(value: Any, default: int | None = None) -> int | None:
     return parsed if parsed > 0 else default
 
 
+def _not_connected(provider_id: str) -> str:
+    """What a person reads when a model's provider can't be used until it is started or connected."""
+    if provider_id == "ollama":
+        return "Ollama isn't running. Start it, then try again."
+    from row_bot.providers.selection import provider_display_label
+
+    return f"{provider_display_label(provider_id)} isn't connected. Connect it in Settings › Models, then try again."
+
+
 @dataclass(frozen=True)
 class AgentReadinessResult:
     ready: bool
@@ -80,6 +89,8 @@ class AgentReadinessResult:
     def user_message(self) -> str:
         if self.ready:
             return f"{self.model_id} via {self.provider_id} is Agent-ready."
+        if self.credential_status == "missing":
+            return _not_connected(self.provider_id)
         reasons = "; ".join(self.errors) or "Agent Mode requirements were not met."
         actions = " ".join(self.actions)
         suffix = f" Next steps: {actions}" if actions else ""
@@ -113,6 +124,8 @@ class ChatReadinessResult:
     def user_message(self) -> str:
         if self.ready:
             return f"{self.model_id} via {self.provider_id} is ready for Chat Only."
+        if self.credential_status == "missing":
+            return _not_connected(self.provider_id)
         reasons = "; ".join(self.errors) or "Chat Only requirements were not met."
         actions = " ".join(self.actions)
         suffix = f" Next steps: {actions}" if actions else ""
@@ -133,6 +146,24 @@ def _provider_status_snapshot(provider_id: str, *, refresh_tokens: bool = True) 
         return dict(provider_status(provider_id, refresh_tokens=refresh_tokens) or {})
     except TypeError:
         return dict(provider_status(provider_id) or {})
+
+
+# Row-Bot's own pinned models are known to chat and run tools (R9): until their first check is kept, that is
+# what is known of them, so one whose check ran out of time while it loaded stays usable.
+_OWN_MODEL_EVIDENCE = {"chat_ok": True, "tool_calling": True, "tool_round_trip": True}
+
+
+def _custom_probe(endpoint: Mapping[str, Any], resolved: ResolvedProviderConfig) -> dict[str, Any]:
+    """The endpoint's kept check of this model; for Row-Bot's own endpoint with none yet, what is known.
+    Only the endpoint Row-Bot made for its own download: any other server waits for its check."""
+    from row_bot import local_runtime
+    from row_bot.providers.custom import custom_probe_for_model
+
+    probe = custom_probe_for_model(dict(endpoint), resolved.model_id)
+    if (not probe and resolved.provider_id == local_runtime.PROVIDER_ID
+            and endpoint.get("managed") == local_runtime.OWNER):
+        return dict(_OWN_MODEL_EVIDENCE)
+    return probe
 
 
 def _runtime_probe_for_model(status_info: Mapping[str, Any], resolved: ResolvedProviderConfig) -> dict[str, Any]:
@@ -236,9 +267,7 @@ def evaluate_agent_readiness(
 
     if resolved.provider_id.startswith("custom_openai_"):
         endpoint = resolved.endpoint or {}
-        from row_bot.providers.custom import custom_probe_for_model
-
-        probe = custom_probe_for_model(endpoint, resolved.model_id)
+        probe = _custom_probe(endpoint, resolved)
         tool_calling = probe.get("tool_calling") if probe else None
         tool_round_trip = probe.get("tool_round_trip") if probe else None
         streaming = probe.get("streaming_ok", streaming) if probe else streaming
@@ -546,9 +575,7 @@ def evaluate_chat_readiness(
 
     if resolved.provider_id.startswith("custom_openai_"):
         endpoint = resolved.endpoint or {}
-        from row_bot.providers.custom import custom_probe_for_model
-
-        probe = custom_probe_for_model(endpoint, resolved.model_id)
+        probe = _custom_probe(endpoint, resolved)
         if probe:
             streaming = probe.get("streaming_ok", streaming)
             source = "probe"

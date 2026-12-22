@@ -69,6 +69,16 @@ beforeEach(() => {
 });
 afterEach(() => vi.clearAllMocks());
 
+it('says a question once when it is the reason too', async () => {
+  const question = "Send this morning's digest to the team?";
+  runtime.approval.mockResolvedValue(
+    view({ action_label: question, reason: question }),
+  );
+  show({ what: question });
+  await screen.findByRole('button', { name: /^Approve/ });
+  expect(screen.getAllByText(question)).toHaveLength(1);
+});
+
 it('shows the action, the chat it is in and why, with Deny and Approve only', async () => {
   show();
   const approve = await screen.findByRole('button', {

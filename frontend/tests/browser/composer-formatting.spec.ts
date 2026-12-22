@@ -85,7 +85,11 @@ test.describe('desktop keys', () => {
     });
   }
 
-  test('formatted text pastes as Markdown', async ({ page }) => {
+  test('formatted text pastes as Markdown', async ({ page, browserName }) => {
+    test.skip(
+      browserName === 'firefox',
+      'Firefox hands a paste event made by a script no data',
+    );
     await newConversation(page);
     const box = composer(page);
     await box.focus();
@@ -147,4 +151,53 @@ test.describe('phone keys', () => {
       await screenshot(page, info, `composer-phone-sent-${theme}`);
     });
   }
+});
+
+test('a key typed restyles the message box, not the chat above it', async ({
+  page,
+}) => {
+  await newConversation(page);
+  const box = composer(page);
+  await box.focus();
+  await page.keyboard.type('Hello');
+  // A key changes the field's text. A `:has()` rule on anything around both
+  // the field and the messages makes the browser check them all again.
+  const around = await box.evaluate((field) => {
+    const subjects = new Set<string>();
+    // The element a `:has()` hangs on: what stands before it, up to a space,
+    // a combinator, a comma or the bracket it sits in; first in a bracket
+    // (`.row:not(:has(…))`), what stands before that.
+    const subject = (selector: string, at: number): string => {
+      let depth = 0;
+      let from = at;
+      let inside = false;
+      for (; from > 0; from--) {
+        const before = selector[from - 1];
+        if (before === ')') depth++;
+        else if (before === '(' && !depth--) {
+          inside = true;
+          break;
+        } else if (!depth && /[\s>+~,]/.test(before)) break;
+      }
+      if (from < at) return selector.slice(from, at);
+      return inside
+        ? subject(selector, selector.lastIndexOf(':', from - 1))
+        : '*';
+    };
+    const read = (rules: CSSRuleList) => {
+      for (const rule of rules) {
+        if (rule instanceof CSSStyleRule)
+          for (const found of rule.selectorText.matchAll(/:has\(/g))
+            subjects.add(subject(rule.selectorText, found.index));
+        if ('cssRules' in rule) read((rule as CSSGroupingRule).cssRules);
+      }
+    };
+    for (const sheet of document.styleSheets) read(sheet.cssRules);
+    const wide: string[] = [];
+    const chat = field.closest('.chat-workspace');
+    for (let at = chat; at; at = at.parentElement)
+      for (const each of subjects) if (at.matches(each)) wide.push(each);
+    return { chat: Boolean(chat), rules: subjects.size > 0, wide };
+  });
+  expect(around).toEqual({ chat: true, rules: true, wide: [] });
 });

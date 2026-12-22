@@ -9,6 +9,7 @@ from row_bot.application.conversation_traces import specialize_tool_result
 from row_bot.integrations import facts, plans, scope
 from row_bot.integrations.safe import TtlCache
 from row_bot.mcp_client import config, marketplace
+from row_bot.tools import chart_tool, gmail_tool, registry  # noqa: F401 - the tools are there to be off.
 from row_bot.tools.conversation_setup_tool import suggest_apps
 from tests.helpers.registry import use_registry
 from tests.subsystem.integrations.test_search_quality import listing
@@ -42,6 +43,25 @@ def test_suggestions_come_from_the_local_catalogs_vendor_first_and_install_nothi
 def test_a_need_that_names_an_app_finds_it_whatever_else_it_says(local):
     """"Notion zzqx pages": the listing never says the other words, but the app is named."""
     assert json.loads(suggest_apps("Notion zzqx pages"))["apps"][0] == "mcp:curated:makenotion-notion-mcp-server"
+
+
+@pytest.mark.parametrize("need", ["Charts", "chart", "the Charts tool", "Row-Bot's Chart tool"])
+def test_row_bots_own_tool_of_that_name_is_pointed_to_while_it_is_off(local, monkeypatch, need):
+    """Found live: "The Charts tool is off. Switch it on" brought cards for outside chart apps."""
+    off = {"chart"}
+    monkeypatch.setattr(registry, "is_enabled", lambda name: name not in off)
+    said = suggest_apps(need)
+    answer = json.loads(said)
+    assert answer["kind"] == "tool_off" and "'chart:on'" in answer["next"]
+    assert specialize_tool_result({"name": "suggest_apps", "content": said}) is None  # No card to connect an app.
+    off.clear()
+    assert json.loads(suggest_apps(need))["kind"] != "tool_off"
+
+
+@pytest.mark.parametrize("need", ["Gmail", "Notion", "Notion charts", ""])
+def test_an_app_or_a_longer_need_still_brings_apps_while_own_tools_are_off(local, monkeypatch, need):
+    monkeypatch.setattr(registry, "is_enabled", lambda name: False)
+    assert json.loads(suggest_apps(need))["kind"] == ("connect_apps" if need else "no_apps")
 
 
 def test_an_app_added_but_turned_off_is_offered_as_itself_never_added_again(local):

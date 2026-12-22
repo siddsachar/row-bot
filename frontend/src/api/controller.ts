@@ -8,6 +8,7 @@ import { aborted, clientError, failureStatus } from './errors';
 import { LiveUpdates } from './live-updates';
 import { networkFailure, reportNetworkFailures } from './network-failure';
 import { Acknowledgements } from './acknowledgements';
+import { projectionBytes } from './projection-size';
 import {
   applyVisibility,
   markModels,
@@ -212,6 +213,37 @@ export type DraftChannel = Pick<
   'postMessage' | 'addEventListener' | 'removeEventListener' | 'close'
 >;
 
+/** Rows kept above the live window as it moves on; older ones load by scrolling up. */
+const MAX_EARLIER_ROWS = 400;
+
+/**
+ * Live steps and what they made belong to their own turn: once another begins
+ * they are saved, and the newest rows may no longer hold them to say so.
+ */
+function turnActivity(
+  activity: ClientState['activity'],
+  before: Snapshot | null,
+  after: Snapshot,
+): ClientState['activity'] {
+  const ended = before?.generation;
+  if (
+    !ended ||
+    !after.generation ||
+    ended.generation_id === after.generation.generation_id ||
+    // An approval's answer carries the same turn on under a new generation.
+    ended.status === 'waiting_approval'
+  )
+    return activity;
+  return activity.filter(
+    ({ event }) =>
+      event.type !== 'tool.activity' && event.type !== 'media.available',
+  );
+}
+
+/** Ctrl+K's message search stops at this many hits, or after this many pages (800 chats). */
+const SEARCH_HITS = 20;
+const SEARCH_PAGES = 25;
+
 /** One authenticated connection owner. Presentation stores never receive session proofs. */
 export class ClientController {
   private state: ClientState = { ...INITIAL };
@@ -258,6 +290,8 @@ export class ClientController {
   private typedCursor: string | undefined;
   private typedListNumber = 0;
   private transcriptCursor: string | undefined;
+  /** Where the server last saw the oldest row shown. */
+  private earlierCursor: string | undefined;
   private transcriptRequest = false;
   private searchNumber = 0;
   private historyNumber = 0;
@@ -297,6 +331,21 @@ export class ClientController {
    * when background state changes on the server. See `live-updates.ts`.
    */
   readonly live: LiveUpdates;
+  private liveUpdates = true;
+  /**
+   * Told when an answer isn't one this page understands: Row-Bot was updated
+   * while the page stayed open, and its new build does.
+   */
+  onRefusedAnswer: () => void = () => undefined;
+  /**
+   * A window that never shows app-wide state (Buddy's stage and pill) opens
+   * no live-updates stream: the app's windows share six connections to the
+   * server. Call before `start`.
+   */
+  withoutLiveUpdates(): void {
+    this.liveUpdates = false;
+    this.live.stop();
+  }
   constructor(
     transport: ClientTransport,
     private readonly random: () => number = Math.random,
@@ -340,7 +389,38 @@ export class ClientController {
       ),
     );
   }
-  async dictationCapability(signal?: AbortSignal) {
+  private asked = new Map<
+    string,
+    { session: string | undefined; at: number; value: Promise<unknown> }
+  >();
+  /** Reads, unless the same was asked within the last `recent` milliseconds: then that answer serves. */
+  private async readOrRecent<T>(
+    what: string,
+    read: () => Promise<T>,
+    recent: number,
+    signal?: AbortSignal,
+  ): Promise<T> {
+    const session = this.state.handshake?.client_session_id;
+    const last = this.asked.get(what);
+    if (last && last.session === session && Date.now() - last.at < recent) {
+      const value = await last.value.catch(() => null);
+      signal?.throwIfAborted();
+      if (value) return value as T;
+    }
+    const value = read();
+    this.asked.set(what, { session, at: Date.now(), value });
+    return value;
+  }
+  /** What voice can do here: several parts of the screen ask as it opens. */
+  dictationCapability(signal?: AbortSignal, recent = false) {
+    return this.readOrRecent(
+      'voice',
+      () => this.readDictationCapability(signal),
+      recent ? 10_000 : 0,
+      signal,
+    );
+  }
+  private async readDictationCapability(signal?: AbortSignal) {
     return (
       this.transport.dictationCapability?.(signal) ?? {
         schema_version: 1 as const,
@@ -353,6 +433,8 @@ export class ClientController {
         realtime_reason: 'host_unavailable',
         read_aloud_reason: 'host_unavailable',
         live_providers: [],
+        wake_reason: 'host_unavailable',
+        wake_on: false,
       }
     );
   }
@@ -637,8 +719,7 @@ export class ClientController {
     if (
       patch.projection &&
       (patch.projection.rows.length > 200 ||
-        new TextEncoder().encode(JSON.stringify(patch.projection)).byteLength >
-          2 * 1024 * 1024)
+        projectionBytes(patch.projection) > 2 * 1024 * 1024)
     ) {
       throw new Error('protocol_incompatible');
     }
@@ -670,6 +751,7 @@ export class ClientController {
     // mends itself (SB9): reconnecting, not the red banner kept for an
     // offline device (R12).
     const failure = failureStatus(safe);
+    if (failure === 'incompatible') this.onRefusedAnswer();
     const status =
       failure === 'disconnected' && this.online ? 'reconnecting' : failure;
     if (status === 'unauthorized' || status === 'incompatible') {
@@ -976,7 +1058,7 @@ export class ClientController {
       this.unsavedDrafts.clear();
       this.update({ handshake, status: 'ready' });
       this.firstScreenIn(FIRST_SCREEN_LONGEST_MS);
-      if (this.visible) this.live.start();
+      this.startLive();
       await this.drainRetiredSubscriptions(authentication, signal);
       if (this.disposed || authentication !== this.authenticationNumber) return;
       // Library and selected history are independent authenticated reads. A
@@ -1371,6 +1453,7 @@ export class ClientController {
     this.selection = new AbortController();
     this.stopObservation(true);
     this.transcriptCursor = undefined;
+    this.earlierCursor = undefined;
     this.transcriptRequest = false;
     this.drafts.delete(id);
     this.draftRevisions.delete(id);
@@ -1397,11 +1480,26 @@ export class ClientController {
         : {}),
     });
   }
+  /** Opens a chat picked from a list. The chat still open stays as it was,
+   * where its reader left it and with the earlier messages already read, as
+   * the browser's Back leaves it; any other chat is opened anew. */
+  showConversation(id: string): Promise<void> {
+    const { selectedConversationId, conversation, loadingConversation } =
+      this.state;
+    if (
+      selectedConversationId === id &&
+      (conversation?.id === id || loadingConversation) &&
+      !this.state.history
+    )
+      return Promise.resolve();
+    return this.selectConversation(id);
+  }
   async selectConversation(id: string): Promise<void> {
     if (this.disposed) return;
     if (!this.online) {
       if (id !== this.state.selectedConversationId) {
         this.transcriptCursor = undefined;
+        this.earlierCursor = undefined;
         this.update({
           selectedConversationId: id,
           deletedConversationId: null,
@@ -1422,6 +1520,7 @@ export class ClientController {
     this.selection = new AbortController();
     this.stopObservation();
     this.transcriptCursor = undefined;
+    this.earlierCursor = undefined;
     this.transcriptRequest = false;
     this.update({
       selectedConversationId: id,
@@ -1441,6 +1540,8 @@ export class ClientController {
     });
     // Selection is local intent even while an authenticated bootstrap is pending.
     if (!this.state.handshake) return;
+    // What was typed and saved while the chat opens is newer than the draft read here.
+    const draftBefore = this.draftRevisions.get(id);
     try {
       const opened = this.transport.openConversation
         ? validateWire<import('./types').ConversationOpenView>(
@@ -1480,8 +1581,10 @@ export class ClientController {
       )
         throw new Error('protocol_incompatible');
       if (draft && !this.dirtyDrafts.has(id)) {
-        this.adoptSavedDraft(id, draft);
-        this.draftRevisions.set(id, draft.revision);
+        if (this.draftRevisions.get(id) === draftBefore) {
+          this.adoptSavedDraft(id, draft);
+          this.draftRevisions.set(id, draft.revision);
+        }
         this.draftStates.set(id, 'saved');
       } else if (draft && !this.draftRevisions.has(id)) {
         this.draftRevisions.set(id, draft.revision);
@@ -1505,6 +1608,7 @@ export class ClientController {
       }
       this.trimCleanDrafts();
       this.transcriptCursor = page.next_cursor ?? undefined;
+      this.earlierCursor = page.previous_cursor ?? undefined;
       this.update({
         conversation,
         workspace,
@@ -1579,6 +1683,17 @@ export class ClientController {
     }
   }
 
+  /** Hear app-wide updates on a stream of their own, unless the open conversation's brings them (a moment's grace). */
+  private startLive(): void {
+    if (
+      this.visible &&
+      this.online &&
+      this.liveUpdates &&
+      !this.disposed &&
+      this.state.handshake
+    )
+      this.live.start(this.state.selectedConversationId ? 1000 : 0);
+  }
   private stopObservation(terminal = false): void {
     this.observer?.abort();
     this.observer = null;
@@ -1664,8 +1779,49 @@ export class ClientController {
     this.sequences.clear();
     this.metrics.resets += 1;
     // The snapshot and its cursor are one immutable cut, installed in one notification.
-    this.update({ projection: snapshot, status: 'ready', error: null });
+    this.update({
+      projection: snapshot,
+      activity: turnActivity(
+        this.state.activity,
+        this.state.projection,
+        snapshot,
+      ),
+      ...this.slidRows(snapshot),
+      status: 'ready',
+      error: null,
+    });
     if (refresh) void this.refreshWorkspace();
+  }
+  /**
+   * The live window holds only the newest rows: the ones a new snapshot leaves
+   * out stay above it, as rows scrolled up to do, so a long chat keeps its
+   * start while it is open.
+   */
+  private slidRows(
+    snapshot: Snapshot,
+  ): Partial<Pick<ClientState, 'earlier' | 'earlierAvailable'>> {
+    const shown = this.state.projection?.rows ?? [];
+    const kept = new Set(snapshot.rows.map((row) => row.id));
+    const from = shown.findIndex((row) => kept.has(row.id));
+    // Moved back, as when messages are taken out of the chat: what the window
+    // holds again isn't above it too.
+    const above = this.state.earlier.filter((row) => !kept.has(row.id));
+    if (from === 0 || !shown.some((row) => row.message_id))
+      return above.length < this.state.earlier.length ? { earlier: above } : {};
+    // Nothing in common: what lies between isn't known, so scrolling up reads it.
+    if (from < 0)
+      return snapshot.rows.length
+        ? { earlier: [], earlierAvailable: true }
+        : {};
+    const rows = [
+      ...above,
+      ...shown.slice(0, from).filter((row) => row.message_id),
+    ];
+    return {
+      earlier: rows.slice(-MAX_EARLIER_ROWS),
+      earlierAvailable:
+        this.state.earlierAvailable || rows.length > MAX_EARLIER_ROWS,
+    };
   }
   private apply(record: EventRecord): 'applied' | 'duplicate' | 'reset' {
     const event = record.event;
@@ -1755,7 +1911,7 @@ export class ClientController {
       'steering.consumed',
     ].includes(event.type)
       ? [...this.state.activity, record].slice(-200)
-      : this.state.activity;
+      : turnActivity(this.state.activity, current, next);
     const workspace =
       event.type === 'context.updated' &&
       this.state.workspace?.conversation_id === event.conversation_id
@@ -1841,6 +1997,8 @@ export class ClientController {
     };
     const alive = () =>
       !signal.aborted && !this.disposed && ticket === this.selectionNumber;
+    // Until this conversation's stream brings the app-wide updates.
+    this.startLive();
     try {
       while (alive()) {
         try {
@@ -1899,8 +2057,13 @@ export class ClientController {
               cursor,
               signal,
               this.noticePosition,
+              this.liveUpdates,
             )) {
               if (!alive()) return;
+              if ('live' in record) {
+                this.live.carry(record.live);
+                continue;
+              }
               if ('notice' in record) {
                 this.receiveNotices(record.notice.notices_epoch, [
                   record.notice.notice,
@@ -1927,6 +2090,7 @@ export class ClientController {
             }
             if (!alive()) return;
             if (subscription) throw networkFailure('stream disconnected');
+            this.startLive();
           } else {
             this.update({ connection: 'poll', status: 'ready', error: null });
             const page = validateWire<import('./types').EventPage>(
@@ -1993,6 +2157,8 @@ export class ClientController {
           }
         } catch (error) {
           if (!alive() || aborted(error)) return;
+          this.live.lost();
+          this.startLive();
           const safe = clientError(error);
           if (safe.recovery === 'authenticate' || safe.recovery === 'update') {
             this.failed(error);
@@ -2031,6 +2197,8 @@ export class ClientController {
     } catch (error) {
       if (alive()) this.failed(error);
     } finally {
+      // Another conversation's stream may have taken over by now.
+      if (!this.observer || this.observer.signal === signal) this.startLive();
       acknowledgements?.close();
       if (
         subscription &&
@@ -2230,6 +2398,7 @@ export class ClientController {
     )
       return false;
     const authentication = this.authenticationNumber;
+    const known = this.draftRevisions.get(id);
     let saved: import('./types').DraftView | null | undefined;
     try {
       saved = await this.savedDraft(id, this.lifetime.signal);
@@ -2241,9 +2410,9 @@ export class ClientController {
       saved.conversation_id !== id ||
       this.disposed ||
       authentication !== this.authenticationNumber ||
-      !this.draftRevisions.has(id) ||
-      saved.revision === this.draftRevisions.get(id) ||
-      // Typing may have started while the read was in flight.
+      saved.revision === known ||
+      // Typing may have started, or been saved, while the read was in flight.
+      this.draftRevisions.get(id) !== known ||
       !settled()
     )
       return false;
@@ -2363,6 +2532,45 @@ export class ClientController {
       }
     }
   }
+  /**
+   * Search on from the newest chats to the older ones, showing hits as they
+   * come, until there are enough of them or every chat was read. A page reads
+   * only so many chats, so the first one alone can miss a message that exists.
+   */
+  async searchAllChats(query: string): Promise<void> {
+    const first = this.searchLibrary(query),
+      ticket = this.searchNumber;
+    await first;
+    for (let pages = 1; pages < SEARCH_PAGES; pages += 1) {
+      const found = this.state.search;
+      if (
+        ticket !== this.searchNumber ||
+        !found?.next_cursor ||
+        found.items.length >= SEARCH_HITS
+      )
+        return;
+      this.update({ searching: true });
+      try {
+        const page = await this.query(() =>
+          this.transport.search?.(
+            query,
+            undefined,
+            found.next_cursor!,
+            this.lifetime.signal,
+          ),
+        );
+        if (ticket !== this.searchNumber) return;
+        this.update({
+          search: page && { ...page, items: [...found.items, ...page.items] },
+          searching: false,
+        });
+      } catch {
+        // A chat changed meanwhile: what was found stays, and so does that there is more to read.
+        if (ticket === this.searchNumber) this.update({ searching: false });
+        return;
+      }
+    }
+  }
   async showHistory(message?: string, cursor?: string): Promise<void> {
     const id = this.state.selectedConversationId,
       selection = this.selectionNumber,
@@ -2403,8 +2611,9 @@ export class ClientController {
   }
   /**
    * Load the rows before the first loaded row and keep them above the live
-   * window. History cursors expire with every new checkpoint, so each read
-   * anchors on the stable message ID of the oldest row already shown.
+   * window. Each read anchors on the stable message ID of the oldest row
+   * already shown, which still holds when the chat has changed; the last
+   * page's cursor only tells the server where to look for it first.
    */
   async loadEarlier(): Promise<void> {
     const id = this.state.selectedConversationId,
@@ -2428,11 +2637,17 @@ export class ClientController {
     this.update({ loadingEarlier: true });
     try {
       const page = await this.query(() =>
-        this.transport.history?.(id, anchor, undefined, this.selection.signal),
+        this.transport.history?.(
+          id,
+          anchor,
+          this.earlierCursor,
+          this.selection.signal,
+        ),
       );
       if (selection !== this.selectionNumber || ticket !== this.historyNumber)
         return;
       if (page.conversation_id !== id) throw new Error('protocol_incompatible');
+      this.earlierCursor = page.previous_cursor ?? undefined;
       const at = page.rows.findIndex((row) => row.message_id === anchor);
       const known = new Set(
         [...this.state.earlier, ...(this.state.projection?.rows ?? [])].map(
@@ -2476,6 +2691,8 @@ export class ClientController {
         clientError(error).recovery === 'authenticate'
       )
         this.failed(error);
+      if (failureStatus(clientError(error)) === 'incompatible')
+        this.onRefusedAnswer();
       throw error;
     }
   }
@@ -2548,8 +2765,13 @@ export class ClientController {
     this.query(() => this.transport.deckSetup?.(signal));
   providerStatus = (signal?: AbortSignal) =>
     this.query(() => this.transport.providerStatus?.(signal));
-  liveProviderStatus = (signal?: AbortSignal) =>
-    this.query(() => this.transport.liveProviderStatus?.(signal));
+  liveProviderStatus = (signal?: AbortSignal, recent = false) =>
+    this.readOrRecent(
+      'providers',
+      () => this.query(() => this.transport.liveProviderStatus?.(signal)),
+      recent ? 1000 : 0,
+      signal,
+    );
   refreshLiveProvider = (provider: string) =>
     this.authenticatedResult((signal) => {
       if (!this.transport.refreshLiveProvider)
@@ -2934,11 +3156,18 @@ export class ClientController {
     this.query(() => this.transport.pages?.(conversationId, signal));
   page = (pageId: string, signal?: AbortSignal) =>
     this.query(() => this.transport.page?.(pageId, signal));
-  /** The conversations one started or proposed, with their state (5.3.1 C). */
+  /** The conversations one started, proposed or messaged, with what each is doing. */
   conversationLinks = (conversationId: string, signal?: AbortSignal) =>
     this.query(() =>
       this.transport.conversationLinks?.(conversationId, signal),
     );
+  /** Stop a chat that isn't the open one: read first, as its revision moves while it works. */
+  stopOther = async (conversationId: string) => {
+    const { revision } = await this.query(() =>
+      this.transport.getConversation(conversationId),
+    );
+    return this.intent(conversationId, 'conversation.stop', {}, revision);
+  };
   /** The person's ticks and sent choices on this chat's answer components (F3). */
   answerState = (conversationId: string, signal?: AbortSignal) =>
     this.query(() => this.transport.answerState?.(conversationId, signal));
@@ -3093,6 +3322,9 @@ export class ClientController {
   /** The out-of-memory notice is read (U8): gone until the next such restart. */
   dismissMemoryNotice = () =>
     this.query(() => this.transport.dismissMemoryNotice?.());
+  /** A workflow's failed run leaves Needs you until a newer run needs the person. */
+  dismissWorkflowFailure = (taskId: string) =>
+    this.query(() => this.transport.dismissWorkflowFailure?.(taskId));
   /** Library › Media (5.3.1 B3). */
   media = (filter: { query?: string; kind?: string }, signal?: AbortSignal) =>
     this.query(() => this.transport.media?.(filter, signal));
@@ -3254,7 +3486,13 @@ export class ClientController {
   actOnRowBotSandbox = (
     sandboxId: string,
     action:
-      'start' | 'stop' | 'reset' | 'reset-to-pack' | 'save' | 'save-restart',
+      | 'start'
+      | 'stop'
+      | 'reset'
+      | 'reset-to-pack'
+      | 'save'
+      | 'save-restart'
+      | 'stop-use',
   ) => this.query(() => this.transport.actOnRowBotSandbox?.(sandboxId, action));
   rowBotSandboxLink = (sandboxId: string) =>
     this.query(() => this.transport.rowBotSandboxLink?.(sandboxId));
@@ -3435,6 +3673,9 @@ export class ClientController {
         throw clientError({ code: 'capability_unavailable' });
       return this.transport.repairLocalModelRuntime(signal);
     });
+  /** The downloads Settings' Install buttons start: how big each is, and how far. */
+  settingsDownloads = (signal?: AbortSignal) =>
+    this.query(() => this.transport.settingsDownloads?.(signal));
   /** Row-Bot Voice's streaming speech models: the pick for this computer and what is installed. */
   speechModels = (signal?: AbortSignal) =>
     this.query(() => this.transport.speechModels?.(signal));
@@ -4026,6 +4267,17 @@ export class ClientController {
     this.query(() =>
       this.transport.computerUsePreview?.(conversation, revision, signal),
     );
+  /**
+   * Buddy's stage (WP1): the scene, then each presence event in order, while
+   * the stage or pill page shows them. The caller reconnects when it ends.
+   */
+  presenceLive = (surface: 'stage' | 'pill', signal: AbortSignal) => {
+    if (!this.state.handshake || !this.online || this.disposed)
+      throw clientError({ code: 'authentication_required' });
+    const stream = this.transport.presenceLive?.(surface, signal);
+    if (!stream) throw clientError({ code: 'capability_unavailable' });
+    return stream;
+  };
   /** Stop. Sending the same command id again only reads what the first one did. */
   computerUseCommand = async (
     conversation: string,
@@ -4454,12 +4706,22 @@ export class ClientController {
   };
   buddy = (conversation: string, signal?: AbortSignal) =>
     this.query(() => this.transport.buddy?.(conversation, signal));
-  globalBuddy = (signal?: AbortSignal) =>
-    this.query(() => this.transport.globalBuddy?.(signal));
+  globalBuddy = (signal?: AbortSignal, recent = false) =>
+    this.readOrRecent(
+      'buddy',
+      () => this.query(() => this.transport.globalBuddy?.(signal)),
+      recent ? 1000 : 0,
+      signal,
+    );
   globalBuddyPacks = (cursor?: string, signal?: AbortSignal) =>
     this.query(() => this.transport.globalBuddyPacks?.(cursor, signal));
-  globalBuddyPack = (pack: string, signal?: AbortSignal) =>
-    this.query(() => this.transport.globalBuddyPack?.(pack, signal));
+  globalBuddyPack = (pack: string, signal?: AbortSignal, recent = false) =>
+    this.readOrRecent(
+      `buddy:${pack}`,
+      () => this.query(() => this.transport.globalBuddyPack?.(pack, signal)),
+      recent ? 1000 : 0,
+      signal,
+    );
   globalBuddyMedia = (
     pack: string,
     asset: string,
@@ -6190,7 +6452,7 @@ export class ClientController {
     if (visible) this.scheduleRecovery();
     // A window shown again reads every topic it missed meanwhile.
     if (!visible) this.live.stop();
-    else if (this.state.handshake && this.online) this.live.start();
+    else this.startLive();
     if (!visible) {
       this.stopObservation();
       this.update({ connection: 'none' });
@@ -6467,9 +6729,11 @@ export class ClientController {
       signal,
     );
   }
-  /** A video attachment as WebM, for a player that can't play its H.264 (G1). */
-  attachmentWebm(reference: string, signal?: AbortSignal) {
-    return this.query(() => this.transport.attachmentWebm?.(reference, signal));
+  /** A picture as a chat shows it, never to open, save or share: those use `download`. */
+  attachmentDisplay(reference: string, signal?: AbortSignal) {
+    return this.query(() =>
+      this.transport.attachmentDisplay?.(reference, signal),
+    );
   }
   /** The composer's tile picture of an image attachment (B232). */
   attachmentThumbnail(reference: string, signal?: AbortSignal) {
@@ -6521,6 +6785,17 @@ export class ClientController {
       if (!this.transport.attachmentFrame)
         throw clientError({ code: 'capability_unavailable' });
       return this.transport.attachmentFrame(reference, current);
+    }, signal);
+  /**
+   * A video's or sound's address for a player, which reads only the parts it
+   * plays; `webm` is the video's WebM copy, for one that can't play its H.264 (G1).
+   */
+  mediaAddress = (reference: string, signal?: AbortSignal, webm = false) =>
+    this.authenticatedResult(async (current) => {
+      if (!this.transport.attachmentFrame)
+        throw clientError({ code: 'capability_unavailable' });
+      return (await this.transport.attachmentFrame(reference, current, webm))
+        .frame_url;
     }, signal);
   /** One file to save, offered by the server for the one save path (5.3.3). */
   saveOffer = (source: SaveOfferRequest['source'], signal?: AbortSignal) =>

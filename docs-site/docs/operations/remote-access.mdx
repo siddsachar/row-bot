@@ -132,6 +132,8 @@ Environment variables and CLI flags remain useful when deployment tooling must o
 
 `row-bot serve` starts one authenticated headless instance. It defaults to loopback, one worker, no tray, no splash, no opened browser, and no automatic Ollama startup.
 
+On a Mac, `row-bot` is the app's own program: `/Applications/Row-Bot.app/Contents/MacOS/row-bot serve` runs the server in Terminal or over SSH, without the app's window or menu-bar item. `run`, `access`, `plugins` and `--help` work the same way.
+
 For a host-installed HTTPS reverse proxy:
 
 ```bash

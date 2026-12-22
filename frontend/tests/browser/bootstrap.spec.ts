@@ -410,3 +410,70 @@ test('authenticated browser presentation has no ambient native authority', async
   });
   await captureSurface(page, testInfo, 'remote-desktop-browser-surface');
 });
+
+test.describe('what a window loads before Home shows', () => {
+  test.use({ serviceWorkers: 'block' });
+
+  test('the code of other screens is not in it', async ({ page }) => {
+    const html = await (await page.request.get('/app-v2/')).text();
+    const script = html.match(/src="([^"]*\/assets\/index-[^"]+\.js)"/)?.[1];
+    expect(script).toBeTruthy();
+    const { byteLength } = await (await page.request.get(script!)).body();
+    // 1.4 MB in December 2026; 2.2 MB with every screen's code.
+    expect(byteLength).toBeLessThan(1_600_000);
+  });
+
+  test('the code that comes after it adds no stylesheet to the window', async ({
+    page,
+  }) => {
+    const html = await (await page.request.get('/app-v2/')).text();
+    const first = [
+      ...html.matchAll(/<link rel="stylesheet"[^>]*href="([^"]+)"/g),
+    ]
+      .map((link) => link[1])
+      .sort();
+    // The settings screen's code, which brought a stylesheet of its own,
+    // comes after the first screen.
+    const later = page.waitForResponse((response) =>
+      /\/assets\/SettingRoute-[^/]+\.js$/.test(response.url()),
+    );
+    await page.goto('/app-v2/');
+    await expect(
+      page.getByRole('heading', { name: 'Home', exact: true }),
+    ).toBeVisible();
+    const styles = await page.locator('style').count();
+    await later;
+    // A stylesheet added now lays the whole window out again.
+    const shown = await page.evaluate(() =>
+      [...document.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]')]
+        .map((link) => new URL(link.href).pathname)
+        .sort(),
+    );
+    expect(shown).toEqual(first);
+    expect(await page.locator('style').count()).toBe(styles);
+  });
+
+  test('a tab pressed before its code has come keeps Home until it has', async ({
+    page,
+  }, testInfo) => {
+    test.skip(
+      testInfo.project.use.viewport!.width < 1024,
+      'A phone goes between these screens from its tab bar',
+    );
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    await page.route('**/assets/KnowledgeHome-*.js', async (route) => {
+      await held;
+      await route.continue();
+    });
+    await page.goto('/app-v2/');
+    await page.getByRole('tab', { name: 'Knowledge', exact: true }).click();
+    await expect(page).toHaveURL(/tab=knowledge/);
+    // Home stays as it was: no empty page, no spinner in its place.
+    const panel = (name: string) => page.getByRole('tabpanel', { name });
+    await expect(panel('Overview')).toBeVisible();
+    await expect(page.getByText('Opening Home')).toHaveCount(0);
+    release();
+    await expect(panel('Knowledge')).toBeVisible();
+  });
+});

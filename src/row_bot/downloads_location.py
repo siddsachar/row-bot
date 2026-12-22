@@ -29,7 +29,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
-from row_bot import disk_space
+from row_bot import disk_space, file_replace
 from row_bot.data_paths import (
     DOWNLOAD_FOLDERS,
     DOWNLOADS_DIR_ENV,
@@ -360,7 +360,7 @@ def _switch(new: Path) -> None:
     (new / MARKER).write_text("Row-Bot keeps the models and runtimes it downloads here.\n", encoding="utf-8")
     partial = record.with_suffix(".json.part")
     partial.write_text(json.dumps({"path": str(new.absolute())}, indent=2), encoding="utf-8")
-    partial.replace(record)
+    file_replace.replace(partial, record)
 
 
 def _remove(paths: list[Path]) -> list[str]:

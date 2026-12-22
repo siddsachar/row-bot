@@ -39,7 +39,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Literal
 
-from row_bot.data_paths import get_row_bot_data_dir
+from row_bot import file_replace
+from row_bot.data_paths import get_row_bot_data_dir, under_present_name
 
 logger = logging.getLogger(__name__)
 
@@ -76,10 +77,17 @@ def _load_config() -> dict[str, Any]:
             cfg = json.loads(raw)
             # Merge with defaults for any missing keys
             merged = {**_DEFAULT_CONFIG, **cfg}
-            return merged
+            return _by_present_name(merged)
         except (json.JSONDecodeError, OSError):
             pass
     return dict(_DEFAULT_CONFIG)
+
+
+def _by_present_name(cfg: dict[str, Any]) -> dict[str, Any]:
+    """A vault in the data folder, by that folder's name now: it may have been saved by a link's."""
+    if isinstance(cfg.get("vault_path"), str) and cfg["vault_path"]:
+        cfg["vault_path"] = str(under_present_name(cfg["vault_path"], _CONFIG_PATH.parent))
+    return cfg
 
 
 def _save_config(cfg: dict[str, Any]) -> None:
@@ -96,7 +104,7 @@ def read_control_config() -> tuple[dict, str]:
     cfg = {**_DEFAULT_CONFIG, **raw}
     if type(cfg.get("enabled")) is not bool or not isinstance(cfg.get("vault_path"), str):
         raise ValueError("wiki_unavailable")
-    return cfg, revision
+    return _by_present_name(cfg), revision
 
 
 def configure_vault(*, enabled: bool, vault_path: pathlib.Path, expected_revision: str,
@@ -352,21 +360,7 @@ def _write_manifest(manifest: dict, *, validate: Callable[[], None] | None = Non
         os.fsync(handle.fileno())
     if validate is not None:
         validate()
-    _replace_with_retry(temporary, _manifest_path())
-
-
-def _replace_with_retry(source: pathlib.Path, target: pathlib.Path) -> None:
-    """Windows refuses a replace while another process (often an antivirus
-    scan of the file just written) holds it; a moment later it succeeds. The
-    tidy writes the manifest several times in a row (B256)."""
-    for attempt in range(5):
-        try:
-            os.replace(source, target)
-            return
-        except OSError as exc:
-            if getattr(exc, "winerror", None) not in {5, 32} or attempt == 4:
-                raise
-            time.sleep(0.05 * (attempt + 1))
+    file_replace.replace(temporary, _manifest_path())
 
 
 def _stage(content: str, entity: dict | None = None, *, existing: dict | None = None, validate: Callable[[], None] | None = None) -> dict:

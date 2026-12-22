@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import json
 import sys
+import threading
 import time
 
 import pytest
@@ -82,6 +83,39 @@ def test_on_a_mac_esc_stops_once_and_isnt_also_input():
     assert events == [{"event": "stop", "by": "esc"}]
 
 
+class _Graphics:
+    """CoreGraphics' input state as macOS' watch reads it: Esc held in the session's state (0) or the HID system's (1)."""
+
+    def __init__(self, esc_in: set[int], polls: int, stop: threading.Event) -> None:
+        left = [polls]
+
+        def idle(_source: int, _kind: int) -> float:
+            left[0] -= 1
+            if left[0] <= 0:
+                stop.set()
+            return 30.0
+
+        def key(source: int, code: int) -> bool:
+            return code == 53 and source in esc_in
+
+        # Plain functions: the watch sets their ctypes argument types.
+        self.CGEventSourceSecondsSinceLastEventType, self.CGEventSourceKeyState = idle, key
+
+
+@pytest.mark.parametrize(("esc_in", "busy", "stops"), [
+    ({1}, False, True),  # the Mac's own keyboard
+    ({0}, False, True),  # a remote desktop's Esc (DeskIn, Screen Sharing): the session's state only (RC11)
+    ({0}, True, False),  # Row-Bot's own Esc, sent while it acts (the model's escape key)
+])
+def test_on_a_mac_esc_stops_from_the_keyboard_and_a_remote_desktop_but_never_row_bots_own(esc_in, busy, stops):
+    events: list[dict] = []
+    watch, stop = InputWatch(events.append), threading.Event()
+    watch.busy = busy
+    control_bar._watch_macos(watch, stop, graphics=_Graphics(esc_in, 20, stop), interval=0.001)
+
+    assert ({"event": "stop", "by": "esc"} in events) is stops
+
+
 def test_the_persons_mouse_and_keys_count_but_a_nudged_desk_doesnt(watch):
     made, events, now = watch
     made.mouse(WM_MOUSEMOVE, 100, 100, injected=False)
@@ -151,6 +185,55 @@ def test_the_bar_starts_once_hears_stop_and_input_and_quits_when_told():
     assert (stops, inputs) == (["esc"], ["key"])
 
 
+def test_on_a_mac_row_bots_own_input_goes_out_only_once_the_bar_has_heard_it_is_row_bots():
+    """The Stop bar's helper marks Row-Bot's own input as the line comes in and says so; the server waits for that, so
+    an Esc the model sends is never read as the person's Stop."""
+
+    heard = threading.Event()
+    ack: list[str] = []
+
+    class Helper:
+        """The helper's side of the pipe: what it says back once it has taken the line."""
+
+        pid, waited = 4243, False
+
+        def __init__(self) -> None:
+            watch = InputWatch(lambda _e: None)
+            self.stdin = self
+            self.watch = watch
+
+        def write(self, text: str) -> int:
+            def said(event: dict) -> None:
+                assert self.watch.busy is json.loads(text)["busy"]  # Marked before it says so.
+                ack.append(json.dumps(event))
+                heard.set()
+
+            command = json.loads(text)
+            threading.Timer(0.05, control_bar.take_busy, (command, self.watch, said)).start()
+            return len(text)
+
+        def flush(self) -> None:
+            pass
+
+        def close(self) -> None:
+            pass
+
+        def wait(self, timeout=None) -> int:
+            return 0
+
+        @property
+        def stdout(self):
+            heard.wait(5)
+            yield from ack
+
+    helper = Helper()
+    bar = ControlBar(on_stop=lambda _by: None, on_input=lambda _kind: None, launch=lambda: helper, acked=True)
+    bar.busy(True)
+
+    assert helper.watch.busy is True and ack == [json.dumps({"event": "busy", "busy": True})]
+    bar.close()
+
+
 def test_a_bar_that_cant_start_never_stops_computer_use():
     def launch():
         raise OSError("no display")
@@ -201,3 +284,104 @@ def test_the_real_bar_shows_on_top_without_taking_focus_and_moves_off_a_click():
         process.stdin.write(json.dumps({"quit": True}) + "\n")
         process.stdin.flush()
         assert process.wait(timeout=10) == 0
+
+
+def test_going_to_buddys_pill_and_pressing_its_stop_isnt_taking_over_but_input_elsewhere_still_is():
+    events: list[dict] = []
+    now = [0.0]
+    pill = (1000, 0, 1480, 64)  # Buddy's pill, at the top of the screen.
+    made = InputWatch(events.append, clock=lambda: now[0],
+                      on_pill=lambda x, y: pill[0] <= x < pill[2] and pill[1] <= y < pill[3])
+
+    # The person moves onto the pill and clicks Stop (or Deny, Approve): no pause.
+    for x in range(1000, 1400, 10):
+        made.mouse(WM_MOUSEMOVE, x, 30, injected=False)
+    made.mouse(WM_LBUTTONDOWN, 1440, 32, injected=False)
+    assert events == []
+
+    # Back in the app: moving there and clicking is the person's, as before.
+    now[0] = 1.0
+    for x in range(900, 700, -10):
+        made.mouse(WM_MOUSEMOVE, x, 300, injected=False)
+    assert events == [{"event": "input", "kind": "mouse"}]
+    now[0] = 2.0
+    made.mouse(WM_LBUTTONDOWN, 700, 300, injected=False)
+    assert events[-1] == {"event": "input", "kind": "mouse"} and len(events) == 2
+
+
+def test_on_a_mac_going_to_the_pills_stop_isnt_taking_over_but_typing_there_is(watch):
+    made, events, now = watch
+    poll = HidPoll(made)
+    for step in range(20):  # The pointer moves on the pill for a second; the last key was long ago.
+        now[0] = step * 0.05
+        poll.step(now[0], 0.008, False, keys_since=60.0 + now[0], on_pill=True)
+    assert events == []
+    now[0] = 1.05
+    poll.step(now[0], 0.004, False, keys_since=0.004, on_pill=True)
+    assert [event["event"] for event in events] == ["input"]
+    now[0] = 1.6
+    poll.step(now[0], 0.004, True, keys_since=0.004, on_pill=True)
+    assert events[-1] == {"event": "stop", "by": "esc"}
+
+
+def test_the_macs_pill_is_this_row_bots_own_window_not_any_of_its_size():
+    def window(pid: int, left: int, *, layer: int = 3, width: int = 480) -> dict:
+        return {"kCGWindowOwnerPID": pid, "kCGWindowLayer": layer,
+                "kCGWindowBounds": {"X": left, "Y": 10, "Width": width, "Height": 64}}
+
+    others = [window(900, 5), window(0, 6), window(700, 7, layer=0), window(700, 8, width=300)]
+    assert control_bar.mac_pill_rect([*others, window(700, 100)], (480, 64), lambda pid: pid == 700) == (
+        100, 10, 580, 74)
+    assert control_bar.mac_pill_rect(others, (480, 64), lambda pid: pid == 700) is None
+
+
+def test_the_bar_shows_on_a_mac_desktop_where_the_pill_doesnt_though_its_page_is_up():
+    """A full-screen app's desktop had no Stop: the pill counted as up because its page was connected (T26)."""
+
+    reach = control_bar.StopReach()
+    # The pill is on its way: the bar doesn't flash up before it.
+    assert [reach.bar(now, wanted=False, pill=False) for now in (0.0, 1.0)] == [False, False]
+    assert reach.bar(1.2, wanted=False, pill=True) is False
+    # The person goes to another desktop, and the pill doesn't follow.
+    assert reach.bar(5.0, wanted=False, pill=False) is False
+    assert reach.bar(5.7, wanted=False, pill=False) is True
+    assert reach.bar(6.0, wanted=False, pill=True) is False  # Back with the pill: one Stop, not two.
+    assert reach.bar(7.0, wanted=True, pill=True) is True  # Its page went away: Row-Bot asked for the bar.
+
+    never = control_bar.StopReach()
+    assert [never.bar(now, wanted=False, pill=False) for now in (0.0, 2.1)] == [False, True]
+
+
+@pytest.mark.parametrize("shows", [True, False])
+def test_the_server_hears_whether_a_stop_shows(shows):
+    heard = threading.Event()
+    process = _Process([json.dumps({"event": "reach", "stop": shows}), json.dumps({"event": "input", "kind": "key"})])
+    bar = ControlBar(on_stop=lambda _by: None, on_input=lambda _kind: heard.set(), launch=lambda: process)
+    assert bar.reach is None  # Not known until it has looked: Row-Bot doesn't act on a Mac before it has.
+    bar.show("Row-Bot is using Notepad")
+    assert heard.wait(5) and bar.reach is shows
+    bar.close()
+
+
+def test_the_window_process_is_the_one_row_bots_launcher_started(monkeypatch):
+    """launcher 10 → server 20 (→ this helper) and window 30; another Row-Bot's window 31 has its own launcher."""
+
+    psutil = pytest.importorskip("psutil")
+    parents = {20: 10, 30: 10, 31: 11, 10: 1}
+
+    class Process:
+        def __init__(self, pid: int) -> None:
+            if pid not in parents:
+                raise psutil.NoSuchProcess(pid)
+            self.pid = pid
+
+        def ppid(self) -> int:
+            return parents[self.pid]
+
+    monkeypatch.setattr(psutil, "Process", Process)
+    monkeypatch.setattr(control_bar.os, "getppid", lambda: 20)
+    ours = control_bar.same_row_bot()
+    assert [ours(pid) for pid in (30, 31, 999, 0)] == [True, False, False, False]
+    parents[20] = 1  # The launcher is gone: nothing is known to be Row-Bot's.
+    parents[40] = 1
+    assert not control_bar.same_row_bot()(40)

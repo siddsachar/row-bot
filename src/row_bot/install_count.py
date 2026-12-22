@@ -47,6 +47,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from row_bot import file_replace
 from row_bot.cancellation import CancellationScope, use_cancellation_scope
 from row_bot.data_paths import get_row_bot_data_dir
 
@@ -195,7 +196,7 @@ def _save(state: _State) -> None:
             json.dump({"schema": 1, **asdict(state)}, file, indent=2)
             file.flush()
             os.fsync(file.fileno())
-        os.replace(temporary, path)
+        file_replace.replace(temporary, path)
     finally:
         Path(temporary).unlink(missing_ok=True)
 

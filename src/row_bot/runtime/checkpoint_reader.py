@@ -154,9 +154,10 @@ class BlobReader:
         return ...
 
     def safe_tool_args(self, position: int) -> dict[str, Any]:
-        """Read only reviewed primitive tool arguments from one encoded map."""
+        """Read only reviewed primitive tool arguments from one encoded map, and whether a command scripts a Mac app
+        (never the command)."""
 
-        from row_bot.application.conversation_traces import SAFE_TOOL_CALL_ARG_KEYS
+        from row_bot.application.conversation_traces import SAFE_TOOL_CALL_ARG_KEYS, scripts_mac_app
 
         node = self.node(position)
         if node.kind != "map" or node.size > 64:
@@ -182,6 +183,10 @@ class BlobReader:
                     value = self._public_scalar(value_position, 180)
                     if value is not ...:
                         safe[key] = value
+            elif key == "command" and value_node.kind == "str":
+                self.blob.seek(value_node.body)
+                if scripts_mac_app(self._read(min(value_node.size, 1024)).decode("utf-8", errors="ignore")):
+                    safe["scripts_app"] = True
             current = self.end(value_position)
         return safe
 
@@ -429,6 +434,7 @@ class BlobReader:
         media: list[dict[str, Any]] = []
         media_error = ""
         note = ""
+        mid_turn = False
         linked_from: dict[str, str] | None = None
         held: list[dict[str, str]] = []
         kept_out: list[dict[str, str]] = []
@@ -447,6 +453,7 @@ class BlobReader:
                     "platform_note",
                     "row_bot_ui",
                     "row_bot_turn_context",
+                    "mid_turn",
                 },
             )
             if name == "HumanMessage" and "row_bot_turn_context" in metadata:
@@ -455,6 +462,7 @@ class BlobReader:
                 self._note_turn_context(metadata["row_bot_turn_context"])
                 return None
             if name == "HumanMessage":
+                mid_turn = "mid_turn" in metadata and self._public_scalar(metadata["mid_turn"], 0) is True
                 public_position = metadata.get("platform_public_content")
                 if public_position is not None and self.node(public_position).kind == "str":
                     content_position = public_position
@@ -493,7 +501,9 @@ class BlobReader:
             elif name == "AIMessage" and "row_bot_ui" in metadata:
                 # A delegated agent's approval notice in its parent (B162):
                 # the row names the approval, so React answers it in place.
-                ui = self.fields(metadata["row_bot_ui"], {"approval_request_id", "watch_note"})
+                ui = self.fields(metadata["row_bot_ui"], {"approval_request_id", "watch_note", "hidden"})
+                if "hidden" in ui and self._public_scalar(ui["hidden"], 0) is True:
+                    return None  # The hand-over that wakes a chat for its agent, written for the model.
                 if "approval_request_id" in ui:
                     candidate = self.text(ui["approval_request_id"], 128)
                     if re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}", candidate):
@@ -518,6 +528,7 @@ class BlobReader:
                 "tool_calls_position": None if note else fields.get("tool_calls"), "tool_ids_lazy": tool_ids_lazy,
                 "tool_call_id": self.text(fields["tool_call_id"]) if "tool_call_id" in fields else "",
                 "attachments": attachments, "media": media, "media_error": media_error, "note": note,
+                "mid_turn": mid_turn,
                 "linked_from": linked_from, "held": held, "kept_out": kept_out,
                 "approval_id": approval_id, "chart_position": chart_position, "chart_label": chart_label,
                 "cut_short": cut_short, "answered_by": answered_by}
@@ -698,23 +709,15 @@ class BlobReader:
                "tool_call_id": record["tool_call_id"], "blocks": []}
         if record["tool_ids_lazy"]:
             row["tool_calls_ref"] = identity + ":tool_calls"
-        attachments = [
-            {
-                "id": "attachment:"
-                + hashlib.sha256(
-                    f"{identity}\0{index}\0{item['attachment_ref']}\0{item['revision']}".encode()
-                ).hexdigest()[:24],
-                "type": "attachment",
-                **item,
-            }
-            for index, item in enumerate(record.get("attachments") or [])
-        ]
+        attachments = attachment_blocks(identity, record.get("attachments") or [])
         if record.get("media"):
             row["media"] = record["media"]
         if record.get("media_error"):
             row["media_error"] = record["media_error"]
         if record.get("note"):
             row["note"] = record["note"]
+        if record.get("mid_turn"):
+            row["mid_turn"] = True
         if record.get("linked_from"):
             row["linked_from"] = record["linked_from"]
         if record.get("held"):
@@ -742,6 +745,15 @@ class BlobReader:
         chart = self._chart_text(record, maximum - len(content))
         row["blocks"] = [*([{"type": "text", "text": chart}] if chart else []), *json.loads(content), *attachments]
         return row
+
+
+def attachment_blocks(message_id: str, attachments: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The file chips of a message, each with the same id however often it is read."""
+    return [{
+        "id": "attachment:" + hashlib.sha256(
+            f"{message_id}\0{index}\0{item['attachment_ref']}\0{item['revision']}".encode()).hexdigest()[:24],
+        "type": "attachment", **item,
+    } for index, item in enumerate(attachments)]
 
 
 @contextmanager

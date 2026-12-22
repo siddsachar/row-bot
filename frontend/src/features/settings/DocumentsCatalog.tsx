@@ -18,6 +18,7 @@ const statuses: Record<string, string> = {
   failed: 'Failed',
   cancelled: 'Cancelled',
   skipped_duplicate: 'Skipped duplicate',
+  removed: 'Removed',
   unknown: 'Unknown',
 };
 /** A document's dot: working (pulses), ready, failed or stopped. */
@@ -72,9 +73,12 @@ export function listOnlyDocument(item: DocumentSummary) {
  */
 export default function DocumentsCatalog({
   load,
+  changes,
   onRemove,
 }: {
   load: SavedLoader<DocumentSummaryPage>;
+  /** Counts up when the documents changed elsewhere on the page. */
+  changes?: number;
   onRemove?: (
     id: string,
     label: string,
@@ -126,6 +130,7 @@ export default function DocumentsCatalog({
       title="Your documents"
       noun="documents"
       load={observed}
+      changes={changes}
       headless
       description="Saved document and ingestion records."
       filter={(selected, change) => (
@@ -146,8 +151,12 @@ export default function DocumentsCatalog({
         <ul className="settings-results settings-document-results">
           {page.items.map((saved) => {
             const item = fresh.get(saved.id) ?? saved;
-            const failure = documentFailure(item.status, item.error_code);
             const note = recordNotes[item.record_state];
+            // Removed: its history stays listed, but it isn't Completed and there's nothing left to remove (S5),
+            // nor to try again.
+            const removed = item.record_state === 'removed';
+            const failure =
+              !removed && documentFailure(item.status, item.error_code);
             return (
               <li
                 className="settings-document-result settings-divided"
@@ -161,7 +170,7 @@ export default function DocumentsCatalog({
                     <span className="settings-document-name">{item.name}</span>
                     <span
                       className="status-indicator"
-                      data-tone={statusTones[item.status]}
+                      data-tone={removed ? undefined : statusTones[item.status]}
                     >
                       <span
                         className="status-indicator-dot"
@@ -170,7 +179,10 @@ export default function DocumentsCatalog({
                         }
                         aria-hidden
                       />
-                      <span>{statuses[item.status] ?? 'Unknown'}</span>
+                      <span>
+                        {statuses[removed ? 'removed' : item.status] ??
+                          'Unknown'}
+                      </span>
                     </span>
                     {item.updated_at ? (
                       <small>
@@ -214,7 +226,7 @@ export default function DocumentsCatalog({
                     </dl>
                   </div>
                 </details>
-                {onRemove && (
+                {onRemove && !removed && (
                   <IconButton
                     size="sm"
                     label={`Remove ${item.name}`}

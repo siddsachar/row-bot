@@ -135,6 +135,59 @@ it('never replaces unsaved typing, an in-flight save or a conflict', async () =>
   expect(main.value.getDraft('conversation-a').text).toBe('Elsewhere');
 });
 
+it('keeps what was typed and saved while the chat was still opening again', async () => {
+  const store = new Map<string, DraftView>();
+  const main = await windowOn(store, 'conversation-a');
+  await main.value.selectConversation('conversation-b');
+  // Going back reads the draft first; the rest of the chat takes longer.
+  let finish = () => {};
+  const read = main.transport.draft.bind(main.transport);
+  main.transport.draft = async (id) => {
+    const before = await read(id);
+    await new Promise<void>((resolve) => (finish = resolve));
+    return before;
+  };
+  const opening = main.value.selectConversation('conversation-a');
+  await flush();
+  main.value.setDraft('conversation-a', {
+    text: 'Typed at once',
+    attachments: [],
+  });
+  await flush();
+  expect(store.get('conversation-a')?.text).toBe('Typed at once');
+  finish();
+  await opening;
+  expect(main.value.getDraft('conversation-a').text).toBe('Typed at once');
+  // The next words save on top, with no conflict.
+  main.value.setDraft('conversation-a', {
+    text: 'Typed at once, and more',
+    attachments: [],
+  });
+  await flush();
+  expect(store.get('conversation-a')?.text).toBe('Typed at once, and more');
+  expect(main.value.getSnapshot().draftStatus).toBe('saved');
+});
+
+it('keeps what was typed and saved while another window’s draft was being read', async () => {
+  const store = new Map<string, DraftView>();
+  const main = await windowOn(store, 'conversation-a');
+  let finish = () => {};
+  const read = main.transport.draft.bind(main.transport);
+  main.value.setDraft('conversation-a', { text: 'First', attachments: [] });
+  await flush();
+  main.transport.draft = async (id) => {
+    await new Promise<void>((resolve) => (finish = resolve));
+    return { ...(await read(id)), revision: '0', text: 'Older' };
+  };
+  const refreshing = main.value.refreshDraft('conversation-a');
+  await flush();
+  main.value.setDraft('conversation-a', { text: 'Newer', attachments: [] });
+  await flush();
+  finish();
+  expect(await refreshing).toBe(false);
+  expect(main.value.getDraft('conversation-a').text).toBe('Newer');
+});
+
 it('announces saved drafts by id on the shared channel and refreshes on announcements', async () => {
   const store = new Map<string, DraftView>();
   const main = await windowOn(store, 'conversation-a');

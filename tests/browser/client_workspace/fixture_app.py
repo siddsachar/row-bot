@@ -1,6 +1,7 @@
 """Phase 3 real-service browser fixture with synthetic provider boundaries only."""
 from __future__ import annotations
 
+import asyncio
 import json
 import base64
 import functools
@@ -148,8 +149,10 @@ def s9_claude_plan(state: str, set_up_again: bool = False, x_fixture_token: str 
 
     def _update(cfg: dict) -> None:
         entry = cfg.setdefault("providers", {}).setdefault("claude_subscription", {"provider_id": "claude_subscription"})
-        # A model list an earlier spec's sign-in saved would make "signed out" read "Claude signed you out".
-        entry.pop("catalog_cache", None)
+        # An earlier spec's sign-in (its "signed in here" mark, a reply's context window, its model list) would
+        # make "signed out" read "Claude signed you out".
+        for used_here in ("catalog_cache", "signed_in_here", "context_windows"):
+            entry.pop(used_here, None)
         if set_up_again:
             entry["set_up_again"] = True
         else:
@@ -261,7 +264,7 @@ def a5_claude_install(outcome: str, x_fixture_token: str = Header(default="")) -
 # no Chromium starts. A spec sets what the pane shows (/__n12_fixture/browser) and the picture,
 # which it renders itself from the task suite's fixture pages (/__n12_fixture/site/{page}).
 from row_bot.browser.service import BrowserEngine as _BrowserEngine, BrowserSessionManager as _Manager  # noqa: E402
-from row_bot.browser.service import Frame as _Frame, _Live  # noqa: E402
+from row_bot.browser.service import PAGE_SCALE, Frame as _Frame, _Live  # noqa: E402
 from row_bot.tools import browser_tool as _browser_tool  # noqa: E402
 
 
@@ -352,11 +355,13 @@ def n12_browser(body: dict, x_fixture_token: str = Header(default="")) -> dict:
 
 @app.get("/__n12_fixture/browser/size")
 def n12_browser_size(conversation_id: str, x_fixture_token: str = Header(default="")) -> dict:
-    """The page's size in the engine (the pane's while one shows it), for the spec to picture the page at."""
+    """The page's size in the engine (the pane's while one shows it) and the live picture's scale, for the spec to
+    picture the page at."""
     predecessor._authorize(x_fixture_token)
     engine = _browser_tool.get_session_manager().get_session()
-    width, height, scale = engine.page_metrics(conversation_id)
-    return {"width": width, "height": height, "scale": scale}
+    width, height = engine.page_size(conversation_id)
+    fit = engine._pane_fit(conversation_id)
+    return {"width": width, "height": height, "scale": max(1.0, min(fit[2], PAGE_SCALE)) if fit else 1.0}
 
 
 @app.get("/__n12_fixture/site/{page}")
@@ -646,7 +651,7 @@ from tests.fixtures.fake_desktop import (  # noqa: E402
     FakeWindow as _FakeWindow,
 )
 
-_N12B: dict = {"ready": None, "desktop": None, "before": None}
+_N12B: dict = {"ready": None, "desktop": None, "before": None, "mac": None}
 _N12B_PENDING: dict[str, dict] = {}
 _N12B_RELEASE: dict[str, threading.Event] = {}
 _original_cu_readiness = _cu_readiness.readiness
@@ -670,11 +675,14 @@ _original_settings_system = _settings_snapshot._system
 
 
 def _n12b_settings_system(*args, **kwargs):
-    """Settings' System section: while the spec's fake desktop (Edge on Windows) is in place, computer use is on
-    Windows, whatever the fixture runs on, so Linux CI shows the same setup as the desktops it ships to."""
+    """Settings' System section: while the spec's fake desktop (Edge on Windows) is in place, or computer use is
+    made not set up for the chat's setup card, computer use is on Windows, whatever the fixture runs on, so Linux
+    CI shows the same setup as the desktops it ships to (not whatever an earlier spec left)."""
     section = _original_settings_system(*args, **kwargs)
-    if _N12B["desktop"] is not None:
+    if _N12B["desktop"] is not None or _CU_SETUP["before"] is not None:
         section["computer_use"]["platform"] = "windows"
+    if _N12B["mac"] is not None:
+        section["computer_use"]["platform"] = "macos"
     return section
 
 
@@ -772,7 +780,7 @@ def _n12b_reset() -> None:
         bar_factory=_FakeBar,
         stop_turn=client_platform_service.stop_conversation,
         window_display=desktop.window_display,
-        cursor_position=desktop.cursor_position,
+        cursor_position=desktop.cursor_position, real_input=desktop,
     )
     service.SETTLE_SECONDS = 0
     module._SERVICE = service
@@ -802,7 +810,9 @@ def n12b_restore(x_fixture_token: str = Header(default="")) -> dict:
         if not acknowledged:
             _cu_readiness.cancel_disclosure()
         _tool_registry.set_enabled("computer_use", enabled)
-    _N12B.update(desktop=None, ready=None, before=None)
+    if _N12B["mac"] is not None:
+        _N12B["mac"].undo()
+    _N12B.update(desktop=None, ready=None, before=None, mac=None)
     _N12B_PENDING.clear()
     return {"restored": True}
 
@@ -814,6 +824,31 @@ def n12b_settings(x_fixture_token: str = Header(default="")) -> dict:
     _cu_readiness.acknowledge_disclosure()
     _tool_registry.set_enabled("computer_use", True)
     _N12B["ready"] = "ready"
+    return {"ready": True}
+
+
+@app.post("/__n12b_fixture/mac-permissions")
+def n12b_mac_permissions(x_fixture_token: str = Header(default=""), on: str = "") -> dict:
+    """A Mac waiting for its two permissions; its prompts and System Settings are only pretended. With ON,
+    both are on: "restart" (this run can't use Accessibility yet) or "check" (nothing left to restart for)."""
+    import pytest
+
+    from row_bot.computer_use import mac_grants
+
+    n12b_settings(x_fixture_token)
+    mac = _N12B["mac"] or pytest.MonkeyPatch()
+    off = {"accessibility": False, "screen_recording": False}
+    mac.setattr(mac_grants, "on_mac", lambda: True)
+    both = dict.fromkeys(off, True)
+    mac.setattr(mac_grants, "_here", lambda: {**both, "accessibility": on == "check"} if on else dict(off))
+    mac.setattr(mac_grants, "_fresh", lambda: both if on else dict(off))
+    mac.setattr(mac_grants, "can_restart", lambda: True)
+    mac.setattr(mac_grants, "_OTHER_COPY", "")
+    for pretended in ("_prompt_accessibility", "_prompt_screen_recording"):
+        mac.setattr(mac_grants, pretended, lambda: None)
+    mac.setattr(mac_grants, "open_pane", lambda _grant: None)
+    mac_grants._save({mac_grants.ASKED_KEY: None})
+    _N12B.update(mac=mac, ready="permission_missing")
     return {"ready": True}
 
 
@@ -1212,6 +1247,17 @@ def p4_voice_vision(conversation_id: str, x_fixture_token: str = Header(default=
     return {"seeing": sorted(_voice_vision)}
 
 
+# The model Talk still needs, by its code; None when it has them all.
+_voice_needs: dict = {"code": None}
+
+
+@app.post("/__voice_needs_fixture/{code}")
+def voice_needs_fixture(code: str, x_fixture_token: str = Header(default="")) -> dict:
+    predecessor._authorize(x_fixture_token)
+    _voice_needs["code"] = None if code == "nothing" else code
+    return dict(_voice_needs)
+
+
 def _install_voice_engine_fixture() -> None:
     """Row-Bot Voice's real engine and socket, with synthetic hearing and speech.
 
@@ -1276,7 +1322,7 @@ def _install_voice_engine_fixture() -> None:
             tone = (np.sin(samples * 2 * np.pi * 220 / 24_000) * 1200).astype("<i2")
             return SpeechAudio(tone.tobytes(), 24_000)
 
-    client_duplex.LocalVoiceEngine.readiness = lambda self: None
+    client_duplex.LocalVoiceEngine.readiness = lambda self: _voice_needs["code"]
     client_duplex.LocalVoiceEngine.build = lambda self: EngineParts(Listen(), Speak(), LoudIsSpeech(), TurnEnds())
 
     # A chat the spec named sees images: its spoken turns carry the shared still, described synthetically.
@@ -1714,7 +1760,7 @@ def _s3_stream(text: str, config: dict):
         if "viewport" in text:
             steps = [
                 ("browser_viewport", {"preset": "phone"}, lambda: (
-                    "The page now shows at phone size: 390×844 at 3× scale, as a touch screen. "
+                    "The page now shows at phone size: 390×844, as a touch screen. "
                     "Observe the page again before acting on it.", [])),
                 ("browser_screenshot", {"full_page": False}, lambda: (
                     "Screenshot of http://localhost:5173/signup (what's on screen, phone size at 2× scale). "
@@ -1784,7 +1830,7 @@ def _s3_resume(enabled_tools: list[str], config: dict, approved: bool, *, interr
             yield from _natural_final(call, thread, "OK, I won't open localhost:5173.", "s3-denied")
             return
         steps = [("browser_screenshot", {"full_page": False}, lambda: (
-            "Screenshot of http://localhost:5173/signup (what's on screen, 1280×800 at 1× scale). "
+            "Screenshot of http://localhost:5173/signup (what's on screen, 1280×800 at 2× scale). "
             "Password and card fields are covered. Saved to this chat's files and shown to the person.",
             _s3_media(thread, _s3_page_picture(1280, 800))))]
         yield from _s3_steps(thread, identity, steps)
@@ -2998,10 +3044,10 @@ def _sb5_card() -> dict:
     from row_bot.tools.browser_tool import _sandbox_approval
 
     view = {"action_label": "Send an email", "question": "", "questions": [],
-            "summary": "Reply to Ana Ortiz: \u201cYour order ships on Friday.\u201d"}
+            "reason": "Reply to Ana Ortiz: \u201cYour order ships on Friday.\u201d"}
     # As person_approval asks it: only the person answers, bound to this card.
     return {**_sandbox_approval(SimpleNamespace(name="Caf\u00e9 demo"), view), "person_only": True,
-            "binding": "box-0a1b2c3d:appr-1:" + "n" * 32}
+            "binding": "b" * 64}
 
 
 # The sandbox row's own Bring in and "Use in my Row-Bot" (X2) and a busy Save (L3-4): a sandbox shown running
@@ -4717,7 +4763,7 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
         thread = call["conversation_id"]
         identity = f"voice-work:{call['generation_id']}"
         delete = "delete" in text.lower()
-        tool = "workspace_file_delete" if delete else "workspace_move_file"
+        tool = "workspace_delete_file" if delete else "workspace_move_file"
         args = ({"file_path": "notes/old-draft.md"} if delete
                 else {"source_path": "draft.md", "destination_path": "notes/draft.md"})
         tool_id = fixture_id(identity + ":approval-tool")
@@ -4748,10 +4794,10 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
         args = {"file_path": "notes/old-draft.md"}
         try:
             append_checkpoint_messages(thread, [AIMessage(id=fixture_id(identity + ":tool-call"), content="",
-                tool_calls=[{"id": tool_id, "name": "workspace_file_delete", "args": args}])])
-            yield "tool_call", {"tool_call_id": tool_id, "name": "workspace_file_delete", "args": args}
+                tool_calls=[{"id": tool_id, "name": "workspace_delete_file", "args": args}])])
+            yield "tool_call", {"tool_call_id": tool_id, "name": "workspace_delete_file", "args": args}
             yield "interrupt", [{"__interrupt_id": fixture_id(identity + ":approval"),
-                                 "tool": "workspace_file_delete", "label": "Delete file",
+                                 "tool": "workspace_delete_file", "label": "Delete file",
                                  "description": "Delete file: notes/old-draft.md", "args": args,
                                  "review": {"decision": "ask",
                                             "reason": "You asked to tidy the notes, not to delete any."}}]
@@ -5147,6 +5193,9 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
     if "steering fixture" in text:
         yield from steering_stream(config, stop_event=stop_event)
         return
+    if "silent wait fixture" in text:
+        yield from silent_wait_stream(config, stop_event=stop_event)
+        return
     if "cadence fixture" in text:
         yield from cadence_stream(config, stop_event=stop_event)
         return
@@ -5214,6 +5263,25 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
         yield "output_binding", {"native_message_id": native_id,
                                  "checkpoint_revision": get_latest_checkpoint_revision(thread_id)}
         yield "done", final
+    finally:
+        call["quiesced"] = True
+
+
+def silent_wait_stream(config: dict, *, stop_event=None):
+    """A local model's first wait (launch P1-6): nothing at all comes back until the spec releases it."""
+    from row_bot.threads import append_checkpoint_messages, get_latest_checkpoint_revision
+    call = predecessor._record("submit", config, "silent-wait")
+    try:
+        while not predecessor._barriers[call["barrier_id"]].wait(0.05):
+            if stop_event is not None and stop_event.is_set():
+                return
+        text = "Loaded and read; here is the answer."
+        native = fixture_id("silent-wait-final:" + call["generation_id"])
+        append_checkpoint_messages(call["conversation_id"], [AIMessage(id=native, content=text)])
+        yield "token", text
+        yield "output_binding", {"native_message_id": native,
+                                 "checkpoint_revision": get_latest_checkpoint_revision(call["conversation_id"])}
+        yield "done", text
     finally:
         call["quiesced"] = True
 
@@ -5337,16 +5405,24 @@ def advance_orchestration(conversation_id: str, action: str, x_fixture_token: st
 
 
 @app.post("/__p3_fixture/named-conversation/{title}")
-def named_conversation(title: str, pinned: bool = False, x_fixture_token: str = Header(default="")) -> dict:
+def named_conversation(title: str, pinned: bool = False, messages: int = 0,
+                       x_fixture_token: str = Header(default="")) -> dict:
     """One ordinary conversation with a test-owned title, found by name in the sidebar. Pinned, it is the
-    newest pin, so it leads every recent list whatever other specs pinned before it."""
+    newest pin, so it leads every recent list whatever other specs pinned before it. ``messages`` gives it
+    that many, a question and an answer in turn, each named by its number."""
     predecessor._authorize(x_fixture_token)
     import re
     from row_bot import threads
 
-    if not re.fullmatch(r"[A-Za-z0-9 -]{1,60}", title):
-        raise HTTPException(status_code=422, detail="Invalid synthetic title")
+    if not re.fullmatch(r"[A-Za-z0-9 -]{1,60}", title) or not 0 <= messages <= 400:
+        raise HTTPException(status_code=422, detail="Invalid synthetic conversation")
     conversation_id = threads.create_thread(title, name_source="manual", seed_default_skills=False)
+    if messages:
+        words = "A line about the plan for the day, long enough to wrap on a phone. " * 3
+        threads.append_checkpoint_messages(conversation_id, [
+            (AIMessage if index % 2 else HumanMessage)(id=f"{conversation_id}-{index}", content=f"Message {index}. {words}")
+            for index in range(messages)
+        ])
     if pinned:
         threads.pin_thread(conversation_id)
     return {"conversation_id": conversation_id}
@@ -6152,10 +6228,11 @@ def p4_document_processing(x_fixture_token: str = Header(default="")) -> dict:
             return [[1.0] + [0.0] * 1535 for _ in texts]
         def embed_query(self, text):
             return [1.0] + [0.0] * 1535
+    _processing_fixture['model'] = SyntheticEmbeddings()
     @contextmanager
     def embedding(capture, *, validate):
         validate()
-        yield embedding_providers._CapturedEmbeddings(SyntheticEmbeddings(), validate)
+        yield embedding_providers._CapturedEmbeddings(_processing_fixture['model'], validate)
     @contextmanager
     def chat(capture, *, validate, usage_purpose='', usage_thread_id=''):
         # The real owner's signature: the usage-ledger tags (B1) are accepted and unused.
@@ -6194,7 +6271,8 @@ def p4_document_processing(x_fixture_token: str = Header(default="")) -> dict:
         pending = 0 if readiness['ready'] else sum(len(batch) for batch in knowledge_graph._projection_source_batches(connection, 50))
     finally:
         connection.close()
-    return {'conversation_id': identifier, 'pending_knowledge_embeddings': pending}
+    return {'conversation_id': identifier, 'pending_knowledge_embeddings': pending,
+        'person_saved': knowledge_graph.find_by_subject(None, 'User') is not None}
 
 
 @app.get("/__p4_fixture/document-processing")
@@ -6218,7 +6296,19 @@ def p4_document_processing_run(batch_id: str, x_fixture_token: str = Header(defa
             break
         supervisor._process_job(job)
     supervisor._finalize_ready_batches()
+    # The index as the run left it (a search would rebuild one that isn't ready), read as memory search reads it:
+    # the memory specs leave a fake semantic_search in this server.
+    from row_bot import knowledge_graph
+    model = knowledge_graph._get_embedding_model
+    knowledge_graph._get_embedding_model = lambda **_kwargs: _processing_fixture['model']
+    try:
+        found = {entity['id'] for entity in knowledge_graph._search_vector_generation(
+            'Synthetic', 1000, 0.5, for_auto_recall=False)} if knowledge_graph.memory_vector_status()['ready'] else set()
+    finally:
+        knowledge_graph._get_embedding_model = model
     return {'status': owner.get_batch(batch_id).status,
+        'not_searchable': [entity['subject'] for entity in knowledge_graph.list_entities(limit=1000)
+                           if entity['id'] not in found],
         'embedding_inputs': _processing_fixture.get('embedding_inputs', []),
         'jobs': [job.status for job in owner.list_jobs(batch_id)],
         **p4_document_processing_state(x_fixture_token)}
@@ -6290,7 +6380,7 @@ def p4_runtime_installation(x_fixture_token: str = Header(default="")) -> dict:
         return requirements.make_archive_runtime_plan(runtime_id, version='1.2.3',
             url='https://example.invalid/node.zip', sha256=hashlib.sha256(data).hexdigest(),
             size_bytes=len(data), asset_name='node.zip', executable_candidates=('node.exe',))
-    def download(url, destination, progress=None, *, validate=lambda: None):
+    def download(url, destination, progress=None, *, validate=lambda: None, **_options):
         validate()
         import tempfile
         if (not destination.resolve().is_relative_to(Path(tempfile.gettempdir()).resolve())
@@ -6844,6 +6934,15 @@ def _p10_install_fakes() -> None:
     model_catalog._provider_status_by_id = first_run_statuses
 
 
+def _swap_in(path: Path, text: str) -> None:
+    """Write a settings file in one step, as Row-Bot does: an open page may be reading it."""
+    from row_bot import file_replace
+
+    part = path.with_name(path.name + ".fixture")
+    part.write_text(text, encoding="utf-8")
+    file_replace.replace(part, path)
+
+
 @app.post("/__p10_fixture/first-run/{action}")
 def p10_first_run(action: str, runtime: str = "", models: str = "", test: str = "",
                   x_fixture_token: str = Header(default="")) -> dict:
@@ -6879,12 +6978,12 @@ def p10_first_run(action: str, runtime: str = "", models: str = "", test: str = 
         config = json.loads(app_config.read_text(encoding="utf-8")) if app_config.exists() else {}
         config.update({"setup_complete": False, "onboarding_version": 4,
                        "onboarding_completed_steps": [], "onboarding_skipped_steps": []})
-        app_config.write_text(json.dumps(config), encoding="utf-8")
+        _swap_in(app_config, json.dumps(config))
     elif action == "restore":
         backup = _p10_state["backup"] or {}
         for path, key in ((settings, "settings"), (app_config, "app_config"), *((p, k) for k, p in kept.items())):
             if backup.get(key) is not None:
-                path.write_text(backup[key], encoding="utf-8")
+                _swap_in(path, backup[key])
             elif key in kept and path.exists() and backup:
                 path.unlink()
         restored = json.loads(settings.read_text(encoding="utf-8")).get("model", "") if settings.exists() else ""
@@ -7286,6 +7385,22 @@ def a7_place(place: str, x_fixture_token: str = Header(default="")) -> dict:
     _a7_place = None if place == "this_computer" else {
         "kind": place, "host_name": host.name if host else None}
     return {"place": place}
+
+
+# ── P0-2 (launch): Row-Bot in its own Docker container ──────────────────────
+# "on" marks this process as the official container (ROW_BOT_CONTAINERIZED=1), so the handshake
+# says "docker" and setup looks on the computer that runs Docker; "off" puts it back. A page reads
+# it at its next handshake. Found servers stay E1's fakes: nothing is asked.
+@app.post("/__docker_fixture/container/{state}")
+def docker_container(state: str, x_fixture_token: str = Header(default="")) -> dict:
+    predecessor._authorize(x_fixture_token)
+    if state == "on":
+        os.environ["ROW_BOT_CONTAINERIZED"] = "1"
+    elif state == "off":
+        os.environ.pop("ROW_BOT_CONTAINERIZED", None)
+    else:
+        raise HTTPException(status_code=422, detail="Unknown container state")
+    return {"container": state == "on"}
 
 
 # ── R1 (Railway): another known host ───────────────────────────────────────
@@ -7813,12 +7928,12 @@ def main() -> None:
             audio.writeframes(b'\0\0' * 1600)
         return SynthesizedSpeech(output.getvalue(), "audio/wav")
     def speech_input_status_fixture(mode):
-        return VoiceProviderStatus("fixture", "Fixture speech", True)
+        missing = _voice_needs["code"] == "whisper_model_missing"
+        return VoiceProviderStatus("fixture", "Fixture speech", not missing,
+                                   unavailable_code="whisper_model_missing")
     synthetic_speech = SimpleNamespace(voice_service=voice, transcribe=transcribe_fixture,
                                        synthesize=synthesize_fixture,
-                                       speech_input_status=speech_input_status_fixture,
-                                       # No ffmpeg: Show Row-Bot how's narration says why it can't run.
-                                       ffmpeg_command=lambda: None)
+                                       speech_input_status=speech_input_status_fixture)
     browser_local.get_browser_local_voice_service = lambda: synthetic_speech
     # The synthetic voice stands in for Kokoro, so Read aloud is ready (the plain "Read aloud" label).
     from row_bot.application import read_aloud
@@ -8594,7 +8709,14 @@ def l1a_learning(action: str, x_fixture_token: str = Header(default="")) -> dict
                 store.set_chat_opt_out(thread, False)
             store.delete_all()
         for leftover in (learning.store_path(), learning.settings_path()):
-            leftover.unlink(missing_ok=True)
+            for attempt in range(20):
+                try:
+                    leftover.unlink(missing_ok=True)
+                    break
+                except PermissionError:  # Windows: the page's last read still has it open
+                    if attempt == 19:
+                        raise
+                    _time.sleep(0.1)
         from row_bot.learning.training import downloads as _downloads
         _downloads._downloads = None
         from row_bot.application import client_learning
@@ -9066,6 +9188,9 @@ def l4b_learning(action: str, x_fixture_token: str = Header(default="")) -> dict
     predecessor._authorize(x_fixture_token)
     if action == "on":
         write_learning_settings({"experimental": True})
+        from row_bot import learning
+
+        learning.ensure_store()  # this spec may be the first to run
     elif action == "practised":
         _l4b_night()
     elif action == "question":
@@ -9477,20 +9602,21 @@ def l2x_learning(action: str, name: str = "", x_fixture_token: str = Header(defa
     predecessor._authorize(x_fixture_token)
     from dataclasses import replace as _replace
 
-    from row_bot.learning.training import hardware, lockfile, releases, server_files
+    from row_bot.learning.training import hardware, lockfile, recipes, releases, server_files
 
     patched = (("hardware", "check", hardware), ("hardware", "peek", hardware),
                ("hardware", "gpu_memory", hardware), ("hardware", "memory_free_for_training", hardware),
+               ("hardware", "TIERS", hardware), ("recipes", "this_system", recipes),
                ("lockfile", "tools_platform", lockfile), ("server_files", "status", server_files))
     if action == "restore":
+        while _l2x_models:
+            owner, attribute, original = _l2x_models.pop()
+            setattr(owner, attribute, original)
         for module, attribute, owner in patched:
             original = _l2x.pop(f"{module}.{attribute}", None)
             if original is not None:
                 setattr(owner, attribute, original)
         _l2x.clear()
-        while _l2x_models:
-            owner, attribute, original = _l2x_models.pop()
-            setattr(owner, attribute, original)
         hardware.forget_memory_reading()
         from row_bot.learning import runner as runner_module
         from row_bot.learning import versions as learning_versions
@@ -9498,8 +9624,15 @@ def l2x_learning(action: str, name: str = "", x_fixture_token: str = Header(defa
         runner_module.forget_card_room()
         learning_versions._needs_path(None).unlink(missing_ok=True)  # O124's dismissed offer, among others
         return {"action": action}
-    for module, attribute, owner in patched:
-        _l2x.setdefault(f"{module}.{attribute}", getattr(owner, attribute))
+    if not _l2x:
+        # The fixture's computer runs Windows wherever the spec runs: only Windows has measured memory needs
+        # (O105), and a tier takes its need from the system the server started on.
+        for module, attribute, owner in patched:
+            _l2x[f"{module}.{attribute}"] = getattr(owner, attribute)
+        recipes.this_system = lambda platform=None: "windows"
+        hardware.TIERS = tuple(
+            _replace(tier, system_memory_mib=recipes.load(tier.id).system_memory_need()) if tier.certified else tier
+            for tier in hardware.TIERS)
     if action == "two-models":  # O112, O124: a stand-in smaller model beside the 9B (before "card")
         from row_bot.learning.training import weights
         from tests.fixtures.learning import stand_in_small_model
@@ -9517,7 +9650,6 @@ def l2x_learning(action: str, name: str = "", x_fixture_token: str = Header(defa
         # computer whose memory can't hold even its tier) or none (no NVIDIA card: not on this computer)
         needs = sorted(tier.system_memory_mib for tier in hardware.TIERS if tier.certified and tier.system_memory_mib)
         # 5090-short: room for the smallest tier only (the next one would offer a larger model).
-        # Looked up only for the cards that need it: an OS with fewer measured tiers has fewer needs.
         limit = needs[1] - 1024 if name == "5090-short" else needs[0] - 3072 if name == "4080-low" else 131_072
         memory = hardware.SystemMemory(limit_mib=limit, free_mib=min(limit, 90_000) // 2)
         gpus = ([] if name == "none" else [hardware.Gpu("NVIDIA GeForce RTX 4080", 16_376, "596.08", 300)]
@@ -9700,6 +9832,9 @@ class _FixturePlanner:
 
     def counting(self) -> bool:
         return self.counts is None
+
+    def wait_for_count(self, timeout: float) -> bool:  # it counts nothing on a thread
+        return True
 
     def due(self) -> bool:
         return False
@@ -11157,6 +11292,7 @@ def b4_watch(payload: dict, x_fixture_token: str = Header(default="")) -> dict:
 def b4_reset(x_fixture_token: str = Header(default="")) -> dict:
     """Stop every watch and put their cards away; remove the workflows made from them."""
     predecessor._authorize(x_fixture_token)
+    _b4_release_live()
     from row_bot import tasks, waits
 
     waits._read_page = _b4_page
@@ -11167,6 +11303,48 @@ def b4_reset(x_fixture_token: str = Header(default="")) -> dict:
             tasks.delete_task(task["id"])
     waits._publish()
     return {"ok": True}
+
+
+# A window's live stream, held until the spec lets it go: a change made meanwhile, after the window's screens
+# read, is what its first frame must still show (the live baseline).
+_b4_live_hold: tuple[asyncio.AbstractEventLoop, asyncio.Event] | None = None
+
+
+class _B4LiveHold:
+    def __init__(self, inner) -> None:
+        self.inner = inner
+
+    async def __call__(self, scope, receive, send) -> None:
+        hold = _b4_live_hold
+        if hold is not None and scope["type"] == "http" and scope["path"] in {"/api/v1/live", "/api/v1/live/poll"}:
+            await hold[1].wait()
+        await self.inner(scope, receive, send)
+
+
+app.add_middleware(_B4LiveHold)
+
+
+@app.post("/__b4_fixture/live/hold")
+async def b4_live_hold(x_fixture_token: str = Header(default="")) -> dict:
+    """Hold every window's live stream (and long poll) before it reaches the server, until released."""
+    global _b4_live_hold
+    predecessor._authorize(x_fixture_token)
+    _b4_live_hold = (asyncio.get_running_loop(), asyncio.Event())
+    return {"ok": True}
+
+
+@app.post("/__b4_fixture/live/release")
+def b4_live_release(x_fixture_token: str = Header(default="")) -> dict:
+    predecessor._authorize(x_fixture_token)
+    _b4_release_live()
+    return {"ok": True}
+
+
+def _b4_release_live() -> None:
+    global _b4_live_hold
+    hold, _b4_live_hold = _b4_live_hold, None
+    if hold is not None:
+        hold[0].call_soon_threadsafe(hold[1].set)
 
 
 # D1 Always allow: "Run the tests always allow fixture" runs `npm test` in a fixture code folder through the
@@ -11417,7 +11595,7 @@ def l31_downloads(state: str, x_fixture_token: str = Header(default="")) -> dict
                                                          "executable": "cpython-3.13.9/python.exe"}), encoding="utf-8")
     elif state != "restore":
         raise HTTPException(status_code=404, detail="Unknown state")
-    return {"state": state}
+    return {"state": state, "python_download": python_runtime.size_words()}
 
 
 if __name__ == "__main__":

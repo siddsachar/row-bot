@@ -243,7 +243,13 @@ export default function ComposerControls({
   /** The field the picker opens above in a one-line composer. */
   anchor?: RefObject<HTMLElement | null>;
 }) {
-  const state = useClientState();
+  const state = useClientState(
+    'workspace',
+    'selectedConversationId',
+    'status',
+    'handshake',
+    'conversation',
+  );
   const { controller } = useRuntime();
   const navigate = useNavigate();
   const attachHintId = useId();
@@ -1027,7 +1033,9 @@ export default function ComposerControls({
                     <Sparkles size={16} aria-hidden />
                     <span className="menu-item-label">Skills…</span>
                     <span className="menu-item-meta">
-                      {composer?.active_skills.length} active
+                      {composer?.active_skills.length
+                        ? `${composer.active_skills.length} on`
+                        : 'None on'}
                     </span>
                   </>,
                 )}

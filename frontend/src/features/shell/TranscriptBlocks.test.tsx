@@ -3,19 +3,20 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import type { TranscriptRow } from '../../api/types';
 import { publicBlockText, TranscriptBlocks } from './TranscriptBlocks';
 
-const { download, attachmentThumbnail, overlayOpen, runtime } = vi.hoisted(
-  () => {
+const { download, mediaAddress, attachmentThumbnail, overlayOpen, runtime } =
+  vi.hoisted(() => {
     const download = vi.fn();
+    const mediaAddress = vi.fn();
     const attachmentThumbnail = vi.fn();
     return {
       download,
+      mediaAddress,
       attachmentThumbnail,
       overlayOpen: vi.fn(),
       // One controller for the window, as the app has.
-      runtime: { controller: { download, attachmentThumbnail } },
+      runtime: { controller: { download, mediaAddress, attachmentThumbnail } },
     };
-  },
-);
+  });
 vi.mock('../../runtime', () => ({
   useRuntime: () => runtime,
   useOptionalRuntime: () => runtime,
@@ -32,6 +33,7 @@ vi.mock('../../ui/overlays', () => ({
 
 beforeEach(() => {
   download.mockReset();
+  mediaAddress.mockReset();
   attachmentThumbnail.mockReset();
   overlayOpen.mockReset();
   vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(
@@ -88,9 +90,7 @@ it('renders canonical Markdown and returns only represented public text', () => 
 });
 
 it('renders a durable attachment chip and authenticated local media preview', async () => {
-  vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:attachment');
-  vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
-  download.mockResolvedValue(new Blob(['fixture'], { type: 'audio/wav' }));
+  mediaAddress.mockResolvedValue('/media/attachment-a');
   const blocks: TranscriptRow['blocks'] = [
     {
       id: 'attachment:fixture',
@@ -110,7 +110,7 @@ it('renders a durable attachment chip and authenticated local media preview', as
   expect(
     await screen.findByRole('group', { name: 'fixture.wav' }),
   ).toBeVisible();
-  expect(download).toHaveBeenCalledWith(
+  expect(mediaAddress).toHaveBeenCalledWith(
     'conversation-a:attachment-a',
     expect.any(AbortSignal),
   );
@@ -159,8 +159,15 @@ it('shows an attached picture from its thumbnail and reads the whole file only w
     },
   ];
 
-  render(<TranscriptBlocks blocks={blocks} />);
+  const { container } = render(<TranscriptBlocks blocks={blocks} />);
 
+  // It keeps its waiting place until the picture has loaded.
+  await vi.waitFor(() =>
+    expect(container.querySelector('img[hidden]')).not.toBeNull(),
+  );
+  expect(screen.getByRole('status')).toHaveTextContent('Loading photo.jpg…');
+  expect(screen.queryByRole('img', { name: 'photo.jpg' })).toBeNull();
+  fireEvent.load(container.querySelector('img[hidden]')!);
   expect(await screen.findByRole('img', { name: 'photo.jpg' })).toHaveAttribute(
     'src',
     'blob:thumbnail',

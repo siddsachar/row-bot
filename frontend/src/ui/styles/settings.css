@@ -629,8 +629,9 @@
 @media (prefers-reduced-motion: reduce) {
   .settings-page-content [data-search-hit='true'] {
     animation: none;
+    /* Inside, as the glow's ring: a clipped surface cuts off one outside. */
     outline: 2px solid var(--accent-solid);
-    outline-offset: 4px;
+    outline-offset: -2px;
   }
 }
 
@@ -2461,6 +2462,10 @@
   gap: 6px 10px;
   margin: 0;
 }
+/* The tick stays beside its sentence; the link goes under it when there's no room. */
+.document-added > span {
+  max-width: calc(100% - 25px);
+}
 .document-added > svg {
   flex: none;
   color: var(--status-success-text);
@@ -3388,6 +3393,11 @@
 .settings-row-open:hover {
   background: var(--surface-hover);
 }
+/* As a link (to another page), it reads as the same row, not underlined text. */
+a.settings-row-open,
+a.settings-row-open:hover {
+  text-decoration: none;
+}
 .settings-row-open .settings-row-help {
   display: block;
 }
@@ -3592,6 +3602,103 @@
 }
 .computer-use-steps .access-step > .settings-help {
   margin: 0;
+}
+/* A Mac's two permissions: a list that ticks itself (CU-MAC-GRANTS). */
+.mac-permissions-step {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.mac-permissions-step > .settings-help {
+  margin: 0;
+}
+.mac-permissions {
+  display: grid;
+  gap: 6px;
+}
+.mac-permissions-count {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--text-12);
+  font-variant-numeric: tabular-nums;
+}
+.mac-permissions > ul {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--border-hairline);
+  border-radius: 10px;
+  background: var(--surface);
+}
+.mac-permissions li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px 10px;
+  min-height: 44px;
+  padding: 6px 8px 6px 12px;
+}
+/* A row's button stays on its first line; what it says goes on a line of its own. */
+.mac-permissions .settings-inline-action {
+  display: contents;
+}
+.mac-permissions li > *,
+.mac-permissions .settings-inline-action > button:first-child {
+  grid-row: 1;
+}
+.mac-permissions .settings-inline-action > :not(:first-child) {
+  grid-column: 2 / -1;
+  justify-self: start;
+}
+.mac-permissions li + li {
+  border-top: 1px solid var(--border-hairline);
+}
+.mac-permission-on {
+  color: var(--status-success-text);
+}
+.mac-permission-off {
+  color: var(--text-muted);
+}
+.mac-permission-words {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+.mac-permission-words > strong {
+  color: var(--text-primary);
+  font-size: var(--text-14);
+  font-weight: var(--weight-medium);
+}
+.mac-permission-words > small {
+  color: var(--text-secondary);
+  font-size: var(--text-12);
+}
+.mac-permissions-restart {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+}
+.mac-permissions-restart > .settings-help {
+  margin: 0;
+}
+.mac-permissions-app {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 8px 12px;
+  padding-top: 8px;
+}
+.mac-permissions-app > img {
+  border-radius: 9px;
+}
+.mac-permissions-app > .settings-help {
+  margin: 0;
+}
+.mac-permissions-app > .settings-inline-action,
+.mac-permissions-app > button {
+  grid-column: 2;
+  justify-self: start;
 }
 .access-step > h4 {
   margin: 1px 0 0;
@@ -3953,9 +4060,22 @@
 .connect-step-body > p {
   margin: 2px 0 0;
 }
+.connect-step-link {
+  justify-self: start;
+}
 .connect-step-body a svg {
   margin-inline-start: 3px;
   vertical-align: -1px;
+}
+.connect-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  color: var(--text-secondary);
+  font-size: var(--text-13);
+}
+.connect-check > input {
+  margin-top: 3px;
 }
 .connect-copy {
   display: flex;
@@ -4030,12 +4150,9 @@
 .settings-pane-status:empty {
   display: none;
 }
+/* Runs like a sentence, so a long part wraps on a phone without leaving its dot or a "·" alone on a line. */
 .settings-pane-title .settings-status-line,
 .settings-status-line {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 8px;
   margin: 8px 0 0;
   color: var(--text-secondary);
   font-size: var(--text-12);
@@ -4046,6 +4163,14 @@
   color: inherit;
   font-size: inherit;
   line-height: inherit;
+}
+.settings-status-line .status-indicator {
+  display: inline;
+}
+.settings-status-line .status-indicator-dot {
+  display: inline-block;
+  margin-inline-end: 7px;
+  vertical-align: 1px;
 }
 .settings-status-sep {
   color: var(--text-muted);
@@ -4667,11 +4792,73 @@
   line-height: var(--leading-12);
   text-align: end;
 }
+.settings-download-progress {
+  display: grid;
+  gap: 4px;
+  width: 200px;
+  max-width: 100%;
+}
+/* Beside a model's name there is less room. */
+.voice-speech-model-actions .settings-download-progress {
+  width: 108px;
+}
+.settings-download-progress progress {
+  width: 100%;
+  height: 6px;
+}
 .settings-inline-action > [role='alert'] {
   color: var(--status-danger-text);
 }
 .settings-inline-action.is-link {
   display: inline;
+}
+/* Under its label on a narrow page, the button and its message start at the left. */
+@container settings-page (max-width: 560px) {
+  .settings-row:not([data-layout='inline'])
+    > .settings-row-control
+    > .settings-inline-action {
+    justify-content: flex-start;
+  }
+  .settings-row:not([data-layout='inline'])
+    > .settings-row-control
+    > .settings-inline-action
+    > p {
+    text-align: start;
+  }
+}
+/* Beside its label, an action's message takes its own line under the row: in the action's column, a long
+   one left the description no width (N31). A row with several controls keeps its description this share. */
+@container settings-page (min-width: 560.02px) {
+  .settings-row:not([data-layout='stacked']):has(
+      > .settings-row-control :is([role='alert'], p[role='status'])
+    ) {
+    grid-template-columns: minmax(45%, 1fr) auto;
+  }
+  .settings-row[data-icon='true']:not([data-layout='stacked']):has(
+      > .settings-row-control :is([role='alert'], p[role='status'])
+    ) {
+    grid-template-columns: 32px minmax(45%, 1fr) auto;
+  }
+  .settings-row:not([data-layout='stacked'])
+    > .settings-row-control:has(> .settings-inline-action:only-child > p),
+  .settings-row:not([data-layout='stacked'])
+    > .settings-row-control
+    > .settings-inline-action:only-child:has(> p) {
+    display: contents;
+  }
+  .settings-row:not([data-layout='stacked'])
+    > .settings-row-control
+    > .settings-inline-action:only-child
+    > p {
+    grid-column: 1 / -1;
+    text-align: start;
+  }
+  .settings-row[data-icon='true']:not([data-layout='stacked'])
+    > .settings-row-control
+    > .settings-inline-action:only-child
+    > p {
+    grid-column: 2 / -1;
+  }
 }
 .settings-page-alert {
   margin: 0;
@@ -5030,6 +5217,13 @@
   padding: 12px 16px;
   border-radius: 0;
 }
+.settings-page-content .document-processing > .button {
+  justify-self: start;
+}
+.settings-page-content .document-processing .settings-row.settings-row {
+  padding: 0;
+  border: 0;
+}
 .settings-page-content .document-processing > h3 {
   margin: 0;
   font-size: var(--text-14);
@@ -5065,6 +5259,10 @@
   margin: 0;
   font-size: 13px;
   line-height: 18px;
+}
+.settings-page-content .empty-state > .button {
+  margin-top: 8px;
+  border-radius: var(--radius-control);
 }
 /* A new skill's name, made from its display name (audit, Skills). */
 .skill-name-line {
@@ -5130,6 +5328,31 @@
   color: var(--text-secondary);
   font-size: var(--type-size-metadata);
   white-space: normal;
+}
+
+/* A document's details: its note, then label–value pairs in the card's small text (S5 review). */
+.settings-page-content .settings-document-detail {
+  display: grid;
+  gap: 4px;
+  padding: 2px 0 4px;
+  color: var(--text-secondary);
+  font-size: var(--type-size-metadata);
+}
+.settings-page-content .settings-document-detail p {
+  margin: 0;
+}
+.settings-page-content .settings-document-detail dl {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+  margin: 0;
+}
+.settings-page-content .settings-document-detail dt {
+  color: var(--text-muted);
+}
+.settings-page-content .settings-document-detail dd {
+  margin: 0 12px 0 0;
+  color: var(--text-primary);
 }
 
 /* Models (B229): the four jobs share one row; the catalog lists below. */
@@ -5511,6 +5734,20 @@ button.settings-mcp-server-name:hover {
 .settings-account-confirm > p {
   margin: 0;
 }
+/* Where Row-Bot's access is taken away at the service itself (H1). */
+.settings-account-revoke {
+  color: var(--text-secondary);
+}
+.settings-account-revoke a svg {
+  margin-inline-start: 3px;
+  vertical-align: -1px;
+}
+/* On a phone an account's confirmation and messages use the row's full width (H1). */
+@media (max-width: 767px) {
+  .settings-account-row[data-icon='true'] > .settings-row-extra {
+    grid-column: 1 / -1;
+  }
+}
 /* A custom endpoint's private address on a hosted server: the owner's OK (H16). */
 .settings-endpoint-ask {
   display: grid;
@@ -5556,6 +5793,11 @@ button.settings-mcp-server-name:hover {
 .settings-account-guide .connect-sheet {
   padding: 4px 16px 16px 62px;
 }
+/* A field to fill in a set-up guide reads as editable, not as the near-identical
+   disabled grey of the sunken surface. */
+.connect-sheet .input:not(:disabled) {
+  background: var(--surface-raised);
+}
 /* A chat app's connect steps in their card (audit #8): one step per
    hairline-divided block, its control in place. */
 .settings-channel-connect .connect-sheet {
@@ -5573,6 +5815,34 @@ button.settings-mcp-server-name:hover {
 .settings-channel-line {
   margin: 0;
   padding: 12px 16px;
+}
+/* What a channel carries: a sentence under its heading, not a right-hand note. */
+.settings-channel-connect .settings-group-head > p {
+  flex-basis: 100%;
+  text-align: start;
+}
+/* A saved field's or a save's status: small, with its icon (S1). */
+.settings-field-status {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--text-12);
+  line-height: var(--leading-12);
+}
+.settings-field-status > svg {
+  flex: none;
+  margin-top: 1px;
+}
+.settings-field-status[data-tone='success'] > svg {
+  color: var(--status-success-text);
+}
+.settings-field-status[data-tone='warning'] > svg {
+  color: var(--status-warning-text);
+}
+.settings-field-status[data-tone='danger'] > svg {
+  color: var(--status-danger-text);
 }
 .settings-account-guide .connect-steps > li + li {
   padding-top: 10px;
@@ -6255,6 +6525,12 @@ ul.sandbox-items-said {
   border: 1px solid var(--border-hairline);
   border-radius: var(--radius-card);
   background: var(--surface-raised);
+}
+/* Add's list of ways is its own card: one border, not a box in a box. */
+.local-model-settings-add:has(> .local-ways) {
+  padding: 0;
+  border: 0;
+  background: none;
 }
 
 /* Appearance: a colour dot in each Colour theme option. */

@@ -128,6 +128,54 @@ it('turns numbered links into source chips with the domain and autolinks bare UR
   ).toHaveAttribute('href', 'https://example.test/notes');
 });
 
+it.each([
+  // A named link keeps its own brackets, and only those.
+  [
+    'An [ISBN](https://en.wikipedia.org/wiki/ISBN_(identifier)) names a book.',
+    ['https://en.wikipedia.org/wiki/ISBN_(identifier)'],
+    'An ISBN names a book.',
+  ],
+  [
+    '[Tea](https://a.test/Tea_(drink)_(hot)#uses) (see [x](https://a.test/c))',
+    ['https://a.test/Tea_(drink)_(hot)#uses', 'https://a.test/c'],
+    'Tea (see x)',
+  ],
+  [
+    'Books need one [1](https://a.test/ISBN_(identifier)).',
+    ['https://a.test/ISBN_(identifier)'],
+    'Books need one 1a.test.',
+  ],
+  // A bare address too.
+  [
+    'See https://a.test/wiki/ISBN_(identifier).',
+    ['https://a.test/wiki/ISBN_(identifier)'],
+    'See a.test/wiki/ISBN_(identifier).',
+  ],
+  [
+    '(https://a.test/c) (https://a.test/ISBN_(identifier))',
+    ['https://a.test/c', 'https://a.test/ISBN_(identifier)'],
+    '(a.test/c) (a.test/ISBN_(identifier))',
+  ],
+  // An unclosed bracket is not the address's.
+  ['https://a.test/c(see', ['https://a.test/c'], 'a.test/c(see'],
+])('ends a link at its own last bracket: %s', (text, hrefs, shown) => {
+  const { container } = render(<SafeMarkdown text={text} />);
+  expect(
+    screen.getAllByRole('link').map((link) => link.getAttribute('href')),
+  ).toEqual(hrefs);
+  expect(container).toHaveTextContent(shown, { normalizeWhitespace: true });
+  expect(container.textContent).toBe(shown);
+});
+
+it.each([
+  ['a link', `[x](https://a.test/${'(b'.repeat(20_000)}`],
+  ['a link of closed brackets', `[x](https://a.test/${'(b)'.repeat(20_000)}`],
+  ['a bare address', `https://a.test/(${'b.'.repeat(20_000)}`],
+])('reads %s that never closes without stalling', (_name, text) => {
+  const { container } = render(<SafeMarkdown text={text} />);
+  expect(container).toHaveTextContent('a.test');
+});
+
 it('copies a table as CSV with markup removed and fields quoted', async () => {
   const copyText = vi.fn().mockResolvedValue(true);
   render(
@@ -138,6 +186,7 @@ it('copies a table as CSV with markup removed and fields quoted', async () => {
         '| --- | --- |',
         '| **Mixedbread** | fast, small |',
         '| `bge-m3` | "multilingual" |',
+        '| [ISBN](https://a.test/ISBN_(identifier)) | book |',
       ].join('\n')}
     />,
   );
@@ -145,7 +194,7 @@ it('copies a table as CSV with markup removed and fields quoted', async () => {
     fireEvent.click(screen.getByRole('button', { name: 'Copy as CSV' })),
   );
   expect(copyText).toHaveBeenCalledExactlyOnceWith(
-    'Model,Note\r\nMixedbread,"fast, small"\r\nbge-m3,"""multilingual"""',
+    'Model,Note\r\nMixedbread,"fast, small"\r\nbge-m3,"""multilingual"""\r\nISBN,book',
   );
   expect(screen.getByRole('status')).toHaveTextContent('Table copied as CSV.');
 });
@@ -250,4 +299,15 @@ it('keeps a numbered list and a bullet list that follow each other apart', () =>
     'OL',
     'UL',
   ]);
+});
+
+it('shows a bold link’s words in bold, never their asterisks', () => {
+  const { container } = render(
+    <SafeMarkdown text="Made [**plot-test**](http://127.0.0.1:51234/app-v2/), [the `box` one](https://example.test/a) and [**Home**](/?tab=today)." />,
+  );
+  const link = screen.getByRole('link', { name: 'plot-test' });
+  expect(link).toHaveAttribute('href', 'http://127.0.0.1:51234/app-v2/');
+  expect(within(link).getByText('plot-test').tagName).toBe('STRONG');
+  expect(screen.getByRole('link', { name: 'the box one' })).toBeVisible();
+  expect(container).toHaveTextContent('Made plot-test, the box one and Home.');
 });

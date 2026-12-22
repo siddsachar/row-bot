@@ -1,7 +1,66 @@
 {
+  "$defs": {
+    "LiveBaseline": {
+      "additionalProperties": false,
+      "description": "The live revisions as the window signed in, before any of its screens read.",
+      "properties": {
+        "revision": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "title": "Revision",
+          "type": "integer"
+        },
+        "topics": {
+          "additionalProperties": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxProperties": 16,
+          "propertyNames": {
+            "enum": [
+              "conversations",
+              "runs",
+              "approvals",
+              "helpers",
+              "processes",
+              "monitor",
+              "models",
+              "notices",
+              "learning",
+              "proactive",
+              "skill_offers",
+              "waits",
+              "appearance",
+              "links"
+            ]
+          },
+          "title": "Topics",
+          "type": "object"
+        }
+      },
+      "required": [
+        "revision",
+        "topics"
+      ],
+      "title": "LiveBaseline",
+      "type": "object"
+    }
+  },
   "additionalProperties": false,
-  "description": "Which background state changed (B407): topic names and revisions only, never content.\n\nData of an app-wide live stream `live` frame, and a long poll's answer. A\nclient reads a topic again through its own API when its revision moves\non, and every topic when the epoch (the server process) changes.",
+  "description": "Which background state changed (B407): topic names and revisions only, never content.\n\nData of an app-wide live stream `live` frame, and a long poll's answer. A\nclient reads a topic again through its own API when its revision moves\non, and every topic when the epoch (the server process) changes.\n`baseline` comes only when asked for (`?baseline=1`), on a stream's first\nframe and a first poll: the topics that moved on since it changed while\nthe window's screens were reading.",
   "properties": {
+    "baseline": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/LiveBaseline"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
     "epoch": {
       "maxLength": 128,
       "minLength": 1,
@@ -36,7 +95,8 @@
           "proactive",
           "skill_offers",
           "waits",
-          "appearance"
+          "appearance",
+          "links"
         ]
       },
       "title": "Topics",

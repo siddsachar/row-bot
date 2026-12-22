@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 import row_bot.status_checks as status_checks
+from row_bot import file_replace
 from row_bot.data_paths import get_row_bot_data_dir
 
 logger = logging.getLogger(__name__)
@@ -35,6 +36,7 @@ MODEL_JOB = "system_health_model"
 CHANNELS_JOB = "system_health_channels"
 DEFAULT_MODEL_JOB = "system_health_default_model"
 SIGN_INS_JOB = "system_health_sign_ins"
+ACCOUNT_JOB = "system_health_account"
 # The first runs wait for start-up to settle.
 _LOCAL_AFTER_START = timedelta(seconds=30)
 _NETWORK_AFTER_START = timedelta(minutes=5)
@@ -67,7 +69,7 @@ _PLACES: dict[str, tuple[str, str]] = {
     "github": ("/settings/apps/github", "GitHub"),
     "workflows": ("/?tab=workflows", "Workflows"),
     "knowledge": ("/settings/knowledge#memory-graph", "Memory"),
-    "faiss-index": ("/settings/knowledge#memory-graph", "Memory"),
+    "memory-index": ("/settings/knowledge#memory-graph", "Memory"),
     "dream-cycle": ("/settings/knowledge#dream-cycle", "Dream Cycle"),
     "tts": ("/settings/voice#read-aloud", "Read aloud"),
     "wiki-vault": ("/settings/knowledge#wiki-vault", "Wiki vault"),
@@ -155,7 +157,8 @@ def _load() -> dict[str, Any]:
     if isinstance(checks, dict):
         for check_id, value in list(checks.items())[:_MAX_CHECKS]:
             entry = _kept_entry(check_id, value)
-            if entry is not None:
+            # "FAISS Index" is Memory Index since 5.5.2: its kept row would stay beside the new one.
+            if entry is not None and check_id != "faiss-index":
                 state["checks"][check_id] = entry
     return state
 
@@ -167,7 +170,7 @@ def _save(state: dict[str, Any]) -> None:
     try:
         with os.fdopen(descriptor, "w", encoding="utf-8") as output:
             json.dump(state, output)
-        os.replace(temporary, path)
+        file_replace.replace(temporary, path)
     finally:
         Path(temporary).unlink(missing_ok=True)
 
@@ -256,7 +259,8 @@ def fix_for_check(check_id: str, entry: dict[str, Any]) -> dict[str, Any] | None
     name = entry["name"]
     if check_id.startswith("channel:"):
         channel = channel_id(check_id.removeprefix("channel:"))
-        href = f"/settings/apps/{channel}"
+        # A package's channel can have any name; one a link can't carry opens Apps.
+        href = f"/settings/apps/{channel}" if re.fullmatch(r"[A-Za-z0-9._:-]{1,120}", channel) else "/settings/apps"
         if entry["status"] == "warn" and entry["detail"] == "Stopped":
             return _fix("restart_channel", href, name, channel)
         return _fix("open", href, name)
@@ -450,6 +454,24 @@ def _recheck_sign_ins() -> None:
     checks = (status_checks.check_sign_ins,)
     results = _results(checks, network=False)
     _record(results, settled=_settled(checks, results))
+
+
+# The kept checks an account's sign-in settles, by the account (Settings › Apps' Google or X sign-in).
+_ACCOUNT_CHECKS: dict[str, tuple[str, ...]] = {
+    "google": ("check_gmail_oauth", "check_calendar_oauth"),
+    "x": ("check_x_oauth",),
+}
+
+
+def recheck_account(account: str) -> None:
+    """An account was signed in again: check its sign-ins again now, so Home and Monitor don't keep "Token
+    expired" from the check before it until the next diagnosis."""
+    if _scheduler is not None and account in _ACCOUNT_CHECKS:
+        _scheduler.add_job(_recheck_account, args=(account,), id=f"{ACCOUNT_JOB}_{account}", replace_existing=True)
+
+
+def _recheck_account(account: str) -> None:
+    _record(_results(tuple(getattr(status_checks, name) for name in _ACCOUNT_CHECKS[account]), network=True))
 
 
 def attention_problems() -> list[dict[str, str]]:

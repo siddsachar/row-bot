@@ -26,7 +26,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from row_bot import account_tokens
+from row_bot import account_tokens, file_replace
 from row_bot.data_paths import get_row_bot_data_dir
 
 logger = logging.getLogger(__name__)
@@ -163,7 +163,7 @@ def _write(accounts: list[XAccount]) -> None:
     temporary.write_text(json.dumps({"accounts": [
         {"id": account.id, "username": account.username, "name": account.name} for account in accounts]},
         indent=2), encoding="utf-8")
-    os.replace(temporary, path)
+    file_replace.replace(temporary, path)
 
 
 def _keep(account: XAccount, *, first: bool = False) -> None:

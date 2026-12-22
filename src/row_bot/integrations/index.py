@@ -23,6 +23,7 @@ import time
 from uuid import uuid4
 import zlib
 
+from row_bot import file_replace
 from row_bot.integrations import apps
 from row_bot.integrations.safe import write_atomic
 from row_bot.mcp_client import registry_signals
@@ -197,7 +198,7 @@ def build(entries: Iterable, *, captured_at: float, watermark: str, etag: str = 
                 os.fsync(stream.fileno())
             if cancelled():
                 raise ValueError("integration_search_cancelled")
-            os.replace(building, root / name)
+            file_replace.replace(building, root / name)
             value = {"schema": SCHEMA, "file": name, "apps": apps.digest(), "signals": registry_signals.digest(),
                      "captured_at": captured_at, "watermark": watermark,
                      "etag": etag, "digest": digest.hexdigest(), "count": len(by_name), "updated_at": updated_at,

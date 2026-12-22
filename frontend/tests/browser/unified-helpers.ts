@@ -5,7 +5,12 @@ import type {
   Page,
   TestInfo,
 } from '@playwright/test';
-import { expect, screenshot, writeEvidence } from './evidence';
+import {
+  blockServiceWorkers,
+  expect,
+  screenshot,
+  writeEvidence,
+} from './evidence';
 
 export type FixtureCall = {
   kind: string;
@@ -31,22 +36,7 @@ function fixtureHeaders(): Record<string, string> {
 export async function blockFixtureServiceWorkers(
   context: BrowserContext,
 ): Promise<void> {
-  await context.addInitScript(() => {
-    let workers: ServiceWorkerContainer | undefined;
-    try {
-      workers = navigator.serviceWorker;
-    } catch (error) {
-      if (!(error instanceof DOMException && error.name === 'SecurityError'))
-        throw error;
-    }
-    if (workers)
-      workers.register = async () => {
-        throw new DOMException(
-          'Fixture blocks service workers',
-          'NotAllowedError',
-        );
-      };
-  });
+  await blockServiceWorkers(context);
 }
 
 export async function fixtureState(page: Page): Promise<{
@@ -950,12 +940,13 @@ export async function headerAction(page: Page, name: string): Promise<Locator> {
     exact: true,
   });
   // The header re-renders after navigation; wait for it before choosing.
-  await expect(button.or(menu).first()).toBeVisible();
-  if (await button.isVisible()) {
-    await button.click();
-    return button;
-  }
-  await menu.click();
+  // Right after a change of width the other one may still show for a moment.
+  let used = button;
+  await expect(async () => {
+    used = (await button.isVisible()) ? button : menu;
+    await used.click({ timeout: 2000 });
+  }).toPass({ timeout: 15_000 });
+  if (used === button) return button;
   await page
     .getByRole('menuitem', {
       name: name === 'Find' ? 'Find in conversation' : name,
@@ -963,4 +954,11 @@ export async function headerAction(page: Page, name: string): Promise<Locator> {
     })
     .click();
   return menu;
+}
+
+/** Whether this browser can draw the living Buddy (a build machine's Firefox has no WebGL). */
+export function drawsBuddy(page: Page): Promise<boolean> {
+  return page.evaluate(
+    () => document.createElement('canvas').getContext('webgl2') !== null,
+  );
 }

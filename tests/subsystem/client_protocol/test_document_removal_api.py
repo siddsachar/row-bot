@@ -9,7 +9,7 @@ import pytest
 from row_bot.runtime import admissions
 from tests.subsystem.client_protocol.test_protocol_application import _client, service  # noqa: F401
 from tests.subsystem.client_protocol.test_protocol_security import bootstrap
-from tests.subsystem.knowledge_graph.test_document_removal import stack, document  # noqa: F401
+from tests.subsystem.knowledge_graph.test_document_removal import document, never_searchable, stack  # noqa: F401
 
 pytestmark = pytest.mark.subsystem
 BASE = "/api/v1/knowledge/documents"
@@ -91,3 +91,21 @@ def test_partial_receipt_and_duplicate_do_not_retry_until_explicit_same_operatio
         result = send(client, headers, retry)
         assert result.status_code == 200 and result.json()["removal"]["status"] == "complete", result.text
         assert result.json()["removal"]["removal_id"] == removal_id
+
+
+@pytest.mark.parametrize("status", ["failed", "cancelled"])
+def test_removing_a_document_that_never_reached_search_is_confirmed(service, stack, status):
+    """Its only step is leaving the list, and the answer says so: the removal used to work and be refused (T43)."""
+    _, job, _, _ = never_searchable(stack, status=status)
+    with _client(service) as client:
+        _, headers = bootstrap(client)
+        command = review(client, headers, job.id)
+        result = send(client, headers, command)
+        assert result.status_code == 200, result.text
+        assert result.json()["status"] == "completed"
+        outcome = result.json()["removal"]
+        assert (outcome["status"], outcome["removed"]) == ("complete", True)
+        assert {step["stage"]: step["status"] for step in outcome["stages"]} == {"worker": "complete", "queue": "complete"}
+        observed = client.get(BASE + "/removals/" + command["command_id"], headers=headers)
+        assert observed.status_code == 200 and observed.json()["removal"] == outcome, observed.text
+        assert all(row["id"] != job.id for row in client.get(BASE, headers=headers).json()["items"])

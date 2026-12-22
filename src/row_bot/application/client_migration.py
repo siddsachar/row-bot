@@ -10,6 +10,7 @@ from threading import RLock
 from typing import Any
 from uuid import UUID, uuid4
 
+from row_bot import file_replace
 from row_bot.application.client_platform import ClientPlatformError
 from row_bot.data_paths import get_row_bot_data_dir
 from row_bot.migration import (
@@ -78,7 +79,7 @@ def _finish_journal(command_id: str, plan_id: str, digest: str, receipt: dict[st
                    "receipt": receipt}, output)
         output.flush()
         os.fsync(output.fileno())
-    os.replace(temporary, path)
+    file_replace.replace(temporary, path)
 
 
 _OPENCLAW_FOLDERS = (".openclaw", ".clawdbot", ".moltbot")

@@ -15,7 +15,7 @@ import re
 import sqlite3
 from contextlib import closing
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Any, Protocol
 
 logger = logging.getLogger(__name__)
@@ -90,6 +90,15 @@ def _tool_ready(name: str) -> bool:
     return bool(tool is not None and registry.is_enabled(name) and tool.is_authenticated())
 
 
+def _google_working() -> bool:
+    """Google's sign-in can be read now (H1). One that has lapsed pauses the watchers reading it until the
+    person signs in again; otherwise Google's own check runs, which costs nothing while the access is fresh
+    and renews it (as the scan would) when it has run out, so a refused renewal pauses them at once."""
+    from row_bot import account_tokens
+
+    return not account_tokens.lapsed("google") and account_tokens.check_google()[0] != "expired"
+
+
 def _address(text: str) -> str:
     found = _EMAIL.search(text or "")
     return found.group(0).lower() if found else ""
@@ -106,13 +115,22 @@ def _parse_time(value: str) -> float:
     return (moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)).timestamp()
 
 
+
+def _saved_on(entity: dict[str, Any]) -> date:
+    """The local day a memory was last saved (today when it doesn't say)."""
+    try:
+        return datetime.fromtimestamp(_parse_time(str(entity.get("updated_at") or entity.get("created_at")))).date()
+    except (TypeError, ValueError):
+        return date.today()
+
+
 # --- Gmail and Google Calendar -----------------------------------------------------------------------------
 
 class GmailSource:
     name = "gmail"
 
     def available(self) -> bool:
-        return _tool_ready("gmail")
+        return _tool_ready("gmail") and _google_working()
 
     def _service(self) -> Any:
         from row_bot.tools import registry
@@ -161,7 +179,7 @@ class GoogleCalendarSource:
     name = "google_calendar"
 
     def available(self) -> bool:
-        return _tool_ready("calendar")
+        return _tool_ready("calendar") and _google_working()
 
     def _service(self) -> Any:
         from row_bot.tools import registry
@@ -203,10 +221,21 @@ class GoogleCalendarSource:
 # --- Outlook mail and calendar (Microsoft Graph) -----------------------------------------------------------
 
 def _graph(path: str, params: dict) -> list[dict]:
-    from row_bot import microsoft_account
+    """A Graph read for a watcher. A sign-in Microsoft no longer accepts is remembered as failed, so the
+    Outlook watchers pause (their tools read it as needing a new sign-in) instead of failing every pass (H1)."""
+    from row_bot import account_tokens, microsoft_account
 
-    return microsoft_account.graph("GET", path, params=params,
-                                   headers={"Prefer": 'outlook.timezone="UTC"'}).get("value") or []
+    try:
+        return microsoft_account.graph("GET", path, params=params,
+                                       headers={"Prefer": 'outlook.timezone="UTC"'}).get("value") or []
+    except microsoft_account.SignInError as error:
+        if error.code in {"revoked", "not_signed_in", "client"}:
+            account_tokens.record_check("microsoft", "expired")
+        raise
+    except microsoft_account.GraphError as error:
+        if error.status == 401:
+            account_tokens.record_check("microsoft", "expired")
+        raise
 
 
 def _graph_me() -> str:
@@ -376,29 +405,35 @@ class MemorySource:
 
         found = []
         for entity in knowledge_graph.iter_entities_snapshot():
-            try:
-                properties = json.loads(entity.get("properties") or "{}")
-            except ValueError:
-                continue
-            for field, value in (properties.items() if isinstance(properties, dict) else ()):
-                if str(field).lower() in self.FIELDS and isinstance(value, str) and value.strip():
-                    found.append(DatedMemory(str(entity["id"]), str(entity.get("subject") or ""),
-                                             str(field).lower(), value.strip()))
+            subject = str(entity.get("subject") or "")
+            found.extend(DatedMemory(str(entity["id"]), subject, field, value)
+                         for field, value in self._dates(entity).items())
         return found
 
     def value(self, entity_id: str, field: str) -> str | None:
         from row_bot import knowledge_graph
 
         entity = knowledge_graph.get_entity(entity_id)
-        if entity is None:
-            return None
+        return None if entity is None else self._dates(entity).get(field)
+
+    def _dates(self, entity: dict[str, Any]) -> dict[str, str]:
+        """An entity's dates by kind: its date properties or, with none, what its words say (said in chat, a date
+        is saved in a memory's words, not as a property)."""
+        from row_bot.proactive.dates import dates_in_text
+
         properties = entity.get("properties") or {}
         if isinstance(properties, str):
             try:
-                properties = json.loads(properties)
+                properties = json.loads(properties or "{}")
             except ValueError:
-                return None
-        return next((str(value).strip() for key, value in properties.items() if str(key).lower() == field), None)
+                return {}
+        kept = {str(field).lower(): value.strip() for field, value in
+                (properties.items() if isinstance(properties, dict) else ())
+                if str(field).lower() in self.FIELDS and isinstance(value, str) and value.strip()}
+        if kept:
+            return kept
+        subject = str(entity.get("subject") or "")
+        return dates_in_text(subject, f"{subject}. {entity.get('description') or ''}", _saved_on(entity))
 
 
 class MonitorSource:

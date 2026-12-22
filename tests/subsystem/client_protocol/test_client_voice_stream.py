@@ -9,6 +9,8 @@ from __future__ import annotations
 import json
 import struct
 import threading
+import time
+from dataclasses import replace
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -16,6 +18,7 @@ import pytest
 from langchain_core.messages import AIMessage, ToolMessage
 from starlette.websockets import WebSocketDisconnect
 
+from row_bot.voice.client_transport import DictationError
 from row_bot.voice.coordinator import VoiceSessionCoordinator
 from tests.helpers.client_platform_fakes import CheckpointCommit, ScriptedAgentStream
 from tests.helpers.voice_fakes import (
@@ -98,6 +101,24 @@ def _refused(client, ticket, *, origin="http://localhost"):
     return closed.value.code
 
 
+@pytest.mark.parametrize("missing", ["kokoro_model_missing", "whisper_model_missing"])
+def test_talk_says_what_it_needs_before_anyone_starts_it(voice, missing):
+    """5.5.2 T31: without the voice it answers in, Talk was offered as ready and could never start."""
+    def reason() -> str:
+        found = voice.client.get("/api/v1/voice/dictation/capability", headers=voice.headers).json()
+        assert found["talk_available"] is True
+        return found["talk_reason"]
+
+    voice.service.talk.engine.readiness = lambda: missing
+    assert reason() == missing
+    refused = voice.client.post(f"/api/v1/conversations/{voice.conversation}/voice/talk", headers=voice.headers,
+                                json=voice.body)
+    assert refused.status_code == 409 and refused.json()["code"] == missing
+
+    voice.service.talk.engine.readiness = lambda: None  # Installed: the same page can start it.
+    assert reason() == "available"
+
+
 def test_the_socket_needs_a_live_single_use_ticket(voice):
     started = _start(voice.client, voice.headers, voice.conversation, voice.body)
     assert _refused(voice.client, "not-a-ticket-but-long-enough") == 1008
@@ -113,6 +134,69 @@ def test_the_socket_needs_a_live_single_use_ticket(voice):
     url = f"/api/v1/conversations/{voice.conversation}/voice/talk/{handle['lease_id']}/ticket"
     identity = {"voice_session_id": handle["voice_session_id"], "server_epoch": handle["server_epoch"]}
     assert voice.client.post(url, headers=voice.headers, json=identity).status_code == 410
+
+
+def test_a_reloaded_page_starts_voice_at_once_but_never_over_a_live_session(voice):
+    started = _start(voice.client, voice.headers, voice.conversation, voice.body)
+    _, reloaded = bootstrap(voice.client)  # The same person's new page.
+    again = {**voice.body, "request_id": str(uuid4())}
+    url = f"/api/v1/conversations/{voice.conversation}/voice/talk"
+    with voice.client.websocket_connect(STREAM, headers={"Origin": "http://localhost"}) as socket:
+        socket.send_text(json.dumps({"type": "hello", "ticket": started["ticket"]}))
+        _until(socket, "ready")
+        busy = voice.client.post(url, headers=reloaded, json=again)
+        assert busy.status_code == 429 and busy.json()["code"] == "voice_session_busy"
+    # The old page went without ending voice: once its socket is gone, the new one isn't kept waiting.
+    deadline = time.monotonic() + 10
+    while (reply := voice.client.post(url, headers=reloaded, json=again)).status_code == 429:
+        assert time.monotonic() < deadline
+        time.sleep(0.5)  # Asked more often, the start's rate limit refuses it too.
+    assert reply.status_code == 200, reply.text
+
+
+def test_a_voice_socket_cut_off_while_it_ends_still_lets_go_of_voice(voice):
+    import anyio
+
+    from row_bot.voice.client_duplex import run_socket_session, session_settings
+
+    started = _start(voice.client, voice.headers, voice.conversation, voice.body)
+    redeemed = voice.service.talk.redeem(started["ticket"])
+
+    async def cut_off() -> None:
+        ready = anyio.Event()
+
+        class Link:
+            async def send_event(self, event: dict) -> None:
+                if event["type"] == "ready":
+                    ready.set()
+
+            async def send_audio(self, segment: int, pcm16: bytes) -> None:
+                pass
+
+        async def revalidate() -> None:
+            pass
+
+        async def run() -> None:
+            await run_socket_session(voice.service.talk, redeemed, link=Link(), receive=anyio.sleep_forever,
+                                     validate=lambda: None, revalidate=revalidate, settings=session_settings())
+
+        async with anyio.create_task_group() as group:
+            group.start_soon(run)
+            await ready.wait()
+            group.cancel_scope.cancel()  # Every wait in its clean-up is refused too.
+
+    anyio.run(cut_off)
+    _, reloaded = bootstrap(voice.client)  # The same person's new page.
+    _start(voice.client, reloaded, voice.conversation, {**voice.body, "request_id": str(uuid4())})
+
+
+def test_another_devices_voice_session_is_never_taken_over(voice):
+    _start(voice.client, voice.headers, voice.conversation, voice.body)
+    transport = voice.service.dictation
+    holder = transport.coordinator._dictation_lease.owner
+    other = replace(holder, client_session_id=str(uuid4()), access_binding="session:another-device:http://localhost")
+    with pytest.raises(DictationError, match="voice_session_busy"):
+        transport.start(other, request_id=str(uuid4()), validate=lambda: None)
 
 
 def test_another_origin_or_a_stopped_lease_is_refused(voice):
@@ -451,5 +535,5 @@ def test_a_model_known_not_to_see_images_is_never_sent_a_still(voice, monkeypatc
         socket.send_text(json.dumps({"type": "hello", "ticket": started["ticket"]}))
         assert _until(socket, "ready")["sees_images"] is False
         socket.send_text(json.dumps({"type": "share", "source": "screen"}))
-        assert _until(socket, "error")["code"] == "voice_share_unavailable"
+        assert _until(socket, "notice")["code"] == "voice_share_unavailable"
         _end(socket)

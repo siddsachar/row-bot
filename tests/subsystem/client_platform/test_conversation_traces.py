@@ -464,6 +464,7 @@ _INVALID_ARGUMENTS = (
     _INVALID_ARGUMENTS,
     '{"ok": false, "error": "Each question needs a header. Fix the questions and call ask_person again."}',
     "Error: ask_persn is not a valid tool, try one of [ask_person, web_search].",
+    "There is no tool named ask_persn, and nothing ran. Did you mean ask_person(questions)?",
 ])
 def test_a_call_the_model_must_send_again_is_public_as_a_quiet_correction_never_its_error(result):
     """U11: the step list showed "Error invoking tool 'ask_person' with kwargs …" and red steps."""
@@ -481,6 +482,30 @@ def test_a_call_the_model_must_send_again_is_public_as_a_quiet_correction_never_
     assert item["safe_summary"] == "" and item["content_ref"] == ""
     public = json.dumps(rows[0]["traces"])
     assert "kwargs" not in public and "Field required" not in public and "Fix the questions" not in public
+
+
+@pytest.mark.parametrize(("result", "line"), [
+    ('Open windows:\n- Notepad.exe: "notes.txt"\n- claude.exe: "Claude"\n- SnippingTool.exe: "Snipping Tool"\n'
+     'Use one with app="…" (the app\'s name, or words from its window\'s title).', "Looked at the open apps"),
+    ('Clicked at 412,88 (Edit).\nNotepad.exe · "notes.txt - Notepad" · screenshot 1280×800\nControls: [1] Edit …',
+     'Clicked "Edit" in Notepad'),
+    ('Paused 3 s while the person used the computer. Pressed Ctrl+A.\nNotepad.exe · "notes.txt" · screenshot 9×9',
+     "Paused 3 s while the person used the computer. Pressed Ctrl+A in Notepad"),
+    ("Approval: allowed by your rule: Notepad\nTyped 12 characters.\nNotepad.exe · \"notes.txt\" · screenshot 9×9",
+     "Approval: allowed by your rule: Notepad\nTyped 12 characters in Notepad"),
+    ("Paused 4 s while the person used the computer. Nothing was done for this call; this is the window now: take "
+     "your next step from it, not from your last picture.\nNotepad.exe · \"notes.txt\" · screenshot 9×9",
+     "Paused 4 s while the person used the computer. Nothing was done for this call;"),
+    ("Opened Notepad.\nNotepad.exe · \"Untitled\" · screenshot 9×9\nControls: none listed; aim by the picture.",
+     "Opened Notepad"),
+    ("They are still using it, so nothing was done for this call. Call computer again to go on once they stop.",
+     "They are still using it, so nothing was done for this call"),
+])
+def test_a_computer_step_reads_as_what_row_bot_did_never_what_it_read_off_the_screen(result, line):
+    step = build_trace_item(item_id="call", group_id="call", call_id="call", call_order=0, group_order=0,
+                            tool_name="computer", result={"name": "computer", "content": result})
+    assert step.safe_summary == line
+    assert ".exe" not in step.safe_summary and "Controls" not in step.safe_summary
 
 
 def test_an_answered_question_and_an_ordinary_failure_are_not_corrections():
@@ -683,3 +708,12 @@ def test_trace_adapter_rejects_duplicate_calls_results_and_conflicting_groups():
     ]
     with pytest.raises(ValueError, match="duplicate_trace_result"):
         project_assistant_row_traces(records)
+
+
+def test_a_step_says_it_scripts_a_mac_app_and_never_the_command() -> None:
+    """macOS may stop such a command to ask the person, so the step must be able to say so (T29)."""
+
+    script = {"command": "osascript -e 'tell application \"System Events\" to keystroke \"secret\"'"}
+    assert safe_tool_call_args(script) == {"scripts_app": True}
+    assert safe_tool_input(safe_tool_call_args(script)) == '{"scripts_app":true}'  # The agent cleans it first.
+    assert safe_tool_call_args({"command": "sleep 60", "scripts_app": "secret"}) == {}

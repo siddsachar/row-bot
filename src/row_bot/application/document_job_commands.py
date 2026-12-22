@@ -145,20 +145,36 @@ def read_document_queue(*, kind: str = "batches", batch_id: str | None = None,
             (SELECT count(*) FROM document_jobs j WHERE j.batch_id=b.id) display_count,
             (SELECT count(*) FROM document_jobs j WHERE j.batch_id=b.id AND j.status='failed') failed_count,
             1 matched FROM document_batches b WHERE {where} ORDER BY b.created_at,b.id"""
+
+        def leave_out_removed(_conn: Connection, tables: set[str]) -> str:
+            # A batch whose every document was removed is no longer being added (S5): its rows stay for the
+            # removal's history, but it doesn't list as Completed. A store without removals has none.
+            if "document_removals" not in tables:
+                return sql
+            removed = """j.status='completed'
+                AND NOT EXISTS (SELECT 1 FROM document_records r WHERE r.document_id=j.id)
+                AND EXISTS (SELECT 1 FROM document_removals d WHERE d.target=j.id
+                            AND json_extract(d.result,'$.status')='complete')"""
+            return sql.replace(f"WHERE {where} ORDER BY", f"""WHERE {where}
+                AND NOT (EXISTS (SELECT 1 FROM document_jobs j WHERE j.batch_id=b.id)
+                         AND NOT EXISTS (SELECT 1 FROM document_jobs j WHERE j.batch_id=b.id AND NOT ({removed})))
+                ORDER BY""", 1)
     else:
         where = "batch_id=?" if batch_id else "1"
         required = {"document_jobs":"id status cancel_requested"}
         sql = f"SELECT *,1 matched FROM document_jobs WHERE {where} ORDER BY created_at,id"
-    page = knowledge_views._read(_path(),required,sql,(batch_id,) if batch_id else (),
-        _item,QueuePage,key,offset,expected,limit)
+    page = knowledge_views._read(_path(),required,leave_out_removed if kind == "batches" else sql,
+        (batch_id,) if batch_id else (),_item,QueuePage,key,offset,expected,limit)
     validate()
     return page
 
 
 def _find(kind, identifier):
     table = "document_jobs" if kind == "job" else "document_batches"
-    page = knowledge_views._read(_path(),{table:"id status"},f"SELECT *,1 matched FROM {table} WHERE id=?",
-        (common._id(identifier),),lambda row:common._Row(json.dumps(_raw(row))),common._Page,"document-control",0,None,1)
+    key = (common._id(identifier),)
+    page = knowledge_views.read_for_command(lambda: knowledge_views._read(
+        _path(),{table:"id status"},f"SELECT *,1 matched FROM {table} WHERE id=?",
+        key,lambda row:common._Row(json.dumps(_raw(row))),common._Page,"document-control",0,None,1))
     if page.availability != "available" or not page.items:
         raise common._error("document_queue_unavailable")
     return json.loads(page.items[0].value)
@@ -172,9 +188,10 @@ def _snapshot(batch_ids):
         captured = document_control_snapshot(conn,batch_ids)
         return "SELECT 1 matched"
     try:
-        page = knowledge_views._read(_path(),{"document_batches":"id status","document_jobs":"id batch_id status",
+        page = knowledge_views.read_for_command(lambda: knowledge_views._read(
+            _path(),{"document_batches":"id status","document_jobs":"id batch_id status",
             "document_records":"document_id", "document_removals":"id target"},select,(),
-            lambda row:common._Row("captured"),common._Page,"document-control",0,None,1)
+            lambda row:common._Row("captured"),common._Page,"document-control",0,None,1))
     except DocumentJobError:
         raise common._error("document_queue_unavailable") from None
     if page.availability != "available" or captured is None:

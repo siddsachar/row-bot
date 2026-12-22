@@ -716,3 +716,98 @@ def test_a_downloaded_projector_lets_the_built_in_model_see_images_with_no_refre
     custom.refresh_custom_endpoint_models(local_runtime.PROVIDER_ID)
 
     assert vision_model_compatibility(ref)["usable"] is True
+
+
+def test_a_model_fresh_from_its_download_is_loaded_before_its_check_so_the_check_is_kept(installed, monkeypatch):
+    """A 27B's first load from disk (40 s) outlasted the check's 20 s for a chat: the check wasn't kept, and
+    the model couldn't chat until the person found Probe in Settings › Models (14 Dec). Here the check's
+    steps are given less time than the fake's load, as the 27B's were."""
+    from row_bot import local_runtime
+    import row_bot.models as row_bot_models
+    from row_bot.application import client_local_runtime
+    from row_bot.providers import custom
+
+    local = server.LocalServer(installed["root"], command=python_command, monitor=False, environment={
+        "FAKE_LLAMA_RECORD": str(installed["record"]), "FAKE_LLAMA_CHILDREN": str(installed["children"]),
+        "FAKE_LLAMA_LOAD_SECONDS": "1.5"})
+    monkeypatch.setattr(server, "get", lambda root=None: local)
+    monkeypatch.setattr(row_bot_models, "release_current_ollama_model", lambda *args, **kwargs: None)
+    step_limit = custom._endpoint_timeout
+    monkeypatch.setattr(custom, "_endpoint_timeout", lambda guard, maximum: step_limit(guard, min(maximum, 0.5)))
+    model = installed["model"]
+    try:
+        client_local_runtime._ready(model)
+        check = custom.custom_probe_for_model(local_runtime.PROVIDER_ID, model.id)
+        # The fake answers every request with "ready", never a tool call: its chat is what the load decides.
+        assert check.get("chat_ok") is True, check
+    finally:
+        local.stop()
+
+
+def test_row_bots_own_model_with_no_kept_check_can_chat_and_home_names_it(tmp_path, monkeypatch):
+    """With its first check not kept, the composer said "Choose another model" and Home said
+    "qwen3.8-27b-q4 can't run: Row-Bot hasn't checked this server yet" (14 Dec)."""
+    from types import SimpleNamespace
+
+    from row_bot import local_runtime, status_checks
+    import row_bot.models as row_bot_models
+    from row_bot.application import workspace_setup
+    from row_bot.providers import custom
+
+    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(provider_config, "CONFIG_PATH", tmp_path / "providers.json")
+    _card(monkeypatch, 24)
+    monkeypatch.setattr(install, "installed_models", lambda root=None: [models.get("qwen3.8-27b-q4")])
+    server.save_endpoint(port=9931)
+    ref = local_runtime.model_ref("qwen3.8-27b-q4")
+    controls = {"model_selection": {"provider_id": local_runtime.PROVIDER_ID, "model_ref": ref},
+                "runtime_mode": "agent"}
+
+    status = workspace_setup.model_status(SimpleNamespace(readiness_factory=None), controls)
+    assert (status["state"], status["reason"]) == ("ready", "")
+
+    # Only Row-Bot's own: a llama.cpp server the person added waits for its check, as every other server does.
+    custom.save_custom_endpoint({
+        "id": "my-llama", "name": "My llama.cpp", "base_url": "http://127.0.0.1:9932/v1", "profile": "llama_cpp",
+        "execution_location": "local", "auth_required": False}, manage_secret=False)
+    custom._store_custom_endpoint_models("my-llama", custom.model_infos_from_openai_compatible_catalog(
+        custom.get_custom_endpoint("my-llama"), {"data": [{"id": "qwen3.8-27b-q4", "context_window": 131_072}]}))
+    theirs = workspace_setup.model_status(SimpleNamespace(readiness_factory=None), {
+        "model_selection": {"provider_id": "custom_openai_my-llama",
+                            "model_ref": "model:custom_openai_my-llama:qwen3.8-27b-q4"}, "runtime_mode": "agent"})
+    assert (theirs["state"], theirs["reason"]) == (
+        "unavailable", "Row-Bot hasn't checked this server yet. Probe it in Settings › Models")
+
+    # A check that was kept and failed still says so, by the model's name.
+    custom._store_custom_endpoint_probe(local_runtime.ENDPOINT_ID, {
+        "ok": False, "model_id": "qwen3.8-27b-q4", "chat_ok": False, "errors": ["chat: refused"]})
+    monkeypatch.setattr(row_bot_models, "_current_model", ref)
+    workspace_setup._READINESS.clear()
+    check = status_checks.check_active_model()
+    assert check.status == "error"
+    assert check.detail.startswith("Qwen3.8 27B · 4-bit can't run: ")
+
+
+def test_a_chat_after_the_idle_stop_waits_for_the_model_to_load_again(installed, monkeypatch):
+    """After the 30-minute idle stop, the next chat starts the server and the model loads from disk again: the
+    chat waits for it rather than ending early."""
+    from langchain_core.messages import HumanMessage
+
+    from row_bot import local_runtime
+    from row_bot.providers import custom
+    from row_bot.providers.transports.openai_compatible import ChatOpenAICompatible
+
+    local = server.LocalServer(installed["root"], command=python_command, monitor=False, environment={
+        "FAKE_LLAMA_RECORD": str(installed["record"]), "FAKE_LLAMA_CHILDREN": str(installed["children"]),
+        "FAKE_LLAMA_LOAD_SECONDS": "1.5"})
+    monkeypatch.setattr(server, "get", lambda root=None: local)
+    server.save_endpoint(installed["root"])
+    endpoint = custom.get_custom_endpoint(local_runtime.PROVIDER_ID)
+    model = ChatOpenAICompatible(model_name=installed["model"].id, base_url=endpoint["base_url"], endpoint=endpoint)
+    try:
+        assert local.state == "stopped"  # as after the idle stop
+        answer = model.invoke([HumanMessage(content="hi")])
+        assert answer.content == "ready" and local.state == "running"
+    finally:
+        local.stop()
+

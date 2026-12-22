@@ -520,7 +520,7 @@ def test_row_bot_status_model_setting_refuses_an_unstarred_model_whose_provider_
 
     result = status_tool._update_setting("model", "model:openai:gpt-4o-mini")
 
-    assert "not configured" in result
+    assert "isn't connected" in result
     assert asked == []
     assert "model:openai:gpt-4o-mini" not in read_model_visibility().favourites
 
@@ -538,6 +538,35 @@ def test_row_bot_status_model_setting_rejects_ambiguous_model(tmp_path, monkeypa
 
     assert "Ambiguous model selection" in result
     assert captured == {}
+
+
+def test_an_unstarred_model_two_providers_list_is_refused_naming_both_and_its_full_ref_switches(
+        tmp_path, monkeypatch, reload_for_data_dir):
+    """Two catalogs list the same unstarred model: its bare name names both refs (not "pin it first"),
+    and the full ref switches and stars it, as any model the person names does (5.5.1 S1)."""
+    starred_profile(tmp_path / "models", monkeypatch, {
+        "model:codex:gpt-6.2-astra": "GPT-6.2 Astra", "model:opencode:gpt-6.2-astra": "GPT-6.2 Astra"}, stars=[])
+    _provider_set_up(monkeypatch, "codex", "opencode")
+    *_modules, status_tool = _fresh_status_modules(tmp_path, reload_for_data_dir)
+    from row_bot.providers.model_visibility import read_model_visibility
+
+    asked, captured = [], {}
+    monkeypatch.setattr("row_bot.self_settings.approve", lambda change: asked.append(change))
+    monkeypatch.setattr("row_bot.models.set_model", lambda value: captured.setdefault("model", value))
+
+    refused = status_tool._update_setting("model", "gpt-6.2-astra")
+
+    assert "model:codex:gpt-6.2-astra" in refused and "model:opencode:gpt-6.2-astra" in refused
+    assert "not pinned" not in refused
+    assert refused.endswith("Ask the person which they mean, then use its full ref.")
+    assert asked == [] and captured == {}
+
+    changed = status_tool._update_setting("model", "model:codex:gpt-6.2-astra")
+
+    assert "changed to: model:codex:gpt-6.2-astra" in changed
+    assert captured == {"model": "model:codex:gpt-6.2-astra"}
+    assert "model:codex:gpt-6.2-astra" in read_model_visibility().favourites
+    assert "model:opencode:gpt-6.2-astra" not in read_model_visibility().favourites
 
 
 def _chat_at(tmp_path, reload_for_data_dir, level):

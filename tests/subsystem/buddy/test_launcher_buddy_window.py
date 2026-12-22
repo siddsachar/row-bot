@@ -104,7 +104,8 @@ def _free_port() -> int:
 
 
 def _run(tmp_path: Path, port: int, scenario: str, *,
-         control_port: int = 0, buddy_config: dict | None = None, script: str = launcher._WINDOW_SCRIPT) -> dict:
+         control_port: int = 0, buddy_config: dict | None = None, script: str = launcher._WINDOW_SCRIPT,
+         page: str = "") -> dict:
     data = tmp_path / "data"
     data.mkdir()
     if buddy_config is not None:
@@ -123,7 +124,7 @@ def _run(tmp_path: Path, port: int, scenario: str, *,
         "FAKE_WEBVIEW_REPORT": str(report),
     })
     completed = subprocess.run(
-        [sys.executable, "-", f"http://127.0.0.1:{port}/app-v2/", "Row-Bot",
+        [sys.executable, "-", f"http://127.0.0.1:{port}/app-v2/{page}", "Row-Bot",
          "1280", "900", "", str(control_port)],
         input=script,
         text=True,
@@ -143,14 +144,19 @@ def _ok(value):
 
 
 @pytest.mark.slow
-def test_the_window_opens_signed_in_from_the_sign_in_in_its_pipe(tmp_path, api) -> None:
+@pytest.mark.parametrize("page, address", [
+    ("", "#sign-in="),
+    # After Restart to finish: the page's own place stays readable beside the sign-in.
+    ("settings/system#browser-computer-use", "settings/system#browser-computer-use&sign-in="),
+])
+def test_the_window_opens_signed_in_from_the_sign_in_in_its_pipe(tmp_path, api, page, address) -> None:
     """R5: the launcher puts the one-time sign-in in the script's pipe; the window adds it to its address."""
     port = api.server_address[1]
     script = "SIGN_IN = 'rbi_v1.inv%2Fite%2Btoken'\n" + launcher._WINDOW_SCRIPT
 
-    report = _run(tmp_path, port, "opened_address", script=script)
+    report = _run(tmp_path, port, "opened_address", script=script, page=page)
 
-    assert report["main_url"] == f"http://127.0.0.1:{port}/app-v2/#sign-in=rbi_v1.inv%2Fite%2Btoken"
+    assert report["main_url"] == f"http://127.0.0.1:{port}/app-v2/{address}rbi_v1.inv%2Fite%2Btoken"
 
 
 @pytest.mark.slow
@@ -184,9 +190,9 @@ def test_tear_off_opens_the_react_overlay_with_its_own_restricted_bridge(tmp_pat
     options = report["buddy_options"]
     assert "js_api" not in options
     assert {key: options[key] for key in ("width", "height", "frameless", "on_top", "hidden",
-                                          "resizable", "easy_drag", "x", "y")} == {
-        "width": 168, "height": 176, "frameless": True, "on_top": True, "hidden": True,
-        "resizable": False, "easy_drag": False, "x": 816, "y": 503}
+                                          "resizable", "easy_drag", "x")} == {
+        **report["buddy_window"], "frameless": True, "on_top": True, "hidden": True,
+        "resizable": False, "easy_drag": False}
     # The OS helpers keep a transparent pet clickable on Windows too (D11).
     assert options["transparent"] is True
     assert report["buddy_exposed"] == ["native_client_dispatch", "native_client_rebind"]
@@ -216,12 +222,12 @@ def test_tear_off_opens_the_react_overlay_with_its_own_restricted_bridge(tmp_pat
     assert report["main_open_scripts"] == [
         "window.dispatchEvent(new CustomEvent('row-bot-open-conversation', { detail: \"conversation-2\" }));"]
     assert report["closing_torn_off"] == [False]
-    # pywebview reports moves in physical pixels; the host keeps DIPs (B100).
-    scale = report["scale"]
-    assert report["pet_drag"] == {"status": "ok", "value": {"accepted": True}}
-    assert report["pet_after_move"] == [pytest.approx(1234 / scale), pytest.approx(567 / scale)]
+    # pywebview (6 and later) reports moves in DIPs, as the host keeps them (B100).
+    # No real window here for the host to carry (or one scale on every screen): the page moves it itself.
+    assert report["pet_drag"] == {"status": "ok", "value": {"accepted": False}}
+    assert report["pet_after_move"] == [pytest.approx(1234), pytest.approx(567)]
     state = report["pet_state"]["value"]
-    assert report["pet_state"]["status"] == "ok" and state["width"] == 168 and state["expanded"] is False
+    assert report["pet_state"]["status"] == "ok" and state["side"] in {"left", "right"}
     assert report["pet_bad"] == {"status": "unavailable", "reason": "invalid_request"}
     assert report["pet_bad_mask"] == {"status": "unavailable", "reason": "invalid_request"}
 

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import sqlite3
 import threading
@@ -105,11 +106,19 @@ def _chat_files(folder: Path, changed: int) -> list[tuple[float, dict[str, Any]]
             raise MediaError("deleting")
         return kept[1]
     listed = []
-    for entry in list_conversation_files(chat, limit=100_000):
+    files = list_conversation_files(chat, limit=100_000)
+    added = {}
+    with os.scandir(folder) as entries:  # Each file's time with its name: one read of the folder, not one a file.
+        for found in entries:
+            if found.name.endswith(".bin"):
+                try:
+                    added[found.name] = found.stat().st_mtime
+                except OSError:
+                    continue
+    for entry in files:
         ref = str(entry["attachment_ref"])
-        try:
-            at = (folder / f"attachment_{ref.rsplit(':', 1)[1]}.bin").stat().st_mtime
-        except OSError:
+        at = added.get(f"attachment_{ref.rsplit(':', 1)[1]}.bin")
+        if at is None:
             continue
         listed.append((at, {"ref": ref, "name": str(entry["name"]), "mime_type": str(entry["mime_type"]),
                             "size": int(entry["size_bytes"]), "role": str(entry["role"] or ""),

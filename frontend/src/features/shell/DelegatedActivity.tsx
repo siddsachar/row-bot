@@ -25,7 +25,7 @@ import {
 import { keyArgument, stepVerb } from './tool-activity';
 
 /** "Searching the web · Oslo weather": a helper's current step, as the overlay words one. */
-function stepLine(step: { tool: string; detail?: string }) {
+export function stepLine(step: { tool: string; detail?: string }) {
   const argument = keyArgument(step.detail);
   return argument
     ? `${stepVerb(step.tool, 'pending')} · ${argument}`

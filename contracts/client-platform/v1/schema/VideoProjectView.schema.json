@@ -131,6 +131,20 @@
           "title": "Frame Count",
           "type": "integer"
         },
+        "height": {
+          "anyOf": [
+            {
+              "maximum": 65535,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Height"
+        },
         "kind": {
           "enum": [
             "video",
@@ -248,6 +262,20 @@
           "maxLength": 200,
           "title": "Summary",
           "type": "string"
+        },
+        "width": {
+          "anyOf": [
+            {
+              "maximum": 65535,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Width"
         }
       },
       "required": [
@@ -274,6 +302,34 @@
         "ffmpeg"
       ],
       "title": "VideoEditView",
+      "type": "object"
+    },
+    "VideoExportProblemView": {
+      "additionalProperties": false,
+      "description": "An export that failed before it had an edit to show, and why in plain words.",
+      "properties": {
+        "reason": {
+          "maxLength": 300,
+          "title": "Reason",
+          "type": "string"
+        },
+        "shape": {
+          "enum": [
+            "16:9",
+            "1:1",
+            "9:16",
+            "4:5",
+            "gif"
+          ],
+          "title": "Shape",
+          "type": "string"
+        }
+      },
+      "required": [
+        "shape",
+        "reason"
+      ],
+      "title": "VideoExportProblemView",
       "type": "object"
     },
     "VideoExportView": {
@@ -752,12 +808,35 @@
         }
       ]
     },
+    "export_problems": {
+      "items": {
+        "$ref": "#/$defs/VideoExportProblemView"
+      },
+      "maxItems": 5,
+      "title": "Export Problems",
+      "type": "array"
+    },
     "exports": {
       "items": {
         "$ref": "#/$defs/VideoExportView"
       },
       "maxItems": 5,
       "title": "Exports",
+      "type": "array"
+    },
+    "exports_starting": {
+      "items": {
+        "enum": [
+          "16:9",
+          "1:1",
+          "9:16",
+          "4:5",
+          "gif"
+        ],
+        "type": "string"
+      },
+      "maxItems": 5,
+      "title": "Exports Starting",
       "type": "array"
     },
     "grade": {

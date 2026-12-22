@@ -1,7 +1,9 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { ClientController } from '../../api/controller';
 import { setPlace } from '../../api/place';
+import { RuntimeContext } from '../../runtime';
 import {
   createDocumentProcessingSession,
   DocumentProcessingPanel,
@@ -14,6 +16,7 @@ import {
   createDocumentJobsSession,
   DocumentJobs,
   type DocumentQueueItem,
+  type DocumentQueuePage,
 } from './DocumentJobs';
 
 function deferred<T>() {
@@ -355,11 +358,11 @@ it('processes from Settings without any conversation and says a refusal in words
     'Quarterly report.pdf and 2 more',
   );
   f.controller.reviewDocumentProcessing.mockRejectedValueOnce({
-    code: 'document_processing_search_model_missing',
+    code: 'document_processing_proof_unavailable',
   });
   render(<DocumentProcessingPanel owner={f.owner} />);
   expect(
-    await screen.findByText(/need the search model on this computer/),
+    await screen.findByText(/couldn't confirm which documents to process/),
   ).toBeVisible();
   expect(f.controller.reviewDocumentProcessing).toHaveBeenCalledWith(
     SETTINGS_PROCESSING_SCOPE,
@@ -420,3 +423,110 @@ it('says where local processing runs: this device here, the Row-Bot server elsew
   shown.view.unmount();
   shown.owner.dispose();
 });
+
+const queued = (patch: Partial<DocumentQueueItem>): DocumentQueuePage => ({
+  revision: 'page',
+  availability: 'available',
+  total: 1,
+  next_cursor: null,
+  items: [
+    { id: 'client_batch', status: 'paused', cancel_requested: false, ...patch },
+  ] as DocumentQueueItem[],
+});
+
+it('goes once its batch is cancelled, finished or cleared, and stays while it waits', async () => {
+  for (const gone of [
+    queued({ status: 'cancelled' }),
+    queued({ status: 'running', cancel_requested: true }),
+    queued({ id: 'client_other' }),
+  ]) {
+    const f = fixture();
+    f.controller.reviewDocumentProcessing.mockRejectedValueOnce(
+      new Error('offline'),
+    );
+    const view = render(<DocumentProcessingPanel owner={f.owner} />);
+    expect(await screen.findByText('Processing needs attention')).toBeVisible();
+    act(() => f.owner.settle(queued({})));
+    expect(screen.getByText('Processing needs attention')).toBeVisible();
+    act(() => f.owner.settle(gone));
+    expect(screen.queryByText('Processing needs attention')).toBeNull();
+    expect(f.owner.hasRetained()).toBe(false);
+    view.unmount();
+    f.owner.dispose();
+  }
+});
+
+it('keeps a batch it started, and Check processing, when the queue lists it finished', async () => {
+  const f = fixture();
+  const view = render(<DocumentProcessingPanel owner={f.owner} />);
+  fireEvent.click(
+    await screen.findByRole('button', { name: 'Start processing' }),
+  );
+  await screen.findByText(/Processing started. Documents may still/);
+  act(() => f.owner.settle(queued({ status: 'completed' })));
+  expect(
+    screen.getByText(/Processing started. Documents may still/),
+  ).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Check processing' }));
+  await screen.findByText(/Processing started. Documents may still/);
+  expect(f.controller.documentProcessingReceipt).toHaveBeenCalledWith(
+    'chat',
+    'command-1',
+  );
+  view.unmount();
+  f.owner.dispose();
+});
+
+it('offers the model choice when none is set, and checks again once one is chosen', async () => {
+  const f = fixture();
+  f.controller.reviewDocumentProcessing.mockRejectedValueOnce({
+    code: 'document_processing_model_unavailable',
+  });
+  const panel = (model: string) => (
+    <DocumentProcessingPanel
+      owner={f.owner}
+      model={model}
+      modelControl={<button>Read documents with</button>}
+    />
+  );
+  const view = render(panel(''));
+  expect(await screen.findByText(/needs a model/)).toBeVisible();
+  expect(
+    screen.getByRole('button', { name: 'Read documents with' }),
+  ).toBeVisible();
+  view.rerender(panel('model:openai:synthetic'));
+  expect(
+    await screen.findByRole('button', { name: 'Start processing' }),
+  ).toBeVisible();
+  expect(screen.queryByText(/needs a model/)).toBeNull();
+  expect(f.controller.reviewDocumentProcessing).toHaveBeenCalledTimes(2);
+  f.owner.dispose();
+});
+
+it('leads to the model settings when there is no model to choose here', async () => {
+  const f = fixture();
+  f.controller.reviewDocumentProcessing.mockRejectedValueOnce({
+    code: 'document_processing_model_unavailable',
+  });
+  render(
+    <RuntimeContext.Provider
+      value={{ controller: f.controller as never, platform: {} as never }}
+    >
+      <MemoryRouter>
+        <DocumentProcessingPanel owner={f.owner} />
+        <Where />
+      </MemoryRouter>
+    </RuntimeContext.Provider>,
+  );
+  fireEvent.click(
+    await screen.findByRole('button', { name: 'Choose a model' }),
+  );
+  expect(screen.getByLabelText('Location')).toHaveTextContent(
+    '/settings/models',
+  );
+  f.owner.dispose();
+});
+
+function Where() {
+  return <output aria-label="Location">{useLocation().pathname}</output>;
+}

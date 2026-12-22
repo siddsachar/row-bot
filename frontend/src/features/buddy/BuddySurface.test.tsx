@@ -62,6 +62,7 @@ const surface = vi.hoisted(() => {
     controller: {
       // The first screen is up: Buddy reads at once.
       firstScreenSettled: true,
+      reconnect: vi.fn(),
       globalBuddy,
       globalBuddyPack,
       globalBuddyMedia,
@@ -576,6 +577,7 @@ describe('BuddyPortrait: Buddy beside the Overview greeting (B269)', () => {
     expect(surface.globalBuddyPack).toHaveBeenCalledWith(
       'luminous',
       expect.any(AbortSignal),
+      true,
     );
     unmount();
 
@@ -677,4 +679,14 @@ it('Buddy settings with no chat yet says where to start one', () => {
     'href',
     '/',
   );
+});
+
+it('Buddy settings while Row-Bot is away says it comes back, and Try again reconnects', async () => {
+  surface.state.selectedConversationId = 'conversation-a';
+  render(<BuddySurface settings />);
+  expect(
+    screen.getByText('Buddy comes back when Row-Bot reconnects.'),
+  ).toBeVisible();
+  await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  expect(surface.controller.reconnect).toHaveBeenCalledOnce();
 });

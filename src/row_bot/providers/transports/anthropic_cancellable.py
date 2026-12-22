@@ -26,7 +26,7 @@ from langchain_anthropic import ChatAnthropic
 from langchain_core.messages import AIMessageChunk
 
 from row_bot.cancellation import current_cancellation_scope
-from row_bot.prompt_cache import conversation_cache_ttl
+from row_bot.prompt_cache import conversation_cache_request
 from row_bot.providers.transports import prompt_cache_breakpoints as cache_breakpoints
 from row_bot.providers.transports.cancellable_http import (
     RequestStopped,
@@ -87,9 +87,10 @@ class CancellableChatAnthropic(ChatAnthropic):
         if self.thinking_binding and not thinking_binding_rejected(self._thinking_binding_route()):
             payload = with_thinking_binding(payload)
         if self.prompt_cache:
-            tail_ttl = conversation_cache_ttl(self._convert_input(input_).to_messages())
+            tail_ttl, request_only = conversation_cache_request(self._convert_input(input_).to_messages())
             if tail_ttl:
-                payload = cache_breakpoints.place_anthropic_breakpoints(payload, ttl=tail_ttl)
+                payload = cache_breakpoints.place_anthropic_breakpoints(payload, ttl=tail_ttl,
+                                                                         request_only_blocks=request_only)
         return payload
 
     def _create(self, payload: dict) -> Any:

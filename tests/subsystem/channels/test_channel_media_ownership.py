@@ -32,6 +32,12 @@ def vision(monkeypatch):
                         lambda: f"frame of {agent.get_current_thread_id()}".encode())
     service = vision_mod.VisionService()
     monkeypatch.setattr(vision_tool, "_get_vision_service", lambda: service)
+    # Each test starts with no conversation's pictures or clips left by another test.
+    from row_bot.tool_outputs import ConversationLists
+    from row_bot.tools import image_gen_tool, video_gen_tool
+
+    monkeypatch.setattr(image_gen_tool, "_last_generated_images", ConversationLists())
+    monkeypatch.setattr(video_gen_tool, "_last_generated_videos", ConversationLists())
     return service
 
 

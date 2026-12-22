@@ -37,6 +37,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from row_bot import file_replace
+
 logger = logging.getLogger(__name__)
 
 PAGE_ID = re.compile(r"page-[0-9a-f]{8}")
@@ -180,7 +182,7 @@ def _write(path: Path, text: str) -> None:
     partial = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.part")
     with open(partial, "w", encoding="utf-8", newline="\n") as handle:
         handle.write(text)
-    os.replace(partial, path)
+    file_replace.replace(partial, path)
 
 
 def _save(page: Page) -> None:

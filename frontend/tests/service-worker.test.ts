@@ -8,22 +8,27 @@ const ORIGIN = 'https://row-bot.example';
 
 type Listener = (event: Record<string, unknown>) => void;
 
-function worker(windows: Array<Record<string, unknown>> = []) {
+function worker(
+  windows: Array<Record<string, unknown>> = [],
+  network: { caches?: unknown; fetch?: unknown } = {},
+) {
   const listeners = new Map<string, Listener>();
   const scope = {
     location: new URL(`${ORIGIN}/app-v2/service-worker.js`),
     addEventListener: (type: string, listener: Listener) =>
       listeners.set(type, listener),
     registration: { showNotification: vi.fn().mockResolvedValue(undefined) },
+    skipWaiting: vi.fn().mockResolvedValue(undefined),
     clients: {
       matchAll: vi.fn().mockResolvedValue(windows),
       openWindow: vi.fn().mockResolvedValue(null),
+      claim: vi.fn().mockResolvedValue(undefined),
     },
   };
   new Function('self', 'caches', 'fetch', 'Response', 'URL', source)(
     scope,
-    {},
-    vi.fn(),
+    network.caches ?? {},
+    network.fetch ?? vi.fn(),
     Response,
     URL,
   );
@@ -38,6 +43,19 @@ function worker(windows: Array<Record<string, unknown>> = []) {
         },
       });
       await waited;
+    },
+    /** The answer the worker gives a page's request for an image, a script... */
+    answer(path: string, destination: RequestDestination = 'image') {
+      let answer: Promise<Response> | undefined;
+      const waits: Promise<unknown>[] = [];
+      const request = new Request(`${ORIGIN}${path}`);
+      Object.defineProperty(request, 'destination', { value: destination });
+      listeners.get('fetch')!({
+        request,
+        respondWith: (promise: Promise<Response>) => (answer = promise),
+        waitUntil: (promise: Promise<unknown>) => waits.push(promise),
+      });
+      return { answer, settled: () => Promise.all(waits) };
     },
   };
 }
@@ -130,4 +148,140 @@ it('opens the place in a new window, or takes an open Row-Bot window there', asy
     `${ORIGIN}/app-v2/conversations/chat-1`,
   );
   expect(running.scope.clients.openWindow).not.toHaveBeenCalled();
+});
+
+it('answers an asset from the network when the cache cannot keep or give it', async () => {
+  const asset = '/app-v2/assets/row_bot_glyph_256-BsGsrqiK.png';
+  const served = () =>
+    new Response('png', {
+      headers: { 'Cache-Control': 'public, max-age=31536000, immutable' },
+    });
+  const failing = new Error('The cache is unavailable');
+  for (const caches of [
+    // A copy that can't be written.
+    {
+      open: async () => ({
+        match: async () => undefined,
+        put: () => Promise.reject(failing),
+      }),
+    },
+    // A cache that can't be read, or opened at all.
+    { open: async () => ({ match: () => Promise.reject(failing) }) },
+    { open: () => Promise.reject(failing) },
+  ]) {
+    const sw = worker([], { caches, fetch: vi.fn(async () => served()) });
+    const { answer, settled } = sw.answer(asset);
+    await expect(answer!.then((response) => response.text())).resolves.toBe(
+      'png',
+    );
+    await expect(settled()).resolves.toBeDefined();
+  }
+});
+
+it('keeps a copy of an immutable asset and answers from it next time', async () => {
+  const kept = new Map<string, Response>();
+  const caches = {
+    open: async () => ({
+      match: async (request: Request) => kept.get(request.url)?.clone(),
+      put: async (request: Request, response: Response) => {
+        kept.set(request.url, response);
+      },
+    }),
+  };
+  // What a browser gives for its own origin.
+  const fetch = vi.fn(async () =>
+    Object.defineProperty(
+      new Response('css', {
+        headers: { 'Cache-Control': 'public, max-age=31536000, immutable' },
+      }),
+      'type',
+      { value: 'basic' },
+    ),
+  );
+  const sw = worker([], { caches, fetch });
+  const first = sw.answer('/app-v2/assets/index-ChxOOusl.css');
+  await expect(first.answer!.then((response) => response.text())).resolves.toBe(
+    'css',
+  );
+  await first.settled();
+  const again = sw.answer('/app-v2/assets/index-ChxOOusl.css');
+  await expect(again.answer!.then((response) => response.text())).resolves.toBe(
+    'css',
+  );
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+it('answers an asset the network could not give as unavailable, typed as the page asked for it', async () => {
+  const caches = { open: async () => ({ match: async () => undefined }) };
+  const failing = (error: Error) => () => vi.fn(() => Promise.reject(error));
+  // Firefox fails the downloads of a page being left as it fails them without
+  // a network; neither is an error of the worker's.
+  for (const fetch of [
+    failing(new TypeError('NetworkError when attempting to fetch')),
+    failing(new DOMException('The page was left', 'AbortError')),
+  ])
+    for (const [path, destination, type] of [
+      ['/app-v2/assets/row_bot_glyph_256-BsGsrqiK.png', 'image', null],
+      [
+        '/app-v2/assets/SettingsSnapshotPanels-CU70-Z6O.js',
+        'script',
+        'text/javascript',
+      ],
+      ['/app-v2/assets/index-ChxOOusl.css', 'style', 'text/css'],
+    ] as const) {
+      const sw = worker([], { caches, fetch: fetch() });
+      const response = await sw.answer(path, destination).answer!;
+      expect(response.status).toBe(503);
+      expect(response.headers.get('Cache-Control')).toBe('no-store');
+      if (type) expect(response.headers.get('Content-Type')).toBe(type);
+    }
+});
+
+it('answers once the whole asset is here, and a download cut off half-way as unavailable', async () => {
+  const caches = { open: async () => ({ match: async () => undefined }) };
+  let send!: ReadableStreamDefaultController<Uint8Array>;
+  const body = new ReadableStream<Uint8Array>({
+    start: (controller) => {
+      send = controller;
+    },
+  });
+  const sw = worker([], {
+    caches,
+    fetch: vi.fn(async () => new Response(body, { status: 200 })),
+  });
+  let answered = false;
+  const { answer } = sw.answer('/app-v2/assets/index-ChxOOusl.js', 'script');
+  void answer!.then(() => (answered = true));
+  send.enqueue(new TextEncoder().encode('export {};'));
+  await new Promise((done) => setTimeout(done));
+  // Firefox logs an error of the worker's when a page goes while an answer
+  // is still coming in: none goes before the last byte.
+  expect(answered).toBe(false);
+  send.close();
+  await expect(answer!.then((response) => response.text())).resolves.toBe(
+    'export {};',
+  );
+
+  const broken = new ReadableStream<Uint8Array>({
+    start: (controller) => {
+      controller.enqueue(new TextEncoder().encode('export'));
+      controller.error(new TypeError('NetworkError when reading the body'));
+    },
+  });
+  const cut = worker([], {
+    caches,
+    fetch: vi.fn(async () => new Response(broken, { status: 200 })),
+  });
+  const response = await cut.answer(
+    '/app-v2/assets/index-ChxOOusl.js',
+    'script',
+  ).answer!;
+  expect(response.status).toBe(503);
+  expect(response.headers.get('Content-Type')).toBe('text/javascript');
+});
+
+it('takes over as soon as it is installed: no page has to ask for it', async () => {
+  const sw = worker([{ url: `${ORIGIN}/app-v2/` }]);
+  await sw.fire('install', {});
+  expect(sw.scope.skipWaiting).toHaveBeenCalledTimes(1);
 });

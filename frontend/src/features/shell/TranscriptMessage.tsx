@@ -1,11 +1,20 @@
-import { memo, useEffect, useRef, useState, type ReactNode } from 'react';
+import {
+  memo,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import { Link } from 'react-router-dom';
+import { useTouchFirst } from '../../ui/use-media';
 import {
   MessageSquareShare,
   BadgeCheck,
   BookOpen,
   BookmarkCheck,
   BookmarkPlus,
+  ChevronDown,
   Copy,
   CornerDownRight,
   Cpu,
@@ -13,6 +22,7 @@ import {
   GraduationCap,
   KeyRound,
   Pencil,
+  RefreshCw,
   Repeat2,
   RotateCcw,
   CircleStop,
@@ -28,6 +38,7 @@ import {
   MousePointerClick,
   MoreHorizontal,
   X,
+  type LucideIcon,
 } from 'lucide-react';
 import type {
   ClientError,
@@ -56,7 +67,7 @@ import {
   useReadAloudReadiness,
   useReading,
 } from './read-aloud';
-import TranscriptTrace from './TranscriptTrace';
+import TranscriptTrace, { type HeldTurn } from './TranscriptTrace';
 import { publicBlockText, TranscriptBlocks } from './TranscriptBlocks';
 import { KEPT_OUT_TARGET } from './chat-parity-markdown';
 import {
@@ -90,6 +101,9 @@ export type GeneratedMedia = {
   presented?: boolean;
   /** Shown before and presented since: marked final where it already shows. */
   final?: boolean;
+  /** A picture's or video's own size, when the chat knows it. */
+  width?: number;
+  height?: number;
 };
 
 /**
@@ -192,6 +206,8 @@ export function MessageMedia({ media }: { media: GeneratedMedia[] }) {
                 caption={item.caption}
                 label={item.label}
                 downloadName={downloadName(item)}
+                width={item.width}
+                height={item.height}
               />
             );
             return item.final ? (
@@ -228,6 +244,8 @@ export function MessageMedia({ media }: { media: GeneratedMedia[] }) {
                   mime={item.mime}
                   label={title || item.label}
                   downloadName={downloadName(item)}
+                  width={item.width}
+                  height={item.height}
                 />
               </figure>
             );
@@ -271,42 +289,103 @@ function runFailureDetail(notice: string) {
 }
 
 /**
- * A message from another conversation: who sent it, linked, and what it
- * said. Never the person's bubble: it isn't theirs.
+ * A message that isn't the person's, as one line like a turn's activity: who
+ * it came from, and the whole message once opened. Never their bubble.
  */
-function LinkedNote({
-  from,
-  kind,
-  text,
+function MessageStub({
+  icon: Icon,
+  title,
+  name,
+  note,
+  blocks,
   messageId,
   rowId,
 }: {
-  from: { id: string; title: string };
-  kind: 'message' | 'reply';
-  text: string;
+  icon: LucideIcon;
+  title: ReactNode;
+  /** What the button that opens it is called. */
+  name: string;
+  note: string;
+  blocks: TranscriptRow['blocks'];
   messageId?: string;
   rowId?: string;
 }) {
+  const { platform } = useRuntime();
+  const [open, setOpen] = useState(false);
+  const body = useId();
   return (
     <div
-      className="transcript-note"
+      className="activity-row message-stub"
       role="note"
-      data-note="linked"
+      data-note={note}
       data-message-id={messageId}
       data-row-id={rowId}
     >
-      <MessageSquareShare aria-hidden />
-      <span>
-        <strong>
-          {kind === 'reply' ? 'Reply from ' : 'From '}
+      <div className="activity-summary">
+        <span className="activity-summary-icon" aria-hidden>
+          <Icon />
+        </span>
+        <span className="activity-summary-text">{title}</span>
+        {/* Covers the line, so a press anywhere but the link opens it. */}
+        <button
+          type="button"
+          className="message-stub-toggle"
+          aria-label={name}
+          aria-expanded={open}
+          aria-controls={open ? body : undefined}
+          onClick={() => setOpen(!open)}
+        >
+          <ChevronDown className="activity-chevron" aria-hidden />
+        </button>
+      </div>
+      {open && (
+        <div id={body} className="message-stub-body message-text">
+          <TranscriptBlocks
+            blocks={blocks}
+            copyText={async (value) =>
+              (await platform.writeClipboard(value)).status === 'ok'
+            }
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** A message or a reply from another chat (5.3.1 C), its name opening it. */
+function LinkedNote({
+  from,
+  kind,
+  ...rest
+}: {
+  from: { id: string; title: string };
+  kind: 'message' | 'reply';
+  blocks: TranscriptRow['blocks'];
+  messageId?: string;
+  rowId?: string;
+}) {
+  const what = kind === 'reply' ? 'Reply' : 'Message';
+  return (
+    <MessageStub
+      {...rest}
+      icon={MessageSquareShare}
+      note="linked"
+      name={`${what} from ${from.title}`}
+      title={
+        <>
+          Received a {what.toLowerCase()} from{' '}
           <Link to={`/conversations/${encodeURIComponent(from.id)}`}>
             {from.title}
           </Link>
-        </strong>
-        <span className="transcript-note-body">{text}</span>
-      </span>
-    </div>
+        </>
+      }
+    />
   );
+}
+
+/** More than a few lines: it shows as a stub instead of in full. */
+function isLong(text: string) {
+  return text.length > 280 || text.split('\n').length > 4;
 }
 
 /** What a refused fork says under its control (B5). */
@@ -337,6 +416,7 @@ function MessageEditor({
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
   const field = useRef<HTMLTextAreaElement>(null);
+  const touchFirst = useTouchFirst();
   useEffect(() => {
     const node = field.current;
     if (!node) return;
@@ -379,6 +459,7 @@ function MessageEditor({
             onCancel();
           } else if (
             event.key === 'Enter' &&
+            !touchFirst &&
             !event.shiftKey &&
             !event.metaKey &&
             !event.ctrlKey &&
@@ -444,7 +525,9 @@ export const TranscriptMessage = memo(function TranscriptMessage({
   agents = NO_AGENTS,
   turnStart = false,
   latest = false,
+  reasonBelow = false,
   computer,
+  held,
   offerBrowser = false,
   streaming = false,
   onRetry,
@@ -475,8 +558,12 @@ export const TranscriptMessage = memo(function TranscriptMessage({
   turnStart?: boolean;
   /** The newest assistant turn keeps its actions visible. */
   latest?: boolean;
+  /** A card under the chat says why this workflow run stopped. */
+  reasonBelow?: boolean;
   /** What computer use is doing now, for a computer step in progress. */
   computer?: string;
+  /** What holds this row's turn, for a step of it that still waits. */
+  held?: HeldTurn;
   /** This turn used Row-Bot's browser: its last activity row offers the pane (U16). */
   offerBrowser?: boolean;
   /** Text is still arriving for this row. */
@@ -785,9 +872,22 @@ export const TranscriptMessage = memo(function TranscriptMessage({
             key={`${item.id}:${index}`}
             from={item}
             kind="message"
-            text={item.text}
+            blocks={[{ id: item.id, type: 'markdown', text: item.text }]}
           />
         ))}
+        {row.run_retry ? (
+          <div className="transcript-note" role="note" data-note="run_retry">
+            <RefreshCw aria-hidden />
+            <span>
+              <strong>{row.run_retry.split(': ', 1)[0]}</strong>
+              {row.run_retry.includes(': ') ? (
+                <span className="transcript-note-body">
+                  {row.run_retry.slice(row.run_retry.indexOf(': ') + 2)}
+                </span>
+              ) : null}
+            </span>
+          </div>
+        ) : null}
         {row.run_failure ? (
           <div
             className="transcript-note transcript-note-failure"
@@ -797,7 +897,7 @@ export const TranscriptMessage = memo(function TranscriptMessage({
             <TriangleAlert aria-hidden />
             <span>
               <strong>The run didn't finish</strong>
-              {runFailureDetail(row.run_failure) ? (
+              {!reasonBelow && runFailureDetail(row.run_failure) ? (
                 <span className="transcript-note-body">
                   {runFailureDetail(row.run_failure)}
                 </span>
@@ -839,20 +939,35 @@ export const TranscriptMessage = memo(function TranscriptMessage({
       </div>
     );
   if (row.note === 'linked' && row.linked_from)
-    // A message from another conversation (5.3.1 C): who sent it, linked,
-    // and what it said. Never the person's bubble: it isn't theirs.
     return (
       <LinkedNote
         from={row.linked_from}
         kind={row.linked_from.kind ?? 'message'}
-        text={visibleText(shown)}
+        blocks={shown}
         messageId={row.message_id ?? row.id}
         rowId={row.id}
       />
     );
-  if (row.note === 'agent_task' || row.note === 'agent_guidance')
+  if (row.note === 'agent_task' || row.note === 'agent_guidance') {
     // A delegated agent's thread: what the parent asked it to do, never its
     // internal handoff prompt as the person's bubble (B167).
+    const title =
+      row.note === 'agent_task'
+        ? 'Task from the parent conversation'
+        : 'Message from the parent conversation';
+    const words = visibleText(shown);
+    if (isLong(words))
+      return (
+        <MessageStub
+          icon={CornerDownRight}
+          title={title}
+          name={title}
+          note={row.note}
+          blocks={shown}
+          messageId={row.message_id ?? row.id}
+          rowId={row.id}
+        />
+      );
     return (
       <div
         className="transcript-note"
@@ -863,15 +978,12 @@ export const TranscriptMessage = memo(function TranscriptMessage({
       >
         <CornerDownRight aria-hidden />
         <span>
-          <strong>
-            {row.note === 'agent_task'
-              ? 'Task from the parent conversation'
-              : 'Message from the parent conversation'}
-          </strong>
-          <span className="transcript-note-body">{visibleText(shown)}</span>
+          <strong>{title}</strong>
+          <span className="transcript-note-body">{words}</span>
         </span>
       </div>
     );
+  }
   return (
     <article
       ref={article}
@@ -985,6 +1097,7 @@ export const TranscriptMessage = memo(function TranscriptMessage({
             conversation={conversationId!}
             groups={traces!}
             computer={computer}
+            held={held}
             offerBrowser={offerBrowser}
           />
         )}

@@ -66,20 +66,13 @@ test('offline and reconnect keep the compact draft without replaying a command',
   await context.setOffline(true);
   startOutage();
   try {
-    await expect(page.getByTestId('pwa-status')).toHaveAttribute(
-      'data-pwa-state',
-      'offline',
-    );
-    await expect(
-      page.getByText(
-        'Row-Bot is offline. Your unsent draft stays on this device.',
-        { exact: true },
-      ),
-    ).toBeVisible();
     await expect(page.locator('.connection-status')).toHaveText(
       /reconnecting|disconnected/,
       { timeout: 30_000 },
     );
+    // Row-Bot is on this computer: only its connection is said, never that
+    // Row-Bot itself is offline.
+    await expect(page.getByText(/is offline/)).toHaveCount(0);
     await expect(composer).toHaveValue(
       'Draft retained through deterministic network handoff',
     );

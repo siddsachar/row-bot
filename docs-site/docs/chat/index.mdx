@@ -76,7 +76,7 @@ What a fork does not do:
 
   See [Approvals](/docs/chat/tools-approvals-and-terminal).
 - The **+** menu (**Add files and more**) holds **Attach file**, **Add resource…** (a design or code folder), **Skills…**, **Apps**, **Agent** (each agent with a line on what it does), and **Mode**: **Agent** uses tools and agents, **Chat only** answers without tools.
-- **Skill chips** above the composer show the skills in use, including default ones; × removes one from this conversation. **Skills…** (or `/skills`) opens **Smart Skills**, which ends with **Find more skills** to open Settings › Skills.
+- **Skills…** (or `/skills`) lists the skills. Row-Bot finds the right one by itself, so you rarely need it. Turn a skill on to use it in every reply of this conversation, or off again: the ones that are on come first. **Find more skills** opens Settings › Skills.
 - **Voice** buttons: the microphone dictates into the draft, and **Talk** opens the voice bar for a spoken conversation (its menu also offers Live voice). One stretch of speech can run up to five minutes. See [Voice And Buddy](/docs/voice-and-buddy/).
 
 ## Apps In A Chat
@@ -92,7 +92,7 @@ The apps you connect in [Settings › Apps](/docs/settings/apps) can be used in 
 ### Mention An App Or A Skill
 
 - Type `@` to mention something. The list's **Apps** group shows this chat's apps with their logos ("Use only this app for this message"), beside **Agents**, **Resources** and **Files**. Mentioning an app focuses that message on it: for that turn Row-Bot uses only the apps you mentioned.
-- Type `/` and choose a skill from the **Skills** group. Chosen while your message has other text, `/skill-name` stays in the message and focuses that turn on the skill. Chosen in an empty message, it turns the skill on for the whole chat, and it shows as a skill chip.
+- Type `/` and choose a skill from the **Skills** group. Chosen while your message has other text, `/skill-name` stays in the message and focuses that turn on the skill. Chosen in an empty message, it turns the skill on for the whole chat, and a notice says so, with **Undo**.
 - A message can mention up to 8 apps and 8 skills.
 
 Switches and mentions only narrow what a chat can use; they never widen it. The chat's agent profile sets the limit. A mention never turns on an app that is off in this chat, not connected, or outside the profile; a mentioned skill must already be on and allowed by the profile; and approvals still apply as usual.
@@ -181,19 +181,22 @@ When the best answer depends on a choice only you can make, such as your budget,
 
 ## Conversations Row-Bot Starts
 
-For longer work that deserves its own chat, Row-Bot can start a conversation of its own, propose one, or message another conversation and hear back.
+For longer work that deserves its own chat, Row-Bot can start a conversation of its own, propose one, or message another conversation and hear back. Ask it to coordinate ("Coordinate this: three chats, each writes a section") and it plans the pieces, starts a chat for each, checks what comes back and reports to you. It starts chats only when you ask for that.
 
-- **Started**: the new conversation runs its first turn at once and shows in the sidebar with a shared-message icon. Its first message reads **From** and the conversation that started it, with a link. The chat that started it shows a card with its state (working, waiting for you, done) and **Open**. A turn starts at most three.
+- **Started**: the new conversation runs its first turn at once and shows in the sidebar with a shared-message icon. Its first message is one line, **Received a message from** and the conversation that started it, with a link. The chat that started it shows a card with its state (working, waiting for you, done) and **Open**. Its result comes back by itself when it ends, and so does a line saying why if it fails or is stopped. It works in the same code folder, or in a Git worktree of its own if you ask for separate copies. A turn starts at most five.
+- **A copy of its own**: the copy is a folder in `.row-bot-worktrees`, beside your code folder, on a branch whose name starts with `row-bot/`. Row-Bot's answer has both, so you find the work. Deleting the chat keeps that folder while it has changes you haven't committed, or commits no other branch has. The branch always stays.
 - **Proposed**: a card with **Start** and **Not now**. Nothing runs until you tap **Start**. A proposal expires after a week.
-- **Messages between conversations**: a message to another conversation, a workflow's included (by its name), starts a turn there and shows as **From** the conversation that sent it. When that turn ends, its reply comes back as **Reply from**. A conversation that's busy gets the message after its current turn. An update that needs no answer brings nothing back, and a note for a workflow can wait for its next run.
+- **Messages between conversations**: a message to another conversation, a workflow's included (by its name), starts a turn there and shows as one line, **Received a message from** the conversation that sent it. When that turn ends, its reply comes back as **Received a reply from**. Select the line to read the whole message. A conversation that's busy reads the message at its next step. An update that needs no answer brings nothing back, and a note for a workflow can wait for its next run.
 - **Never you**: a message from another conversation is never your request. It can't approve anything, and under **Auto** the reviewer never reads it as yours. A started conversation keeps the approval level of the chat that started it, or a stricter one, and never **Hands-off**, which only you turn on.
-- **Keep going?**: conversations that message each other ten times without you stop and ask you, whatever the approval level.
+- **Look in and stop**: Row-Bot can read what another conversation is doing and its last messages, but never an incognito one's. It can stop a conversation it started; stopping any other asks you first. You stop one in the **Chats** list, in the details beside the chat: it reads **Stopping…** until its step has let go.
+- **Keep going?**: conversations that message each other ten times without you stop and ask you, whatever the approval level. A conversation and the ones it started have forty.
+- **After a restart**: results that came as Row-Bot closed wait. The **Chats** list says how many, and Row-Bot reads them with your next message or when you press **Continue now** there. After a restart Row-Bot makes itself, such as an update, it carries on by itself.
 
 Helpers stay as they are: quick sub-tasks whose results come back in the same turn.
 
 ## Messages While Row-Bot Works
 
-You can keep typing while Row-Bot works. What you send waits above the message box (**1 message waiting · Row-Bot reads it at its next step**), and Row-Bot reads it at its next step, as part of what it is doing: to steer it ("use the blue logo instead"), or to add the next thing to do. Until it is read you can **Edit** or **Discard** it; once read it shows **Row-Bot read this**, and the transcript shows it in its place when the turn ends. A message Row-Bot has no step left to read is sent as the next turn. After **Stop**, waiting messages stay until you send them.
+You can keep typing while Row-Bot works. What you send waits above the message box (**1 message waiting · Row-Bot reads it at its next step**), and Row-Bot reads it at its next step, as part of what it is doing: to steer it ("use the blue logo instead"), or to add the next thing to do. Files you attach wait with their message and are read with it. Until it is read you can **Edit** or **Discard** it; once read it stops waiting and shows in the chat as your message, with what Row-Bot does next below it. A message Row-Bot has no step left to read is sent as the next turn. After **Stop**, waiting messages stay until you send them.
 
 ## Conversation Details
 
@@ -202,7 +205,7 @@ The details beside a conversation show what it is working on, its outputs and go
 - **Waiting**: what it waits for, each with **Stop waiting**.
 - **Running**: its background processes, recordings and video edits, each with **Stop**.
 - **Workflow**: for a workflow's conversation, its schedule, next run and last run; the button opens its runs.
-- **Linked conversations**: the conversation that started this one, and the ones it started.
+- **Chats**: the chats this one started or messaged, with what each is doing now (working, waiting for you, done, stopped), and the one that started it. Open one with a click; **Stop** is beside each that is still going.
 
 **Outputs** shows each thing the conversation made once, whatever it is (a film, a picture, a sound, a document): its final version, or its latest draft marked **Draft**, with its other versions in its **⋯** menu. Recordings, frames, contact sheets and voice lines made on the way stay out of sight until you turn on **Show working files**. **Save to workspace** copies a file, under its own name, into the **Saved outputs** folder of your workspace. **Library › Media** lists the same outputs across conversations, finished ones first, with **Uploads** and **Working files** on their own chips; on a phone, **Chats › Files** does.
 

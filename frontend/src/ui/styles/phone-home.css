@@ -116,6 +116,17 @@
   grid-template-columns: 32px minmax(0, 1fr) auto 16px;
   min-height: 48px;
 }
+/* A row with its own buttons (Run again, Dismiss): the whole row still opens it, so its › gives the title room. */
+.overview-home[data-layout='phone']
+  .overview-row:has(> .overview-row-actions)
+  .overview-row-button {
+  grid-template-columns: 32px minmax(0, 1fr) auto;
+}
+.overview-home[data-layout='phone']
+  .overview-row:has(> .overview-row-actions)
+  .overview-row-chevron {
+  display: none;
+}
 .overview-home[data-layout='phone'] .overview-tile {
   width: 32px;
   height: 32px;
@@ -292,7 +303,9 @@
 .phone-ask-input {
   min-width: 0;
   height: 36px;
-  padding: 0 8px;
+  max-height: 180px;
+  padding: 6px 8px;
+  resize: none;
   border: 0;
   outline: none;
   background: none;
@@ -300,6 +313,13 @@
   font: inherit;
   /* 16px: a phone never zooms into the field. */
   font-size: 16px;
+  line-height: 24px;
+}
+@supports (field-sizing: content) {
+  .phone-ask-input {
+    height: auto;
+    field-sizing: content;
+  }
 }
 .phone-ask-input:focus-visible {
   outline: none;
@@ -333,8 +353,6 @@
 }
 
 /* Typing in the Ask box: the keyboard takes the tab bar's place, as in a chat. */
-:root[data-virtual-keyboard]
-  .workspace:has(.phone-ask-input:focus)
-  .phone-tabs {
+:root[data-virtual-keyboard][data-phone-asking] .workspace .phone-tabs {
   display: none;
 }
