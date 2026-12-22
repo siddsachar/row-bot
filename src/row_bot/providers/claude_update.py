@@ -1,7 +1,8 @@
-"""Claude Code kept up to date: once a day, while a Claude plan is set up.
+"""Claude Code kept up to date: every six hours, while a Claude plan is set up.
 
 Row-Bot runs Claude Code with its own automatic updates off (``claude_code_environment``), so it chooses when
-Claude Code changes. About once a day, and only while Claude is set up (``claude_plan_status`` is ready or too
+Claude Code changes. Every six hours (as often as model lists refresh, so a new Claude model shows up the day it
+comes out), and only while Claude is set up (``claude_plan_status`` is ready or too
 old), it takes the steps "Update Claude Code" takes (``claude_install.py``): it reads the newest version from
 Anthropic's release location and, only when that is newer than the installed one, downloads it, checks it
 against the SHA-256 in Anthropic's manifest and runs the binary's own ``install latest``.
@@ -9,7 +10,7 @@ against the SHA-256 in Anthropic's manifest and runs the binary's own ``install 
 The program is replaced only while no Claude Code run is live, and no run starts while it is replaced
 (``ClaudeCodeRuns``); a check that finds Claude working waits for the next hourly look. After an update, Claude's
 model list is read again, so new models appear. A failure keeps the installed Claude Code and logs a short
-reason; the next attempt is the next day. Only a Claude Code where Anthropic's installer puts it
+reason; the next attempt is six hours later. Only a Claude Code where Anthropic's installer puts it
 (``~/.local/bin``) is updated: one from npm or Homebrew is updated through those.
 """
 
@@ -31,7 +32,7 @@ from row_bot.providers.claude_subscription import (
 logger = logging.getLogger(__name__)
 
 #: How often Claude Code is checked: the last check's time is kept, so restarts don't check again.
-CHECK_EVERY = timedelta(days=1)
+CHECK_EVERY = timedelta(hours=6)
 #: How often the scheduler looks whether a check is due (and whether Claude is free for one).
 _LOOK_EVERY = timedelta(hours=1)
 _FIRST_LOOK = timedelta(minutes=15)
@@ -121,11 +122,11 @@ def _look() -> None:
     try:
         update_claude_code()
     except Exception:
-        logger.warning("Claude Code's daily update check stopped", exc_info=True)
+        logger.warning("Claude Code's update check stopped", exc_info=True)
 
 
 def schedule(scheduler: Any) -> None:
-    """At start-up: only the job. It first looks a few minutes later, then hourly; a check runs once a day."""
+    """At start-up: only the job. It first looks a few minutes later, then hourly; a check runs every six hours."""
     scheduler.add_job(_look, trigger="interval", seconds=int(_LOOK_EVERY.total_seconds()), id=JOB_ID,
                       replace_existing=True, coalesce=True, max_instances=1,
                       next_run_time=datetime.now() + _FIRST_LOOK)
