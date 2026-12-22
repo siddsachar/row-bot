@@ -15,7 +15,8 @@ export function phoneTabFor(pathname: string, search: string): PhoneTab | null {
     return new URLSearchParams(search).get('tab') === 'workflows'
       ? 'workflows'
       : 'home';
-  if (pathname.startsWith('/library')) return 'chats';
+  if (pathname.startsWith('/library') || pathname.startsWith('/projects'))
+    return 'chats';
   if (pathname.startsWith('/settings')) return 'settings';
   return null;
 }

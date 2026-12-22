@@ -3,6 +3,8 @@ import {
   isEvent,
   validateWire,
   type AppearancePreference,
+  type ProjectCreateRequest,
+  type ProjectUpdateRequest,
 } from '../../../contracts/client-platform/v1/typescript/client';
 import { aborted, clientError, failureStatus } from './errors';
 import { LiveUpdates } from './live-updates';
@@ -3205,6 +3207,65 @@ export class ClientController {
     this.query(() =>
       this.transport.productImage?.(conversationId, productId, number, signal),
     );
+  /** Projects (5.6): every one, most recently used first (archived too when asked). */
+  projects = (archived = false, signal?: AbortSignal) =>
+    this.query(() => this.transport.listProjects?.(archived, signal));
+  /** A page of one project's chats (`none`: chats in no project). */
+  projectConversations = (
+    project: string,
+    cursor?: string,
+    signal?: AbortSignal,
+  ) =>
+    this.query(() =>
+      this.transport.listConversations(cursor, signal, 'all', 50, project),
+    );
+  createProject = (body: ProjectCreateRequest) =>
+    this.authenticatedResult((signal) => {
+      if (!this.transport.createProject)
+        throw clientError({ code: 'capability_unavailable' });
+      return this.transport.createProject(body, signal);
+    });
+  updateProject = (project: string, body: ProjectUpdateRequest) =>
+    this.authenticatedResult((signal) => {
+      if (!this.transport.updateProject)
+        throw clientError({ code: 'capability_unavailable' });
+      return this.transport.updateProject(project, body, signal);
+    });
+  /** Move chats into a project, or out of any (`''`); the lists read again. */
+  moveToProject = async (conversationIds: string[], project: string) => {
+    const result = await this.authenticatedResult((signal) => {
+      if (!this.transport.moveToProject)
+        throw clientError({ code: 'capability_unavailable' });
+      return this.transport.moveToProject(
+        { conversation_ids: conversationIds, project_id: project },
+        signal,
+      );
+    });
+    void this.loadMoreConversations(true);
+    return result;
+  };
+  deleteProject = async (project: string, deleteChats: boolean) => {
+    const result = await this.authenticatedResult((signal) => {
+      if (!this.transport.deleteProject)
+        throw clientError({ code: 'capability_unavailable' });
+      return this.transport.deleteProject(
+        project,
+        { delete_chats: deleteChats },
+        signal,
+      );
+    });
+    void this.loadMoreConversations(true);
+    return result;
+  };
+  restoreProject = async (project: string) => {
+    const result = await this.authenticatedResult((signal) => {
+      if (!this.transport.restoreProject)
+        throw clientError({ code: 'capability_unavailable' });
+      return this.transport.restoreProject(project, signal);
+    });
+    void this.loadMoreConversations(true);
+    return result;
+  };
   /** The Home Board (generative UI): the surfaces the person pinned. */
   board = (signal?: AbortSignal) =>
     this.query(() => this.transport.board?.(signal));

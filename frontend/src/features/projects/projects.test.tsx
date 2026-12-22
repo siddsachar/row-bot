@@ -1,0 +1,298 @@
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+import { afterEach, expect, it } from 'vitest';
+import { ClientController } from '../../api/controller';
+import { FixtureTransport } from '../../api/fixtures';
+import type { ProjectView } from '../../api/types';
+import { createFakePlatform } from '../../platform/fake';
+import { RuntimeContext } from '../../runtime';
+import { OverlayProvider } from '../../ui/overlays';
+import Navigation from '../shell/Navigation';
+import ProjectPage from './ProjectPage';
+import { useProjectActions, type MovableChat } from './project-actions';
+
+// Projects (5.6 P2): the sidebar's section, Move to project with Undo, a
+// project's page and deleting one, against the fixture client.
+
+const clients: ClientController[] = [];
+afterEach(() => {
+  clients.splice(0).forEach((controller) => controller.dispose());
+  localStorage.removeItem('row-bot.sidebar-projects.v1');
+});
+
+function project(id: string, name: string, chats = 0): ProjectView {
+  return {
+    id,
+    name,
+    icon: 'pen',
+    colour: 'blue',
+    description: '',
+    instructions: '',
+    defaults: {},
+    revision: '1',
+    created_at: '2026-12-01T09:00:00',
+    updated_at: '2026-12-01T09:00:00',
+    archived: false,
+    chat_count: chats,
+    last_used_at: '2026-12-01T09:00:00',
+  };
+}
+
+function CurrentRoute() {
+  return <output aria-label="Current route">{useLocation().pathname}</output>;
+}
+
+/** Moves the chats it is given when its button is pressed. */
+function MoveButton({ chats }: { chats: MovableChat[] }) {
+  const actions = useProjectActions();
+  return (
+    <button
+      type="button"
+      onClick={(event) => actions.moveChats(chats, event.currentTarget)}
+    >
+      Move these
+    </button>
+  );
+}
+
+async function setup(
+  prepare?: (transport: FixtureTransport) => void,
+  { path = '/', page = null }: { path?: string; page?: React.ReactNode } = {},
+) {
+  const transport = new FixtureTransport({ conversationCount: 3 });
+  prepare?.(transport);
+  const controller = new ClientController(transport, () => 1);
+  clients.push(controller);
+  await controller.start();
+  render(
+    <MemoryRouter initialEntries={[path]}>
+      <CurrentRoute />
+      <RuntimeContext.Provider
+        value={{ controller, platform: createFakePlatform() }}
+      >
+        <OverlayProvider>
+          <Navigation showBuddy={false} />
+          <Routes>
+            <Route path="/projects/:projectId" element={<ProjectPage />} />
+            <Route path="*" element={page} />
+          </Routes>
+        </OverlayProvider>
+      </RuntimeContext.Provider>
+    </MemoryRouter>,
+  );
+  const nav = screen.getByRole('navigation', { name: 'Workspace navigation' });
+  return { transport, controller, nav };
+}
+
+it('makes the first project from the sidebar and opens its page', async () => {
+  const user = userEvent.setup();
+  const { transport, nav } = await setup();
+
+  await user.click(
+    await within(nav).findByRole('button', { name: 'New project' }),
+  );
+  const dialog = await screen.findByRole('dialog', { name: 'New project' });
+  const create = within(dialog).getByRole('button', {
+    name: 'Create project',
+  });
+  expect(create).toBeDisabled();
+  await user.type(
+    within(dialog).getByRole('textbox', { name: 'Name' }),
+    'Writing',
+  );
+  await user.click(within(dialog).getByRole('radio', { name: 'Writing' }));
+  await user.click(within(dialog).getByRole('radio', { name: 'Teal' }));
+  await user.click(create);
+
+  await waitFor(() =>
+    expect(screen.getByLabelText('Current route')).toHaveTextContent(
+      '/projects/project-1',
+    ),
+  );
+  expect(transport.projectsData[0]).toMatchObject({
+    name: 'Writing',
+    icon: 'pen',
+    colour: 'teal',
+  });
+  expect(
+    await screen.findByRole('heading', { level: 1, name: 'Writing' }),
+  ).toBeVisible();
+  expect(
+    await within(nav).findByRole('link', { name: 'Writing' }),
+  ).toHaveAttribute('aria-current', 'page');
+});
+
+it('moves a chat in from its sidebar menu, and marks its row', async () => {
+  const user = userEvent.setup();
+  const { transport, nav } = await setup((fixture) => {
+    fixture.projectsData.push(project('p-travel', 'Travel'));
+  });
+  const chat = transport.conversations[1];
+
+  await user.click(
+    await within(nav).findByRole('button', {
+      name: `Actions for ${chat.title}`,
+    }),
+  );
+  await user.click(
+    await screen.findByRole('menuitem', { name: 'Move to project…' }),
+  );
+  const dialog = await screen.findByRole('dialog', {
+    name: 'Move to project',
+  });
+  await user.click(within(dialog).getByRole('button', { name: 'Travel' }));
+
+  expect(
+    await screen.findByText(`Moved '${chat.title}' to Travel.`),
+  ).toBeVisible();
+  expect(chat.project_id).toBe('p-travel');
+  await waitFor(() =>
+    expect(
+      within(nav)
+        .getByRole('button', { name: chat.title })
+        .querySelector('.project-dot'),
+    ).not.toBeNull(),
+  );
+});
+
+it('Undo puts each moved chat back in the project it came from', async () => {
+  const user = userEvent.setup();
+  const { transport } = await setup(
+    (fixture) => {
+      fixture.projectsData.push(
+        project('p-a', 'Garden'),
+        project('p-b', 'Home'),
+        project('p-c', 'Work'),
+      );
+      fixture.conversations[0].project_id = 'p-a';
+      fixture.conversations[1].project_id = 'p-b';
+    },
+    {
+      page: null,
+    },
+  );
+  const [first, second, third] = transport.conversations;
+  render(
+    <RuntimeContext.Provider
+      value={{ controller: clients[0], platform: createFakePlatform() }}
+    >
+      <OverlayProvider>
+        <MemoryRouter>
+          <MoveButton
+            chats={[first, second, third].map((row) => ({
+              id: row.id,
+              title: row.title,
+              project_id: row.project_id,
+            }))}
+          />
+        </MemoryRouter>
+      </OverlayProvider>
+    </RuntimeContext.Provider>,
+  );
+
+  await user.click(screen.getByRole('button', { name: 'Move these' }));
+  const dialog = await screen.findByRole('dialog', {
+    name: 'Move 3 chats to a project',
+  });
+  await user.click(within(dialog).getByRole('button', { name: 'Work' }));
+  expect(await screen.findByText('Moved 3 chats to Work.')).toBeVisible();
+  expect([first, second, third].map((row) => row.project_id)).toEqual([
+    'p-c',
+    'p-c',
+    'p-c',
+  ]);
+
+  // A notice's action: jsdom has no pointer capture for Radix's toast.
+  fireEvent.click(screen.getByRole('button', { name: 'Undo the move' }));
+  await waitFor(() =>
+    expect([first, second, third].map((row) => row.project_id ?? null)).toEqual(
+      ['p-a', 'p-b', null],
+    ),
+  );
+});
+
+it("a project's page lists only its chats and saves its instructions", async () => {
+  const user = userEvent.setup();
+  const { transport } = await setup(
+    (fixture) => {
+      fixture.projectsData.push(project('p-writing', 'Writing', 1));
+      fixture.conversations[2].project_id = 'p-writing';
+    },
+    { path: '/projects/p-writing' },
+  );
+  const [outside, , inside] = transport.conversations;
+
+  const chats = await screen.findByRole('region', { name: 'Chats' });
+  expect(
+    await within(chats).findByRole('link', {
+      name: new RegExp(`^${inside.title}`),
+    }),
+  ).toBeVisible();
+  expect(
+    within(chats).queryByRole('link', {
+      name: new RegExp(`^${outside.title}`),
+    }),
+  ).toBeNull();
+
+  await user.click(screen.getByRole('button', { name: 'Edit instructions' }));
+  await user.type(
+    screen.getByRole('textbox', { name: 'Instructions' }),
+    'Answer in British English.',
+  );
+  await user.click(screen.getByRole('button', { name: 'Save' }));
+  expect(await screen.findByText('Answer in British English.')).toBeVisible();
+  expect(transport.projectsData[0]).toMatchObject({
+    instructions: 'Answer in British English.',
+    revision: '2',
+  });
+});
+
+it('deletes a project keeping its chats unless asked, and Undo brings it back', async () => {
+  const user = userEvent.setup();
+  const { transport, nav } = await setup(
+    (fixture) => {
+      fixture.projectsData.push(project('p-writing', 'Writing', 1));
+      fixture.conversations[2].project_id = 'p-writing';
+    },
+    { path: '/projects/p-writing' },
+  );
+  const chat = transport.conversations[2];
+
+  await user.click(
+    await screen.findByRole('button', { name: 'Project actions' }),
+  );
+  await user.click(await screen.findByRole('menuitem', { name: 'Delete…' }));
+  const dialog = await screen.findByRole('dialog', {
+    name: "Delete 'Writing'?",
+  });
+  expect(
+    within(dialog).getByRole('radio', {
+      name: /^Move the chats out and keep them/,
+    }),
+  ).toBeChecked();
+  await user.click(
+    within(dialog).getByRole('button', { name: 'Delete project' }),
+  );
+
+  expect(await screen.findByText("Deleted 'Writing'.")).toBeVisible();
+  expect(transport.projectsData).toHaveLength(0);
+  expect(transport.conversations).toContain(chat);
+  expect(chat.project_id ?? null).toBeNull();
+  await waitFor(() =>
+    expect(within(nav).queryByRole('link', { name: 'Writing' })).toBeNull(),
+  );
+
+  // A notice's action: jsdom has no pointer capture for Radix's toast.
+  fireEvent.click(screen.getByRole('button', { name: 'Undo the delete' }));
+  expect(
+    await within(nav).findByRole('link', { name: 'Writing' }),
+  ).toBeVisible();
+  expect(chat.project_id).toBe('p-writing');
+});
