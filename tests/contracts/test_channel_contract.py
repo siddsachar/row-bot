@@ -399,13 +399,12 @@ def _sms_answers(monkeypatch, token: str, approved: bool) -> tuple[list[str], li
 
 
 CHAT_APP_ANSWERS = {
-    # channel: its approve/deny on a workflow's held card, the words it said before this change when the store
-    # refused that answer, and whether it shows the card with buttons it edits
-    "telegram": (_telegram_answers, "⚠️ Could not process approval — request may have expired.", True),
-    "slack": (_slack_answers, "⚠️ Could not process approval — it may have expired.", True),
-    "discord": (_discord_answers, "Could not process approval - it may have expired.", True),
-    "whatsapp": (_whatsapp_answers, "⚠️ Could not process approval — it may have expired.", False),
-    "sms": (_sms_answers, "Could not process approval — it may have expired.", False),
+    # channel: its approve/deny on a workflow's held card, and whether it shows the card with buttons it edits
+    "telegram": (_telegram_answers, True),
+    "slack": (_slack_answers, True),
+    "discord": (_discord_answers, True),
+    "whatsapp": (_whatsapp_answers, False),
+    "sms": (_sms_answers, False),
 }
 
 
@@ -414,7 +413,7 @@ CHAT_APP_ANSWERS = {
 def test_a_chat_apps_answer_to_a_payment_card_is_told_the_card_waits_in_the_app(
         monkeypatch, held_payment, channel_name, approved):
     hold, status = held_payment
-    answers, _expired, buttons = CHAT_APP_ANSWERS[channel_name]
+    answers, buttons = CHAT_APP_ANSWERS[channel_name]
     token = hold()
 
     sent, card = answers(monkeypatch, token, approved)
@@ -426,15 +425,14 @@ def test_a_chat_apps_answer_to_a_payment_card_is_told_the_card_waits_in_the_app(
 
 
 @pytest.mark.parametrize("channel_name", sorted(CHAT_APP_ANSWERS))
-def test_a_payment_card_already_answered_in_the_app_reads_as_expired_as_before(
-        monkeypatch, held_payment, channel_name):
+def test_a_payment_card_already_answered_in_the_app_says_so(monkeypatch, held_payment, channel_name):
     hold, status = held_payment
-    answers, expired, _buttons = CHAT_APP_ANSWERS[channel_name]
+    answers, _buttons = CHAT_APP_ANSWERS[channel_name]
     token = hold(answered=True)
 
     sent, _card = answers(monkeypatch, token, True)
 
-    assert sent == [expired]
+    assert sent == ["Already answered in Row-Bot: approved."]
     assert status(token) == "approved"
 
 
@@ -443,7 +441,7 @@ def test_a_payment_card_already_answered_in_the_app_reads_as_expired_as_before(
 # refuses (answered elsewhere first, or out of time) reads how the request really ended, never the press.
 
 _ORDINARY_CARD = {"__interrupt_id": "send", "tool": "send_email", "args": {"to": "pat@example.test"}}
-CARD_CHANNELS = {name: answers for name, (answers, _expired, buttons) in CHAT_APP_ANSWERS.items() if buttons}
+CARD_CHANNELS = {name: answers for name, (answers, buttons) in CHAT_APP_ANSWERS.items() if buttons}
 
 
 def _card(channel_name: str, words: str) -> str:
@@ -489,24 +487,32 @@ def test_a_card_the_store_takes_reads_as_the_answer(monkeypatch, held_card, chan
     assert status(token) == ("approved" if approved else "denied")
 
 
-@pytest.mark.parametrize(("settle", "words"), [("approved", "✅ Approved"), ("timed_out", "⌛ No answer in time")])
-@pytest.mark.parametrize("channel_name", sorted(CARD_CHANNELS))
-def test_a_refused_press_shows_how_the_request_really_ended(monkeypatch, held_card, channel_name, settle, words):
+_ENDED = [("approved", "✅ Approved", "Already answered in Row-Bot: approved."),
+          ("timed_out", "⌛ No answer in time", "⌛ No answer in time, so it wasn't run.")]
+
+
+@pytest.mark.parametrize(("settle", "words", "reply"), _ENDED)
+@pytest.mark.parametrize("channel_name", sorted(CHAT_APP_ANSWERS))
+def test_a_refused_answer_says_how_the_request_really_ended_on_its_card_and_in_its_reply(
+        monkeypatch, held_card, channel_name, settle, words, reply):
+    """The card and the reply below it agree (F1), in the same words in every chat app."""
     hold, status = held_card
+    answers, buttons = CHAT_APP_ANSWERS[channel_name]
     token = hold(settle=settle)
 
-    sent, card = CARD_CHANNELS[channel_name](monkeypatch, token, False)  # Deny, after it ended elsewhere.
+    sent, card = answers(monkeypatch, token, False)  # Deny, after it ended elsewhere.
 
-    assert card == [_card(channel_name, words)]  # Never "Denied": that press wasn't taken.
-    assert len(sent) == 1 and "Could not process approval" in sent[0]
+    assert card == ([_card(channel_name, words)] if buttons else [])  # Never "Denied": that press wasn't taken.
+    assert sent == [reply]
     assert status(token) == settle
 
 
 @pytest.mark.parametrize("channel_name", sorted(CARD_CHANNELS))
 def test_a_card_row_bot_no_longer_has_says_it_is_no_longer_pending(monkeypatch, held_card, channel_name):
-    _sent, card = CARD_CHANNELS[channel_name](monkeypatch, "f" * 32, True)
+    sent, card = CARD_CHANNELS[channel_name](monkeypatch, "f" * 32, True)
 
     assert card == [_card(channel_name, "This approval is no longer pending.")]
+    assert sent == ["This approval is no longer pending."]
 
 
 # ── Every picture and clip a chat-app turn made goes with its reply, once each, in order (R17) ────────────────
@@ -605,7 +611,8 @@ def test_a_chat_app_reply_sends_the_newest_ten_pictures_and_says_how_many_were_l
     answer, _interrupt, images, _videos = adapter._run_agent_sync(
         "twelve", {"configurable": {"thread_id": chat_app_chat}}, event_queue=streamed)
 
-    left_out = "2 more pictures were made but not sent: a chat-app reply carries at most 10 of each."
+    left_out = ("2 more pictures were made but not sent (a chat-app reply carries 10 of each at most). "
+                "Ask and I'll send the rest.")
     assert images == pictures[-10:]
     assert answer.rstrip().endswith(left_out)
     tokens = []

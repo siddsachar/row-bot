@@ -41,6 +41,7 @@ from pathlib import Path
 from typing import Any
 
 from row_bot.channels.agent_output import break_before_tool
+from row_bot.channels.approval import NO_LONGER_PENDING
 from row_bot.channels.base import Channel, ChannelCapabilities, ConfigField
 from row_bot.channels.auth_store import get_channel_secret
 from row_bot.channels import commands as ch_commands
@@ -869,8 +870,7 @@ def _run_text_turn(chat_id: str, body: str, msg_key: dict | None, *, voice_reply
                     _send_message_sync(chat_id,
                                        f"{action} — {task_approval['task_name']}")
                 else:
-                    _send_message_sync(chat_id, approval_helpers.not_taken_text(
-                        task_approval["resume_token"], "⚠️ Could not process approval — it may have expired."))
+                    _send_message_sync(chat_id, approval_helpers.not_taken_text(task_approval["resume_token"]))
             except Exception as exc:
                 log.error("Task approval error: %s", exc)
                 _send_message_sync(chat_id,
@@ -900,7 +900,7 @@ def _run_text_turn(chat_id: str, body: str, msg_key: dict | None, *, voice_reply
         with _pending_lock:
             interrupt = _pending_interrupts.pop(chat_id, None)
         if interrupt is None:
-            _send_message_sync(chat_id, "This approval is no longer pending.")
+            _send_message_sync(chat_id, NO_LONGER_PENDING)
             return
         if resume_values is not None:
             _send_message_sync(chat_id, chosen)

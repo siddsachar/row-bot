@@ -10346,7 +10346,7 @@ def s11_helpers(payload: dict, x_fixture_token: str = Header(default="")) -> dic
     ])
     helpers = [
         ("Date review", "running", "High", "", {"tool": "developer_read_file", "detail": "src/dates.py"}),
-        ("Notion destination lookup", "completed", "Provider default", "XHigh", None),
+        ("Notion destination lookup", "completed", "Provider default", "Extra high", None),
         ("Catalogue helper", "waiting_approval", "Low", "", None),
     ]
     made = {}

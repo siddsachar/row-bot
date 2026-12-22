@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import Any
 
 from row_bot.channels.agent_output import break_before_tool
+from row_bot.channels.approval import NO_LONGER_PENDING
 from row_bot.channels.base import (
     Channel,
     ChannelCapabilities,
@@ -859,7 +860,7 @@ async def _handle_discord_interrupt_button(channel, message, *, approved: bool, 
     )
     if pending is None:
         try:
-            await message.edit(content="This approval is no longer pending.", view=None)
+            await message.edit(content=NO_LONGER_PENDING, view=None)
         except Exception:
             pass
         return
@@ -961,7 +962,7 @@ async def _handle_discord_task_approval_button(channel, message, *, approved: bo
             _task_approval_by_channel.pop(int(info.get("dm_channel_id") or channel_id), None)
     if info is None:
         try:
-            await message.edit(content="This approval is no longer pending.", view=None)
+            await message.edit(content=NO_LONGER_PENDING, view=None)
         except Exception:
             pass
         return
@@ -993,8 +994,7 @@ async def _handle_discord_task_approval_button(channel, message, *, approved: bo
         if result:
             await show(f"{approval_helpers.resolution_words('approved' if approved else 'denied')} - {task_name}")
         else:
-            reply = approval_helpers.not_taken_text(
-                info["resume_token"], "Could not process approval - it may have expired.")
+            reply = approval_helpers.not_taken_text(info["resume_token"])
             card = approval_helpers.card_after_refusal(info["resume_token"])
             if card is not None:
                 await show(card if card == approval_helpers.PAYMENT_CARD_WAITS else f"{card} - {task_name}")
@@ -1459,8 +1459,7 @@ async def _process_message(client, message, is_mention: bool = False) -> None:
                 else:
                     from row_bot.channels import approval as approval_helpers
 
-                    await message.channel.send(approval_helpers.not_taken_text(
-                        task_approval["resume_token"], "⚠️ Could not process approval — it may have expired."))
+                    await message.channel.send(approval_helpers.not_taken_text(task_approval["resume_token"]))
             except Exception as exc:
                 log.error("Task approval error: %s", exc)
                 await message.channel.send(
@@ -1491,7 +1490,7 @@ async def _process_message(client, message, is_mention: bool = False) -> None:
             return
         interrupt = _pop_discord_interrupt(channel_id=channel_id)
         if interrupt is None:
-            await message.channel.send("This approval is no longer pending.")
+            await message.channel.send(NO_LONGER_PENDING)
             return
         if resume_values is not None:
             await message.channel.send(chosen)
