@@ -15,7 +15,9 @@ import { createFakePlatform } from '../../platform/fake';
 import { RuntimeContext } from '../../runtime';
 import { OverlayProvider } from '../../ui/overlays';
 import Navigation from '../shell/Navigation';
+import { shortTime } from '../shell/conversation-groups';
 import ProjectPage from './ProjectPage';
+import ProjectsIndex from './ProjectsIndex';
 import { useProjectActions, type MovableChat } from './project-actions';
 import { useProjects } from './projects-store';
 
@@ -217,6 +219,52 @@ it('the move dialog shows where a chat is now, takes it out, and opens on a choi
     within(dialog).getByRole('button', { name: 'Remove from project' }),
   );
   await waitFor(() => expect(chat.project_id).toBeFalsy());
+});
+
+it('the move dialog opens on Remove from project when no other project is there', async () => {
+  const user = userEvent.setup();
+  const { transport, nav } = await setup((fixture) => {
+    fixture.projectsData.push(project('p-travel', 'Travel'));
+    fixture.conversations[1].project_id = 'p-travel';
+  });
+  const chat = transport.conversations[1];
+  await within(nav).findByRole('link', { name: 'Travel' });
+  await user.click(
+    await within(nav).findByRole('button', {
+      name: `Actions for ${chat.title}`,
+    }),
+  );
+  await user.click(
+    await screen.findByRole('menuitem', { name: 'Move to project…' }),
+  );
+  const dialog = await screen.findByRole('dialog', {
+    name: `Move '${chat.title}' to a project`,
+  });
+  await waitFor(() =>
+    expect(
+      within(dialog).getByRole('button', { name: 'Remove from project' }),
+    ).toHaveFocus(),
+  );
+});
+
+it('the Projects index shows when a project was used as the chat list does', async () => {
+  const today = new Date();
+  today.setHours(9, 5, 0, 0);
+  const stamp = today.toISOString();
+  await setup(
+    (fixture) => {
+      fixture.projectsData.push({
+        ...project('p-garden', 'Garden', 2),
+        last_used_at: stamp,
+      });
+    },
+    { path: '/projects', page: <ProjectsIndex /> },
+  );
+  const main = await screen.findByRole('heading', { name: 'Projects' });
+  const page = main.closest('.projects-index') as HTMLElement;
+  const row = await within(page).findByRole('link', { name: /Garden/ });
+  expect(row).toHaveTextContent(`chats · ${shortTime(stamp)}`);
+  expect(row).not.toHaveTextContent('ago');
 });
 
 it('Undo puts each moved chat back in the project it came from', async () => {

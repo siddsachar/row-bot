@@ -237,6 +237,7 @@ function MoveToProject({
   const searching = projects.length > 6;
   // The dialog opens on the first choice (or the search), never on its ×.
   const first = shown.find((project) => project.id !== only)?.id;
+  const removable = [...current].some(Boolean);
   return (
     <div className="project-move">
       {searching && (
@@ -271,11 +272,12 @@ function MoveToProject({
             </button>
           </li>
         ))}
-        {[...current].some(Boolean) && (
+        {removable && (
           <li>
             <button
               type="button"
               className="project-move-option"
+              data-initial-focus={!searching && !first ? '' : undefined}
               onClick={() => onChoose(null)}
             >
               <FolderMinus size={15} aria-hidden />
@@ -287,7 +289,9 @@ function MoveToProject({
           <button
             type="button"
             className="project-move-option"
-            data-initial-focus={!searching && !first ? '' : undefined}
+            data-initial-focus={
+              !searching && !first && !removable ? '' : undefined
+            }
             onClick={onNew}
           >
             <Plus size={15} aria-hidden />
