@@ -7,7 +7,8 @@
           "enum": [
             "google",
             "x",
-            "microsoft"
+            "microsoft",
+            "github"
           ],
           "title": "Account",
           "type": "string"
@@ -181,7 +182,8 @@
       "enum": [
         "google",
         "x",
-        "microsoft"
+        "microsoft",
+        "github"
       ],
       "title": "Account",
       "type": "string"

@@ -280,6 +280,88 @@ it('a sign-in that connects in the dialog says Connected, not the card’s Not c
     vi.useRealTimers();
   }
 });
+it('an expired Grok sign-in that reconnects closes on Connected, with pasting only a fallback and no Expires hour', async () => {
+  // The owner's 5.5.2 report: "it shows Reconnect again, but it actually connects". Grok's loopback page
+  // finishes the sign-in by itself, and the dialog kept the card's "Sign-in expired" from when it opened.
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    const saved = {
+      ...snapshot,
+      accounts: snapshot.accounts.map((account) =>
+        account.provider_id === 'xai_oauth'
+          ? {
+              ...account,
+              saved_state: 'saved',
+              expires_at: new Date(Date.now() + 3_600_000).toISOString(),
+            }
+          : account,
+      ),
+    } as SubscriptionAccountsSnapshot;
+    const grok: SubscriptionFlowSnapshot = {
+      ...flow,
+      provider_id: 'xai_oauth',
+      method: 'loopback',
+      device_code: null,
+    };
+    const p = props({
+      compact: true,
+      initialProvider: 'xai_oauth',
+      initialAction: 'connect',
+      signInExpired: true,
+      connectedHere: true,
+      onClose: vi.fn(),
+      load: vi.fn().mockResolvedValue(saved),
+      apply: vi.fn<SubscriptionAccountsProps['apply']>(
+        async (_intent, _review, commandId) => ({
+          command_id: commandId,
+          status: 'completed',
+          accounts: saved,
+          flow: grok,
+        }),
+      ),
+    });
+    render(<SubscriptionAccounts {...p} />);
+    expect(await screen.findByText('Sign-in expired')).toBeVisible();
+    fireEvent.click(await screen.findByRole('button', { name: 'Reconnect' }));
+    await screen.findByText('Waiting for you to sign in');
+    // One thing to press, and one way out while it waits: Cancel sign-in, no Close beside it.
+    expect(screen.getByRole('link', { name: /Open sign-in page/ })).toHaveClass(
+      'primary',
+    );
+    expect(
+      screen.getByRole('button', { name: 'Cancel sign-in' }),
+    ).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Close' })).toBeNull();
+    // Grok's own page finishes here by itself: pasting is only the way out when it doesn't.
+    const field = 'Authorization code or callback URL';
+    expect(screen.queryByLabelText(field)).toBeNull();
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Didn’t work? Paste the code' }),
+    );
+    expect(screen.getByLabelText(field)).toBeVisible();
+    const connected = { ...grok, state: 'connected', quiescent: true } as const;
+    vi.mocked(p.readFlow).mockResolvedValue(connected);
+    vi.mocked(p.apply).mockImplementation(
+      async (_intent, _review, commandId) => ({
+        command_id: commandId,
+        status: 'completed',
+        accounts: saved,
+        flow: connected,
+      }),
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5100);
+    });
+    // Signed in: the dialog closes, and the card behind it says Connected.
+    await waitFor(() => expect(p.onClose).toHaveBeenCalledOnce());
+    expect(screen.getByText('Connected')).toBeVisible(); // No hour: the sign-in renews itself.
+    expect(screen.queryByText(/Expires/)).toBeNull();
+    expect(screen.queryByText('Sign-in expired')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Reconnect' })).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+});
 it('Check now appears on a ChatGPT sign-in only once its own checking stops, and reads it (U4, B357)', async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   try {

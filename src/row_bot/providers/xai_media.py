@@ -249,8 +249,7 @@ def _refresh_oauth_context_once(ctx: XAIAuthContext) -> XAIAuthContext:
             kind="oauth_reconnect_required",
         )
     try:
-        refreshed = xai_auth.refresh_xai_oauth_token(ctx.refresh_token)
-        xai_auth.save_xai_oauth_tokens(refreshed)
+        xai_auth.refresh_saved_xai_oauth(ctx.refresh_token)
     except Exception as exc:
         raise XAIMediaError(
             xai_auth.xai_oauth_reconnect_message(_redact_detail(str(exc))),

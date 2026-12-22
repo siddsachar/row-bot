@@ -32,6 +32,42 @@ class ProviderConfigError(ValueError):
 
 
 @contextmanager
+def _exclusive_file(lock_path: pathlib.Path, *, seconds: float, busy: str):
+    """Hold an OS lock on *lock_path*, across processes; ProviderConfigError(*busy*) after *seconds*."""
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with lock_path.open("a+b") as handle:
+        handle.seek(0, 2)
+        if handle.tell() == 0:
+            handle.write(b"\0")
+            handle.flush()
+        deadline = time.monotonic() + seconds
+        while True:
+            try:
+                handle.seek(0)
+                if os.name == "nt":
+                    import msvcrt
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                if time.monotonic() >= deadline:
+                    raise ProviderConfigError(busy) from None
+                time.sleep(0.01)
+        try:
+            yield
+        finally:
+            handle.seek(0)
+            if os.name == "nt":
+                import msvcrt
+                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+
+
+@contextmanager
 def provider_config_transaction(path: pathlib.Path | str | None = None):
     """Serialize canonical config writers across threads and processes."""
     target = _path(path).absolute()
@@ -40,39 +76,38 @@ def provider_config_transaction(path: pathlib.Path | str | None = None):
         if str(target) in owned:
             yield
             return
-        target.parent.mkdir(parents=True, exist_ok=True)
-        with target.with_suffix(target.suffix + ".lock").open("a+b") as handle:
-            handle.seek(0, 2)
-            if handle.tell() == 0:
-                handle.write(b"\0")
-                handle.flush()
-            deadline = time.monotonic() + 2
-            while True:
-                try:
-                    handle.seek(0)
-                    if os.name == "nt":
-                        import msvcrt
-                        msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
-                    else:
-                        import fcntl
-                        fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    break
-                except OSError:
-                    if time.monotonic() >= deadline:
-                        raise ProviderConfigError("provider_settings_busy") from None
-                    time.sleep(0.01)
+        with _exclusive_file(target.with_suffix(target.suffix + ".lock"), seconds=2, busy="provider_settings_busy"):
             _WRITER_LOCAL.paths = owned | {str(target)}
             try:
                 yield
             finally:
                 _WRITER_LOCAL.paths = owned
-                handle.seek(0)
-                if os.name == "nt":
-                    import msvcrt
-                    msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
-                else:
-                    import fcntl
-                    fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+
+
+_RENEWALS: dict[str, threading.Lock] = {}
+_RENEWALS_GUARD = threading.Lock()
+
+
+@contextmanager
+def sign_in_renewal(provider_id: str, path: pathlib.Path | str | None = None, *, seconds: float = 45):
+    """One renewal of a provider's saved sign-in at a time, across threads and every Row-Bot process on this data
+    folder (a launcher's server and the next one overlap on a restart).
+
+    For sign-ins whose refresh tokens work once (Grok, ChatGPT): two renewals of one token sign the second out.
+    It is held while the provider is asked, so it isn't the settings lock, which other writers wait on for 2 s.
+    ProviderConfigError("sign_in_renewal_busy") when another renewal takes longer than *seconds*.
+    """
+    target = _path(path).absolute()
+    with _RENEWALS_GUARD:
+        held = _RENEWALS.setdefault(provider_id, threading.Lock())
+    if not held.acquire(timeout=seconds):
+        raise ProviderConfigError("sign_in_renewal_busy")
+    try:
+        with _exclusive_file(target.with_suffix(f"{target.suffix}.{provider_id}-renewal.lock"), seconds=seconds,
+                             busy="sign_in_renewal_busy"):
+            yield
+    finally:
+        held.release()
 
 
 def provider_config_revision(config: dict[str, Any]) -> str:

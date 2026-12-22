@@ -1135,8 +1135,8 @@ def _friendly_api_error(exc_str: str, model_name: str | None = None) -> str:
     if "isn't available with your chatgpt plan" in s:
         # The ChatGPT transport already says it in plain words (B394).
         return f"⚠️ {exc_str}"
-    if "this grok account has used up its allowance" in s:
-        return f"⚠️ {exc_str}"  # So does the Grok one, with where to see it.
+    if "grok's usage limit is reached" in s:
+        return f"⚠️ {exc_str}"  # So does Grok's, with where to see when it resets.
     from row_bot.providers.transports.local_silence import is_local_silence
 
     if is_local_silence(exc_str):

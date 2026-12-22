@@ -42,8 +42,12 @@ def _signed_in(monkeypatch, *, plan="plus", refreshed=None):
                                    account_id="synthetic-account", plan_type=plan)
 
     monkeypatch.setattr(codex, "codex_runtime_credentials", credentials)
-    monkeypatch.setattr(codex, "refresh_codex_token", lambda token: refreshed)
-    monkeypatch.setattr(codex, "save_codex_oauth_tokens", lambda token_set, **_k: tokens.update(access="synthetic-renewed"))
+
+    def renew(_stale, **_kw):
+        tokens.update(access="synthetic-renewed")
+        return refreshed
+
+    monkeypatch.setattr(codex, "refresh_saved_codex", renew)
     monkeypatch.setattr(codex, "check_codex_token_health",
                         lambda **_k: codex.CodexTokenHealth("valid", "", credentials()))
 

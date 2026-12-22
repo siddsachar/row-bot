@@ -486,15 +486,13 @@ def codex_runtime_credentials(*, refresh_if_needed: bool = True, http_client: An
         plan_type = str(metadata.get("plan_type") or "")
 
     if refresh_if_needed and refresh_token and (not access_token or _expires_soon(expires_at)):
-        refreshed = refresh_codex_token(refresh_token, http_client=http_client)
-        refreshed = replace(refreshed, refresh_token=refreshed.refresh_token or refresh_token, id_token=refreshed.id_token or id_token, account_id=refreshed.account_id or account_id)
-        saved = save_codex_oauth_tokens(refreshed, expected_revision=revision)
+        refreshed = refresh_saved_codex(refresh_token, http_client=http_client)
         access_token = refreshed.access_token
         refresh_token = refreshed.refresh_token or refresh_token
         id_token = refreshed.id_token or id_token
         account_id = refreshed.account_id or account_id
-        expires_at = refreshed.expires_at or str(saved.get("expires_at") or expires_at)
-        plan_type = refreshed.plan_type or str(saved.get("plan_type") or plan_type)
+        expires_at = refreshed.expires_at or expires_at
+        plan_type = refreshed.plan_type or plan_type
 
     return CodexTokenSet(
         access_token=access_token,
@@ -530,16 +528,14 @@ def check_codex_token_health(*, refresh_if_needed: bool = True, http_client: Any
     )
     if should_refresh:
         try:
-            refreshed = refresh_codex_token(credentials.refresh_token, http_client=http_client)
-            refreshed = replace(refreshed, refresh_token=refreshed.refresh_token or credentials.refresh_token, id_token=refreshed.id_token or credentials.id_token, account_id=refreshed.account_id or credentials.account_id)
-            saved = save_codex_oauth_tokens(refreshed, expected_revision=captured[2])
+            refreshed = refresh_saved_codex(credentials.refresh_token, http_client=http_client)
             credentials = CodexTokenSet(
                 access_token=refreshed.access_token,
                 refresh_token=refreshed.refresh_token or credentials.refresh_token,
                 id_token=refreshed.id_token or credentials.id_token,
-                expires_at=refreshed.expires_at or str(saved.get("expires_at") or credentials.expires_at),
+                expires_at=refreshed.expires_at or credentials.expires_at,
                 account_id=refreshed.account_id or credentials.account_id,
-                plan_type=refreshed.plan_type or str(saved.get("plan_type") or credentials.plan_type),
+                plan_type=refreshed.plan_type or credentials.plan_type,
             )
             return CodexTokenHealth("refreshed", "ChatGPT token refreshed successfully.", credentials)
         except Exception as exc:
@@ -937,6 +933,38 @@ def refresh_codex_token(refresh_token: str, *, http_client: Any | None = None) -
     if not payload.get("refresh_token"):
         payload["refresh_token"] = refresh_token
     return _token_set_from_payload(payload)
+
+
+def refresh_saved_codex(stale_refresh_token: str, *, http_client: Any | None = None) -> CodexTokenSet:
+    """Renew the saved ChatGPT sign-in and save it; what every caller uses instead of renewing on its own.
+
+    One renewal at a time, across threads and Row-Bot processes: OpenAI's refresh tokens work once, so two callers
+    renewing the same one together (the Settings check, a chat, an image) made the second fail. When the saved
+    refresh token is no longer ``stale_refresh_token``, someone renewed it meanwhile, and that sign-in is returned
+    without asking OpenAI again. A renewal is saved even when another setting was saved meanwhile.
+    """
+    from row_bot.providers.auth_store import read_provider_oauth_bundle_snapshot, save_renewed_sign_in
+    from row_bot.providers.config import ProviderConfigError, sign_in_renewal
+
+    try:
+        with sign_in_renewal(CODEX_PROVIDER_ID):
+            captured = read_provider_oauth_bundle_snapshot(CODEX_PROVIDER_ID)
+            current = codex_runtime_credentials(refresh_if_needed=False, _snapshot=captured)
+            if current.access_token and current.refresh_token and current.refresh_token != stale_refresh_token:
+                return current
+            refreshed = refresh_codex_token(current.refresh_token, http_client=http_client)
+            refreshed = replace(refreshed, refresh_token=refreshed.refresh_token or current.refresh_token,
+                                id_token=refreshed.id_token or current.id_token,
+                                account_id=refreshed.account_id or current.account_id)
+            saved = save_renewed_sign_in(
+                CODEX_PROVIDER_ID, lambda revision: save_codex_oauth_tokens(refreshed, expected_revision=revision),
+                spent=current.refresh_token, revision=captured[2])
+    except ProviderConfigError as exc:
+        if str(exc) != "sign_in_renewal_busy":
+            raise
+        raise RuntimeError("ChatGPT's sign-in is being renewed; try again in a moment.") from None
+    return replace(refreshed, expires_at=refreshed.expires_at or str(saved.get("expires_at") or ""),
+                   plan_type=refreshed.plan_type or str(saved.get("plan_type") or current.plan_type))
 
 
 def save_codex_oauth_tokens(token_set: CodexTokenSet, *, expected_revision: str | None = None,

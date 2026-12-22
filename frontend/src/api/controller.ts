@@ -3654,10 +3654,12 @@ export class ClientController {
     this.query(() => this.transport.githubAccessCommand?.(command, signal));
   githubAccessReceipt = (commandId: string, signal?: AbortSignal) =>
     this.query(() => this.transport.githubAccessReceipt?.(commandId, signal));
-  accountAuth = (account: 'google' | 'x' | 'microsoft', signal?: AbortSignal) =>
-    this.query(() => this.transport.accountAuth?.(account, signal));
+  accountAuth = (
+    account: 'google' | 'x' | 'microsoft' | 'github',
+    signal?: AbortSignal,
+  ) => this.query(() => this.transport.accountAuth?.(account, signal));
   accountAuthCommand = (
-    account: 'google' | 'x' | 'microsoft',
+    account: 'google' | 'x' | 'microsoft' | 'github',
     command: AccountAuthCommand,
     signal?: AbortSignal,
   ) =>
@@ -3665,7 +3667,7 @@ export class ClientController {
       this.transport.accountAuthCommand?.(account, command, signal),
     );
   accountAuthReceipt = (
-    account: 'google' | 'x' | 'microsoft',
+    account: 'google' | 'x' | 'microsoft' | 'github',
     commandId: string,
     signal?: AbortSignal,
   ) =>
@@ -3673,7 +3675,7 @@ export class ClientController {
       this.transport.accountAuthReceipt?.(account, commandId, signal),
     );
   cancelAccountAuth = (
-    account: 'google' | 'x' | 'microsoft',
+    account: 'google' | 'x' | 'microsoft' | 'github',
     commandId: string,
     signal?: AbortSignal,
   ) =>

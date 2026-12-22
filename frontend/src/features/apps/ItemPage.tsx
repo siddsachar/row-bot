@@ -58,7 +58,7 @@ import {
 } from './parts';
 
 const WAYS: Record<string, string> = {
-  built_in: 'Built in',
+  built_in: 'Part of Row-Bot',
   hosted_sign_in: 'Hosted · Sign-in',
   api_key: 'Hosted · API key',
   hosted: 'Hosted',
@@ -66,6 +66,7 @@ const WAYS: Record<string, string> = {
 
 /** How an account built into Row-Bot connects: none of them takes a key. */
 const BUILT_IN_ACCOUNTS: Record<string, string> = {
+  'builtin:account:github': 'your GitHub sign-in, the GitHub CLI or a token',
   'builtin:account:google': 'your own Google sign-in',
   'builtin:account:microsoft':
     "Row-Bot's Microsoft app, or your own if you'd rather register one",
@@ -92,7 +93,7 @@ function WayText({ way, purpose }: { way: IntegrationWay; purpose?: string }) {
             official: `Official · by ${way.publisher}`,
             reviewed: `Reviewed · ${way.publisher}`,
             community: `Community · ${way.publisher}`,
-            built_in: way.publisher,
+            built_in: '',
           }[
             way.label ??
               (way.method === 'built_in'
@@ -401,9 +402,13 @@ function Detail({
   }, [Boolean(detail)]); // eslint-disable-line react-hooks/exhaustive-deps
   const entry = detail?.entry;
   const place = usePlace();
-  const name = entry
-    ? placedName((asApp(entry) && entry.app?.name) || entry.name, place)
-    : '';
+  // An account built into Row-Bot is how you connect its app: its page is the app's ("GitHub", not "GitHub
+  // account"). Channels and key tools keep their own names: Telegram the channel is not Telegram the app.
+  const named =
+    entry &&
+    (asApp(entry) || entry.id.startsWith('builtin:account:')) &&
+    entry.app?.name;
+  const name = entry ? placedName(named || entry.name, place) : '';
   // One app, its ways and its skills: which of them are yours, and the skills made for it.
   const yours = useYourApps(Boolean(entry?.app));
   const appSkills = useAppSkills(
@@ -496,9 +501,24 @@ function Detail({
       : isChannel(way)
         ? `Chat with Row-Bot from ${entry.app.name}`
         : `Row-Bot works in ${entry.app.name} for you`;
+  const others = (about.ways ?? []).filter((way) => way.id !== entry.id);
   // The app its note points to ("For one mailbox, use Outlook").
   const seeAlso = app?.see_also ? catalog.get(app.see_also) : undefined;
-  const status = statusOf(entry);
+  // An account says whether you're signed in, and as whom: "Ready" would say neither.
+  const account = entry.id.startsWith('builtin:account:');
+  const listed = statusOf(entry);
+  const status: [Tone, string] | null = !account
+    ? listed
+    : !entry.installed
+      ? ['neutral', 'Not signed in']
+      : listed?.[1] === 'Ready'
+        ? [
+            'success',
+            entry.account_label
+              ? `Signed in as ${entry.account_label}`
+              : 'Signed in',
+          ]
+        : listed;
   const action = entry.next_action;
   const recovering = entry.blockers.some((b) => RECOVERING.includes(b.code));
   // What Fix fixes, in words: never a lone Fix button (B349).
@@ -523,7 +543,10 @@ function Detail({
   const ownSettings = `${idPath(kind, entry.id)}&edit=1`;
   const start = () => {
     if (action.kind === 'try') tryIt();
-    else if (builtIn) navigate(ownSettings);
+    else if (builtIn)
+      navigate(
+        account && !entry.installed ? `${ownSettings}&sign_in=1` : ownSettings,
+      );
     else if (action.kind === 'delete_data') void control.review('remove');
     else void control.review('', action.label);
   };
@@ -609,7 +632,8 @@ function Detail({
             {name}
           </h3>
           <span className="app-card-meta">
-            <Publisher entry={entry} />
+            {/* An account's overview says it's part of Row-Bot: no "Built in" chip as well. */}
+            {!account && <Publisher entry={entry} />}
             {status && (
               <StatusDot tone={status[0]} label={status[1]} showLabel />
             )}
@@ -884,34 +908,29 @@ function Detail({
           {about.views && <ViewsSwitch itemId={entry.id} views={about.views} />}
         </SettingsGroup>
       )}
-      {(about.ways ?? []).length > 1 && (
-        <SettingsGroup title="Ways to connect">
+      {others.length > 0 && (
+        <Disclosure
+          className="settings-group-disclosure app-other-ways"
+          summary="Other ways to connect"
+        >
           <ul className="app-ways">
-            {(about.ways ?? []).map((way) => {
-              // Another way you set up opens as yours (the server lists it by its id), with its
-              // status; this one's status is in the heading above.
+            {others.map((way) => {
+              // Another way you set up opens as yours (the server lists it by its id), with its status.
               const mine = yours?.find((item) => item.id === way.id);
               const state = mine ? statusOf(mine) : null;
               return (
                 <li key={way.id}>
-                  {way.id === entry.id ? (
-                    <span className="app-way" aria-current="true">
-                      <WayText way={way} purpose={purposeOf(way)} />
-                      <span className="app-chip">This one</span>
-                    </span>
-                  ) : (
-                    <Link className="app-way" to={idPath('app', way.id)}>
-                      <WayText way={way} purpose={purposeOf(way)} />
-                      {state && (
-                        <StatusDot tone={state[0]} label={state[1]} showLabel />
-                      )}
-                    </Link>
-                  )}
+                  <Link className="app-way" to={idPath('app', way.id)}>
+                    <WayText way={way} purpose={purposeOf(way)} />
+                    {state && (
+                      <StatusDot tone={state[0]} label={state[1]} showLabel />
+                    )}
+                  </Link>
                 </li>
               );
             })}
           </ul>
-        </SettingsGroup>
+        </Disclosure>
       )}
       {skillsFor.length > 0 && entry.app && (
         <SettingsGroup

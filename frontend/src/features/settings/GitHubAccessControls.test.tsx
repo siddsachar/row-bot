@@ -3,6 +3,8 @@ import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, expect, it, vi } from 'vitest';
 import type { ClientController } from '../../api/controller';
 import type {
+  AccountAuthCommand,
+  AccountAuthSnapshot,
   GitHubAccessCommand,
   GitHubAccessSnapshot,
   SettingsSnapshot,
@@ -63,6 +65,8 @@ function page(
   prepare: (controller: ReturnType<typeof fake>) => void = () => undefined,
   /** The desktop app on the computer Row-Bot runs on, or another device. */
   here = true,
+  /** Where the page opens: an app's page may send ?sign_in=1. */
+  at = '/settings/accounts',
 ) {
   const controller = fake({ ...snapshot, ...access }, here);
   prepare(controller);
@@ -83,7 +87,7 @@ function page(
         platform: {} as ClientPlatform,
       }}
     >
-      <MemoryRouter>
+      <MemoryRouter initialEntries={[at]}>
         <OverlayProvider>
           <AccountsSnapshotPanel
             snapshot={accounts(github)}
@@ -124,9 +128,60 @@ function fake(current: GitHubAccessSnapshot, here = true) {
       phase: 'started' as const,
       snapshot: current,
     })),
-    // Google and X read their saved state only.
-    accountAuth: vi.fn(() => new Promise(() => {})),
+    // Google and X read their saved state only; GitHub's own sign-in waits
+    // until a test gives Row-Bot's GitHub app.
+    accountAuth: vi.fn(
+      (_account: string): Promise<AccountAuthSnapshot> => new Promise(() => {}),
+    ),
+    accountAuthCommand: vi.fn(
+      async (account: 'github', command: AccountAuthCommand) => ({
+        schema_version: 1 as const,
+        command_id: command.command_id,
+        account,
+        action: command.action,
+        phase: 'running' as const,
+        message: "Enter the code on GitHub's page, then allow access.",
+        snapshot: signIn(),
+        device_code: {
+          user_code: 'WDJB-MJHT',
+          verification_uri: 'https://github.com/login/device',
+          verification_uri_complete: '',
+        },
+        expires_in: 900,
+      }),
+    ),
+    accountAuthReceipt: vi.fn(() => new Promise(() => {})),
+    cancelAccountAuth: vi.fn(async (account: 'github', commandId: string) => ({
+      schema_version: 1 as const,
+      command_id: commandId,
+      account,
+      action: 'start' as const,
+      phase: 'cancelled' as const,
+      message: 'Sign-in stopped.',
+      snapshot: signIn(),
+    })),
   };
+}
+/** Sign in with GitHub (GH1): Row-Bot's GitHub app is registered. */
+function signIn(patch: Partial<AccountAuthSnapshot> = {}): AccountAuthSnapshot {
+  return {
+    schema_version: 1,
+    account: 'github',
+    revision: 'b'.repeat(64),
+    configured: true,
+    state: 'not_authenticated',
+    token_files: 0,
+    sign_in: 'device',
+    sign_in_blocker: null,
+    app: 'row_bot',
+    ...patch,
+  };
+}
+function withSignIn(patch: Partial<AccountAuthSnapshot> = {}) {
+  return (controller: ReturnType<typeof fake>) =>
+    controller.accountAuth.mockImplementation(async (account: string) =>
+      account === 'github' ? signIn(patch) : new Promise(() => {}),
+    );
 }
 function githubRow() {
   return screen
@@ -248,4 +303,89 @@ it('another device checks GitHub and uses a token, not the CLI sign-in', async (
     screen.getByRole('button', { name: 'Add GitHub token' }),
   ).toBeVisible();
   expect(screen.queryByText(/local owner/)).toBeNull();
+});
+
+it('signs in with GitHub with a code, the CLI and a token folded away', async () => {
+  const { controller } = page({}, {}, withSignIn());
+  const button = await screen.findByRole('button', {
+    name: 'Sign in with GitHub',
+  });
+  expect(
+    screen.getByRole('button', { name: 'Sign in with the GitHub CLI' }),
+  ).not.toBeVisible();
+  fireEvent.click(screen.getByText('Use a token or the GitHub CLI instead'));
+  expect(
+    screen.getByRole('button', { name: 'Sign in with the GitHub CLI' }),
+  ).toBeVisible();
+  fireEvent.click(button);
+  expect(await screen.findByText('WDJB-MJHT')).toBeVisible();
+  // The code brings its own steps: the guide folds, with no second button.
+  expect(
+    screen.getByRole('button', { name: 'Sign in with GitHub' }),
+  ).not.toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
+  expect(await screen.findByText('Sign-in stopped.')).toBeVisible();
+  expect(
+    screen.getByRole('button', { name: 'Sign in with GitHub' }),
+  ).toBeVisible();
+  expect(controller.accountAuthCommand).toHaveBeenCalledWith(
+    'github',
+    expect.objectContaining({ action: 'start' }),
+  );
+  expect(controller.githubAccessCommand).not.toHaveBeenCalled();
+});
+
+it('starts Sign in with GitHub once when the app page sends the person here', async () => {
+  const { controller } = page(
+    {},
+    {},
+    withSignIn(),
+    true,
+    '/settings/accounts?sign_in=1',
+  );
+  // One press on GitHub's app page: the code shows here, no second button.
+  expect(await screen.findByText('WDJB-MJHT')).toBeVisible();
+  expect(controller.accountAuthCommand).toHaveBeenCalledTimes(1);
+  expect(controller.accountAuthCommand).toHaveBeenCalledWith(
+    'github',
+    expect.objectContaining({ action: 'start' }),
+  );
+});
+
+it('says GitHub gave no code in GitHub’s words, never Outlook’s app setting', async () => {
+  const { controller } = page({}, {}, withSignIn());
+  controller.accountAuthCommand.mockRejectedValueOnce({
+    code: 'account_device_code_unavailable',
+    status: 409,
+  });
+  fireEvent.click(
+    await screen.findByRole('button', { name: 'Sign in with GitHub' }),
+  );
+  expect(
+    await screen.findByText(
+      /GitHub didn’t give a sign-in code\. Check your connection/,
+    ),
+  ).toBeVisible();
+  for (const alert of screen.queryAllByRole('alert'))
+    expect(alert.textContent).not.toMatch(/public client flows/);
+});
+
+it('says who signed in with GitHub and removes only that sign-in', async () => {
+  const { controller } = page(
+    { configured: true, authentication_state: 'connected' },
+    {
+      credential_source: 'github_sign_in',
+      connected: true,
+      state: 'connected',
+    },
+    withSignIn({ state: 'connected', address: 'octocat' }),
+  );
+  expect(
+    await within(githubRow()).findByText('Signed in as octocat'),
+  ).toBeVisible();
+  fireEvent.click(
+    within(githubRow()).getByRole('button', { name: 'Disconnect GitHub' }),
+  );
+  expect(await screen.findByText(/GitHub’s authorized apps/)).toBeVisible();
+  expect(controller.accountAuthCommand).not.toHaveBeenCalled();
 });
