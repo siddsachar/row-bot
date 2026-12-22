@@ -216,13 +216,8 @@ export default function ConversationVoice(props: {
           ticket: async () =>
             (await controller.realtimeTicket(scope, handle)).ticket,
           stop: () => controller.stopRealtime(scope, handle),
-          exchange: (sdp) =>
-            controller.realtimeExchange(
-              scope,
-              handle,
-              sdp,
-              new AbortController().signal,
-            ),
+          exchange: (sdp, signal) =>
+            controller.realtimeExchange(scope, handle, sdp, signal),
         },
         started.ticket,
         started.snapshot.run_id,

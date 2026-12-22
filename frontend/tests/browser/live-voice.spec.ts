@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test';
+import type { Page, Route } from '@playwright/test';
 import { assertNoOverflow, expect, screenshot, test } from './evidence';
 import { blockFixtureServiceWorkers, newConversation } from './unified-helpers';
 
@@ -150,6 +150,44 @@ for (const [size, width, height] of [
     });
   }
 }
+
+test('ending OpenAI Realtime while its call still connects cancels the call, so nothing asks a session that has gone', async ({
+  page,
+}) => {
+  await newConversation(page);
+  // The call's SDP exchange is held until the session has ended on the host.
+  let held!: Route;
+  const exchanging = new Promise<void>((resolve) => {
+    void page.route('**/voice/realtime/*/exchange', (route) => {
+      held = route;
+      resolve();
+    });
+  });
+  await menu(page);
+  await page.getByRole('menuitem', { name: 'OpenAI Realtime' }).click();
+  await page
+    .getByRole('region', { name: 'Live voice' })
+    .getByRole('button', { name: 'Start OpenAI Realtime' })
+    .click();
+  await exchanging;
+  const bar = page.getByRole('region', { name: 'Voice conversation' });
+  // Nobody hears the person until the call is up, whatever the host says meanwhile.
+  await expect(bar).toContainText('OpenAI Realtime · Connecting…');
+  const stopped = page.waitForResponse(
+    (response) =>
+      response.url().endsWith('/stop') &&
+      response.request().method() === 'POST',
+  );
+  await bar.getByRole('button', { name: 'End voice' }).click();
+  await expect(bar).toHaveCount(0);
+  expect((await stopped).status()).toBe(200);
+  // The held exchange now reaches a host whose session has gone. The page cancelled it, so its 410 never comes
+  // back to the page as an error.
+  const late = await held.fetch();
+  expect(late.status()).toBe(410);
+  await held.fulfill({ response: late }).catch(() => undefined);
+  await expect(page.locator('.conversation-voice-error')).toHaveCount(0);
+});
 
 test('Live voice starts and stops again and again on one page, and lets go of the microphone', async ({
   page,
