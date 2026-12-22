@@ -2764,7 +2764,8 @@ def _page_snapshot(text: str) -> tuple[str, str, str] | None:
     if found is None:
         return None
     outline = text[found.end():].lstrip("\n")
-    if not outline.startswith("- "):
+    # A "…" line marks a part of the page left out (above the view, too).
+    if not next((line for line in outline.splitlines() if line.strip() != "…"), "").startswith("- "):
         return None
     return text[:found.start()].strip(), found.group(0), outline
 

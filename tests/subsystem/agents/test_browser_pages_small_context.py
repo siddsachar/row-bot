@@ -30,11 +30,13 @@ def thread_db(tmp_path, monkeypatch):
 
 
 def _page(number: int, said: str = "") -> str:
-    """A browser step's result: what it did, the page's title and address, then its controls."""
+    """A browser step's result: what it did, the page's title and address, then its controls (an even page's start
+    with "…", a part left out above the view)."""
     controls = "\n".join(f'- link "Menu item {item}" [ref=e{item + 3}]:\n  - /url: https://shop.example/m/{item}'
                          for item in range(250))
     return (f"{said or f'Opened https://shop.example/jacket-{number}.'}\n"
             f"Page: Leather jacket {number} | Shop (https://shop.example/jacket-{number})\n"
+            f"{'…' + chr(10) if number % 2 == 0 else ''}"
             f'- heading "Leather jacket {number}" [level=1] [ref=e1]\n'
             f"- generic: £{200 + number}.00\n"
             "- paragraph: Slim fit, soft lambskin.\n"
