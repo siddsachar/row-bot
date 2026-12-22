@@ -235,6 +235,20 @@ def test_quitting_waits_for_the_screens_count_so_it_writes_nothing_afterwards(wo
     assert finished.is_set() and not planner.counting()
 
 
+def test_a_count_whose_recipe_cant_be_made_keeps_the_last_count(work, setup, monkeypatch):
+    # The Hugging Face planner's recipe needs the chosen model; one gone while a count waited raised out of the
+    # count's thread instead of keeping the count as last made.
+    planner, *_ = setup
+    _turns(work, 4)
+
+    def gone():
+        raise RuntimeError("no_model")
+
+    monkeypatch.setattr(planner, "_recipe_for", gone)
+
+    assert planner.summary(compute=True) is None
+
+
 def test_the_screens_count_is_made_on_its_own_thread_and_never_waited_for(work, setup, monkeypatch):
     # L-4: the screens' read compiled every example when the cached count was old (over a minute on a large
     # profile). It reads the count as last made; a missing or old one is made on a thread of its own, one at a

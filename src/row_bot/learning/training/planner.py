@@ -212,8 +212,9 @@ class Planner:
                 return cached  # counted meanwhile
             if not self.jobs.store.exists():
                 return cached
-            recipe = self.recipe()
             try:
+                # The Hugging Face recipe needs the chosen model, which can go while a count waits (no_model).
+                recipe = self.recipe()
                 compiled = dataset_module.compile_dataset(self.jobs.store, recipe, lookup=self._lookup,
                                                           workspace_roots=self._roots(), refresh_vault=False)
             except dataset_module.DatasetError:
