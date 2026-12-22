@@ -269,6 +269,88 @@ def test_a_new_chat_a_fork_and_a_helper_chat_start_in_their_project(service):
             == writing["id"]
 
 
+def test_a_new_chat_in_a_project_starts_with_its_defaults(service, tmp_path, monkeypatch):
+    """5.6 P3: model, agent, approval level and code folder; an agent the person picks wins, a default that
+    no longer works is left out, and Hands-off starts as Auto (it is turned on in each chat)."""
+    from row_bot import agent_profiles, conversation_resources, threads
+    from row_bot.developer import storage
+
+    monkeypatch.setattr(storage, "DEVELOPER_DIR", tmp_path / "developer")
+    monkeypatch.setattr(storage, "WORKSPACES_PATH", tmp_path / "developer" / "workspaces.json")
+    (tmp_path / "essays").mkdir()
+    folder = storage.add_or_update_local_workspace(str(tmp_path / "essays"))
+    research, other = [profile for profile in agent_profiles.list_agent_profiles() if profile.get("enabled", True)][:2]
+
+    def started(client, headers, project: str, **payload) -> dict:
+        created = _command(client, headers, "conversation.create", {"title": "Draft", "project_id": project, **payload})
+        assert created.status_code == 200, created.text
+        chat = created.json()["conversation_id"]
+        with closing(sqlite3.connect(threads.DB_PATH)) as conn:
+            row = conn.execute("SELECT model_override, approval_mode, agent_profile_id FROM thread_meta "
+                               "WHERE thread_id=?", (chat,)).fetchone()
+        folders = [item.resource_id for item in conversation_resources.list_bindings(chat).bindings
+                   if item.kind == "workspace"]
+        return {"model": row[0], "approval": row[1], "profile": row[2], "folders": folders,
+                "revision": created.json()["revision"],
+                "open_revision": client.get(f"/api/v1/conversations/{chat}", headers=headers).json()["revision"]}
+
+    with _client(service) as client:
+        _, headers = bootstrap(client)
+        writing = _project(client, headers, "Writing", defaults={
+            "model_ref": "model:ollama:qwen3.8:27b", "approval_mode": "approve",
+            "agent_profile_id": research["id"], "workspace_id": folder.id})
+        chat = started(client, headers, writing["id"])
+        assert chat["model"] == "model:ollama:qwen3.8:27b" and chat["approval"] == "approve"
+        assert chat["profile"] == research["id"] and chat["folders"] == [folder.id]
+        assert chat["revision"] == chat["open_revision"]  # the composer's next save isn't refused
+
+        assert started(client, headers, writing["id"], agent_profile_id=other["id"])["profile"] == other["id"]
+        plain = started(client, headers, "")
+        assert plain["model"] == "" and plain["profile"] == "" and plain["folders"] == []
+
+        hands_off = _project(client, headers, "Chores", defaults={
+            "approval_mode": "full", "agent_profile_id": "gone-profile", "workspace_id": "gone-folder"})
+        chat = started(client, headers, hands_off["id"])
+        assert chat["approval"] == "auto" and chat["profile"] == "" and chat["folders"] == []
+
+
+def test_a_chats_own_settings_become_the_projects_defaults(service, tmp_path, monkeypatch):
+    """5.6 P3: "Use this chat's settings for new chats" from a chat, and the next new chat starts with them."""
+    from row_bot import agent_profiles, conversation_resources, threads
+    from row_bot.developer import storage
+
+    monkeypatch.setattr(storage, "DEVELOPER_DIR", tmp_path / "developer")
+    monkeypatch.setattr(storage, "WORKSPACES_PATH", tmp_path / "developer" / "workspaces.json")
+    (tmp_path / "site").mkdir()
+    folder = storage.add_or_update_local_workspace(str(tmp_path / "site"))
+    profile = next(item for item in agent_profiles.list_agent_profiles() if item.get("enabled", True))
+    source = threads.create_thread("Tuned", seed_default_skills=False, approval_mode="approve",
+                                   model_override="model:ollama:qwen3.8:27b", agent_profile_id=profile["id"],
+                                   agent_profile_slug=profile["slug"])
+    conversation_resources.bind(source, "workspace", folder.id, role="primary", expected_revision="0")
+
+    with _client(service) as client:
+        _, headers = bootstrap(client)
+        writing = _project(client, headers, "Writing")
+        updated = client.post(f"/api/v1/projects/{writing['id']}", headers=headers, json={
+            "expected_revision": writing["revision"], "defaults_from_conversation": source})
+        assert updated.status_code == 200, updated.text
+        assert updated.json()["defaults"] == {"provider_id": "ollama", "model_ref": "model:ollama:qwen3.8:27b",
+                                              "agent_profile_id": profile["id"], "approval_mode": "approve",
+                                              "workspace_id": folder.id}
+        # The page names the agent and folder as the person knows them.
+        assert updated.json()["default_names"] == {"agent": profile["display_name"], "folder": folder.name}
+
+        created = _command(client, headers, "conversation.create", {"title": "Next", "project_id": writing["id"]})
+        chat = created.json()["conversation_id"]
+        assert threads._get_thread_model_override(chat) == "model:ollama:qwen3.8:27b"
+        assert [item.resource_id for item in conversation_resources.list_bindings(chat).bindings] == [folder.id]
+
+        missing = client.post(f"/api/v1/projects/{writing['id']}", headers=headers, json={
+            "expected_revision": updated.json()["revision"], "defaults_from_conversation": "no-such-chat"})
+        assert missing.status_code == 404
+
+
 # What 5.5.x reads, copied from the v5.5.1 tag (src/row_bot/conversation_resources.py and
 # application/client_platform.py). A 5.5.x build refuses a binding outside these, and then lists no chat at all.
 _KINDS_5_5 = {"workspace", "artifact"}

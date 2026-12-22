@@ -584,11 +584,46 @@ export function useProjectActions() {
       ),
     });
 
+  /** A chat's own model, agent, approval level and code folder become what new chats in its project start with. */
+  const adoptChatSettings = async (
+    project: ProjectView,
+    conversation: string,
+  ) => {
+    let saved: ProjectView;
+    try {
+      saved = await controller.updateProject(project.id, {
+        expected_revision: project.revision,
+        defaults_from_conversation: conversation,
+      });
+    } catch (cause) {
+      failed(cause);
+      return;
+    }
+    void store.refresh();
+    overlay.notify(
+      `New chats in '${project.name}' start with this chat's settings.`,
+      undefined,
+      {
+        label: 'Undo',
+        title: 'Undo the change',
+        onAction: () => {
+          void controller
+            .updateProject(project.id, {
+              expected_revision: saved.revision,
+              defaults: project.defaults,
+            })
+            .then(() => void store.refresh(), failed);
+        },
+      },
+    );
+  };
+
   return {
     newProject,
     editProject,
     moveChats,
     moveTo,
+    adoptChatSettings,
     archiveProject: (project: ProjectView) => setArchived(project, true),
     unarchiveProject: (project: ProjectView) => setArchived(project, false),
     deleteProject,

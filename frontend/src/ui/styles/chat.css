@@ -4732,6 +4732,9 @@ button.attachment-tile-face:hover {
 .context-breakdown [data-part='skills'] {
   --part: var(--chart-series-3);
 }
+.context-breakdown [data-part='project'] {
+  --part: var(--chart-series-6);
+}
 .context-breakdown [data-part='memory'] {
   --part: var(--chart-series-4);
 }

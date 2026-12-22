@@ -279,14 +279,27 @@ export class FixtureTransport implements ClientTransport {
     if (!project) throw { code: 'not_found', status: 404 };
     if (project.revision !== body.expected_revision)
       throw { code: 'project_revision_conflict', status: 409 };
+    const source = body.defaults_from_conversation;
+    if (source && !this.conversations.some((row) => row.id === source))
+      throw { code: 'not_found', status: 404 };
     Object.assign(
       project,
       Object.fromEntries(
         Object.entries(body).filter(
-          ([key, value]) => key !== 'expected_revision' && value != null,
+          ([key, value]) =>
+            key !== 'expected_revision' &&
+            key !== 'defaults_from_conversation' &&
+            value != null,
         ),
       ),
     );
+    // A fixture chat's own settings: Ask on the fixture model.
+    if (source)
+      project.defaults = {
+        provider_id: 'fixture',
+        model_ref: 'model:fixture:fixture-model',
+        approval_mode: 'approve',
+      };
     project.revision = String(Number(project.revision) + 1);
     return this.projectView(project);
   }

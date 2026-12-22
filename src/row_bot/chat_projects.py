@@ -87,11 +87,34 @@ def _defaults(raw: object) -> dict[str, str]:
     return out
 
 
+def _default_names(defaults: dict[str, str]) -> dict[str, str]:
+    """The names the person knows a project's default agent and code folder by ("" for one gone or unset)."""
+    names = {"agent": "", "folder": ""}
+    if defaults.get("agent_profile_id"):
+        try:
+            from row_bot.agent_profiles import get_agent_profile
+
+            profile = get_agent_profile(defaults["agent_profile_id"])
+            names["agent"] = str((profile or {}).get("display_name") or "")[:120]
+        except Exception:
+            pass
+    if defaults.get("workspace_id"):
+        try:
+            from row_bot.developer.storage import get_workspace
+
+            workspace = get_workspace(defaults["workspace_id"])
+            names["folder"] = str(getattr(workspace, "name", "") or "")[:120]
+        except Exception:
+            pass
+    return names
+
+
 def _view(row: sqlite3.Row) -> dict[str, Any]:
+    defaults = json.loads(row["defaults_json"] or "{}")
     return {
         "id": row["id"], "name": row["name"], "icon": row["icon"], "colour": row["colour"],
         "description": row["description"], "instructions": row["instructions"],
-        "defaults": json.loads(row["defaults_json"] or "{}"), "revision": str(row["revision"]),
+        "defaults": defaults, "default_names": _default_names(defaults), "revision": str(row["revision"]),
         "created_at": row["created_at"], "updated_at": row["updated_at"],
         "archived": bool(row["archived_at"]), "chat_count": int(row["chats"]),
         "last_used_at": max(str(row["last_used"] or ""), str(row["updated_at"] or "")),
