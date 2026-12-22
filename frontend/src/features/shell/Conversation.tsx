@@ -1756,7 +1756,10 @@ export default function Conversation({
       focusConversationId === state.conversation?.id &&
       !state.loadingConversation
     ) {
-      composerRef.current?.focus();
+      // Not again when the field already has it: typed before the chat finished opening, a second focus()
+      // lands under the cursor, and WebKit restores the field's old selection late (the text went astray).
+      if (document.activeElement !== composerRef.current)
+        composerRef.current?.focus();
       onComposerFocused?.();
     }
   }, [
