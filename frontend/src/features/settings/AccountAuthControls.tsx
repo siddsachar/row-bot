@@ -289,10 +289,7 @@ export function useAccountAuth(
       credentials_json,
       ...(x_account ? { x_account } : {}),
       ...(products.length ? { products } : {}),
-      ...(action === 'disconnect' &&
-      account === 'google' &&
-      keepMemories &&
-      !google.google_account
+      ...(action === 'disconnect' && account === 'google' && keepMemories
         ? { keep_memories: true }
         : {}),
       ...(google.add_account ? { add_account: true } : {}),
@@ -404,13 +401,7 @@ export function useAccountAuth(
               again.
             </p>
           )}
-          {account === 'google' && removingGoogle && (
-            <p>
-              What Row-Bot kept of Google’s mail, events, files and tasks goes
-              too; Google gives it again when asked. Your memories stay.
-            </p>
-          )}
-          {account === 'google' && !removingGoogle && (
+          {account === 'google' && (
             <>
               <p>
                 What Row-Bot kept of Google’s mail, events, files and tasks goes
@@ -422,7 +413,11 @@ export function useAccountAuth(
                   checked={!keepMemories}
                   onChange={(event) => setKeepMemories(!event.target.checked)}
                 />
-                <span>Also delete memories saved from Google</span>
+                <span>
+                  {removingGoogle
+                    ? `Also delete memories saved from ${removingGoogle.address}`
+                    : 'Also delete memories saved from Google'}
+                </span>
               </label>
             </>
           )}

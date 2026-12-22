@@ -880,16 +880,19 @@ def execute_account_auth(
         elif action == "disconnect" and account == "google" and _google_others():
             validate()
             # One of several Google accounts: only its sign-in goes. Google's data is cleared from what Row-Bot keeps
-            # (it comes back from Google when asked); memories can't be told apart by account, so they stay.
+            # (it comes back from Google when asked), and the memories from this account unless the person kept them.
             from row_bot import google_accounts
             from row_bot.google_content import forget_google_data
             from row_bot.hosting import where_row_bot_runs
             gone = google_accounts.remove(google_account or None)
             google_accounts.changed()
-            forget_google_data(memories=False)
+            subject = (gone.subject if gone is not None else google_account) or google_accounts.UNKNOWN_SUBJECT
+            removed = forget_google_data(memories=not keep_memories, account=subject)
             label = gone.label if gone is not None else "The Google account"
             phase, message = "completed", (f"{label} was removed from {where_row_bot_runs()}. Google may still list "
                                            "Row-Bot as allowed; you can remove it there.")
+            if removed["memories"]:
+                message += f" {removed['memories']} {'memory' if removed['memories'] == 1 else 'memories'} from it deleted."
         elif action == "disconnect":
             validate()
             if account == "microsoft":

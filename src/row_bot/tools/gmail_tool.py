@@ -184,7 +184,7 @@ def approval_card(kwargs: dict[str, Any]) -> tuple[str, str, bool]:
             found = google_mcp.call("gmail", "get_message", {"messageId": str(given["reply_to_message_id"])},
                                     slot=card_slot(given))
             replied = found if isinstance(found, dict) else {}
-            google_content.note_google_result()  # the card shows what Google said
+            google_content.note_google_result(card_slot(given))  # the card shows what Google said
         except google_mcp.GoogleError:
             replied = {}
         for item in replied.get("addressDisplayNames") or []:

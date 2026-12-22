@@ -77,6 +77,8 @@ _THREAD_META_COLUMNS = {
     "payment_asked_at": "TEXT NOT NULL DEFAULT ''",
     # When a Google tool first returned here (A1, google_content): from then on Learning records nothing of it.
     "google_content_at": "TEXT NOT NULL DEFAULT ''",
+    # Whose Google data came here (EC-G4): the accounts' subjects, comma-separated; "?" for one that never said.
+    "google_accounts": "TEXT NOT NULL DEFAULT ''",
     # The media tools this chat has called (agent.sticky_media_tools), so a turn needn't read its history; '' = not yet read.
     "media_tools_json": "TEXT NOT NULL DEFAULT ''",
     # The products read in this chat (product_reader, J3) by id, so its product cards outlive a restart.
@@ -871,11 +873,24 @@ def mark_payment_asked(thread_id: str) -> None:
     _mark_from_now(thread_id, "payment_asked_at", "A payment was asked about")
 
 
-def mark_google_content(thread_id: str) -> None:
+def mark_google_content(thread_id: str, account: str = "") -> None:
     """Note that a Google tool returned in *thread_id* (and in the conversations that started it, for a delegated
     Agent's thread): Learning never records such a chat from then on (A1). Written whether Learning is on or off;
-    it stays."""
-    _mark_from_now(thread_id, "google_content_at", "Google content came")
+    it stays. *account* (EC-G4) is the subject of the Google account whose data it was, noted too, so a memory
+    saved here goes when that account is removed."""
+    _mark_from_now(thread_id, "google_content_at", "Google content came", account=account)
+
+
+def google_content_accounts(thread_id: str) -> frozenset[str]:
+    """The subjects of the Google accounts whose data came into *thread_id* (``mark_google_content``); empty for a
+    chat marked before several accounts, which can't say."""
+    tid = str(thread_id or "").strip()
+    if not tid:
+        return frozenset()
+    _ensure_thread_db()
+    with closing(sqlite3.connect(DB_PATH)) as conn:
+        row = conn.execute("SELECT google_accounts FROM thread_meta WHERE thread_id = ?", (tid,)).fetchone()
+    return frozenset(filter(None, str(row[0] if row else "").split(",")))
 
 
 def google_content(thread_id: str) -> bool:
@@ -889,8 +904,9 @@ def google_content(thread_id: str) -> bool:
     return bool(row and row[0])
 
 
-def _mark_from_now(thread_id: str, column: str, what: str) -> None:
-    """Stamp *column* (once) on *thread_id* and up the chain of conversations that started it."""
+def _mark_from_now(thread_id: str, column: str, what: str, *, account: str = "") -> None:
+    """Stamp *column* (once) on *thread_id* and up the chain of conversations that started it; with *account*, add it
+    to each one's Google accounts too."""
     tid = str(thread_id or "").strip()
     if not tid:
         return
@@ -904,6 +920,11 @@ def _mark_from_now(thread_id: str, column: str, what: str) -> None:
         with closing(sqlite3.connect(DB_PATH)) as conn, conn:
             row = conn.execute("SELECT thread_type FROM thread_meta WHERE thread_id = ?", (tid,)).fetchone()
             conn.execute(f"UPDATE thread_meta SET {column} = ? WHERE thread_id = ? AND {column} = ''", (now, tid))
+            if account and row is not None:
+                held = conn.execute("SELECT google_accounts FROM thread_meta WHERE thread_id = ?", (tid,)).fetchone()
+                accounts = set(filter(None, str(held[0] or "").split(","))) | {account}
+                conn.execute("UPDATE thread_meta SET google_accounts = ? WHERE thread_id = ?",
+                             (",".join(sorted(accounts)), tid))
         if row is None:
             # Learning denies a conversation it can't find anyway; say so in case that ever changes.
             logger.warning("%s in a conversation with no saved row", what)
@@ -3100,6 +3121,7 @@ def _write_fork(source: str, new_id: str, meta: dict, messages: list, cut: int, 
         conn.execute(
             "UPDATE thread_meta SET reasoning_selections_json = ?, skills_override = ?, apps_off_json = ?, "
             "client_runtime_mode = ?, incognito_boundary_json = ?, payment_asked_at = ?, google_content_at = ?, "
+            "google_accounts = ?, "
             "summary_state_json = ?, "
             "chat_only_summary_state_json = ?, summary = ?, summary_msg_count = ?, context_usage_json = '', "
             "prepared_summary_json = ?, forked_from_id = ?, forked_at_message_id = ? WHERE thread_id = ?",
@@ -3111,6 +3133,7 @@ def _write_fork(source: str, new_id: str, meta: dict, messages: list, cut: int, 
                 # A fork keeps the payment mark, so Learning records none of the fork either.
                 str(meta.get("payment_asked_at") or ""),
                 str(meta.get("google_content_at") or ""),  # and the Google mark (A1)
+                str(meta.get("google_accounts") or ""),  # with whose data it was (EC-G4)
                 *(json.dumps(summaries[mode], sort_keys=True, ensure_ascii=False) if summaries[mode] else ""
                   for mode in ("agent", "chat_only")),
                 str((shown or {}).get("summary") or ""), int((shown or {}).get("boundary_message_count") or 0),

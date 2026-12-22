@@ -8,6 +8,10 @@
 - **Nothing kept after disconnect.** A memory the agent saves in such a chat has :data:`MEMORY_SOURCE`, unless the
   person asked for it in their own words; disconnecting Google deletes, by default, the memories (and their
   knowledge-graph and wiki facts) that still have no other source, and Google's results kept for paging.
+- **Several accounts (EC-G4).** The chat also notes whose data it was, and its memories say so
+  (``google:<subject>[,<subject>…]``), so removing one account deletes the memories that came from it. A memory
+  from a chat that can't say (marked before, or a sign-in that never named its account) keeps the plain source and
+  goes with the account that never said, or when the last account goes.
 - **Proactive** keeps nothing from Google's mail and calendar after disconnect, and no moment from them longer
   than :data:`RETENTION_DAYS` days.
 - **Google Technical Information** (IDs and metadata) is kept :data:`RETENTION_DAYS` days at most.
@@ -47,14 +51,42 @@ def brings_google_content(messages: Iterable[object]) -> bool:
                for message in messages)
 
 
-def note_google_result() -> None:
-    """A Google tool returned in the running chat: mark it (and the chats that started it) from now on."""
-    from row_bot import threads
+def note_google_result(slot: str = "google") -> None:
+    """A Google tool returned in the running chat, from the account in *slot*: mark it (and the chats that started
+    it) from now on, with whose data it was."""
+    from row_bot import google_accounts, threads
     from row_bot.tool_outputs import current_thread_id
 
     chat_id = current_thread_id()
     if chat_id:
-        threads.mark_google_content(chat_id)
+        threads.mark_google_content(chat_id, account=google_accounts.subject_of(slot))
+
+
+def is_google_source(source: object) -> bool:
+    """Whether a memory's *source* is Google's (any account's)."""
+    text = str(source or "")
+    return text == MEMORY_SOURCE or text.startswith(MEMORY_SOURCE + ":")
+
+
+def source_accounts(source: str) -> frozenset[str]:
+    """The accounts a Google memory's *source* names; empty for the plain source, which can't say."""
+    return frozenset(filter(None, source.split(":", 1)[1].split(","))) if ":" in source else frozenset()
+
+
+def _tagged(accounts: Iterable[str]) -> str:
+    from row_bot.google_accounts import UNKNOWN_SUBJECT
+
+    accounts = frozenset(accounts)
+    if not accounts or UNKNOWN_SUBJECT in accounts:
+        return MEMORY_SOURCE
+    return f"{MEMORY_SOURCE}:{','.join(sorted(accounts))}"
+
+
+def merged_source(first: str, second: str) -> str:
+    """One memory known from two Google sources: from every account either names (plain if either can't say)."""
+    if first == MEMORY_SOURCE or second == MEMORY_SOURCE:
+        return MEMORY_SOURCE
+    return _tagged(source_accounts(first) | source_accounts(second))
 
 
 def saved_memory_source(asked_in_own_words: Callable[[], bool]) -> str:
@@ -65,15 +97,17 @@ def saved_memory_source(asked_in_own_words: Callable[[], bool]) -> str:
 
     chat_id = current_thread_id()
     if chat_id and threads.google_content(chat_id) and not asked_in_own_words():
-        return MEMORY_SOURCE
+        return _tagged(threads.google_content_accounts(chat_id))
     return "live"
 
 
-def forget_google_data(*, memories: bool = True) -> dict[str, int]:
+def forget_google_data(*, memories: bool = True, account: str | None = None) -> dict[str, int]:
     """Disconnecting Google (A1): Google's results kept for paging, the activity log's rows of Google's tools,
     anything Learning holds from a chat with Google's data, what Proactive holds from Google's mail and calendar
     (moments, drafts, the hidden threads that wrote them), and (by default) the memories whose only source is
-    Google, with their knowledge-graph facts and wiki pages. Never raises: what can't be done is logged."""
+    Google, with their knowledge-graph facts and wiki pages. With *account* (one of several removed, EC-G4) only that
+    account's memories go: those whose source names it, and the plain ones when it is the account that never said.
+    Never raises: what can't be done is logged."""
     from row_bot import activity_log, tool_outputs
 
     done = {"kept_results": 0, "activity_rows": 0, "learning_chats": 0, "proactive_moments": 0, "memories": 0}
@@ -82,7 +116,7 @@ def forget_google_data(*, memories: bool = True) -> dict[str, int]:
     _each(done, "learning_chats", _forget_in_learning)
     _each(done, "proactive_moments", _forget_in_proactive)
     if memories:
-        _each(done, "memories", _forget_memories)
+        _each(done, "memories", lambda: _forget_memories(account))
     logger.info("Google disconnected: removed %s", ", ".join(f"{count} {what}" for what, count in done.items()))
     return done
 
@@ -139,7 +173,15 @@ def _forget_in_proactive(*, before: float | None = None) -> int:
     return int(done["moments"])
 
 
-def _forget_memories() -> int:
+def _forget_memories(account: str | None = None) -> int:
+    """Google's memories: every one, or (with *account*) those that came from it."""
     from row_bot import knowledge_graph
+    from row_bot.google_accounts import UNKNOWN_SUBJECT
 
-    return knowledge_graph.delete_entities_by_source(MEMORY_SOURCE)
+    removed = 0
+    if account is None or account in {"", UNKNOWN_SUBJECT}:
+        removed += knowledge_graph.delete_entities_by_source(MEMORY_SOURCE)
+    for source in knowledge_graph.sources_with_prefix(MEMORY_SOURCE + ":"):
+        if account is None or account in source_accounts(source):
+            removed += knowledge_graph.delete_entities_by_source(source)
+    return removed

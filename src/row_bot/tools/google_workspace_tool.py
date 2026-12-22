@@ -81,7 +81,7 @@ def google_call(product: str, google_tool: str, arguments: dict[str, Any], *, to
     if card is not None and (named := account_line(slot)):
         card = {**card, "account": named}  # Google's own confirmation names the account this call acts as.
     result = google_mcp.call(product, google_tool, given, confirm=_confirm(tool_name, given, gated, card), slot=slot)
-    google_content.note_google_result()  # Google's data is in this chat from now on (A1)
+    google_content.note_google_result(slot)  # Google's data is in this chat from now on (A1), and whose (EC-G4)
     return result
 
 
@@ -427,7 +427,7 @@ def _lookup(product: str, google_tool: str, arguments: dict[str, Any], slot: str
         found = google_mcp.call(product, google_tool, arguments, slot=slot)
     except google_mcp.GoogleError:
         return {}
-    google_content.note_google_result()  # the card shows what Google said
+    google_content.note_google_result(slot)  # the card shows what Google said
     return found if isinstance(found, dict) else {}
 
 

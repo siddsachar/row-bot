@@ -888,8 +888,12 @@ it('lists several Google accounts, makes one the default and removes one, keepin
   );
   const confirm = await screen.findByRole('alertdialog');
   expect(confirm).toHaveTextContent('your other Google accounts stay');
-  expect(confirm).toHaveTextContent('Your memories stay.');
-  expect(within(confirm).queryByRole('checkbox')).toBeNull();
+  // Its memories go with it unless the person keeps them.
+  expect(
+    within(confirm).getByRole('checkbox', {
+      name: 'Also delete memories saved from work@company.com',
+    }),
+  ).toBeChecked();
   fireEvent.click(
     within(confirm).getByRole('button', { name: 'Remove work@company.com' }),
   );

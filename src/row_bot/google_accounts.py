@@ -206,6 +206,18 @@ def remove(subject: str | None) -> GoogleAccount | None:
         return gone
 
 
+UNKNOWN_SUBJECT = "?"  # A default sign-in from before 5.6, whose account Google wasn't asked to name.
+
+
+def subject_of(slot: str) -> str:
+    """Google's lasting ID for the account behind *slot* (its memories are tagged with it), or :data:`UNKNOWN_SUBJECT`
+    for a default sign-in that never said."""
+    if slot != DEFAULT_SLOT:
+        return slot.split(":", 1)[1]
+    first = default()
+    return first.subject if first is not None and first.subject else UNKNOWN_SUBJECT
+
+
 def changed() -> None:
     """The accounts changed: chats built since rebuild their Google tools, which name the accounts while there are
     several and nothing more with one."""

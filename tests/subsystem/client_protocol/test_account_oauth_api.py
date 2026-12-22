@@ -1002,9 +1002,9 @@ def test_another_google_account_is_added_through_googles_account_chooser(tmp_pat
 def test_the_default_google_account_changes_and_removing_one_keeps_the_others(tmp_path, monkeypatch, keychain):
     from row_bot import google_accounts, google_content
 
-    asked: list[bool] = []
-    monkeypatch.setattr(google_content, "forget_google_data", lambda *, memories=True: asked.append(memories) or {
-        "kept_results": 0, "activity_rows": 0, "learning_chats": 0, "memories": 0})
+    asked: list[tuple[bool, str | None]] = []
+    monkeypatch.setattr(google_content, "forget_google_data", lambda *, memories=True, account=None: asked.append(
+        (memories, account)) or {"kept_results": 0, "activity_rows": 0, "learning_chats": 0, "memories": 3})
     _google_ready(tmp_path, monkeypatch, token=_google_account("111", "me@gmail.com", "access-111"))
     google_accounts.save(_google_account("222", "work@company.com", "access-222"), add=True)
 
@@ -1024,9 +1024,11 @@ def test_the_default_google_account_changes_and_removing_one_keeps_the_others(tm
     removed = owner.execute_account_auth(**_command(made["snapshot"], "disconnect", confirmed=True,
                                                     google_account="111"))
     assert removed["message"].startswith("me@gmail.com was removed from")
+    assert removed["message"].endswith(" 3 memories from it deleted.")
     assert [row["address"] for row in removed["snapshot"]["google_accounts"]] == ["work@company.com"]
-    assert asked == [False]  # What was kept of Google's goes; memories can't be told apart by account, so they stay.
+    assert asked == [(True, "111")]  # What was kept of Google's goes, and the memories from that account.
 
     # The last account is the whole of Google, as before: its memories go unless the person keeps them.
-    owner.execute_account_auth(**_command(removed["snapshot"], "disconnect", confirmed=True))
-    assert asked == [False, True] and google_accounts.listed() == [] and account_tokens.read("google") is None
+    owner.execute_account_auth(**_command(removed["snapshot"], "disconnect", confirmed=True, keep_memories=True))
+    assert asked == [(True, "111"), (False, None)]
+    assert google_accounts.listed() == [] and account_tokens.read("google") is None
