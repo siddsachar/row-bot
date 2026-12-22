@@ -181,6 +181,8 @@ class _Session:
     # A browser titled as a Row-Bot page whose address couldn't be read: it may be this Row-Bot, so its
     # approval cards are never decided from here (R15).
     maybe_own: bool = False
+    # Apps Row-Bot started itself in this run (open_app on an app that wasn't open): it closes them when done.
+    started: set[str] = field(default_factory=set)
     # The person pressed Stop or Esc: the pill says so when the run ends.
     stopped: bool = False
     # "Show again", after the run: a look at its window, not a run of its own.
@@ -658,6 +660,13 @@ class ComputerUseService:
             shot = self._capture(session)
         self._arm(session)
         return paused, shot, False
+
+    def started(self, app: str) -> bool:
+        """Row-Bot itself started *app* in this run (it wasn't open when open_app was called)."""
+
+        with self._lock:
+            session = self._session
+            return session is not None and _key(" ".join(str(app or "").split())) in session.started
 
     def also_elsewhere(self, app: str) -> str:
         """macOS: only the app was named, and it also has a document in full screen or on another desktop: a
@@ -1155,6 +1164,7 @@ class ComputerUseService:
                     with self._lock:
                         self._allowed.setdefault(session.thread_id, {}).setdefault(
                             _key(window.allowed_as), self._allowed[session.thread_id].get(_key(name), "person"))
+                        session.started.add(_key(name))
                     return self._select(session, window)
             if self._clock() >= deadline:
                 raise ComputerError(f"{name} started, but no window of it showed up.", code="no_window",
