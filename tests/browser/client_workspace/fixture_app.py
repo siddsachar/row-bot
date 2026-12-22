@@ -9833,6 +9833,9 @@ class _FixturePlanner:
     def counting(self) -> bool:
         return self.counts is None
 
+    def wait_for_count(self, timeout: float) -> bool:  # it counts nothing on a thread
+        return True
+
     def due(self) -> bool:
         return False
 
