@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from row_bot.refusals import BLOCKED_PREFIX
 from row_bot import file_replace
 from row_bot.data_paths import get_row_bot_data_dir
 from row_bot.tools.approval_gate import gate_action
@@ -1623,7 +1624,7 @@ def apply_proposal(
                 "description": _preview_for_gate(proposal),
                 "args": {"proposal_id": proposal_id, "proposal_type": proposal_type},
             },
-            blocked_message="BLOCKED: Controlled self-evolution mutations are disabled in Block approval mode.",
+            blocked_message=f"{BLOCKED_PREFIX}Controlled self-evolution mutations are disabled in Block approval mode.",
         )
         if blocked:
             return {"ok": False, "message": blocked, "action_run": None}

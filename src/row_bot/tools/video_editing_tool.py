@@ -27,6 +27,7 @@ from typing import Literal
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, Field
 
+from row_bot.refusals import BLOCKED_PREFIX
 from row_bot import file_replace
 from row_bot.tools import registry
 from row_bot.tools.base import BaseTool
@@ -160,7 +161,7 @@ def ffmpeg_consent(purpose: str, tool: str) -> tuple[str, str, bool]:
     refusal, line = approval_check(
         ffmpeg_runtime.consent_request(purpose, tool, wheel=wheel),
         risks=ffmpeg_runtime.consent_risks(wheel),
-        blocked_message=("BLOCKED: Video editing needs ffmpeg, and downloading it needs approval, but this chat "
+        blocked_message=(f"{BLOCKED_PREFIX}Video editing needs ffmpeg, and downloading it needs approval, but this chat "
                          "is on Block. Install ffmpeg yourself or change the approval level."),
         cancelled_message="The person didn't allow downloading ffmpeg; nothing was downloaded or edited.",
     )
@@ -330,7 +331,7 @@ def _save(edit_id: str, path: str) -> str:
             _replace_approval(existing[0] if len(existing) == 1 else str(path), len(existing),
                               size_words(total) if total else f"{len(existing)} pictures"),
             risks=("overwrites an existing file in the workspace",),
-            blocked_message="BLOCKED: Replacing a file needs approval, and this chat is on Block. Choose a new name.",
+            blocked_message=f"{BLOCKED_PREFIX}Replacing a file needs approval, and this chat is on Block. Choose a new name.",
             cancelled_message="The person didn't allow replacing the file; nothing was saved.",
         )
         if refusal:

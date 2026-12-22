@@ -552,6 +552,8 @@
     "profile_slug_conflict": 409,
     "profile_snapshot_unavailable": 503,
     "profile_unavailable": 409,
+    "project_archived": 409,
+    "project_revision_conflict": 409,
     "protocol_incompatible": 409,
     "provider_configuration_unavailable": 503,
     "provider_credential_unconfirmed": 409,

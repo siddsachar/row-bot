@@ -12,6 +12,7 @@ from typing import Literal
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, Field
 
+from row_bot.refusals import BLOCKED_PREFIX
 from row_bot import disk_space
 from row_bot.data_paths import models_folder_words
 from row_bot.tools import registry
@@ -89,7 +90,7 @@ def voice_consent(tool: str, purpose: str) -> tuple[str, str]:
          "risk_class": "medium",
          "args": {"download": f"Kokoro voice ({size})", "from": tts.VOICE_DOWNLOAD_HOST}},
         risks=(f"downloads a voice model ({size}) from GitHub and keeps it in Row-Bot's models folder",),
-        blocked_message=("BLOCKED: this needs Row-Bot's voice, and downloading it needs approval, but this chat is "
+        blocked_message=(f"{BLOCKED_PREFIX}this needs Row-Bot's voice, and downloading it needs approval, but this chat is "
                          "on Block. Install it in Settings › Voice, or change the approval level."),
         cancelled_message="The person didn't allow downloading Row-Bot's voice; nothing was downloaded.",
     )
@@ -126,7 +127,7 @@ def speech_model_consent(tool: str) -> tuple[str, str]:
          "risk_class": "medium",
          "args": {"download": f"{model} ({size})", "from": "huggingface.co"}},
         risks=(f"downloads a speech model ({size}) from Hugging Face and keeps it in Row-Bot's models folder",),
-        blocked_message=("BLOCKED: transcribing needs the speech model, and downloading it needs approval, but this "
+        blocked_message=(f"{BLOCKED_PREFIX}transcribing needs the speech model, and downloading it needs approval, but this "
                          "chat is on Block. Install it in Settings › Voice, or change the approval level."),
         cancelled_message="The person didn't allow downloading the speech model; nothing was downloaded.",
     )

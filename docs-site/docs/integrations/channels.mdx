@@ -22,8 +22,7 @@ Each channel is an app in **Settings › Apps**, under the **Communication** cat
 
 1. Choose **Open @BotFather** and send `/newbot`. Pick a name and a username for the bot.
 2. Paste the bot token BotFather sends (a number, a colon, then letters). When you save it, Row-Bot asks Telegram once which bot it is, and the field then says, for example, "It's @row_bot". A token Telegram refuses is not saved: Row-Bot says why and leaves it in the field to fix.
-3. Choose **Message @userinfobot**. It replies with your user ID, a number. Paste it, so the bot answers only you.
-4. Choose **Connect Telegram**.
+3. Choose **Connect Telegram**, then pair your account as above: send the code to your bot in a private chat, not a group. If you already know your Telegram user ID, you can paste it instead of pairing.
 
 ### Slack
 
@@ -38,6 +37,13 @@ Each channel is an app in **Settings › Apps**, under the **Communication** cat
 2. On its **Bot** page, turn on **Message Content Intent** and save. Then choose **Reset Token** and paste the token.
 3. Choose **Invite the bot**. Row-Bot builds the invite from the token without asking Discord, with every permission it uses (sending messages and files, reading history, reactions, and threads). Pick your server and choose **Authorize**.
 4. Choose **Connect Discord**, then pair your account as above. If Discord refuses to start the bot, Row-Bot says why under **Connect** and what to change, for example turning on Message Content Intent.
+
+### Text messages (SMS)
+
+1. Choose **Open Twilio** and copy the **Account SID** (it starts `AC`) from **Account Info** on the console's home page. Then paste the **Auth token** from the same place.
+2. Choose **Find my Twilio numbers**. Row-Bot saves the SID and token and asks Twilio once for your account's numbers that can send texts. The token's field then says, for example, "it's a Twilio account with 2 numbers that can text". Pick the number Row-Bot answers on from the list. If Twilio refuses them, Row-Bot says so and doesn't save the token, so you can fix it. If Twilio can't be reached, you can type the number instead.
+3. Paste your own phone number, with the country code, so Row-Bot answers only you. Or open **Or pair from your phone instead**, choose **Get pairing code for SMS**, and text the code to your Twilio number from your phone.
+4. Choose **Connect SMS**. Twilio needs a public address, so Row-Bot opens your tunnel and points your number at it.
 
 ## Controls
 

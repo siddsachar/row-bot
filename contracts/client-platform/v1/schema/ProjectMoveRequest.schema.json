@@ -1,0 +1,30 @@
+{
+  "additionalProperties": false,
+  "description": "Move chats into a project, or out of any (an empty ``project_id``).",
+  "properties": {
+    "conversation_ids": {
+      "items": {
+        "maxLength": 128,
+        "minLength": 1,
+        "pattern": "^[A-Za-z0-9:_-]+$",
+        "type": "string"
+      },
+      "maxItems": 1000,
+      "minItems": 1,
+      "title": "Conversation Ids",
+      "type": "array"
+    },
+    "project_id": {
+      "default": "",
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9:_-]*$",
+      "title": "Project Id",
+      "type": "string"
+    }
+  },
+  "required": [
+    "conversation_ids"
+  ],
+  "title": "ProjectMoveRequest",
+  "type": "object"
+}

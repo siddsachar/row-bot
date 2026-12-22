@@ -1341,6 +1341,33 @@ def test_create_with_bring_brings_them_in_once_it_runs(fake_process, home, monke
     assert said.startswith("Sandbox box-") and said.endswith("Brought workflow:Email replies.")
 
 
+def test_start_brings_what_it_is_asked_to_and_keeps_field_starts_nothing(talking, monkeypatch):
+    """qwen asked start to bring a changed skill, and create to bring one in keep's field: both started a sandbox
+    without it and said nothing, so its test ran the old skill or none (flow 4, 22 Dec)."""
+    from row_bot import sandbox_items
+    from row_bot.tools import browser_tool
+
+    box, _talk = talking
+    brought: list = []
+    monkeypatch.setattr(sandbox_items, "bring", lambda sandbox_id, refs, signed_in: brought.append(refs) or [
+        f"Brought {ref}." for ref in refs])
+    sandboxes.stop(box)
+    said = browser_tool.sandbox("start", sandbox=box, bring=["skill:Linen replies"])
+    assert sandboxes.get(box).status == "running" and brought == [["skill:Linen replies"]]
+    assert said.endswith("Brought skill:Linen replies.")
+    assert browser_tool.sandbox("start", sandbox=box, bring=["skill:Linen replies"]).endswith(
+        "Brought skill:Linen replies."), "an already running one brings them too"
+
+    before = {item.sandbox_id for item in sandboxes.list_sandboxes()}
+    told = browser_tool.sandbox("create", name="Linen test", item="skill:Linen replies")
+    assert told == ('Nothing was done. Say what to bring in bring, e.g. bring=["skill:<name>"]: workflow:, skill:, '
+                    'agent: or mcp:<name>, or file:<workspace path>. item is only for keep.')
+    assert {item.sandbox_id for item in sandboxes.list_sandboxes()} == before
+    sandboxes.stop(box)
+    assert browser_tool.sandbox("start", sandbox=box, item="skill:Linen replies") == told
+    assert sandboxes.get(box).status == "stopped" and len(brought) == 2
+
+
 def test_its_question_is_asked_here_with_its_own_options_and_the_answer_passed_on(talking, monkeypatch):
     from row_bot.tools import browser_tool
 

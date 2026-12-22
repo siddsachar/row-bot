@@ -37,6 +37,7 @@ from typing import Any
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, Field
+from row_bot.refusals import BLOCKED_PREFIX
 from row_bot.approval_policy import normalize_approval_mode
 from row_bot.approval_rules import COMMAND_RISK
 from row_bot.brand import APP_DATA_DIR_ENV, DEFAULT_DATA_DIR_NAME
@@ -53,6 +54,8 @@ from row_bot.tools.base import BaseTool
 from row_bot.tools import registry
 from row_bot.tools import approval_gate
 from row_bot.tools.command_paths import CommandPaths, Reach
+from row_bot.tools.workspace_delete import (UNREAD_DELETE_REFUSAL, UNREAD_DELETE_RISK, delete_check,
+                                            workspace_delete_refusal)
 from row_bot.tools.approval_gate import (
     APPROVAL_DENIED,
     APPROVAL_NOT_NEEDED_SAFE,
@@ -422,12 +425,12 @@ _HOME_REFERENCES = re.compile(r"(\$env:userprofile|\$env:home|%userprofile%|\$\{
 # folder further down a path is not the data folder.
 _DATA_DIR_SEGMENT = re.compile(r"(^|[\s\"'=:])" + re.escape(DEFAULT_DATA_DIR_NAME.lower()) + r"($|[/\s\"'*])")
 PRIVATE_DATA_REFUSAL = (
-    "BLOCKED: this command reads Row-Bot's private data folder (conversations, settings, keys), which agents "
+    f"{BLOCKED_PREFIX}this command reads Row-Bot's private data folder (conversations, settings, keys), which agents "
     "can't read. The person can allow it, with approval each time, in Settings › System › Advanced. Connected "
     "MCP servers are used through their tools, never through their configuration files."
 )
 SANDBOX_PRIVATE_DATA_REFUSAL = (
-    "BLOCKED: this command reads Row-Bot's private data folder (conversations, settings, keys), which a sandbox "
+    f"{BLOCKED_PREFIX}this command reads Row-Bot's private data folder (conversations, settings, keys), which a sandbox "
     "never does, whatever its settings say."
 )
 
@@ -448,7 +451,7 @@ _THIS_COMPUTER = re.compile(
     r"|\[::ffff:127\.[\d.]+\]", re.IGNORECASE)
 _CONTAINERS_COMPUTER = re.compile(r"(?<![\w.-])host\.docker\.internal(?![\w-]|\.\w)", re.IGNORECASE)
 OUTSIDE_REFUSAL = (
-    "BLOCKED: this command reaches the Row-Bot this sandbox belongs to, or another of its sandboxes, which a "
+    f"{BLOCKED_PREFIX}this command reaches the Row-Bot this sandbox belongs to, or another of its sandboxes, which a "
     "sandbox never does, whatever anyone approves. Work with what is in this sandbox."
 )
 
@@ -652,6 +655,9 @@ def classify_command(
     cmd = command.strip()
     if outside_refusal(cmd):
         return "blocked"
+    # Deleting the workspace, the home folder or a folder holding them: never, at any level (5.6 Shell-b).
+    if workspace_delete_refusal(cmd, cwd):
+        return "blocked"
 
     # Multi-line commands: classify each line, take the most severe.
     if '\n' in cmd:
@@ -754,6 +760,18 @@ def shell_argv(command: str, *, report_cwd: bool = True) -> list[str]:
         if report_cwd else command
     )
     return [os.environ.get("SHELL", "/bin/bash"), "-c", wrapped]
+
+
+# On the card when a recursive delete's target can't be read (5.6 Shell-b).
+_UNREAD_DELETE_LINE = "\nWhere this delete lands couldn't be read before it runs."
+
+
+def _unread_delete_refusal(unread: bool) -> str:
+    """A recursive delete whose target can't be read is refused on Hands-off, where nobody is asked; on Ask and
+    Auto it asks, and the card says the target couldn't be read (5.6 Shell-b)."""
+    if unread and normalize_approval_mode(approval_gate.current_approval_mode()) == "full":
+        return UNREAD_DELETE_REFUSAL
+    return ""
 
 
 def _split_cwd(output: str) -> tuple[str, str]:
@@ -1360,7 +1378,7 @@ class ShellTool(BaseTool):
                 return refused, ""
             mode = normalize_approval_mode(approval_gate.current_approval_mode())
             if mode == "block":
-                return f"BLOCKED: this command reads Row-Bot's private data folder: {command}", ""
+                return f"{BLOCKED_PREFIX}this command reads Row-Bot's private data folder: {command}", ""
             # Asked under Ask; under Auto the reviewer approves it only when the person clearly asked
             # for it; Hands-off allows it (the setting above still has to be on).
             outcome, approval = resolve_approval_line(
@@ -1421,12 +1439,18 @@ class ShellTool(BaseTool):
         classification = classify_command(command, extra)
 
         if classification == "blocked":
-            return outside_refusal(command) or (
-                f"🚫 BLOCKED: This command matches a blocked pattern and "
+            return outside_refusal(command) or workspace_delete_refusal(command) or (
+                f"{BLOCKED_PREFIX}This command matches a blocked pattern and "
                 f"cannot be executed: {command}"
             )
         # From the folder this conversation's shell is in now: a relative path counts from there (F5).
         thread_id, session_key, session = self._session_for(runtime_config)
+        deletes_workspace, unread_delete = delete_check(command, session.cwd)
+        if deletes_workspace:
+            return deletes_workspace
+        unread_refusal = _unread_delete_refusal(unread_delete)
+        if unread_refusal:
+            return unread_refusal
         if classification != "private_data":
             reach = private_data_reach(command, session.cwd)
             if reach is Reach.YES:
@@ -1434,7 +1458,7 @@ class ShellTool(BaseTool):
             elif reach is Reach.UNSURE:
                 classification = "needs_approval"
 
-        risks: tuple[str, ...] = (COMMAND_RISK,)
+        risks: tuple[str, ...] = (COMMAND_RISK, *((UNREAD_DELETE_RISK,) if unread_delete else ()))
         if background:
             risks += (_BACKGROUND_RISK,)
         if _sets_git_identity(command):
@@ -1449,7 +1473,7 @@ class ShellTool(BaseTool):
             payload={
                 "tool": "run_command",
                 "label": "Run shell command",
-                "description": f"Run shell command: {command}",
+                "description": f"Run shell command: {command}" + (_UNREAD_DELETE_LINE if unread_delete else ""),
                 "approval_reason": approval_reason,
                 "args": {"command": command},
                 # Where it runs, by the folder's name only, as Settings names it (U7).
@@ -1465,7 +1489,7 @@ class ShellTool(BaseTool):
                 f"{command}"
             ),
             blocked_message=(
-                f"BLOCKED: This command requires approval and cannot run "
+                f"{BLOCKED_PREFIX}This command requires approval and cannot run "
                 f"in Block approval mode: {command}"
             ),
         )
@@ -1563,19 +1587,27 @@ class ShellTool(BaseTool):
         whole = "\n".join([command, *variables.values()])
         classification = classify_command(whole, self._get_extra_blocked(), cwd=where)
         if classification == "blocked":
-            return outside_refusal(whole) or (
-                f"🚫 BLOCKED: This command matches a blocked pattern and "
+            return outside_refusal(whole) or workspace_delete_refusal(whole, where) or (
+                f"{BLOCKED_PREFIX}This command matches a blocked pattern and "
                 f"cannot be executed: {command}"
             )
         if classification != "blocked" and is_private_data_path(where):
             classification = "private_data"
         label = " ".join(str(name or "").split())[: processes.MAX_NAME_CHARS]
+        unread_delete = delete_check(whole, where)[1]
+        unread_refusal = _unread_delete_refusal(unread_delete)
+        if unread_refusal:
+            return unread_refusal
+        payload = start_process_approval(command, str(where), variables, label, approval_reason)
+        if unread_delete:
+            payload["description"] = str(payload.get("description") or "") + _UNREAD_DELETE_LINE
         refusal, approval = self._gate(
             command=command,
             classification=classification,
-            payload=start_process_approval(command, str(where), variables, label, approval_reason),
+            payload=payload,
             risks=(
                 COMMAND_RISK,
+                *((UNREAD_DELETE_RISK,) if unread_delete else ()),
                 _BACKGROUND_RISK,
                 *((approval_gate.GIT_IDENTITY_RISK,) if _sets_git_identity(command) else ()),
             ),
@@ -1584,7 +1616,7 @@ class ShellTool(BaseTool):
                 f"(conversations, settings, keys): {command}"
             ),
             blocked_message=(
-                f"BLOCKED: This command requires approval and cannot start "
+                f"{BLOCKED_PREFIX}This command requires approval and cannot start "
                 f"in Block approval mode: {command}"
             ),
         )

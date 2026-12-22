@@ -6,12 +6,11 @@ Long-polling Telegram bot that bridges messages to the Row-Bot agent.
 Setup:
     1. Message @BotFather on Telegram → /newbot → copy the **Bot Token**
        (saving it asks Telegram's getMe once, and the field names the bot)
-    2. Message @userinfobot to get your **Telegram User ID**, a number
-    3. Enter both in Settings › Apps
+    2. Paste it in Settings › Apps, then get a pairing code there and send it to the bot (EC-T1)
 
-Required keys (stored via api_keys):
+Keys (stored via api_keys):
     TELEGRAM_BOT_TOKEN   – Bot token from @BotFather
-    TELEGRAM_USER_ID     – Your numeric Telegram user ID (access control)
+    TELEGRAM_USER_ID     – Optional: your numeric Telegram user ID, approved without pairing
 """
 
 from __future__ import annotations
@@ -21,7 +20,6 @@ import hashlib
 import inspect
 import logging
 import os
-import queue
 import re
 import secrets
 import threading
@@ -48,6 +46,7 @@ from telegram.ext import (
 )
 
 from row_bot.brand import APP_DISPLAY_NAME
+from row_bot.channels import auth as ch_auth
 from row_bot.channels import commands as ch_commands
 from row_bot.channels import runtime as ch_runtime
 from row_bot.channels.agent_output import break_before_tool
@@ -55,8 +54,8 @@ from row_bot.channels.base import Channel, ChannelCapabilities, ConfigField
 from row_bot.channels.auth_store import get_channel_secret
 from row_bot.channels.media import AttachmentCoalescer, InboundAttachment
 from row_bot.channels.media_capture import grab_vision_capture as _grab_vision_capture
-from row_bot.channels.media_capture import grab_generated_image as _grab_generated_image
-from row_bot.channels.media_capture import grab_generated_video as _grab_generated_video
+from row_bot.channels.media_capture import grab_generated_images as _grab_generated_images
+from row_bot.channels.media_capture import grab_generated_videos as _grab_generated_videos
 from row_bot.channels.thread_repair import is_corrupt_thread_error as _is_corrupt_thread_error
 from row_bot.channels import voice_replies
 from row_bot.channels.streaming import (
@@ -192,9 +191,19 @@ def _get_allowed_user_id() -> int | None:
     return None
 
 
+def _owner_id() -> int | None:
+    """The person's own Telegram account, where Row-Bot's own messages go: the user ID set in Settings, else the
+    first account paired from Telegram (a private chat's ID is its user's)."""
+    allowed = _get_allowed_user_id()
+    if allowed is not None:
+        return allowed
+    paired = ch_auth.get_approved_users("telegram")
+    return int(paired[0]) if paired and paired[0].isdigit() else None
+
+
 def is_configured() -> bool:
-    """Return True if bot token and user ID are both set."""
-    return bool(_get_bot_token() and _get_allowed_user_id() is not None)
+    """Return True once the bot token is set: the person pairs from Telegram (or sets their user ID)."""
+    return bool(_get_bot_token())
 
 
 def is_running() -> bool:
@@ -206,12 +215,28 @@ def is_running() -> bool:
 # Access control
 # ──────────────────────────────────────────────────────────────────────
 def _is_authorised(update: Update) -> bool:
-    """Check whether the message sender is the authorised user."""
-    allowed = _get_allowed_user_id()
-    if allowed is None:
-        return False
+    """Check whether the sender is the person: the user ID set in Settings, or an account they paired."""
     user_id = update.effective_user.id if update.effective_user else None
-    return user_id == allowed
+    if user_id is None:
+        return False
+    return user_id == _get_allowed_user_id() or ch_auth.is_user_approved("telegram", str(user_id))
+
+
+async def _pair_or_refuse(update: Update) -> None:
+    """A message from someone not approved: in a private chat a pairing code from Settings approves them;
+    anything else is refused. A group never pairs (everyone there would see the code)."""
+    message = update.message
+    if message is None:
+        return
+    text = (message.text or "").strip()
+    private = getattr(update.effective_chat, "type", "") == "private"
+    if private and text and ch_auth.verify_pairing_code("telegram", str(update.effective_user.id), text):
+        await message.reply_text(f"✅ Paired. You can now chat with {APP_DISPLAY_NAME}.")
+        return
+    await message.reply_text(
+        f"🔒 Not authorised. Get a pairing code in {APP_DISPLAY_NAME} › Settings › Apps › Telegram and send it "
+        "here." if private else "🔒 Not authorised."
+    )
 
 
 # ──────────────────────────────────────────────────────────────────────
@@ -453,6 +478,10 @@ def _run_agent_sync(user_text: str, config: dict,
         if event_queue is not None:
             event_queue.put((event_type, payload))
 
+    from row_bot.channels.media_capture import note_left_out
+
+    note_left_out(config, full_answer, event_queue)
+
     answer = _assemble_telegram_agent_answer("".join(full_answer), tool_reports, setting_audits,
                                              paused=interrupt_data is not None)
 
@@ -466,13 +495,9 @@ def _run_agent_sync(user_text: str, config: dict,
         if img:
             captured_images.append(img)
     if used_image_gen:
-        img = _grab_generated_image(config)
-        if img:
-            captured_images.append(img)
+        captured_images.extend(_grab_generated_images(config))
     if used_video_gen:
-        vid_path = _grab_generated_video(config)
-        if vid_path:
-            captured_video_paths.append(vid_path)
+        captured_video_paths.extend(_grab_generated_videos(config))
     return answer or ("" if interrupt_data else "_(No response)_"), interrupt_data, captured_images, captured_video_paths
 
 
@@ -534,6 +559,10 @@ def _resume_agent_sync(
         if event_queue is not None:
             event_queue.put((event_type, payload))
 
+    from row_bot.channels.media_capture import note_left_out
+
+    note_left_out(config, full_answer, event_queue)
+
     answer = _assemble_telegram_agent_answer("".join(full_answer), tool_reports, setting_audits,
                                              paused=interrupt_data is not None)
 
@@ -547,13 +576,9 @@ def _resume_agent_sync(
         if img:
             captured_images.append(img)
     if used_image_gen:
-        img = _grab_generated_image(config)
-        if img:
-            captured_images.append(img)
+        captured_images.extend(_grab_generated_images(config))
     if used_video_gen:
-        vid_path = _grab_generated_video(config)
-        if vid_path:
-            captured_video_paths.append(vid_path)
+        captured_video_paths.extend(_grab_generated_videos(config))
     return answer or ("" if interrupt_data else "_(No response)_"), interrupt_data, captured_images, captured_video_paths
 
 
@@ -886,87 +911,6 @@ class TelegramStreamTransport:
 
 
 # ──────────────────────────────────────────────────────────────────────
-# Streaming: rate-limited edit consumer
-# ──────────────────────────────────────────────────────────────────────
-_STREAM_EDIT_INTERVAL = 1.5  # seconds between message edits
-
-
-async def _tg_edit_consumer(chat, sent_msg, event_queue: queue.Queue,
-                            loop) -> str | None:
-    """Read events from *event_queue* and edit *sent_msg* progressively.
-
-    Returns the final assembled display text (or None if nothing came).
-    """
-    accumulated = ""
-    tool_lines: list[str] = []
-    last_edit = 0.0
-    overflow = False  # set when text exceeds MAX_TG_MESSAGE_LEN
-    last_sent_display = ""
-
-    while True:
-        try:
-            event = await loop.run_in_executor(None, lambda: event_queue.get(timeout=0.2))
-        except Exception:
-            # queue.Empty — just loop and try again
-            continue
-        if event is None:
-            break  # sentinel
-
-        event_type, payload = event
-        if event_type == "token":
-            accumulated += payload
-        elif event_type == "tool_call":
-            tool_lines.append(f"🔧 Using {payload}…")
-        elif event_type == "tool_done":
-            name = payload['name'] if isinstance(payload, dict) else payload
-            tool_lines.append(f"✅ {name} done")
-
-        # Rate-limited edit
-        now = time.monotonic()
-        if now - last_edit >= _STREAM_EDIT_INTERVAL and not overflow:
-            display = _build_stream_display(tool_lines, accumulated)
-            if len(display) > MAX_TG_MESSAGE_LEN:
-                overflow = True
-                continue
-            try:
-                html = _md_to_html(display) if display else "⏳"
-                await sent_msg.edit_text(html, parse_mode="HTML")
-                last_sent_display = display
-            except Exception:
-                try:
-                    await sent_msg.edit_text(display or "⏳")
-                    last_sent_display = display
-                except Exception:
-                    pass
-            last_edit = now
-
-    # Final edit
-    display = _build_stream_display(tool_lines, accumulated)
-    if display and not overflow:
-        try:
-            html = _md_to_html(display)
-            await sent_msg.edit_text(html, parse_mode="HTML")
-            last_sent_display = display
-        except Exception:
-            try:
-                await sent_msg.edit_text(display)
-                last_sent_display = display
-            except Exception:
-                pass
-    return display if not overflow and last_sent_display == display else None
-
-
-def _build_stream_display(tool_lines: list[str], accumulated: str) -> str:
-    """Assemble tool status lines + accumulated tokens into display text."""
-    parts = []
-    if tool_lines:
-        parts.append("\n".join(tool_lines))
-    if accumulated:
-        parts.append(accumulated)
-    return ("\n\n".join(parts)) if parts else ""
-
-
-# ──────────────────────────────────────────────────────────────────────
 # Markdown → Telegram HTML converter
 # ──────────────────────────────────────────────────────────────────────
 # Code, kept as it is, or a named link [text](url) to an http or https address, which may hold balanced brackets
@@ -1072,10 +1016,7 @@ def _extract_interrupt_ids(data) -> list[str] | None:
 async def _cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Handle /start command."""
     if not _is_authorised(update):
-        await update.message.reply_text(
-            f"⛔ Unauthorised. Your user ID is {update.effective_user.id}. "
-            f"Add this ID in {APP_DISPLAY_NAME} → Settings › Apps to authorise."
-        )
+        await _pair_or_refuse(update)
         return
     await _send_html(
         update.message,
@@ -1359,7 +1300,7 @@ async def _cmd_status(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
     await update.message.reply_text(
         f"✅ Row-Bot Telegram bot is running.\n"
         f"🔧 {enabled_count} tools enabled.\n"
-        f"👤 Authorised user: {_get_allowed_user_id()}"
+        f"👤 Authorised user: {_owner_id()}"
     )
 
 
@@ -2011,9 +1952,7 @@ async def _send_voice_reply(chat, answer: str, *, message_thread_id: int | None 
 async def _handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Handle incoming text messages — route to agent."""
     if not _is_authorised(update):
-        await update.message.reply_text(
-            f"⛔ Unauthorised. Your user ID is {update.effective_user.id}."
-        )
+        await _pair_or_refuse(update)
         return
 
     from row_bot.channels.base import record_activity
@@ -2080,13 +2019,8 @@ async def _handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             return
         from row_bot.channels import approval as approval_helpers
 
-        # A payment's card is answered only in the app (D3): it is never marked answered here.
-        in_app = approval_helpers.waits_for_app(info["resume_token"])
-        if not in_app:
-            action = "Approved ✅" if approved else "Denied ❌"
-            await query.edit_message_text(
-                f"{action} — {_escape_html(info['task_name'])}"
-            )
+        task_name = _escape_html(info["task_name"])
+        # The card says what happened only once the store answered (L2): a refused press never reads "Approved".
         # Respond to approval in a thread pool — respond_to_approval
         # calls _resolve_approval_on_channels which may block on
         # other channels' send_outbound (e.g. Slack's fut.result()).
@@ -2101,14 +2035,19 @@ async def _handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -
                     source="telegram",
                 ),
             )
-            if not result:
+            if result:
+                words = approval_helpers.resolution_words("approved" if approved else "denied")
+                await query.edit_message_text(f"{words} — {task_name}")
+            else:
                 reply = approval_helpers.not_taken_text(
                     info["resume_token"], "⚠️ Could not process approval — request may have expired.")
-                if in_app and reply == approval_helpers.PAYMENT_IN_APP:
+                card = approval_helpers.card_after_refusal(info["resume_token"])
+                if card is not None:
                     try:
-                        await query.edit_message_text(approval_helpers.PAYMENT_CARD_WAITS)
+                        await query.edit_message_text(
+                            card if card == approval_helpers.PAYMENT_CARD_WAITS else f"{card} — {task_name}")
                     except Exception:
-                        log.debug("Could not edit a Telegram payment card", exc_info=True)
+                        log.debug("Could not edit a Telegram approval card", exc_info=True)
                 await update.effective_chat.send_message(reply)
         except Exception as exc:
             log.error("Task approval error: %s", exc)
@@ -2504,9 +2443,7 @@ async def _single_attachment_turn(
 async def _handle_voice(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Handle incoming voice notes / audio — transcribe and route to agent."""
     if not _is_authorised(update):
-        await update.message.reply_text(
-            f"⛔ Unauthorised. Your user ID is {update.effective_user.id}."
-        )
+        await _pair_or_refuse(update)
         return
 
     voice = update.message.voice or update.message.audio
@@ -2573,9 +2510,7 @@ async def _handle_voice(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
 async def _handle_photo(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Handle incoming photos — analyse via vision and route to agent."""
     if not _is_authorised(update):
-        await update.message.reply_text(
-            f"⛔ Unauthorised. Your user ID is {update.effective_user.id}."
-        )
+        await _pair_or_refuse(update)
         return
 
     photos = update.message.photo
@@ -2614,9 +2549,7 @@ async def _handle_photo(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
 async def _handle_document(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Handle incoming documents/files — save to inbox, extract text, and route to agent."""
     if not _is_authorised(update):
-        await update.message.reply_text(
-            f"⛔ Unauthorised. Your user ID is {update.effective_user.id}."
-        )
+        await _pair_or_refuse(update)
         return
 
     doc = update.message.document
@@ -2927,8 +2860,8 @@ def _update_approval_msg(message_id: int, status: str,
     source_txt = f" (from {source})" if source else ""
 
     async def _edit():
-        from row_bot.channels.telegram import _get_allowed_user_id
-        chat_id = _get_allowed_user_id()
+        from row_bot.channels.telegram import _owner_id
+        chat_id = _owner_id()
         if chat_id is None:
             return
         try:
@@ -3038,9 +2971,8 @@ class TelegramChannel(Channel):
             "### Quick Setup\n"
             "1. Message [@BotFather](https://t.me/BotFather) → `/newbot`\n"
             "2. Copy the **Bot Token** and paste it: Row-Bot checks it with Telegram and names the bot\n"
-            "3. Message [@userinfobot](https://t.me/userinfobot): it replies with your **User ID**, a number\n"
-            "4. Paste it, so the bot answers only you\n"
-            "5. Click **Connect Telegram**"
+            "3. Click **Connect Telegram**\n"
+            "4. Choose **Get pairing code** and send the code to your bot, so it answers only you"
         )
 
     @property
@@ -3076,7 +3008,8 @@ class TelegramChannel(Channel):
                 field_type="text",
                 storage="env",
                 env_key="TELEGRAM_USER_ID",
-                help_text="The number @userinfobot replies with. Only this account can talk to Row-Bot.",
+                # No helper: the connect guide's step says it is optional, instead of pairing.
+                help_text="",
             ),
             voice_replies.voice_replies_field(),
         ]
@@ -3093,9 +3026,7 @@ class TelegramChannel(Channel):
                 )
             return check_bot_token(value)
         if key == "user_id" and not (value.isdigit() and len(value) <= 20):
-            raise ChannelSecretRejected(
-                "Your user ID is a number, like 123456789. Message @userinfobot and it replies with yours."
-            )
+            raise ChannelSecretRejected("Your user ID is a number, like 123456789.")
         return None
 
     async def start(self) -> bool:
@@ -3111,9 +3042,9 @@ class TelegramChannel(Channel):
         return is_running()
 
     def get_default_target(self) -> int:
-        uid = _get_allowed_user_id()
+        uid = _owner_id()
         if uid is None:
-            raise RuntimeError("TELEGRAM_USER_ID is not configured")
+            raise RuntimeError("No Telegram account yet: pair from Telegram or set TELEGRAM_USER_ID")
         return uid
 
     def send_message(self, target: str | int, text: str) -> None:

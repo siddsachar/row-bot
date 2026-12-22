@@ -28,6 +28,7 @@ from typing import Any, Literal
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, Field
 
+from row_bot.refusals import BLOCKED_PREFIX
 from row_bot.browser import BrowserSession, BrowserSessionManager
 from row_bot.browser import local_access as _local
 from row_bot.browser import model_view
@@ -300,7 +301,7 @@ def _local_address_refusal(session: BrowserSession, thread_id: str, url: str, to
         _local.approval_request(origin, tool=tool),
         risks=(_local.LOCAL_ADDRESS_RISK,),
         blocked_message=(
-            f"BLOCKED: Opening {label} needs approval, and this chat is on Block. "
+            f"{BLOCKED_PREFIX}Opening {label} needs approval, and this chat is on Block. "
             "Ask the person to allow it or change the approval level."
         ),
         cancelled_message=f"The person didn't allow {label}; it wasn't opened.",
@@ -412,7 +413,7 @@ def _own_browser_consent() -> tuple[str, str]:
          "args": {"download": f"Chromium ({OWN_BROWSER_SIZE})", "from": OWN_BROWSER_HOST}},
         risks=(f"downloads a browser ({OWN_BROWSER_SIZE}) and keeps it in Row-Bot's data folder "
                f"({OWN_BROWSER_DISK})",),
-        blocked_message=("BLOCKED: using websites needs a browser, and downloading Row-Bot's own needs approval, "
+        blocked_message=(f"{BLOCKED_PREFIX}using websites needs a browser, and downloading Row-Bot's own needs approval, "
                          "but this chat is on Block. Install Chrome or Edge, or Row-Bot's browser in Settings › "
                          "System › Browser and computer use."),
         cancelled_message=("The person didn't allow downloading Row-Bot's browser; nothing was downloaded. "
@@ -467,7 +468,7 @@ def _ask_first(session: BrowserSession, thread_id: str, tool: str, consequence: 
 
     session.set_waiting(thread_id, "Waiting for your OK in the chat")
     request = approval_request(tool, consequence, url=url, verb=verb)
-    blocked = (f"BLOCKED: {consequence.question()[:-1]} needs approval, and this chat is on Block. "
+    blocked = (f"{BLOCKED_PREFIX}{consequence.question()[:-1]} needs approval, and this chat is on Block. "
                "Ask the person to do it in the browser pane, or to change the approval level.")
     cancelled = SAID_NO_TO_PAYING if consequence.moves_money else f"The person said no; Row-Bot didn't {verb} it."
     if consequence.moves_money:
@@ -627,7 +628,7 @@ def _pay_on_page(session: BrowserSession, thread_id: str, tool: str, consequence
     if refusal:
         return refusal
     if current_approval_mode() == "block":
-        return (f"BLOCKED: {consequence.question()[:-1]} needs approval, and this chat is on Block. "
+        return (f"{BLOCKED_PREFIX}{consequence.question()[:-1]} needs approval, and this chat is on Block. "
                 "Ask the person to do it in the browser pane, or to change the approval level.")
     if payments.is_paused():
         return f"Not paid: Payments are paused. {_TELL_THE_PERSON}"
@@ -790,7 +791,7 @@ def browser_navigate(url: str) -> str:
         return error
     policy, reason = _navigation_policy(selected)
     if policy == "block":
-        return f"BLOCKED: {reason}"
+        return f"{BLOCKED_PREFIX}{reason}"
     refusal, note = _local_address_refusal(session, thread_id, selected, "browser_navigate")
     if refusal:
         return refusal
@@ -1194,7 +1195,7 @@ def browser_tabs(action: str = "list", tab: str | None = None, url: str | None =
             return error
         policy, reason = _navigation_policy(selected_url)
         if policy == "block":
-            return f"BLOCKED: {reason}"
+            return f"{BLOCKED_PREFIX}{reason}"
         refusal, note = _local_address_refusal(session, thread_id, selected_url, "browser_tabs")
         if refusal:
             return refusal
@@ -1430,7 +1431,7 @@ def browser_record(action: str, pointer: bool = False, beat: str = "live", note:
     refusal, _line = approval_check(
         _record_approval(bool(pointer)),
         risks=("records Row-Bot's browser window to a video saved in the chat",),
-        blocked_message="BLOCKED: Recording needs approval, and this chat is on Block.",
+        blocked_message=f"{BLOCKED_PREFIX}Recording needs approval, and this chat is on Block.",
         cancelled_message="The person didn't allow recording; nothing was recorded.",
     )
     if refusal:
@@ -1617,15 +1618,24 @@ def _sandbox_send(item: Any, message: str, chat: str) -> str:
     return _exchange_text(item, exchange, went_on=bool(use))
 
 
+_SAY_WHAT_TO_BRING = ('Say what to bring in bring, e.g. bring=["skill:<name>"]: workflow:, skill:, agent: or mcp:<name>, '
+                      "or file:<workspace path>.")
+
+
 def _sandbox_bring(item: Any, refs: list[str], kept: str = "") -> str:
     from row_bot import sandbox_chat, sandbox_items
 
     if item.status != "running":
         return f"\"{item.name}\" isn't running: start it first."
     if not refs:
-        return ('Say what to bring in bring, e.g. bring=["skill:<name>"]: workflow:, skill:, agent: or mcp:<name>, '
-                "or file:<workspace path>." + (" item is only for keep." if kept else ""))
+        return _SAY_WHAT_TO_BRING + (" item is only for keep." if kept else "")
     return "\n".join(sandbox_items.bring(item.sandbox_id, refs, sandbox_chat.signed_in))
+
+
+def _started_with(item: Any, refs: list[str], open_it: bool) -> str:
+    """A sandbox just made or started, with what it was asked to bring."""
+    return f"{_sandbox_line(item, using=True)}\n{_files_line(item)}\n{_sandbox_bring(item, refs)}" + \
+        _opened_line(item, open_it)
 
 
 def _keep_card(item: Any, keep: Any) -> dict[str, Any]:
@@ -1908,6 +1918,9 @@ def sandbox(action: str = "list", sandbox: str = "", name: str = "", pack: str =
         found = sandboxes.list_sandboxes()
         return "\n".join(f"{_sandbox_line(item)}\n{_files_line(item)}" for item in found) if found else \
             "There are no sandboxes yet."
+    if action in {"create", "start"} and kept and not brought:
+        # Keep's field: it would start without what it was meant to try, and say nothing of it (flow 4).
+        return f"Nothing was done. {_SAY_WHAT_TO_BRING} item is only for keep."
     try:
         if action == "create":
             # Made-up data on this computer: no approval to make or start one (SB4, Q2). The person's own sign-ins
@@ -1920,17 +1933,17 @@ def sandbox(action: str = "list", sandbox: str = "", name: str = "", pack: str =
             sandboxes.start(item.sandbox_id)
             item = sandboxes.wait_running(item.sandbox_id, 90) or item
             if brought and item.status == "running":
-                return f"{_sandbox_line(item, using=True)}\n{_files_line(item)}\n{_sandbox_bring(item, brought)}" + \
-                    _opened_line(item, open)
+                return _started_with(item, brought, open)
         else:
             item = sandboxes.get(sandbox.strip())
             if item is None:
                 return f"{sandbox or 'That'} isn't a sandbox here: list them, or create one."
-            if action == "start" and item.status == "running":
-                pass
-            elif action == "start":
-                sandboxes.start(item.sandbox_id)
-                item = sandboxes.wait_running(item.sandbox_id, 90) or item
+            if action == "start":
+                if item.status != "running":
+                    sandboxes.start(item.sandbox_id)
+                    item = sandboxes.wait_running(item.sandbox_id, 90) or item
+                if brought and item.status == "running":
+                    return _started_with(item, brought, open)
             elif action == "stop":
                 item = sandboxes.stop(item.sandbox_id)
             elif action in {"reset", "save"}:

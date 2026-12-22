@@ -52,8 +52,9 @@ once.
 ### Computer Use
 
 - **Typing and drawing that really happen on Windows** - drags are real mouse drags now, so drawing in apps like Paint
-  works, and typing goes in as real keys while the app is in front. Row-Bot reads a field back after typing it. It
-  says so when the words aren't there, instead of saying it's done. (#1490)
+  works, and typing goes in as real keys while the app is in front. Row-Bot reads a field back after typing it,
+  giving a busy app such as a web page's editor time to take all the keys. It says so when the words aren't there,
+  instead of saying it's done. (#1490)
 - **Nothing lands in the wrong window** - on Windows, before a mouse click or a drag, Row-Bot checks that the app is
   the window under the pointer. If another window is in the way, it stops and names it. Typing stops at once if
   another window takes the keyboard, and Row-Bot says how much of the text arrived and where the rest went. (#1511)
@@ -72,6 +73,8 @@ once.
   there. (#1511, #1525)
 - **Esc stops Row-Bot on a Mac you control remotely** - Esc pressed through a remote desktop such as Screen Sharing
   now stops computer use, as Esc on the Mac's own keyboard does. Before, it only paused it.
+- **Asks first where it can't read the buttons** - Row-Bot now asks before a click or Enter in a window whose
+  buttons it can't read, such as a remote-desktop window, since that click could send, pay or delete something.
 - **macOS permissions, easier to follow** - Restart to finish, pressed in Settings, brings you back to Computer use
   there, so you see it is done. When a command that scripts another Mac app doesn't return, its step says that macOS
   may be asking for permission on the Mac's screen. (#1525)
@@ -207,6 +210,10 @@ once.
 
 ### Fixes
 
+- **Computer use on a Claude API key caches the chat again** - each step with a picture of the window sent the whole
+  chat at full price; it is cached again, so each step costs less and starts sooner. (#1647)
+- **Apps you switched off stay off** - a chat that another chat starts now keeps the apps you switched off in the first
+  one, as helper agents already did.
 - **No more freezes** - on Windows, writing its own memory use to the log once a minute could stop the whole app for
   seconds, at worst nearly a minute. (#1601)
 - **Answers appear as they're written** - with models run on this computer by Row-Bot, LM Studio, vLLM and other

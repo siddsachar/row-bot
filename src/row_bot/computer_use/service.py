@@ -293,6 +293,10 @@ class ComputerUseService:
     """The one computer use session, the chats' app approvals, and what went wrong last."""
 
     SETTLE_SECONDS = 0.5
+    # A busy app takes typed keys from Windows' queue at its own pace (a web editor that works on every key, a file
+    # dialog's name box): how long its field has to show them all, read again this often while it still changes.
+    READ_BACK_SECONDS = 6.0
+    READ_BACK_STEP = 0.5
     # How long a busy app gets to answer before its window is read, and how long one that didn't, twice, is let be.
     ANSWER_SECONDS = 5.0
     FROZEN_SECONDS = 60.0
@@ -1339,6 +1343,8 @@ class ComputerUseService:
         consequence = policy.classify(
             action, app=window.app, window=policy.window_facts(_title_of(window), shot.labels()),
             control=control if action != "type" else session.last_control, keys=parsed_keys, text=text,
+            # No controls read at all: an unknown click asks, as a Send does. A terminal's commands have their own check.
+            unread=not shot.elements and not terminal,
         )
         if consequence is not None:
             consequence = replace(consequence, app=window.asked_as)
@@ -1446,32 +1452,51 @@ class ComputerUseService:
         self._arm(session)
         self._think(session, True)
         if action == "type" and after is not None and after.window.window_id == window.window_id:
-            done += self._read_back(shot, after, text)
+            read, after = self._read_back(session, shot, after, text)
+            done += read
         return done + note, after
 
-    @staticmethod
-    def _read_back(before: Shot, after: Shot, text: str) -> str:
+    def _read_back(self, session: _Session, before: Shot, after: Shot, text: str) -> tuple[str, Shot]:
         """After a type: the field shows the words (nothing to add), shows something else (an error), or can't be
-        read back (said so). Cua's type can say done when the app dropped or changed the keys."""
+        read back (said so), and the latest picture. Cua's type can say done when the app dropped or changed the
+        keys; a busy app may still be taking them when its window is first read (YouTube Studio's description box,
+        Edge's file dialog, 21 Dec), so a changed field is read again until it holds the words or stops changing."""
 
         def words(value: str) -> str:
             return " ".join(value.split())
 
         typed = words(text)
-        fields = [element for element in after.elements if policy.role_of(element.role) in _HOLDS_WORDS]
-        if not typed or any(typed in words(element.value) for element in fields):
-            return ""
+        if not typed:
+            return "", after
+        unread = " Row-Bot couldn't read the field back, so check the picture to see that the words are there."
         earlier = {(element.role, element.label, element.value) for element in before.elements}
-        # A field whose value changed, and whole: Cua keeps a value's first MAX_FIELD_CHARS characters.
-        changed = [element for element in fields if element.value
-                   and (element.role, element.label, element.value) not in earlier
-                   and len(element.value) < MAX_FIELD_CHARS]
-        if changed:
-            raise ComputerError(
-                f"Typed {len(text)} characters, but the field shows something else: the app dropped or changed "
-                "some of the keys.",
-                code="driver", fix="Take a screenshot to see what the field holds, then put it right before going on.")
-        return " Row-Bot couldn't read the field back, so check the picture to see that the words are there."
+        until = self._clock() + self.READ_BACK_SECONDS
+        last: tuple[str, ...] | None = None
+        while True:
+            fields = [element for element in after.elements if policy.role_of(element.role) in _HOLDS_WORDS]
+            if any(typed in words(element.value) for element in fields):
+                return "", after
+            # A field whose value changed, and whole: Cua keeps a value's first MAX_FIELD_CHARS characters.
+            changed = tuple(element.value for element in fields if element.value
+                            and (element.role, element.label, element.value) not in earlier
+                            and len(element.value) < MAX_FIELD_CHARS)
+            if not changed:
+                return unread, after
+            if changed == last:
+                raise ComputerError(
+                    f"Typed {len(text)} characters, but the field shows something else: the app dropped or changed "
+                    "some of the keys.",
+                    code="driver",
+                    fix="Take a screenshot to see what the field holds, then put it right before going on.")
+            if self._clock() >= until:
+                return (" The app was still taking the keys when Row-Bot last read the field, so take a screenshot to "
+                        "see that all the words are there before going on."), after
+            last = changed
+            self._pause(self.READ_BACK_STEP, "read back")
+            try:
+                after = self._capture(session, window=after.window)
+            except ComputerError:
+                return unread, after
 
     def _sends_itself(self, action: str, shot: Shot, window: Window, terminal: bool) -> bool:
         """Windows: Row-Bot drags with real mouse input, and types with real keys into the app in front.

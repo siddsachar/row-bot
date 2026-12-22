@@ -349,7 +349,7 @@ export default function TaskRun({
               <span className="task-run-action-title">{action.title}</span>
               <span className="task-run-action-result">{action.result}</span>
               {action.file && (
-                // A file the run made (a sandbox's made-up outbox): read in the app, one tap.
+                // A file the run made (a sandbox's outbox): read in the app, one tap.
                 <IconButton
                   size="sm"
                   label={`Open ${fileName(action.result)}`}
@@ -718,7 +718,7 @@ export default function TaskRun({
 }
 
 /** When a run started, on a phone's run row: "Today 8:00", "Yesterday 8:00", "Tue 8:00", "3 Nov". */
-/** The file a run's line names ("Sent to the made-up outbox: outbox/x.md" -> "x.md"). */
+/** The file a run's line names ("Sent to the outbox: outbox/x.md" -> "x.md"). */
 function fileName(result: string): string {
   return result.split('/').pop()?.trim() || result;
 }

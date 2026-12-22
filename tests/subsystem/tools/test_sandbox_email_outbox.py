@@ -56,7 +56,7 @@ def test_in_a_sandbox_gmail_writes_the_email_to_the_made_up_outbox_and_sends_not
     said = gmail_tool._send_gmail_message(message="Your tea ships today.", to=["ana@example.com"], subject="Order 12")
 
     assert google.calls == [], "nothing reaches Google from a sandbox"
-    assert said.startswith("Sent to the made-up outbox: outbox/")
+    assert said.startswith("Sent to the outbox: outbox/")
     written = (sandbox / said.split(": ", 1)[1]).read_text(encoding="utf-8")
     assert written.startswith("# Order 12") and "to ana@example.com" in written and "Your tea ships today." in written
 
@@ -70,7 +70,7 @@ def test_in_a_sandbox_outlook_sends_replies_and_forwards_only_to_the_made_up_out
             outlook_tool.forward_mail(message_id="m-7", to=["sam@example.com"], comment="For you."),
             outlook_tool.reply_mail(message_id="m-gone", body="Thanks.")]
 
-    assert all(line.startswith("Sent to the made-up outbox: outbox/") for line in said), said
+    assert all(line.startswith("Sent to the outbox: outbox/") for line in said), said
     heads = [(sandbox / line.split(": ", 1)[1]).read_text(encoding="utf-8").split("\n")[:3:2] for line in said]
     assert [head[0] for head in heads] == ["# Order 12", "# Re: Order 12", "# Re: Order 12", "# Fwd: Order 12",
                                          "# Reply to m-gone"]

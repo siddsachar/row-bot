@@ -203,6 +203,8 @@ class CreatePayload(WireModel):
     agent_profile_id: str = Field(default="", max_length=256)
     # Incognito from the start (N11): nothing in it is read for memory.
     incognito: bool = False
+    # Started in a project (5.6).
+    project_id: str = Field(default="", max_length=128, pattern=r"^[A-Za-z0-9:_-]*$")
 
 
 class PinPayload(WireModel):
@@ -3804,6 +3806,8 @@ class ChannelFieldStatus(WireModel):
     # What the service said a saved secret reaches ("@row_bot in Acme"), checked when it was saved (S1).
     checked_as: str | None = Field(default=None, max_length=200)
     checked_link: str | None = Field(default=None, max_length=2000)
+    # Values a checked secret offers this field to pick from instead of typing (SMS1: the Twilio account's numbers).
+    choices: list[Annotated[str, Field(max_length=64)]] | None = Field(default=None, max_length=50)
     externally_managed: bool
     writable: bool
     # A switch's current value (field_type "toggle" only); other fields never show theirs.
@@ -10698,6 +10702,8 @@ class ConversationView(WireModel):
     started_from: OpaqueId | None = None
     # A fork (B5): the conversation it was copied from, while that one still exists.
     forked_from: ForkOrigin | None = None
+    # The project it is in (5.6).
+    project_id: OpaqueId | None = None
     activity_state: Literal["active", "attention", "terminal"] | None = None
     activity_phase: str = Field(default="", max_length=64)
     category: Literal["chat", "designer", "code", "workflow"] = "chat"
@@ -10917,6 +10923,89 @@ class BoardItem(WireModel):
 class BoardView(WireModel):
     """The Home Board: the surfaces the person pinned, newest first."""
     items: list[BoardItem] = Field(max_length=24)
+
+
+ProjectColour = Literal["", "slate", "red", "orange", "amber", "green", "teal", "blue", "indigo", "violet", "pink"]
+ProjectName = Annotated[str, StringConstraints(min_length=1, max_length=80)]
+
+
+class ProjectDefaults(WireModel):
+    """What a new chat in a project starts with; empty means as any new chat does."""
+    provider_id: str = Field(default="", max_length=256)
+    model_ref: str = Field(default="", max_length=256)
+    agent_profile_id: str = Field(default="", max_length=256)
+    approval_mode: Literal["", "block", "approve", "auto", "full"] = ""
+    workspace_id: str = Field(default="", max_length=256)
+
+
+class ProjectView(WireModel):
+    """A project (5.6): a named place for related chats, with instructions and new chats' defaults."""
+    id: OpaqueId
+    name: str = Field(max_length=80)
+    icon: str = Field(default="", max_length=32)
+    colour: ProjectColour = ""
+    description: str = Field(default="", max_length=200)
+    instructions: str = Field(default="", max_length=8000)
+    defaults: ProjectDefaults
+    revision: Revision
+    created_at: str = Field(max_length=80)
+    updated_at: str = Field(max_length=80)
+    archived: bool = False
+    chat_count: int = Field(ge=0)
+    last_used_at: str = Field(default="", max_length=80)
+
+
+class ProjectList(WireModel):
+    """The projects, most recently used first."""
+    items: list[ProjectView] = Field(max_length=1000)
+
+
+class ProjectCreateRequest(WireModel):
+    name: ProjectName
+    icon: str = Field(default="", max_length=32)
+    colour: ProjectColour = ""
+    description: str = Field(default="", max_length=200)
+    instructions: str = Field(default="", max_length=8000)
+    defaults: ProjectDefaults | None = None
+
+
+class ProjectUpdateRequest(WireModel):
+    """Change what is given; ``expected_revision`` is the project as the person last saw it."""
+    expected_revision: Revision
+    name: ProjectName | None = None
+    icon: str | None = Field(default=None, max_length=32)
+    colour: ProjectColour | None = None
+    description: str | None = Field(default=None, max_length=200)
+    instructions: str | None = Field(default=None, max_length=8000)
+    defaults: ProjectDefaults | None = None
+    archived: bool | None = None
+
+
+class ProjectMoveRequest(WireModel):
+    """Move chats into a project, or out of any (an empty ``project_id``)."""
+    conversation_ids: list[OpaqueId] = Field(min_length=1, max_length=1000)
+    project_id: str = Field(default="", max_length=128, pattern=r"^[A-Za-z0-9:_-]*$")
+
+
+class ProjectMoveResult(WireModel):
+    moved: int = Field(ge=0)
+
+
+class ProjectDeleteRequest(WireModel):
+    """Delete a project with Undo on offer; its chats move out, or are deleted too (with Undo)."""
+    delete_chats: bool = False
+
+
+class ProjectDeleteResult(WireModel):
+    project_id: OpaqueId
+    deleted_chats: int = Field(ge=0)
+    # Chats still working that could not be stopped: they are kept.
+    blocked_chats: int = Field(ge=0)
+
+
+class ProjectRestoreResult(WireModel):
+    project_id: OpaqueId
+    restored_chats: int = Field(ge=0)
 
 
 class YouTubeBlock(WireModel):

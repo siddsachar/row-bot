@@ -40,6 +40,8 @@ type Overlay = {
   cancelLabel?: string;
   onConfirm?: () => void;
   returnFocusTo?: HTMLElement | null;
+  /** A chooser that closes on its choice has no footer: its × is the way out. */
+  footer?: false;
   /**
    * A step aside from the shown task (an approval's "Always allow…"): on a
    * phone it opens over that task, and Back, × or Cancel return there.
@@ -370,7 +372,8 @@ export function OverlayProvider({ children }: { children: ReactNode }) {
                 )}
                 {(confirmation ||
                   (!palette &&
-                    (footerClaims > 0 || task?.kind !== 'sheet'))) && (
+                    (footerClaims > 0 ||
+                      (task?.kind !== 'sheet' && task?.footer !== false)))) && (
                   <footer className="dialog-footer">
                     {confirmation ? (
                       <>

@@ -189,6 +189,9 @@ def test_the_windows_one_time_sign_in_is_never_on_its_command_line(monkeypatch):
         def poll(self):
             return None
 
+        def wait(self):  # the launcher's window watch: a window closed normally opens no browser
+            return 0
+
     def _fake_popen(args, **kwargs):
         captured["args"], captured["env"] = args, kwargs["env"]
         Path(kwargs["env"]["ROW_BOT_WINDOW_READY_FILE"]).write_text("ready", encoding="utf-8")

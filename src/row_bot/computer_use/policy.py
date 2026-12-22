@@ -26,7 +26,7 @@ from typing import Any, Iterable, Literal
 
 from row_bot.browser.policy import PageFacts, classify as classify_control
 
-Kind = Literal["pay", "book", "send", "delete", "account", "settings"]
+Kind = Literal["pay", "book", "send", "delete", "account", "settings", "unknown"]
 
 
 def _words(value: object) -> str:
@@ -160,12 +160,16 @@ USER_FOLDER_SEARCH_REFUSAL = (
 # Commands that search below a folder by themselves, and the switches that make a listing recursive.
 _SEARCH_COMMANDS = frozenset({"find", "fd", "rg", "tree"})
 _HOME = frozenset({"~", "$home", "$env:userprofile", "${env:userprofile}", "%userprofile%"})
+# A word of a command: a quoted path keeps its spaces ("C:\Users\Jane Doe"), even after a switch (-Path:"…").
+_COMMAND_WORD = re.compile(r"""(?:[^\s"']|"[^"]*"?|'[^']*'?)+""")
+# A switch written with its value in one word: PowerShell's -Path:C:\Users, or --path=/Users.
+_SWITCH_VALUE = re.compile(r"^--?[A-Za-z][\w-]*[:=](?=.)")
 
 
 def _user_folder(token: str) -> bool:
     """The person's whole user folder (or everyone's), or a whole drive: "C:\\Users", "~", "$env:USERPROFILE", "/"."""
 
-    text = token.strip("'\"")
+    text = _SWITCH_VALUE.sub("", token).strip("'\"")
     if text in {"/", "\\"}:
         return True
     text = text.rstrip("\\/").casefold()
@@ -179,7 +183,7 @@ def searches_user_folder(command: str) -> bool:
     ("…\\Documents\\launch") is fine."""
 
     for segment in re.split(r"\|\||&&|[|;]", command):
-        tokens = segment.split()
+        tokens = _COMMAND_WORD.findall(segment)
         if not tokens:
             continue
         name = tokens[0].casefold().removesuffix(".exe")
@@ -356,6 +360,7 @@ _QUESTIONS: dict[str, str] = {
     "delete": "Delete in {app}?",
     "account": "Change your account in {app}?",
     "settings": "Change a setting in {app}?",
+    "unknown": "Go ahead in {app}?",
 }
 _LABELS: dict[str, str] = {
     "pay": "Pay or buy in an app",
@@ -364,6 +369,7 @@ _LABELS: dict[str, str] = {
     "delete": "Delete in an app",
     "account": "Change account settings in an app",
     "settings": "Change a setting on this computer",
+    "unknown": "Act in an app whose controls Row-Bot can't read",
 }
 _WHAT: dict[str, str] = {
     "pay": "This can charge you.",
@@ -372,6 +378,8 @@ _WHAT: dict[str, str] = {
     "delete": "This may not be undoable.",
     "account": "This changes your account.",
     "settings": "This changes how this computer works.",
+    "unknown": "Row-Bot can't read this window's controls, so it can't tell whether this sends, pays or deletes "
+               "something.",
 }
 RISKS: dict[str, str] = {
     "pay": "pays or buys something in an app on this computer, which can charge the person",
@@ -380,6 +388,8 @@ RISKS: dict[str, str] = {
     "delete": "deletes something in an app on this computer, which may not be undoable",
     "account": "changes the person's account settings in an app on this computer",
     "settings": "changes a system setting on this computer",
+    "unknown": ("acts in an app window whose controls Row-Bot can't read, so it may send, pay or delete something "
+                "without Row-Bot knowing"),
 }
 
 
@@ -448,13 +458,40 @@ def classify(
     control: Control | None = None,
     keys: tuple[tuple[str, ...], str] | None = None,
     text: str = "",
+    unread: bool = False,
 ) -> Consequence | None:
     """The consequence of one action, or None when it just runs.
 
     ``action`` is ``click``, ``double_click``, ``right_click``, ``type`` or
     ``key``. ``control`` is the control under the pointer (a click) or the
-    field last clicked (typing).
+    field last clicked (typing). ``unread``: the window's read gave no controls at
+    all (a driver that sent none, a remote desktop's picture), so a click, Enter or a
+    typed newline may send, pay or delete without Row-Bot knowing: it asks first, as
+    a Send does (fail closed).
     """
+
+    found = _classify(action, app=app, window=window, control=control, keys=keys, text=text)
+    if found is not None or not unread:
+        return found
+    title = window.title
+    if action in {"click", "double_click"}:
+        return Consequence("unknown", app, title, "click there")
+    if action == "key" and keys is not None and keys[1] in {"return", "space"}:
+        return Consequence("unknown", app, title, f"press {key_words(*keys)}")
+    if action == "type" and "\n" in text:
+        return Consequence("unknown", app, title, "type words ending with Enter")
+    return None
+
+
+def _classify(
+    action: str,
+    *,
+    app: str,
+    window: WindowFacts,
+    control: Control | None,
+    keys: tuple[tuple[str, ...], str] | None,
+    text: str,
+) -> Consequence | None:
 
     app_key = _key(app)
     title = window.title
@@ -503,6 +540,6 @@ def approval_request(consequence: Consequence) -> dict[str, Any]:
         "action": consequence.kind,
         "question": consequence.question(),
         "description": consequence.description(),
-        "risk_class": "high" if consequence.kind in {"pay", "delete", "settings"} else "medium",
+        "risk_class": "high" if consequence.kind in {"pay", "delete", "settings", "unknown"} else "medium",
         "args": {"app": consequence.app, "window": consequence.window[:160], "action": consequence.doing[:200]},
     }

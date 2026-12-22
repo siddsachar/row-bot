@@ -322,3 +322,21 @@ def not_taken_text(resume_token: str, fallback: str) -> str:
 def resolution_words(status: str) -> str:
     """How a resolved request reads in a chat: "✅ Approved", "✅ Answered", "⏭️ Skipped"…"""
     return _RESOLUTION_WORDS.get(str(status or ""), "❌ Denied")
+
+
+NO_LONGER_PENDING = "This approval is no longer pending."
+
+
+def card_after_refusal(resume_token: str) -> str | None:
+    """What a chat app's approval card reads when the approvals store didn't take a press on it (L2): a payment's
+    card waits in the app; one answered or ended elsewhere reads how it ended ("✅ Approved", "⌛ No answer in
+    time"); one Row-Bot no longer has, that it is no longer pending. ``None``: still pending, left as it is."""
+
+    from row_bot.tasks import approval_status
+
+    if waits_for_app(resume_token):
+        return PAYMENT_CARD_WAITS
+    status = approval_status(resume_token)
+    if status == "pending":
+        return None
+    return resolution_words(status) if status in _RESOLUTION_WORDS else NO_LONGER_PENDING

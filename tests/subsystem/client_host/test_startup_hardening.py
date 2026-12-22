@@ -1294,13 +1294,13 @@ def test_the_tray_started_with_no_open_opens_no_window_or_browser(tmp_path, monk
     monkeypatch.setattr(launcher, "_wait_for_server", lambda *_args, **_kwargs: True)
     monkeypatch.setattr(launcher, "_verify_install_when_ready", lambda *_args: None)
     monkeypatch.setattr(launcher, "_load_window_mode", lambda: "native")
-    monkeypatch.setattr(launcher, "_open_in_browser", lambda port: opened.append("browser"))
+    monkeypatch.setattr(launcher, "_open_in_browser", lambda port, page="": opened.append("browser"))
     monkeypatch.setattr(launcher.webbrowser, "open", lambda url: opened.append("browser"))
     tray = launcher.RowBotTray(no_ollama=True, no_open=no_open)
     tray._server = Server()
     monkeypatch.setattr(tray, "_ensure_launcher_control", lambda: None)
     monkeypatch.setattr(tray, "_poll_loop", lambda: None)
-    monkeypatch.setattr(tray, "_launch_window", lambda: opened.append("window"))
+    monkeypatch.setattr(tray, "_launch_window", lambda page="": opened.append("window"))
 
     tray._run_startup_sequence()
 

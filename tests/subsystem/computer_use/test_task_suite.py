@@ -198,6 +198,34 @@ def test_typing_says_what_the_field_shows_not_only_that_keys_were_sent(turn, des
                                       "picture to see that the words are there.")
 
 
+def test_a_busy_app_still_taking_the_keys_isnt_read_back_as_something_else(turn, desktop):
+    turn.mode = "full"
+    turn.call("screenshot", app="Notepad")
+    x, y = _notepad_text(turn, desktop)
+    turn.call("click", x=x, y=y)
+    text = ("We walk through the \u201cbefore and after\u201d.\n\nGuide: https://example.com/guide?part=2\n\n"
+            "Thanks! #garden #DIY")
+
+    # The app takes the queued keys at its own pace: the first read finds only part of them.
+    desktop.slow_keys = 40
+    typed = turn.call("type", text=text)
+
+    assert typed.splitlines()[0] == f"Typed {len(text)} characters."
+    assert desktop.window(701).control("Text editor").value == text
+    # One so slow it is still taking them when Row-Bot stops reading: not an error, which would get the words typed
+    # twice.
+    desktop.slow_keys = 1
+    slower = turn.call("type", text=" " + "x" * 40)
+    assert slower.splitlines()[0] == ("Typed 41 characters. The app was still taking the keys when Row-Bot last read "
+                                      "the field, so take a screenshot to see that all the words are there before "
+                                      "going on.")
+    desktop.slow_keys = 1_000  # It catches up.
+    # Keys the app dropped stay an error once the field has stopped changing.
+    desktop.garble = lambda keys: keys[::2]
+    assert turn.call("type", text=" and more words").startswith("Error: Typed 15 characters, but the field shows "
+                                                                 "something else")
+
+
 def test_real_mouse_input_never_lands_in_a_window_over_the_app(turn, desktop):
     from tests.fixtures.fake_desktop import FakeWindow
 
@@ -1202,6 +1230,11 @@ USER_FOLDER_SEARCH = ("Blocked: Row-Bot doesn't search the person's whole user f
     "find ~ -name '*storyboard*'",
     "ls -R /Users/me",
     "where /r C:\\ launch.mp4",
+    # The path written into its switch, and a quoted path with spaces.
+    "Get-ChildItem -Path:C:\\Users -Recurse -Filter *.mp4",
+    "Get-ChildItem -LiteralPath:\"$env:USERPROFILE\" -Recurse",
+    "Get-ChildItem \"C:\\Users\\Jane Doe\" -Recurse -Include *storyboard*",
+    "fd launch --search-path='/Users/Jane Doe'",
 ])
 def test_a_terminal_search_of_the_whole_user_folder_is_refused_before_it_is_typed(turn, desktop, command):
     turn.mode = "full"
@@ -1215,6 +1248,8 @@ def test_a_terminal_search_of_the_whole_user_folder_is_refused_before_it_is_type
     "Get-ChildItem -Recurse C:\\Users\\me\\Documents\\launch -Filter *.md",
     "Get-ChildItem C:\\Users",
     "rg storyboard src",
+    "Get-ChildItem \"C:\\Users\\Jane Doe\\Documents\\launch\" -Recurse -Filter *.md",
+    "Get-ChildItem -Path:C:\\Users\\me\\Documents\\launch -Recurse",
 ])
 def test_a_terminal_search_in_one_folder_runs_as_before(turn, desktop, command):
     turn.mode = "full"

@@ -446,6 +446,9 @@ static NSString *RowBotInstallCopy(NSString *source, NSString *folder, NSString 
 @property(nonatomic, copy) NSString *activeVersion;
 @property(nonatomic, copy) NSArray<NSString *> *launchArguments;
 @property(nonatomic, assign) BOOL argumentsGiven;
+// A row-bot:// install link (EC-M1) that came before the launcher started: the first launch opens it.
+@property(nonatomic, copy) NSString *pendingLink;
+@property(nonatomic, assign) BOOL finishedLaunching;
 @property(nonatomic, copy) NSString *dataDir;
 @property(nonatomic, copy) NSString *launcherStatePath;
 @property(nonatomic, assign) NSInteger lastWindowPid;
@@ -635,7 +638,35 @@ static NSString *RowBotInstallCopy(NSString *source, NSString *folder, NSString 
     [self installStatusItem];
     RowBotLog(self.dataDir, @"host_started bundle=%@ seed=%@ root=%@",
               [[NSBundle mainBundle] bundlePath], self.seedVersion, RowBotInstallRoot());
+    self.finishedLaunching = YES;
     [self startPrimaryLauncherIfNeeded];
+}
+
+// row-bot:// install links (EC-M1): a web page's "Add to Row-Bot". The launcher checks the link and opens Add from
+// link or file, filled in, for the person to look up and review; nothing runs from a link. Only the first
+// row-bot:// address is taken, and it goes to the launcher as one argument.
+- (void)application:(NSApplication *)application openURLs:(NSArray<NSURL *> *)urls {
+    (void)application;
+    NSString *link = nil;
+    for (NSURL *url in urls) {
+        if (url.scheme && [url.scheme caseInsensitiveCompare:@"row-bot"] == NSOrderedSame) {
+            link = url.absoluteString;
+            break;
+        }
+    }
+    if (link.length == 0 || link.length > 4096) {
+        return;
+    }
+    RowBotLog(self.dataDir, @"install_link_opened");
+    if (self.pythonTask && self.pythonTask.running) {
+        // A second start, as from a shortcut: it hands the link to the running launcher (waiting while it starts).
+        [self startPythonLauncherWithArguments:@[@"--open-link", link]];
+        return;
+    }
+    self.pendingLink = link;
+    if (self.finishedLaunching) {
+        [self startPrimaryLauncherIfNeeded];
+    }
 }
 
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)sender {
@@ -985,15 +1016,27 @@ static NSString *RowBotInstallCopy(NSString *source, NSString *folder, NSString 
         RowBotLog(self.dataDir, @"python_launch_failed error=%@", error.localizedDescription ?: @"unknown");
         return nil;
     }
+    // An install link's address is never logged.
+    NSMutableArray<NSString *> *logged = [arguments mutableCopy];
+    NSUInteger linkAt = [logged indexOfObject:@"--open-link"];
+    if (linkAt != NSNotFound && linkAt + 1 < logged.count) {
+        logged[linkAt + 1] = @"<link>";
+    }
     RowBotLog(self.dataDir, @"python_launched version=%@ pid=%d args=%@", self.activeVersion,
-              task.processIdentifier, [arguments componentsJoinedByString:@" "]);
+              task.processIdentifier, [logged componentsJoinedByString:@" "]);
     return task;
 }
 
 - (void)launchPrimary {
     [self prepareLaunch];
     self.launchedAt = [NSDate date];
-    NSTask *task = [self startPythonLauncherWithArguments:self.launchArguments];
+    NSArray<NSString *> *arguments = self.launchArguments;
+    if (self.pendingLink) {
+        // Once: a relaunch (an update, a crash) starts on Home.
+        arguments = [arguments arrayByAddingObjectsFromArray:@[@"--open-link", self.pendingLink]];
+        self.pendingLink = nil;
+    }
+    NSTask *task = [self startPythonLauncherWithArguments:arguments];
     if (!task) {
         return;
     }

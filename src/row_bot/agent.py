@@ -14,6 +14,9 @@ from collections import OrderedDict
 from collections.abc import Iterable, Mapping
 from typing import Any, Iterator
 
+from langchain_core.runnables import RunnableConfig
+
+from row_bot.refusals import BLOCKED_PREFIX, is_blocked
 from row_bot.models import get_llm, get_llm_for, get_context_policy, get_context_size, get_current_model, is_model_local, is_cloud_model, is_local_custom_endpoint, get_cloud_provider, set_active_model_override, _active_model_override
 from row_bot.api_keys import apply_keys
 from row_bot.prompts import get_agent_system_prompt, get_chat_only_system_prompt
@@ -2972,9 +2975,9 @@ def _tool_guides_prompt() -> str:
 
 def _small_profile_tool_guides() -> str:
     """The tool guides on a small window (WP A5): one line per guide, read in full with skill_load
-    where the skill bridges are bound; the TASKS and MEMORY guidance in full when those tools are
-    bound. It names every tool group the conversation offers, bound or on demand, so it never
-    changes when a group is first used."""
+    where the skill bridges are bound; the TASKS guidance and a short MEMORY guidance (P1-6b) when
+    those tools are bound. It names every tool group the conversation offers, bound or on demand, so
+    it never changes when a group is first used."""
     from row_bot.prompts import ROOT_TOOL_GUIDES
     from row_bot.skills import get_tool_guide_index
 
@@ -4978,7 +4981,9 @@ def _continues_after_empty_reply(state: Mapping[str, Any]) -> AIMessage | None:
     return last.model_copy(update={"additional_kwargs": {**(last.additional_kwargs or {}), EMPTY_REPLY_KEY: True}})
 
 
-def _post_model_hook(state: dict, config: dict | None = None) -> Any:
+# LangGraph passes the hooks their config only when it is typed RunnableConfig; typed otherwise, config was None and
+# the request was built with no thread, so the browser or computer picture never went with it.
+def _post_model_hook(state: dict, config: RunnableConfig | None = None) -> Any:
     """After each model call: charge the turn's budget, then go on after a progress line that ended the reply,
     or after an empty reply to a tool result."""
     update = post_model_budget_hook(state, config)
@@ -5010,7 +5015,7 @@ def _with_progress_note(messages: list, conversation: list) -> list:
                                     additional_kwargs={"ephemeral": True, "row_bot_note": "progress"})]
 
 
-def _pre_model_trim(state: dict, config: dict | None = None) -> dict:
+def _pre_model_trim(state: dict, config: RunnableConfig | None = None) -> dict:
     """Prepare every Agent model/tool-loop call through one accounting path."""
     from row_bot.runtime.executions import current_execution, generation_registry
     execution = current_execution()
@@ -6073,12 +6078,18 @@ def _wrap_with_interrupt_gate(tool, *, always_ask: bool = False, money: bool = F
 
     def refusal(args, kwargs) -> tuple[str | None, str]:
         """The refusal (None when the call may run) and its result's approval line."""
+        # A call the tool refuses at every level (the whole workspace deleted, 5.6 Shell-b) is refused before any
+        # card: nobody is asked to approve what can't run.
+        refuses_first = getattr(sync_target, "row_bot_refuses_first", None)
+        refused = refuses_first(dict(kwargs)) if callable(refuses_first) else ""
+        if refused:
+            return refused, ""
         mode = get_approval_mode()
         decision = decision_for_action(mode)
         if decision == "block":
             # Noted as Block's decision, for the activity log.
             resolve_approval_line({"tool": tool.name, "label": label, "args": kwargs}, approval_mode=mode)
-            return (f"BLOCKED: '{label}' is unavailable while this "
+            return (f"{BLOCKED_PREFIX}'{label}' is unavailable while this "
                     "thread is in Block approval mode. Do NOT retry this "
                     "tool. Inform the user that this action was skipped "
                     "and move on."), ""
@@ -8221,7 +8232,7 @@ def _activity_tool_call(request: Any, decisions: list, *, result: Any = None,
         else:
             failed = getattr(result, "status", "success") == "error"
             content = getattr(result, "content", None)
-            blocked = isinstance(content, str) and content.lstrip().startswith(("BLOCKED", "🚫 BLOCKED"))
+            blocked = is_blocked(content)
         call = dict(request.tool_call or {})
         args = call.get("args")
         activity_log.record(activity_log.ToolCall(

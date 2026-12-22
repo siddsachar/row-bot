@@ -13,6 +13,7 @@ from langchain_community.tools.file_management.utils import (
 from langchain_core.tools import BaseTool as LangChainTool
 from pydantic import BaseModel, Field
 
+from row_bot.refusals import BLOCKED_PREFIX, is_blocked
 from row_bot import text_files
 from row_bot.data_paths import is_private_data_path
 from row_bot.tools.base import BaseTool
@@ -225,8 +226,8 @@ PRIVATE_DATA_PATH_REFUSAL = (
 # The workspace itself is never deleted or moved away, at any approval level: not by ".", "", its own path or a
 # folder holding it. Its files and folders, named, are.
 _WHOLE_WORKSPACE_REFUSALS = {
-    "file_delete": ("file_path", "Error: You can't delete the whole workspace; delete the files you mean by name."),
-    "move_file": ("source_path", "Error: You can't move the whole workspace; move the files you mean by name."),
+    "file_delete": ("file_path", f"{BLOCKED_PREFIX}You can't delete the whole workspace; delete the files you mean by name."),
+    "move_file": ("source_path", f"{BLOCKED_PREFIX}You can't move the whole workspace; move the files you mean by name."),
 }
 
 
@@ -276,7 +277,7 @@ def outside_workspace_refusal(operation: str, paths: list[Path], *, tool: str = 
     return approval_check(
         payload,
         risks=("reaches files outside the workspace",),
-        blocked_message=f"BLOCKED: {', '.join(names)} is outside the workspace, and this chat is on Block.",
+        blocked_message=f"{BLOCKED_PREFIX}{', '.join(names)} is outside the workspace, and this chat is on Block.",
         cancelled_message="Cancelled: nothing outside the workspace was read or changed.",
     )
 
@@ -391,7 +392,7 @@ def _where_saved(operation: str, result, kwargs: dict, target: Path, root_dir: s
     """
     from row_bot.data_paths import display_path
 
-    if not isinstance(result, str) or result.startswith("Error") or not target.is_file():
+    if not isinstance(result, str) or result.startswith("Error") or is_blocked(result) or not target.is_file():
         return result
     inside = _within(target, root_dir)
     shown = os.path.relpath(target, Path(root_dir).resolve()).replace("\\", "/") if inside else target.name
@@ -457,6 +458,23 @@ _DESCRIPTIONS = {"file_delete": "Delete a file the person asked to delete (asks 
                                 "workspace_find."}
 
 
+def _delete_folder(target: Path, given: str) -> str | None:
+    """Delete *target* when it is an empty folder; a folder with things in it is named, not deleted. None for a
+    file: the file tool deletes it. (The file tool's os.remove can't delete a folder and said "Access is denied".)"""
+    if target.is_symlink() or not target.is_dir():
+        return None
+    count = sum(1 for _ in target.iterdir())
+    if count:
+        items = "1 item" if count == 1 else f"{count} items"
+        return (f"Error: {given} is a folder with {items} in it. Delete them first, or ask the person before "
+                "deleting the whole folder.")
+    try:
+        target.rmdir()
+    except OSError as exc:
+        return f"Error: the folder {given} couldn't be deleted: {exc}"
+    return f"Folder deleted successfully: {given}."
+
+
 def _wrap_tool_with_path_fix(tool, root_dir: str, *, card_tool: str = ""):
     """Return a copy of *tool* that:
     1. Rejects absolute paths outside the workspace with a redirect hint.
@@ -513,6 +531,10 @@ def _wrap_tool_with_path_fix(tool, root_dir: str, *, card_tool: str = ""):
             # A copy from elsewhere into a new workspace folder ("Sandbox outputs/…") makes the folder, as it does
             # from inside the workspace.
             saving.parent.mkdir(parents=True, exist_ok=True)
+        if operation == "file_delete" and "file_path" in paths:
+            folder = _delete_folder(paths["file_path"], kwargs["file_path"])
+            if folder is not None:
+                return folder
         rooted = type(tool)(root_dir=str(common))
         given = dict(kwargs)
         for key, path in paths.items():
@@ -548,11 +570,19 @@ def _wrap_tool_with_path_fix(tool, root_dir: str, *, card_tool: str = ""):
                 copied = _copy_chat_file(source, saving, root_dir, exact=in_workspace)
                 if copied is not None:
                     return copied
+        if operation == "file_delete" and isinstance(kwargs.get("file_path"), str):
+            folder = _delete_folder(Path(root_dir) / kwargs["file_path"], kwargs["file_path"])
+            if folder is not None:
+                return folder
         result = original_func(**kwargs)
         target = kwargs.get(_SAVED_TO.get(operation, ""))
         if isinstance(target, str):
             return _where_saved(operation, result, kwargs, (Path(root_dir) / target).resolve(), root_dir)
         return result
+
+    if operation in _WHOLE_WORKSPACE_REFUSALS:
+        # Read by the approval gate before it asks: deleting or moving the whole workspace gets no card (5.6 Shell-b).
+        _wrapped.row_bot_refuses_first = lambda kwargs: _whole_workspace_refusal(operation, kwargs, root_dir)
 
     # Rename to workspace_*; the scope note goes once, on the tool that saves a new file.
     new_name = _RENAMED.get(tool.name, f"workspace_{tool.name}")
