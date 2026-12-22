@@ -46,6 +46,7 @@ from row_bot.browser.policy import (
     classify,
     history_url as _history_url,
     navigation_policy as _navigation_policy,
+    site_of,
     upload_consequence,
 )
 from row_bot.browser.service import ACTION_TIMEOUT_MS, NAVIGATION_TIMEOUT_MS, STOPPED, BrowserStopped
@@ -457,7 +458,7 @@ def _run(session: BrowserSession, thread_id: str, label: str, step: Any, *, sett
         answered = sandbox_use.answered(sandbox_id, waiting) if waiting else []
         line = note_sandbox_use(where, done + (f", which waited on: {'; '.join(answered[:3])}" if answered else ""))
     _keep_picture(session, thread_id)
-    return with_approval(line, result.text) if line else result.text
+    return _at_checkout(getattr(result, "url", ""), with_approval(line, result.text) if line else result.text)
 
 
 # J7: the line a Buy turn's browser step starts with, which the chat shows with Open checkout.
@@ -475,6 +476,32 @@ def _buy_press() -> bool:
             extra = getattr(message, "additional_kwargs", None)
             return isinstance(extra, dict) and extra.get("buy_press") is True
     return False
+
+
+# A shop's checkout page: Shopify's /checkouts/…, most other shops' /checkout.
+_CHECKOUT_PATH = re.compile(r"(?:^|/)checkouts?(?:/|$)", re.IGNORECASE)
+
+
+def _at_checkout(url: str, text: str) -> str:
+    """A Buy press's step that lands on the shop's checkout: the basket is ready there (J7).
+
+    Many checkouts ask for the person's email and address before their pay button, so a Buy turn often ends here
+    rather than at the button ``_basket_ready`` stops at. With Payments on, PAY3 takes the payment as before.
+    """
+    from urllib.parse import urlparse
+
+    if (not _CHECKOUT_PATH.search(urlparse(str(url or "")).path) or text.startswith("Basket ready at ")
+            or not _buy_press()):
+        return text
+    import row_bot.payments as payments
+
+    if payments.is_enabled() or payments.is_paused():
+        return text
+    site = site_of(url) or "the shop"
+    return (f"{BASKET_READY.format(site=site)}\n"
+            f"This is {site}'s checkout. The person fills in their own details and pays here themselves: under this "
+            "step the chat shows their basket with Open checkout, which opens this page in Row-Bot's browser. Stop "
+            "here and tell them it's ready and what's in it.\n" + text)
 
 
 def _basket_ready(consequence: Consequence) -> str:

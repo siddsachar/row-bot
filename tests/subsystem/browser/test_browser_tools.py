@@ -47,7 +47,7 @@ class FakeEngine(BrowserEngine):
         if not self.state.browser:
             raise RuntimeError("Row-Bot's browser couldn't start.")
         self.state.acts.append((chat_id, label))
-        return ActionResult(f"{label}: done")
+        return ActionResult(f"{label}: done", url=self.state.url)
 
     def current_url(self, chat_id="default"):
         return self.state.url
@@ -187,6 +187,36 @@ def test_a_buy_press_stops_at_the_shops_payment_with_the_basket_ready(browser, t
     assert 'Not pressed: "Confirm and pay £60"' in result and "Open checkout" in result
     assert browser.asked == [] and browser.reviewed == [] and browser.acts == []
     assert browser.engine.pane_state("conversation-a")["waiting"] == ""
+
+
+@pytest.mark.parametrize("checkout", ["https://sauce-demo.myshopify.com/checkouts/cn/abc123",
+                                      "https://shop.example/checkout/"])
+def test_a_buy_press_that_reaches_the_shops_checkout_hands_it_over_there(browser, turn, checkout):
+    """Many checkouts ask for the person's details before any pay button: the basket is ready on the checkout page."""
+    browser.targets["e5"] = {**NEXT, "name": "Check out", "url": "https://shop.example/cart"}
+    browser.url = checkout
+    turn(_person("Buy the Trail jacket, size M.", buy_press=True))
+
+    result = _tool("browser_click", ref="e5")
+
+    site = checkout.split("/")[2]
+    assert result.splitlines()[0] == f"Basket ready at {site}."
+    assert "Open checkout" in result and result.endswith('Clicking button "Check out": done')
+    assert browser.asked == [] and len(browser.acts) == 1
+
+
+@pytest.mark.parametrize("case", ["no buy press", "not a checkout", "payments on"])
+def test_other_steps_on_a_checkout_say_nothing_about_a_basket(browser, turn, monkeypatch, case):
+    import row_bot.payments as payments
+
+    browser.targets["e5"] = {**NEXT, "name": "Check out", "url": "https://shop.example/cart"}
+    browser.url = "https://shop.example/cart" if case == "not a checkout" else "https://shop.example/checkout"
+    turn(_person("Buy the Trail jacket, size M.", buy_press=case != "no buy press"))
+    monkeypatch.setattr(payments, "is_enabled", lambda: case == "payments on")
+
+    result = _tool("browser_click", ref="e5")
+
+    assert "Basket ready" not in result and result == 'Clicking button "Check out": done'
 
 
 def test_a_buy_press_still_asks_before_other_consequential_actions(browser, turn):
