@@ -798,6 +798,12 @@ def test_in_a_sandbox_a_run_delivers_to_its_made_up_outbox_and_says_which_file(
     assert written.startswith("# Daily read") and "Slack outbox" in written and "Two new posts." in written
     metadata, data = read_attachment(slack["file"])  # One tap from the run: the file itself, in its chat.
     assert data.decode("utf-8") == written and metadata["mime_type"] == "text/markdown"
+    # Telegram, set up here, is the Telegram outbox there too: its file says so, as a model reads it (F5).
+    assert any("telegram-outbox" in item["result"] for item in actions), actions
+    # So is a workflow's older single delivery target ("Every morning at 8, a reminder on Telegram").
+    status, said = real_delivery({"name": "Drink water", "delivery_channel": "telegram"}, "Drink some water.")
+    assert status == "delivered" and "telegram-outbox-drink-water" in said, said
+    assert real.messages == []
 
 
 def test_a_sandbox_workflow_saved_with_a_made_up_target_keeps_delivering_to_its_outbox(
