@@ -202,6 +202,38 @@ def test_a_frozen_app_is_said_so_and_let_be_after_two_tries(turn, desktop, paint
     assert turn.call("screenshot", app="Paint").startswith("Took a screenshot.")
 
 
+def test_an_app_a_read_leaves_frozen_is_let_be_at_once_and_the_person_told_what_to_do(turn, desktop, painting):
+    """Paint with its colour picker open stopped responding for good as Cua read it, in Cua 0.20 and 0.64 alike
+    (22 Dec). Row-Bot stops at once, sends it nothing more this turn, and says in plain words what the person can do."""
+
+    desktop.window(5101).freezes_on_read = True
+    before = reads(desktop)
+
+    said = turn.call("screenshot", app="Paint")
+
+    assert said.startswith("Error: Paint stopped responding while Row-Bot was looking at it, so Row-Bot has stopped")
+    assert ('"Paint stopped responding while I was looking at it. I\'ve stopped and won\'t touch Paint again unless you '
+            'ask. Give it a minute; if it stays frozen, close Paint from the taskbar (anything unsaved in it may be '
+            'lost)."') in said
+    assert "minimized" not in said and "one more screenshot" not in said
+    desktop.window(5101).freezes_on_read = False
+    desktop.window(5101).frozen = False  # Even once it answers again, nothing more goes to it this turn.
+    asked = turn.service._clock()
+    for action in ({"action": "screenshot", "app": "Paint"}, {"action": "click", "x": 10, "y": 10}):
+        assert "stopped responding while Row-Bot was looking at it" in turn.call(**action)
+    assert turn.service._clock() - asked < 1 and reads(desktop) == before + 1
+
+
+def test_after_the_persons_next_message_a_recovered_app_is_used_again(turn, desktop, painting):
+    desktop.window(5101).freezes_on_read = True
+    assert "stopped responding" in turn.call("screenshot", app="Paint")
+    desktop.window(5101).freezes_on_read = desktop.window(5101).frozen = False
+
+    turn.generation_id = "turn-2"  # The person writes again.
+
+    assert turn.call("screenshot", app="Paint").startswith("Took a screenshot.")
+
+
 def test_a_read_that_runs_out_of_time_counts_as_not_responding(turn, desktop, painting, monkeypatch):
     """Where the system can't say whether an app answers (macOS), Cua's own time limit does."""
 

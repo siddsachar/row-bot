@@ -82,6 +82,7 @@ export default function useNewChat() {
    * `send` is false, when it only waits in the composer as a draft.
    * `incognito` starts one that nothing is read from for memory (N11).
    * `voice` starts dictation or Talk in it once it opens (Home's mic and Talk, D3).
+   * `project` starts it in that project (5.6).
    */
   async function newChat(
     firstMessage = '',
@@ -90,7 +91,13 @@ export default function useNewChat() {
       send = true,
       incognito = false,
       voice,
-    }: { send?: boolean; incognito?: boolean; voice?: HomeVoice } = {},
+      project = '',
+    }: {
+      send?: boolean;
+      incognito?: boolean;
+      voice?: HomeVoice;
+      project?: string;
+    } = {},
   ) {
     if (
       operation.current ||
@@ -169,7 +176,8 @@ export default function useNewChat() {
       const shown = snapshot.projection?.rows.length
         ? snapshot.selectedConversationId
         : null;
-      // An unused chat is never reused as an incognito one, nor the other way round.
+      // An unused chat is never reused as an incognito one, nor the other way round,
+      // nor in another project than the one asked for (5.6).
       const unused =
         saved || profile || incognito
           ? null
@@ -178,7 +186,8 @@ export default function useNewChat() {
                 (row) =>
                   started.current.has(row.id) &&
                   row.id !== shown &&
-                  !row.incognito,
+                  !row.incognito &&
+                  (row.project_id ?? '') === project,
               ),
               (id) => controller.getDraft(id),
             );
@@ -205,14 +214,17 @@ export default function useNewChat() {
         : await controller.intent(
             null,
             'conversation.create',
-            profile
-              ? {
-                  title: `${profile.display_name} chat`,
-                  agent_profile_id: profile.id,
-                }
-              : incognito
-                ? { incognito: true }
-                : {},
+            {
+              ...(profile
+                ? {
+                    title: `${profile.display_name} chat`,
+                    agent_profile_id: profile.id,
+                  }
+                : incognito
+                  ? { incognito: true }
+                  : {}),
+              ...(project ? { project_id: project } : {}),
+            },
             '0',
             identity,
           );

@@ -166,12 +166,12 @@ def test_a_32k_local_model_gets_an_agent_request_under_its_usable_input(local_mo
 
     assert prepared.estimate < prepared.usable
     assert "the quarterly figures, their sources" in json.dumps([str(m.content) for m in prepared.messages])
-    # The envelope (system prompt and bound schemas) leaves most of the window to the conversation. A third
-    # left 2 tokens and moved with the test order (10,920 on Windows, 10,924 on a Linux shard): the bound has
-    # room for a sentence, still well under half the window.
+    # The envelope (system prompt and bound schemas) leaves most of the window to the conversation, and the
+    # first request is short: a Mac reads a prompt at about 200 tokens a second (P1-6b; 9,724 before the short
+    # MEMORY guidance, 8,818 after). The bound has room for a few sentences.
     envelope = local_model.agent._count_prepared_tokens(
         [m for m in prepared.messages if isinstance(m, SystemMessage)], prepared.tools)
-    assert envelope < SMALL * 0.36
+    assert envelope < SMALL * 0.29
 
 
 def test_a_small_window_binds_core_tools_and_offers_the_rest_through_tool_search(local_model):
@@ -201,7 +201,9 @@ def test_a_small_windows_tool_search_finds_tools_by_their_word_forms_and_group_n
     assert first("calculator") == "calculate"
     assert first("youtube transcripts") == "youtube_transcript"
     assert first("transcripts") == "transcribe"  # the sound group's name in Settings: "Voice, music and transcripts"
-    assert first("vision") == "analyze_image"  # its group's name in Settings ("👁️ Vision")
+    # The group's name in Settings ("👁️ Vision") finds its tools: analyze_image and watch_video.
+    assert {result["name"] for result in json.loads(search.invoke({"query": "vision"}))["results"][:2]} \
+        == {"analyze_image", "watch_video"}
     assert first("file delivery") == "send_file"  # its group ("file_delivery")
     assert first("Mezze House") is None
 

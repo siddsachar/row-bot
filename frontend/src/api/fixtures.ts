@@ -132,6 +132,16 @@ export class FixtureTransport implements ClientTransport {
     transcriptRowsDelivered: 0,
   };
   private subscriptions = new Map<string, string>();
+  /** Projects (5.6), as the server keeps them; a deleted one is held for Undo. */
+  projectsData: wire.ProjectView[] = [];
+  private heldProjects = new Map<
+    string,
+    {
+      project: wire.ProjectView;
+      deletedChats: wire.ConversationView[];
+      keptChats: string[];
+    }
+  >();
   private queues = new Map<string, (wire.EventRecord | wire.StreamReset)[]>();
   private wakes = new Map<string, () => void>();
   private snapshots = new Map<string, wire.Snapshot>();
@@ -218,6 +228,124 @@ export class FixtureTransport implements ClientTransport {
     if (this.scenario === 'incompatible')
       throw recorded<wire.Problem>('F-P06', 'Problem')[0];
   }
+  private projectView(project: wire.ProjectView): wire.ProjectView {
+    const chats = this.conversations.filter(
+      (row) => row.project_id === project.id,
+    );
+    return { ...structuredClone(project), chat_count: chats.length };
+  }
+  async listProjects(
+    archived: boolean,
+    signal?: AbortSignal,
+  ): Promise<wire.ProjectList> {
+    this.available(signal);
+    return {
+      items: this.projectsData
+        .filter((project) => archived || !project.archived)
+        .map((project) => this.projectView(project)),
+    };
+  }
+  async createProject(
+    body: wire.ProjectCreateRequest,
+    signal?: AbortSignal,
+  ): Promise<wire.ProjectView> {
+    this.available(signal);
+    const now = new Date(this.clock.now()).toISOString();
+    const project: wire.ProjectView = {
+      id: `project-${this.projectsData.length + this.heldProjects.size + 1}`,
+      name: body.name.trim(),
+      icon: body.icon ?? '',
+      colour: body.colour ?? '',
+      description: body.description ?? '',
+      instructions: body.instructions ?? '',
+      defaults: body.defaults ?? {},
+      revision: '1',
+      created_at: now,
+      updated_at: now,
+      archived: false,
+      chat_count: 0,
+      last_used_at: now,
+    };
+    this.projectsData.unshift(project);
+    return this.projectView(project);
+  }
+  async updateProject(
+    id: string,
+    body: wire.ProjectUpdateRequest,
+    signal?: AbortSignal,
+  ): Promise<wire.ProjectView> {
+    this.available(signal);
+    const project = this.projectsData.find((item) => item.id === id);
+    if (!project) throw { code: 'not_found', status: 404 };
+    if (project.revision !== body.expected_revision)
+      throw { code: 'project_revision_conflict', status: 409 };
+    Object.assign(
+      project,
+      Object.fromEntries(
+        Object.entries(body).filter(
+          ([key, value]) => key !== 'expected_revision' && value != null,
+        ),
+      ),
+    );
+    project.revision = String(Number(project.revision) + 1);
+    return this.projectView(project);
+  }
+  async moveToProject(
+    body: wire.ProjectMoveRequest,
+    signal?: AbortSignal,
+  ): Promise<wire.ProjectMoveResult> {
+    this.available(signal);
+    const target = body.project_id ?? '';
+    const project = this.projectsData.find((item) => item.id === target);
+    if (target && !project) throw { code: 'not_found', status: 404 };
+    if (project?.archived) throw { code: 'project_archived', status: 409 };
+    let moved = 0;
+    for (const row of this.conversations) {
+      if (!body.conversation_ids.includes(row.id)) continue;
+      if ((row.project_id ?? '') === target) continue;
+      row.project_id = target || null;
+      row.revision = String(Number(row.revision) + 1);
+      moved += 1;
+    }
+    return { moved };
+  }
+  async deleteProject(
+    id: string,
+    body: wire.ProjectDeleteRequest,
+    signal?: AbortSignal,
+  ): Promise<wire.ProjectDeleteResult> {
+    this.available(signal);
+    const index = this.projectsData.findIndex((item) => item.id === id);
+    if (index < 0) throw { code: 'not_found', status: 404 };
+    const [project] = this.projectsData.splice(index, 1);
+    const chats = this.conversations.filter((row) => row.project_id === id);
+    const deletedChats = body.delete_chats ? chats : [];
+    for (const row of deletedChats)
+      this.conversations.splice(this.conversations.indexOf(row), 1);
+    for (const row of chats) row.project_id = null;
+    const keptChats = body.delete_chats ? [] : chats.map((row) => row.id);
+    this.heldProjects.set(id, { project, deletedChats, keptChats });
+    return {
+      project_id: id,
+      deleted_chats: deletedChats.length,
+      blocked_chats: 0,
+    };
+  }
+  async restoreProject(
+    id: string,
+    signal?: AbortSignal,
+  ): Promise<wire.ProjectRestoreResult> {
+    this.available(signal);
+    const held = this.heldProjects.get(id);
+    if (!held) throw { code: 'restore_expired', status: 409 };
+    this.heldProjects.delete(id);
+    this.projectsData.unshift(held.project);
+    this.conversations.unshift(...held.deletedChats);
+    for (const row of this.conversations)
+      if (held.deletedChats.includes(row) || held.keptChats.includes(row.id))
+        row.project_id = id;
+    return { project_id: id, restored_chats: held.deletedChats.length };
+  }
   async connect(signal?: AbortSignal): Promise<wire.HandshakeView> {
     this.counters.connects += 1;
     this.available(signal);
@@ -228,9 +356,15 @@ export class FixtureTransport implements ClientTransport {
     signal?: AbortSignal,
     group: ConversationListGroup = 'all',
     limit = 50,
+    project = '',
   ): Promise<wire.ConversationPage> {
     this.available(signal);
-    const listed = this.conversations.filter((row) => inGroup(row, group));
+    const listed = this.conversations.filter(
+      (row) =>
+        inGroup(row, group) &&
+        (!project ||
+          (project === 'none' ? !row.project_id : row.project_id === project)),
+    );
     const start = cursor ? Number(cursor) : 0;
     const items = listed.slice(start, start + limit);
     const has_more = start + items.length < listed.length;
@@ -549,11 +683,17 @@ export class FixtureTransport implements ClientTransport {
         throw { code: 'invalid_command', status: 400 };
       const id = `fixture-${command.command_id}`;
       const base = this.conversations[0];
+      if (
+        payload.project_id &&
+        !this.projectsData.some((item) => item.id === payload.project_id)
+      )
+        throw { code: 'not_found', status: 404 };
       this.conversations.unshift({
         ...base,
         id,
         title: payload.title ?? 'New conversation',
         incognito: Boolean(payload.incognito),
+        project_id: payload.project_id || null,
       });
       this.snapshots.set(id, {
         ...structuredClone(this.snapshots.get(base.id)!),

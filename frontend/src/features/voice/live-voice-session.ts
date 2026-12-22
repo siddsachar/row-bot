@@ -60,8 +60,8 @@ export type LiveVoiceDeps = {
   ticket(): Promise<string>;
   /** Stop the lease on the host (best effort when the socket is gone). */
   stop(): Promise<unknown>;
-  /** OpenAI: the host exchanges the call's SDP. */
-  exchange(sdp: string): Promise<string>;
+  /** OpenAI: the host exchanges the call's SDP; `signal` cancels it when the session ends first. */
+  exchange(sdp: string, signal: AbortSignal): Promise<string>;
   audio?: VoiceAudio;
   share?: ShareCapture;
   startRuntime?: typeof startRealtimeRuntime;
@@ -186,6 +186,8 @@ export class LiveVoiceSession {
   private reconnected = false;
   /** OpenAI: the call itself is up. Until then nobody hears the microphone. */
   private called = false;
+  /** OpenAI: cancels the call's SDP exchange if the session ends while it's under way. */
+  private exchanging = new AbortController();
   private ready: (() => void) | null = null;
   private levelAt = 0;
   private stopped: Promise<unknown> = Promise.resolve();
@@ -296,7 +298,7 @@ export class LiveVoiceSession {
         this.runtime = runtime;
       },
       bootstrap: async () => ({ value: null }),
-      exchange: (sdp) => this.deps.exchange(sdp),
+      exchange: (sdp) => this.deps.exchange(sdp, this.exchanging.signal),
       emit: (raw) => {
         if (this.ended) return;
         if (raw.type === 'fatal_error' || raw.type === 'disconnected') {
@@ -446,7 +448,11 @@ export class LiveVoiceSession {
         break;
       case 'state':
         this.set({
-          orb: String(event.state) as VoiceOrb,
+          // OpenAI's call connects in the browser: until it's up nobody hears the person, whatever the host says.
+          orb:
+            this.relayed || this.called
+              ? (String(event.state) as VoiceOrb)
+              : 'connecting',
           muted: Boolean(event.muted),
         });
         break;
@@ -650,6 +656,8 @@ export class LiveVoiceSession {
   async resume() {}
 
   async end() {
+    // Before the host hears of the end: an exchange still under way is cancelled, never sent to a gone session.
+    this.exchanging.abort();
     this.send({ type: 'end' });
     this.finish('');
     await this.stopped;
@@ -658,6 +666,7 @@ export class LiveVoiceSession {
   private finish(code: string, notice = '') {
     if (this.ended) return;
     this.ended = true;
+    this.exchanging.abort();
     this.ready?.();
     this.ready = null;
     // However it ends, the host's lease goes too, so voice can start again.

@@ -80,6 +80,7 @@ import {
   Square,
   TriangleAlert,
   X,
+  FolderInput,
 } from 'lucide-react';
 import SearchConversations from './SearchConversations';
 import ConversationActions, {
@@ -212,6 +213,9 @@ import {
   splitModelLabel,
 } from './model-choices';
 import { voiceReasons } from './voice-reasons';
+import { ProjectMark } from '../projects/ProjectMark';
+import { useProjectActions } from '../projects/project-actions';
+import { useProjects } from '../projects/projects-store';
 
 const EMPTY_ROWS: readonly TranscriptRow[] = [];
 const NO_RESOURCES: ResourceView[] = [];
@@ -446,6 +450,16 @@ export default function Conversation({
   );
   // The phone layout: the workspace folds the header's actions into ⋯.
   const phone = Boolean(headerMenu);
+  // Its project (5.6): the list row first, which a move refreshes.
+  const projects = useProjects(useBackgroundReady());
+  const projectActions = useProjectActions();
+  const projectId = id
+    ? (
+        state.conversations.find((row) => row.id === id) ??
+        (state.conversation?.id === id ? state.conversation : null)
+      )?.project_id
+    : null;
+  const project = projects.byId(projectId);
   const draft = controller.getDraft(id ?? 'new');
   const voiceScope = controller.dictationScope();
   const [talkBusy, setTalkBusy] = useState(false);
@@ -1207,6 +1221,19 @@ export default function Conversation({
         )
       : undefined;
   const answering = Boolean(running) && answerStreaming(rows, state.activity);
+  // What a local model's silent wait is, when its server says (P1-6c): the
+  // newest word from the model's side, whatever else the turn reports.
+  const lastModelWord = state.activity
+    .filter(({ event }) =>
+      ['generation.wait', 'generation.activity', 'tool.activity'].includes(
+        event.type,
+      ),
+    )
+    .at(-1)?.event;
+  const modelWait =
+    running && lastModelWord?.type === 'generation.wait'
+      ? lastModelWord.payload.phase
+      : undefined;
   // The sidebar row follows this conversation's agents and turn as they end,
   // not only its 15 s re-read (B302).
   const lastAgentEvent = state.activity
@@ -1756,7 +1783,10 @@ export default function Conversation({
       focusConversationId === state.conversation?.id &&
       !state.loadingConversation
     ) {
-      composerRef.current?.focus();
+      // Not again when the field already has it: typed before the chat finished opening, a second focus()
+      // lands under the cursor, and WebKit restores the field's old selection late (the text went astray).
+      if (document.activeElement !== composerRef.current)
+        composerRef.current?.focus();
       onComposerFocused?.();
     }
   }, [
@@ -3421,7 +3451,14 @@ export default function Conversation({
           title: delegatedPage.parent_title || 'Untitled conversation',
           icon: ownSeed ? <AgentAvatar seed={ownSeed} size={20} /> : undefined,
         }
-      : undefined;
+      : project
+        ? {
+            to: `/projects/${encodeURIComponent(project.id)}`,
+            title: project.name,
+            lead: <ProjectMark project={project} size={14} />,
+            label: `Project: ${project.name}`,
+          }
+        : undefined;
   // The agents a turn started update in place from the feed (B241).
   const openAgentRun = useCallback(
     async (runId: string) => {
@@ -4122,7 +4159,21 @@ export default function Conversation({
               const item = id
                 ? learningMenuItem({ id, title, incognito })
                 : null;
-              return item ? [item] : [];
+              const move: MenuAction | null =
+                id && !incognito
+                  ? {
+                      label: 'Move to project…',
+                      icon: <FolderInput size={16} />,
+                      onSelect: (opener) =>
+                        projectActions.moveChats(
+                          [{ id, title, project_id: projectId }],
+                          opener,
+                        ),
+                    }
+                  : null;
+              return [move, item].filter(
+                (entry): entry is MenuAction => entry !== null,
+              );
             })()}
             breadcrumb={breadcrumb}
           >
@@ -4340,6 +4391,7 @@ export default function Conversation({
                           startedAt: runStartedAt,
                           answering,
                           local: Boolean(state.workspace?.model_status?.local),
+                          modelWait,
                         }}
                       >
                         {browserLive && (

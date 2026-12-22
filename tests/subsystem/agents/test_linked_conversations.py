@@ -83,6 +83,19 @@ def test_a_started_conversation_runs_its_first_turn_as_a_message_from_this_one(l
     assert [link["state"] for link in linked.links("conversation-a")] == ["done"]
 
 
+def test_a_started_conversation_keeps_the_apps_this_one_switched_off(linked, platform):  # noqa: F811
+    from row_bot import threads
+
+    threads.set_thread_app("conversation-a", "app:gmail", False)
+    threads.set_thread_app("conversation-a", "mcp:calendar", False)
+    platform.stream_factory = Recording(reply("On it.")).stream
+
+    target = linked.start("Sort the inbox", "Sort my inbox.")["conversation_id"]
+    settle(platform, target)
+
+    assert sorted(threads.get_thread_apps_off(target)) == ["app:gmail", "mcp:calendar"]
+
+
 def test_a_started_conversation_can_answer_by_id_after_its_sender_is_renamed(linked, platform):  # noqa: F811
     """The 30 Oct demo run: a child answered its parent by the parent's first-message name, which had changed."""
     import sqlite3

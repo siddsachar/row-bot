@@ -1009,6 +1009,65 @@ it('adds from a pasted link without fetching anything, then opens what it found'
   );
 });
 
+it('an install link fills in Add from link or file, and nothing is looked up before Continue (EC-M1)', async () => {
+  const resolveIntegration = vi.fn(async () =>
+    page([
+      entry({ id: 'mcp:link:abc', name: 'mcp.example.com', source: 'link' }),
+    ]),
+  );
+  show('/settings/apps?add=https%3A%2F%2Fmcp.example.com%2Fmcp&kind=mcp', {
+    integrationItems: vi.fn(async () => page([])),
+    integrationDetail: vi.fn(() => new Promise(() => {})),
+    resolveIntegration,
+  });
+  const dialog = await screen.findByRole('dialog', {
+    name: 'Add from link or file',
+  });
+  expect(dialog).toHaveTextContent(/A link from a web page filled this in/);
+  expect(within(dialog).getByRole('textbox', { name: /^Link/ })).toHaveValue(
+    'https://mcp.example.com/mcp',
+  );
+  expect(within(dialog).getByRole('combobox', { name: 'This is' })).toHaveValue(
+    'mcp',
+  );
+  expect(screen.getByLabelText('Location')).toHaveTextContent(
+    /^\/settings\/apps$/,
+  );
+  expect(resolveIntegration).not.toHaveBeenCalled();
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Continue' }));
+  await waitFor(() =>
+    expect(resolveIntegration).toHaveBeenCalledWith({
+      reference: 'https://mcp.example.com/mcp',
+      kind: 'mcp',
+    }),
+  );
+});
+
+it.each([
+  '/settings/apps?add=http%3A%2F%2Fmcp.example.com%2Fmcp',
+  '/settings/apps?add=https%3A%2F%2Fuser%3Apass%40mcp.example.com',
+  '/settings/apps?add_refused=1',
+])(
+  'a link Row-Bot does not open shows the dialog empty, saying why (EC-M1): %s',
+  async (path) => {
+    const resolveIntegration = vi.fn();
+    show(path, {
+      integrationItems: vi.fn(async () => page([])),
+      resolveIntegration,
+    });
+    const dialog = await screen.findByRole('dialog', {
+      name: 'Add from link or file',
+    });
+    expect(within(dialog).getByRole('alert')).toHaveTextContent(
+      "That link wasn't safe to open, so nothing was filled in. If you trust the app, paste its https address below.",
+    );
+    expect(within(dialog).getByRole('textbox', { name: /^Link/ })).toHaveValue(
+      '',
+    );
+    expect(resolveIntegration).not.toHaveBeenCalled();
+  },
+);
+
 it('saving access says Saving…, then the page shows the saved access with no setup steps (B346)', async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   const installed = entry({

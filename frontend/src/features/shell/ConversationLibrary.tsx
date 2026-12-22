@@ -9,6 +9,7 @@ import {
   Download,
   FileDown,
   FileText,
+  FolderInput,
   Layers,
   MessageSquare,
   MoreHorizontal,
@@ -57,6 +58,7 @@ import {
   type ConversationType,
 } from './conversation-groups';
 import { SearchResults } from './SearchConversations';
+import { useProjectActions } from '../projects/project-actions';
 
 type FailedDelete = {
   row: ConversationView;
@@ -353,6 +355,7 @@ export default function ConversationLibrary({
   // Only the search: token updates elsewhere must not re-render the list.
   const hasSearch = useClientSelector((state) => Boolean(state.search));
   const overlay = useOverlay();
+  const projectActions = useProjectActions();
   const navigate = useNavigate();
   const [rows, setRows] = useState<ConversationView[] | null>(null);
   const [error, setError] = useState('');
@@ -786,6 +789,16 @@ export default function ConversationLibrary({
     });
   }
 
+  const moveChats = (list: ConversationView[], opener: HTMLElement | null) =>
+    projectActions.moveChats(
+      list.map((row) => ({
+        id: row.id,
+        title: row.title || 'Untitled conversation',
+        project_id: row.project_id,
+      })),
+      opener,
+      () => void refresh(),
+    );
   const rowActions = (row: ConversationView): MenuAction[] => [
     {
       label: row.pinned ? 'Unpin' : 'Pin',
@@ -797,6 +810,16 @@ export default function ConversationLibrary({
       icon: <PencilLine size={16} />,
       onSelect: () => openRename(row),
     },
+    ...(row.incognito
+      ? []
+      : [
+          {
+            label: 'Move to project…',
+            icon: <FolderInput size={16} />,
+            onSelect: (opener: HTMLButtonElement | null) =>
+              moveChats([row], opener),
+          },
+        ]),
     {
       label: 'Delete…',
       icon: <Trash2 size={16} />,
@@ -982,6 +1005,20 @@ export default function ConversationLibrary({
           <PencilLine size={16} aria-hidden />
         </IconButton>
       )}
+      <IconButton
+        label="Move to project…"
+        disabled={
+          Boolean(busy) || none || selectedRows.every((row) => row.incognito)
+        }
+        onClick={(event) =>
+          moveChats(
+            selectedRows.filter((row) => !row.incognito),
+            event.currentTarget,
+          )
+        }
+      >
+        <FolderInput size={16} aria-hidden />
+      </IconButton>
       <Menu
         label="Export"
         hint="Export as Markdown or PDF"

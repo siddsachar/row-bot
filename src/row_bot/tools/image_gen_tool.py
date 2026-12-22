@@ -39,9 +39,10 @@ from typing import Any
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, Field
 
+from row_bot.refusals import BLOCKED_PREFIX
 from row_bot.providers.minimax import H3_IMAGE_MODELS
 from row_bot.tools.base import BaseTool
-from row_bot.tool_outputs import ConversationSlots
+from row_bot.tool_outputs import ConversationLists
 from row_bot.tools import registry
 
 logger = logging.getLogger(__name__)
@@ -132,7 +133,7 @@ def _map_google_params(size: str, quality: str) -> tuple[str, str | None]:
 # ── Side-channel for generated images ────────────────────────────────────
 # Outside a client turn's caches (a chat app's turn), the picture is kept under its conversation and only that
 # conversation's reply takes it (R17). Base64-encoded image data.
-_last_generated_images = ConversationSlots()
+_last_generated_images = ConversationLists()
 _strict_output: ContextVar[tuple[str, Callable[[], None], Callable[[bytes], str]] | None] = ContextVar(
     "strict_image_generation_output", default=None)
 
@@ -212,6 +213,17 @@ def get_and_clear_last_image(thread_id: str | None = None) -> str | None:
         caches.pending_image, caches.pending_image_name, caches.pending_image_role = None, "", "final"
         return img
     return _last_generated_images.take(thread_id)
+
+
+def take_made_images(thread_id: str) -> list[str]:
+    """Every picture *thread_id*'s tools made outside a client turn's caches (a chat app's turn), oldest first,
+    removed (R17)."""
+    return _last_generated_images.take_all(thread_id)
+
+
+def made_images_left_out(thread_id: str) -> int:
+    """How many pictures *thread_id*'s turn made past what its reply carries (R17)."""
+    return _last_generated_images.left_out(thread_id)
 
 
 def _save_image_to_disk(b64_str: str, prefix: str = "gen") -> str | None:
@@ -1129,7 +1141,7 @@ def paid_generation_check(tool: str, surface: str, selection: str, what: str, pr
          # For the card only: the reviewer and the model never see it.
          "price": price},
         risks=(f"costs money: {label} charges the person's API key for it",),
-        blocked_message=(f"BLOCKED: this would {what} on {label}, which costs money and needs approval, but this "
+        blocked_message=(f"{BLOCKED_PREFIX}this would {what} on {label}, which costs money and needs approval, but this "
                          "chat is on Block. Ask the person to change the approval level, or to choose a model "
                          "their plan includes in Settings › Models."),
         cancelled_message=f"The person didn't allow it; nothing was made and nothing was charged on {label}.",

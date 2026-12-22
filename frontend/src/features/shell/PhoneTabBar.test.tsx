@@ -18,6 +18,8 @@ it('puts each place under its tab, and nothing else under one', () => {
   expect(phoneTabFor('/', '?tab=overview')).toBe('home');
   expect(phoneTabFor('/', '?tab=workflows&workflow=w1')).toBe('workflows');
   expect(phoneTabFor('/library', '?kind=pages')).toBe('chats');
+  expect(phoneTabFor('/projects', '')).toBe('chats');
+  expect(phoneTabFor('/projects/p-1', '')).toBe('chats');
   expect(phoneTabFor('/settings/system', '')).toBe('settings');
   expect(phoneTabFor('/conversations/c1', '')).toBeNull();
 });

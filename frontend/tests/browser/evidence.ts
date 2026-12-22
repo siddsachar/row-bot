@@ -511,6 +511,23 @@ export async function accessibility(
   name: string,
   options: { opaquePreview?: boolean } = {},
 ): Promise<void> {
+  // A system appearance follows the colour scheme a test just emulated only
+  // once the page hears the change: until then no colour has started to
+  // change, so there is nothing to wait for below and the scan catches the
+  // colours on their way (a dark row with light-theme text). Bounded.
+  await page
+    .waitForFunction(
+      () => {
+        const root = document.documentElement.dataset;
+        const scheme = matchMedia('(prefers-color-scheme: dark)').matches
+          ? 'dark'
+          : 'light';
+        return root.appearance !== 'system' || root.theme === scheme;
+      },
+      undefined,
+      { timeout: 2000 },
+    )
+    .catch(() => undefined);
   // Scan what stays on screen: a card still fading in (Overview's staggered
   // entrance) measures as low contrast. Endless animations (spinners) are
   // left running, and the wait is bounded.

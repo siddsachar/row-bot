@@ -30,7 +30,9 @@ import time
 from typing import Any
 
 from row_bot.app_port import get_app_port
-from row_bot.channels.base import Channel, ChannelCapabilities, ConfigField
+from row_bot.channels.agent_output import break_before_tool
+from row_bot.channels.approval import NO_LONGER_PENDING
+from row_bot.channels.base import Channel, ChannelCapabilities, CheckedSecret, ConfigField
 from row_bot.channels.auth_store import get_channel_secret
 from row_bot.channels import commands as ch_commands
 from row_bot.channels import auth as ch_auth
@@ -112,6 +114,85 @@ def _get_twilio_number() -> str:
 
 def _get_user_phone() -> str:
     return get_channel_secret("sms", "SMS_USER_PHONE")
+
+
+_ACCOUNT_SID = _re.compile(r"AC[0-9a-fA-F]{32}")
+_PHONE_NUMBER = _re.compile(r"\+[1-9]\d{6,14}")
+TWILIO_API = "https://api.twilio.com/2010-04-01"
+_MAX_NUMBERS = 50
+
+
+def list_twilio_numbers(account_sid: str, auth_token: str) -> tuple[str, ...]:
+    """The account's numbers that can send texts (SMS1), from Twilio's IncomingPhoneNumbers: its one call, when
+    the person saves the SID or token. Raises ``ChannelSecretRejected`` when Twilio refuses the pair; any other
+    failure leaves the value unchecked."""
+    import base64
+
+    from row_bot.channels.base import ChannelSecretRejected
+    from row_bot.providers.transports.cancellable_http import cancellable_http_client
+
+    basic = base64.b64encode(f"{account_sid}:{auth_token}".encode()).decode()
+    with cancellable_http_client(timeout=15, follow_redirects=False) as http:
+        response = http.get(
+            f"{TWILIO_API}/Accounts/{account_sid}/IncomingPhoneNumbers.json?PageSize={_MAX_NUMBERS}",
+            headers={"Authorization": f"Basic {basic}", "Accept": "application/json"},
+        )
+    if response.status_code == 401:
+        raise ChannelSecretRejected(
+            "Twilio didn't accept this Account SID and auth token together. Copy both again from Account Info "
+            "on your Twilio console's home page."
+        )
+    if response.status_code != 200:
+        raise ValueError("Twilio's number list failed")
+    answer = response.json()
+    rows = answer.get("incoming_phone_numbers") if isinstance(answer, dict) else None
+    if not isinstance(rows, list):
+        raise ValueError("Twilio answered without a number list")
+    numbers: list[str] = []
+    for row in rows[:_MAX_NUMBERS]:
+        if not isinstance(row, dict):
+            continue
+        number = row.get("phone_number")
+        able = row.get("capabilities")
+        if isinstance(able, dict) and able.get("sms") is False:
+            continue  # A voice-only number can't text.
+        if isinstance(number, str) and _PHONE_NUMBER.fullmatch(number) and number not in numbers:
+            numbers.append(number)
+    return tuple(numbers)
+
+
+def check_twilio_secret(key: str, value: str) -> CheckedSecret | None:
+    """The check of a Twilio SID or token being saved: with the other one already saved, the account's numbers
+    to pick from (SMS1). A SID of the wrong shape is refused without asking Twilio."""
+    from row_bot.channels.base import ChannelSecretRejected
+
+    value = value.strip()
+    if key == "account_sid":
+        if not _ACCOUNT_SID.fullmatch(value):
+            raise ChannelSecretRejected(
+                "An Account SID starts AC and has 34 characters. Copy it from Account Info on your Twilio "
+                "console's home page."
+            )
+        account_sid, auth_token = value, _get_auth_token().strip()
+    elif key == "auth_token":
+        account_sid, auth_token = _get_account_sid().strip(), value
+    else:
+        return None
+    if not (_ACCOUNT_SID.fullmatch(account_sid) and auth_token):
+        return None  # The other half isn't saved yet: nothing to ask Twilio.
+    try:
+        numbers = list_twilio_numbers(account_sid, auth_token)
+    except ChannelSecretRejected:
+        if key == "auth_token":
+            raise
+        # A new SID with an old token: the token is what's wrong, so the SID is saved unchecked and the token's
+        # own check, next, lists the numbers.
+        raise ValueError("Twilio refused the saved auth token with this SID") from None
+    if not numbers:
+        return CheckedSecret("a Twilio account with no number that can text yet: buy one in the Twilio console")
+    count = "1 number" if len(numbers) == 1 else f"{len(numbers)} numbers"
+    # Read as "Saved in your keychain · it's a Twilio account with 2 numbers that can text".
+    return CheckedSecret(f"a Twilio account with {count} that can text", {"phone_number": numbers})
 
 
 # ──────────────────────────────────────────────────────────────────────
@@ -226,6 +307,7 @@ def _run_agent_sync(user_text: str, config: dict) -> tuple[str, dict | None, lis
         if event_type == "token":
             full_answer.append(payload)
         elif event_type == "tool_call":
+            break_before_tool(full_answer)
             tool_reports.append(f"🔧 Using {payload}…")
         elif event_type == "tool_done":
             name = payload['name'] if isinstance(payload, dict) else payload
@@ -279,6 +361,7 @@ def _resume_agent_sync(config: dict, approved: bool,
         if event_type == "token":
             full_answer.append(payload)
         elif event_type == "tool_call":
+            break_before_tool(full_answer)
             tool_reports.append(f"🔧 Using {payload}…")
         elif event_type == "tool_done":
             name = payload['name'] if isinstance(payload, dict) else payload
@@ -551,8 +634,7 @@ async def _handle_inbound_sms(request) -> Any:
                 else:
                     from row_bot.channels import approval as approval_helpers
 
-                    _send_reply(from_number, approval_helpers.not_taken_text(
-                        task_approval["resume_token"], "Could not process approval — it may have expired."))
+                    _send_reply(from_number, approval_helpers.not_taken_text(task_approval["resume_token"]))
             except Exception as exc:
                 log.error("Task approval error: %s", exc)
                 _send_reply(from_number,
@@ -582,7 +664,7 @@ async def _handle_inbound_sms(request) -> Any:
         with _pending_lock:
             interrupt = _pending_interrupts.pop(from_number, None)
         if interrupt is None:
-            _send_reply(from_number, "This approval is no longer pending.")
+            _send_reply(from_number, NO_LONGER_PENDING)
             return Response("<Response/>", media_type=_XML)
         if resume_values is not None:
             _send_reply(from_number, chosen)
@@ -888,7 +970,7 @@ class SMSChannel(Channel):
             "1. Create a [Twilio account](https://www.twilio.com/)\n"
             "2. Get your **Account SID** and **Auth Token** from the console\n"
             "3. Buy or use a Twilio phone number\n"
-            "4. Paste credentials below and click **Save**\n"
+            "4. Paste the SID and token, then pick your number from the list Row-Bot finds\n"
             "5. Click **▶️ Start**: the main app's tunnel opens and the `/sms`\n"
             "   webhook registers with Twilio"
         )
@@ -944,6 +1026,9 @@ class SMSChannel(Channel):
                 help_text="With the country code. Only this number can talk to Row-Bot.",
             ),
         ]
+
+    def check_secret(self, key: str, value: str) -> CheckedSecret | None:
+        return check_twilio_secret(key, value)
 
     async def start(self) -> bool:
         return await start_bot()

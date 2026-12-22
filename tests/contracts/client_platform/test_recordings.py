@@ -103,10 +103,32 @@ def generate(platform, client, trace, label, *, steps=None):
 
 
 @pytest.mark.slow
-def test_record_f_p01_normal_native_identity(platform, client):
+def test_record_f_p01_normal_native_identity(platform, client, monkeypatch):
+    from row_bot.application import model_wait
+
     trace = RecordedProtocolTrace("F-P01")
     subscription = subscribe(client, trace)
-    generate(platform, client, trace, "normal-output")
+    # A local model's first wait: its server says it loads, once, before the first output (P1-6c).
+    monkeypatch.setattr(model_wait, "POLL_SECONDS", 60.0)
+    monkeypatch.setattr(model_wait, "_probe", lambda model_ref: lambda: "loading")
+    held = StreamBarrier()
+    native_id = fixture_id("normal-output:native")
+    fake = ScriptedAgentStream((held, ("thinking", None), ("token", "Synthetic normal-output"),
+        CheckpointCommit((AIMessage(content="Synthetic normal-output", id=native_id),), native_id),
+        ("done", "Synthetic normal-output")))
+    platform.stream_factory = fake.stream
+    response = post_command(client, trace, "conversation.submit", "normal-output", {
+        "submission_id": fixture_id("normal-output"), "text": "Synthetic prompt normal-output",
+        "attachment_refs": [], "model_selection": {"provider_id": "fixture", "model_ref": "fixture/model"}})
+    assert response.status_code == 202, response.text
+    handle = platform.registry.get(response.json()["execution_id"])
+    assert held.entered.wait(10)
+    for _ in range(200):
+        if any(event["type"] == "generation.wait" for event in platform.events_since("conversation-a", "0")["events"]):
+            break
+        held.release.wait(0.05)
+    held.release.set()
+    assert handle.producer_done.wait(10) and handle.status == "completed"
     from row_bot import threads
 
     context_handle = platform.registry.register("conversation-a")

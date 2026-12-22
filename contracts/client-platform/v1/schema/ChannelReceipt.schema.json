@@ -103,6 +103,23 @@
           "default": null,
           "title": "Checked Link"
         },
+        "choices": {
+          "anyOf": [
+            {
+              "items": {
+                "maxLength": 64,
+                "type": "string"
+              },
+              "maxItems": 50,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Choices"
+        },
         "configured": {
           "anyOf": [
             {

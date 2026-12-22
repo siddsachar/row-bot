@@ -86,6 +86,10 @@ const BrowserWindow = loadedPage(
   () => import('./features/browser/BrowserWindow'),
 );
 const LibraryPage = loadedPage(() => import('./features/shell/LibraryPage'));
+const ProjectPage = loadedPage(() => import('./features/projects/ProjectPage'));
+const ProjectsIndex = loadedPage(
+  () => import('./features/projects/ProjectsIndex'),
+);
 const Onboarding = loadedPage(() => import('./features/shell/Onboarding'));
 const SettingRoute = loadedPage(
   () => import('./features/settings/SettingRoute'),
@@ -414,6 +418,11 @@ async function start() {
                       <Route path="primitives" element={<Gallery />} />
                     )}
                     <Route path="library" element={<LibraryPage />} />
+                    <Route path="projects" element={<ProjectsIndex />} />
+                    <Route
+                      path="projects/:projectId"
+                      element={<ProjectPage />}
+                    />
                     <Route path="setup" element={<Onboarding />} />
                     <Route path="settings" element={<SettingsIndex />} />
                     <Route

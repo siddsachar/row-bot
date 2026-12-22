@@ -398,6 +398,7 @@
         "parent_conversation_id": null,
         "started_from": null,
         "forked_from": null,
+        "project_id": null,
         "activity_state": null,
         "activity_phase": "",
         "category": "code",

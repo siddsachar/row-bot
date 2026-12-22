@@ -41,6 +41,7 @@ from pathlib import Path
 from typing import Any
 
 from row_bot.channels.agent_output import break_before_tool
+from row_bot.channels.approval import NO_LONGER_PENDING
 from row_bot.channels.base import Channel, ChannelCapabilities, ConfigField
 from row_bot.channels.auth_store import get_channel_secret
 from row_bot.channels import commands as ch_commands
@@ -489,7 +490,7 @@ def build_channel_runtime_config(config: dict, purpose: str) -> dict:
 def _run_agent_sync(user_text: str, config: dict,
                     event_queue=None) -> tuple[str, dict | None, list[bytes], list[str]]:
     from row_bot.tools import registry as tool_registry
-    from row_bot.channels.media_capture import grab_vision_capture, grab_generated_image, grab_generated_video
+    from row_bot.channels.media_capture import grab_vision_capture, grab_generated_images, grab_generated_videos
 
     agent_mod = _agent_mod()
     config = build_channel_runtime_config(config, "message")
@@ -537,6 +538,10 @@ def _run_agent_sync(user_text: str, config: dict,
             if payload and not full_answer:
                 full_answer.append(payload)
 
+    from row_bot.channels.media_capture import note_left_out
+
+    note_left_out(config, full_answer, event_queue)
+
     if event_queue is not None:
         event_queue.put(None)  # sentinel
 
@@ -552,13 +557,9 @@ def _run_agent_sync(user_text: str, config: dict,
         if img:
             captured_images.append(img)
     if used_image_gen:
-        img = grab_generated_image(config)
-        if img:
-            captured_images.append(img)
+        captured_images.extend(grab_generated_images(config))
     if used_video_gen:
-        vid_path = grab_generated_video(config)
-        if vid_path:
-            captured_video_paths.append(vid_path)
+        captured_video_paths.extend(grab_generated_videos(config))
     return answer or ("" if interrupt_data else "_(No response)_"), interrupt_data, captured_images, captured_video_paths
 
 
@@ -577,7 +578,7 @@ def _resume_agent_sync(
 
     forget_earlier_media(config)  # Only what this turn makes goes out with its reply (R17).
     from row_bot.tools import registry as tool_registry
-    from row_bot.channels.media_capture import grab_vision_capture, grab_generated_image, grab_generated_video
+    from row_bot.channels.media_capture import grab_vision_capture, grab_generated_images, grab_generated_videos
 
     enabled = [t.name for t in tool_registry.get_enabled_tools()]
     full_answer: list[str] = []
@@ -619,6 +620,10 @@ def _resume_agent_sync(
             if payload and not full_answer:
                 full_answer.append(payload)
 
+    from row_bot.channels.media_capture import note_left_out
+
+    note_left_out(config, full_answer, event_queue)
+
     if event_queue is not None:
         event_queue.put(None)
 
@@ -634,13 +639,9 @@ def _resume_agent_sync(
         if img:
             captured_images.append(img)
     if used_image_gen:
-        img = grab_generated_image(config)
-        if img:
-            captured_images.append(img)
+        captured_images.extend(grab_generated_images(config))
     if used_video_gen:
-        vid_path = grab_generated_video(config)
-        if vid_path:
-            captured_video_paths.append(vid_path)
+        captured_video_paths.extend(grab_generated_videos(config))
     return answer or ("" if interrupt_data else "_(No response)_"), interrupt_data, captured_images, captured_video_paths
 
 
@@ -869,8 +870,7 @@ def _run_text_turn(chat_id: str, body: str, msg_key: dict | None, *, voice_reply
                     _send_message_sync(chat_id,
                                        f"{action} — {task_approval['task_name']}")
                 else:
-                    _send_message_sync(chat_id, approval_helpers.not_taken_text(
-                        task_approval["resume_token"], "⚠️ Could not process approval — it may have expired."))
+                    _send_message_sync(chat_id, approval_helpers.not_taken_text(task_approval["resume_token"]))
             except Exception as exc:
                 log.error("Task approval error: %s", exc)
                 _send_message_sync(chat_id,
@@ -900,7 +900,7 @@ def _run_text_turn(chat_id: str, body: str, msg_key: dict | None, *, voice_reply
         with _pending_lock:
             interrupt = _pending_interrupts.pop(chat_id, None)
         if interrupt is None:
-            _send_message_sync(chat_id, "This approval is no longer pending.")
+            _send_message_sync(chat_id, NO_LONGER_PENDING)
             return
         if resume_values is not None:
             _send_message_sync(chat_id, chosen)

@@ -15,6 +15,7 @@ from typing import Literal
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, Field
 
+from row_bot.refusals import BLOCKED_PREFIX
 from row_bot.tools import registry
 from row_bot.tools.base import BaseTool
 
@@ -77,9 +78,9 @@ def _check_approval(command: str, every_minutes: float, label: str) -> str | Non
     # A check runs in the person's workspace folder (waits.py): a relative path counts from there (F5).
     kind = classify_command(command, cwd=workspace_folder())
     if kind == "blocked":
-        return f"BLOCKED: that command can't run: {command}"
+        return f"{BLOCKED_PREFIX}that command can't run: {command}"
     if kind == "private_data":
-        return "BLOCKED: a check can't read Row-Bot's private data folder."
+        return f"{BLOCKED_PREFIX}a check can't read Row-Bot's private data folder."
     if kind == "safe":
         return None
     refusal, _line = approval_gate.approval_check(
@@ -87,7 +88,7 @@ def _check_approval(command: str, every_minutes: float, label: str) -> str | Non
          "description": f"Run `{command}` every {every_minutes:g} min until “{label}”",
          "args": {"command": command, "every_minutes": every_minutes}},
         risks=("runs a command repeatedly while it waits",),
-        blocked_message=f"BLOCKED: checking with a command needs approval, and this chat is on Block: {command}",
+        blocked_message=f"{BLOCKED_PREFIX}checking with a command needs approval, and this chat is on Block: {command}",
         cancelled_message="The person didn't allow that check; nothing waits.",
     )
     return refusal
@@ -104,7 +105,7 @@ def _watch_approval(here: str, command: str, every_minutes: float, hours: float)
     try:
         approval = waits.command_approval(here, command, "read_only")
     except goal_checks.CheckRefused as refused:
-        return f"BLOCKED: {refused.words} {command}", {}
+        return f"{BLOCKED_PREFIX}{refused.words} {command}", {}
     if approval["classification"].get("read_only"):
         return None, approval
     every = f"every {every_minutes:g} min" if every_minutes else "every 5–60 min"
@@ -114,7 +115,7 @@ def _watch_approval(here: str, command: str, every_minutes: float, hours: float)
                          f"(up to {hours or waits.WATCH_HOURS:g} h)"),
          "args": {"command": command, "every_minutes": every_minutes}},
         risks=("runs a command again and again while it watches",),
-        blocked_message=f"BLOCKED: watching with a command needs approval, and this chat is on Block: {command}",
+        blocked_message=f"{BLOCKED_PREFIX}watching with a command needs approval, and this chat is on Block: {command}",
         cancelled_message="The person didn't allow that watch; nothing watches.",
     )
     return refusal, {**approval, "approved_by": "approval"}

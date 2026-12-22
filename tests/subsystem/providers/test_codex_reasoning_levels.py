@@ -116,7 +116,7 @@ def test_gpt_6_1_sol_from_the_live_list_ends_with_the_pickers_choices(catalogue,
 
     # The live list's own levels, not the fallback's: this model has no Low.
     assert caps.supported_efforts == ("medium", "high", "xhigh")
-    assert [choice.label for choice in reasoning_choices(caps)] == ["Provider default", "Medium", "High", "XHigh"]
+    assert [choice.label for choice in reasoning_choices(caps)] == ["Provider default", "Medium", "High", "Extra high"]
 
 
 def test_a_catalog_saved_before_the_fix_with_no_levels_shows_the_picker_without_a_refresh(catalogue, monkeypatch):
@@ -136,7 +136,7 @@ def test_a_catalog_saved_before_the_fix_with_no_levels_shows_the_picker_without_
     view = reasoning_view("conversation-a", "model:codex:gpt-6.1-sol")
 
     assert view["available"] is True
-    assert [choice["label"] for choice in view["choices"]] == ["Provider default", "Low", "Medium", "High", "XHigh"]
+    assert [choice["label"] for choice in view["choices"]] == ["Provider default", "Low", "Medium", "High", "Extra high"]
 
 
 def test_a_new_grok_on_the_xai_sign_in_gets_the_same_control_as_on_an_api_key(catalogue):

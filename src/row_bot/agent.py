@@ -11,9 +11,13 @@ import time
 import re
 import uuid
 from collections import OrderedDict
+from contextlib import contextmanager
 from collections.abc import Iterable, Mapping
 from typing import Any, Iterator
 
+from langchain_core.runnables import RunnableConfig
+
+from row_bot.refusals import BLOCKED_PREFIX, is_blocked
 from row_bot.models import get_llm, get_llm_for, get_context_policy, get_context_size, get_current_model, is_model_local, is_cloud_model, is_local_custom_endpoint, get_cloud_provider, set_active_model_override, _active_model_override
 from row_bot.api_keys import apply_keys
 from row_bot.prompts import get_agent_system_prompt, get_chat_only_system_prompt
@@ -2972,9 +2976,9 @@ def _tool_guides_prompt() -> str:
 
 def _small_profile_tool_guides() -> str:
     """The tool guides on a small window (WP A5): one line per guide, read in full with skill_load
-    where the skill bridges are bound; the TASKS and MEMORY guidance in full when those tools are
-    bound. It names every tool group the conversation offers, bound or on demand, so it never
-    changes when a group is first used."""
+    where the skill bridges are bound; the TASKS guidance and a short MEMORY guidance (P1-6b) when
+    those tools are bound. It names every tool group the conversation offers, bound or on demand, so
+    it never changes when a group is first used."""
     from row_bot.prompts import ROOT_TOOL_GUIDES
     from row_bot.skills import get_tool_guide_index
 
@@ -4889,7 +4893,9 @@ def _prepare_agent_request(
 
 # After this many tool rounds in a turn without a word to the person, one short note asks for a line (owner,
 # 28 Oct): models that batch tool calls (GPT) often work in silence. It's added to this request only, at its
-# end: never stored, never in the cached prefix, and marked so Learning's capture can tell it apart.
+# end: never stored, never in the cached prefix, and marked so Learning's capture can tell it apart. A
+# command-line run gets none: no one reads its lines, and a line sent alone costs another model call (the
+# airline A/B, 19 Nov: without the note, the same score in 16% fewer turns).
 SILENT_ROUNDS = 3
 _SILENT_AGAIN = 5
 PROGRESS_NOTE = ("Row-Bot note, not from the person: you've worked through several tools without a word to the "
@@ -4978,7 +4984,9 @@ def _continues_after_empty_reply(state: Mapping[str, Any]) -> AIMessage | None:
     return last.model_copy(update={"additional_kwargs": {**(last.additional_kwargs or {}), EMPTY_REPLY_KEY: True}})
 
 
-def _post_model_hook(state: dict, config: dict | None = None) -> Any:
+# LangGraph passes the hooks their config only when it is typed RunnableConfig; typed otherwise, config was None and
+# the request was built with no thread, so the browser or computer picture never went with it.
+def _post_model_hook(state: dict, config: RunnableConfig | None = None) -> Any:
     """After each model call: charge the turn's budget, then go on after a progress line that ended the reply,
     or after an empty reply to a tool result."""
     update = post_model_budget_hook(state, config)
@@ -5004,13 +5012,17 @@ def _with_progress_note(messages: list, conversation: list) -> list:
     rounds = _silent_rounds(conversation)
     if rounds < SILENT_ROUNDS or (rounds - SILENT_ROUNDS) % _SILENT_AGAIN:
         return messages
+    from row_bot.prompts import in_a_command_line_run
+
+    if in_a_command_line_run():
+        return messages
     if not _interactive_progress_contract(_current_runtime_surface_var.get("")):
         return messages
     return [*messages, HumanMessage(content=PROGRESS_NOTE,
                                     additional_kwargs={"ephemeral": True, "row_bot_note": "progress"})]
 
 
-def _pre_model_trim(state: dict, config: dict | None = None) -> dict:
+def _pre_model_trim(state: dict, config: RunnableConfig | None = None) -> dict:
     """Prepare every Agent model/tool-loop call through one accounting path."""
     from row_bot.runtime.executions import current_execution, generation_registry
     execution = current_execution()
@@ -6073,18 +6085,28 @@ def _wrap_with_interrupt_gate(tool, *, always_ask: bool = False, money: bool = F
 
     def refusal(args, kwargs) -> tuple[str | None, str]:
         """The refusal (None when the call may run) and its result's approval line."""
+        # A call the tool refuses at every level (the whole workspace deleted, 5.6 Shell-b) is refused before any
+        # card: nobody is asked to approve what can't run.
+        refuses_first = getattr(sync_target, "row_bot_refuses_first", None)
+        refused = refuses_first(dict(kwargs)) if callable(refuses_first) else ""
+        if refused:
+            return refused, ""
+        # A tool may word its own card for this call: a workspace folder's delete says "Delete folder" and how
+        # much goes with it, on one card.
+        own_words = getattr(sync_target, "row_bot_card", None)
+        words = own_words(dict(kwargs)) if callable(own_words) else None
+        named, question = words if words else (label, "")
         mode = get_approval_mode()
         decision = decision_for_action(mode)
         if decision == "block":
             # Noted as Block's decision, for the activity log.
-            resolve_approval_line({"tool": tool.name, "label": label, "args": kwargs}, approval_mode=mode)
-            return (f"BLOCKED: '{label}' is unavailable while this "
+            resolve_approval_line({"tool": tool.name, "label": named, "args": kwargs}, approval_mode=mode)
+            return (f"{BLOCKED_PREFIX}'{named}' is unavailable while this "
                     "thread is in Block approval mode. Do NOT retry this "
                     "tool. Inform the user that this action was skipped "
                     "and move on."), ""
         # What the person reads names what was given: an option left unset (None) is not part of the action.
         given = {key: value for key, value in kwargs.items() if value is not None}
-        question = ""
         if tool.name.startswith("mcp_"):
             # An app's tool: its card names the app and the tool's own title, so this says only what is sent,
             # as labelled fields with their own line breaks; never its internal name or an escaped dump (B332).
@@ -6103,7 +6125,7 @@ def _wrap_with_interrupt_gate(tool, *, always_ask: bool = False, money: bool = F
                 args_str = _argument(args[0]) if len(args) == 1 else _argument(args)
                 if given:
                     args_str += ", " + ", ".join(f"{key}={_argument(value)}" for key, value in given.items())
-            description = _enrich_description(tool.name, label, args_str, kwargs)
+            description = _enrich_description(tool.name, named, args_str, kwargs)
         # Outlook's and Google Calendar's own cards name who it goes to and what it says, or the event's time,
         # guests and place; without one, the call's own arguments say whether it reaches other people.
         card = _own_approval_card(tool.name, given)
@@ -6117,7 +6139,7 @@ def _wrap_with_interrupt_gate(tool, *, always_ask: bool = False, money: bool = F
         except Exception:
             external_discovery_active = False
         payload = {
-            "tool": tool.name, "label": label, "description": description,
+            "tool": tool.name, "label": named, "description": description,
             "args": kwargs or (args[0] if args else {}),
             "external_discovery_active": external_discovery_active,
             **({"question": question} if question else {}),
@@ -8171,14 +8193,15 @@ def _wrap_platform_tool_call(request: Any, execute: Any) -> Any:
         state.get("messages") if isinstance(state, dict) else getattr(state, "messages", None))
     messages_token = _current_turn_messages_var.set(tuple(messages or ()))
     try:
-        turn = _current_learning_turn_var.get() if learning.is_enabled() else None
-        if turn is None:
-            return _platform_tool_call(request, execute, None)
-        token = _current_learning_tool_call_var.set(str((request.tool_call or {}).get("id") or ""))
-        try:
-            return _platform_tool_call(request, execute, turn)
-        finally:
-            _current_learning_tool_call_var.reset(token)
+        with _computer_other_work(dict(request.tool_call or {})):
+            turn = _current_learning_turn_var.get() if learning.is_enabled() else None
+            if turn is None:
+                return _platform_tool_call(request, execute, None)
+            token = _current_learning_tool_call_var.set(str((request.tool_call or {}).get("id") or ""))
+            try:
+                return _platform_tool_call(request, execute, turn)
+            finally:
+                _current_learning_tool_call_var.reset(token)
     finally:
         _current_turn_messages_var.reset(messages_token)
 
@@ -8221,7 +8244,7 @@ def _activity_tool_call(request: Any, decisions: list, *, result: Any = None,
         else:
             failed = getattr(result, "status", "success") == "error"
             content = getattr(result, "content", None)
-            blocked = isinstance(content, str) and content.lstrip().startswith(("BLOCKED", "🚫 BLOCKED"))
+            blocked = is_blocked(content)
         call = dict(request.tool_call or {})
         args = call.get("args")
         activity_log.record(activity_log.ToolCall(
@@ -8271,6 +8294,24 @@ def _unknown_tool_message(call: dict) -> ToolMessage:
                        status="error")
 
 
+@contextmanager
+def _computer_other_work(call: dict[str, Any]) -> Iterator[None]:
+    """A tool that isn't ``computer`` runs: when it is still running a few seconds after Row-Bot last used the
+    computer, the turn's computer session is set aside until its next computer call (a quick read between two
+    clicks leaves it be). Nothing is imported when computer use never ran in this process.
+    """
+    import sys
+
+    module = sys.modules.get("row_bot.computer_use.service")
+    service = getattr(module, "_SERVICE", None)
+    thread_id = str((get_active_runtime_context() or {}).get("thread_id") or "")
+    if service is None or not thread_id or _tool_call_runtime_name(call) == "computer":
+        yield
+        return
+    with service.other_work(thread_id):
+        yield
+
+
 def _platform_tool_call(request: Any, execute: Any, learning_turn: Any) -> Any:
     from row_bot.application.attachment_context import tool_attachment_scope
     from row_bot.runtime.executions import current_execution, generation_registry
@@ -8299,7 +8340,9 @@ def _platform_tool_call(request: Any, execute: Any, learning_turn: Any) -> Any:
     _note_media_tool_call(request.tool_call or {})
     from row_bot.tool_outputs import QUOTED_CONVERSATIONS_KEY, collect_quoted_conversations
     from row_bot.tools.approval_gate import NO_PERSON_REFUSAL, collect_activity, refused_for_nobody
-    with tool_attachment_scope() as caches, collect_activity() as decisions, collect_quoted_conversations() as quoted:
+    from row_bot.browser.model_view import collect_frames, keep_frames
+    with tool_attachment_scope() as caches, collect_activity() as decisions, collect_quoted_conversations() as quoted, \
+            collect_frames() as frames:
         try:
             result = execute(request)
         except BaseException as exc:
@@ -8321,6 +8364,8 @@ def _platform_tool_call(request: Any, execute: Any, learning_turn: Any) -> Any:
 
         # The conversation is found as read_tool_output finds it; the source decides its read-back fence.
         result = cap_tool_message(result, source=_tool_call_runtime_name(request.tool_call or {}))
+        if frames:  # What the call showed (watch_video) goes with this result only, never saved (W2).
+            keep_frames(get_current_thread_id(), str((request.tool_call or {}).get("id") or ""), frames)
         media: list[dict] = []
         media_failed = False
         if caches is not None:

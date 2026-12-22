@@ -43,6 +43,7 @@ export const PROVIDER_KEYS: Readonly<Record<string, ProviderKeyInfo>> = {
     prefix: 'nvapi-',
   },
   vercel: { url: 'https://vercel.com/ai-gateway' },
+  orcarouter: { url: 'https://www.orcarouter.ai/console', prefix: 'sk-orca-' },
 };
 
 /** Recommended first in Setup; every other API-key provider sits under "More providers". */

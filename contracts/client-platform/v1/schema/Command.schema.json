@@ -2831,6 +2831,13 @@
           "title": "Incognito",
           "type": "boolean"
         },
+        "project_id": {
+          "default": "",
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9:_-]*$",
+          "title": "Project Id",
+          "type": "string"
+        },
         "title": {
           "default": "New conversation",
           "maxLength": 256,

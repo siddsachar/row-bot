@@ -140,7 +140,11 @@ def validate_delivery(channel_name: str | None, target: str | None) -> None:
             + "Leave delivery_channel empty to show results in Row-Bot only."
         )
 
-    if channel_name and not target and channel_name != "telegram":
+    from row_bot.sandbox_outbox import is_outbox
+
+    # A sandbox's outbox is written for the person to read: it has no one to address (F5, a reminder "on Telegram"
+    # in a sandbox was refused for want of a chat id, and qwen asked the person for one).
+    if channel_name and not target and channel_name != "telegram" and not is_outbox(channel_name):
         raise ValueError(
             f"delivery_channel is '{channel_name}' but delivery_target is empty."
         )

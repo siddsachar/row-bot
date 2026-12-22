@@ -154,9 +154,9 @@ def _compose(tool_name: str, google_tool: str, done: str, kwargs: dict[str, Any]
 def _send_gmail_message(**kwargs: Any) -> str:
     from row_bot import sandbox_outbox
 
-    if sandbox_outbox.active():  # A sandbox's email is made up: written to its outbox, never sent (X5).
+    if sandbox_outbox.active():  # In a sandbox an email is written to its outbox, never sent (X5).
         recipients = ", ".join(kwargs.get("to") or [])
-        return sandbox_outbox.sent_line(sandbox_outbox.write("Made-up email", recipients, kwargs.get("subject", ""),
+        return sandbox_outbox.sent_line(sandbox_outbox.write("Email outbox", recipients, kwargs.get("subject", ""),
                                                              kwargs.get("message", "")))
     return _compose("send_gmail_message", "send_message", "Message sent", kwargs)
 

@@ -37,6 +37,9 @@ class ClientPlatformError(ValueError):
 
 
 _COMMAND_LOCK = threading.RLock()
+# What ends a local model's silent wait: its first output, or the turn ending without one (P1-6c).
+_MODEL_OUTPUT = frozenset({"thinking", "thinking_token", "token", "tool_call", "tool_start", "tool_writing", "done",
+                           "error", "interrupt", "provider_refusal"})
 _SENDING: set[str] = set()  # Messages whose request is still running: only that request may decide them.
 # A chat's approval nobody answered for this long is withdrawn (G2): its turn is long over, and an answer
 # days later would act on what the chat has since moved past.
@@ -145,16 +148,20 @@ _LIST_GROUPS = {"all": "1=1", "pinned": "COALESCE(pinned_at,'')<>''", "artifact"
 def project_checkpoint_records(reader: Any, records: list[tuple[int, dict]], *, maximum: int = 128 * 1024) -> list[tuple[int, dict]]:
     """Project public checkpoint rows and bounded canonical tool traces."""
 
+    from row_bot.application.answer_components import asks_for_code
     from row_bot.application.conversation_traces import project_assistant_row_traces
     from row_bot.application.transcript_blocks import canonical_transcript_blocks
 
-    projected = project_assistant_row_traces([
-        {
-            "row": canonical_transcript_blocks(reader.public_row(record, maximum=maximum)),
-            "tool_calls": record.get("tool_calls", []),
-        }
-        for _, record in records
-    ])
+    rows: list[dict] = []
+    code_asked = False  # The latest person's message asked for the code: its replies show JSON as code (F3).
+    for _, record in records:
+        row = reader.public_row(record, maximum=maximum)
+        if row.get("role") == "user":
+            code_asked = asks_for_code(" ".join(str(block.get("text") or "") for block in row.get("blocks") or ()
+                                                if isinstance(block, dict) and block.get("type") == "text"))
+        rows.append({"row": canonical_transcript_blocks(row, code_asked=code_asked and row.get("role") == "assistant"),
+                     "tool_calls": record.get("tool_calls", [])})
+    projected = project_assistant_row_traces(rows)
     return [(indexed[0], row) for indexed, row in zip(records, projected)]
 
 
@@ -916,6 +923,7 @@ class ClientPlatformService:
         started_from: str | None = None,
         row: dict | None = None,
         resources: ResourceSnapshot | None = None,
+        live_projects: set[str] | None = None,
     ) -> dict:
         # A listing page passes each row's metadata and bindings, read for the whole page at once.
         row = row if row is not None else self._metadata(conversation_id)
@@ -943,6 +951,10 @@ class ClientPlatformService:
                 goal_waiting = conversation_id in self._goals_waiting([conversation_id])
             if goal_waiting and orchestration_activity.get("state") != "active":
                 orchestration_activity = {"state": "attention", "phase": "goal_needs_you"}
+        project = str(row.get("chat_project_id") or "")
+        if project and live_projects is None:
+            from row_bot.chat_projects import live_project_ids
+            live_projects = live_project_ids()
         return {"id": conversation_id, "revision": str(row["client_revision"]),
                 "title": row["name"], "pinned": bool(row["pinned_at"]),
                 "incognito": bool(row.get("incognito")),
@@ -950,6 +962,8 @@ class ClientPlatformService:
                 "parent_conversation_id": parent_conversation_id or None,
                 "started_from": started_from or None,
                 "forked_from": self._fork_origin(str(row.get("forked_from_id") or "")),
+                # Its project (5.6); none while that project is deleted with Undo on offer.
+                "project_id": project if project and project in (live_projects or set()) else None,
                 "activity_state": orchestration_activity.get("state"),
                 "activity_phase": str(orchestration_activity.get("phase") or "")[:64],
                 "category": threads.classify_thread(
@@ -997,16 +1011,24 @@ class ClientPlatformService:
             except admissions.AdmissionError as exc:
                 raise ClientPlatformError(str(exc)) from exc
 
-    def list_conversations(self, limit: int = 50, cursor: str | None = None, group: str = "all") -> dict:
+    def list_conversations(self, limit: int = 50, cursor: str | None = None, group: str = "all",
+                           project: str = "") -> dict:
+        """A page of the person's chats, pinned then newest; ``project`` keeps one project's (``none``: no project's)."""
         from row_bot import threads
         threads._ensure_thread_db()
         limit = min(200, max(1, limit))
         if group not in _LIST_GROUPS:
             raise ClientPlatformError("invalid_command")
         workflow_thread_ids = threads.get_workflow_thread_ids()
+        in_project = ("" if not project else
+                      "AND chat_project_id NOT IN (SELECT id FROM chat_projects WHERE deleted_at='') " if project == "none"
+                      else "AND chat_project_id=:project "
+                      "AND :project IN (SELECT id FROM chat_projects WHERE deleted_at='') ")
         with closing(sqlite3.connect(threads.DB_PATH)) as conn, conn:
             from row_bot.application.conversation_search import _library_revision
-            revision = _library_revision(conn) + ":" + group
+            from row_bot.chat_projects import projects_revision
+            # A project deleted or restored changes which chats show it, though no chat's own row changed.
+            revision = _library_revision(conn) + ":" + group + ":" + project + ":" + projects_revision(conn)
             after = None
             if cursor:
                 try:
@@ -1021,12 +1043,12 @@ class ClientPlatformService:
                 "COALESCE(updated_at,'') AS recent FROM thread_meta "
                 # Proactive Row-Bot's own preparation threads are never the person's conversations.
                 + "WHERE COALESCE(deleted_at,'')='' AND COALESCE(thread_type,'')<>'proactive' AND ("
-                + _LIST_GROUPS[group] + ") "
+                + _LIST_GROUPS[group] + ") " + in_project
                 + ("AND (CASE WHEN COALESCE(pinned_at,'')<>'' THEN 1 ELSE 0 END,COALESCE(updated_at,''),thread_id)"
                    "<(:pinned,:recent,:thread_id) " if after else "")
                 + "ORDER BY pinned DESC,recent DESC,thread_id DESC LIMIT :limit",
                 {"pinned": pinned, "recent": recent, "thread_id": thread_id, "limit": limit + 1,
-                 "workflows": json.dumps(sorted(workflow_thread_ids))},
+                 "workflows": json.dumps(sorted(workflow_thread_ids)), "project": project},
             ).fetchall()
         more = len(rows) > limit
         selected = rows[:limit]
@@ -1056,7 +1078,9 @@ class ClientPlatformService:
                     f"SELECT * FROM thread_meta WHERE thread_id IN ({','.join('?' for _ in selected)})",
                     [row[0] for row in selected])}
         from row_bot.conversation_resources import list_bindings_many
+        from row_bot.chat_projects import live_project_ids
         bindings = list_bindings_many(list(metadata))
+        live_projects = live_project_ids() if any(meta.get("chat_project_id") for meta in metadata.values()) else set()
         items = []
         for row in selected:
             # One deleted while the page was read (a workflow's conversation goes with its workflow)
@@ -1068,7 +1092,7 @@ class ClientPlatformService:
                          orchestration_activity=activity.get(row[0], {}),
                          awaiting_approval=row[0] in awaiting, goal_waiting=row[0] in goals_waiting,
                          started_from=sources.get(row[0], ""), row=metadata[row[0]],
-                         resources=bindings[row[0]]))
+                         resources=bindings[row[0]], live_projects=live_projects))
         return {"items": items, "has_more": more,
                 "next_cursor": base64.urlsafe_b64encode(json.dumps([revision, [selected[-1][1], selected[-1][2], selected[-1][0]]]).encode()).decode() if more else None}
 
@@ -1427,12 +1451,20 @@ class ClientPlatformService:
                     profile = require_agent_profile(profile_id, enabled_only=True)
                 except AgentProfileError as exc:
                     raise ClientPlatformError("invalid_command") from exc
+            project_id = str(payload.get("project_id") or "")
+            if project_id:
+                from row_bot.chat_projects import ChatProjectError, require_open_project
+                try:
+                    require_open_project(project_id)
+                except ChatProjectError as exc:
+                    raise ClientPlatformError(exc.code) from exc
             threads.create_thread(
                 str(payload.get("title") or "New conversation"),
                 thread_id=conversation_id,
                 agent_profile_id=str(profile["id"]) if profile else "",
                 agent_profile_slug=str(profile["slug"]) if profile else "",
                 incognito=bool(payload.get("incognito")),
+                chat_project_id=project_id,
             )
             if profile:
                 skills = profile.get("skill_policy_json") or {}
@@ -1982,10 +2014,13 @@ class ClientPlatformService:
             if previous or get_thread_apps_off(conversation_id):
                 raise ClientPlatformError("dependency_unavailable") from None  # Never widen what this chat switched off.
             narrowed = None
-        if not resume:
+        from row_bot.threads import load_products
+        if not resume and not load_products(conversation_id):
             # A request for one kind of media leaves the other media tools out of its turn. They stay
             # bound (the tool list is the same every turn); a call to one is refused (WP A5). A
-            # continued turn keeps this through its accepted scope.
+            # continued turn keeps this through its accepted scope. In a chat with products read,
+            # "show me pictures" means their photos: the card shows them, and a note about media
+            # tools sent the model off to fetch pictures instead (F1).
             from row_bot.application.conversation_creation import media_left_out
             from row_bot.integrations.scope import with_tools_left_out
             from row_bot.tools import registry as media_tools_registry
@@ -2098,6 +2133,16 @@ class ClientPlatformService:
             sign_in = ""  # Why, when its model isn't signed in: trying again can't help.
             started_goal = None
             _buddy(conversation_id, "generation.started", "Thinking")
+
+            def waiting(phase: str) -> None:
+                with _COMMAND_LOCK:
+                    if not model_waits.is_set():  # never after the model's first output
+                        self.projection.publish(conversation_id, "generation.wait", {"phase": phase})
+
+            # Until a local model's first output, the chat says whether it is loading or reading (P1-6c).
+            from row_bot.application.model_wait import watch
+            model_waits = threading.Event()
+            watch(model_ref, waiting, model_waits)
             try:
                 # A chat on one local runtime: Row-Bot's own model on the other leaves the card first (G15).
                 from row_bot.local_release import before_turn
@@ -2188,6 +2233,8 @@ class ClientPlatformService:
                             computer=bool(approval_context.get("computer")),
                             memory=bool(approval_context.get("memory")), model_ref=handle.model_ref)
                     for event in events:
+                        if event[0] in _MODEL_OUTPUT:
+                            model_waits.set()
                         self.registry.check_dispatch(handle)
                         if self.stream_factory is not None and event[0] in {"token", "tool_start", "tool_done", "output_binding"}:
                             client_queue.acknowledge_consumed(handle)
@@ -2242,6 +2289,7 @@ class ClientPlatformService:
                     _LOG.exception("Conversation generation failed for %s", conversation_id)
                     self.projection.publish(conversation_id, "generation.error", {"code": "generation_failed"})
             finally:
+                model_waits.set()
                 if handle.cancel_scope.is_cancelled():
                     status = "stopped"
                     _buddy(conversation_id, "generation.stopped", "Stopped")

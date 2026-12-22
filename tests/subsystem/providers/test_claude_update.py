@@ -1,4 +1,4 @@
-"""Claude Code kept up to date: once a day, while a Claude plan is set up, never under a running Claude.
+"""Claude Code kept up to date: every six hours, while a Claude plan is set up, never under a running Claude.
 
 A fake of Anthropic's release location on loopback (``tests.helpers.fake_claude_release``) serves the newest
 version, its manifest and a stand-in binary whose ``install`` puts a fake Claude Code where Anthropic's installer
@@ -95,23 +95,42 @@ def test_a_newer_claude_code_installs_and_its_models_are_listed_again(tmp_path, 
         # Claude's model list is read again, so the new version's models appear.
         assert isolated == [{"reason": "claude_code_updated", "provider_id": "claude_subscription", "force": True,
                              "follow_up": True}]
-        # Once a day: the next look, an hour later or after a restart, asks nobody.
+        # Every six hours: the next look, an hour later or after a restart, asks nobody.
         release.requests.clear()
         assert claude_update.update_claude_code() == "not_due"
         assert release.requests == []
 
 
-def test_the_same_version_does_nothing_and_the_next_check_is_a_day_later(tmp_path, monkeypatch, isolated) -> None:
+def test_the_same_version_does_nothing_and_the_next_check_is_six_hours_later(tmp_path, monkeypatch, isolated) -> None:
     _installed(tmp_path, monkeypatch, "2.1.300")
     with FakeClaudeRelease(tmp_path, monkeypatch, version="2.1.300", signed_in=True) as release:
         assert claude_update.update_claude_code() == "current"
         assert release.requests == ["/latest"]  # nothing downloaded
         assert release.installs() == [] and isolated == []
-        _checked_hours_ago(23)
+        _checked_hours_ago(5.9)
         assert claude_update.update_claude_code() == "not_due"
-        _checked_hours_ago(25)
+        _checked_hours_ago(6.1)
         assert claude_update.update_claude_code() == "current"
         assert release.requests == ["/latest", "/latest"]
+
+
+def test_a_claude_code_out_six_hours_after_the_last_check_is_installed_and_listed(tmp_path, monkeypatch,
+                                                                                  isolated) -> None:
+    """A launch day: Claude Code with the new models comes out after this morning's check; that afternoon's check
+    installs it and reads Claude's model list again."""
+    _installed(tmp_path, monkeypatch, "2.1.353")
+    with FakeClaudeRelease(tmp_path, monkeypatch, version="2.1.353", signed_in=True):
+        assert claude_update.update_claude_code() == "current"
+    with FakeClaudeRelease(tmp_path, monkeypatch, version="2.1.354", installed_version="2.1.354 (Claude Code)",
+                           signed_in=True) as release:
+        _checked_hours_ago(5)
+        assert claude_update.update_claude_code() == "not_due"
+        assert release.requests == []
+        _checked_hours_ago(6.5)
+        assert claude_update.update_claude_code() == "updated"
+        assert _version() == "2.1.354"
+        assert isolated == [{"reason": "claude_code_updated", "provider_id": "claude_subscription", "force": True,
+                             "follow_up": True}]
 
 
 def test_a_running_claude_turn_defers_the_update(tmp_path, monkeypatch, isolated) -> None:

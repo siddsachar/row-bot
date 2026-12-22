@@ -44,6 +44,8 @@ export type ReadAloudSpeech = Wire.ReadAloudSpeech;
 export type DownloadsLocationView = Wire.DownloadsLocationView;
 export type DownloadsMovePlan = Wire.DownloadsMovePlan;
 export type StorageView = Wire.StorageView;
+/** A project (5.6): related chats with shared instructions and settings. */
+export type ProjectView = Wire.ProjectView;
 export type StorageAreaView = Wire.StorageAreaView;
 export type StorageFreeUp = Wire.StorageFreeUp;
 /** What the outputs list shows (W3): one chat's or every chat's, made, uploads or working files. */
@@ -1137,6 +1139,33 @@ export interface ClientTransport {
     number: number,
     signal?: AbortSignal,
   ): Promise<Blob>;
+  /** Projects (5.6): list, make, edit or archive, move chats, delete with Undo, Undo. */
+  listProjects?(
+    archived: boolean,
+    signal?: AbortSignal,
+  ): Promise<Wire.ProjectList>;
+  createProject?(
+    body: Wire.ProjectCreateRequest,
+    signal?: AbortSignal,
+  ): Promise<Wire.ProjectView>;
+  updateProject?(
+    project: string,
+    body: Wire.ProjectUpdateRequest,
+    signal?: AbortSignal,
+  ): Promise<Wire.ProjectView>;
+  moveToProject?(
+    body: Wire.ProjectMoveRequest,
+    signal?: AbortSignal,
+  ): Promise<Wire.ProjectMoveResult>;
+  deleteProject?(
+    project: string,
+    body: Wire.ProjectDeleteRequest,
+    signal?: AbortSignal,
+  ): Promise<Wire.ProjectDeleteResult>;
+  restoreProject?(
+    project: string,
+    signal?: AbortSignal,
+  ): Promise<Wire.ProjectRestoreResult>;
   /** The Home Board (generative UI): pinned surfaces; pin one; unpin one. */
   board?(signal?: AbortSignal): Promise<Wire.BoardView>;
   pinToBoard?(
@@ -2229,6 +2258,8 @@ export interface ClientTransport {
     signal?: AbortSignal,
     group?: ConversationListGroup,
     limit?: number,
+    /** One project's chats (`none`: chats in no project). */
+    project?: string,
   ): Promise<Wire.ConversationPage>;
   getConversation(
     id: string,

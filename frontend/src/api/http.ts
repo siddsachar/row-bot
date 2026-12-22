@@ -55,6 +55,7 @@ export class HttpTransport implements ClientTransport {
     signal?: AbortSignal,
     group = 'all',
     limit = 50,
+    project = '',
   ) {
     return wire.listConversations(
       this.base,
@@ -63,6 +64,7 @@ export class HttpTransport implements ClientTransport {
       cursor,
       signal,
       group,
+      project,
     );
   }
   conversationActions(conversation: string, signal?: AbortSignal) {
@@ -422,6 +424,32 @@ export class HttpTransport implements ClientTransport {
       conversationId,
       signal,
     );
+  }
+  listProjects(archived: boolean, signal?: AbortSignal) {
+    return wire.listProjects(this.base, this.session(), archived, signal);
+  }
+  createProject(body: wire.ProjectCreateRequest, signal?: AbortSignal) {
+    return wire.createProject(this.base, this.session(), body, signal);
+  }
+  updateProject(
+    project: string,
+    body: wire.ProjectUpdateRequest,
+    signal?: AbortSignal,
+  ) {
+    return wire.updateProject(this.base, this.session(), project, body, signal);
+  }
+  moveToProject(body: wire.ProjectMoveRequest, signal?: AbortSignal) {
+    return wire.moveToProject(this.base, this.session(), body, signal);
+  }
+  deleteProject(
+    project: string,
+    body: wire.ProjectDeleteRequest,
+    signal?: AbortSignal,
+  ) {
+    return wire.deleteProject(this.base, this.session(), project, body, signal);
+  }
+  restoreProject(project: string, signal?: AbortSignal) {
+    return wire.restoreProject(this.base, this.session(), project, signal);
   }
   board(signal?: AbortSignal) {
     return wire.getBoard(this.base, this.session(), signal);

@@ -48,6 +48,8 @@ Topics (add one here, then publish it where its state changes):
   draft written or edited, or a draft saved or rejected.
 - ``appearance``: the look (light or dark, accent, density, transparency) saved, from
   Settings in any window or by Row-Bot from a chat, so every open window shows it.
+- ``projects``: a project made, edited, archived, deleted, restored or removed, or chats moved into or out
+  of one.
 """
 from __future__ import annotations
 
@@ -61,7 +63,7 @@ P = ParamSpec("P")
 R = TypeVar("R")
 
 Topic = Literal["conversations", "runs", "approvals", "helpers", "processes", "monitor", "models", "notices",
-                "learning", "proactive", "skill_offers", "waits", "appearance", "links"]
+                "learning", "proactive", "skill_offers", "waits", "appearance", "links", "projects"]
 TOPICS: tuple[str, ...] = get_args(Topic)
 
 

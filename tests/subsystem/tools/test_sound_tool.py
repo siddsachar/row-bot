@@ -333,8 +333,7 @@ def test_without_the_speech_model_transcribing_asks_once_to_download_it(chat, mo
 
     assert _transcribe("memo.wav").startswith("The person didn't allow downloading the speech model")
     assert not installed["value"]
-    assert cards[0]["question"] == ("Transcribing needs the speech model (Whisper small, about 486 MB) from "
-                                    "Hugging Face. Download it now?")
+    assert cards[0]["question"] == "To transcribe this, Row-Bot needs a one-time 486 MB speech download."
 
     answer["value"] = (None, "Approval: asked; approved by you")
     assert _transcribe("memo.wav").startswith('Approval: asked; approved by you\nOutput "memo-subtitles" v1')

@@ -13,6 +13,18 @@ export type GuideStep = {
   slackApp?: true;
   /** The field whose saved value Row-Bot builds this step's link from (Discord's invite, S2). */
   linkFrom?: string;
+  /**
+   * The fields whose saved values make the service offer this step's field
+   * to pick from (SMS1: the SID and token list the Twilio account's numbers),
+   * and the button that saves them.
+   */
+  choicesFrom?: { fields: string[]; label: string };
+  /**
+   * This step's field says who the person is, and pairing is folded under it
+   * as the other way (SMS: their own number, or a code texted from their
+   * phone), instead of being a step of its own.
+   */
+  pairInstead?: { summary: string; text: string };
 };
 
 /** The bot scopes Slack's runtime needs, and the two that let it follow a thread without a mention. */
@@ -84,11 +96,6 @@ export const CHANNEL_GUIDES: Record<string, GuideStep[]> = {
       text: 'Paste the bot token it gives you. Row-Bot checks it with Telegram.',
       field: 'bot_token',
     },
-    {
-      text: 'Message @userinfobot: it replies with your user ID, a number. Paste it here, so the bot answers only you.',
-      link: { href: 'https://t.me/userinfobot', label: 'Message @userinfobot' },
-      field: 'user_id',
-    },
   ],
   slack: [
     {
@@ -137,12 +144,20 @@ export const CHANNEL_GUIDES: Record<string, GuideStep[]> = {
     },
     { text: 'Paste the auth token.', field: 'auth_token' },
     {
-      text: 'Paste the Twilio phone number Row-Bot answers on (+15551234567).',
+      text: 'Choose the Twilio number Row-Bot answers on.',
       field: 'phone_number',
+      choicesFrom: {
+        fields: ['account_sid', 'auth_token'],
+        label: 'Find my Twilio numbers',
+      },
     },
     {
       text: 'Paste your own phone number so Row-Bot answers you.',
       field: 'user_phone',
+      pairInstead: {
+        summary: 'Or pair from your phone instead',
+        text: 'Get a code and text it to your Twilio number from your phone.',
+      },
     },
   ],
   whatsapp: [
@@ -154,6 +169,20 @@ export const CHANNEL_GUIDES: Record<string, GuideStep[]> = {
 };
 
 /** What starting a channel does, per channel, in one sentence. */
+/**
+ * A channel whose way in is pairing (EC-T1): the pairing step's own words, and the field for someone who already
+ * knows their ID, folded under it instead of being a step of its own.
+ */
+export const PAIRING_STEPS: Record<
+  string,
+  { text: string; known: { field: string; summary: string } }
+> = {
+  telegram: {
+    text: 'Get a pairing code and send it to your bot in a private chat, so it answers only you.',
+    known: { field: 'user_id', summary: 'I already know my Telegram user ID' },
+  },
+};
+
 export const START_NOTES: Record<string, string> = {
   sms: 'Connect SMS. Twilio needs a public address, so Row-Bot opens your tunnel and points your number at it.',
   whatsapp:

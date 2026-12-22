@@ -10,6 +10,11 @@ updates:
     labels:
       - dependencies
       - python
+    ignore:
+      # google-genai 3 no longer makes Veo videos with a Gemini API key (Row-Bot's video making) and defaults to
+      # the v1 API, where preview models and aliases are missing. Stay on 2.x until Row-Bot calls Veo itself.
+      - dependency-name: google-genai
+        versions: [">=3"]
 
   - package-ecosystem: github-actions
     directory: /

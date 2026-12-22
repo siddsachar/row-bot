@@ -330,8 +330,9 @@ def test_every_builtin_tool_is_found_by_other_forms_of_its_words(every_builtin_t
     for query, tool in {
         "calculator": "calculate", "charting": "create_chart", "youtube transcripts": "youtube_transcript",
         "retrying": "agent_retry", "cloning": "clone_repository", "repositories": "clone_repository",
-        "delegation": "delegate_work", "installer": "row_bot_install_update", "vision": "analyze_image",
+        "delegation": "delegate_work", "installer": "row_bot_install_update",
     }.items():
         assert (_names(every_builtin_tool, query) or [None])[0] == tool, query
+    assert set(_names(every_builtin_tool, "vision")[:2]) == {"analyze_image", "watch_video"}  # the group's tools
     for unrelated in ("Mezze House", "0f416237-befe-4e6c-951a-6add2e439437", "purchase order"):
         assert _names(every_builtin_tool, unrelated) == []

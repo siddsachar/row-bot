@@ -23,14 +23,13 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import queue
 import re as _re
 import threading
-import time
 from pathlib import Path
 from typing import Any
 
 from row_bot.channels.agent_output import break_before_tool
+from row_bot.channels.approval import NO_LONGER_PENDING
 from row_bot.channels.base import Channel, ChannelCapabilities, ConfigField
 from row_bot.channels.auth_store import get_channel_secret
 from row_bot.channels import commands as ch_commands
@@ -278,7 +277,7 @@ def _run_agent_sync(user_text: str, config: dict,
                     event_queue=None) -> tuple[str, dict | None, list[bytes], list[str]]:
     """Run the agent synchronously, returning (answer, interrupt_data, images, video_paths)."""
     from row_bot.tools import registry as tool_registry
-    from row_bot.channels.media_capture import grab_vision_capture, grab_generated_image, grab_generated_video
+    from row_bot.channels.media_capture import grab_vision_capture, grab_generated_images, grab_generated_videos
 
     agent_mod = _agent_mod()
     config = build_channel_runtime_config(config, "message")
@@ -326,6 +325,10 @@ def _run_agent_sync(user_text: str, config: dict,
         if event_queue is not None:
             event_queue.put((event_type, payload))
 
+    from row_bot.channels.media_capture import note_left_out
+
+    note_left_out(config, full_answer, event_queue)
+
     from row_bot.channels.agent_output import assemble_agent_answer
 
     answer = assemble_agent_answer("".join(full_answer), tool_reports, reasoning_notices,
@@ -341,13 +344,9 @@ def _run_agent_sync(user_text: str, config: dict,
         if img:
             captured_images.append(img)
     if used_image_gen:
-        img = grab_generated_image(config)
-        if img:
-            captured_images.append(img)
+        captured_images.extend(grab_generated_images(config))
     if used_video_gen:
-        vid_path = grab_generated_video(config)
-        if vid_path:
-            captured_video_paths.append(vid_path)
+        captured_video_paths.extend(grab_generated_videos(config))
     return answer or ("" if interrupt_data else "_(No response)_"), interrupt_data, captured_images, captured_video_paths
 
 
@@ -366,7 +365,7 @@ def _resume_agent_sync(
 
     forget_earlier_media(config)  # Only what this turn makes goes out with its reply (R17).
     from row_bot.tools import registry as tool_registry
-    from row_bot.channels.media_capture import grab_vision_capture, grab_generated_image, grab_generated_video
+    from row_bot.channels.media_capture import grab_vision_capture, grab_generated_images, grab_generated_videos
 
     enabled = [t.name for t in tool_registry.get_enabled_tools()]
     full_answer: list[str] = []
@@ -408,6 +407,10 @@ def _resume_agent_sync(
         if event_queue is not None:
             event_queue.put((event_type, payload))
 
+    from row_bot.channels.media_capture import note_left_out
+
+    note_left_out(config, full_answer, event_queue)
+
     from row_bot.channels.agent_output import assemble_agent_answer
 
     answer = assemble_agent_answer("".join(full_answer), tool_reports, reasoning_notices,
@@ -423,89 +426,13 @@ def _resume_agent_sync(
         if img:
             captured_images.append(img)
     if used_image_gen:
-        img = grab_generated_image(config)
-        if img:
-            captured_images.append(img)
+        captured_images.extend(grab_generated_images(config))
     if used_video_gen:
-        vid_path = grab_generated_video(config)
-        if vid_path:
-            captured_video_paths.append(vid_path)
+        captured_video_paths.extend(grab_generated_videos(config))
     return answer or ("" if interrupt_data else "_(No response)_"), interrupt_data, captured_images, captured_video_paths
 
 
-# ──────────────────────────────────────────────────────────────────────
-# Streaming: rate-limited edit consumer
-# ──────────────────────────────────────────────────────────────────────
 SLACK_MAX_MSG_LEN = 4000
-_STREAM_EDIT_INTERVAL = 1.5
-
-
-async def _slack_edit_consumer(app_client, channel_id: str, msg_ts: str,
-                               event_queue: queue.Queue, loop) -> str | None:
-    """Read events from queue and edit the Slack placeholder progressively.
-
-    Returns the final display text, or None if it overflowed.
-    """
-    accumulated = ""
-    tool_lines: list[str] = []
-    last_edit = 0.0
-    overflow = False
-    last_sent_display = ""
-
-    while True:
-        try:
-            event = await loop.run_in_executor(
-                None, lambda: event_queue.get(timeout=0.2))
-        except Exception:
-            continue
-        if event is None:
-            break
-
-        event_type, payload = event
-        if event_type == "token":
-            accumulated += payload
-        elif event_type == "tool_call":
-            tool_lines.append(f"🔧 Using {payload}…")
-        elif event_type == "tool_done":
-            name = payload['name'] if isinstance(payload, dict) else payload
-            tool_lines.append(f"✅ {name} done")
-
-        now = time.monotonic()
-        if now - last_edit >= _STREAM_EDIT_INTERVAL and not overflow:
-            display = _build_stream_display(tool_lines, accumulated)
-            if len(display) > SLACK_MAX_MSG_LEN:
-                overflow = True
-                continue
-            try:
-                await app_client.chat_update(
-                    channel=channel_id, ts=msg_ts,
-                    text=_md_to_mrkdwn(display) if display else "⏳",
-                )
-                last_sent_display = display
-            except Exception:
-                pass
-            last_edit = now
-
-    display = _build_stream_display(tool_lines, accumulated)
-    if display and not overflow:
-        try:
-            await app_client.chat_update(
-                channel=channel_id, ts=msg_ts,
-                text=_md_to_mrkdwn(display),
-            )
-            last_sent_display = display
-        except Exception:
-            pass
-    return display if not overflow and last_sent_display == display else None
-
-
-def _build_stream_display(tool_lines: list[str], accumulated: str) -> str:
-    parts = []
-    if tool_lines:
-        parts.append("\n".join(tool_lines))
-    if accumulated:
-        parts.append(accumulated)
-    return ("\n\n".join(parts)) if parts else ""
 
 
 def _slack_retry_after(exc: Exception) -> float | None:
@@ -1373,8 +1300,7 @@ async def _handle_dm(
                 else:
                     from row_bot.channels import approval as approval_helpers
 
-                    await say(approval_helpers.not_taken_text(
-                        task_approval["resume_token"], "⚠️ Could not process approval — it may have expired."),
+                    await say(approval_helpers.not_taken_text(task_approval["resume_token"]),
                         **reply_kwargs)
             except Exception as exc:
                 log.error("Task approval error: %s", exc)
@@ -1419,7 +1345,7 @@ async def _handle_dm(
             exact=conv_ts is not None,
         )
         if interrupt is None:
-            await say("This approval is no longer pending.", **reply_kwargs)
+            await say(NO_LONGER_PENDING, **reply_kwargs)
             return
         if resume_values is not None:
             await say(chosen, **where)
@@ -1768,7 +1694,7 @@ async def _handle_approval_button(body: dict, client, *, approved: bool) -> None
         try:
             await client.chat_update(
                 channel=channel_id, ts=msg_ts,
-                text="ℹ️ This approval is no longer pending.",
+                text=NO_LONGER_PENDING,
                 blocks=[],
             )
         except Exception:
@@ -1777,21 +1703,16 @@ async def _handle_approval_button(body: dict, client, *, approved: bool) -> None
 
     from row_bot.channels import approval as approval_helpers
 
-    # A payment's card is answered only in the app (D3): it is never marked answered here.
-    in_app = approval_helpers.waits_for_app(info["resume_token"])
-    if not in_app:
-        task_name = info.get("task_name", "Task")
-        status_text = f"{'Approved ✅' if approved else 'Denied ❌'} — {task_name}"
+    task_name = info.get("task_name", "Task")
 
-        # Edit the message to show resolution (remove buttons)
+    async def show(text: str) -> None:
+        # The card's buttons go and it says how the request ended.
         try:
-            await client.chat_update(
-                channel=channel_id, ts=msg_ts,
-                text=status_text, blocks=[],
-            )
+            await client.chat_update(channel=channel_id, ts=msg_ts, text=text, blocks=[])
         except Exception as exc:
             log.warning("Failed to update Slack approval message: %s", exc)
 
+    # The card says what happened only once the store answered (L2): a refused press never reads "Approved".
     # Run respond_to_approval in executor to avoid blocking
     try:
         from row_bot.tasks import respond_to_approval
@@ -1804,15 +1725,13 @@ async def _handle_approval_button(body: dict, client, *, approved: bool) -> None
                 source="slack",
             ),
         )
-        if not result:
-            reply = approval_helpers.not_taken_text(
-                info["resume_token"], "⚠️ Could not process approval — it may have expired.")
-            if in_app and reply == approval_helpers.PAYMENT_IN_APP:
-                try:
-                    await client.chat_update(channel=channel_id, ts=msg_ts,
-                                             text=approval_helpers.PAYMENT_CARD_WAITS, blocks=[])
-                except Exception:
-                    log.debug("Could not edit a Slack payment card", exc_info=True)
+        if result:
+            await show(f"{approval_helpers.resolution_words('approved' if approved else 'denied')} — {task_name}")
+        else:
+            reply = approval_helpers.not_taken_text(info["resume_token"])
+            card = approval_helpers.card_after_refusal(info["resume_token"])
+            if card is not None:
+                await show(card if card == approval_helpers.PAYMENT_CARD_WAITS else f"{card} — {task_name}")
             try:
                 await client.chat_postMessage(
                     channel=channel_id,
@@ -1855,7 +1774,7 @@ async def _handle_interrupt_button(body: dict, client, *, approved: bool) -> Non
             await client.chat_update(
                 channel=channel_id,
                 ts=msg_ts,
-                text="This approval is no longer pending.",
+                text=NO_LONGER_PENDING,
                 blocks=[],
             )
         except Exception:

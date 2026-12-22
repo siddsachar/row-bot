@@ -118,7 +118,7 @@ MODELS = {name: getattr(schemas, name) for name in (
     "DictationCapability", "DictationStart", "DictationIdentity", "DictationHandle", "DictationSnapshot", "DictationResult",
     "TalkStart", "TalkSnapshot", "TalkStarted", "VoiceTicket", "ReadAloudRequest", "RealtimeSnapshot", "RealtimeStart", "DefaultModelSnapshot",
     "FolderGrantClaim", "FolderGrantView", "DeckSetupOptions", "ArtifactSetupOptions", "ArtifactPreview", "ArtifactEditingState", "ArtifactLifecycleState", "WorkspaceInspector", "WorkspaceChanges",
-    "WorkspaceDirectory", "WorkspaceFile", "WorkspaceDiff", "WorkspaceChangeSetPage", "WorkspaceChangeSetFiles", "DraftView", "DraftSave", "AnswerStateView", "AnswerStateChange", "SkillOfferPage", "SkillDraftRequest", "SkillDemoDraftRequest", "SkillTryResult", "VisualPageRequest", "VisualFrameRequest", "VisualFrame", "SurfaceDataRequest", "SurfaceData", "ProductView", "BoardPinRequest", "BoardView", "ParentSteeringView", "ClientQueueView",
+    "WorkspaceDirectory", "WorkspaceFile", "WorkspaceDiff", "WorkspaceChangeSetPage", "WorkspaceChangeSetFiles", "DraftView", "DraftSave", "AnswerStateView", "AnswerStateChange", "SkillOfferPage", "SkillDraftRequest", "SkillDemoDraftRequest", "SkillTryResult", "VisualPageRequest", "VisualFrameRequest", "VisualFrame", "SurfaceDataRequest", "SurfaceData", "ProductView", "BoardPinRequest", "BoardView", "ProjectDefaults", "ProjectView", "ProjectList", "ProjectCreateRequest", "ProjectUpdateRequest", "ProjectMoveRequest", "ProjectMoveResult", "ProjectDeleteRequest", "ProjectDeleteResult", "ProjectRestoreResult", "ParentSteeringView", "ClientQueueView",
     "ConversationLinkPage", "Notice", "NoticePage", "NoticeFrame", "LiveFrame")}
 
 # The protocol's WebSockets: path and what it carries. OpenAPI has no WebSocket
@@ -669,6 +669,12 @@ OPERATIONS = (
     ("get", "/boards", None, "BoardView"),
     ("post", "/boards/pins", "BoardPinRequest", "BoardView"),
     ("delete", "/boards/pins/{pin_id}", None, "BoardView"),
+    ("get", "/projects", None, "ProjectList"),
+    ("post", "/projects", "ProjectCreateRequest", "ProjectView"),
+    ("post", "/projects/moves", "ProjectMoveRequest", "ProjectMoveResult"),
+    ("post", "/projects/{project_id}", "ProjectUpdateRequest", "ProjectView"),
+    ("post", "/projects/{project_id}/delete", "ProjectDeleteRequest", "ProjectDeleteResult"),
+    ("post", "/projects/{project_id}/restore", None, "ProjectRestoreResult"),
     ("post", "/conversations/{conversation_id}/visual-frame", "VisualFrameRequest", "VisualFrame"),
     ("post", "/resources/commands", "Command", "CommandReceipt"),
     ("post", "/resources/folder-selection", None, "FolderGrantView"),
@@ -967,8 +973,8 @@ export async function handshake(baseUrl: string, body: Handshake, signal?: Abort
   refilled(view.client_session_id, 'query').bucket.tokens--;
   return view;
 }
-export const listConversations = (base: string, proof: SessionProof, limit = 50, cursor?: string, signal?: AbortSignal, group = 'all'): Promise<ConversationPage> =>
-  jsonRequest(base, '/conversations' + query({limit,cursor,group:group === 'all' ? undefined : group}), 'ConversationPage', proof, 'GET', undefined, undefined, signal);
+export const listConversations = (base: string, proof: SessionProof, limit = 50, cursor?: string, signal?: AbortSignal, group = 'all', project = ''): Promise<ConversationPage> =>
+  jsonRequest(base, '/conversations' + query({limit,cursor,group:group === 'all' ? undefined : group,project:project || undefined}), 'ConversationPage', proof, 'GET', undefined, undefined, signal);
 export const getConversation = (base: string, proof: SessionProof, conversation: string, signal?: AbortSignal): Promise<ConversationView> =>
   jsonRequest(base, `/conversations/${id(conversation)}`, 'ConversationView', proof, 'GET', undefined, undefined, signal);
 export const getTranscript = (base: string, proof: SessionProof, conversation: string, limit = 100, cursor?: string, signal?: AbortSignal): Promise<TranscriptPage> =>
@@ -1038,6 +1044,19 @@ export const pinToBoard = (base: string, proof: SessionProof, body: BoardPinRequ
   jsonRequest(base, `/boards/pins`, 'BoardView', proof, 'POST', body, undefined, signal);
 export const unpinFromBoard = (base: string, proof: SessionProof, pin: string, signal?: AbortSignal): Promise<BoardView> =>
   jsonRequest(base, `/boards/pins/${id(pin)}`, 'BoardView', proof, 'DELETE', undefined, undefined, signal);
+/** Projects (5.6): list, make, edit (or archive), move chats in and out, delete with Undo, and Undo. */
+export const listProjects = (base: string, proof: SessionProof, archived = false, signal?: AbortSignal): Promise<ProjectList> =>
+  jsonRequest(base, '/projects' + (archived ? '?archived=true' : ''), 'ProjectList', proof, 'GET', undefined, undefined, signal);
+export const createProject = (base: string, proof: SessionProof, body: ProjectCreateRequest, signal?: AbortSignal): Promise<ProjectView> =>
+  jsonRequest(base, '/projects', 'ProjectView', proof, 'POST', body, undefined, signal);
+export const moveToProject = (base: string, proof: SessionProof, body: ProjectMoveRequest, signal?: AbortSignal): Promise<ProjectMoveResult> =>
+  jsonRequest(base, '/projects/moves', 'ProjectMoveResult', proof, 'POST', body, undefined, signal);
+export const updateProject = (base: string, proof: SessionProof, project: string, body: ProjectUpdateRequest, signal?: AbortSignal): Promise<ProjectView> =>
+  jsonRequest(base, `/projects/${id(project)}`, 'ProjectView', proof, 'POST', body, undefined, signal);
+export const deleteProject = (base: string, proof: SessionProof, project: string, body: ProjectDeleteRequest, signal?: AbortSignal): Promise<ProjectDeleteResult> =>
+  jsonRequest(base, `/projects/${id(project)}/delete`, 'ProjectDeleteResult', proof, 'POST', body, undefined, signal);
+export const restoreProject = (base: string, proof: SessionProof, project: string, signal?: AbortSignal): Promise<ProjectRestoreResult> =>
+  jsonRequest(base, `/projects/${id(project)}/restore`, 'ProjectRestoreResult', proof, 'POST', undefined, undefined, signal);
 /** One frame address for a visual in a reply (F3): served once, sandboxed, no network. */
 export const createVisualFrame = (base: string, proof: SessionProof, conversation: string, body: VisualFrameRequest, signal?: AbortSignal): Promise<VisualFrame> =>
   jsonRequest(base, `/conversations/${id(conversation)}/visual-frame`, 'VisualFrame', proof, 'POST', body, undefined, signal);

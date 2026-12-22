@@ -213,6 +213,26 @@ _MEMORY_GUIDELINES = (
     "  recalled memories, say you already knew.\n\n"
 )
 
+# The MEMORY guidance on a small window (P1-6b): the same rules in a third of the words, so a 32K local
+# model's first request is shorter (a Mac reads its prompt at about 200 tokens a second).
+_SMALL_WINDOW_MEMORY_GUIDELINES = (
+    "MEMORY GUIDELINES:\n"
+    "- Save what the person tells you that lasts (people, preferences, dates, places, projects) with\n"
+    "  save_memory and a fitting category, even when they mention it beside another request: do both.\n"
+    "  Who they are (name, job, home) goes on the 'User' entity with update_memory (a name as an alias);\n"
+    "  each preference or habit gets its own short subject. Skip passing things ('search for X').\n"
+    "  self_knowledge is for your own troubleshooting and workflow lessons.\n"
+    "- save_memory checks the closest saved memories itself: no search first. A correction of a recalled\n"
+    "  memory: update_memory with its ID, only when its subject is the same; otherwise save_memory.\n"
+    "- Link related memories with link_memories (subject names; a specific snake_case relation such as\n"
+    "  mother_of or works_at). For 'what do you know about my work', explore_connections.\n"
+    "- Recalled memories come in the turn context: answer from them, and when one bears on the request,\n"
+    "  mention it in one line. search_memory finds more. Don't save what tracker_log records.\n"
+    "- After a request, offer at most one obviously useful next step, in one line.\n"
+    "- Confirm briefly what you saved, and only what a memory tool saved this turn; if it was already\n"
+    "  recalled, say you knew.\n\n"
+)
+
 _GUIDELINES_TAIL = (
     "SEARCH ROUTING:\n"
     "- search_conversations: past chat messages ('what did we discuss about X?')\n"
@@ -261,10 +281,10 @@ _AGENT_GUIDELINES_REST = (
 )
 _AGENT_GUIDELINES = _GUIDELINES_HEAD + _AGENT_GUIDELINES_REST
 
-# The tool-gated parts as guides: (tool group whose tools they are about, text).
+# The tool-gated parts as a small window sends them, as guides: (tool group whose tools they are about, text).
 ROOT_TOOL_GUIDES = (
     ("task", _TASKS_GUIDELINES.strip()),
-    ("memory", _MEMORY_GUIDELINES.strip()),
+    ("memory", _SMALL_WINDOW_MEMORY_GUIDELINES.strip()),
 )
 
 _DEFAULT_IDENTITY_LINE = "You are Row-Bot, a knowledgeable personal assistant with access to tools."
@@ -300,6 +320,11 @@ def for_a_command_line_run() -> Iterator[None]:
         yield
     finally:
         _command_line_run = earlier
+
+
+def in_a_command_line_run() -> bool:
+    """Whether ``row-bot run`` is driving this turn."""
+    return _command_line_run
 
 
 def get_agent_system_prompt(*, small_context: bool = False) -> str:

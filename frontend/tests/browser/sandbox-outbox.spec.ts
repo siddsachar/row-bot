@@ -4,9 +4,9 @@ import { fixtureHeaders } from './surface-helpers';
 import { blockFixtureServiceWorkers, dismissNotices } from './unified-helpers';
 
 /*
- * X5 · In a sandbox, a workflow delivers to its made-up outbox. The fixture
- * shows this Row-Bot as a sandbox's own does: its made-up delivery targets, a
- * brought workflow delivering to the made-up Telegram and Slack, and a run
+ * X5 · In a sandbox, a workflow delivers to its outbox. The fixture
+ * shows this Row-Bot as a sandbox's own does: its outbox delivery targets, a
+ * brought workflow delivering to the Telegram and Slack outboxes, and a run
  * whose delivery was written to the outbox, each file one tap away. Nothing
  * is scheduled or run.
  */
@@ -57,7 +57,7 @@ test.afterEach(async ({ page }) => {
   expect(done.ok()).toBe(true);
 });
 
-test('a sandbox’s workflow delivers to its made-up outbox, and its run opens the file', async ({
+test('a sandbox’s workflow delivers to its outbox, and its run opens the file', async ({
   page,
 }, info) => {
   const card = await openWorkflows(page);
@@ -66,20 +66,20 @@ test('a sandbox’s workflow delivers to its made-up outbox, and its run opens t
     .click();
   const delivery = page.getByRole('group', { name: 'Send results to' });
   await expect(
-    delivery.getByRole('checkbox', { name: 'Made-up Telegram' }),
+    delivery.getByRole('checkbox', { name: 'Telegram outbox' }),
   ).toBeChecked();
   await expect(
-    delivery.getByRole('checkbox', { name: 'Made-up Slack' }),
+    delivery.getByRole('checkbox', { name: 'Slack outbox' }),
   ).toBeChecked();
   await expect(
-    delivery.getByRole('checkbox', { name: 'Made-up email' }),
+    delivery.getByRole('checkbox', { name: 'Email outbox' }),
   ).not.toBeChecked();
   await expect(
     page.getByText(
-      'In this sandbox, sending writes a file to outbox/ instead.',
+      'In this sandbox nothing is sent: each message is saved in the outbox folder for you to read.',
     ),
   ).toBeVisible();
-  await views(page, info, 'x5-made-up-targets', delivery);
+  await views(page, info, 'x5-outbox-targets', delivery);
 
   const again = await openWorkflows(page);
   await again
@@ -94,9 +94,11 @@ test('a sandbox’s workflow delivers to its made-up outbox, and its run opens t
   });
   const selected = runs.getByRole('region', { name: 'Selected run' });
   const did = selected.getByRole('list', { name: 'What it did' });
+  // Each line names its outbox and says nothing was sent (F11).
   await expect(
-    did.getByText(/^Sent to the made-up outbox: outbox\/.+\.md$/),
+    did.getByText('Saved here, not sent', { exact: true }),
   ).toHaveCount(2);
+  await expect(did.getByText('Slack outbox', { exact: true })).toBeVisible();
   await page.mouse.move(0, 0);
   await page.evaluate(() =>
     (document.activeElement as HTMLElement | null)?.blur(),
@@ -104,15 +106,32 @@ test('a sandbox’s workflow delivers to its made-up outbox, and its run opens t
   await views(page, info, 'x5-run-outbox', selected);
   // One tap reads what would have gone out.
   await did
-    .getByRole('button', { name: /^Open .+made-up-slack-order-replies\.md$/ })
+    .getByRole('button', { name: 'Open the Slack outbox message', exact: true })
     .click();
+  // Titled in words; the file keeps its name for the download (F11).
   const viewer = page.getByRole('dialog', {
-    name: /made-up-slack-order-replies\.md$/,
+    name: 'Slack outbox',
+    exact: true,
   });
+  // A message reads as a reply does, its source one toggle away, with one download.
+  await expect(
+    viewer.getByRole('heading', { name: 'Order replies', exact: true }),
+  ).toBeVisible();
+  await expect(viewer.getByText(/to you · 4 Dec 2026, 09:02/)).toBeVisible();
   await expect(
     viewer.getByText(/Order 1042: thanks, it ships Friday\./),
   ).toBeVisible();
+  await expect(
+    viewer.getByRole('button', { name: 'Download Slack outbox.md' }),
+  ).toBeVisible();
+  await expect(viewer.getByRole('button', { name: /Download/ })).toHaveCount(1);
+  await expect(viewer.getByRole('link', { name: /Download/ })).toHaveCount(0);
   await views(page, info, 'x5-outbox-file', viewer);
+  const source = viewer.getByRole('button', { name: 'Show as text' });
+  await source.click();
+  await expect(source).toHaveAttribute('aria-pressed', 'true');
+  await expect(viewer.getByText(/^# Order replies/)).toBeVisible();
+  await views(page, info, 'x5-outbox-file-source', viewer);
   await page.keyboard.press('Escape');
   await expect(viewer).toBeHidden();
   // A phone shows the run in the workflow's sheet (C2), opened to read it.
@@ -124,16 +143,18 @@ test('a sandbox’s workflow delivers to its made-up outbox, and its run opens t
     .first()
     .click();
   await expect(
-    sheet.getByText(/Sent to the made-up outbox: outbox\//).first(),
+    sheet.getByText('Saved here, not sent', { exact: true }).first(),
   ).toBeVisible();
   await views(page, info, 'x5-run-outbox-phone', sheet);
   await sheet
     .getByRole('button', {
-      name: /^Open .+made-up-telegram-order-replies\.md$/,
+      name: 'Open the Telegram outbox message',
+      exact: true,
     })
     .click();
   const phoneViewer = page.getByRole('dialog', {
-    name: /made-up-telegram-order-replies\.md$/,
+    name: 'Telegram outbox',
+    exact: true,
   });
   await expect(
     phoneViewer.getByText(/Order 1043: the blue one is back next week\./),

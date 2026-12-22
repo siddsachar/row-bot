@@ -201,6 +201,9 @@ BROWSER_SMOKE_SPECS = (
     "phone-composer-controls",
     # A published deck runs sandboxed: it can't script the Row-Bot window that opened it. Appended likewise.
     "published-isolation",
+    # Projects (5.6 P2): make one, its page and instructions, a chat in it, Move with Undo, drag onto it,
+    # delete keeping its chats and Undo; phone chips, the page and Back. Appended likewise.
+    "projects",
 )
 # Nightly at desktop width, in four fixture runs (each run starts a fresh backend).
 BROWSER_NIGHTLY_SPECS = (

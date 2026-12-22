@@ -644,20 +644,40 @@ def _bare_surface_spans(text: str) -> list[Span]:
         component = parse(text[start:end])
         if component is None:
             continue
-        logger.info("answer_components.bare_surface_read")
+        logger.debug("answer_components.bare_surface_read")  # Each render (transcript, delivery, reload): debug (F4).
         spans.append((start, end, *component))
         after = end
     return spans
 
 
-def component_spans(text: str) -> list[Span]:
+# The person asked to see the reply's own code: "Show me the JSON", "what's its source?", "as JSON" (F3). Only a
+# show or see verb, a "what's", or "as/in JSON" counts: "a checklist for reviewing the code" or "turn this JSON
+# into a table" asks for something made, and that is drawn (F22).
+_CODE = r"(?:raw\s+)?(?:json|a2ui|code|source|markup)\b"
+_ASKS_FOR_CODE_RE = re.compile(
+    rf"\b(?:show|see|give|print|display|view)(?:\s+me)?\s+(?:(?:the|its|your|this|that)\s+)?{_CODE}"
+    rf"|\bwhat(?:'s|\u2019s|\s+is)\s+(?:the|its|your|this|that)\s+{_CODE}"
+    r"|\b(?:as|in)\s+(?:raw\s+)?(?:json|a2ui|markup)\b",
+    re.IGNORECASE)
+
+
+def asks_for_code(text: str) -> bool:
+    """Whether a person's message asks for code or JSON, so the reply's untagged JSON is shown, not drawn (F3)."""
+    return bool(_ASKS_FOR_CODE_RE.search(text or ""))
+
+
+def component_spans(text: str, *, loose: bool = True) -> list[Span]:
     """Every answer component in a reply as (start, end, block type, fields), in order.
 
     A ```rowbot-<tag> fence is read by its tag. A ```json or untagged fence, or a reply that is nothing
     but one JSON object, is a component only when ``infer_component`` finds exactly one that fits (W14).
     An interface written bare after some words is read only when it passes whole (``_bare_surface_spans``).
+    Without *loose* (a reply to a request for the code) only tagged fences are read: the rest stays code.
     """
 
+    if not loose:
+        return [(match.start(), match.end(), *component) for match in FENCE_RE.finditer(text)
+                if (component := parse_component(match.group(1), match.group(2))) is not None]
     stripped = text.strip()
     if stripped.startswith("{") and stripped.endswith("}"):
         component = infer_component(stripped)

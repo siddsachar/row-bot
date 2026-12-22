@@ -46,7 +46,9 @@ function session(transport: 'openai_realtime' | 'gemini_live') {
     },
     ticket: vi.fn(async () => TICKET),
     stop: vi.fn(async () => undefined),
-    exchange: vi.fn(async () => 'v=0 host answer'),
+    exchange: vi.fn(
+      async (_sdp: string, _signal: AbortSignal) => 'v=0 host answer',
+    ),
     audio,
     startRuntime: runtime.start as never,
   };
@@ -72,7 +74,11 @@ it('OpenAI: the call starts once the socket is ready, its events go up the socke
   const options = runtime.options();
   expect(options.exchangeManaged).toBe(true);
   await options.exchange('v=0 offer', '');
-  expect(deps.exchange).toHaveBeenCalledWith('v=0 offer');
+  expect(deps.exchange).toHaveBeenCalledWith(
+    'v=0 offer',
+    expect.any(AbortSignal),
+  );
+  options.emit({ type: 'connected' });
   options.emit({
     type: 'transcript_final',
     text: 'Hello',
@@ -231,6 +237,44 @@ it('OpenAI: says it listens once the call is up, not while it connects', async (
   sockets[1].emit({ type: 'ready', output_sample_rate: 24000 });
   expect(live.getSnapshot().orb).toBe('listening');
   await live.end();
+});
+
+it('OpenAI: the host saying it listens doesn’t, while the call still connects', async () => {
+  const { live, sockets, runtime } = session('openai_realtime');
+  const started = live.start();
+  sockets[0].open();
+  sockets[0].emit({ type: 'ready', output_sample_rate: 24000 });
+  await started;
+  sockets[0].emit({ type: 'state', state: 'listening', muted: false });
+  expect(live.getSnapshot().orb).toBe('connecting');
+  runtime.options().emit({ type: 'connected' });
+  sockets[0].emit({ type: 'state', state: 'speaking', muted: false });
+  expect(live.getSnapshot().orb).toBe('speaking');
+  await live.end();
+});
+
+it('OpenAI: ending while the call’s SDP exchange is under way cancels it before the host hears of the end', async () => {
+  const { live, sockets, runtime, deps } = session('openai_realtime');
+  let exchange!: AbortSignal;
+  deps.exchange.mockImplementation(
+    (_sdp: string, signal: AbortSignal) =>
+      new Promise<string>(() => {
+        exchange = signal;
+      }),
+  );
+  const atStop: boolean[] = [];
+  deps.stop.mockImplementation(async () => {
+    atStop.push(exchange.aborted);
+  });
+  const started = live.start();
+  sockets[0].open();
+  sockets[0].emit({ type: 'ready', output_sample_rate: 24000 });
+  await started;
+  void runtime.options().exchange('v=0 offer', '');
+  expect(exchange.aborted).toBe(false);
+  await live.end();
+  // Cancelled first, so the page never asks a session that has gone (no 410 for it).
+  expect(atStop).toEqual([true]);
 });
 
 it('OpenAI: Buddy lip-syncs to the call’s own speech, and the call uses the chosen microphone', async () => {

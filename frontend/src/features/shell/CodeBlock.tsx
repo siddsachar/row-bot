@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { Download, WrapText } from 'lucide-react';
+import { useEffect, useState, type ReactNode } from 'react';
+import { Code, Download, WrapText } from 'lucide-react';
 import { CopyGlyph, IconButton } from '../../ui/primitives';
 import type { Token } from './syntax';
 import { languageLabel, resolveLanguage } from './syntax-languages';
@@ -29,14 +29,22 @@ export function CodeBlock({
   text,
   copyText,
   title,
+  download: fileDownload,
+  rendered,
 }: {
   language: string;
   text: string;
   copyText?: (value: string) => Promise<boolean>;
   /** A visible name for the block, such as an attached file's name. */
   title?: string;
+  /** A file's own save, in place of saving this text: a file shown here has one download, its own bytes. */
+  download?: { label: string; save: () => void };
+  /** The text as it reads (a Markdown file), shown first; "Show as text" turns to its source. */
+  rendered?: ReactNode;
 }) {
   const [status, setStatus] = useState('');
+  const [asText, setAsText] = useState(false);
+  const showRendered = rendered !== undefined && !asText;
   const saveFile = useSaveFile();
   const [copied, setCopied] = useState(false);
   const [wrap, setWrap] = useState(false);
@@ -47,7 +55,7 @@ export function CodeBlock({
   } | null>(null);
   const known = resolveLanguage(language);
   useEffect(() => {
-    if (!known || text.length > HIGHLIGHT_LIMIT) return;
+    if (!known || text.length > HIGHLIGHT_LIMIT || showRendered) return;
     let active = true;
     // Streaming text changes often; highlight once it pauses briefly.
     const timer = window.setTimeout(() => {
@@ -63,7 +71,7 @@ export function CodeBlock({
       active = false;
       window.clearTimeout(timer);
     };
-  }, [known, language, text]);
+  }, [known, language, text, showRendered]);
   useEffect(() => {
     if (!copied) return;
     const timer = window.setTimeout(() => setCopied(false), 1600);
@@ -102,56 +110,85 @@ export function CodeBlock({
       className="code-block"
       data-wrap={wrap ? 'true' : undefined}
       data-highlighted={lines ? 'true' : undefined}
+      data-rendered={showRendered ? 'true' : undefined}
     >
       <figcaption className="code-block-header">
         <span className="code-block-language">
           {title ?? languageLabel(language)}
         </span>
         <span className="code-block-actions">
-          <IconButton
-            size="sm"
-            label="Wrap lines"
-            pressed={wrap}
-            onClick={() => setWrap((value) => !value)}
-          >
-            <WrapText size={15} aria-hidden />
-          </IconButton>
-          {saveFile && (
+          {rendered !== undefined && (
             <IconButton
               size="sm"
-              label="Download code"
-              onClick={() => void download()}
+              label="Show as text"
+              pressed={asText}
+              onClick={() => setAsText((value) => !value)}
+            >
+              <Code size={15} aria-hidden />
+            </IconButton>
+          )}
+          {!showRendered && (
+            <IconButton
+              size="sm"
+              label="Wrap lines"
+              pressed={wrap}
+              onClick={() => setWrap((value) => !value)}
+            >
+              <WrapText size={15} aria-hidden />
+            </IconButton>
+          )}
+          {fileDownload ? (
+            <IconButton
+              size="sm"
+              label={fileDownload.label}
+              onClick={fileDownload.save}
             >
               <Download size={15} aria-hidden />
             </IconButton>
+          ) : (
+            saveFile && (
+              <IconButton
+                size="sm"
+                label="Download code"
+                onClick={() => void download()}
+              >
+                <Download size={15} aria-hidden />
+              </IconButton>
+            )
           )}
           <IconButton size="sm" label="Copy code" onClick={() => void copy()}>
             <CopyGlyph copied={copied} />
           </IconButton>
         </span>
       </figcaption>
-      <pre className="code-sample" tabIndex={0}>
-        <code data-language={language || undefined}>
-          {lines
-            ? lines.map((line, index) => (
-                <span className="code-line" key={index}>
-                  {line.map((token, part) => (
-                    <span
-                      key={part}
-                      style={{
-                        color: token.color,
-                        ...fontStyle(token.fontStyle),
-                      }}
-                    >
-                      {token.content}
-                    </span>
-                  ))}
-                  {index < lines.length - 1 ? '\n' : ''}
-                </span>
-              ))
-            : text}
-        </code>
-      </pre>
+      {showRendered ? (
+        <div className="code-block-rendered message-text" tabIndex={0}>
+          {rendered}
+        </div>
+      ) : (
+        <pre className="code-sample" tabIndex={0}>
+          <code data-language={language || undefined}>
+            {lines
+              ? lines.map((line, index) => (
+                  <span className="code-line" key={index}>
+                    {line.map((token, part) => (
+                      <span
+                        key={part}
+                        style={{
+                          color: token.color,
+                          ...fontStyle(token.fontStyle),
+                        }}
+                      >
+                        {token.content}
+                      </span>
+                    ))}
+                    {index < lines.length - 1 ? '\n' : ''}
+                  </span>
+                ))
+              : text}
+          </code>
+        </pre>
+      )}
       {status && (
         <small role="status" className="code-block-status">
           {status}

@@ -711,6 +711,7 @@ def spawn_agent_run(
     )
     from row_bot.agent_settings import load_agent_runtime_settings
     from row_bot.threads import create_thread, incognito_state, set_thread_skills_override
+    from row_bot.chat_projects import project_of
 
     run_id = uuid.uuid4().hex[:12]
     parent_run = get_agent_run(parent_run_id) if parent_run_id else None
@@ -790,6 +791,8 @@ def spawn_agent_run(
         seed_default_skills=False,
         # A helper started from an incognito chat is incognito too (N11).
         incognito=bool(parent_thread_id) and incognito_state(parent_thread_id).incognito,
+        # A helper works in its chat's project (5.6), as a goal's agents do.
+        chat_project_id=project_of(parent_thread_id) if parent_thread_id else "",
     )
     if child_model_ref and not thinking.selection.is_default:
         from row_bot.threads import set_thread_reasoning_selection
