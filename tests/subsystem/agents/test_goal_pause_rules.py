@@ -3,7 +3,7 @@
 - Goals that were working when Row-Bot closed come back paused, with one notice.
 - Two failed progress checks in a row pause the goal and say so.
 - A goal's own token budget pauses it when used up; Resume gives it the budget again.
-- Turns stay unlimited unless someone set a limit.
+- There is no turn or time limit.
 
 The verifier is scripted (``judge``), so no model is called.
 """
@@ -139,9 +139,9 @@ def test_two_failed_progress_checks_in_a_row_pause_the_goal_and_say_so(goals, no
     assert second.should_continue is False
     assert current["status"] == "paused"
     assert "couldn't check this goal's progress 2 times in a row" in current["last_reason"]
-    assert [(item["title"], item["toast_type"], item["requested"]) for item in notified] == [
-        ("Goal paused", "warning", True)]
-    assert "Migrate the notes" in notified[0]["message"]
+    assert [(item["title"], item["toast_type"], item["requested"], item["conversation_id"])
+            for item in notified] == [("Handed back", "warning", True, "thread")]
+    assert notified[0]["message"].startswith("Migrate the notes · Row-Bot couldn't check its progress")
 
 
 def test_a_working_progress_check_or_resume_starts_the_count_again(goals, notified):
@@ -172,8 +172,8 @@ def test_a_goal_pauses_when_its_token_budget_is_used_and_resume_gives_it_another
     assert decision.should_continue is False
     assert (current["status"], current["last_reason"]) == (
         "paused", "Used its budget of 1,000 tokens. Resume to keep going.")
-    assert [item["title"] for item in notified] == ["Goal paused"]
-    assert "used its budget of 1,000 tokens" in notified[0]["message"]
+    assert [item["title"] for item in notified] == ["Handed back"]
+    assert notified[0]["message"] == "Summarise the inbox · Used its budget of 1,000 tokens. Resume it to keep going."
 
     goals.resume_goal("thread")
     assert judge(goals, "thread", 3, progress="progress").should_continue
@@ -181,8 +181,8 @@ def test_a_goal_pauses_when_its_token_budget_is_used_and_resume_gives_it_another
     assert not judge(goals, "thread", 4, progress="progress").should_continue
 
 
-def test_without_a_budget_or_turn_limit_a_goal_keeps_going(goals, notified):
-    goal = goals.start_goal("thread", "Keep the wiki tidy", max_turns=0)
+def test_without_a_token_budget_a_goal_keeps_going(goals, notified):
+    goal = goals.start_goal("thread", "Keep the wiki tidy")
 
     for turn in range(1, 6):
         goals.record_goal_tokens(goal["id"], 250_000, f"reply-{turn}")

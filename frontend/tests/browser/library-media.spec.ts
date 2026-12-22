@@ -1,7 +1,12 @@
 import type { Locator, Page, TestInfo } from '@playwright/test';
 import { assertNoOverflow, expect, screenshot, test } from './evidence';
 import { fixtureHeaders } from './surface-helpers';
-import { composer, dismissNotices, headerAction } from './unified-helpers';
+import {
+  composer,
+  dismissNotices,
+  headerAction,
+  showConversationDetails,
+} from './unified-helpers';
 
 /*
  * The outputs list (W3): one list behind Library › Media, the phone's Files
@@ -140,9 +145,7 @@ test('the Outputs pane shows a tile per output with its versions inside, and wor
   await expect(
     page.getByText('Here are the launch card', { exact: false }),
   ).toBeVisible();
-  if (!(await context.isVisible()))
-    await headerAction(page, 'Conversation details');
-  await expect(context).toBeVisible();
+  await showConversationDetails(page, context);
   const outputs = context.getByRole('region', { name: 'Outputs' });
   const made = outputs.getByRole('list', { name: 'Outputs' });
   await expect(made.getByRole('listitem')).toHaveCount(3);

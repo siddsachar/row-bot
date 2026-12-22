@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib
 import json
+import time
 from uuid import UUID
 
 import pytest
@@ -67,7 +68,6 @@ def _goal_request(conversation_id: str, operation: str, **overrides):
         "revision": str(current["revision"]) if current else "none",
         "operation": operation,
         "objective": "Finish the isolated migration" if operation == "start" else None,
-        "max_turns": 12 if operation == "start" else None,
         "reason": None if operation == "start" else "User requested this change.",
     }
     value.update(overrides)
@@ -161,6 +161,9 @@ def test_goal_review_is_closed_and_detects_revision_conflict():
     request = _goal_request("conversation-a", "start")
     with pytest.raises(commands.GoalProfileCommandError, match="invalid_command"):
         commands.review_goal_command({**request, "surprise": True}, validate=_valid)
+    for limit in ("max_turns", "max_minutes"):
+        with pytest.raises(commands.GoalProfileCommandError, match="invalid_command"):
+            commands.review_goal_command({**request, limit: 12}, validate=_valid)
     goals.start_goal("conversation-a", "Already running")
     with pytest.raises(
         commands.GoalProfileCommandError, match="goal_revision_conflict"
@@ -207,37 +210,87 @@ def test_goal_commands_start_pause_resume_complete_and_replay_once(monkeypatch):
     assert completed["goal"]["status"] == "completed"
 
 
-def test_goal_start_offers_no_limit_by_default_or_the_chosen_default(tmp_path, monkeypatch):
-    """B243: no turn limit unless the person or Agent runtime sets one."""
-    from row_bot import agent_settings
+def test_a_goal_reports_when_it_started_and_no_turn_or_time_limit():
+    summary = _execute_goal(_goal_request("conversation-a", "start"))["goal"]
+    assert (summary["turns_used"], summary["tokens_used"]) == (0, 0)
+    assert summary["started_at"]
+    assert not {"max_turns", "max_minutes", "window_started_at"} & set(summary)
+    assert "default_max_turns" not in commands.read_goals("conversation-a", validate=_valid)
+
+
+def test_editing_what_done_means_replaces_the_draft_and_is_revision_checked():
+    goal = goals.start_goal("conversation-a", "Fix the docs links")
+    goals.update_goal_progress(goal_id=goal["id"], done_means="Done when the links work.")
+    stale = _goal_request("conversation-a", "edit", reason=None, done_means="Done when CI passes.")
+    goals.pause_goal("conversation-a")
+    with pytest.raises(commands.GoalProfileCommandError, match="goal_revision_conflict"):
+        commands.review_goal_command(stale, validate=_valid)
+
+    request = _goal_request("conversation-a", "edit", reason=None, done_means="  Done when CI passes.  ")
+    edited = _execute_goal(request)
+
+    assert edited["status"] == "completed"
+    assert (edited["goal"]["done_means"], edited["goal"]["status"]) == ("Done when CI passes.", "paused")
+    assert goals.get_goal(goal["id"])["revision"] > int(request["revision"])
+
+
+@pytest.mark.parametrize("fields", [
+    {"done_means": None}, {"done_means": "   "}, {"done_means": "Done.", "objective": "Something else"},
+    {"done_means": "Done.", "reason": "Because."}, {"done_means": "Done.", "check_command": "npm test"},
+])
+def test_an_edit_needs_the_new_words_and_nothing_else(fields):
+    goals.start_goal("conversation-a", "Fix the docs links")
+    with pytest.raises(commands.GoalProfileCommandError, match="invalid_command"):
+        commands.review_goal_command(
+            _goal_request("conversation-a", "edit", **{"reason": None, **fields}), validate=_valid)
+
+
+def test_a_finished_goal_cannot_be_edited():
+    goals.start_goal("conversation-a", "Fix the docs links")
+    goals.complete_goal("conversation-a")
+    with pytest.raises(commands.GoalProfileCommandError, match="goal_action_unavailable"):
+        commands.review_goal_command(
+            _goal_request("conversation-a", "edit", reason=None, done_means="Done."), validate=_valid)
+
+
+@pytest.mark.parametrize(("calls", "spend"), [
+    ([], None),
+    ([("ollama", None), ("ollama", None)], {"billing": "local", "cost_usd": None}),
+    ([("ollama", None), ("codex", None)], {"billing": "plan", "cost_usd": None}),
+    ([("openai", 0.25), ("openai", 0.5), ("ollama", None)], {"billing": "paid", "cost_usd": 0.75}),
+    ([("openai", None)], {"billing": "paid", "cost_usd": None}),
+])
+def test_the_page_says_what_the_run_has_spent_since_it_started(tmp_path, monkeypatch, calls, spend):
+    from row_bot.prompt_cache import ModelUsage
+    from row_bot.providers.usage_ledger import UsageRecord, record_model_usage
 
     monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path))
-    page = commands.read_goals("conversation-a", validate=_valid)
-    assert page["default_max_turns"] == 0
-    unlimited = _execute_goal(_goal_request("conversation-a", "start", max_turns=None))
-    assert unlimited["goal"]["max_turns"] == 0
+    goals.start_goal("conversation-a", "Summarise the inbox")
+    now = time.time()
 
-    agent_settings.save_agent_runtime_settings(
-        {**agent_settings.load_agent_runtime_settings().to_dict(), "goal_max_turns": 30}
-    )
-    assert commands.read_goals("conversation-b", validate=_valid)["default_max_turns"] == 30
-    limited = _execute_goal(_goal_request("conversation-b", "start", max_turns=7), command_id=2)
-    assert limited["goal"]["max_turns"] == 7
-    # A goal started elsewhere without a count takes the chosen default.
-    assert goals.start_goal("conversation-c", "From a channel")["max_turns"] == 30
+    def record(thread_id: str, provider: str, cost: float | None, at: float) -> None:
+        assert record_model_usage(UsageRecord(
+            purpose="main", provider=provider, model="fixture-model", thread_id=thread_id, created_at=at,
+            usage=ModelUsage(input_tokens=100, output_tokens=10, cost=cost)))
 
+    record("conversation-a", "openai", 9.0, now - 3600)  # Before the run started.
+    record("conversation-b", "openai", 9.0, now + 1)  # Another conversation's.
+    for provider, cost in calls:
+        record("conversation-a", provider, cost, now + 1)
 
-def test_goal_start_takes_an_optional_time_limit_and_reports_its_usage():
-    """B244: turns, time running and tokens, with optional turn and time limits."""
-    started = _execute_goal(_goal_request("conversation-a", "start", max_minutes=480))
-    summary = started["goal"]
-    assert (summary["max_minutes"], summary["turns_used"], summary["tokens_used"]) == (480, 0, 0)
-    assert summary["started_at"] and summary["window_started_at"] == summary["started_at"]
-    untimed = _execute_goal(_goal_request("conversation-b", "start"), command_id=2)
-    assert untimed["goal"]["max_minutes"] == 0
-    with pytest.raises(commands.GoalProfileCommandError, match="invalid_fields"):
-        commands.review_goal_command(
-            _goal_request("conversation-c", "start", max_minutes=0), validate=_valid)
+    def shown():
+        return commands.read_goals("conversation-a", validate=_valid)["spend"]
+
+    def finished_at():
+        [summary] = commands.read_goals("conversation-a", validate=_valid)["items"]
+        return summary["finished_at"]
+
+    assert shown() == spend and finished_at() == ""
+    goals.complete_goal("conversation-a")
+    assert shown() == spend, "a finished run still says what it cost"
+    assert finished_at()
+    goals.clear_goal("conversation-a")
+    assert shown() is None
 
 
 def _server_in_los_angeles(monkeypatch) -> None:
@@ -253,9 +306,9 @@ def test_goal_times_go_out_in_utc_with_their_offset_whatever_the_servers_zone(tm
     _server_in_los_angeles(monkeypatch)
     monkeypatch.setenv("ROW_BOT_WORKSPACE", str(tmp_path))
     monkeypatch.setattr(goals, "_now", lambda: "2026-11-16T09:01:58.325300")
-    request = _goal_request("conversation-a", "start", max_minutes=60, check_command="npm test")
+    request = _goal_request("conversation-a", "start", check_command="npm test")
     started = _execute_goal(request)["goal"]
-    assert started["started_at"] == started["window_started_at"] == "2026-11-16T17:01:58+00:00"
+    assert started["started_at"] == "2026-11-16T17:01:58+00:00"
 
     goals.request_completion(goals.get_goal(started["id"]), source="goal_update", reason="Done.")
     goals.mark_check_running(started["id"])
@@ -266,25 +319,6 @@ def test_goal_times_go_out_in_utc_with_their_offset_whatever_the_servers_zone(tm
     assert listed["started_at"] == "2026-11-16T17:01:58+00:00"
     assert (listed["check"]["result"]["started_at"], listed["check"]["result"]["finished_at"]) == (
         "2026-11-16T17:03:00+00:00", "2026-11-16T17:03:05+00:00")
-
-
-def test_resume_at_a_limit_gives_the_goal_another_window(monkeypatch):
-    _server_in_los_angeles(monkeypatch)
-    clock = {"now": "2026-09-30T08:00:00"}
-    monkeypatch.setattr(goals, "_now", lambda: clock["now"])
-    goal = goals.start_goal("conversation-a", "Keep researching", max_turns=2, max_minutes=60)
-    for turn in range(2):
-        goals.after_turn(thread_id="conversation-a", turn_id=f"turn-{turn}",
-                         verifier=lambda _goal, _context: {"progress": "progress", "reason": "More."})
-    assert goals.get_goal(goal["id"])["status"] == "paused"
-    clock["now"] = "2026-09-30T10:00:00"
-
-    resumed = _execute_goal(_goal_request("conversation-a", "resume"), command_id=9)
-
-    assert resumed["goal"]["status"] == "active"
-    assert resumed["goal"]["max_turns"] == 4
-    assert resumed["goal"]["window_started_at"] == "2026-09-30T17:00:00+00:00", "10:00 in Los Angeles (UTC-7)"
-    assert not goals.time_limit_reached(goals.get_goal(goal["id"]))
 
 
 def test_goal_revision_cas_rejects_a_change_after_review(monkeypatch):
@@ -360,8 +394,8 @@ def test_goal_review_discloses_the_check_and_the_goal_shows_its_states(tmp_path,
     assert (review["done_means"], review["check_command"]) == ("Every link works", "npm test")
     assert review["check"]["runs_in"] == runs_in
     assert review["disclosures"] == [
-        f"Each time Row-Bot thinks the goal is done, it runs `npm test` in {runs_in}. "
-        "The goal counts as done only when it exits 0."]
+        f"Each time Row-Bot thinks it's done, it runs `npm test` in {runs_in}. "
+        "It counts as done only when that exits 0."]
     page = commands.read_goals("conversation-a", validate=_valid)
     assert page["check_place"] == {"available": True, "runs_in": runs_in, "suggestions": []}
 

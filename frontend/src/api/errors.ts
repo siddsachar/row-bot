@@ -2836,7 +2836,7 @@ const CATALOG: Record<string, Entry> = {
 
   // Agent profiles and goals
   goal_action_unavailable: [
-    "That goal action isn't available right now.",
+    "That Keep going action isn't available right now.",
     'none',
   ],
   goal_check_read_only: [
@@ -2845,18 +2845,18 @@ const CATALOG: Record<string, Entry> = {
   ],
   goal_check_refused: ["That command can't run here.", 'none'],
   goal_check_unavailable: [
-    "A channel conversation's goal can't have a check.",
+    "Keep going in a channel conversation can't have a check.",
     'none',
   ],
   goal_library_too_large: ['There are too many saved goals to show.', 'none'],
   goal_operation_unconfirmed: [
-    "Row-Bot couldn't confirm the goal change. Check the goal before trying again.",
+    "Row-Bot couldn't confirm the change. Check Keep going's row before trying again.",
     'review',
     RETRY,
   ],
-  goal_review_stale: ['The goal changed. Try again.', 'retry', RETRY],
+  goal_review_stale: ['Keep going changed. Try again.', 'retry', RETRY],
   goal_revision_conflict: [
-    'The goal changed somewhere else. Try again with the current goal.',
+    'Keep going changed somewhere else. Try again.',
     'retry',
     RETRY,
   ],

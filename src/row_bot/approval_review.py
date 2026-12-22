@@ -429,6 +429,27 @@ def _workspace_name(thread_id: str) -> str:
         return ""
 
 
+def _keep_going_request(thread_id: str) -> tuple[str, ...]:
+    """The chat's running Keep going goal, in the person's words: what they set it to do and the check they
+    confirmed. Its turns run on Row-Bot's own prompt, so without these the reviewer saw nothing asked (5.6 K1).
+    Only the person sets either; the agent's drafted "done means" is left out."""
+    try:
+        from row_bot.goals import get_current_goal
+
+        goal = get_current_goal(thread_id)
+    except Exception:
+        logger.debug("Could not read the conversation's goal for review", exc_info=True)
+        return ()
+    if not goal or goal.get("status") != "active":
+        return ()
+    objective = _clean(goal.get("objective"), _MAX_MESSAGE_CHARS)
+    command = _clean(goal.get("check_command"), _MAX_MESSAGE_CHARS)
+    return tuple(line for line in (
+        f"Goal: {objective}" if objective else "",
+        f"Check to run before it counts as done: {command}" if command else "",
+    ) if line)
+
+
 def current_request(runtime: Mapping[str, Any] | None = None) -> ReviewRequest:
     """What the person asked for, for the action running now."""
 
@@ -468,6 +489,7 @@ def current_request(runtime: Mapping[str, Any] | None = None) -> ReviewRequest:
         objective = _clean(runtime.get("root_objective"), _MAX_MESSAGE_CHARS)
         if objective:
             messages = (*messages, f"Goal: {objective}")
+    messages = (*messages, *(line for line in _keep_going_request(thread_id) if line not in messages))
     shared = False
     try:
         from row_bot.full_autonomy import is_shared_conversation

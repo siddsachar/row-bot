@@ -1413,11 +1413,7 @@
 .context-rail-body > p[data-first],
 .context-rail-body > [data-first] > h3,
 .context-rail-body > [data-first] > details > .disclosure-summary,
-.context-rail-body
-  > [data-first]
-  > .context-goal-slot
-  > details
-  > .disclosure-summary {
+.context-rail-body > [data-first] > .context-rail-section > h3 {
   margin-inline-end: calc(2 * var(--control-size) + 4px);
 }
 .context-rail-body > [data-first] > h3 {
@@ -1436,7 +1432,8 @@
   flex: 1 1 auto;
   flex-direction: column;
   max-height: none;
-  min-height: 0;
+  /* One row for the card's actions when nothing else shows (5.6 K1). */
+  min-height: 28px;
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
@@ -1452,8 +1449,7 @@
   margin-top: 0;
 }
 .context-rail-body > .context-rail-section[data-first],
-.context-rail-body > [data-first] > .context-rail-section,
-.context-rail-body > [data-first] > .context-goal-slot > .context-rail-section {
+.context-rail-body > [data-first] > .context-rail-section {
   padding-top: 0;
   border-top: 0;
 }
@@ -1733,8 +1729,7 @@
 .context-output-note[data-tone='danger'] {
   color: var(--status-danger-text);
 }
-.context-agents > summary,
-.context-goal > summary {
+.context-agents > summary {
   min-height: 28px;
   color: var(--text-muted);
   font-size: var(--text-12);
@@ -2858,335 +2853,6 @@ button.agent-row-main:focus-visible {
 .command-palette .conversation-glyph-badge,
 .library-page .conversation-glyph-badge {
   background: var(--surface-overlay);
-}
-
-/* Conversation details › Goal: the objective, progress and controls. ---- */
-.context-goal-body,
-.context-goal-form {
-  display: grid;
-  gap: 6px;
-  min-width: 0;
-}
-/* No goal: no Goal section, only a small Set a goal on one line (inside the
-   section when earlier goals show). It never runs under the card's actions. */
-.context-goal-empty,
-.context-goal-compact {
-  display: flex;
-  align-items: center;
-  min-height: 28px;
-}
-.context-rail-body > [data-first] > .context-goal-slot > .context-goal-compact {
-  margin-inline-end: calc(2 * var(--control-size) + 4px);
-}
-.button.context-goal-set {
-  gap: 6px;
-  min-height: 28px;
-  padding: 3px 8px;
-  color: var(--text-secondary);
-  font-size: var(--text-12);
-  line-height: var(--leading-12);
-}
-@media (pointer: coarse) {
-  .button.context-goal-set {
-    min-height: var(--control-size);
-  }
-}
-.context-goal-objective {
-  margin: 0;
-  color: var(--text-primary);
-  font-size: var(--type-size-label);
-  line-height: var(--type-line-label);
-  overflow-wrap: anywhere;
-}
-.context-goal-progress {
-  height: 4px;
-  overflow: hidden;
-  border-radius: 999px;
-  background: var(--surface-hover);
-}
-.context-goal-progress > span {
-  display: block;
-  height: 100%;
-  border-radius: inherit;
-  background: var(--accent-solid);
-  transition: width var(--motion-panel) var(--ease-out);
-}
-.context-goal-meta,
-.context-goal-blockers,
-.context-goal-message {
-  margin: 0;
-  color: var(--text-muted);
-  font-size: var(--type-size-metadata);
-  line-height: var(--type-line-metadata);
-}
-.context-goal-blockers {
-  color: var(--status-warning-text);
-}
-/* "Runs in Row-Bot's workspace (~/Work)": a long folder path wraps. */
-.context-goal-meta {
-  overflow-wrap: anywhere;
-}
-/* The verifier's latest reason ("Two sections are still empty."). */
-.context-goal-reason {
-  margin: 0;
-  color: var(--text-secondary);
-  font-size: var(--type-size-metadata);
-  line-height: var(--type-line-metadata);
-  overflow-wrap: anywhere;
-}
-/* "Done means and check" (B3): the person's words for done, and the check
-   line with its state, an output popover and inline-code commands. */
-.context-goal-done-means {
-  display: -webkit-box;
-  margin: 0;
-  overflow: hidden;
-  color: var(--text-muted);
-  font-size: var(--type-size-metadata);
-  line-height: var(--type-line-metadata);
-  overflow-wrap: anywhere;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-}
-.context-goal-check {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  min-height: 28px;
-  color: var(--text-secondary);
-  font-size: var(--type-size-metadata);
-  line-height: var(--type-line-metadata);
-}
-.context-goal-check > svg {
-  flex: none;
-}
-.context-goal-check > span {
-  flex: 1;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.context-goal-check[data-tone='accent'] > svg {
-  color: var(--accent-solid);
-}
-.context-goal-check[data-tone='success'] {
-  color: var(--status-success-text);
-}
-.context-goal-check[data-tone='warning'] {
-  color: var(--status-warning-text);
-}
-.context-goal-check[data-tone='danger'] {
-  color: var(--status-danger-text);
-}
-.context-goal-slot code,
-.context-goal-review code,
-.context-goal-output code {
-  padding: 1px 4px;
-  border-radius: 4px;
-  background: var(--code-background);
-  color: var(--code-text);
-  font: 0.92em / 1 var(--font-mono);
-}
-.context-goal-spin {
-  animation: chat-spin 0.9s linear infinite;
-}
-.context-goal-done {
-  border-radius: var(--radius-control);
-}
-.context-goal-done > .disclosure-summary {
-  width: fit-content;
-  color: var(--text-secondary);
-  font-size: var(--type-size-metadata);
-}
-.context-goal-done > .disclosure-summary {
-  min-height: 28px;
-}
-.context-goal-done > .disclosure-summary > .disclosure-meta {
-  display: inline-flex;
-  margin-inline-start: 0;
-}
-.context-goal-done > .disclosure-body {
-  display: grid;
-  gap: 6px;
-  padding: 2px 0 4px;
-}
-.context-goal-check-input {
-  font-family: var(--font-mono);
-  font-size: var(--text-12);
-}
-.context-goal-check-input[aria-invalid='true'] {
-  border-color: var(--status-danger-text);
-}
-.context-goal-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-}
-.button.context-goal-chip {
-  min-height: 26px;
-  padding: 2px 6px;
-  border: 1px solid var(--border-hairline);
-  border-radius: 999px;
-}
-.button.context-goal-chip[aria-pressed='true'] {
-  border-color: var(--accent-solid);
-}
-.button.context-goal-chip code {
-  padding: 0;
-  background: none;
-}
-@media (pointer: coarse) {
-  .button.context-goal-chip {
-    min-height: var(--control-size);
-  }
-}
-.context-goal-check-error {
-  color: var(--status-danger-text);
-  font-size: var(--type-size-metadata);
-  line-height: var(--type-line-metadata);
-}
-.context-goal-review {
-  display: grid;
-  gap: 4px;
-  padding: 8px 10px;
-  border: 1px solid var(--border-hairline);
-  border-radius: var(--radius-control);
-  background: var(--surface-sunken);
-}
-.context-goal-review p {
-  margin: 0;
-  color: var(--text-secondary);
-  font-size: var(--type-size-metadata);
-  line-height: var(--type-line-metadata);
-  overflow-wrap: anywhere;
-}
-.context-goal-output {
-  display: grid;
-  gap: 6px;
-  width: min(440px, calc(100vw - 24px));
-  padding: 10px;
-}
-.context-goal-output-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  color: var(--text-secondary);
-  font-size: var(--type-size-metadata);
-}
-.context-goal-output-text {
-  max-height: min(320px, 50vh);
-  margin: 0;
-  padding: 8px;
-  overflow: auto;
-  border-radius: var(--radius-control);
-  background: var(--code-background);
-  color: var(--code-text);
-  font: var(--text-12) / 1.5 var(--font-mono);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-.context-goal-field {
-  display: grid;
-  gap: 4px;
-  color: var(--text-secondary);
-  font-size: var(--type-size-metadata);
-  line-height: var(--type-line-metadata);
-}
-.context-goal-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 2px;
-  margin-inline-start: -8px;
-}
-.context-goal-actions .button {
-  min-height: 28px;
-  padding: 3px 8px;
-  font-size: var(--type-size-metadata);
-}
-.context-goal-form textarea {
-  width: 100%;
-  min-height: 52px;
-  resize: vertical;
-  font-size: var(--type-size-label);
-}
-/* The two limits side by side (wrapping on a narrow rail), then Cancel and
-   Start goal on their own row, right-aligned. */
-.context-goal-form-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 12px;
-}
-.context-goal-form-row > label {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--text-muted);
-  font-size: var(--type-size-metadata);
-}
-.context-goal-form-row .input {
-  /* Wide enough for its "No limit" placeholder. */
-  width: 10ch;
-  min-height: 28px;
-  padding: 2px 6px;
-}
-.context-goal-form-actions {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 6px;
-}
-.context-goal-form-actions .button {
-  min-height: 28px;
-  padding: 3px 10px;
-  font-size: var(--type-size-metadata);
-}
-@media (pointer: coarse) {
-  .context-goal-form-actions .button {
-    min-height: var(--control-size);
-  }
-}
-.context-goal-history {
-  margin-top: 4px;
-}
-.context-goal-history > summary {
-  width: fit-content;
-  color: var(--text-muted);
-  font-size: var(--type-size-metadata);
-  cursor: pointer;
-}
-.context-goal-history > summary > span {
-  margin-inline-start: 4px;
-  font-variant-numeric: tabular-nums;
-}
-.context-goal-history ul {
-  display: grid;
-  gap: 6px;
-  margin: 6px 0 0;
-  padding: 0;
-  list-style: none;
-}
-.context-goal-history li {
-  display: grid;
-  gap: 1px;
-}
-.context-goal-history li > span {
-  color: var(--text-secondary);
-  font-size: var(--type-size-metadata);
-  overflow-wrap: anywhere;
-}
-.context-goal-history li > small {
-  color: var(--text-muted);
-  font-size: 11px;
-}
-@media (prefers-reduced-motion: reduce) {
-  .context-goal-progress > span {
-    transition: none;
-  }
-  .context-goal-spin {
-    animation: none;
-  }
 }
 
 /* One attention indicator (parity rows 12, 13): shown only when something

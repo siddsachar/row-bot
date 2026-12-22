@@ -76,6 +76,31 @@ def test_in_a_goal_turn_the_goal_is_what_the_person_asks_for_now(monkeypatch):
                                     "Goal: Make calc.add work; check it with python -c"]
 
 
+def test_a_keep_going_turn_is_reviewed_against_the_goal_and_the_check_the_person_confirmed(
+        tmp_path, monkeypatch, reload_for_data_dir):
+    goals, threads = reload_for_data_dir(tmp_path / "data", "row_bot.goals", "row_bot.threads")
+    # Keep going's turns run on Row-Bot's own prompt: the chat holds nothing the person typed.
+    monkeypatch.setattr(threads, "get_latest_checkpoint_messages", lambda _thread_id: [])
+    goal = goals.start_goal("chat-1", "Make the docs build", done_means="Drafted by the agent",
+                            check={"command": "npm run docs", "level": "auto"})
+    runtime = {"thread_id": "chat-1", "runtime_surface": "normal_chat"}
+
+    request = approval_review.current_request(runtime)
+    assert request.messages == ("Goal: Make the docs build",
+                                "Check to run before it counts as done: npm run docs")
+    seen, call = _answer('{"decision": "approve", "reason": "The person set this check."}')
+    verdict = review(_PAYLOAD, request=request, runtime={}, call=call)
+    assert verdict == ReviewVerdict("approve", "The person set this check.")
+    assert "Drafted by the agent" not in seen[0][1]["content"]
+
+    # A paused goal asks for nothing: the reviewer has nothing to compare with and asks the person.
+    goals.set_goal_status(goal["id"], "paused", reason="Paused by the person.", verdict="paused")
+    paused = approval_review.current_request(runtime)
+    assert paused.messages == ()
+    assert review(_PAYLOAD, request=paused, runtime={}, call=call) == ReviewVerdict(
+        "ask", approval_review.NO_REQUEST_REASON, reviewed=False)
+
+
 @pytest.mark.parametrize("reply", [
     "Sure, go ahead.",                      # not JSON
     "I can't help with that.",             # a refusal

@@ -54,7 +54,7 @@ def inbound(text: str) -> str:
 
 
 def prepare_channel_goal_start(text: str, thread_id: str | None) -> ChannelGoalStart | None:
-    """Start a channel ``/goal <objective>`` and return the initial agent prompt.
+    """Start a channel ``/keepgoing <aim>`` (or ``/goal``) and return the initial agent prompt.
 
     Goal control commands return ``None`` so existing command dispatch keeps
     handling ``/goal``, ``/goal status``, ``/goal pause``, and friends.
@@ -62,10 +62,12 @@ def prepare_channel_goal_start(text: str, thread_id: str | None) -> ChannelGoalS
 
     message = inbound(str(text or "")).strip()
     parts = message.split(maxsplit=1)
-    if not parts or parts[0].lower() != "/goal" or not thread_id:
+    from row_bot import goals
+    from row_bot.channels.commands import GOAL_COMMAND_TOKENS
+
+    if not parts or parts[0].lower() not in GOAL_COMMAND_TOKENS or not thread_id:
         return None
     arg = parts[1] if len(parts) > 1 else ""
-    from row_bot import goals
 
     if not goals.is_goal_start_argument(arg):
         return None
@@ -84,7 +86,7 @@ def format_goal_started_ack(goal_start: ChannelGoalStart) -> str:
     if len(objective) > 220:
         objective = objective[:217].rstrip() + "..."
     return (
-        f"Goal started: {objective}\n\n"
+        f"Keeping going: {objective}\n\n"
         "I'm working on it now. This may take a bit; I'll send progress or the final result here, "
         "and I'll ask for approval if a step needs it."
     )

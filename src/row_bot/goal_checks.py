@@ -175,8 +175,8 @@ def review_check(conversation_id: str, command: str) -> dict[str, Any]:
 
 def disclosure(check: Mapping[str, Any]) -> str:
     """The sentence the goal's review shows before Start goal."""
-    return (f"Each time Row-Bot thinks the goal is done, it runs `{check['command']}` in {check['runs_in']}. "
-            "The goal counts as done only when it exits 0.")
+    return (f"Each time Row-Bot thinks it's done, it runs `{check['command']}` in {check['runs_in']}. "
+            "It counts as done only when that exits 0.")
 
 
 def preflight(goal: Mapping[str, Any]) -> str:

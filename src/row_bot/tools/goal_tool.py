@@ -70,6 +70,7 @@ class _GoalUpdateInput(BaseModel):
         description="Current blockers or user decisions needed.",
     )
     next_step: str = Field(default="", description="Next action planned for the goal.")
+    done_means: str = Field(default="", description="One line on what finished looks like, when the goal has none.")
     goal_id: str = Field(default="", description="Optional goal id. Omit to update the current thread goal.")
 
     @field_validator("status", mode="before")
@@ -112,6 +113,7 @@ def _goal_update(
     evidence: list[Any] | None = None,
     blockers: list[Any] | None = None,
     next_step: str = "",
+    done_means: str = "",
     goal_id: str = "",
     thread_id: str = "",
 ) -> str:
@@ -130,6 +132,7 @@ def _goal_update(
             evidence=evidence or [],
             blockers=blockers or [],
             next_step=next_step,
+            done_means=done_means,
         )
         if status == "completed" and goal.get("check_state") == "pending":
             # The person's check decides whether it is done (B3).

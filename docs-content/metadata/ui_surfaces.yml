@@ -125,7 +125,7 @@ surfaces:
     status: ready
     source_files: [frontend/src/features/shell/CommandPalette.tsx, frontend/src/features/shell/palette-intents.ts, frontend/src/features/shell/palette-switches.ts]
   goals_and_agents:
-    title: Goal and delegated agents in the conversation details card
+    title: Keep going row and delegated agents in a conversation
     app_route: /app-v2/conversations/<conversation id>
     state: active demo goal with parent and child agents
     scenario: configured
@@ -133,7 +133,7 @@ surfaces:
     screenshot_id: goal-and-agents
     capture_type: automated
     status: ready
-    source_files: [frontend/src/features/shell/ContextGoal.tsx, frontend/src/features/shell/DelegatedActivity.tsx, frontend/src/features/shell/AgentStubs.tsx]
+    source_files: [frontend/src/features/shell/KeepGoing.tsx, frontend/src/features/shell/DelegatedActivity.tsx, frontend/src/features/shell/AgentStubs.tsx]
   agents_dialog:
     title: Agents dialog with the profile library
     app_route: /app-v2/ (sidebar All agents)

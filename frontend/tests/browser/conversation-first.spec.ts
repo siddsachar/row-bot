@@ -4,10 +4,8 @@ import { fixtureHeaders } from './surface-helpers';
 import {
   composer,
   conversationState,
-  dismissContext,
   fixtureState,
   newConversation,
-  revealContext,
 } from './unified-helpers';
 
 /*
@@ -148,14 +146,12 @@ test('slash commands run with their argument instead of reaching the model', asy
   await page.keyboard.press('Escape');
   await expect(skills).toHaveCount(0);
   await expect(composer(page)).toBeFocused();
-  // A goal starts at once and continues until the verifier calls it done.
+  // Keep going starts at once and goes on until the verifier calls it done,
+  // with no turn limit (5.6 K1); /goal still works.
   await send(page, '/goal Two quick fixture steps');
-  const goal = (await revealContext(page)).locator('.context-goal');
-  await expect(goal.getByText('Done', { exact: true })).toBeVisible();
-  // No turn limit by default (B243).
-  await expect(goal.getByText('Turn 2', { exact: true })).toBeVisible();
+  const row = page.getByRole('region', { name: 'Keep going', exact: true });
+  await expect(row.getByText('Done', { exact: true })).toBeVisible();
   await screenshot(page, testInfo, 'goal-done');
-  await dismissContext(page);
   await expect(
     page.getByRole('note').filter({ hasText: /^Goal · turn \d$/ }),
   ).toHaveCount(2);
