@@ -41,8 +41,9 @@ def left_out_note(config: dict | None) -> str:
     if not counted:
         return ""
     verb = "was" if pictures + clips == 1 else "were"
-    return (f"\n\n{' and '.join(counted)} {verb} made but not sent: a chat-app reply carries at most "
-            f"{ConversationLists.MOST} of each.")
+    # The rest go with send_file, which reaches the same chat apps (F15).
+    return (f"\n\n{' and '.join(counted)} {verb} made but not sent (a chat-app reply carries "
+            f"{ConversationLists.MOST} of each at most). Ask and I'll send the rest.")
 
 
 def note_left_out(config: dict | None, answer: list[str], event_queue=None) -> None:
