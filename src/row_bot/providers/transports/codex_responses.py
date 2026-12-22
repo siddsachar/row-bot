@@ -300,8 +300,7 @@ class ChatCodexResponses(BaseChatModel):
         if int(getattr(response, "status_code", 0) or 0) == 401 and self._captured_snapshot is None:
             credentials = codex_auth.codex_runtime_credentials(refresh_if_needed=False)
             if credentials.refresh_token:
-                refreshed = codex_auth.refresh_codex_token(credentials.refresh_token)
-                codex_auth.save_codex_oauth_tokens(refreshed)
+                codex_auth.refresh_saved_codex(credentials.refresh_token)
                 response = self._post_once(body)
         status_code = int(getattr(response, "status_code", 0) or 0)
         if status_code < 200 or status_code >= 300:
@@ -361,8 +360,7 @@ class ChatCodexResponses(BaseChatModel):
         credentials = codex_auth.codex_runtime_credentials(refresh_if_needed=False)
         if not credentials.refresh_token:
             return False
-        refreshed = codex_auth.refresh_codex_token(credentials.refresh_token)
-        codex_auth.save_codex_oauth_tokens(refreshed)
+        codex_auth.refresh_saved_codex(credentials.refresh_token)
         return True
 
     def _raise_for_status(self, response: Any) -> None:

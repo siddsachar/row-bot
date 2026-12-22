@@ -284,6 +284,31 @@ else:
     assert config.load_provider_config()["child_owner"] == "committed"
 
 
+@pytest.mark.slow
+def test_a_sign_in_renewal_in_another_row_bot_process_waits_for_this_one(store):
+    """Grok's and ChatGPT's refresh tokens work once: a second process renewing the same one would be signed out."""
+    script = """
+import pathlib, sys
+from row_bot.providers import config
+config.CONFIG_PATH = pathlib.Path(sys.argv[1])
+try:
+    with config.sign_in_renewal(sys.argv[2], seconds=0.3):
+        print('renewed')
+except config.ProviderConfigError as exc:
+    print(exc.code)
+"""
+
+    def renew_in_another_process(provider_id):
+        return subprocess.run([sys.executable, "-c", script, str(config.CONFIG_PATH), provider_id],
+                              text=True, capture_output=True, timeout=30, check=True).stdout.strip()
+
+    with config.sign_in_renewal("xai_oauth"):
+        assert renew_in_another_process("xai_oauth") == "sign_in_renewal_busy"
+        assert renew_in_another_process("codex") == "renewed"  # Another sign-in renews meanwhile.
+        config.update_provider_config(lambda cfg: cfg.update({"saved": "meanwhile"}))  # So do settings.
+    assert renew_in_another_process("xai_oauth") == "renewed"
+
+
 def test_environment_override_appearing_after_staging_prevents_publication(store, monkeypatch):
     calls = 0
 

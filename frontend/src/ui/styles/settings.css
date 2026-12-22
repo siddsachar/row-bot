@@ -3140,6 +3140,12 @@
 .subscription-flow-open.button {
   justify-self: start;
 }
+/* "Didn't work? Paste the code": a fallback, so a quiet text action, not a button row. */
+.subscription-flow .subscription-flow-paste.button {
+  align-self: flex-start;
+  justify-self: start;
+  color: var(--text-link);
+}
 .subscription-device-code {
   display: grid;
   gap: 4px;

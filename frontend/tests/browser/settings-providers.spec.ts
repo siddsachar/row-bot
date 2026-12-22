@@ -240,7 +240,7 @@ test.describe('ChatGPT sign-in page', () => {
       .getByRole('button', { name: 'Connect ChatGPT / Codex' })
       .click();
     const dialog = page.getByRole('dialog', {
-      name: 'Manage subscription account',
+      name: 'ChatGPT / Codex',
     });
     const signIn = page
       .context()
@@ -261,9 +261,11 @@ test.describe('ChatGPT sign-in page', () => {
       0,
     );
     await expect(dialog.getByText('Not connected')).toHaveCount(0);
-    await expect(dialog.getByText('Connected')).toBeVisible({
-      timeout: 15_000,
-    });
+    // Connected, the dialog closes by itself and the sheet no longer offers Connect (#1707).
+    await expect(dialog).toBeHidden({ timeout: 15_000 });
+    await expect(
+      sheet.getByRole('button', { name: 'Connect ChatGPT / Codex' }),
+    ).toHaveCount(0);
   });
 });
 
@@ -290,7 +292,7 @@ test('A ChatGPT sign-in that can’t be read here says Not connected in Manage, 
       .getByRole('button', { name: /^(Re)?[Cc]onnect ChatGPT \/ Codex$/ })
       .click();
     const dialog = page.getByRole('dialog', {
-      name: 'Manage subscription account',
+      name: 'ChatGPT / Codex',
     });
     await expect(dialog.getByText('Not connected')).toBeVisible();
     await expect(dialog.getByText(/^Connected/)).toHaveCount(0);

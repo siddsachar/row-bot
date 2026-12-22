@@ -15,7 +15,7 @@ import {
   useProviderSettingsValue,
 } from './provider-settings-sessions';
 import { When } from '../../ui/When';
-import { humanizeToken, parseTimestamp } from '../../ui/format';
+import { humanizeToken } from '../../ui/format';
 
 type Action = 'start' | 'check' | 'submit' | 'disconnect' | 'restore';
 type Intent = {
@@ -53,6 +53,8 @@ export class SubscriptionAccountsSession extends ProviderSettingsSession {
 export type SubscriptionAccountsProps = {
   collapsedAtRest?: boolean;
   compact?: boolean;
+  /** The dialog around it already names the account: no second heading. */
+  titled?: boolean;
   initialProvider?: SubscriptionFlowSnapshot['provider_id'];
   initialAction?: 'connect' | 'manage' | 'disconnect';
   /** The saved sign-in can't be used any more: it says so and offers Reconnect (B342). */
@@ -217,11 +219,27 @@ export default function SubscriptionAccounts(props: SubscriptionAccountsProps) {
     props.connectedHere === false &&
     provider === props.initialProvider &&
     flow?.state !== 'connected';
+  // "Sign-in expired" is what the card said when the dialog opened: a sign-in that connected here is newer.
+  const expired = !!props.signInExpired && flow?.state !== 'connected';
   const active =
     !!flow &&
     (!flow.quiescent ||
       !['connected', 'cancelled', 'expired'].includes(flow.state));
   const retained = session.hasRetained();
+  // Grok's return page listens on this computer and finishes by itself, so pasting is only a fallback here;
+  // from another device it is the way in (H5).
+  const [pasting, setPasting] = useState(false);
+  const pasteShown = !!props.remote || pasting;
+  // Signed in here: the dialog closes, and the card behind it says Connected.
+  const closeOnConnected =
+    props.compact && !props.quiet ? props.onClose : undefined;
+  const was = useRef(flow?.state);
+  useEffect(() => {
+    const before = was.current;
+    was.current = flow?.state;
+    if (before && before !== 'connected' && flow?.state === 'connected')
+      closeOnConnected?.();
+  }, [flow?.state, closeOnConnected]);
   // Waiting device-code (ChatGPT / Codex) and loopback (xAI) sign-ins are
   // checked every few seconds, so nobody has to press Check (U7). A failed
   // check stops the loop and leaves "Check now". ChatGPT's code is checked on
@@ -651,13 +669,13 @@ export default function SubscriptionAccounts(props: SubscriptionAccountsProps) {
         aria-label={`${labels[provider]} account`}
         aria-busy={!!busy}
       >
-        {!props.quiet && <h2>{labels[provider]}</h2>}
+        {!props.quiet && !props.titled && <h2>{labels[provider]}</h2>}
         {busy === 'load' && <Skeleton label="Loading account" />}
         {error && <p role="alert">{error}</p>}
         {notice && !props.quiet && <p role="status">{notice}</p>}
         {account && !props.quiet && !flowShown && (
           <p>
-            {account.saved_state === 'saved' && props.signInExpired
+            {account.saved_state === 'saved' && expired
               ? 'Sign-in expired'
               : account.saved_state === 'saved' && savedButUnread
                 ? 'Not connected'
@@ -666,13 +684,7 @@ export default function SubscriptionAccounts(props: SubscriptionAccountsProps) {
                   : account.saved_state === 'metadata_only'
                     ? 'CLI login referenced'
                     : 'Not connected'}
-            {/* An access token renews itself; only a time still ahead means anything. */}
-            {account.expires_at &&
-            !props.signInExpired &&
-            !savedButUnread &&
-            (parseTimestamp(account.expires_at)?.getTime() ?? 0) > Date.now()
-              ? ` · Expires ${parseTimestamp(account.expires_at)?.toLocaleString() ?? account.expires_at}`
-              : ''}
+            {/* No "Expires": the access token renews itself, so its hour asks nothing of the person. */}
           </p>
         )}
         {/* A finished sign-in is said once, by the notice above. */}
@@ -708,12 +720,14 @@ export default function SubscriptionAccounts(props: SubscriptionAccountsProps) {
               <p className="settings-help">
                 {props.remote
                   ? 'Sign in on the page that opens. It then sends you to a page that doesn’t load: copy that page’s address from the address bar and paste it below.'
-                  : 'Sign in on the page that opens. If it ends on an error page, copy its address into the field below.'}
+                  : pasting
+                    ? 'If the sign-in page ended on an error page, copy its address into the field below.'
+                    : 'Sign in on the page that opens.'}
               </p>
             )}
             {active && login && (
               <a
-                className="button subscription-flow-open"
+                className="button primary subscription-flow-open"
                 href={login}
                 target="_blank"
                 rel="noopener noreferrer"
@@ -737,6 +751,14 @@ export default function SubscriptionAccounts(props: SubscriptionAccountsProps) {
                 </a>
               </p>
             )}
+            {active && provider !== 'codex' && !pasteShown && (
+              <Button
+                className="settings-link subscription-flow-paste"
+                onClick={() => setPasting(true)}
+              >
+                Didn’t work? Paste the code
+              </Button>
+            )}
             {active && (
               <div className="actions">
                 {/* While Row-Bot checks by itself there is nothing to press;
@@ -757,7 +779,7 @@ export default function SubscriptionAccounts(props: SubscriptionAccountsProps) {
             )}
           </div>
         )}
-        {active && provider !== 'codex' && (
+        {active && provider !== 'codex' && pasteShown && (
           <Field
             label={
               props.remote
@@ -774,8 +796,10 @@ export default function SubscriptionAccounts(props: SubscriptionAccountsProps) {
           </Field>
         )}
         <div className="actions">
+          {/* Signed in here: nothing is left to press but Close. */}
           {!active &&
-            (props.initialAction === 'connect' || props.signInExpired) && (
+            flow?.state !== 'connected' &&
+            (props.initialAction === 'connect' || expired) && (
               <Button
                 variant={flow?.state === 'expired' ? 'primary' : undefined}
                 disabled={locked}
@@ -791,7 +815,7 @@ export default function SubscriptionAccounts(props: SubscriptionAccountsProps) {
                     : 'Connect'}
               </Button>
             )}
-          {active && provider !== 'codex' && (
+          {active && provider !== 'codex' && pasteShown && (
             <Button
               disabled={locked || !code}
               onClick={() => void performDirect('submit')}
@@ -824,7 +848,8 @@ export default function SubscriptionAccounts(props: SubscriptionAccountsProps) {
               Check again
             </Button>
           )}
-          {!props.quiet && (
+          {/* One way out: Cancel sign-in while it waits, Close otherwise. */}
+          {!props.quiet && !active && (
             <Button disabled={!!busy || !!pending} onClick={props.onClose}>
               {props.closeLabel ?? 'Close'}
             </Button>
@@ -879,14 +904,6 @@ export default function SubscriptionAccounts(props: SubscriptionAccountsProps) {
             Saved status: {account.saved_state.replaceAll('_', ' ')} ·
             Credential storage: {account.credential_storage} · Readiness:
             unknown
-            {account.expires_at ? (
-              <>
-                {' · Expires '}
-                <When value={account.expires_at} />
-              </>
-            ) : (
-              ''
-            )}
           </p>
         )}
         {flow && (

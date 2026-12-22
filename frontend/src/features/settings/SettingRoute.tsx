@@ -674,9 +674,13 @@ export default function SettingRoute() {
             {selectedSubscription && subscriptionAccountsOwner?.get() && (
               <ModalTask
                 open
-                title="Manage subscription account"
-                description="Connect, inspect or disconnect this provider account."
-                ariaLabel="Manage subscription account"
+                // Named for the account it signs in to, nothing more to read (#1707 review).
+                title={
+                  selectedSubscription.provider === 'codex'
+                    ? 'ChatGPT / Codex'
+                    : 'xAI Grok'
+                }
+                description=""
                 onOpenChange={(open) => {
                   if (!open) setSelectedSubscription(null);
                 }}
@@ -684,6 +688,7 @@ export default function SettingRoute() {
                 <div className="settings-provider-dialog-content">
                   <SubscriptionAccounts
                     compact
+                    titled
                     initialProvider={
                       selectedSubscription.provider as 'codex' | 'xai_oauth'
                     }
