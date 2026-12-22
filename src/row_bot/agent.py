@@ -11,6 +11,7 @@ import time
 import re
 import uuid
 from collections import OrderedDict
+from contextlib import contextmanager
 from collections.abc import Iterable, Mapping
 from typing import Any, Iterator
 
@@ -8186,14 +8187,15 @@ def _wrap_platform_tool_call(request: Any, execute: Any) -> Any:
         state.get("messages") if isinstance(state, dict) else getattr(state, "messages", None))
     messages_token = _current_turn_messages_var.set(tuple(messages or ()))
     try:
-        turn = _current_learning_turn_var.get() if learning.is_enabled() else None
-        if turn is None:
-            return _platform_tool_call(request, execute, None)
-        token = _current_learning_tool_call_var.set(str((request.tool_call or {}).get("id") or ""))
-        try:
-            return _platform_tool_call(request, execute, turn)
-        finally:
-            _current_learning_tool_call_var.reset(token)
+        with _computer_other_work(dict(request.tool_call or {})):
+            turn = _current_learning_turn_var.get() if learning.is_enabled() else None
+            if turn is None:
+                return _platform_tool_call(request, execute, None)
+            token = _current_learning_tool_call_var.set(str((request.tool_call or {}).get("id") or ""))
+            try:
+                return _platform_tool_call(request, execute, turn)
+            finally:
+                _current_learning_tool_call_var.reset(token)
     finally:
         _current_turn_messages_var.reset(messages_token)
 
@@ -8284,6 +8286,24 @@ def _unknown_tool_message(call: dict) -> ToolMessage:
     name = str(call.get("name") or "")
     return ToolMessage(content=unknown_tool_reply(name, offered), tool_call_id=str(call.get("id") or ""), name=name,
                        status="error")
+
+
+@contextmanager
+def _computer_other_work(call: dict[str, Any]) -> Iterator[None]:
+    """A tool that isn't ``computer`` runs: when it is still running a few seconds after Row-Bot last used the
+    computer, the turn's computer session is set aside until its next computer call (a quick read between two
+    clicks leaves it be). Nothing is imported when computer use never ran in this process.
+    """
+    import sys
+
+    module = sys.modules.get("row_bot.computer_use.service")
+    service = getattr(module, "_SERVICE", None)
+    thread_id = str((get_active_runtime_context() or {}).get("thread_id") or "")
+    if service is None or not thread_id or _tool_call_runtime_name(call) == "computer":
+        yield
+        return
+    with service.other_work(thread_id):
+        yield
 
 
 def _platform_tool_call(request: Any, execute: Any, learning_turn: Any) -> Any:
