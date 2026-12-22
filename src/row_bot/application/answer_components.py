@@ -644,7 +644,7 @@ def _bare_surface_spans(text: str) -> list[Span]:
         component = parse(text[start:end])
         if component is None:
             continue
-        logger.info("answer_components.bare_surface_read")
+        logger.debug("answer_components.bare_surface_read")  # Each render (transcript, delivery, reload): debug (F4).
         spans.append((start, end, *component))
         after = end
     return spans
