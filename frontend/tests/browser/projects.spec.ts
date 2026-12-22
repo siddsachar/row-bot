@@ -224,8 +224,15 @@ test('a project is made from the sidebar, holds its chats and instructions, and 
   await expect(starts.getByRole('term')).toHaveText(['Approval']);
   await expect(starts.getByRole('definition')).toHaveText(['Auto']);
 
-  // Run from one chat (P9): its coordinator opens, and heads the board (P10).
-  await page.getByRole('button', { name: /^Run from one chat/ }).click();
+  // Run from one chat (P9): with two chats, one quiet line under Chats offers
+  // it; its coordinator opens, and heads the board (P10).
+  const runThem = chats.getByRole('button', {
+    name: 'Run them from one chat',
+    exact: true,
+  });
+  await expect(runThem).toBeVisible();
+  await views(page, info, 'project-page-two-chats');
+  await runThem.click();
   await expect(composer(page)).toBeVisible();
   await expect(crumb).toBeVisible();
   await crumb.click();
@@ -236,7 +243,63 @@ test('a project is made from the sidebar, holds its chats and instructions, and 
   await expect(
     page.getByRole('button', { name: /^Run from one chat/ }),
   ).toHaveCount(0);
+  await expect(runThem).toHaveCount(0);
+  // The pointer leaves the ‹ Home link it landed on, so the shot shows no hover.
+  await page.mouse.move(640, 890);
   await views(page, info, 'project-page');
+
+  // The board's live states (P10): a chat working with Stop, one waiting for
+  // the person, and results waiting for the coordinator with Continue now.
+  // Only the activity in the server's answers is set here; nothing runs.
+  await page.route(
+    (url) =>
+      url.pathname.endsWith('/conversations') &&
+      Boolean(url.searchParams.get('project')),
+    async (route) => {
+      const response = await route.fetch();
+      const body = await response.json();
+      for (const item of body.items ?? []) {
+        if (item.title === 'Essay outline') item.activity_state = 'active';
+        if (item.title === 'Tides essay notes')
+          item.activity_state = 'attention';
+      }
+      await route.fulfill({ response, json: body });
+    },
+  );
+  await page.route(/\/conversations\/[^/]+\/links$/, async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    await route.fulfill({ response, json: { ...body, results: 2 } });
+  });
+  await page.reload();
+  await expect(chats.getByRole('link').first()).toContainText(
+    'Writing coordinator2 results waiting',
+  );
+  await expect(
+    chats.getByRole('button', { name: 'Continue now', exact: true }),
+  ).toBeVisible();
+  await expect(
+    chats.getByRole('button', { name: 'Stop Essay outline', exact: true }),
+  ).toBeVisible();
+  await expect(
+    chats.getByRole('button', {
+      name: 'Stop Tides essay notes',
+      exact: true,
+    }),
+  ).toBeVisible();
+  await page.mouse.move(640, 890);
+  await views(page, info, 'project-board-live');
+  await resize(page, PHONE);
+  await expect(
+    chats.getByRole('button', { name: 'Continue now', exact: true }),
+  ).toBeVisible();
+  await views(page, info, 'project-board-live-phone');
+  await resize(page, DESKTOP);
+  await page.unrouteAll({ behavior: 'wait' });
+  await page.reload();
+  await expect(chats.getByRole('link').first()).toContainText(
+    'Writing coordinatorRuns the other chats',
+  );
 
   // Delete: the chats move out and stay, unless asked; Undo brings it back.
   await page

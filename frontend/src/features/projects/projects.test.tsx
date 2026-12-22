@@ -353,6 +353,10 @@ it("a project's page lists only its chats and saves its instructions", async () 
     await screen.findByRole('button', { name: /^Run from one chat/ }),
   ).toBeVisible();
   const chats = await screen.findByRole('region', { name: 'Chats' });
+  // One chat: nothing to run together, so no line about it.
+  expect(
+    within(chats).queryByRole('button', { name: 'Run them from one chat' }),
+  ).toBeNull();
   expect(
     await within(chats).findByRole('link', {
       name: new RegExp(`^${inside.title}`),
@@ -468,6 +472,23 @@ it("a chat's own settings become its project's defaults, with Undo (5.6 P3)", as
   await waitFor(() => expect(transport.projectsData[0].defaults).toEqual({}));
 });
 
+it('a project with two chats offers to run them from one chat, quietly (5.6 P9)', async () => {
+  await setup(
+    (fixture) => {
+      fixture.projectsData.push(project('p-writing', 'Writing', 2));
+      fixture.conversations[1].project_id = 'p-writing';
+      fixture.conversations[2].project_id = 'p-writing';
+    },
+    { path: '/projects/p-writing' },
+  );
+  const chats = await screen.findByRole('region', { name: 'Chats' });
+  expect(
+    await within(chats).findByRole('button', {
+      name: 'Run them from one chat',
+    }),
+  ).toBeVisible();
+});
+
 it("a project's board puts its coordinator first and stops a working chat (5.6 P10)", async () => {
   const user = userEvent.setup();
   const { transport, controller } = await setup(
@@ -490,6 +511,9 @@ it("a project's board puts its coordinator first and stops a working chat (5.6 P
       `${lead.title}Runs the other chats`,
     ),
   );
+  expect(
+    screen.queryByRole('button', { name: 'Run them from one chat' }),
+  ).toBeNull();
   expect(
     screen.queryByRole('button', { name: /^Run from one chat/ }),
   ).toBeNull();

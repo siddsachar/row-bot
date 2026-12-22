@@ -12,6 +12,7 @@ import {
   Archive,
   ArchiveRestore,
   ArrowUp,
+  ChevronRight,
   CircleStop,
   FolderInput,
   MoreHorizontal,
@@ -252,6 +253,7 @@ function ProjectChats({
   chats: ChatList;
 }) {
   const actions = useProjectActions();
+  const workspace = useWorkspaceActions();
   const { controller } = useRuntime();
   const { notify } = useOverlay();
   const headingId = useId();
@@ -287,6 +289,19 @@ function ProjectChats({
           />
         )}
       </div>
+      {/* With two chats or more, one quiet way in to running them together (P9). */}
+      {!coordinator && !project.archived && chats.rows.length >= 2 && (
+        <button
+          type="button"
+          className="project-text-action"
+          onClick={() =>
+            workspace?.newProjectChat?.(project.id, '', { coordinator: true })
+          }
+        >
+          Run them from one chat
+          <ChevronRight size={14} aria-hidden />
+        </button>
+      )}
       {chats.error ? (
         <p className="project-error" role="alert">
           {chats.error}{' '}

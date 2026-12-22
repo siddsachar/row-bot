@@ -313,6 +313,10 @@
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
+/* Under the Chats heading, the quiet Run them from one chat line (P9). */
+.project-chats > .project-text-action {
+  margin: 0 0 var(--space-2);
+}
 .project-section-head .input {
   max-width: 220px;
   min-height: 28px;
