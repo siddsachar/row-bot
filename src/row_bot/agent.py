@@ -8334,7 +8334,9 @@ def _platform_tool_call(request: Any, execute: Any, learning_turn: Any) -> Any:
     _note_media_tool_call(request.tool_call or {})
     from row_bot.tool_outputs import QUOTED_CONVERSATIONS_KEY, collect_quoted_conversations
     from row_bot.tools.approval_gate import NO_PERSON_REFUSAL, collect_activity, refused_for_nobody
-    with tool_attachment_scope() as caches, collect_activity() as decisions, collect_quoted_conversations() as quoted:
+    from row_bot.browser.model_view import collect_frames, keep_frames
+    with tool_attachment_scope() as caches, collect_activity() as decisions, collect_quoted_conversations() as quoted, \
+            collect_frames() as frames:
         try:
             result = execute(request)
         except BaseException as exc:
@@ -8356,6 +8358,8 @@ def _platform_tool_call(request: Any, execute: Any, learning_turn: Any) -> Any:
 
         # The conversation is found as read_tool_output finds it; the source decides its read-back fence.
         result = cap_tool_message(result, source=_tool_call_runtime_name(request.tool_call or {}))
+        if frames:  # What the call showed (watch_video) goes with this result only, never saved (W2).
+            keep_frames(get_current_thread_id(), str((request.tool_call or {}).get("id") or ""), frames)
         media: list[dict] = []
         media_failed = False
         if caches is not None:
