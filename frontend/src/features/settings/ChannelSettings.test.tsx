@@ -714,7 +714,7 @@ function telegramWithSwitch(on: boolean, help: string): ChannelPage {
   };
 }
 
-it('names the Telegram bot a saved token reaches, and links straight to @userinfobot for the user ID (T1)', async () => {
+it('names the Telegram bot a saved token reaches, and pairs the person’s account with no user-ID step (EC-T1)', async () => {
   const props = options();
   const [slack] = page.items;
   props.load.mockResolvedValue({
@@ -733,8 +733,7 @@ it('names the Telegram bot a saved token reaches, and links straight to @userinf
             key: 'user_id',
             label: 'Your Telegram user ID',
             field_type: 'text',
-            help_text:
-              'The number @userinfobot replies with. Only this account can talk to Row-Bot.',
+            help_text: '',
             configured: false,
             source: '',
             fingerprint: '',
@@ -748,11 +747,12 @@ it('names the Telegram bot a saved token reaches, and links straight to @userinf
   expect(
     await screen.findByText('Saved in your keychain · it’s @row_bot'),
   ).toBeVisible();
+  expect(screen.queryByRole('link', { name: /userinfobot/ })).toBeNull();
   expect(
-    screen.getByRole('link', { name: /Message @userinfobot/ }),
-  ).toHaveAttribute('href', 'https://t.me/userinfobot');
+    screen.getByText(/Optional: paste your Telegram user ID/),
+  ).toBeVisible();
   expect(
-    screen.getByText(/it replies with your user ID, a number/),
+    screen.getByRole('button', { name: 'Get pairing code for Telegram' }),
   ).toBeVisible();
 });
 

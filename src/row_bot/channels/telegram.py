@@ -6,12 +6,11 @@ Long-polling Telegram bot that bridges messages to the Row-Bot agent.
 Setup:
     1. Message @BotFather on Telegram → /newbot → copy the **Bot Token**
        (saving it asks Telegram's getMe once, and the field names the bot)
-    2. Message @userinfobot to get your **Telegram User ID**, a number
-    3. Enter both in Settings › Apps
+    2. Paste it in Settings › Apps, then get a pairing code there and send it to the bot (EC-T1)
 
-Required keys (stored via api_keys):
+Keys (stored via api_keys):
     TELEGRAM_BOT_TOKEN   – Bot token from @BotFather
-    TELEGRAM_USER_ID     – Your numeric Telegram user ID (access control)
+    TELEGRAM_USER_ID     – Optional: your numeric Telegram user ID, approved without pairing
 """
 
 from __future__ import annotations
@@ -47,6 +46,7 @@ from telegram.ext import (
 )
 
 from row_bot.brand import APP_DISPLAY_NAME
+from row_bot.channels import auth as ch_auth
 from row_bot.channels import commands as ch_commands
 from row_bot.channels import runtime as ch_runtime
 from row_bot.channels.agent_output import break_before_tool
@@ -191,9 +191,19 @@ def _get_allowed_user_id() -> int | None:
     return None
 
 
+def _owner_id() -> int | None:
+    """The person's own Telegram account, where Row-Bot's own messages go: the user ID set in Settings, else the
+    first account paired from Telegram (a private chat's ID is its user's)."""
+    allowed = _get_allowed_user_id()
+    if allowed is not None:
+        return allowed
+    paired = ch_auth.get_approved_users("telegram")
+    return int(paired[0]) if paired and paired[0].isdigit() else None
+
+
 def is_configured() -> bool:
-    """Return True if bot token and user ID are both set."""
-    return bool(_get_bot_token() and _get_allowed_user_id() is not None)
+    """Return True once the bot token is set: the person pairs from Telegram (or sets their user ID)."""
+    return bool(_get_bot_token())
 
 
 def is_running() -> bool:
@@ -205,12 +215,28 @@ def is_running() -> bool:
 # Access control
 # ──────────────────────────────────────────────────────────────────────
 def _is_authorised(update: Update) -> bool:
-    """Check whether the message sender is the authorised user."""
-    allowed = _get_allowed_user_id()
-    if allowed is None:
-        return False
+    """Check whether the sender is the person: the user ID set in Settings, or an account they paired."""
     user_id = update.effective_user.id if update.effective_user else None
-    return user_id == allowed
+    if user_id is None:
+        return False
+    return user_id == _get_allowed_user_id() or ch_auth.is_user_approved("telegram", str(user_id))
+
+
+async def _pair_or_refuse(update: Update) -> None:
+    """A message from someone not approved: in a private chat a pairing code from Settings approves them;
+    anything else is refused. A group never pairs (everyone there would see the code)."""
+    message = update.message
+    if message is None:
+        return
+    text = (message.text or "").strip()
+    private = getattr(update.effective_chat, "type", "") == "private"
+    if private and text and ch_auth.verify_pairing_code("telegram", str(update.effective_user.id), text):
+        await message.reply_text(f"✅ Paired. You can now chat with {APP_DISPLAY_NAME}.")
+        return
+    await message.reply_text(
+        f"🔒 Not authorised. Get a pairing code in {APP_DISPLAY_NAME} › Settings › Apps › Telegram and send it "
+        "here." if private else "🔒 Not authorised."
+    )
 
 
 # ──────────────────────────────────────────────────────────────────────
@@ -990,10 +1016,7 @@ def _extract_interrupt_ids(data) -> list[str] | None:
 async def _cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Handle /start command."""
     if not _is_authorised(update):
-        await update.message.reply_text(
-            f"⛔ Unauthorised. Your user ID is {update.effective_user.id}. "
-            f"Add this ID in {APP_DISPLAY_NAME} → Settings › Apps to authorise."
-        )
+        await _pair_or_refuse(update)
         return
     await _send_html(
         update.message,
@@ -1277,7 +1300,7 @@ async def _cmd_status(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
     await update.message.reply_text(
         f"✅ Row-Bot Telegram bot is running.\n"
         f"🔧 {enabled_count} tools enabled.\n"
-        f"👤 Authorised user: {_get_allowed_user_id()}"
+        f"👤 Authorised user: {_owner_id()}"
     )
 
 
@@ -1929,9 +1952,7 @@ async def _send_voice_reply(chat, answer: str, *, message_thread_id: int | None 
 async def _handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Handle incoming text messages — route to agent."""
     if not _is_authorised(update):
-        await update.message.reply_text(
-            f"⛔ Unauthorised. Your user ID is {update.effective_user.id}."
-        )
+        await _pair_or_refuse(update)
         return
 
     from row_bot.channels.base import record_activity
@@ -2422,9 +2443,7 @@ async def _single_attachment_turn(
 async def _handle_voice(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Handle incoming voice notes / audio — transcribe and route to agent."""
     if not _is_authorised(update):
-        await update.message.reply_text(
-            f"⛔ Unauthorised. Your user ID is {update.effective_user.id}."
-        )
+        await _pair_or_refuse(update)
         return
 
     voice = update.message.voice or update.message.audio
@@ -2491,9 +2510,7 @@ async def _handle_voice(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
 async def _handle_photo(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Handle incoming photos — analyse via vision and route to agent."""
     if not _is_authorised(update):
-        await update.message.reply_text(
-            f"⛔ Unauthorised. Your user ID is {update.effective_user.id}."
-        )
+        await _pair_or_refuse(update)
         return
 
     photos = update.message.photo
@@ -2532,9 +2549,7 @@ async def _handle_photo(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
 async def _handle_document(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Handle incoming documents/files — save to inbox, extract text, and route to agent."""
     if not _is_authorised(update):
-        await update.message.reply_text(
-            f"⛔ Unauthorised. Your user ID is {update.effective_user.id}."
-        )
+        await _pair_or_refuse(update)
         return
 
     doc = update.message.document
@@ -2845,8 +2860,8 @@ def _update_approval_msg(message_id: int, status: str,
     source_txt = f" (from {source})" if source else ""
 
     async def _edit():
-        from row_bot.channels.telegram import _get_allowed_user_id
-        chat_id = _get_allowed_user_id()
+        from row_bot.channels.telegram import _owner_id
+        chat_id = _owner_id()
         if chat_id is None:
             return
         try:
@@ -2956,9 +2971,8 @@ class TelegramChannel(Channel):
             "### Quick Setup\n"
             "1. Message [@BotFather](https://t.me/BotFather) → `/newbot`\n"
             "2. Copy the **Bot Token** and paste it: Row-Bot checks it with Telegram and names the bot\n"
-            "3. Message [@userinfobot](https://t.me/userinfobot): it replies with your **User ID**, a number\n"
-            "4. Paste it, so the bot answers only you\n"
-            "5. Click **Connect Telegram**"
+            "3. Click **Connect Telegram**\n"
+            "4. Choose **Get pairing code** and send the code to your bot, so it answers only you"
         )
 
     @property
@@ -2994,7 +3008,8 @@ class TelegramChannel(Channel):
                 field_type="text",
                 storage="env",
                 env_key="TELEGRAM_USER_ID",
-                help_text="The number @userinfobot replies with. Only this account can talk to Row-Bot.",
+                # No helper: the connect guide's step says it is optional, instead of pairing.
+                help_text="",
             ),
             voice_replies.voice_replies_field(),
         ]
@@ -3011,9 +3026,7 @@ class TelegramChannel(Channel):
                 )
             return check_bot_token(value)
         if key == "user_id" and not (value.isdigit() and len(value) <= 20):
-            raise ChannelSecretRejected(
-                "Your user ID is a number, like 123456789. Message @userinfobot and it replies with yours."
-            )
+            raise ChannelSecretRejected("Your user ID is a number, like 123456789.")
         return None
 
     async def start(self) -> bool:
@@ -3029,9 +3042,9 @@ class TelegramChannel(Channel):
         return is_running()
 
     def get_default_target(self) -> int:
-        uid = _get_allowed_user_id()
+        uid = _owner_id()
         if uid is None:
-            raise RuntimeError("TELEGRAM_USER_ID is not configured")
+            raise RuntimeError("No Telegram account yet: pair from Telegram or set TELEGRAM_USER_ID")
         return uid
 
     def send_message(self, target: str | int, text: str) -> None:

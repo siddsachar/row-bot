@@ -85,8 +85,7 @@ export const CHANNEL_GUIDES: Record<string, GuideStep[]> = {
       field: 'bot_token',
     },
     {
-      text: 'Message @userinfobot: it replies with your user ID, a number. Paste it here, so the bot answers only you.',
-      link: { href: 'https://t.me/userinfobot', label: 'Message @userinfobot' },
+      text: 'Optional: paste your Telegram user ID so Row-Bot knows it is you without pairing.',
       field: 'user_id',
     },
   ],
