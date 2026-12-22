@@ -65,6 +65,8 @@ function page(
   prepare: (controller: ReturnType<typeof fake>) => void = () => undefined,
   /** The desktop app on the computer Row-Bot runs on, or another device. */
   here = true,
+  /** Where the page opens: an app's page may send ?sign_in=1. */
+  at = '/settings/accounts',
 ) {
   const controller = fake({ ...snapshot, ...access }, here);
   prepare(controller);
@@ -85,7 +87,7 @@ function page(
         platform: {} as ClientPlatform,
       }}
     >
-      <MemoryRouter>
+      <MemoryRouter initialEntries={[at]}>
         <OverlayProvider>
           <AccountsSnapshotPanel
             snapshot={accounts(github)}
@@ -331,6 +333,41 @@ it('signs in with GitHub with a code, the CLI and a token folded away', async ()
     expect.objectContaining({ action: 'start' }),
   );
   expect(controller.githubAccessCommand).not.toHaveBeenCalled();
+});
+
+it('starts Sign in with GitHub once when the app page sends the person here', async () => {
+  const { controller } = page(
+    {},
+    {},
+    withSignIn(),
+    true,
+    '/settings/accounts?sign_in=1',
+  );
+  // One press on GitHub's app page: the code shows here, no second button.
+  expect(await screen.findByText('WDJB-MJHT')).toBeVisible();
+  expect(controller.accountAuthCommand).toHaveBeenCalledTimes(1);
+  expect(controller.accountAuthCommand).toHaveBeenCalledWith(
+    'github',
+    expect.objectContaining({ action: 'start' }),
+  );
+});
+
+it('says GitHub gave no code in GitHub’s words, never Outlook’s app setting', async () => {
+  const { controller } = page({}, {}, withSignIn());
+  controller.accountAuthCommand.mockRejectedValueOnce({
+    code: 'account_device_code_unavailable',
+    status: 409,
+  });
+  fireEvent.click(
+    await screen.findByRole('button', { name: 'Sign in with GitHub' }),
+  );
+  expect(
+    await screen.findByText(
+      /GitHub didn’t give a sign-in code\. Check your connection/,
+    ),
+  ).toBeVisible();
+  for (const alert of screen.queryAllByRole('alert'))
+    expect(alert.textContent).not.toMatch(/public client flows/);
 });
 
 it('says who signed in with GitHub and removes only that sign-in', async () => {

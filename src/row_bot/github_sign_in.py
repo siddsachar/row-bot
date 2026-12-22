@@ -89,9 +89,14 @@ def _refused(answer: dict) -> SignInError:
 
 
 def device_start(found: dict, http: Any) -> DeviceCode:
-    """Ask GitHub for a code to enter at github.com/login/device."""
-    response = http.post(DEVICE_URL, data={"client_id": found["client_id"], "scope": " ".join(SCOPES)},
-                         headers={"Accept": "application/json"})
+    """Ask GitHub for a code to enter at github.com/login/device. GitHub out of reach is no code, said as such."""
+    import httpx
+
+    try:
+        response = http.post(DEVICE_URL, data={"client_id": found["client_id"], "scope": " ".join(SCOPES)},
+                             headers={"Accept": "application/json"})
+    except (httpx.HTTPError, OSError):
+        raise SignInError("failed") from None
     answer = _answer(response)
     if response.status_code != 200 or "error" in answer:
         raise _refused(answer)

@@ -206,6 +206,18 @@ def test_a_sign_in_made_with_another_app_is_not_used(github, monkeypatch):
     assert github_account.resolve_github_token(include_cli=False).source == ""
 
 
+def test_github_out_of_reach_is_no_code_said_as_such_and_starts_nothing(github, monkeypatch):
+    """Offline, Sign in with GitHub answers "no code", never an internal error, and leaves no sign-in half started."""
+    def unreachable(request):
+        raise httpx.ConnectError("refused", request=request)
+
+    monkeypatch.setattr(github_sign_in, "_http", lambda: httpx.Client(transport=httpx.MockTransport(unreachable)))
+    with pytest.raises(ClientPlatformError) as raised:
+        _send("start")
+    assert raised.value.code == "account_device_code_unavailable"
+    assert not owner._JOBS and not owner._ACTIVE
+
+
 def test_github_refusing_row_bots_app_says_what_else_works(github, monkeypatch):
     github.start_error = "device_flow_disabled"
     with pytest.raises(ClientPlatformError) as raised:

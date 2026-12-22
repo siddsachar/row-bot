@@ -318,7 +318,12 @@ export function useAccountAuth(
         sessionStorage.removeItem(pendingKey(account));
         setPending('');
       }
-      setError(issue.message);
+      // The shared wording is Outlook's (its app setting): GitHub's code comes from Row-Bot's own app.
+      setError(
+        account === 'github' && issue.code === 'account_device_code_unavailable'
+          ? 'GitHub didn’t give a sign-in code. Check your connection and try again, or use a token or the GitHub CLI.'
+          : issue.message,
+      );
     } finally {
       active.current = false;
       setBusy(false);

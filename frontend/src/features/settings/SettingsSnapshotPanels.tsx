@@ -1,5 +1,5 @@
 import { BrowserSites } from '../browser/BrowserSites';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Activity,
   AlertTriangle,
@@ -5415,6 +5415,22 @@ function GitHubAccount({
     ),
   };
   const signedInHere = source === 'github_sign_in';
+  // Sign in with GitHub on the app's page (GH1) lands here and starts it: one press, then GitHub's code.
+  const [params, setParams] = useSearchParams();
+  const asked = params.get('sign_in') === '1';
+  const startedHere = useRef(false);
+  useEffect(() => {
+    if (!asked || startedHere.current || !auth?.snapshot) return;
+    startedHere.current = true;
+    setParams(
+      (now) => {
+        now.delete('sign_in');
+        return now;
+      },
+      { replace: true },
+    );
+    if (withCode && !signedIn(state) && !auth.locked) auth.start();
+  }, [asked, auth, withCode, state, setParams]);
   return (
     <AccountRow
       anchor="github"
