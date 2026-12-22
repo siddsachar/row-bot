@@ -800,9 +800,14 @@ def test_in_a_sandbox_a_run_delivers_to_its_made_up_outbox_and_says_which_file(
     assert data.decode("utf-8") == written and metadata["mime_type"] == "text/markdown"
     # Telegram, set up here, is the Telegram outbox there too: its file says so, as a model reads it (F5).
     assert any("telegram-outbox" in item["result"] for item in actions), actions
-    # So is a workflow's older single delivery target ("Every morning at 8, a reminder on Telegram").
-    status, said = real_delivery({"name": "Drink water", "delivery_channel": "telegram"}, "Drink some water.")
-    assert status == "delivered" and "telegram-outbox-drink-water" in said, said
+    # So is a workflow's single delivery target ("Every morning at 8, a reminder on Telegram"); the outbox itself
+    # needs no one to address, where qwen was refused for want of a chat id.
+    for channel in ("telegram", "outbox-telegram"):
+        reminder = workflows.create_task("Drink water", prompts=["Drink some water."], delivery_channel=channel,
+                                         delivery_target="owner" if channel == "telegram" else None,
+                                         apply_default_skills=False)
+        status, said = real_delivery(workflows.get_task(reminder), "Drink some water.")
+        assert status == "delivered" and "telegram-outbox-drink-water" in said, said
     assert real.messages == []
 
 
