@@ -42,17 +42,32 @@ def test_the_client_starts_a_session_of_its_own_and_never_changes_cuas_config(de
 def test_environment_disables_update_check_without_embedded_or_parent_liveness_state() -> None:
     env = build_cua_environment("session", {
         "HOME": "/home/test", "SECRET": "no", "CUA_DRIVER_EMBEDDED": "1", "CUA_DRIVER_PARENT_LIVENESS_STDIN": "1",
-        "CUA_DRIVER_HOST_BUNDLE_ID": "invented.host", "CUA_DRIVER_RS_TELEMETRY_ENABLED": "0",
+        "CUA_DRIVER_HOST_BUNDLE_ID": "invented.host", "CUA_DRIVER_RS_TELEMETRY_DEBUG": "1",
     })
     assert env["CUA_DRIVER_RS_UPDATE_CHECK"] == "0"
     for name in ("CUA_DRIVER_EMBEDDED", "CUA_DRIVER_PARENT_LIVENESS_STDIN", "CUA_DRIVER_HOST_BUNDLE_ID",
-                 "CUA_DRIVER_RS_TELEMETRY_ENABLED", "SECRET"):
+                 "CUA_DRIVER_RS_TELEMETRY_DEBUG", "SECRET"):
         assert name not in env
+
+
+@pytest.mark.parametrize("own", [
+    {},
+    {"CUA_DRIVER_RS_TELEMETRY_ENABLED": "true", "DO_NOT_TRACK": "0", "CUA_DRIVER_RS_UPDATE_CHECK": "1"},
+    {"CUA_DRIVER_RS_TELEMETRY_ENABLED": "1", "DO_NOT_TRACK": "", "CUA_TELEMETRY_ENABLED": "true"},
+    {"CUA_TELEMETRY": "1"},
+])
+def test_cuas_telemetry_is_always_off_whatever_the_persons_own_environment_says(own) -> None:
+    env = build_cua_environment("session", {"HOME": "/home/test", **own})
+    assert env["CUA_DRIVER_RS_TELEMETRY_ENABLED"] == "false"
+    assert env["DO_NOT_TRACK"] == "1"
+    assert env["CUA_DRIVER_RS_UPDATE_CHECK"] == "0"
+    assert "CUA_TELEMETRY_ENABLED" not in env and "CUA_TELEMETRY" not in env
 
 
 @pytest.mark.parametrize(("system", "expected_args"), [("Windows", ["mcp"]), ("Darwin", ["mcp", "--direct"])])
 def test_private_transport_uses_exact_platform_launch_profile(tmp_path, monkeypatch, system, expected_args) -> None:
     monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("CUA_DRIVER_RS_TELEMETRY_ENABLED", "true")
     acknowledge_disclosure()
     created: list[dict] = []
 
@@ -79,13 +94,14 @@ def test_private_transport_uses_exact_platform_launch_profile(tmp_path, monkeypa
     [made] = created
     assert made["command"].endswith("reviewed-cua") and made["args"] == expected_args
     assert made["env"]["CUA_DRIVER_RS_UPDATE_CHECK"] == "0"
+    assert made["env"]["CUA_DRIVER_RS_TELEMETRY_ENABLED"] == "false" and made["env"]["DO_NOT_TRACK"] == "1"
 
 
 def test_no_process_opens_before_the_notice_is_accepted(tmp_path, monkeypatch) -> None:
     monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path))
     cancel_disclosure()
     desktop = FakeDesktop(windows=desktop_windows())
-    with pytest.raises(PermissionError, match="disclosure"):
+    with pytest.raises(PermissionError, match="notice must be accepted"):
         _client(desktop).call("list_windows", {})
     assert desktop.opened is False and desktop.calls == []
 

@@ -3800,10 +3800,9 @@ export function ComputerUseSetup({
         {step === 'accept' && (
           <>
             <p className="settings-help">
-              Computer use runs on the open-source Cua Driver. Cua's own
-              telemetry sends it pseudonymous usage analytics, never your
-              prompts, typing, screenshots, app names, URLs or files. It is
-              Cua's telemetry, not Row-Bot's.
+              Computer use runs on the open-source Cua Driver. Row-Bot switches
+              off Cua's own usage reporting, so Cua sends nothing about how you
+              use it.
             </p>
             <Disclosure
               summary="Read the full notice"
@@ -3814,11 +3813,11 @@ export function ComputerUseSetup({
             <ReviewedSettingsAction
               mutation={mutation}
               field="computer_use.disclosure_acknowledged"
-              label="Accept Cua Driver telemetry notice"
+              label="Accept the Cua Driver notice"
               text="Accept"
               icon={<Check size={16} aria-hidden />}
               variant="primary"
-              description="Accepts the reviewed Cua Driver telemetry notice."
+              description="Accepts the Cua Driver notice."
               presentation="button"
             />
           </>

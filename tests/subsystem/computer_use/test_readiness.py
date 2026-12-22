@@ -87,21 +87,17 @@ def test_old_notice_acknowledgement_requires_consent_again(tmp_path, monkeypatch
     assert readiness(enabled=True).code is ReadinessCode.DISCLOSURE_REQUIRED
 
 
-def test_notice_describes_expanded_0200_telemetry_and_exclusions() -> None:
+def test_notice_says_row_bot_switches_cuas_telemetry_off() -> None:
     lowered = DISCLOSURE_TEXT.casefold()
     for expected in (
-        "process-session",
-        "tool/operation",
-        "duration bucket",
-        "aggregate session",
-        "window/desktop modality",
-        "permission-gate",
-        "tool arguments or results",
-        "accessibility trees",
-        "raw errors",
-        "not row-bot telemetry",
+        "on by default upstream",
+        "row-bot switches it off every time it starts cua",
+        "whatever your own environment or cua's settings say",
+        "cua sends no usage data",
+        "update check",
     ):
         assert expected in lowered
+    assert "posthog" not in lowered
 
 
 def test_linux_is_unavailable_without_import_or_process_failure(tmp_path, monkeypatch) -> None:
@@ -140,9 +136,15 @@ def test_verified_system_override_must_match_exact_reviewed_version(tmp_path, mo
         returncode = 0
         stdout = "cua-driver 0.20.0"
         stderr = ""
-    monkeypatch.setattr(readiness_module.subprocess, "run", lambda *_args, **_kwargs: _Completed())
+    monkeypatch.setenv("CUA_DRIVER_RS_TELEMETRY_ENABLED", "true")
+    started: list[dict] = []
+    monkeypatch.setattr(readiness_module.subprocess, "run",
+                        lambda *_args, **kwargs: started.append(kwargs) or _Completed())
     assert verify_system_cua().code is ReadinessCode.READY
     assert readiness(enabled=True).code is ReadinessCode.DEGRADED
+    # Even the version check of the person's own Cua runs with Cua's telemetry off.
+    [check] = started
+    assert check["env"]["CUA_DRIVER_RS_TELEMETRY_ENABLED"] == "false" and check["env"]["DO_NOT_TRACK"] == "1"
 
 
 def test_successful_system_diagnostics_do_not_require_calculator_test(tmp_path, monkeypatch) -> None:
