@@ -3787,6 +3787,8 @@ class ChannelFieldStatus(WireModel):
     # What the service said a saved secret reaches ("@row_bot in Acme"), checked when it was saved (S1).
     checked_as: str | None = Field(default=None, max_length=200)
     checked_link: str | None = Field(default=None, max_length=2000)
+    # Values a checked secret offers this field to pick from instead of typing (SMS1: the Twilio account's numbers).
+    choices: list[Annotated[str, Field(max_length=64)]] | None = Field(default=None, max_length=50)
     externally_managed: bool
     writable: bool
     # A switch's current value (field_type "toggle" only); other fields never show theirs.

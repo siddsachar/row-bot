@@ -320,6 +320,112 @@ it('builds Discord’s invite from the saved token, and says how to fix a refuse
   expect(note.closest('p')).toHaveAttribute('data-tone', 'danger');
 });
 
+function sms(numbers: string[] | null) {
+  const field = (key: string, label: string, configured: boolean) => ({
+    ...page.items[0].fields[0],
+    key,
+    label,
+    help_text: '',
+    configured,
+  });
+  return {
+    ...page,
+    items: [
+      {
+        ...page.items[0],
+        channel_id: 'sms',
+        display_name: 'SMS',
+        configured: false,
+        fields: [
+          field('account_sid', 'Account SID', numbers !== null),
+          field('auth_token', 'Auth token', numbers !== null),
+          {
+            ...field('phone_number', 'Twilio phone number', false),
+            field_type: 'text' as const,
+            choices: numbers,
+          },
+          {
+            ...field('user_phone', 'Your phone number', false),
+            field_type: 'text' as const,
+          },
+        ],
+        availability: {
+          ...page.items[0].availability,
+          lifecycle: 'configuration_required' as const,
+        },
+      },
+    ],
+  };
+}
+
+it('finds the Twilio account’s numbers from the SID and token, then picks one instead of typing it (SMS1)', async () => {
+  const props = options();
+  props.load
+    .mockResolvedValueOnce(sms(null))
+    .mockResolvedValue(sms(['+14155550123', '+447700900123']));
+  render(<ChannelSettings {...props} />);
+  fireEvent.click(
+    (await screen.findByLabelText('SMS channel')).querySelector('summary')!,
+  );
+  // Nothing entered yet: nothing to find the numbers with, and the number can still be typed.
+  expect(
+    screen.queryByRole('button', { name: 'Find my Twilio numbers' }),
+  ).toBeNull();
+  expect(screen.getByLabelText(/^Twilio phone number/)).toHaveAttribute(
+    'type',
+    'text',
+  );
+  fireEvent.change(screen.getByLabelText(/^Account SID/), {
+    target: { value: 'private-sid' },
+  });
+  fireEvent.change(screen.getByLabelText(/^Auth token/), {
+    target: { value: 'private-token' },
+  });
+  fireEvent.change(screen.getByLabelText(/^Your phone number/), {
+    target: { value: '+15550001111' },
+  });
+  fireEvent.click(
+    screen.getByRole('button', { name: 'Find my Twilio numbers' }),
+  );
+  // It saves only the SID and token: not the person's own number, and it doesn't start.
+  await waitFor(() => expect(props.execute).toHaveBeenCalledTimes(2));
+  expect(props.review.mock.calls.map(([payload]) => payload)).toEqual([
+    expect.objectContaining({
+      operation: 'configure',
+      field_key: 'account_sid',
+    }),
+    expect.objectContaining({
+      operation: 'configure',
+      field_key: 'auth_token',
+    }),
+  ]);
+  const number = await screen.findByRole('combobox', {
+    name: /^Twilio phone number/,
+  });
+  expect(
+    within(number)
+      .getAllByRole('option')
+      .map((option) => option.textContent),
+  ).toEqual(['Choose one', '+14155550123', '+447700900123']);
+  expect(
+    screen.queryByRole('button', { name: 'Find my Twilio numbers' }),
+  ).toBeNull();
+  fireEvent.change(number, { target: { value: '+447700900123' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Connect SMS' }));
+  await waitFor(() => expect(props.execute).toHaveBeenCalledTimes(4));
+  expect(props.review.mock.calls.slice(2).map(([payload]) => payload)).toEqual([
+    expect.objectContaining({
+      operation: 'configure',
+      field_key: 'phone_number',
+      value: '+447700900123',
+    }),
+    expect.objectContaining({
+      operation: 'configure',
+      field_key: 'user_phone',
+    }),
+  ]);
+});
+
 it('connects in one click: saves the write-only token, then starts (audit #3)', async () => {
   const props = options();
   render(<ChannelSettings {...props} />);
