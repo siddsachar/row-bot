@@ -71,7 +71,7 @@ get_current_weather: 418
 get_system_info: 506
 get_weather_forecast: 539
 goal_status: 226
-goal_update: 1008
+goal_update: 1122
 link_memories: 578
 list_conversations: 280
 list_memories: 453
@@ -139,4 +139,4 @@ workspace_read_file: 630
 workspace_write_file: 680
 youtube_search: 660
 youtube_transcript: 725
-TOTAL (141 tools): 99967
+TOTAL (141 tools): 100081
