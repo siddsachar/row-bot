@@ -144,6 +144,11 @@ def _stop_turn(thread_id: str) -> None:
     client_platform_service.stop_conversation(thread_id)
 
 
+# How Cua says a read ran out of time: 0.20's "timed out after 4s", 0.64's "timeout budget ran out" for the controls
+# and "did not finish within 4s" for the picture.
+_TIMED_OUT = ("timed out", "timeout budget", "did not finish within")
+
+
 @dataclass
 class _Session:
     thread_id: str
@@ -191,6 +196,9 @@ class _Session:
     front_told: bool = False
     # Apps whose windows couldn't be read because they don't respond: how often in a row, and when last.
     frozen: dict[int, tuple[int, float]] = field(default_factory=dict)
+    # Apps that stopped responding right after Row-Bot read them, and the turn that did: left alone until the
+    # person's next message (Paint with its colour picker open froze for good on a read, 22 Dec).
+    left_frozen: dict[int, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -1289,7 +1297,11 @@ class ComputerUseService:
             "pid": current.pid, "window_id": current.window_id, "include_screenshot": True,
             "max_elements": 1500 if controls else 1, "max_depth": 25 if controls else 1,
         })
-        if response.is_error and "timed out" in response.text.casefold():
+        if not self._real_input.answers(current.window_id):
+            # It answered just before the read and doesn't now: the read left it stuck, in Cua 0.20 and 0.64
+            # alike. Nothing more goes to it this turn, and the person is told what to do.
+            raise self._left_frozen(session, current)
+        if response.is_error and any(words in response.text.casefold() for words in _TIMED_OUT):
             raise self._not_responding(session, current)
         if response.is_error or response.image_bytes is None:
             raise ComputerError(f"Row-Bot couldn't take a picture of {current.shown}.", code="no_picture",
@@ -1331,6 +1343,8 @@ class ComputerUseService:
         no answer stays with the app, and the next ones pile up behind it. *ours*: the small live picture, which
         nobody waits for."""
 
+        if session.left_frozen.get(window.pid) == session.generation_id:
+            raise self._left_frozen(session, window)
         tries, last = session.frozen.get(window.pid, (0, 0.0))
         if tries >= 2 and self._clock() - last < self.FROZEN_SECONDS:
             raise self._not_responding(session, window, again=False)
@@ -1341,6 +1355,19 @@ class ComputerUseService:
             if self._clock() >= until:
                 raise self._not_responding(session, window)
             self._pause(0.25, "answer")
+
+    def _left_frozen(self, session: _Session, window: Window) -> ComputerError:
+        """The app stopped responding as Row-Bot read it: stop at once, and the person hears it in plain words."""
+
+        session.left_frozen[window.pid] = session.generation_id
+        app = window.shown
+        return ComputerError(
+            f"{app} stopped responding while Row-Bot was looking at it, so Row-Bot has stopped and won't touch it "
+            "again unless the person asks.", code="not_responding",
+            fix=(f'Stop here and tell the person: "{app} stopped responding while I was looking at it. I\'ve stopped '
+                 f"and won't touch {app} again unless you ask. Give it a minute; if it stays frozen, close {app} "
+                 f'from the taskbar (anything unsaved in it may be lost)." Don\'t try it again or look at the '
+                 "screen another way."))
 
     def _not_responding(self, session: _Session, window: Window, *, again: bool = True) -> ComputerError:
         """Paint froze, was called minimized, and the model went on trying for two minutes (18 Dec)."""
