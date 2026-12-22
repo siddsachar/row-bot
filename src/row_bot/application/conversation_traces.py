@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Any, Literal, Mapping
 
 
 TraceStatus = Literal[
@@ -344,10 +344,16 @@ def _identifier(
     return clean
 
 
-def canonical_tool_name(name: Any) -> str:
+# A web_search of one source reads as that source's search did ("Searched Wikipedia", tools audit WP3).
+_SEARCH_SOURCES = {"wikipedia": "wikipedia", "arxiv": "arxiv", "youtube": "youtube_search"}
+
+
+def canonical_tool_name(name: Any, args: Any = None) -> str:
     """Return the bounded canonical display name shared by both clients."""
 
     clean = _clean_text(name, MAX_TOOL_NAME_CHARS, fallback="tool")
+    if clean == "web_search" and isinstance(args, Mapping):
+        return _SEARCH_SOURCES.get(str(args.get("source") or ""), clean)
     if clean.startswith("browser_"):
         return clean.replace("browser_", "Browser ").replace("_", " ").title()
     if clean in {"computer", "computer_use"}:  # computer_use: the tool's name before 5.3
@@ -950,6 +956,7 @@ def build_trace_item(
     safe_input: str = "",
     app: dict | None = None,
     media_prompt: str = "",
+    args: Any = None,
 ) -> TraceItem:
     """Build one bounded item while retaining caller-owned identity/order."""
 
@@ -957,7 +964,7 @@ def build_trace_item(
         raise ValueError("call_order_invalid")
     if type(group_order) is not int or group_order < 0:
         raise ValueError("group_order_invalid")
-    canonical = canonical_tool_name(tool_name)
+    canonical = canonical_tool_name(tool_name, args)
     group_name, group_kind = canonical_group(canonical)
     specialization = None if pending else specialize_tool_result(result, media_prompt)
     corrected = specialization is not None and specialization.kind == "request_corrected"
@@ -1254,6 +1261,7 @@ def project_assistant_row_traces(
                 "tool_name": name,
                 "app": app_of_tool(raw_call.get("name"), raw_call.get("args"), known_apps, words=True),
                 "safe_input": safe_tool_input(raw_call.get("args")),
+                "args": raw_call.get("args"),
                 "media_prompt": media_prompt(raw_name, raw_call.get("media_prompt")),
                 "parent_id": parent_id,
                 "parent_output_index": len(output) - 1,
@@ -1319,6 +1327,7 @@ def project_assistant_row_traces(
                     safe_input=call["safe_input"],
                     app=call["app"],
                     media_prompt=call["media_prompt"],
+                    args=call["args"],
                 )
             )
         parent_index = int(projected_calls[0]["parent_output_index"])

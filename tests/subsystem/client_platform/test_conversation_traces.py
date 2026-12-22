@@ -717,3 +717,22 @@ def test_a_step_says_it_scripts_a_mac_app_and_never_the_command() -> None:
     assert safe_tool_call_args(script) == {"scripts_app": True}
     assert safe_tool_input(safe_tool_call_args(script)) == '{"scripts_app":true}'  # The agent cleans it first.
     assert safe_tool_call_args({"command": "sleep 60", "scripts_app": "secret"}) == {}
+
+
+@pytest.mark.parametrize(("args", "shown"), [
+    ({"query": "Ada Lovelace", "source": "wikipedia"}, "wikipedia"),
+    ({"query": "transformers", "source": "arxiv"}, "arxiv"),
+    ({"query": "sourdough", "source": "youtube"}, "youtube_search"),
+    ({"query": "rain in Leeds", "source": "web"}, "web_search"),
+    ({"query": "rain in Leeds"}, "web_search"),
+])
+def test_a_search_of_one_source_reads_as_that_sources_search(args, shown):
+    """Tools audit WP3: one web_search replaced four; its step still says "Searched Wikipedia" where it did."""
+    rows = project_assistant_row_traces([
+        {"row": {"id": "assistant:checkpoint:s", "message_id": "s", "role": "assistant", "blocks": []},
+         "tool_calls": [{"id": "call-s", "name": "web_search", "args": args}]},
+        {"row": {"id": "tool:checkpoint:s", "message_id": "s-result", "role": "tool",
+                 "tool_call_id": "call-s", "blocks": [{"type": "text", "text": "[1] Result"}]}},
+    ])
+
+    assert rows[0]["traces"][0]["items"][0]["canonical_name"] == shown

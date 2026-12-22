@@ -2537,6 +2537,7 @@ class ClientPlatformService:
                 external_outcome=str(getter("external_outcome") or ""),
                 content_ref=result_message_id if kind == "tool_done" else "",
                 safe_input=safe_input,
+                args=getter("args"),
                 app=app,
                 media_prompt=prompt,
             )

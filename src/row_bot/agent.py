@@ -6538,7 +6538,10 @@ def _collect_agent_tool_candidates(
         except Exception as exc:
             logger.debug("Channel tool injection skipped: %s", exc)
 
-    return eager_core, external, destructive_names
+    from row_bot.tools.web_search_family import merge as merge_web_search
+
+    # The search sources the person keeps on are one web_search for the model (tools audit WP3).
+    return merge_web_search(eager_core), external, destructive_names
 
 
 # Small windows (F11): a first local turn on a 64k model spent half its window on tool schemas and guides.
@@ -8418,8 +8421,15 @@ def _platform_tool_call(request: Any, execute: Any, learning_turn: Any) -> Any:
         name = str((request.tool_call or {}).get("name") or "")
         target = _current_on_demand_tools_var.get().get(name)
         renamed = _current_renamed_tools_var.get().get(name)
-        if target is not None or renamed is not None:
-            request = request.override(tool=target[1] if target is not None else renamed)
+        if target is not None:
+            request = request.override(tool=target[1])
+        elif renamed is not None:
+            # An old name runs its new tool, with what the old name meant (tools audit WP3).
+            from row_bot.tools.tool_names import PRESET
+
+            call = dict(request.tool_call or {})
+            args = {**PRESET.get(name, {}), **dict(call.get("args") or {})}
+            request = request.override(tool=renamed, tool_call={**call, "args": args})
     if getattr(request, "tool", None) is None:
         # A name the model made up runs nothing; the reply names the nearest tool it has (tools audit WP1).
         return _unknown_tool_message(request.tool_call or {})

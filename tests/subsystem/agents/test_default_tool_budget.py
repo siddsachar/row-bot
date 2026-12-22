@@ -37,8 +37,10 @@ pytestmark = pytest.mark.subsystem
 # bound once their state exists (a helper's status and wait while it runs, a page's update and read, a process's
 # check and stop, the waits' list and stop); a file's copy and move stay on demand. Lowered to 34,808 (22 Dec
 # 2026, 5.6, WP8): Row-Bot's own tools are sent without defaults that only say "not given" ("", 0, false or
-# [], where sending it is the same as leaving the field out), measured as sent (provider_tool).
-BUDGET = 34_808
+# [], where sending it is the same as leaving the field out), measured as sent (provider_tool). Raised to 34,950
+# (22 Dec 2026, 5.6, tools audit WP3), +142: one web_search(query, source) is bound where duckduckgo was, and
+# wikipedia, arxiv and youtube_search (on demand, 1,894 characters) are its sources.
+BUDGET = 34_950
 SNAPSHOT = Path(__file__).resolve().parents[2] / "snapshots" / "tools" / "plain_chat_tool_set.txt"
 OPTIONAL_DEFAULT_MODULES = ("row_bot.tools.developer_tool", "row_bot.tools.chart_tool", "row_bot.tools.browser_tool")
 MODEL = "anthropic:claude-test"

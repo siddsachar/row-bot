@@ -21,8 +21,12 @@ _SAME = {
     "files": "file", "dir": "folder", "directory": "folder",
 }
 _CLOSE_ENOUGH = 0.5
-# Old names still accepted: each runs the tool under its new name.
-RENAMED = {"workspace_file_delete": "workspace_delete_file"}
+# Old names still accepted: each runs the tool under its new name, with the arguments PRESET gives it (a merged
+# tool's old name says which part it was: wikipedia is web_search with source="wikipedia", tools audit WP3).
+RENAMED = {"workspace_file_delete": "workspace_delete_file",
+           "duckduckgo": "web_search", "wikipedia": "web_search", "arxiv": "web_search", "youtube_search": "web_search"}
+PRESET = {"duckduckgo": {"source": "web"}, "wikipedia": {"source": "wikipedia"}, "arxiv": {"source": "arxiv"},
+          "youtube_search": {"source": "youtube"}}
 
 
 def _words(name: str) -> set[str]:
