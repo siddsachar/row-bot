@@ -1260,7 +1260,14 @@ class ComputerUseService:
         if reason:
             raise ComputerError(reason, code="not_allowed")
         self._allow(session, browser, opening=True, address=address)
-        return self._launch(session, browser, {"name": browser, "urls": [address]})
+        # The system's own handler, as a link opens: a new tab in the browser's last window, or its first window.
+        # Cua's launch_app with urls answered with a launcher's pid on Windows, and Edge put the page in a tab of
+        # an open window and opened a blank window too, which Row-Bot then picked (5.6 suite run, 21 Dec).
+        before = {window.window_id: window.title for window in self.windows(session)}
+        if not self._real_input.open_uri(address):
+            raise ComputerError(f"Row-Bot couldn't open the address in {browser}.", code="no_app",
+                                fix=f"Open {browser} with open_app, then type the address in it.")
+        return self._launched(session, browser, 0, before=before)
 
     def open_settings(self, page: str) -> Shot:
         """Open a page of the computer's own Settings by its name (S5): a Windows ms-settings: page or a Mac System
@@ -1301,12 +1308,17 @@ class ComputerUseService:
             launched = 0
         return self._launched(session, name, launched)
 
-    def _launched(self, session: _Session, name: str, launched: int) -> Shot:
-        """Select the window of the app just started (process *launched*, or by *name*) once it shows."""
+    def _launched(self, session: _Session, name: str, launched: int, *,
+                  before: dict[int, str] | None = None) -> Shot:
+        """Select the window of the app just started (process *launched*, or by *name*) once it shows. With
+        *before* (each window's title just before an address was opened), only a window of the app that is new or
+        whose title changed since: the one showing the page, never another window the app already had open."""
 
         deadline = self._clock() + self.LAUNCH_WAIT_SECONDS
         while True:
             for window in self.windows(session):
+                if before is not None and before.get(window.window_id) == window.title:
+                    continue
                 if (launched and window.pid == launched) or _key(name) in {_key(window.app), _key(window.shown)} or (
                         _words_of(name) <= _words_of(window.title)):
                     ours = window.pid not in self._other_instances()
@@ -1321,6 +1333,9 @@ class ComputerUseService:
                         session.started.add(_key(name))
                     return self._select(session, window)
             if self._clock() >= deadline:
+                if before is not None:
+                    raise ComputerError(f"The address was handed to {name}, but no window of it showed the page.",
+                                        code="no_window", fix=f"Call list_apps, then take a screenshot of {name}.")
                 raise ComputerError(f"{name} started, but no window of it showed up.", code="no_window",
                                     fix="Wait a moment and call list_apps.")
             self._pause(0.25, "launch_wait")

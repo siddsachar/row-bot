@@ -764,17 +764,18 @@ def default_browser() -> str:
 
 
 def open_uri(uri: str) -> bool:
-    """Open a Settings page's address (ms-settings: on Windows, x-apple.systempreferences: on a Mac) with the
-    system's own handler; whether it was handed over."""
+    """Open a Settings page's address (ms-settings: on Windows, x-apple.systempreferences: on a Mac), or a web
+    address open_url checked (http or https), with the system's own handler; whether it was handed over."""
 
     import os
     import subprocess
 
+    web = uri.startswith(("http://", "https://"))
     try:
-        if sys.platform == "win32" and uri.startswith("ms-settings:"):
-            os.startfile(uri)  # noqa: S606 - only Row-Bot's own ms-settings: addresses
+        if sys.platform == "win32" and (uri.startswith("ms-settings:") or web):
+            os.startfile(uri)  # noqa: S606 - Row-Bot's own ms-settings: addresses, or a checked web address
             return True
-        if sys.platform == "darwin" and uri.startswith("x-apple.systempreferences:"):
+        if sys.platform == "darwin" and (uri.startswith("x-apple.systempreferences:") or web):
             return subprocess.run(["/usr/bin/open", uri], check=False, timeout=15).returncode == 0  # noqa: S603
     except (OSError, ValueError, subprocess.SubprocessError):
         logger.info("Couldn't open %s", uri, exc_info=True)
