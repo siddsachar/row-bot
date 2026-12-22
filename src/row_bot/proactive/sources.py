@@ -35,6 +35,7 @@ class MailThread:
     subject: str
     at: float  # When its last message was sent or received.
     snippet: str = ""  # The last message's opening words: untrusted, from outside.
+    account: str = ""  # Which Google account it is in, while several are connected ("" otherwise).
 
 
 @dataclass(frozen=True)
@@ -47,6 +48,7 @@ class Event:
     attendees: tuple[str, ...] = ()
     has_files: bool = False
     cancelled: bool = False
+    account: str = ""  # Which Google account's calendar it is in, while several are connected ("" otherwise).
 
 
 @dataclass(frozen=True)
@@ -90,13 +92,38 @@ def _tool_ready(name: str) -> bool:
     return bool(tool is not None and registry.is_enabled(name) and tool.is_authenticated())
 
 
-def _google_working() -> bool:
-    """Google's sign-in can be read now (H1). One that has lapsed pauses the watchers reading it until the
+def _google_working(slot: str = "google") -> bool:
+    """A Google sign-in can be read now (H1). One that has lapsed pauses the watchers reading it until the
     person signs in again; otherwise Google's own check runs, which costs nothing while the access is fresh
     and renews it (as the scan would) when it has run out, so a refused renewal pauses them at once."""
     from row_bot import account_tokens
 
-    return not account_tokens.lapsed("google") and account_tokens.check_google()[0] != "expired"
+    return not account_tokens.lapsed(slot) and account_tokens.check_google(slot)[0] != "expired"
+
+
+def _google_accounts(product: str) -> list[tuple[str, str]]:
+    """The Google accounts a watcher reads, as (keychain slot, the address a moment names it by: "" with one
+    account): every connected account whose sign-in allows the product and works now."""
+    from row_bot import account_tokens, google_accounts
+
+    accounts = google_accounts.listed()
+    named = len(accounts) > 1
+    return [(item.slot, item.label if named else "") for item in accounts
+            if product in account_tokens.google_granted(item.slot) and _google_working(item.slot)]
+
+
+_OTHER_ACCOUNT = "|g:"  # Joins an id from another Google account than the default to its account's subject.
+
+
+def own_id(google_id: str, slot: str) -> str:
+    """Google's id for a thread or event, marked with its account unless it is the default's."""
+    return google_id if slot == "google" else f"{google_id}{_OTHER_ACCOUNT}{slot.removeprefix('google:')}"
+
+
+def google_id(own: str) -> tuple[str, str]:
+    """(Google's id, the keychain slot of its account) for an id :func:`own_id` made."""
+    found, _sep, subject = own.partition(_OTHER_ACCOUNT)
+    return found, (f"google:{subject}" if subject else "google")
 
 
 def _address(text: str) -> str:
@@ -126,11 +153,11 @@ def _saved_on(entity: dict[str, Any]) -> date:
 
 # --- Gmail and Google Calendar -----------------------------------------------------------------------------
 
-def _google(product: str, tool: str, arguments: dict[str, Any]) -> dict:
+def _google(product: str, tool: str, arguments: dict[str, Any], slot: str = "google") -> dict:
     """One read from Google's MCP server for a product (G2). Never confirms anything: watchers only read."""
     from row_bot import google_mcp
 
-    found = google_mcp.call(product, tool, arguments)
+    found = google_mcp.call(product, tool, arguments, slot=slot)
     return found if isinstance(found, dict) else {}
 
 
@@ -151,27 +178,29 @@ class GmailSource:
     name = "gmail"
 
     def available(self) -> bool:
-        return _tool_ready("gmail") and _google_working()
+        return _tool_ready("gmail") and bool(_google_accounts("gmail"))
 
     @staticmethod
-    def _last(thread: dict) -> dict:
+    def _last(thread: dict, slot: str) -> dict:
         """A thread's newest message; Google's search lists only a few, so a longer thread is read whole."""
         messages = [item for item in thread.get("messages") or [] if isinstance(item, dict)]
         if int(thread.get("messageCount") or len(messages)) > len(messages):
-            messages = _google("gmail", "get_thread", {"threadId": thread["id"]}).get("messages") or messages
+            messages = _google("gmail", "get_thread", {"threadId": thread["id"]}, slot).get("messages") or messages
         return max(messages, key=lambda item: _mail_time(item.get("date")), default={})
 
     def _scan(self, query: str, since: float, before: float, *, mine: bool) -> list[MailThread]:
         result = []
-        for thread in _google("gmail", "search_threads", {"query": query, "pageSize": 25}).get("threads") or []:
-            last = self._last(thread)
-            at = _mail_time(last.get("date"))
-            if ("SENT" in (last.get("labelIds") or [])) != mine or not since <= at <= before:
-                continue
-            other = ", ".join(last.get("toRecipients") or []) if mine else str(last.get("sender") or "")
-            result.append(MailThread("gmail", str(thread["id"]), str(last.get("id") or ""),
-                                     _address(other) or other.strip(), str(last.get("subject") or ""), at,
-                                     str(last.get("snippet") or "")[:_SNIPPET_CHARS]))
+        for slot, named in _google_accounts("gmail"):  # Every account's mail; with several, each names its own.
+            found = _google("gmail", "search_threads", {"query": query, "pageSize": 25}, slot)
+            for thread in found.get("threads") or []:
+                last = self._last(thread, slot)
+                at = _mail_time(last.get("date"))
+                if ("SENT" in (last.get("labelIds") or [])) != mine or not since <= at <= before:
+                    continue
+                other = ", ".join(last.get("toRecipients") or []) if mine else str(last.get("sender") or "")
+                result.append(MailThread("gmail", own_id(str(thread["id"]), slot), str(last.get("id") or ""),
+                                         _address(other) or other.strip(), str(last.get("subject") or ""), at,
+                                         str(last.get("snippet") or "")[:_SNIPPET_CHARS], named))
         return result
 
     def unanswered_sent(self, since: float, before: float) -> list[MailThread]:
@@ -182,7 +211,8 @@ class GmailSource:
                           since, before, mine=False)
 
     def still_last(self, thread_id: str, message_id: str) -> bool | None:
-        messages = _google("gmail", "get_thread", {"threadId": thread_id}).get("messages") or []
+        found, slot = google_id(thread_id)
+        messages = _google("gmail", "get_thread", {"threadId": found}, slot).get("messages") or []
         newest = max(messages, key=lambda item: _mail_time(item.get("date")), default={})
         return bool(messages) and newest.get("id") == message_id
 
@@ -191,39 +221,47 @@ class GoogleCalendarSource:
     name = "google_calendar"
 
     def available(self) -> bool:
-        return _tool_ready("calendar") and _google_working()
+        return _tool_ready("calendar") and bool(_google_accounts("calendar"))
 
     @staticmethod
-    def _event(calendar_id: str, item: dict) -> Event | None:
+    def _event(calendar_id: str, item: dict, slot: str = "google", named: str = "") -> Event | None:
         start, end = item.get("start", {}).get("dateTime"), item.get("end", {}).get("dateTime")
         if not start or not end:
             return None  # All-day: nothing to prepare for at a time of day.
         attendees = tuple(str(person.get("email") or "") for person in item.get("attendees") or []
                           if not person.get("self") and not person.get("resource"))
-        return Event("google_calendar", f"{calendar_id}|{item.get('id', '')}", str(item.get("summary") or ""),
-                     _parse_time(start), _parse_time(end), attendees, bool(item.get("attachments")),
-                     item.get("status") == "cancelled")
+        return Event("google_calendar", own_id(f"{calendar_id}|{item.get('id', '')}", slot),
+                     str(item.get("summary") or ""), _parse_time(start), _parse_time(end), attendees,
+                     bool(item.get("attachments")), item.get("status") == "cancelled", named)
 
     def events(self, start: float, end: float) -> list[Event]:
         found: list[Event] = []
-        for calendar in _google("calendar", "list_calendars", {}).get("calendars") or []:
-            calendar_id = str(calendar.get("id") or "")
-            items = _google("calendar", "list_events", {"calendarId": calendar_id, "startTime": _iso(start),
-                                                        "endTime": _iso(end), "orderBy": "startTime", "pageSize": 50})
-            found.extend(event for item in items.get("events") or [] if (event := self._event(calendar_id, item)))
+        for slot, named in _google_accounts("calendar"):  # Every account's calendars.
+            for calendar in _google("calendar", "list_calendars", {}, slot).get("calendars") or []:
+                calendar_id = str(calendar.get("id") or "")
+                items = _google("calendar", "list_events", {"calendarId": calendar_id, "startTime": _iso(start),
+                                                            "endTime": _iso(end), "orderBy": "startTime",
+                                                            "pageSize": 50}, slot)
+                found.extend(event for item in items.get("events") or []
+                             if (event := self._event(calendar_id, item, slot, named)))
         return found
 
     def event(self, event_id: str) -> Event | None:
         from row_bot import google_mcp
 
-        calendar_id, _sep, own_id = event_id.partition("|")
+        found, slot = google_id(event_id)
+        calendar_id, _sep, google_event = found.partition("|")
+        from row_bot import google_accounts
+
+        accounts = google_accounts.listed()
+        named = next((item.label for item in accounts if item.slot == slot), "") if len(accounts) > 1 else ""
         try:
-            item = _google("calendar", "get_event", {"calendarId": calendar_id, "eventId": own_id})
+            item = _google("calendar", "get_event", {"calendarId": calendar_id, "eventId": google_event}, slot)
         except google_mcp.GoogleError as error:
             if error.code == "failed" and re.search(r"not ?found|404|410|deleted", error.words, re.I):
                 return None
             raise
-        return self._event(calendar_id, item) if item else None
+        return self._event(calendar_id, item, slot, named) if item else None
 
 
 # --- Outlook mail and calendar (Microsoft Graph) -----------------------------------------------------------

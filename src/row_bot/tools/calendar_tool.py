@@ -7,6 +7,7 @@ invites or tells guests is the person's own to approve even under Auto (``approv
 
 from __future__ import annotations
 
+import contextvars
 import json
 import logging
 import re
@@ -18,10 +19,10 @@ from zoneinfo import ZoneInfo
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, Field
 
-from row_bot import account_tokens, google_mcp
+from row_bot import account_tokens, google_accounts, google_mcp
 from row_bot.tools import registry
 from row_bot.tools.base import BaseTool
-from row_bot.tools.google_workspace_tool import google_call
+from row_bot.tools.google_workspace_tool import account_line, card_slot, for_accounts, google_call, with_account
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +45,8 @@ _NOTIFY = {"all": "ALL", "externalOnly": "EXTERNAL_ONLY", "none": "NONE"}
 _MAX_CALENDARS = 25  # Searched at most in one search; each is one request to Google.
 
 _MUTATIONS = threading.RLock()  # One change at a time, so a duplicate check sees the event made just before.
+# The Google account (its keychain slot) this call reads and changes: the default's unless the call names another.
+_SLOT: contextvars.ContextVar[str] = contextvars.ContextVar("row_bot_calendar_slot", default="google")
 
 
 def _json_result(payload: dict[str, Any]) -> str:
@@ -65,7 +68,7 @@ def _failure_result(operation: str, error: Exception, *, event_id: str = "") -> 
 
 def _call(tool: str, arguments: dict[str, Any], *, operation: str, card: dict[str, Any] | None = None) -> Any:
     return google_call("calendar", tool, arguments, tool_name=operation, gated=operation in CHANGE_OPERATIONS,
-                       card=card)
+                       card=card, slot=_SLOT.get())
 
 
 class _CurrentDatetimeInput(BaseModel):
@@ -331,7 +334,8 @@ def _current(calendar_id: str, event_id: str) -> dict[str, Any]:
     if not event_id:
         return {}
     try:
-        found = google_mcp.call("calendar", "get_event", {"calendarId": calendar_id, "eventId": event_id})
+        found = google_mcp.call("calendar", "get_event", {"calendarId": calendar_id, "eventId": event_id},
+                                slot=_SLOT.get())
         return dict(found) if isinstance(found, dict) else {}
     except Exception as exc:  # noqa: BLE001 -- the card still asks, with less detail
         logger.debug("The approval card couldn't read the Calendar event (%s)", type(exc).__name__)
@@ -345,7 +349,8 @@ def _zone(calendar_id: str, event: dict[str, Any]) -> str:
     if own:
         return str(own)
     try:
-        found = google_mcp.call("calendar", "list_events", {"calendarId": calendar_id, "pageSize": 1})
+        found = google_mcp.call("calendar", "list_events", {"calendarId": calendar_id, "pageSize": 1},
+                                slot=_SLOT.get())
     except google_mcp.GoogleError:
         return "UTC"
     return str((found if isinstance(found, dict) else {}).get("timeZone") or "UTC")
@@ -369,6 +374,18 @@ def _created(event: dict[str, Any]) -> tuple[str, dict[str, Any], list[str]]:
 
 
 def approval_card(tool: str, kwargs: dict[str, Any]) -> tuple[str, str, bool]:
+    """A Google Calendar change's approval card, led by the account it changes while several are connected."""
+    slot = card_slot(kwargs)
+    bound = _SLOT.set(slot)
+    try:
+        question, description, tells = _card(tool, kwargs)
+    finally:
+        _SLOT.reset(bound)
+    named = account_line(slot)
+    return question, (f"Account: {named}\n{description}" if named else description), tells
+
+
+def _card(tool: str, kwargs: dict[str, Any]) -> tuple[str, str, bool]:
     """A Google Calendar change's approval card: its question, what it will do as labelled fields, and whether it
     invites other people or tells an event's guests, which only the person approves (W21). Reads Google for the
     event an id names."""
@@ -380,7 +397,7 @@ def approval_card(tool: str, kwargs: dict[str, Any]) -> tuple[str, str, bool]:
     if tool == "create_calendar_events":
         events = [item.model_dump() if isinstance(item, BaseModel) else dict(item) for item in given.get("events") or []]
         if len(events) == 1:
-            return approval_card("create_calendar_event", events[0])
+            return _card("create_calendar_event", events[0])
         guests: list[str] = []
         fields: dict[str, Any] = {}
         for number, event in enumerate(events, 1):
@@ -490,7 +507,7 @@ class CalendarTool(BaseTool):
         return account_tokens.google_client() is not None
 
     def is_authenticated(self) -> bool:
-        return "calendar" in account_tokens.google_granted()
+        return any("calendar" in account_tokens.google_granted(item.slot) for item in google_accounts.listed())
 
     def check_token_health(self) -> tuple[str, str]:
         return account_tokens.check_google()
@@ -649,18 +666,36 @@ class CalendarTool(BaseTool):
             if definition is None:
                 continue
             function, schema, description = definition
+            read = operation not in CHANGE_OPERATIONS
             tools.append(
                 StructuredTool.from_function(
-                    func=function,
+                    func=_for_account(function, read=read),
                     name=operation,
                     description=description,
-                    args_schema=schema,
+                    args_schema=with_account(schema, read=read),
                 )
             )
         return tools
 
     def execute(self, query: str) -> str:
         return "Use the individual Calendar operations instead."
+
+
+def _for_account(function: Any, *, read: bool) -> Any:
+    """A Calendar operation run with the account the call names (the default's when it names none), or, for a read
+    that says all, with every account."""
+    def run(**kwargs: Any) -> str:
+        account = kwargs.pop("account", "")
+
+        def one(item: google_accounts.GoogleAccount) -> str:
+            bound = _SLOT.set(item.slot)
+            try:
+                return function(**kwargs)
+            finally:
+                _SLOT.reset(bound)
+
+        return for_accounts(account, read=read, run=one)
+    return run
 
 
 registry.register(CalendarTool())
