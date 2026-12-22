@@ -172,9 +172,9 @@ def _make_custom_send(build_api_resource):
     ) -> str:
         from row_bot import sandbox_outbox
 
-        if sandbox_outbox.active():  # A sandbox's email is made up: written to its outbox, never sent (X5).
+        if sandbox_outbox.active():  # In a sandbox an email is written to its outbox, never sent (X5).
             recipients = ", ".join(to) if isinstance(to, list) else str(to)
-            return sandbox_outbox.sent_line(sandbox_outbox.write("Made-up email", recipients, subject, message))
+            return sandbox_outbox.sent_line(sandbox_outbox.write("Email outbox", recipients, subject, message))
         try:
             mime = _build_mime_message(message, to, subject, cc, bcc, attachments)
             raw = base64.urlsafe_b64encode(mime.as_bytes()).decode("ascii")

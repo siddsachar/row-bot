@@ -349,15 +349,15 @@ export default function TaskRun({
               <span className="task-run-action-title">{action.title}</span>
               <span className="task-run-action-result">{action.result}</span>
               {action.file && (
-                // A file the run made (a sandbox's outbox): read in the app, one tap.
+                // A message the run saved (a sandbox's outbox): read in the app, one tap.
                 <IconButton
                   size="sm"
-                  label={`Open ${fileName(action.result)}`}
+                  label={`Open the ${action.title} message`}
                   onClick={() =>
                     openMediaViewer(overlay, {
                       reference: action.file ?? '',
                       mime: 'text/markdown',
-                      name: fileName(action.result),
+                      name: `${action.title}.md`,
                     })
                   }
                 >
@@ -718,11 +718,6 @@ export default function TaskRun({
 }
 
 /** When a run started, on a phone's run row: "Today 8:00", "Yesterday 8:00", "Tue 8:00", "3 Nov". */
-/** The file a run's line names ("Sent to the outbox: outbox/x.md" -> "x.md"). */
-function fileName(result: string): string {
-  return result.split('/').pop()?.trim() || result;
-}
-
 export function runTime(value: string, now = new Date()): string {
   const date = parseTimestamp(value);
   if (!date) return 'Unknown time';

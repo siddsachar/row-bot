@@ -10536,12 +10536,12 @@ def x5_outbox(x_fixture_token: str = Header(default="")) -> dict:
     started = datetime.now() - timedelta(minutes=20)
     actions = []
     for kind, name in _X5_FILES.items():
-        body = (f"# {_X5_TASK}\n\n{kind} · to you · 2026-12-04 090212\n\n"
+        body = (f"# {_X5_TASK}\n\n{kind} · to you · 4 Dec 2026, 09:02\n\n"
                 "Order 1042: thanks, it ships Friday.\nOrder 1043: the blue one is back next week.\n")
         file = register_attachment(thread_id, name.rsplit("/", 1)[-1], body.encode("utf-8"),
                                    text_type="text/markdown")["attachment_ref"]
-        actions.append({"tool": "made_up_outbox", "title": "Outbox",
-                        "result": sandbox_outbox.sent_line(name), "link": "", "file": file})
+        actions.append({"tool": "made_up_outbox", "title": kind, "result": sandbox_outbox.SAVED, "link": "",
+                        "file": file})
     conn = tasks._get_conn()
     try:
         conn.execute(
