@@ -33,7 +33,8 @@ def main() -> int:
   let browser;
   try {
     browser = await launcher.launch({headless: true, channel: channel ?? undefined, timeout: 15000,
-      ...(engine === 'chromium' ? {args: ['--disable-background-networking', '--disable-component-update']} : {})});
+      ...(engine === 'chromium' ? {args: ['--disable-background-networking', '--disable-component-update',
+                                         '--disable-features=msImplicitSignin']} : {})});
     console.log(JSON.stringify({engine, channel: channel ?? 'bundled', status: 'available', version: browser.version()}));
   } catch (error) {
     console.log(JSON.stringify({engine, channel: channel ?? 'bundled', status: 'unavailable',
