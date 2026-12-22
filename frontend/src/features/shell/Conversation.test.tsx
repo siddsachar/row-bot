@@ -5170,6 +5170,79 @@ it('keeps empty Conversation details out of a wide chat; its toggle still opens 
   expect(localStorage.getItem('row-bot.context-hidden.v1')).toBeNull();
 });
 
+function agentsLoadLater() {
+  let loaded: () => void = () => undefined;
+  mock.delegatedPage.mockImplementation(
+    () =>
+      new Promise<DelegatedActivityView>(
+        (resolve) =>
+          (loaded = () =>
+            resolve({
+              conversation_id: 'conversation-a',
+              parent_conversation_id: null,
+              items: [
+                {
+                  run_id: 'run-1',
+                  parent_conversation_id: 'conversation-a',
+                  child_conversation_id: 'child-1',
+                  name: 'Dates check',
+                  status: 'running',
+                  summary: '',
+                  profile_id: '',
+                },
+              ],
+              next_cursor: null,
+              has_more: false,
+            } as unknown as DelegatedActivityView)),
+      ),
+  );
+  return () => loaded();
+}
+
+it('respects a press made while the chat’s details are still loading (5.6 K1)', async () => {
+  idleConversation();
+  localStorage.removeItem('row-bot.context-hidden.v1');
+  const load = agentsLoadLater();
+  await act(async () => {
+    render(<HostedConversation />);
+  });
+  const toggle = screen.getByRole('button', { name: 'Conversation details' });
+  const details = screen.getByRole('complementary', {
+    name: 'Conversation details',
+    hidden: true,
+  });
+  // Pressed before the agents arrive: the details open, and stay open when
+  // the agents then load (they never close under the person's press).
+  fireEvent.click(toggle);
+  expect(details).toBeVisible();
+  await act(async () => load());
+  expect(details).toBeVisible();
+  expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  expect(localStorage.getItem('row-bot.context-hidden.v1')).toBeNull();
+});
+
+it('keeps details the person closed closed when something arrives later (5.6 K1)', async () => {
+  idleConversation();
+  localStorage.removeItem('row-bot.context-hidden.v1');
+  const load = agentsLoadLater();
+  await act(async () => {
+    render(<HostedConversation />);
+  });
+  const toggle = screen.getByRole('button', { name: 'Conversation details' });
+  const details = screen.getByRole('complementary', {
+    name: 'Conversation details',
+    hidden: true,
+  });
+  fireEvent.click(toggle);
+  fireEvent.click(toggle);
+  expect(details).not.toBeVisible();
+  // A helper's run arrives: it would open empty-looking details by itself,
+  // but the person closed them in this chat.
+  await act(async () => load());
+  expect(details).not.toBeVisible();
+  expect(toggle).toHaveAttribute('aria-pressed', 'false');
+});
+
 it('says the details are shown or not only once the chat’s agents have loaded (5.6 K1)', async () => {
   idleConversation();
   localStorage.removeItem('row-bot.context-hidden.v1');

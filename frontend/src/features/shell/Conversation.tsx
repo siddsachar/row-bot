@@ -764,16 +764,22 @@ export default function Conversation({
   const floatingContext = hosted && narrowChat;
   const pinnedContext = hosted && !narrowChat;
   // Details with nothing in them (no resources, outputs, agents or waits)
-  // stay out of the chat until the header's toggle asks for them (5.6 K1).
+  // stay out of the chat; they open by themselves when there is something to
+  // show. Once the person presses the toggle in a chat, that choice holds
+  // there: nothing that loads later opens or closes them (5.6 K1).
   const [detailsEmpty, setDetailsEmpty] = useState(true);
-  const [detailsAsked, setDetailsAsked] = useState(false);
-  useEffect(() => setDetailsAsked(false), [id]);
+  const [detailsChoice, setDetailsChoice] = useState<{
+    conversation: string | null | undefined;
+    open: boolean;
+  } | null>(null);
+  const chosenOpen =
+    detailsChoice?.conversation === id ? detailsChoice.open : null;
   const cardActive =
     Boolean(id) &&
     hosted &&
     (floatingContext
       ? floatingOpen
-      : !contextHidden && (!detailsEmpty || detailsAsked));
+      : (chosenOpen ?? (!contextHidden && !detailsEmpty)));
   // Without a host, a wide chat still gives the card a column of its own.
   const compactContext = hosted
     ? floatingContext
@@ -3000,11 +3006,12 @@ export default function Conversation({
   const contextReady = state.status === 'ready' && historyReady;
   // The outputs list (W3), read once the open settles: the Outputs pane's tiles and voice's newest result.
   const shellSettled = useShellSettled();
-  const madeOutputs = useOutputs(
+  const outputsRead = useOutputs(
     { conversation_id: id ?? '' },
     outputsRefresh,
     Boolean(id) && contextReady && shellSettled,
-  ).page;
+  );
+  const madeOutputs = outputsRead.page;
   const contextRail = id ? (
     <ConversationContextRail
       conversationId={id}
@@ -4005,11 +4012,14 @@ export default function Conversation({
     const narrowNow = width ? isNarrowChat(width, narrowChat) : narrowChat;
     if (narrowNow !== narrowChat) setNarrowChat(narrowNow);
     if (narrowNow) setFloatingOpen((open) => (floatingContext ? !open : true));
-    else if (!contextHidden && detailsEmpty) setDetailsAsked((asked) => !asked);
     else {
-      const hidden = !contextHidden;
+      // The press acts on what the person sees, and holds in this chat.
+      const open = !cardActive;
+      setDetailsChoice({ conversation: id, open });
+      // Closing details that have something in them is remembered for other
+      // chats too (U3); opening them forgets it.
+      const hidden = open ? false : !detailsEmpty || contextHidden;
       setContextHiddenState(hidden);
-      if (!hidden) setDetailsAsked(true);
       try {
         if (hidden) localStorage.setItem(CONTEXT_HIDDEN_KEY, '1');
         else localStorage.removeItem(CONTEXT_HIDDEN_KEY);
@@ -4027,16 +4037,23 @@ export default function Conversation({
     shortcutCount.current = contextToggle;
     toggleFromShortcut();
   }, [contextToggle]);
-  // The toggle says shown or not once the details know whether they are
-  // empty: until the chat's agents load and show in them, a wide chat can't
-  // yet tell whether its details will open by themselves (5.6 K1).
-  const agentsPageHasContent = Boolean(
-    delegatedPage?.items.length || delegatedPage?.own_run,
+  // The toggle says shown or not once the chat's details are decided: its
+  // agents and outputs have loaded, and anything in them shows (5.6 K1).
+  const detailsSettled =
+    contextReady &&
+    delegatedPage !== null &&
+    (madeOutputs !== null || outputsRead.error !== '');
+  const detailsExpected = Boolean(
+    delegatedPage?.items.length ||
+    delegatedPage?.own_run ||
+    madeOutputs?.items.length ||
+    madeOutputs?.counts?.working ||
+    resources.length,
   );
   const detailsKnown =
     floatingContext ||
-    !detailsEmpty ||
-    (delegatedPage !== null && !agentsPageHasContent);
+    chosenOpen !== null ||
+    (detailsSettled && (!detailsExpected || !detailsEmpty));
   const contextShown = hosted && detailsKnown ? cardActive : undefined;
   const needsModel =
     !isRunning &&
@@ -4192,7 +4209,7 @@ export default function Conversation({
                   conversationId={id}
                   waits={waits.waits}
                   onOpen={
-                    (hosted || compactContext) && !contextShown && contextReady
+                    (hosted || compactContext) && !cardActive && contextReady
                       ? toggleContext
                       : undefined
                   }

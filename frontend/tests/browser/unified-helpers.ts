@@ -915,21 +915,23 @@ export async function openCommands(
  * keeps focus afterwards (the icon, or the ⋯ trigger).
  */
 /**
- * Open Conversation details if they are hidden. A chat with something in them
- * opens them by itself once that loads (5.6 K1), so a toggle pressed in the
- * same moment closes them again: look, and press again, until they stay.
+ * Open Conversation details if they are hidden. In a wide chat the header's
+ * toggle says whether they are shown once the chat's agents and outputs are
+ * known (5.6 K1); wait for that, as a person would see it, then press once.
  */
 export async function showConversationDetails(
   page: Page,
   details: Locator,
 ): Promise<void> {
-  await expect(async () => {
-    if (!(await details.isVisible()))
-      await headerAction(page, 'Conversation details');
-    await expect(details).toBeVisible({ timeout: 2_000 });
-    await page.waitForTimeout(300);
-    expect(await details.isVisible()).toBe(true);
-  }).toPass({ timeout: 20_000 });
+  const toggle = page.getByRole('button', {
+    name: 'Conversation details',
+    exact: true,
+  });
+  if (await toggle.isVisible())
+    await expect(toggle).toHaveAttribute('aria-pressed', /^(true|false)$/);
+  if (!(await details.isVisible()))
+    await headerAction(page, 'Conversation details');
+  await expect(details).toBeVisible();
 }
 
 export async function headerAction(page: Page, name: string): Promise<Locator> {
