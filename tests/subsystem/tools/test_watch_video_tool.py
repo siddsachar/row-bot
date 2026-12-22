@@ -210,21 +210,22 @@ def test_a_chat_on_block_is_asked_again_once_its_level_allows(watching):
     assert watching["asked"] == ["watch_video", "watch_video"] and "[0:12.4] Now press it." in heard
 
 
-def test_the_speech_models_card_says_what_the_person_asked_for(monkeypatch):
+def test_the_speech_models_card_leads_with_plain_words_and_keeps_the_model_in_the_details(monkeypatch):
     from row_bot.tools import sound_tool
 
     cards = []
     monkeypatch.setattr("row_bot.voice.get_voice_service", lambda: type("Voice", (), {
         "whisper_model_available": lambda self: False, "whisper_size": "small"})())
-    monkeypatch.setattr("row_bot.voice.setup.whisper_size_words", lambda size: "about 460 MB")
     monkeypatch.setattr("row_bot.tools.approval_gate.approval_check",
                         lambda payload, **_: (cards.append(payload) or "No.", ""))
 
-    sound_tool.speech_model_consent("watch_video", "Hearing what's said in the video")
+    sound_tool.speech_model_consent("watch_video", "To hear what's said in videos")
     sound_tool.speech_model_consent("transcribe")
 
-    assert [card["question"].split(" needs ")[0] for card in cards] == ["Hearing what's said in the video",
-                                                                         "Transcribing"]
+    assert [card["question"] for card in cards] == [
+        "To hear what's said in videos, Row-Bot needs a one-time 486 MB speech download.",
+        "To transcribe this, Row-Bot needs a one-time 486 MB speech download."]
+    assert all("Whisper small" in card["description"] and "Whisper" not in card["question"] for card in cards)
 
 
 def test_a_video_that_isnt_there_is_said_plainly(watching):

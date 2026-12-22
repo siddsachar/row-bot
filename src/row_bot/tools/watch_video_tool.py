@@ -148,7 +148,7 @@ def _speech(key: str, heard_from: tuple[Path | None, bytes, str], watch: Any, in
     chat = str(current_thread_id() or "")
     if chat in _SPEECH_DECLINED and not get_voice_service().whisper_model_available():
         return [], video_watch.NOT_TRANSCRIBED  # One "No" a chat: a closer look doesn't ask again.
-    refusal, _line = speech_model_consent("watch_video", "Hearing what's said in the video")
+    refusal, _line = speech_model_consent("watch_video", "To hear what's said in videos")
     if refusal:
         if not refusal.startswith(BLOCKED_PREFIX):
             _SPEECH_DECLINED.add(chat)
