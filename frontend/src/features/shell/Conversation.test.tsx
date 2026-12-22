@@ -1402,14 +1402,7 @@ it('keeps the context rail quiet: empty Working on and Agents sections stay hidd
   expect(
     within(rail).getByText('Agents', { selector: 'summary' }),
   ).not.toBeVisible();
-  // No goal: a small Set a goal, not a Goal row; Find and the terminal live
-  // in the header (B223).
-  expect(
-    within(rail).queryByText('Goal', { selector: 'summary' }),
-  ).not.toBeInTheDocument();
-  expect(
-    within(rail).getByRole('button', { name: 'Set a goal' }),
-  ).toBeVisible();
+  // Find and the terminal live in the header (B223).
   expect(
     within(rail).getByRole('button', { name: 'Add resource' }),
   ).toBeVisible();
@@ -1470,6 +1463,7 @@ function PlacedConversation({
 
 it('opens Conversation details with one tap after moving between a desktop and a phone layout (B402)', async () => {
   idleConversation();
+  withBoundFolder();
   localStorage.removeItem('row-bot.context-hidden.v1');
   let rendered!: ReturnType<typeof render>;
   await act(async () => {
@@ -1666,6 +1660,26 @@ it('follows media and pane size changes without moving older readers or acceptin
   expect(latest.disconnect).toHaveBeenCalledOnce();
   expect(log.scrollTop).toBe(123);
 });
+
+/** A folder bound to the chat, so its details have something to show. */
+function withBoundFolder() {
+  mock.state.workspace!.resources = [
+    {
+      resource_ref: 'conversation-a:binding',
+      conversation_revision: '1',
+      binding: {
+        binding_id: 'binding',
+        kind: 'workspace',
+        resource_id: 'workspace',
+        role: 'primary',
+        revision: '2',
+      },
+      title: 'Project',
+      resource_revision: '3',
+      available: true,
+    },
+  ] as unknown as ConversationWorkspace['resources'];
+}
 
 function idleConversation() {
   activeConversation();
@@ -4720,7 +4734,12 @@ function slashCommands() {
     skill_id: null,
   });
   return [
-    command('goal', 'Goal'),
+    // Keep going (5.6 K1): /keepgoing, with /goal as its alias.
+    {
+      ...command('goal', 'Keep going'),
+      token: '/keepgoing',
+      aliases: ['/goal'],
+    },
     command('reasoning', 'Reasoning'),
     command('profile', 'Agent Profile'),
     command('agent', 'Start Agent'),
@@ -4916,13 +4935,12 @@ it('starts a helper at a level this model offers with /agent --reasoning (B386)'
   );
 });
 
-it('starts a goal at once with /goal and no turn limit unless Agent runtime sets one (B243)', async () => {
+function withKeepGoing() {
   withCommands();
   mock.goals.mockResolvedValue({
     conversation_id: 'conversation-a',
     current_goal_id: null,
     current_revision: 'none',
-    default_max_turns: 0,
     items: [],
   });
   mock.reviewGoal.mockImplementation(async (_id: string, payload) => ({
@@ -4930,20 +4948,66 @@ it('starts a goal at once with /goal and no turn limit unless Agent runtime sets
     review_id: 'review-1',
   }));
   mock.executeGoal.mockResolvedValue({ status: 'completed' });
-  await sendText('/goal Draft three posts about tides');
-  expect(mock.reviewGoal).toHaveBeenCalledWith(
-    'conversation-a',
-    expect.objectContaining({
-      operation: 'start',
-      objective: 'Draft three posts about tides',
-      max_turns: null,
-    }),
-  );
-  expect(mock.executeGoal.mock.calls[0][1]).toMatchObject({
-    type: 'goal.control',
-    payload: { operation: 'start', review_id: 'review-1' },
+}
+
+it.each(['/keepgoing', '/goal'])(
+  'keeps going at once with %s, with no turn or time limit (5.6 K1)',
+  async (slash) => {
+    withKeepGoing();
+    await sendText(`${slash} Draft three posts about tides`);
+    expect(mock.reviewGoal).toHaveBeenCalledWith(
+      'conversation-a',
+      expect.objectContaining({
+        operation: 'start',
+        objective: 'Draft three posts about tides',
+      }),
+    );
+    expect(mock.reviewGoal.mock.calls[0][1]).not.toHaveProperty('max_turns');
+    expect(mock.executeGoal.mock.calls[0][1]).toMatchObject({
+      type: 'goal.control',
+      payload: { operation: 'start', review_id: 'review-1' },
+    });
+    expect(mock.intent).not.toHaveBeenCalled();
+    expect(mock.drafts.get('conversation-a')?.text).toBe('');
+  },
+);
+
+it('makes the next message the aim with ∞ on, then turns ∞ off (5.6 K1)', async () => {
+  withKeepGoing();
+  mock.drafts.set('conversation-a', {
+    text: 'Fix the two failing tests',
+    attachments: [],
   });
-  expect(mock.drafts.get('conversation-a')?.text).toBe('');
+  conversation();
+  const infinity = screen.getByRole('button', {
+    name: "Keep going until it's done",
+  });
+  expect(infinity).toHaveAttribute('aria-pressed', 'false');
+  fireEvent.click(infinity);
+  expect(infinity).toHaveAttribute('aria-pressed', 'true');
+  expect(screen.getByRole('textbox', { name: /message/i })).toHaveAttribute(
+    'placeholder',
+    expect.stringMatching(/keep going/i),
+  );
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+  });
+  await waitFor(() =>
+    expect(mock.reviewGoal).toHaveBeenCalledWith(
+      'conversation-a',
+      expect.objectContaining({
+        operation: 'start',
+        objective: 'Fix the two failing tests',
+      }),
+    ),
+  );
+  // Not sent as an ordinary message: the run's first turn carries it.
+  expect(mock.intent).not.toHaveBeenCalled();
+  await waitFor(() =>
+    expect(
+      screen.getByRole('button', { name: "Keep going until it's done" }),
+    ).toHaveAttribute('aria-pressed', 'false'),
+  );
 });
 
 it('asks before /goal … check: starts, saying where the check runs (B3)', async () => {
@@ -4952,13 +5016,12 @@ it('asks before /goal … check: starts, saying where the check runs (B3)', asyn
     conversation_id: 'conversation-a',
     current_goal_id: null,
     current_revision: 'none',
-    default_max_turns: 0,
     items: [],
   });
   mock.reviewGoal.mockImplementation(async (_id: string, payload) => ({
     ...payload,
     disclosures: [
-      "Each time Row-Bot thinks the goal is done, it runs `npm run build` in Row-Bot's workspace. The goal counts as done only when it exits 0.",
+      "Each time Row-Bot thinks it's done, it runs `npm run build` in Row-Bot's workspace. It counts as done only when that exits 0.",
     ],
     review_id: 'review-check',
   }));
@@ -4973,7 +5036,7 @@ it('asks before /goal … check: starts, saying where the check runs (B3)', asyn
   );
   const asked = mock.open.mock.lastCall?.[0];
   expect(asked).toMatchObject({
-    title: 'Start this goal with a check?',
+    title: 'Keep going with a check?',
     description: 'Ship the docs',
   });
   expect(mock.executeGoal).not.toHaveBeenCalled();
@@ -4983,7 +5046,7 @@ it('asks before /goal … check: starts, saying where the check runs (B3)', asyn
   );
   await act(async () =>
     fireEvent.click(
-      within(shown.container).getByRole('button', { name: 'Start goal' }),
+      within(shown.container).getByRole('button', { name: 'Keep going' }),
     ),
   );
   await waitFor(() => expect(mock.executeGoal).toHaveBeenCalledOnce());
@@ -5071,6 +5134,7 @@ function HostedConversation() {
 
 it('keeps Conversation details open in a wide chat, beside the column, until its toggle hides it (U3)', async () => {
   idleConversation();
+  withBoundFolder();
   localStorage.removeItem('row-bot.context-hidden.v1');
   await act(async () => {
     render(<HostedConversation />);
@@ -5093,6 +5157,149 @@ it('keeps Conversation details open in a wide chat, beside the column, until its
   expect(workspace).toHaveClass('details-open');
   expect(details).toBeVisible();
   expect(localStorage.getItem('row-bot.context-hidden.v1')).toBeNull();
+});
+
+it('keeps empty Conversation details out of a wide chat; its toggle still opens them (5.6 K1)', async () => {
+  idleConversation();
+  localStorage.removeItem('row-bot.context-hidden.v1');
+  await act(async () => {
+    render(<HostedConversation />);
+  });
+  const workspace = document.querySelector('.chat-workspace')!;
+  const details = screen.getByRole('complementary', {
+    name: 'Conversation details',
+    hidden: true,
+  });
+  // Nothing bound, nothing running: no card with only ⋯ and Add resource.
+  expect(details).not.toBeVisible();
+  expect(workspace).not.toHaveClass('details-open');
+  const toggle = screen.getByRole('button', { name: 'Conversation details' });
+  expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  // Asked for, they open, with the conversation's actions and Add resource.
+  fireEvent.click(toggle);
+  expect(details).toBeVisible();
+  expect(
+    within(details).getByRole('button', { name: 'Conversation actions' }),
+  ).toBeVisible();
+  expect(
+    within(details).getByRole('button', { name: 'Add resource' }),
+  ).toBeVisible();
+  // Closed again, nothing is remembered as hidden for chats with content.
+  fireEvent.click(toggle);
+  expect(details).not.toBeVisible();
+  expect(localStorage.getItem('row-bot.context-hidden.v1')).toBeNull();
+});
+
+function agentsLoadLater() {
+  let loaded: () => void = () => undefined;
+  mock.delegatedPage.mockImplementation(
+    () =>
+      new Promise<DelegatedActivityView>(
+        (resolve) =>
+          (loaded = () =>
+            resolve({
+              conversation_id: 'conversation-a',
+              parent_conversation_id: null,
+              items: [
+                {
+                  run_id: 'run-1',
+                  parent_conversation_id: 'conversation-a',
+                  child_conversation_id: 'child-1',
+                  name: 'Dates check',
+                  status: 'running',
+                  summary: '',
+                  profile_id: '',
+                },
+              ],
+              next_cursor: null,
+              has_more: false,
+            } as unknown as DelegatedActivityView)),
+      ),
+  );
+  return () => loaded();
+}
+
+it('respects a press made while the chat’s details are still loading (5.6 K1)', async () => {
+  idleConversation();
+  localStorage.removeItem('row-bot.context-hidden.v1');
+  const load = agentsLoadLater();
+  await act(async () => {
+    render(<HostedConversation />);
+  });
+  const toggle = screen.getByRole('button', { name: 'Conversation details' });
+  const details = screen.getByRole('complementary', {
+    name: 'Conversation details',
+    hidden: true,
+  });
+  // Pressed before the agents arrive: the details open, and stay open when
+  // the agents then load (they never close under the person's press).
+  fireEvent.click(toggle);
+  expect(details).toBeVisible();
+  await act(async () => load());
+  expect(details).toBeVisible();
+  expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  expect(localStorage.getItem('row-bot.context-hidden.v1')).toBeNull();
+});
+
+it('keeps details the person closed closed when something arrives later (5.6 K1)', async () => {
+  idleConversation();
+  localStorage.removeItem('row-bot.context-hidden.v1');
+  const load = agentsLoadLater();
+  await act(async () => {
+    render(<HostedConversation />);
+  });
+  const toggle = screen.getByRole('button', { name: 'Conversation details' });
+  const details = screen.getByRole('complementary', {
+    name: 'Conversation details',
+    hidden: true,
+  });
+  fireEvent.click(toggle);
+  fireEvent.click(toggle);
+  expect(details).not.toBeVisible();
+  // A helper's run arrives: it would open empty-looking details by itself,
+  // but the person closed them in this chat.
+  await act(async () => load());
+  expect(details).not.toBeVisible();
+  expect(toggle).toHaveAttribute('aria-pressed', 'false');
+});
+
+it('says the details are shown or not only once the chat’s agents have loaded (5.6 K1)', async () => {
+  idleConversation();
+  localStorage.removeItem('row-bot.context-hidden.v1');
+  let loaded: (page: DelegatedActivityView) => void = () => undefined;
+  mock.delegatedPage.mockImplementation(
+    () => new Promise<DelegatedActivityView>((resolve) => (loaded = resolve)),
+  );
+  await act(async () => {
+    render(<HostedConversation />);
+  });
+  const toggle = screen.getByRole('button', { name: 'Conversation details' });
+  // Still loading: a click now could close details about to show by themselves.
+  expect(toggle).not.toHaveAttribute('aria-pressed');
+  await act(async () => {
+    loaded({
+      conversation_id: 'conversation-a',
+      parent_conversation_id: null,
+      items: [
+        {
+          run_id: 'run-1',
+          parent_conversation_id: 'conversation-a',
+          child_conversation_id: 'child-1',
+          name: 'Dates check',
+          status: 'running',
+          summary: '',
+          profile_id: '',
+        },
+      ],
+      next_cursor: null,
+      has_more: false,
+    } as unknown as DelegatedActivityView);
+  });
+  // A helper is working: the details show by themselves, and say so.
+  expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  expect(
+    screen.getByRole('complementary', { name: 'Conversation details' }),
+  ).toBeVisible();
 });
 
 const row = (

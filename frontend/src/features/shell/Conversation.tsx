@@ -53,6 +53,7 @@ import {
 import {
   Button,
   Hint,
+  IconButton,
   Menu,
   Skeleton,
   type MenuAction,
@@ -82,6 +83,7 @@ import {
   X,
   FolderInput,
   SlidersHorizontal,
+  Infinity as KeepGoingIcon,
 } from 'lucide-react';
 import SearchConversations from './SearchConversations';
 import ConversationActions, {
@@ -126,7 +128,7 @@ import {
   watchRequest,
   type SlashArgument,
 } from './slash-arguments';
-import { GoalCheckConfirm, resetContextGoals } from './ContextGoal';
+import KeepGoingRow, { GoalCheckConfirm, resetKeepGoing } from './KeepGoing';
 import {
   currentProfileChoice,
   openAgentProfiles,
@@ -761,8 +763,23 @@ export default function Conversation({
   const [floatingOpen, setFloatingOpen] = useState(false);
   const floatingContext = hosted && narrowChat;
   const pinnedContext = hosted && !narrowChat;
+  // Details with nothing in them (no resources, outputs, agents or waits)
+  // stay out of the chat; they open by themselves when there is something to
+  // show. Once the person presses the toggle in a chat, that choice holds
+  // there: nothing that loads later opens or closes them (5.6 K1).
+  const [detailsEmpty, setDetailsEmpty] = useState(true);
+  const [detailsChoice, setDetailsChoice] = useState<{
+    conversation: string | null | undefined;
+    open: boolean;
+  } | null>(null);
+  const chosenOpen =
+    detailsChoice?.conversation === id ? detailsChoice.open : null;
   const cardActive =
-    Boolean(id) && hosted && (floatingContext ? floatingOpen : !contextHidden);
+    Boolean(id) &&
+    hosted &&
+    (floatingContext
+      ? floatingOpen
+      : (chosenOpen ?? (!contextHidden && !detailsEmpty)));
   // Without a host, a wide chat still gives the card a column of its own.
   const compactContext = hosted
     ? floatingContext
@@ -861,6 +878,14 @@ export default function Conversation({
   const touchFirst = useTouchFirst();
   const slashPaletteRef = useRef<SlashPaletteHandle>(null);
   const mentionPaletteRef = useRef<SlashPaletteHandle>(null);
+  // Keep going (5.6 K1): the ∞ switch makes the next message the aim; while a
+  // run goes on its row shows instead.
+  const [keepGoing, setKeepGoing] = useState(false);
+  const [keepGoingLive, setKeepGoingLive] = useState(false);
+  useEffect(() => {
+    setKeepGoing(false);
+    setKeepGoingLive(false);
+  }, [id]);
   const [composerCursor, setComposerCursor] = useState(0);
   const [composerSnapshot, setComposerSnapshot] =
     useState<ConversationComposer | null>(null);
@@ -1469,7 +1494,7 @@ export default function Conversation({
         if (!page) throw { code: 'capability_unavailable' };
         if (request.operation !== 'start' && !page.current_goal_id) {
           setError(
-            'This conversation has no goal yet. Type /goal and what it should achieve.',
+            'Nothing is keeping going here. Type /keepgoing and what to do.',
           );
           return;
         }
@@ -1477,7 +1502,7 @@ export default function Conversation({
         const check = start ? request.check : undefined;
         const objective = start ? request.objective : '';
         if (start && !objective) {
-          setError('Say what the goal should achieve before “check:”.');
+          setError('Say what to do before “check:”.');
           return;
         }
         const payload = {
@@ -1486,8 +1511,6 @@ export default function Conversation({
           revision: page.current_revision,
           operation: request.operation,
           objective: start ? objective : null,
-          // The Agent runtime default, else no limit (B243).
-          max_turns: start ? page.default_max_turns || null : null,
           reason: start ? null : '',
           ...(check ? { check_command: check } : {}),
         };
@@ -1500,26 +1523,28 @@ export default function Conversation({
             payload: { ...payload, review_id: review.review_id },
           });
           if (receipt.status !== 'completed') {
-            setError("The goal change wasn't confirmed. Try again.");
+            setError("That change wasn't confirmed. Try again.");
             return;
           }
-          resetContextGoals(target);
+          resetKeepGoing(target);
           clear();
-          overlay.notify(
-            start
-              ? 'Goal set. Row-Bot is working on it.'
-              : {
-                  pause: 'Goal paused.',
-                  resume: 'Goal resumed.',
-                  clear: 'Goal stopped.',
-                  complete: 'Goal marked done.',
-                }[request.operation],
-          );
+          // Starting needs no notice: the Keep going row shows it at once.
+          if (start) setKeepGoing(false);
+          else
+            overlay.notify(
+              {
+                pause: 'Paused.',
+                resume: 'Keeping going.',
+                clear: 'Stopped.',
+                complete: 'Marked done.',
+                edit: 'Done when changed.',
+              }[request.operation] ?? '',
+            );
         };
         if (check) {
           // The person's Confirm of where the check runs is its approval (B3).
           overlay.open({
-            title: 'Start this goal with a check?',
+            title: 'Keep going with a check?',
             description: objective,
             content: (
               <GoalCheckConfirm
@@ -2121,6 +2146,21 @@ export default function Conversation({
       return;
     if (withArgument) {
       void runSlashArgument(withArgument);
+      return;
+    }
+    // With ∞ on, the message is what to keep going on (5.6 K1).
+    const keepGoingCommand = composerSnapshot?.commands.find(
+      (command) => command.handler_kind === 'goal',
+    );
+    if (
+      keepGoing &&
+      keepGoingCommand &&
+      !outgoing.text.trim().startsWith('/')
+    ) {
+      void runSlashArgument({
+        command: keepGoingCommand,
+        argument: outgoing.text.trim(),
+      });
       return;
     }
     const commandText = outgoing.text.trim().toLocaleLowerCase();
@@ -2969,19 +3009,18 @@ export default function Conversation({
   const contextReady = state.status === 'ready' && historyReady;
   // The outputs list (W3), read once the open settles: the Outputs pane's tiles and voice's newest result.
   const shellSettled = useShellSettled();
-  const madeOutputs = useOutputs(
+  const outputsRead = useOutputs(
     { conversation_id: id ?? '' },
     outputsRefresh,
     Boolean(id) && contextReady && shellSettled,
-  ).page;
+  );
+  const madeOutputs = outputsRead.page;
   const contextRail = id ? (
     <ConversationContextRail
       conversationId={id}
       conversationRevision={state.workspace?.revision ?? '0'}
       turnActivity={`${generation?.generation_id ?? ''}:${generation?.status ?? ''}`}
       agentActivity={lastAgentEvent ?? ''}
-      turnRunning={Boolean(running)}
-      onStopTurn={() => void action('conversation.stop')}
       resources={resources}
       suggestions={(state.suggestions ?? []).filter(
         (suggestion) => suggestion.conversation_id === id,
@@ -3027,6 +3066,7 @@ export default function Conversation({
           <ContextLine usage={state.workspace?.context_usage} />
         ) : undefined
       }
+      onEmptyChange={setDetailsEmpty}
     />
   ) : null;
   const isRunning = Boolean(running);
@@ -3976,7 +4016,12 @@ export default function Conversation({
     if (narrowNow !== narrowChat) setNarrowChat(narrowNow);
     if (narrowNow) setFloatingOpen((open) => (floatingContext ? !open : true));
     else {
-      const hidden = !contextHidden;
+      // The press acts on what the person sees, and holds in this chat.
+      const open = !cardActive;
+      setDetailsChoice({ conversation: id, open });
+      // Closing details that have something in them is remembered for other
+      // chats too (U3); opening them forgets it.
+      const hidden = open ? false : !detailsEmpty || contextHidden;
       setContextHiddenState(hidden);
       try {
         if (hidden) localStorage.setItem(CONTEXT_HIDDEN_KEY, '1');
@@ -3995,7 +4040,24 @@ export default function Conversation({
     shortcutCount.current = contextToggle;
     toggleFromShortcut();
   }, [contextToggle]);
-  const contextShown = hosted ? cardActive : undefined;
+  // The toggle says shown or not once the chat's details are decided: its
+  // agents and outputs have loaded, and anything in them shows (5.6 K1).
+  const detailsSettled =
+    contextReady &&
+    delegatedPage !== null &&
+    (madeOutputs !== null || outputsRead.error !== '');
+  const detailsExpected = Boolean(
+    delegatedPage?.items.length ||
+    delegatedPage?.own_run ||
+    madeOutputs?.items.length ||
+    madeOutputs?.counts?.working ||
+    resources.length,
+  );
+  const detailsKnown =
+    floatingContext ||
+    chosenOpen !== null ||
+    (detailsSettled && (!detailsExpected || !detailsEmpty));
+  const contextShown = hosted && detailsKnown ? cardActive : undefined;
   const needsModel =
     !isRunning &&
     Boolean(state.workspace) &&
@@ -4150,7 +4212,7 @@ export default function Conversation({
                   conversationId={id}
                   waits={waits.waits}
                   onOpen={
-                    (hosted || compactContext) && !contextShown && contextReady
+                    (hosted || compactContext) && !cardActive && contextReady
                       ? toggleContext
                       : undefined
                   }
@@ -4726,6 +4788,20 @@ export default function Conversation({
               send();
             }}
           >
+            <KeepGoingRow
+              conversationId={id}
+              activity={`${generation?.generation_id ?? ''}:${generation?.status ?? ''}`}
+              running={Boolean(running)}
+              ready={contextReady && shellSettled}
+              onStopTurn={() => void action('conversation.stop')}
+              onLive={setKeepGoingLive}
+              io={{
+                load: (conversation, signal) =>
+                  controller.goals(conversation, '', undefined, signal),
+                review: controller.reviewGoal,
+                execute: controller.executeGoal,
+              }}
+            />
             <WaitingMessages
               items={waitingItems}
               running={turnInFlight}
@@ -4869,9 +4945,13 @@ export default function Conversation({
                       ? singleLine
                         ? 'Message (incognito)'
                         : INCOGNITO_PLACEHOLDER
-                      : singleLine
-                        ? 'Message'
-                        : 'Message Row-Bot…'
+                      : keepGoing
+                        ? singleLine
+                          ? 'What to keep going on'
+                          : 'What should Row-Bot keep going on until it’s done?'
+                        : singleLine
+                          ? 'Message'
+                          : 'Message Row-Bot…'
                 }
                 enterKeyHint={touchFirst ? 'enter' : 'send'}
                 aria-describedby={
@@ -5154,6 +5234,21 @@ export default function Conversation({
                     </Button>
                   )}
                   {!singleLine && needsModel && setupModelButton}
+                  {!isRunning && !keepGoingLive && !incognito && (
+                    <IconButton
+                      label="Keep going until it's done"
+                      hint={
+                        keepGoing
+                          ? 'Keep going is on: send what to do'
+                          : "Keep going until it's done"
+                      }
+                      className="composer-keep-going"
+                      pressed={keepGoing}
+                      onClick={() => setKeepGoing((value) => !value)}
+                    >
+                      <KeepGoingIcon size={18} aria-hidden />
+                    </IconButton>
+                  )}
                   <span className="composer-primary-slot">
                     {/* One button morphs between Send and Stop, so focus and
                       position hold while a response starts and ends. */}

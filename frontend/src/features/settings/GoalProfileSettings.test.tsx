@@ -10,42 +10,11 @@ import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import GoalProfileSettings, {
   createGoalProfileSettingsSession,
-  type GoalPage,
-  type GoalReceipt,
   type ProfilePage,
   type ProfileReceipt,
   type ProfileSummary,
 } from './GoalProfileSettings';
 
-const currentGoal = {
-  id: 'goal-1',
-  scope: 'conversation' as const,
-  conversation_id: 'conversation-1',
-  objective: 'Complete the migration',
-  status: 'active' as const,
-  revision: '3',
-  turns_used: 4,
-  max_turns: 24,
-  token_budget: 0,
-  tokens_used: 0,
-  last_progress: 'Settings owner implemented.',
-  last_reason: 'Continuing.',
-  evidence: [],
-  blockers: [],
-  active_profile_id: 'profile-1',
-};
-const goalPage: GoalPage = {
-  schema_version: 1,
-  scope: 'conversation',
-  conversation_id: 'conversation-1',
-  revision: 'a'.repeat(64),
-  current_goal_id: currentGoal.id,
-  current_revision: currentGoal.revision,
-  items: [currentGoal],
-  total: 1,
-  next_cursor: null,
-  default_max_turns: 0,
-};
 const builtinProfile: ProfileSummary = {
   id: 'builtin:general',
   slug: 'general',
@@ -103,9 +72,7 @@ function deferred<T>() {
 
 function options() {
   return {
-    conversationId: 'conversation-1',
     session: createGoalProfileSettingsSession(),
-    loadGoals: vi.fn().mockResolvedValue(goalPage),
     loadProfiles: vi.fn().mockResolvedValue(profilePage),
     loadProfile: vi.fn().mockImplementation(async (profileId: string) => ({
       schema_version: 1 as const,
@@ -120,20 +87,6 @@ function options() {
         instructions: `Saved body of ${profileId}`,
         truncated: false,
       })),
-    reviewGoal: vi.fn().mockImplementation(async (payload) => ({
-      schema_version: 1 as const,
-      ...payload,
-      action_digest: 'c'.repeat(64),
-      disclosures:
-        payload.operation === 'start' ? ['Replaces current goal.'] : [],
-      review_id: 'goal-review',
-    })),
-    executeGoal: vi.fn().mockImplementation(async (command) => ({
-      command_id: command.command_id,
-      status: 'completed',
-      operation: command.payload.operation,
-      goal: currentGoal,
-    })),
     reviewProfile: vi.fn().mockImplementation(async (payload) => ({
       schema_version: 1 as const,
       ...payload,
@@ -153,116 +106,52 @@ function options() {
 }
 
 async function openProfiles() {
-  fireEvent.mouseDown(screen.getByRole('tab', { name: 'Agents' }), {
-    button: 0,
-  });
   await screen.findByText('General Assistant');
 }
-
-it('loads only this conversation and performs no mutation during passive reads', async () => {
-  const props = options();
-  render(<GoalProfileSettings {...props} />);
-  await screen.findByText('Complete the migration');
-  expect(props.loadGoals).toHaveBeenCalledWith(
-    { conversation_id: 'conversation-1', query: '' },
-    expect.any(AbortSignal),
-  );
-  expect(props.loadProfiles).not.toHaveBeenCalled();
-  expect(props.reviewGoal).not.toHaveBeenCalled();
-  expect(props.executeGoal).not.toHaveBeenCalled();
-});
 
 it('does not restart a settled read when parent callback identities change', async () => {
   const props = options();
   const view = render(<GoalProfileSettings {...props} />);
-  await screen.findByText('Complete the migration');
-
+  await openProfiles();
   view.rerender(
     <GoalProfileSettings
       {...props}
-      loadGoals={(query, signal) => props.loadGoals(query, signal)}
       loadProfiles={(query, signal) => props.loadProfiles(query, signal)}
     />,
   );
-  fireEvent.mouseDown(screen.getByRole('tab', { name: 'Agents' }), {
-    button: 0,
-  });
-
-  await screen.findByText('General Assistant');
-  expect(props.loadGoals).toHaveBeenCalledTimes(1);
   expect(props.loadProfiles).toHaveBeenCalledTimes(1);
 });
 
-it('validates and applies the exact goal draft once', async () => {
+it('retains an uncertain profile attempt across remount for explicit recovery', async () => {
   const props = options();
-  render(<GoalProfileSettings {...props} />);
-  await screen.findByText('Complete the migration');
-  fireEvent.change(screen.getByLabelText('Goal objective'), {
-    target: { value: 'Ship the reviewed migration' },
-  });
-  fireEvent.change(screen.getByLabelText('Maximum turns'), {
-    target: { value: '40' },
-  });
-  fireEvent.click(screen.getByRole('button', { name: 'Start goal' }));
-  await screen.findByText('Goal change completed.');
-  expect(props.reviewGoal.mock.calls[0][0]).toEqual({
-    conversation_id: 'conversation-1',
-    goal_id: 'goal-1',
-    revision: '3',
-    operation: 'start',
-    objective: 'Ship the reviewed migration',
-    max_turns: 40,
-    reason: null,
-  });
-  expect(props.executeGoal).toHaveBeenCalledTimes(1);
-  expect(props.executeGoal.mock.calls[0][0].payload.operation).toBe('start');
-  expect(props.session.hasRetained()).toBe(false);
-});
-
-it('starts a goal with no turn limit unless one is typed (B243)', async () => {
-  const props = options();
-  render(<GoalProfileSettings {...props} />);
-  await screen.findByText('Complete the migration');
-  expect(screen.getByLabelText('Maximum turns')).toHaveValue(null);
-  expect(screen.getByText('Active · 4 of 24 turns')).toBeVisible();
-  fireEvent.change(screen.getByLabelText('Goal objective'), {
-    target: { value: 'Keep going overnight' },
-  });
-  fireEvent.click(screen.getByRole('button', { name: 'Start goal' }));
-  await screen.findByText('Goal change completed.');
-  expect(props.reviewGoal.mock.calls[0][0]).toMatchObject({
-    operation: 'start',
-    objective: 'Keep going overnight',
-    max_turns: null,
-  });
-});
-
-it('retains an uncertain goal attempt across remount for explicit recovery', async () => {
-  const props = options();
-  props.executeGoal.mockRejectedValueOnce(Error('transport lost'));
+  props.executeProfile.mockRejectedValueOnce(Error('transport lost'));
   const first = render(<GoalProfileSettings {...props} />);
-  await screen.findByText('Complete the migration');
-  fireEvent.click(screen.getByRole('button', { name: 'Pause' }));
+  await openProfiles();
+  fireEvent.click(
+    screen.getByRole('button', { name: 'Disable Focused Writer' }),
+  );
   await screen.findByRole('button', { name: 'Check original change' });
-  const original = props.executeGoal.mock.calls[0];
+  const original = props.executeProfile.mock.calls[0];
   first.unmount();
   render(<GoalProfileSettings {...props} />);
   const recover = screen.getByRole('button', { name: 'Check original change' });
   await waitFor(() => expect(recover).toBeEnabled());
   fireEvent.click(recover);
-  await screen.findByText('Goal change completed.');
-  expect(props.executeGoal.mock.calls[1]).toEqual(original);
-  expect(props.reviewGoal).toHaveBeenCalledTimes(1);
+  await screen.findByText('Profile change completed.');
+  expect(props.executeProfile.mock.calls[1]).toEqual(original);
+  expect(props.reviewProfile).toHaveBeenCalledTimes(1);
 });
 
-it('stops waiting for a goal change that was cut short and reads the goals again', async () => {
+it('stops waiting for a profile change that was cut short and reads the profiles again', async () => {
   const props = options();
-  props.executeGoal
+  props.executeProfile
     .mockRejectedValueOnce(Error('transport lost'))
     .mockRejectedValueOnce({ code: 'operation_cut_short' });
   render(<GoalProfileSettings {...props} />);
-  await screen.findByText('Complete the migration');
-  fireEvent.click(screen.getByRole('button', { name: 'Pause' }));
+  await openProfiles();
+  fireEvent.click(
+    screen.getByRole('button', { name: 'Disable Focused Writer' }),
+  );
   fireEvent.click(
     await screen.findByRole('button', { name: 'Check original change' }),
   );
@@ -270,15 +159,12 @@ it('stops waiting for a goal change that was cut short and reads the goals again
   expect(
     screen.queryByRole('button', { name: 'Check original change' }),
   ).toBeNull();
-  await waitFor(() =>
-    expect(screen.getByRole('button', { name: 'Pause' })).toBeEnabled(),
-  );
+  await waitFor(() => expect(props.loadProfiles).toHaveBeenCalledTimes(2));
 });
 
 it('preserves stored profile instructions unless replacement is explicit', async () => {
   const props = options();
   render(<GoalProfileSettings {...props} />);
-  await screen.findByText('Complete the migration');
   await openProfiles();
   fireEvent.click(screen.getByRole('button', { name: 'Edit Focused Writer' }));
   await screen.findByRole('group', { name: 'Edit profile' });
@@ -293,7 +179,7 @@ it('preserves stored profile instructions unless replacement is explicit', async
   await waitFor(() => expect(props.reviewProfile).toHaveBeenCalledTimes(1));
   expect(props.reviewProfile.mock.calls[0][0].fields.instructions).toBeNull();
   await screen.findByText('Profile change completed.');
-  fireEvent.click(screen.getByRole('button', { name: 'Search profiles' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh profiles' }));
   await screen.findByRole('button', { name: 'Edit Focused Writer' });
   fireEvent.click(screen.getByRole('button', { name: 'Edit Focused Writer' }));
   await screen.findByRole('group', { name: 'Edit profile' });
@@ -318,7 +204,6 @@ it('picks profile skills by name and saves their IDs, with no tool list (F14, F3
       ]}
     />,
   );
-  await screen.findByText('Complete the migration');
   await openProfiles();
   fireEvent.click(screen.getByRole('button', { name: 'Edit Focused Writer' }));
   await screen.findByRole('group', { name: 'Edit profile' });
@@ -345,7 +230,6 @@ it('picks profile skills by name and saves their IDs, with no tool list (F14, F3
 it('edits a copy of the saved instructions only after showing them', async () => {
   const props = options();
   render(<GoalProfileSettings {...props} />);
-  await screen.findByText('Complete the migration');
   await openProfiles();
   fireEvent.click(screen.getByRole('button', { name: 'Edit Focused Writer' }));
   await screen.findByRole('group', { name: 'Edit profile' });
@@ -370,7 +254,6 @@ it('starts new instructions from a template while the field is empty', async () 
   const user = userEvent.setup();
   const props = options();
   render(<GoalProfileSettings {...props} />);
-  await screen.findByText('Complete the migration');
   await openProfiles();
   fireEvent.click(screen.getByRole('button', { name: 'Create profile' }));
   await user.click(
@@ -388,7 +271,6 @@ it('starts new instructions from a template while the field is empty', async () 
 it('keeps built-ins read only while allowing an explicit duplicate', async () => {
   const props = options();
   render(<GoalProfileSettings {...props} />);
-  await screen.findByText('Complete the migration');
   await openProfiles();
   expect(
     screen.queryByRole('button', { name: 'Edit General Assistant' }),
@@ -415,15 +297,9 @@ it('manages grouped profiles without a conversation and starts a selected profil
   const props = options();
   const onStartProfileChat = vi.fn();
   render(
-    <GoalProfileSettings
-      {...props}
-      conversationId={undefined}
-      profilesOnly
-      onStartProfileChat={onStartProfileChat}
-    />,
+    <GoalProfileSettings {...props} onStartProfileChat={onStartProfileChat} />,
   );
   await screen.findByText('General Assistant');
-  expect(props.loadGoals).not.toHaveBeenCalled();
   expect(screen.getByText('Everyday')).toBeInTheDocument();
   expect(screen.getByText('My Profiles')).toBeInTheDocument();
   fireEvent.click(
@@ -487,12 +363,7 @@ it('opens a profile’s details under its own row, naming its skills, with Start
   props.loadProfile.mockResolvedValue({ schema_version: 1, profile: busy });
   const onStartProfileChat = vi.fn();
   render(
-    <GoalProfileSettings
-      {...props}
-      conversationId={undefined}
-      profilesOnly
-      onStartProfileChat={onStartProfileChat}
-    />,
+    <GoalProfileSettings {...props} onStartProfileChat={onStartProfileChat} />,
   );
   const view = await screen.findByRole('button', {
     name: 'View General Assistant',
@@ -521,9 +392,7 @@ it('opens a profile’s details under its own row, naming its skills, with Start
 
 it('lays the profile library directly on its dialog, with an icon Refresh that reloads it', async () => {
   const props = options();
-  const { container } = render(
-    <GoalProfileSettings {...props} conversationId={undefined} profilesOnly />,
-  );
+  const { container } = render(<GoalProfileSettings {...props} />);
   await screen.findByText('General Assistant');
   // No card inside the dialog: the library is not framed as a settings
   // section, twice over, as it was.
@@ -552,12 +421,7 @@ it('pins a profile as a sidebar favourite on this device, and only one that can 
     total: 3,
   });
   const library = (
-    <GoalProfileSettings
-      {...props}
-      conversationId={undefined}
-      profilesOnly
-      onStartProfileChat={vi.fn()}
-    />
+    <GoalProfileSettings {...props} onStartProfileChat={vi.fn()} />
   );
   const view = render(library);
   const pin = await screen.findByRole('button', {
@@ -590,10 +454,8 @@ it('pins a profile as a sidebar favourite on this device, and only one that can 
 
 it('loads the profile panel after a retained session finishes another read', async () => {
   const props = options();
-  props.session.update({ busy: 'load-goals' });
-  render(
-    <GoalProfileSettings {...props} conversationId={undefined} profilesOnly />,
-  );
+  props.session.update({ busy: 'profile-detail' });
+  render(<GoalProfileSettings {...props} />);
   expect(props.loadProfiles).not.toHaveBeenCalled();
   act(() => props.session.update({ busy: '' }));
   await screen.findByText('General Assistant');
@@ -636,7 +498,7 @@ it('groups built-in and custom profile scopes with independent disclosure state'
     items: [builtinProfile, userProfile, ...variants],
     total: variants.length + 2,
   });
-  render(<GoalProfileSettings {...props} profilesOnly />);
+  render(<GoalProfileSettings {...props} />);
   await screen.findByText('Work Helper');
   for (const group of [
     'Everyday',
@@ -660,7 +522,6 @@ it('groups built-in and custom profile scopes with independent disclosure state'
 it('creates a bounded profile draft from one click', async () => {
   const props = options();
   render(<GoalProfileSettings {...props} />);
-  await screen.findByText('Complete the migration');
   await openProfiles();
   const mine = () =>
     screen.getByText('My Profiles', { exact: true }).closest('details')!;
@@ -702,7 +563,6 @@ it('tombstones private drafts and late settlements after authentication loss', a
   const pending = deferred<ProfileReceipt>();
   props.executeProfile.mockReturnValue(pending.promise);
   render(<GoalProfileSettings {...props} />);
-  await screen.findByText('Complete the migration');
   await openProfiles();
   fireEvent.click(screen.getByRole('button', { name: 'Create profile' }));
   fireEvent.change(screen.getByLabelText('Profile slug'), {
@@ -737,25 +597,26 @@ it('tombstones private drafts and late settlements after authentication loss', a
 
 it('admits one execution during repeated synchronous clicks', async () => {
   const props = options();
-  const pending = deferred<GoalReceipt>();
-  props.executeGoal.mockReturnValue(pending.promise);
+  const pending = deferred<ProfileReceipt>();
+  props.executeProfile.mockReturnValue(pending.promise);
   render(<GoalProfileSettings {...props} />);
-  await screen.findByText('Complete the migration');
-  const apply = screen.getByRole('button', { name: 'Pause' });
+  await openProfiles();
+  fireEvent.click(
+    screen.getByRole('button', { name: 'Delete Focused Writer' }),
+  );
+  const apply = await screen.findByRole('button', { name: 'Confirm removal' });
   act(() => {
     apply.click();
     apply.click();
   });
-  await waitFor(() => expect(props.executeGoal).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(props.executeProfile).toHaveBeenCalledTimes(1));
   act(() => props.session.dispose());
   await act(async () => pending.reject(Error('synthetic cancellation')));
 });
 
 it('names the profile in its delete confirmation and keeps it on Keep profile', async () => {
   const props = options();
-  render(
-    <GoalProfileSettings {...props} conversationId={undefined} profilesOnly />,
-  );
+  render(<GoalProfileSettings {...props} />);
   await screen.findByText('Focused Writer');
   fireEvent.click(
     screen.getByRole('button', { name: 'Delete Focused Writer' }),
@@ -785,9 +646,7 @@ it('opens the group that holds a search match', async () => {
   props.loadProfiles.mockImplementation(async ({ query }) =>
     query ? { ...profilePage, items: [userProfile], total: 1 } : profilePage,
   );
-  const { container } = render(
-    <GoalProfileSettings {...props} conversationId={undefined} profilesOnly />,
-  );
+  const { container } = render(<GoalProfileSettings {...props} />);
   await screen.findByText('General Assistant');
   const mine = () =>
     [...container.querySelectorAll('details.profile-library-group')].find(
@@ -812,12 +671,7 @@ it.each([
   'the person’s own agent offers Try in a sandbox %s, a built-in never (X1)',
   async (_where, sandboxesHere) => {
     render(
-      <GoalProfileSettings
-        {...options()}
-        conversationId={undefined}
-        profilesOnly
-        sandboxesHere={sandboxesHere}
-      />,
+      <GoalProfileSettings {...options()} sandboxesHere={sandboxesHere} />,
     );
     await screen.findByText('Focused Writer');
     expect(

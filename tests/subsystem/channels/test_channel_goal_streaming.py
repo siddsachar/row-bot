@@ -215,7 +215,7 @@ def test_telegram_goal_first_interrupt_uses_inline_card(monkeypatch: pytest.Monk
     pytest.importorskip("asyncio").run(telegram._cmd_goal(update, context))
 
     assert len(sent_safe_texts) == 1
-    assert "Goal started" in sent_safe_texts[0][0]
+    assert "Keeping going" in sent_safe_texts[0][0]
     assert sent_safe_texts[0][1] == 77
     assert len(approval_cards) == 1
     assert approval_cards[0]["chat_id"] == 456

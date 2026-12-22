@@ -199,6 +199,13 @@ def test_a_goal_set_as_a_late_answer_ends_does_not_count_that_answer(chat, monke
     assert (goal["status"], goal["turns_used"]) == ("active", 0)
 
 
+def _done_after(monkeypatch, goals, steps: int) -> None:
+    """The progress check says done once the goal has taken *steps* steps, which ends its loop."""
+    monkeypatch.setattr(goals, "_verify_goal", lambda goal, **_kwargs: (
+        {"verdict": "complete", "reason": "The film is finished."} if goal["turns_used"] >= steps
+        else {"verdict": "continue", "reason": "More to do."}))
+
+
 @pytest.mark.parametrize("quick", [False, True], ids=["ends-after-the-reply", "ends-during-the-turn"])
 def test_a_goal_takes_one_step_at_a_time_when_its_helper_ends(chat, monkeypatch, quick):
     """Two things moved the goal on, its turn and its helper's end: every step was asked twice, at once."""
@@ -206,13 +213,13 @@ def test_a_goal_takes_one_step_at_a_time_when_its_helper_ends(chat, monkeypatch,
 
     chat.helper_ends()
     assert chat.shows("First late answer.")
-    monkeypatch.setattr(goals, "_verify_goal", lambda *_args, **_kwargs: {"verdict": "continue", "reason": "More to do."})
+    _done_after(monkeypatch, goals, 3)
     chat.model.seen.clear()
     late = [] if quick else [says("Step one.")]
     chat.model.responses, chat.model.i = [
         asks(call("start_helper", "c2", quick=quick)), says("Step one." if quick else "Music is looking."), *late,
         says("Step two."), says("Step three."), says("A step too many.")], 0
-    goal = goals.start_goal(CHAT, "Finish the film", max_turns=3)
+    goal = goals.start_goal(CHAT, "Finish the film")
     chat.send("Work on the goal", "second")
     if not quick:
         assert goals.get_goal(goal["id"])["turns_used"] == 0  # The answer with the helper's result is the step.
@@ -223,7 +230,7 @@ def test_a_goal_takes_one_step_at_a_time_when_its_helper_ends(chat, monkeypatch,
     while goals.get_goal(goal["id"])["status"] == "active" and time.monotonic() < until:
         time.sleep(0.02)
     done = goals.get_goal(goal["id"])
-    assert (done["status"], done["turns_used"]) == ("paused", 3)  # At its limit of three turns.
+    assert (done["status"], done["turns_used"]) == ("completed", 3)  # Done at its third step, not before.
     assert [text for role, text in chat.shown() if role == "assistant" and text.startswith(("Step", "A step"))] == [
         "Step one.", "Step two.", "Step three."]
     assert len(chat.model.seen) == (4 if quick else 5)
@@ -236,12 +243,12 @@ def test_the_goals_next_step_waits_for_the_helper_of_a_message_that_came_first(c
 
     chat.helper_ends()
     assert chat.shows("First late answer.")
-    monkeypatch.setattr(goals, "_verify_goal", lambda *_args, **_kwargs: {"verdict": "continue", "reason": "More to do."})
+    _done_after(monkeypatch, goals, 2)
     chat.model.seen.clear()
     chat.model.responses, chat.model.i = [
         asks(call("start_helper", "c2")), says("Music is looking."), says("The music is here."),
         says("The next step."), says("A step too many.")], 0
-    goal = goals.start_goal(CHAT, "Finish the film", max_turns=2)
+    goal = goals.start_goal(CHAT, "Finish the film")
     schedule(CHAT, Followup(kind="goal", prompt="Take the step that was due", note="Goal", goal_id=goal["id"]))
     chat.send("Find me some music too", "second")
     chat.helper_ends()
@@ -251,7 +258,7 @@ def test_the_goals_next_step_waits_for_the_helper_of_a_message_that_came_first(c
     while goals.get_goal(goal["id"])["status"] == "active" and time.monotonic() < until:
         time.sleep(0.02)
     done = goals.get_goal(goal["id"])
-    assert (done["status"], done["turns_used"]) == ("paused", 2)
+    assert (done["status"], done["turns_used"]) == ("completed", 2)
     assert "Take the step that was due" not in str(chat.model.seen)
     assert "Found the music." in str(chat.model.seen[2])  # The helper's result is what it read next.
     assert len(chat.model.seen) == 4

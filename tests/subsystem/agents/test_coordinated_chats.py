@@ -242,7 +242,7 @@ def test_a_coordinator_waits_for_its_chats_and_is_not_told_to_carry_on(chats, mo
                says("Part 1 is in.")],
         "Part 1": [asks(call("work", "w1")), says("Part 1 is in part1.md.")]}
     if goal:
-        goals.start_goal(HERE, "Get the guide written", max_turns=5)
+        goals.start_goal(HERE, "Get the guide written")
     chats.person(HERE, "Coordinate this")
     assert chats.working.wait(WAIT)
     chats.idle(HERE, 2)
@@ -271,7 +271,7 @@ def test_a_result_is_read_once_though_the_persons_message_and_a_due_goal_step_wa
 
     chats.model.replies = {HERE: [asks(start("Part 1")), says("Started."), asks(call("work", "w1")),
                                   says("The title is set."), says("Part 1 is in.")], "Part 1": [part]}
-    goal = goals.start_goal(HERE, "Get the guide written", max_turns=5)
+    goal = goals.start_goal(HERE, "Get the guide written")
     chats.person(HERE, "Coordinate this")
     chats.idle(HERE, 2)
     chats.person(HERE, "Change the title")
@@ -485,7 +485,7 @@ def test_a_chat_that_works_on_a_goal_answers_once_when_the_goal_ends(chats, monk
     chats.person(HERE, "Coordinate this")
     assert chats.working.wait(WAIT)
     part = chats.linked.links(HERE)[0]["conversation_id"]
-    goal = goals.start_goal(part, "Write part 1", max_turns=5)
+    goal = goals.start_goal(part, "Write part 1")
     if ends == "paused as the turn ends":
         began = chats.linked._goal_began
 
