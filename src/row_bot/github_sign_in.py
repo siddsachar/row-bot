@@ -20,9 +20,9 @@ from row_bot import account_tokens
 
 logger = logging.getLogger(__name__)
 
-# Row-Bot's GitHub OAuth app (device flow on, no secret). Empty until the owner registers it: Sign in with GitHub
-# is offered only once it is set.
-ROW_BOT_CLIENT_ID = ""
+# Row-Bot's GitHub OAuth app (device flow on, no client secret, user tokens that don't expire, as the GitHub CLI's).
+# A client ID is public: it names the app on GitHub's page, and gives nothing without the person's own code there.
+ROW_BOT_CLIENT_ID = "Ov23liDQFpyEgTJ92tN3"
 DEVICE_URL = "https://github.com/login/device/code"
 TOKEN_URL = "https://github.com/login/oauth/access_token"
 USER_URL = "https://api.github.com/user"
