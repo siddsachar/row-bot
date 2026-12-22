@@ -28,6 +28,9 @@ def data_dir(tmp_path, monkeypatch):
     monkeypatch.setattr(launcher, "_row_bot_data_dir", lambda: tmp_path)
     monkeypatch.setattr(launcher, "_LAUNCH_FILE_LOGGING", True)
     monkeypatch.setattr(launcher, "_held_instance_locks", held)
+    # A start that gets as far as the tray sets these; they go back after the test.
+    monkeypatch.setattr(launcher, "_ACTIVE_TRAY", None)
+    monkeypatch.setattr(launcher, "_EARLY_SPLASH_PROC", None)
     monkeypatch.setattr(launcher, "_INSTANCE_WAIT_SECONDS", 1.0)
     monkeypatch.setattr(launcher, "_has_display_server", lambda: True)
     monkeypatch.setattr(launcher, "_show_splash", lambda port: started.append("splash"))
