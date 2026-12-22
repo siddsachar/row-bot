@@ -14,6 +14,7 @@ Only Google's six hosts are ever contacted; nothing else is sent anywhere.
 """
 from __future__ import annotations
 
+import base64
 import json
 import logging
 from collections.abc import Callable, Iterable
@@ -203,6 +204,13 @@ def _message(body: bytes, kind: str, request_id: int) -> dict[str, Any]:
     return found
 
 
+def _header_value(value: str) -> str:
+    """A body value as an MCP header: as it is when it is plain printable ASCII, else Base64 in MCP's wrapper."""
+    if value and value == value.strip() and all(" " <= char <= "~" for char in value):
+        return value
+    return "=?base64?" + base64.b64encode(value.encode("utf-8")).decode("ascii") + "?="
+
+
 def _post(product: Product, method: str, params: dict[str, Any], request_id: int) -> dict[str, Any]:
     """One request to the product's server; its JSON-RPC ``result``. Raises GoogleError in words."""
     import httpx
@@ -210,7 +218,10 @@ def _post(product: Product, method: str, params: dict[str, Any], request_id: int
     from row_bot import account_tokens
 
     headers = {"Authorization": f"Bearer {_token(product)}", "Content-Type": "application/json",
-               "Accept": "application/json, text/event-stream", "MCP-Protocol-Version": PROTOCOL}
+               "Accept": "application/json, text/event-stream", "MCP-Protocol-Version": PROTOCOL,
+               "Mcp-Method": method}
+    if "name" in params:  # tools/call: the server checks the tool's name in the header against the body's.
+        headers["Mcp-Name"] = _header_value(str(params["name"]))
     payload = {"jsonrpc": "2.0", "id": request_id, "method": method, "params": {**params, "_meta": _meta()}}
     try:
         with _client() as http, http.stream("POST", product.endpoint, headers=headers, json=payload) as reply:

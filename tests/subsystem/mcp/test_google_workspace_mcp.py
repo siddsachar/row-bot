@@ -41,10 +41,18 @@ def test_a_read_declares_the_protocol_and_capability_and_reads_either_reply(goog
     [request] = google.requests
     assert request.url == "https://gmailmcp.googleapis.com/mcp/v1"
     assert request.headers["mcp-protocol-version"] == "2026-07-28"
+    assert (request.headers["mcp-method"], request.headers["mcp-name"]) == ("tools/call", "search_threads")
     assert "text/event-stream" in request.headers["accept"]
     meta = json.loads(request.content)["params"]["_meta"]
     assert meta["io.modelcontextprotocol/clientCapabilities"] == {"elicitation": {"form": {}}}
     assert meta["io.modelcontextprotocol/clientInfo"]["name"] == "Row-Bot"
+
+
+def test_a_tool_name_that_is_not_plain_ascii_goes_in_its_header_as_base64(google):
+    with pytest.raises(google_mcp.GoogleError, match="Unknown tool"):  # Google read the name: no header mismatch.
+        google_mcp.call("gmail", "lire_les_brouillons_é", {})
+
+    assert google.requests[0].headers["mcp-name"].startswith("=?base64?")
 
 
 def test_every_product_is_reached_only_on_its_own_google_host(google):
