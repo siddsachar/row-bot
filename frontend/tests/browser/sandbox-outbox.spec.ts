@@ -113,11 +113,25 @@ test('a sandbox’s workflow delivers to its outbox, and its run opens the file'
     name: 'Slack outbox',
     exact: true,
   });
+  // A message reads as a reply does, its source one toggle away, with one download.
+  await expect(
+    viewer.getByRole('heading', { name: 'Order replies', exact: true }),
+  ).toBeVisible();
   await expect(viewer.getByText(/to you · 4 Dec 2026, 09:02/)).toBeVisible();
   await expect(
     viewer.getByText(/Order 1042: thanks, it ships Friday\./),
   ).toBeVisible();
+  await expect(
+    viewer.getByRole('button', { name: 'Download Slack outbox.md' }),
+  ).toBeVisible();
+  await expect(viewer.getByRole('button', { name: /Download/ })).toHaveCount(1);
+  await expect(viewer.getByRole('link', { name: /Download/ })).toHaveCount(0);
   await views(page, info, 'x5-outbox-file', viewer);
+  const source = viewer.getByRole('button', { name: 'Show as text' });
+  await source.click();
+  await expect(source).toHaveAttribute('aria-pressed', 'true');
+  await expect(viewer.getByText(/^# Order replies/)).toBeVisible();
+  await views(page, info, 'x5-outbox-file-source', viewer);
   await page.keyboard.press('Escape');
   await expect(viewer).toBeHidden();
   // A phone shows the run in the workflow's sheet (C2), opened to read it.
