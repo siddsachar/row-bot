@@ -22,7 +22,7 @@ import { clientError } from '../../api/errors';
 import { useLiveUpdate } from '../../live';
 import { useRuntime } from '../../runtime';
 import { usePhone } from '../../ui/on-your-computer';
-import { When } from '../../ui/When';
+import { absoluteTime } from '../../ui/format';
 import {
   Button,
   EmptyState,
@@ -31,6 +31,8 @@ import {
   ListSkeleton,
   Menu,
 } from '../../ui/primitives';
+import { ConversationGlyph } from '../shell/ConversationGlyph';
+import { shortTime } from '../shell/conversation-groups';
 import { useWorkspaceActions } from '../shell/workspace-actions';
 import { ProjectMark } from './ProjectMark';
 import { useProjectActions } from './project-actions';
@@ -268,8 +270,14 @@ function ProjectChats({
                 className="project-chat"
                 to={`/conversations/${encodeURIComponent(row.id)}`}
               >
+                <ConversationGlyph row={row} size={14} />
                 <span className="project-chat-title">{row.title}</span>
-                <When value={row.updated_at} />
+                <time
+                  dateTime={row.updated_at}
+                  title={absoluteTime(row.updated_at)}
+                >
+                  {shortTime(row.updated_at)}
+                </time>
               </Link>
               <Menu
                 label={`Actions for ${row.title}`}

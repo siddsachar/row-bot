@@ -154,14 +154,33 @@ test('a project is made from the sidebar, holds its chats and instructions, and 
   await rename(page, 'Essay outline');
   await views(page, info, 'project-chat-header');
 
+  // Moving a chat that is in Writing: the dialog says so, and can take it out.
+  await nav
+    .getByRole('button', { name: 'Actions for Essay outline', exact: true })
+    .click();
+  await page.getByRole('menuitem', { name: 'Move to project…' }).click();
+  const current = page.getByRole('dialog', {
+    name: "Move 'Essay outline' to a project",
+  });
+  await expect(current.getByRole('button', { name: /^Writing/ })).toContainText(
+    'Here now',
+  );
+  await expect(
+    current.getByRole('button', { name: 'Remove from project' }),
+  ).toBeVisible();
+  await views(page, info, 'project-move');
+  await page.keyboard.press('Escape');
+  await expect(current).toHaveCount(0);
+
   // Another chat moves in from its sidebar row, with Undo.
   await nav
     .getByRole('button', { name: 'Actions for Tides essay notes', exact: true })
     .click();
   await page.getByRole('menuitem', { name: 'Move to project…' }).click();
-  const move = page.getByRole('dialog', { name: 'Move to project' });
+  const move = page.getByRole('dialog', {
+    name: "Move 'Tides essay notes' to a project",
+  });
   await expect(move.getByRole('button', { name: 'Writing' })).toBeVisible();
-  await views(page, info, 'project-move');
   await move.getByRole('button', { name: 'Writing' }).click();
   await expect(
     page.getByText("Moved 'Tides essay notes' to Writing.", { exact: true }),
@@ -247,7 +266,9 @@ test('a phone shows projects as chips on Chats, a project page with Back, and Mo
     .getByRole('button', { name: 'Conversation menu', exact: true })
     .click();
   await page.getByRole('menuitem', { name: 'Move to project…' }).click();
-  const move = page.getByRole('dialog', { name: 'Move to project' });
+  const move = page.getByRole('dialog', {
+    name: "Move 'Packing list' to a project",
+  });
   await move.getByRole('button', { name: 'New project…' }).click();
   const dialog = page.getByRole('dialog', { name: 'New project' });
   await dialog.getByRole('textbox', { name: 'Name' }).fill('Travel');

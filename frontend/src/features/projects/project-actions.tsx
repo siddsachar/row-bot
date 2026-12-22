@@ -234,14 +234,17 @@ function MoveToProject({
   }, [projects, filter]);
   const current = new Set(chats.map((chat) => chat.project_id || ''));
   const only = current.size === 1 ? [...current][0] : null;
+  const searching = projects.length > 6;
+  // The dialog opens on the first choice (or the search), never on its ×.
+  const first = shown.find((project) => project.id !== only)?.id;
   return (
     <div className="project-move">
-      {projects.length > 6 && (
+      {searching && (
         <Input
           aria-label="Find a project"
           placeholder="Find a project"
           value={filter}
-          autoFocus
+          data-initial-focus=""
           onChange={(event) => setFilter(event.target.value)}
         />
       )}
@@ -253,6 +256,9 @@ function MoveToProject({
               className="project-move-option"
               aria-current={only === project.id ? 'true' : undefined}
               disabled={only === project.id}
+              data-initial-focus={
+                !searching && project.id === first ? '' : undefined
+              }
               onClick={() => onChoose(project)}
             >
               <ProjectMark project={project} />
@@ -273,12 +279,17 @@ function MoveToProject({
               onClick={() => onChoose(null)}
             >
               <FolderMinus size={15} aria-hidden />
-              <span>No project</span>
+              <span>Remove from project</span>
             </button>
           </li>
         )}
         <li>
-          <button type="button" className="project-move-option" onClick={onNew}>
+          <button
+            type="button"
+            className="project-move-option"
+            data-initial-focus={!searching && !first ? '' : undefined}
+            onClick={onNew}
+          >
             <Plus size={15} aria-hidden />
             <span>New project…</span>
           </button>
@@ -476,10 +487,11 @@ export function useProjectActions() {
     overlay.open({
       title:
         chats.length === 1
-          ? 'Move to project'
+          ? `Move '${chats[0].title}' to a project`
           : `Move ${plural(chats.length, 'chat')} to a project`,
       description: 'Chats keep everything when they move.',
       kind: 'dialog',
+      footer: false,
       returnFocusTo: opener,
       content: (
         <MoveToProject

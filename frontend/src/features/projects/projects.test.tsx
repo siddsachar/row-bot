@@ -145,7 +145,7 @@ it('moves a chat in from its sidebar menu, and marks its row', async () => {
     await screen.findByRole('menuitem', { name: 'Move to project…' }),
   );
   const dialog = await screen.findByRole('dialog', {
-    name: 'Move to project',
+    name: `Move '${chat.title}' to a project`,
   });
   await user.click(within(dialog).getByRole('button', { name: 'Travel' }));
 
@@ -160,6 +160,46 @@ it('moves a chat in from its sidebar menu, and marks its row', async () => {
         .querySelector('.project-dot'),
     ).not.toBeNull(),
   );
+});
+
+it('the move dialog shows where a chat is now, takes it out, and opens on a choice', async () => {
+  const user = userEvent.setup();
+  const { transport, nav } = await setup((fixture) => {
+    fixture.projectsData.push(
+      project('p-garden', 'Garden'),
+      project('p-travel', 'Travel'),
+    );
+    fixture.conversations[1].project_id = 'p-travel';
+  });
+  const chat = transport.conversations[1];
+  // The projects are in the sidebar, as they are before anyone opens a menu.
+  await within(nav).findByRole('link', { name: 'Garden' });
+
+  await user.click(
+    await within(nav).findByRole('button', {
+      name: `Actions for ${chat.title}`,
+    }),
+  );
+  await user.click(
+    await screen.findByRole('menuitem', { name: 'Move to project…' }),
+  );
+  const dialog = await screen.findByRole('dialog', {
+    name: `Move '${chat.title}' to a project`,
+  });
+  const here = within(dialog).getByRole('button', { name: /^Travel/ });
+  expect(here).toHaveAttribute('aria-current', 'true');
+  expect(here).toHaveTextContent('Here now');
+  await waitFor(() =>
+    expect(
+      within(dialog).getByRole('button', { name: 'Garden' }),
+    ).toHaveFocus(),
+  );
+  expect(within(dialog).queryByRole('button', { name: 'Close' })).toBeNull();
+
+  await user.click(
+    within(dialog).getByRole('button', { name: 'Remove from project' }),
+  );
+  await waitFor(() => expect(chat.project_id).toBeFalsy());
 });
 
 it('Undo puts each moved chat back in the project it came from', async () => {

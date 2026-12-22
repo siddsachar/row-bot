@@ -493,6 +493,9 @@
 .project-back {
   margin: -2px 0 0 -8px;
 }
+.library-page.projects-index {
+  max-width: 980px;
+}
 .projects-index .library-header {
   justify-content: flex-start;
 }
