@@ -124,14 +124,14 @@ video: 13230
 wait_for: 1920
 wait_stop: 252
 waits: 160
-watch_video: 764
+watch_video: 758
 wiki_export_conversation: 344
 wiki_read: 397
 wiki_rebuild: 301
 wiki_stats: 239
 wikipedia: 517
 workspace_copy_file: 395
-workspace_delete_file: 336
+workspace_delete_file: 337
 workspace_edit_file: 662
 workspace_find: 423
 workspace_move_file: 397
@@ -139,4 +139,4 @@ workspace_read_file: 644
 workspace_write_file: 716
 youtube_search: 660
 youtube_transcript: 725
-TOTAL (141 tools): 102606
+TOTAL (141 tools): 102601

@@ -25,7 +25,7 @@ VISION_ROUTE_WINDOW = 32_768
 # Chats where the person said No to the speech model: later watches there don't ask again.
 _SPEECH_DECLINED: set[str] = set()
 
-DESCRIPTION = ("Watch a video from start to end (seconds) at fps: frames with their times, and what's said. "
+DESCRIPTION = ("Watch a video from start to end (seconds) at fps: frames with times, and what's said. "
                "First without times for an overview, then the moments that matter, closer.")
 
 
