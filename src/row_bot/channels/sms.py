@@ -30,6 +30,7 @@ import time
 from typing import Any
 
 from row_bot.app_port import get_app_port
+from row_bot.channels.agent_output import break_before_tool
 from row_bot.channels.base import Channel, ChannelCapabilities, ConfigField
 from row_bot.channels.auth_store import get_channel_secret
 from row_bot.channels import commands as ch_commands
@@ -226,6 +227,7 @@ def _run_agent_sync(user_text: str, config: dict) -> tuple[str, dict | None, lis
         if event_type == "token":
             full_answer.append(payload)
         elif event_type == "tool_call":
+            break_before_tool(full_answer)
             tool_reports.append(f"🔧 Using {payload}…")
         elif event_type == "tool_done":
             name = payload['name'] if isinstance(payload, dict) else payload
@@ -279,6 +281,7 @@ def _resume_agent_sync(config: dict, approved: bool,
         if event_type == "token":
             full_answer.append(payload)
         elif event_type == "tool_call":
+            break_before_tool(full_answer)
             tool_reports.append(f"🔧 Using {payload}…")
         elif event_type == "tool_done":
             name = payload['name'] if isinstance(payload, dict) else payload

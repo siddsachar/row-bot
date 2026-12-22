@@ -23,10 +23,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import queue
 import re as _re
 import threading
-import time
 from pathlib import Path
 from typing import Any
 
@@ -433,79 +431,7 @@ def _resume_agent_sync(
     return answer or ("" if interrupt_data else "_(No response)_"), interrupt_data, captured_images, captured_video_paths
 
 
-# ──────────────────────────────────────────────────────────────────────
-# Streaming: rate-limited edit consumer
-# ──────────────────────────────────────────────────────────────────────
 SLACK_MAX_MSG_LEN = 4000
-_STREAM_EDIT_INTERVAL = 1.5
-
-
-async def _slack_edit_consumer(app_client, channel_id: str, msg_ts: str,
-                               event_queue: queue.Queue, loop) -> str | None:
-    """Read events from queue and edit the Slack placeholder progressively.
-
-    Returns the final display text, or None if it overflowed.
-    """
-    accumulated = ""
-    tool_lines: list[str] = []
-    last_edit = 0.0
-    overflow = False
-    last_sent_display = ""
-
-    while True:
-        try:
-            event = await loop.run_in_executor(
-                None, lambda: event_queue.get(timeout=0.2))
-        except Exception:
-            continue
-        if event is None:
-            break
-
-        event_type, payload = event
-        if event_type == "token":
-            accumulated += payload
-        elif event_type == "tool_call":
-            tool_lines.append(f"🔧 Using {payload}…")
-        elif event_type == "tool_done":
-            name = payload['name'] if isinstance(payload, dict) else payload
-            tool_lines.append(f"✅ {name} done")
-
-        now = time.monotonic()
-        if now - last_edit >= _STREAM_EDIT_INTERVAL and not overflow:
-            display = _build_stream_display(tool_lines, accumulated)
-            if len(display) > SLACK_MAX_MSG_LEN:
-                overflow = True
-                continue
-            try:
-                await app_client.chat_update(
-                    channel=channel_id, ts=msg_ts,
-                    text=_md_to_mrkdwn(display) if display else "⏳",
-                )
-                last_sent_display = display
-            except Exception:
-                pass
-            last_edit = now
-
-    display = _build_stream_display(tool_lines, accumulated)
-    if display and not overflow:
-        try:
-            await app_client.chat_update(
-                channel=channel_id, ts=msg_ts,
-                text=_md_to_mrkdwn(display),
-            )
-            last_sent_display = display
-        except Exception:
-            pass
-    return display if not overflow and last_sent_display == display else None
-
-
-def _build_stream_display(tool_lines: list[str], accumulated: str) -> str:
-    parts = []
-    if tool_lines:
-        parts.append("\n".join(tool_lines))
-    if accumulated:
-        parts.append(accumulated)
-    return ("\n\n".join(parts)) if parts else ""
 
 
 def _slack_retry_after(exc: Exception) -> float | None:
