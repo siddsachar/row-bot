@@ -422,7 +422,8 @@ DESCRIPTION = (
     "screenshot or open_app with app=. Each action returns what it did, the window's controls with their x,y "
     "and, if you see images, its picture: check it before the next step. "
     "x,y are in the latest screenshot. Click a field before you type. For websites use the browser tools "
-    "unless the person asks for their own browser."
+    "unless the person asks for their own browser. When done, close what you opened for the task unless the "
+    "person used it, and say what's still open."
 )
 
 
