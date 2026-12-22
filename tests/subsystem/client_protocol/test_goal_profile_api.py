@@ -6,6 +6,8 @@ from uuid import uuid4
 
 import pytest
 
+from row_bot.application.client_platform import settle_background
+
 from tests.subsystem.client_protocol.test_protocol_application import (
     _client,
     _command,
@@ -62,6 +64,10 @@ def test_goal_route_reviews_executes_and_replays_one_scoped_action(service):
             headers={**headers, "Idempotency-Key": command_id},
             json=command,
         ).json() == result.json()
+        # The goal's first turn runs in the background and moves its revision when it ends.
+        for handle in service.registry.active(conversation):
+            assert handle.producer_done.wait(10)
+        assert settle_background(10)
         page = client.get(
             f"/api/v1/conversations/{conversation}/goals",
             headers=headers,
