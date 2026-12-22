@@ -216,6 +216,57 @@ test('what you send leaves the composer at once, even when the reply is instant'
   await page.unroute('**/api/v1/conversations/*/workspace');
 });
 
+test('what is typed while a new chat opens is not focused again under the cursor', async ({
+  page,
+}) => {
+  // WebKit lost a fill now and then right after a chat opened (1 in 270): the
+  // chat focused its composer once it had loaded, though the field had it.
+  await page.addInitScript(() => {
+    const again: string[] = [];
+    (window as unknown as { __focusedAgain: string[] }).__focusedAgain = again;
+    const focus = HTMLElement.prototype.focus;
+    HTMLElement.prototype.focus = function (
+      this: HTMLElement,
+      options?: FocusOptions,
+    ) {
+      if (this.id === 'message-composer' && document.activeElement === this)
+        again.push(this.id);
+      return focus.call(this, options);
+    };
+  });
+  await page.goto('/app-v2/');
+  await expect(page.locator('.connection-status.connected')).toHaveText(
+    'Connected',
+  );
+  let opening = 0;
+  let opened = 0;
+  await page.route('**/api/v1/conversations/*/open', async (route) => {
+    opening += 1;
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    await route.continue();
+    opened += 1;
+  });
+  await page.getByRole('button', { name: 'New chat', exact: true }).click();
+  await expect.poll(() => opening).toBe(1);
+  await composer(page).fill('Half a thought');
+  await expect.poll(() => opened).toBe(1);
+  await expect(page).toHaveURL(/\/app-v2\/conversations\/[^/?]+/);
+  await expect(
+    page.getByLabel('Opening conversation', { exact: true }),
+  ).toHaveCount(0);
+  await expect(composer(page)).toBeFocused();
+  await composer(page).pressSequentially(', finished');
+  await expect(composer(page)).toHaveValue('Half a thought, finished');
+  expect(
+    await page.evaluate(
+      () =>
+        (window as unknown as { __focusedAgain: string[] }).__focusedAgain
+          .length,
+    ),
+  ).toBe(0);
+  await page.unroute('**/api/v1/conversations/*/open');
+});
+
 test('Enter while a new chat is still opening sends the message once (R2)', async ({
   page,
 }) => {
