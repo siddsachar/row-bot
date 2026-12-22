@@ -275,6 +275,8 @@ def _outcome(product: Product, result: dict[str, Any]) -> Any:
             raise GoogleError("denied", f"Not done: the confirmation for {product.name} was declined.")
         if "AdminPolicyBlock" in reason or "administrator has blocked" in said:
             raise GoogleError("blocked", f"Your Google administrator doesn't let assistants do this in {product.name}.")
+        if "UNAVAILABLE" in reason or "currently unavailable" in said.lower():  # Seen live: passes on a retry.
+            raise GoogleError("unreachable", _words("unreachable", product))
         raise GoogleError("failed", said[:1000] or f"Google's {product.name} server couldn't do it.")
     if isinstance(result.get("structuredContent"), dict):
         return result["structuredContent"]

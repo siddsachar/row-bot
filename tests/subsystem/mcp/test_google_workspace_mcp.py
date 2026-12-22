@@ -91,7 +91,8 @@ def test_without_a_yes_google_is_told_deny_once_and_nothing_is_done(google, conf
 
 
 @pytest.mark.parametrize(("said", "code"), [(DECLINED, "denied"),
-                                             ("Your administrator has blocked this action.", "blocked")])
+                                             ("Your administrator has blocked this action.", "blocked"),
+                                             ("The service is currently unavailable.", "unreachable")])
 def test_googles_own_refusal_of_a_finished_call_reads_in_words(google, said, code):
     google.error_results["search_files"] = said
 
