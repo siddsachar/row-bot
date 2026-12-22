@@ -45,6 +45,14 @@
           "title": "Configured",
           "type": "boolean"
         },
+        "google_accounts": {
+          "items": {
+            "$ref": "#/$defs/GoogleAccountSummary"
+          },
+          "maxItems": 8,
+          "title": "Google Accounts",
+          "type": "array"
+        },
         "products": {
           "items": {
             "enum": [
@@ -144,6 +152,69 @@
       "title": "AccountAuthSnapshot",
       "type": "object"
     },
+    "GoogleAccountSummary": {
+      "additionalProperties": false,
+      "description": "One connected Google account (EC-G4): the default first, then the others in the order they were added.",
+      "properties": {
+        "address": {
+          "anyOf": [
+            {
+              "maxLength": 256,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Address"
+        },
+        "default": {
+          "title": "Default",
+          "type": "boolean"
+        },
+        "id": {
+          "pattern": "^[0-9A-Za-z_-]{0,128}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "products": {
+          "items": {
+            "enum": [
+              "gmail",
+              "calendar",
+              "google_drive",
+              "google_docs",
+              "google_sheets",
+              "google_tasks"
+            ],
+            "type": "string"
+          },
+          "maxItems": 6,
+          "title": "Products",
+          "type": "array"
+        },
+        "state": {
+          "enum": [
+            "not_authenticated",
+            "saved_unchecked",
+            "connected",
+            "invalid",
+            "expired",
+            "unavailable"
+          ],
+          "title": "State",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "default",
+        "state"
+      ],
+      "title": "GoogleAccountSummary",
+      "type": "object"
+    },
     "PlanDeviceCode": {
       "additionalProperties": false,
       "description": "A code to enter on the service's own page, on any device (RFC 8628).",
@@ -191,7 +262,8 @@
         "import_credentials",
         "check",
         "start",
-        "disconnect"
+        "disconnect",
+        "make_default"
       ],
       "title": "Action",
       "type": "string"

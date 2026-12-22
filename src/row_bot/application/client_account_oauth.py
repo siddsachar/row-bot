@@ -134,11 +134,16 @@ def read_account_auth(*, account: str, device: Device = Device()) -> dict[str, A
     """Read the keychain's saved sign-in and remembered checks only; no provider or refresh call."""
     _account(account)
     app = None
+    accounts: list[Any] = []
     if account == "google":
+        from row_bot import google_accounts
+
         configured = account_tokens.google_client() is not None
-        signed_in = account_tokens.digest(account)
+        accounts = google_accounts.listed()
+        # Every account's sign-in, and the list: adding, removing or changing the default changes the revision.
+        signed_in = "|".join(f"{item.subject}:{account_tokens.digest(item.slot)}" for item in accounts)
         state = "not_configured" if not configured else account_tokens.state(account)
-        saved = int(bool(signed_in))
+        saved = len(accounts)
     elif account == "microsoft":
         configured = microsoft_account.client() is not None
         app = None if not configured else "own" if microsoft_account.own_client() else "row_bot"
@@ -172,7 +177,16 @@ def read_account_auth(*, account: str, device: Device = Device()) -> dict[str, A
         # The Google products the sign-in allows, in Google's order.
         "products": [key for key in google_mcp.PRODUCTS if key in account_tokens.google_granted()]
         if account == "google" and signed_in else [],
+        # Every connected Google account, the default first (one with one account).
+        "google_accounts": [_google_account(item) for item in accounts],
     }
+
+
+def _google_account(item: Any) -> dict[str, Any]:
+    granted = account_tokens.google_granted(item.slot)
+    return {"id": item.subject, "address": item.address or None, "default": item.default,
+            "state": account_tokens.state(item.slot),
+            "products": [key for key in google_mcp.PRODUCTS if key in granted]}
 
 
 def _install_microsoft_client(raw: str) -> None:
@@ -291,7 +305,7 @@ def _google_flow(job: dict[str, Any]) -> dict:
             "response_type": "code", "client_id": client["client_id"], "redirect_uri": redirect,
             "scope": _google_scope(job), "state": state,
             "code_challenge": challenge, "code_challenge_method": "S256",
-            "access_type": "offline", "prompt": "consent",  # A refresh token every time: the sign-in lasts.
+            "access_type": "offline", "prompt": _google_prompt(job.get("add_account", False)),
         })
 
     answer, redirect = _loopback(job, state, page, host="127.0.0.1", name="Google")
@@ -300,6 +314,12 @@ def _google_flow(job: dict[str, Any]) -> dict:
     link = {"client": client, "redirect_uri": redirect, "verifier": verifier, "scope": _google_scope(job)}
     with _token_client() as http:
         return _google_tokens(link, answer["code"], http)
+
+
+def _google_prompt(add: bool) -> str:
+    """A refresh token every time (the sign-in lasts); adding an account also shows Google's account chooser, so
+    the browser's signed-in account isn't taken without asking."""
+    return "select_account consent" if add else "consent"
 
 
 def _open_browser(url: str) -> None:
@@ -412,7 +432,7 @@ def _token_client() -> Any:
     return httpx.Client(timeout=15, follow_redirects=False)
 
 
-def _link(account: str, callback: str, products: Iterable[str] = ()) -> tuple[dict[str, Any], str]:
+def _link(account: str, callback: str, products: Iterable[str] = (), add: bool = False) -> tuple[dict[str, Any], str]:
     """A sign-in for this device's browser: what its callback needs, and the provider's page."""
     client = _client(account)
     if not client["client_id"] or not client["client_secret"]:
@@ -425,7 +445,7 @@ def _link(account: str, callback: str, products: Iterable[str] = ()) -> tuple[di
             "response_type": "code", "client_id": client["client_id"], "redirect_uri": callback,
             "scope": _google_scope({"products": list(products)}), "state": state,
             "code_challenge": challenge, "code_challenge_method": "S256",
-            "access_type": "offline", "prompt": "consent",  # A refresh token every time: the sign-in lasts.
+            "access_type": "offline", "prompt": _google_prompt(add),
         })
     else:
         from row_bot.tools.x_tool import _authorization_url
@@ -462,6 +482,8 @@ def _google_tokens(link: dict[str, Any], code: str, http: Any) -> dict[str, Any]
         kept[account_tokens.GOOGLE_ENDS] = (now + timedelta(seconds=lasts)).isoformat() + "Z"
     if address := account_tokens.id_token_email(payload.get("id_token")):
         kept[account_tokens.GOOGLE_ADDRESS] = address
+    if subject := account_tokens.id_token_subject(payload.get("id_token")):
+        kept[account_tokens.GOOGLE_SUBJECT] = subject  # Which account it is, so several can be told apart (EC-G4).
     return kept
 
 
@@ -539,8 +561,9 @@ def _failed_message(account: str, error: BaseException | None) -> str:
     return "Authentication failed. Existing tokens were kept. Retry from this account."
 
 
-def _save_sign_in(account: str, token: dict) -> str:
-    """Keep a new sign-in (keychain only; a failure keeps the old one) and say what was saved."""
+def _save_sign_in(account: str, token: dict, *, add: bool = False) -> str:
+    """Keep a new sign-in (keychain only; a failure keeps the old one) and say what was saved. ``add``: a Google
+    sign-in for another account is added beside the others (EC-G4) instead of replacing the default's."""
     from row_bot.application.client_diagnosis import recheck_account
 
     if account == "x":
@@ -552,6 +575,23 @@ def _save_sign_in(account: str, token: dict) -> str:
         if first:  # X's first sign-in turns on the access its setup reviewed, as Google's does (F30).
             _turn_on(account)
         message = f"Connected {handle} on X."
+    elif account == "google":
+        from row_bot import google_accounts
+
+        before = google_accounts.listed()
+        allowed = set().union(*(account_tokens.google_granted(item.slot) for item in before))
+        try:
+            saved = google_accounts.save(token, add=add)
+        except google_accounts.GoogleAccountChoice as error:
+            raise ValueError(str(error)) from None
+        account_tokens.record_check(saved.slot, "valid")  # Google has just issued it.
+        # What it newly allows is turned on; what an account already allowed keeps the person's switches.
+        _turn_on(account, keep=allowed, granted=account_tokens.google_granted(saved.slot))
+        if {item.subject for item in before} != {item.subject for item in google_accounts.listed()}:
+            google_accounts.changed()  # The tools name the accounts while there are several.
+        added = add and not saved.default
+        message = (f"Added {saved.label}." if added else
+                   f"Signed in as {saved.address}." if saved.address else "Signed in.")
     else:
         first = account_tokens.read(account) is None
         before = account_tokens.google_granted() if account == "google" and not first else set()
@@ -565,11 +605,28 @@ def _save_sign_in(account: str, token: dict) -> str:
     return message
 
 
-def _turn_on(account: str, keep: set[str] = frozenset()) -> None:
+def _google_listed(subject: str, *, other: bool) -> bool:
+    """Whether ``subject`` is a connected Google account ("" is the default); ``other``: and not the default."""
+    from row_bot import google_accounts
+    accounts = google_accounts.listed()
+    if not subject:
+        return bool(accounts) and not other
+    return any(item.subject == subject and not (other and item.default) for item in accounts)
+
+
+def _google_others() -> bool:
+    """Whether a Google disconnect leaves other accounts signed in."""
+    from row_bot import google_accounts
+    return google_accounts.several()
+
+
+def _turn_on(account: str, keep: set[str] = frozenset(), granted: set[str] | None = None) -> None:
     """Turn on what a sign-in newly allows. ``keep``: what the sign-in it replaced already allowed, whose switches
-    stay as the person left them; a Google product added by this sign-in is turned on, as the person just chose it."""
+    stay as the person left them; a Google product added by this sign-in (``granted``, the default account's when
+    not given) is turned on, as the person just chose it."""
     from row_bot.tools import registry
-    granted = account_tokens.google_granted() if account == "google" else None
+    if account == "google" and granted is None:
+        granted = account_tokens.google_granted()
     for tool in _REVIEWED_ACCESS.get(account, ()):
         if (granted is not None and tool not in granted) or tool in keep:
             continue  # Google let the person untick it (off until they allow it), or the person's own switch.
@@ -597,7 +654,7 @@ def _finish_auth(job_key: str) -> None:
             cancelled = job["cancelled"]
             if not cancelled:
                 job["validate"]()
-                saved = _save_sign_in(account, token)
+                saved = _save_sign_in(account, token, add=job.get("add_account", False))
         phase = "cancelled" if cancelled else "completed"
         message = "Authentication cancelled." if cancelled else saved
     except Exception as error:
@@ -666,20 +723,22 @@ def execute_account_auth(
     *, owner_id: str, command_id: str, account: str, action: str,
     expected_revision: str, confirmed: bool = False, credentials_json: str = "",
     validate: Callable[[], None] = lambda: None, device: Device = Device(), x_account: str = "",
-    products: Iterable[str] = (), keep_memories: bool = False,
+    products: Iterable[str] = (), keep_memories: bool = False, add_account: bool = False, google_account: str = "",
 ) -> dict[str, Any]:
     """Accept an exact one-shot account action; OAuth runs in a background job or waits for its callback.
 
     X has several accounts: ``start`` adds one (or signs one in again), ``disconnect`` removes the one
     ``x_account`` names (its numeric ID; "" for the sign-in from before 5.3 not yet named) and leaves
-    the others, and ``check`` checks them all. Google's ``start`` signs in for ``products`` (``google_products``).
+    the others, and ``check`` checks them all. Google's ``start`` signs in for ``products`` (``google_products``),
+    adding another account with ``add_account``; its ``disconnect``, ``check`` and ``make_default`` act on the
+    account ``google_account`` names (its ID; "" is the default account).
     """
     try:
         if str(UUID(command_id)) != command_id:
             raise ValueError
     except ValueError:
         raise ClientPlatformError("invalid_account_command") from None
-    if action not in {"import_credentials", "check", "start", "disconnect"} or account not in _NAMES:
+    if action not in {"import_credentials", "check", "start", "disconnect", "make_default"} or account not in _NAMES:
         raise ClientPlatformError("invalid_account_command")
     key = f"{owner_id}:{command_id}"
     with _LOCK:
@@ -687,7 +746,9 @@ def execute_account_auth(
         prior = _JOBS.get(key)
         if prior:
             if (prior["account"] != account or prior["action"] != action
-                    or prior["expected_revision"] != expected_revision or prior.get("x_account", "") != x_account):
+                    or prior["expected_revision"] != expected_revision or prior.get("x_account", "") != x_account
+                    or prior.get("add_account", False) != add_account
+                    or prior.get("google_account", "") != google_account):
                 raise ClientPlatformError("account_command_conflict")
             return prior["receipt"]
         if account in _ACTIVE:
@@ -712,19 +773,28 @@ def execute_account_auth(
             raise ClientPlatformError("invalid_account_command")
         if account == "x" and action == "disconnect" and not _x_listed(x_account):
             raise ClientPlatformError("account_changed")
+        if add_account and (account != "google" or action != "start"):
+            raise ClientPlatformError("invalid_account_command")
+        if (google_account or action == "make_default") and (
+                account != "google" or action not in {"disconnect", "check", "make_default"}):
+            raise ClientPlatformError("invalid_account_command")
+        if account == "google" and (google_account or action == "make_default") and not _google_listed(
+                google_account, other=action == "make_default"):
+            raise ClientPlatformError("account_changed")
         _ACTIVE.add(account)
         if len(_JOBS) >= 64:
             finished = next((item for item, value in _JOBS.items() if value["receipt"] and value["receipt"]["phase"] not in {"running", "cancel_requested"}), None)
             if finished:
                 _JOBS.pop(finished)
         job = {"owner_id": owner_id, "command_id": command_id, "account": account, "action": action,
-               "expected_revision": expected_revision, "x_account": x_account, "cancelled": False, "receipt": None,
+               "expected_revision": expected_revision, "x_account": x_account, "add_account": add_account,
+               "google_account": google_account, "cancelled": False, "receipt": None,
                "validate": validate, "device": device, "stop": Event(),
                "products": google_products(products) if account == "google" else []}
         _JOBS[key] = job
     try:
         if action == "start" and current["sign_in"] == "link":
-            link, url = _link(account, public_callback(account, device.public_origins), job["products"])
+            link, url = _link(account, public_callback(account, device.public_origins), job["products"], add_account)
             with _LOCK:
                 job["link"] = link
                 job["receipt"] = _receipt(command_id, account, action, "running",
@@ -768,10 +838,32 @@ def execute_account_auth(
             from row_bot.hosting import where_row_bot_runs
             phase, message = "completed", (f"{handle} was removed from {where_row_bot_runs()}. X may still list "
                                            "Row-Bot as allowed; you can revoke it there.")
+        elif action == "make_default":
+            validate()
+            from row_bot import google_accounts
+            chosen = google_accounts.make_default(google_account)
+            google_accounts.changed()
+            phase, message = "completed", f"{chosen.label} is now your default Google account."
+        elif action == "disconnect" and account == "google" and _google_others():
+            validate()
+            # One of several Google accounts: only its sign-in goes. Google's data is cleared from what Row-Bot keeps
+            # (it comes back from Google when asked); memories can't be told apart by account, so they stay.
+            from row_bot import google_accounts
+            from row_bot.google_content import forget_google_data
+            from row_bot.hosting import where_row_bot_runs
+            gone = google_accounts.remove(google_account or None)
+            google_accounts.changed()
+            forget_google_data(memories=False)
+            label = gone.label if gone is not None else "The Google account"
+            phase, message = "completed", (f"{label} was removed from {where_row_bot_runs()}. Google may still list "
+                                           "Row-Bot as allowed; you can remove it there.")
         elif action == "disconnect":
             validate()
             if account == "microsoft":
                 microsoft_account.forget()
+            elif account == "google":
+                from row_bot import google_accounts
+                google_accounts.remove(None)
             else:
                 account_tokens.delete(account)
             name = {"google": "Google", "microsoft": "Microsoft"}.get(account, account.capitalize())
@@ -789,11 +881,16 @@ def execute_account_auth(
             validate()
             # Each check remembers its verdict for Settings › Apps.
             if account == "google":
-                statuses = [account_tokens.check_google()[0]]  # Gmail and Calendar share one sign-in.
+                from row_bot import google_accounts
+
+                # The account named, else every account (an account's products share one sign-in).
+                slots = [item.slot for item in google_accounts.listed()
+                         if not google_account or item.subject == google_account] or ["google"]
+                statuses = [account_tokens.check_google(slot)[0] for slot in slots]
                 if statuses[0] in {"valid", "refreshed"}:
                     from row_bot import google_mcp
 
-                    google_mcp.check_servers(account_tokens.google_granted())  # Which servers are off, per row.
+                    google_mcp.check_servers(account_tokens.google_granted(slots[0]))  # Which servers are off, per row.
             elif account == "microsoft":
                 statuses = [microsoft_account.check()[0]]  # Outlook's mail and calendar share one sign-in.
             else:
@@ -856,7 +953,7 @@ def accept_callback(*, account: str, state: str, code: str = "", error: str = ""
             if _client(account) != link["client"]:
                 raise ValueError("the client changed during the sign-in")
             job["validate"]()
-            message = _save_sign_in(account, token)
+            message = _save_sign_in(account, token, add=job.get("add_account", False))
         phase = "completed"
     except Exception as exc:
         logger.info("A %s sign-in through Row-Bot's public address did not finish (%s)", name, type(exc).__name__)

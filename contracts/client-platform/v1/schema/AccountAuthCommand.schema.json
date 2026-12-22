@@ -15,10 +15,16 @@
         "import_credentials",
         "check",
         "start",
-        "disconnect"
+        "disconnect",
+        "make_default"
       ],
       "title": "Action",
       "type": "string"
+    },
+    "add_account": {
+      "default": false,
+      "title": "Add Account",
+      "type": "boolean"
     },
     "command_id": {
       "format": "uuid",
@@ -39,6 +45,12 @@
     "expected_revision": {
       "pattern": "^[0-9a-f]{64}$",
       "title": "Expected Revision",
+      "type": "string"
+    },
+    "google_account": {
+      "default": "",
+      "pattern": "^[0-9A-Za-z_-]{0,128}$",
+      "title": "Google Account",
       "type": "string"
     },
     "keep_memories": {

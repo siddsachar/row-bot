@@ -46,6 +46,7 @@ import {
   SquarePen,
   SquareTerminal,
   Square,
+  Star,
   Play,
   GraduationCap,
   Sigma,
@@ -98,6 +99,7 @@ import { DownloadProgress, useSettingsDownload } from './SettingsDownload';
 import { sizeWords } from '../local-runtime/words';
 import { ACCOUNT_LINKS, OUTLOOK_PERMISSIONS } from './connect-guides';
 import type {
+  AccountAuthSnapshot,
   DocumentRuntimeStatus,
   SettingsDownloadsView,
   SettingsMutationReceipt,
@@ -5575,8 +5577,13 @@ function GoogleAccount({
   const endsOn = ends ? absoluteTime(ends) : '';
   const testing =
     'Google ends sign-ins from a client in Testing after 7 days. A Personal mode client (step 1) doesn’t need that.';
+  // Every connected Google account, the default first (EC-G4); with one, the row reads as it always did.
+  const googleAccounts = auth?.snapshot?.google_accounts ?? [];
+  const several = googleAccounts.length > 1;
   // Who is signed in ("you@gmail.com"); a sign-in from before 5.6 didn't ask Google for it.
-  const who = auth?.snapshot?.address || 'Signed in';
+  const who = several
+    ? `${googleAccounts.length} Google accounts`
+    : auth?.snapshot?.address || 'Signed in';
   // Signing in again for one more product keeps those allowed now.
   const allow = (product: GoogleProduct) =>
     auth?.signInFor(
@@ -5618,7 +5625,8 @@ function GoogleAccount({
                 ? () => auth.signInFor(asking)
                 : undefined
             }
-            onDisconnect={auth.disconnect}
+            // With several accounts, each is removed from its own row.
+            onDisconnect={several ? undefined : auth.disconnect}
             nextInGuide={ended}
           />
         )
@@ -5773,6 +5781,13 @@ function GoogleAccount({
         },
       ]}
     >
+      {signedIn(state) && (
+        <GoogleAccountList
+          accounts={googleAccounts}
+          auth={usable ? auth : null}
+          canAdd={configured && Boolean(auth?.canSignIn)}
+        />
+      )}
       {/* What Row-Bot may do comes once there is an account: until then the guide is the one next step. */}
       {/* A lapsed sign-in shows Gmail, Calendar and whatever is on, as they were. */}
       {state !== 'not_connected' &&
@@ -5862,6 +5877,97 @@ function GoogleAccount({
 
 const GOOGLE_YOURS =
   'It’s for your Google account only, so Google doesn’t need to verify it.';
+
+type GoogleAccountSummary = NonNullable<
+  AccountAuthSnapshot['google_accounts']
+>[number];
+
+/**
+ * Several Google accounts (EC-G4): each address with its status, the default
+ * marked (used when a chat doesn't say which), Make default and Remove; then
+ * Add another account, which opens Google's account chooser. With one account
+ * only the Add button shows: the row above already names it.
+ */
+function GoogleAccountList({
+  accounts,
+  auth,
+  canAdd,
+}: {
+  accounts: GoogleAccountSummary[];
+  auth: AccountAuth | null;
+  canAdd: boolean;
+}) {
+  const several = accounts.length > 1;
+  if (!several && !(auth && canAdd)) return null;
+  return (
+    <div className="settings-x-accounts">
+      {several && (
+        <EntityList label="Google accounts">
+          {accounts.map((row) => {
+            const address = row.address || 'Google account';
+            const allows = GOOGLE_PRODUCTS.filter(({ key }) =>
+              (row.products ?? []).includes(key),
+            )
+              .map(({ name }) => name)
+              .join(', ');
+            return (
+              <EntityRow
+                key={row.id || 'default'}
+                title={address}
+                icon={<Mail size={16} />}
+                status={ACCOUNT_STATES[accountState([row.state])]}
+                meta={
+                  row.default
+                    ? 'Default · used when a chat doesn’t say which'
+                    : allows
+                }
+                action={
+                  auth && (
+                    <>
+                      {!row.default && (
+                        <IconButton
+                          size="sm"
+                          label={`Make ${address} the default`}
+                          disabled={auth.locked}
+                          onClick={() => auth.makeDefault(row.id)}
+                        >
+                          <Star size={16} aria-hidden />
+                        </IconButton>
+                      )}
+                      <IconButton
+                        size="sm"
+                        label={`Remove ${address}`}
+                        disabled={auth.locked}
+                        onClick={() =>
+                          auth.removeGoogle({ id: row.id, address })
+                        }
+                      >
+                        <Unlink size={16} aria-hidden />
+                      </IconButton>
+                    </>
+                  )
+                }
+              />
+            );
+          })}
+        </EntityList>
+      )}
+      {auth && canAdd && (
+        <div className="settings-x-add">
+          <Button
+            className="small"
+            aria-label="Add another Google account"
+            disabled={auth.locked}
+            onClick={auth.addGoogle}
+          >
+            <Plus size={14} aria-hidden />
+            Add another account
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}
 
 type XAccountSummary = NonNullable<AccountItem['x_accounts']>[number];
 

@@ -7460,6 +7460,8 @@ def create_router(
             x_account=body.x_account,
             products=body.products,
             keep_memories=body.keep_memories,
+            add_account=body.add_account,
+            google_account=body.google_account,
         )
         return await respond(request, dto.AccountAuthReceipt, result)
 

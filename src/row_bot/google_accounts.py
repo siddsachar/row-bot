@@ -145,7 +145,9 @@ def save(token: dict, *, add: bool) -> GoogleAccount:
             account_tokens.write(known.slot, token)
             _write_others([GoogleAccount(subject, address) if item == known else item for item in others])
             return GoogleAccount(subject, address)
-        if first is None or not add or not subject or first.subject in {"", subject}:
+        # The default's own account: by its subject, or (an older sign-in that didn't say it) by its address.
+        same = first is not None and (first.subject == subject if first.subject else first.address == address)
+        if first is None or same or not add or not subject:
             # The default's own sign-in again, the first account, or (not adding) signing in again as before.
             account_tokens.write(DEFAULT_SLOT, token)
             return GoogleAccount(subject, address, default=True)
@@ -202,3 +204,11 @@ def remove(subject: str | None) -> GoogleAccount | None:
         account_tokens.delete(gone.slot)
         _write_others([item for item in others if item != gone])
         return gone
+
+
+def changed() -> None:
+    """The accounts changed: chats built since rebuild their Google tools, which name the accounts while there are
+    several and nothing more with one."""
+    from row_bot.tools import registry
+
+    registry._invalidate_agent_cache()
