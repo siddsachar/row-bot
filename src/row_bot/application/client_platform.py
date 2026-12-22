@@ -145,16 +145,20 @@ _LIST_GROUPS = {"all": "1=1", "pinned": "COALESCE(pinned_at,'')<>''", "artifact"
 def project_checkpoint_records(reader: Any, records: list[tuple[int, dict]], *, maximum: int = 128 * 1024) -> list[tuple[int, dict]]:
     """Project public checkpoint rows and bounded canonical tool traces."""
 
+    from row_bot.application.answer_components import asks_for_code
     from row_bot.application.conversation_traces import project_assistant_row_traces
     from row_bot.application.transcript_blocks import canonical_transcript_blocks
 
-    projected = project_assistant_row_traces([
-        {
-            "row": canonical_transcript_blocks(reader.public_row(record, maximum=maximum)),
-            "tool_calls": record.get("tool_calls", []),
-        }
-        for _, record in records
-    ])
+    rows: list[dict] = []
+    code_asked = False  # The latest person's message asked for the code: its replies show JSON as code (F3).
+    for _, record in records:
+        row = reader.public_row(record, maximum=maximum)
+        if row.get("role") == "user":
+            code_asked = asks_for_code(" ".join(str(block.get("text") or "") for block in row.get("blocks") or ()
+                                                if isinstance(block, dict) and block.get("type") == "text"))
+        rows.append({"row": canonical_transcript_blocks(row, code_asked=code_asked and row.get("role") == "assistant"),
+                     "tool_calls": record.get("tool_calls", [])})
+    projected = project_assistant_row_traces(rows)
     return [(indexed[0], row) for indexed, row in zip(records, projected)]
 
 
