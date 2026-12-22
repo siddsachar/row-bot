@@ -16,6 +16,7 @@ import logging
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, Field
 
+from row_bot.refusals import BLOCKED_PREFIX
 from row_bot.tools.base import BaseTool
 from row_bot.tools import registry
 from row_bot.tools.approval_gate import gate_action
@@ -99,7 +100,7 @@ def _install_update(version: str = "") -> str:
                 ),
                 "args": {"version": ready},
             },
-            blocked_message="BLOCKED: Installing updates is disabled in Block approval mode.",
+            blocked_message=f"{BLOCKED_PREFIX}Installing updates is disabled in Block approval mode.",
             cancelled_message="Install cancelled.",
         )
         if blocked:
@@ -133,7 +134,7 @@ def _install_update(version: str = "") -> str:
             ),
             "args": {"version": info.version},
         },
-        blocked_message="BLOCKED: Installing updates is disabled in Block approval mode.",
+        blocked_message=f"{BLOCKED_PREFIX}Installing updates is disabled in Block approval mode.",
         cancelled_message="Install cancelled.",
     )
     if blocked:
