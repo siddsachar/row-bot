@@ -380,13 +380,11 @@ def gemini_tools(tools: Iterable[Any]) -> list[Any]:
     return result
 
 
-# What only says "not given" (tools audit WP8): a default a field left out has anyway, and the null option of an
-# optional field. Left out, the field still gets it, so the model learns nothing from it, and every call pays.
-_NOT_GIVEN = ("", 0, None)
-
-
+# A default that only says "not given" (tools audit WP8): "", 0, false or []. Sending it is the same as leaving the
+# field out, so the model learns nothing from it, and every call pays for it. A field whose default is null keeps
+# its null option and default: there, null (leave it as it is) differs from "" or [] (clear it).
 def _not_given(value: Any) -> bool:
-    return value is False or value == [] or (not isinstance(value, bool) and value in _NOT_GIVEN)
+    return value is False or value == [] or (type(value) in (str, int, float) and value in ("", 0))
 
 
 def _compact(schema: dict[str, Any]) -> dict[str, Any]:
@@ -396,14 +394,9 @@ def _compact(schema: dict[str, Any]) -> dict[str, Any]:
         fields = {}
         for name, field in properties.items():
             field = _compact(dict(field)) if isinstance(field, Mapping) else field
-            if isinstance(field, dict) and name not in required:
-                options = field.get("anyOf")
-                if field.get("default", 1) is None and isinstance(options, list) and len(options) == 2 \
-                        and {"type": "null"} in options:
-                    inner = next(option for option in options if option != {"type": "null"})
-                    field = {**{key: value for key, value in field.items() if key != "anyOf"}, **inner}
-                if "default" in field and _not_given(field["default"]):
-                    field = {key: value for key, value in field.items() if key != "default"}
+            if isinstance(field, dict) and name not in required and "default" in field \
+                    and _not_given(field["default"]):
+                field = {key: value for key, value in field.items() if key != "default"}
             fields[name] = field
         schema["properties"] = fields
     items = schema.get("items")
@@ -415,9 +408,9 @@ def _compact(schema: dict[str, Any]) -> dict[str, Any]:
 def provider_tool(tool: Any) -> dict[str, Any]:
     """A tool as every provider is sent it, in OpenAI's form.
 
-    Row-Bot's own tools (a pydantic input) leave out what only says "not given": an optional field's null option
-    and a default of "", 0, false, [] or null. A field left out still gets its default when the tool runs, as
-    before. Other tools (apps, plugins, MCP) are sent as their authors wrote them.
+    Row-Bot's own tools (a pydantic input) leave out a default that only says "not given" ("", 0, false or []):
+    sending it is the same as leaving the field out, which still gets it when the tool runs. Other tools (apps,
+    plugins, MCP) are sent as their authors wrote them.
     """
     from langchain_core.utils.function_calling import convert_to_openai_tool
 

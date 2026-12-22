@@ -6,7 +6,7 @@ agent_retry: 301
 agent_status: 752
 agent_stop: 325
 agent_wait: 471
-analyze_image: 831
+analyze_image: 879
 arxiv: 607
 ask_person: 1416
 board_show: 400
@@ -33,7 +33,7 @@ conversation_read: 432
 conversation_send: 887
 conversation_start: 1274
 conversation_stop: 371
-create_chart: 1662
+create_chart: 1950
 create_code_folder: 409
 create_design: 606
 custom_tool_builder: 1712
@@ -64,7 +64,7 @@ developer_workspace_info: 233
 developer_write_file: 795
 documents: 325
 duckduckgo: 275
-edit_video: 3322
+edit_video: 3706
 explore_connections: 474
 export_to_pdf: 687
 get_current_weather: 418
@@ -74,14 +74,14 @@ goal_status: 226
 goal_update: 1008
 link_memories: 578
 list_conversations: 280
-list_memories: 405
+list_memories: 453
 make_music: 642
 media_bring: 305
 media_find: 660
 media_tag: 590
-page_create: 762
+page_create: 779
 page_read: 463
-page_update: 519
+page_update: 582
 present: 878
 read_terminal: 411
 read_tool_output: 442
@@ -103,24 +103,24 @@ run_command: 636
 sandbox: 1886
 save_memory: 631
 search_conversations: 527
-search_memory: 458
-send_file: 954
+search_memory: 506
+send_file: 1002
 speak: 1045
 start_process: 856
 stop_process: 306
 suggest_apps: 673
-task_create: 1664
+task_create: 1712
 task_delete: 277
-task_list: 382
+task_list: 430
 task_run_now: 263
-task_update: 1055
+task_update: 1487
 tracker_delete: 308
-tracker_log: 1395
+tracker_log: 1539
 tracker_query: 597
 transcribe: 432
-update_memory: 729
+update_memory: 921
 use_code_folder: 398
-video: 11700
+video: 13140
 wait_for: 1743
 wait_stop: 252
 waits: 160
@@ -139,4 +139,4 @@ workspace_read_file: 630
 workspace_write_file: 680
 youtube_search: 660
 youtube_transcript: 725
-TOTAL (141 tools): 96719
+TOTAL (141 tools): 99967

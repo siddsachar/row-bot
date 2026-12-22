@@ -7590,7 +7590,7 @@ def get_agent_graph(enabled_tool_names: list[str] | None = None,
 
             from row_bot.providers.tool_schema import provider_tool
             tool_node = ToolNode(lc_tools, wrap_tool_call=_wrap_platform_tool_call) if lc_tools else None
-            # The tools as the provider is sent them (WP8: without what only says "not given"); the same ones
+            # The tools as the provider is sent them (WP8: without defaults that only say "not given"); the same ones
             # size the request and key its cache. The tool node runs the tools themselves.
             sent_tools = tuple(provider_tool(tool) for tool in tool_node.tools_by_name.values()) if tool_node else ()
             agent = create_react_agent(

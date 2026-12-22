@@ -33,10 +33,12 @@ pytestmark = pytest.mark.subsystem
 # (22 Dec 2026, 5.6 W2), the smallest raise, for watch_video (764 characters), after trimming analyze_image's
 # video wording and the documents and web search descriptions (40,754 -> 40,424): analyze_image saw a whole
 # video as a few stills, so a brief moment was missed; watch_video looks at a chosen stretch at a chosen rate.
-# Lowered to 36,147 (22 Dec 2026, 5.6, tools audit WP2) to lock the saving: ten follow-ups went on demand, each
-# named in the result that makes it relevant (a page's update and read, a process's check and stop, the waits'
-# list and stop, a file's copy and move); a helper's status and wait are bound while it runs, with its stop.
-BUDGET = 36_147
+# Lowered to 36,147 (22 Dec 2026, 5.6, tools audit WP2) to lock the saving: ten follow-ups went on demand and are
+# bound once their state exists (a helper's status and wait while it runs, a page's update and read, a process's
+# check and stop, the waits' list and stop); a file's copy and move stay on demand. Lowered to 34,808 (22 Dec
+# 2026, 5.6, WP8): Row-Bot's own tools are sent without defaults that only say "not given" ("", 0, false or
+# [], where sending it is the same as leaving the field out), measured as sent (provider_tool).
+BUDGET = 34_808
 SNAPSHOT = Path(__file__).resolve().parents[2] / "snapshots" / "tools" / "plain_chat_tool_set.txt"
 OPTIONAL_DEFAULT_MODULES = ("row_bot.tools.developer_tool", "row_bot.tools.chart_tool", "row_bot.tools.browser_tool")
 MODEL = "anthropic:claude-test"
