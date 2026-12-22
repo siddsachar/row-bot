@@ -58,9 +58,10 @@ SHAPES = ("serving", "captured")
 Profile = Literal["small", "window", "full"]
 
 #: Tools every serving profile binds when they're there: the bridges, the saved-output reader and asking the
-#: person a question (``questions.QUESTION_TOOL``, N4: every agent can, so serving never defers it; L-1).
+#: person a question (``questions.QUESTION_TOOL``, N4: every agent can, so serving never defers it; L-1), and
+#: a project chat's ``project_info`` (bound whenever its instructions were cut, 5.6 Projects P3).
 BRIDGES = ("tool_search", "tool_invoke")
-ALWAYS_BOUND = frozenset({*BRIDGES, "skill_search", "skill_load", "read_tool_output", "ask_person"})
+ALWAYS_BOUND = frozenset({*BRIDGES, "skill_search", "skill_load", "read_tool_output", "ask_person", "project_info"})
 #: Row-Bot's own tools a later build retired, as a captured call reads today: old name -> (the group, today's
 #: tool, its arguments' new names). Only while that group has the new tool and not the old one (B1, #942).
 RETIRED_TOOLS: dict[str, tuple[str, str, dict[str, str]]] = {

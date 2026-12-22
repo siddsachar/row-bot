@@ -225,6 +225,21 @@ def test_a_settled_breakdown_is_projected_saved_and_live_and_validates_on_the_wi
     assert ContextUpdated.model_validate(per_call).breakdown is None
 
 
+def test_a_project_chats_bucket_is_projected_and_an_older_snapshot_reads_as_none(platform):
+    """5.6 P3: snapshots saved before projects have no project count; theirs reads as 0 on the wire."""
+    from row_bot import threads
+    from row_bot.api.v1.schemas import ContextUsageView
+
+    threads.append_checkpoint_messages("conversation-a", [HumanMessage(content="one", id="native-one")])
+    store(saved_usage(breakdown={**BREAKDOWN, "project": 7}))
+    assert read_usage(platform, "conversation-a", CONTROLS)["breakdown"]["project"] == 7
+
+    store(saved_usage(breakdown=BREAKDOWN))
+    older = read_usage(platform, "conversation-a", CONTROLS)
+    assert older["breakdown"] == BREAKDOWN
+    assert ContextUsageView.model_validate(older).breakdown.project == 0
+
+
 def test_a_prepared_summary_shows_on_a_current_meter_and_not_on_a_stale_one(platform):
     from row_bot import threads
     from row_bot.api.v1.schemas import ContextUsageView
@@ -247,7 +262,7 @@ def test_a_prepared_summary_shows_on_a_current_meter_and_not_on_a_stale_one(plat
 
 @pytest.mark.parametrize("breakdown", [
     "PRIVATE", ["instructions"], {**BREAKDOWN, "tools": -1}, {**BREAKDOWN, "memory": True},
-    {**BREAKDOWN, "skills": 1.5}, {**BREAKDOWN, "conversation": 2_147_483_648},
+    {**BREAKDOWN, "skills": 1.5}, {**BREAKDOWN, "conversation": 2_147_483_648}, {**BREAKDOWN, "project": "7"},
     {key: value for key, value in BREAKDOWN.items() if key != "tool_count"},
 ])
 def test_a_malformed_breakdown_is_dropped_and_the_meter_still_reads(platform, breakdown):

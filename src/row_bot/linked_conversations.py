@@ -320,6 +320,7 @@ def _open(record: dict[str, Any], source: Origin, *, hops: int = 1, own_copy: bo
     # The apps the person switched off in the source stay off here, as for its helper agents: never widen.
     for item_id in threads.get_thread_apps_off(source.conversation_id):
         threads.set_thread_app(conversation_id, item_id, False)
+    _join_project(conversation_id, source.conversation_id)
     if folder:
         try:
             resources.bind(conversation_id, "workspace", folder_id, role=folder.role,
@@ -333,6 +334,19 @@ def _open(record: dict[str, Any], source: Origin, *, hops: int = 1, own_copy: bo
     first = _insert(source_id=source.conversation_id, target_id=conversation_id, kind="message", status="queued",
                     message=prompt, hops=hops, reply_expected=record["reply_expected"])
     _deliver(conversation_id, shown={first["id"]: record["message"]})
+
+
+def _join_project(conversation_id: str, source_id: str) -> None:
+    """A chat started in a project is in it, with its instructions (5.6 P9)."""
+    from row_bot import chat_projects
+
+    project_id = chat_projects.project_of(source_id)
+    if not project_id:
+        return
+    try:
+        chat_projects.move_conversations([conversation_id], project_id)
+    except chat_projects.ChatProjectError:  # Archived since: the chat runs outside it.
+        _LOG.info("%s starts outside its starter's project %s", conversation_id, project_id)
 
 
 def _code_folder(conversation_id: str) -> Any:
@@ -399,7 +413,20 @@ def _level_for_child(source_id: str, requested: str) -> str:
 
     current = normalize_approval_mode(_meta(source_id).get("approval_mode") or "approve")
     level = stricter_approval_mode(current, normalize_approval_mode(requested)) if requested else current
+    if project_level := _project_level(source_id):  # A chat started in a project: never looser than its default.
+        level = stricter_approval_mode(level, project_level)
     return "auto" if level == "full" else level
+
+
+def _project_level(conversation_id: str) -> str:
+    """The approval level new chats in *conversation_id*'s project start with, or ``""``."""
+    from row_bot import chat_projects
+    from row_bot.approval_policy import normalize_approval_mode
+
+    project_id = chat_projects.project_of(conversation_id)
+    project = chat_projects.get_project(project_id) if project_id else None
+    level = str(((project or {}).get("defaults") or {}).get("approval_mode") or "")
+    return normalize_approval_mode(level) if level else ""
 
 
 # --- Messages between conversations ------------------------------------------------------------------
@@ -904,6 +931,7 @@ def links(conversation_id: str) -> list[dict[str, Any]]:
     records = [dict(zip(_COLUMNS, row)) for row in own]
     started = {record["target_id"] for record in records}
     records += [record for row in sent if (record := dict(zip(_COLUMNS, row)))["target_id"] not in started]
+    records += _project_chats(conversation_id, {record["target_id"] for record in records})
     cards = []
     for record in records[:50]:
         card = _card(record)
@@ -914,6 +942,20 @@ def links(conversation_id: str) -> list[dict[str, Any]]:
             card |= {**_details(target), "waiting": sum(unread(target).values())}
         cards.append(card)
     return cards
+
+
+def _project_chats(conversation_id: str, listed: set[str]) -> list[dict[str, Any]]:
+    """For a project's coordinator (5.6 P9): the project's other chats, as records of chats it neither started
+    nor messaged."""
+    from row_bot import chat_projects
+
+    project_id = chat_projects.coordinated_by(conversation_id)
+    if not project_id:
+        return []
+    return [{**dict.fromkeys(_COLUMNS, ""), "id": uuid.uuid5(uuid.NAMESPACE_URL, f"row-bot:project-chat:{chat}").hex,
+             "kind": "project", "status": "running", "title": _name(chat)[:160] or "Untitled chat",
+             "target_id": chat, "mode": "fresh", "created_at": 0}
+            for chat in chat_projects.chats_in(project_id) if chat != conversation_id and chat not in listed]
 
 
 def _details(target_id: str) -> dict[str, Any]:

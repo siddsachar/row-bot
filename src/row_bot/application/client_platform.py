@@ -1452,12 +1452,28 @@ class ClientPlatformService:
                 except AgentProfileError as exc:
                     raise ClientPlatformError("invalid_command") from exc
             project_id = str(payload.get("project_id") or "")
+            from row_bot.application.chat_project_commands import NewChatDefaults, bind_default_folder, new_chat_defaults
+            starts = NewChatDefaults()
             if project_id:
                 from row_bot.chat_projects import ChatProjectError, require_open_project
                 try:
                     require_open_project(project_id)
                 except ChatProjectError as exc:
                     raise ClientPlatformError(exc.code) from exc
+                # A new chat in a project starts with its defaults (5.6 P3); an agent the person picked wins.
+                starts = new_chat_defaults(project_id)
+                profile = profile or starts.profile
+            coordinator = bool(payload.get("coordinator"))
+            if coordinator:
+                from row_bot.chat_projects import ChatProjectError, get_project
+                project = get_project(project_id) if project_id else None
+                if project is None:
+                    raise ClientPlatformError("invalid_command")
+                if project["coordinator_id"]:  # One per project: pressed again, it opens.
+                    return {"conversation_id": project["coordinator_id"],
+                            "revision": str(threads.get_thread_composer_context(
+                                project["coordinator_id"])["client_revision"]), "status": "completed"}
+                payload = {**payload, "title": f"{project['name']} coordinator"}
             threads.create_thread(
                 str(payload.get("title") or "New conversation"),
                 thread_id=conversation_id,
@@ -1465,7 +1481,20 @@ class ClientPlatformService:
                 agent_profile_slug=str(profile["slug"]) if profile else "",
                 incognito=bool(payload.get("incognito")),
                 chat_project_id=project_id,
+                model_override=starts.model_ref,
+                approval_mode=starts.approval_mode,
+                # A coordinator keeps its role's name: its first message never renames it (P9).
+                **({"name_source": threads.THREAD_NAME_SOURCE_MANUAL} if coordinator else {}),
             )
+            bind_default_folder(conversation_id, starts.workspace_id)
+            if coordinator:
+                from row_bot.chat_projects import make_coordinator
+                try:
+                    made = make_coordinator(project_id, conversation_id)
+                except ChatProjectError as exc:
+                    raise ClientPlatformError(exc.code) from exc
+                if made != conversation_id:  # Another window made one a moment ago: this chat is a plain one.
+                    _LOG.info("Project %s already had coordinator %s", project_id, made)
             if profile:
                 skills = profile.get("skill_policy_json") or {}
                 raw_skills = skills.get("skills_override") if isinstance(skills, dict) else None
@@ -1479,7 +1508,7 @@ class ClientPlatformService:
                 threads.set_thread_skills_override(conversation_id, selected or None)
             revision = (
                 threads.get_thread_composer_context(conversation_id)["client_revision"]
-                if profile else 0
+                if profile or project_id else 0
             )
             return {"conversation_id": conversation_id, "revision": str(revision), "status": "completed"}
         if kind == "approval.resolve":

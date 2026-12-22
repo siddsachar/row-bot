@@ -232,6 +232,29 @@ it('shows what fills the context, one row a part, leaving out empty parts', () =
   expect(screen.queryByText('As of the last reply')).toBeNull();
 });
 
+it("shows a project chat's instructions as their own part (5.6)", () => {
+  render(
+    <ContextUsage
+      usage={{
+        ...measured,
+        breakdown: { ...breakdown, instructions: 700, project: 500 },
+      }}
+    />,
+  );
+  fireEvent.click(screen.getByText('Context 12%'));
+
+  const rows = screen
+    .getAllByRole('listitem')
+    .map((row) => row.textContent?.replace(/\s+/g, ' ').trim());
+  expect(rows).toEqual([
+    "Row-Bot's instructions7006%",
+    'Tools (85)6,00050%',
+    'Skills and guides8007%',
+    'Project instructions5004%',
+    'Conversation4,00033%',
+  ]);
+});
+
 it('marks the parts as of the last reply once the live count has moved on', () => {
   render(
     <ContextUsage
