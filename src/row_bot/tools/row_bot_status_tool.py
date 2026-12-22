@@ -916,7 +916,6 @@ def _query_goals() -> str:
     try:
         from row_bot.goals import (
             GOAL_TERMINAL_STATUSES,
-            default_goal_max_turns,
             get_current_goal,
             list_goals,
             turn_words,
@@ -931,7 +930,6 @@ def _query_goals() -> str:
             "**Goals**",
             f"- Current goals: {len(current_goals)} active/attention from {len(sampled_goals)} sampled",
             f"- By status: {_counts_by(sampled_goals, 'status')}",
-            f"- Default turn limit: {default_goal_max_turns() or 'none'}",
         ]
         thread_id = _active_runtime_thread_id()
         if thread_id:

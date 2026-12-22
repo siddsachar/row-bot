@@ -62,7 +62,6 @@ DEFAULT_AGENT_SETTINGS: dict[str, Any] = {
     "child_timeout_seconds": 0,
     "default_context_mode": "focused",
     "default_workspace_mode": "single_writer",
-    "goal_max_turns": 0,
 }
 
 _CREATE_TABLE_SQL: dict[str, str] = {
@@ -668,7 +667,7 @@ def get_agent_settings_snapshot(overrides: Mapping[str, Any] | None = None) -> d
     snapshot = dict(DEFAULT_AGENT_SETTINGS)
     snapshot.update(runtime.to_dict())
     for key, value in dict(overrides or {}).items():
-        if key in {"default_context_mode", "default_workspace_mode", "goal_max_turns"}:
+        if key in {"default_context_mode", "default_workspace_mode"}:
             snapshot[key] = value
     return snapshot
 

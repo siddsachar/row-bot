@@ -53,13 +53,13 @@ def goal_setup(platform, monkeypatch):  # noqa: F811
     return platform, verdicts
 
 
-def start(platform, fake, max_turns: int):  # noqa: F811
+def start(platform, fake):  # noqa: F811
     from row_bot import goals
     from row_bot.application import conversation_followups
 
     platform.stream_factory = fake.stream
     platform.resume_factory = fake.resume
-    goal = goals.start_goal(CONVERSATION, "Write three synthetic notes", max_turns=max_turns)
+    goal = goals.start_goal(CONVERSATION, "Write three synthetic notes")
     conversation_followups.after_goal_change(platform, CONVERSATION, "start", goal)
     return goal
 
@@ -74,48 +74,26 @@ def wait_idle(platform, fake, calls: int) -> None:  # noqa: F811
     raise AssertionError(f"expected {calls} turns, saw {len(fake.calls)}")
 
 
-def test_start_goal_works_at_once_and_continues_to_its_limit(goal_setup):
+@pytest.mark.slow
+def test_a_goal_keeps_going_past_many_turns_until_it_is_done(goal_setup):
+    """5.6 K1: no turn or time limit. It works at once, goes on turn after turn and stops when done."""
     from row_bot import goals
-    platform, _ = goal_setup
-    fake = Recording(*(completed(f"step {index}") for index in range(4)))
-    goal = start(platform, fake, max_turns=3)
-    wait_idle(platform, fake, 3)
-    assert len(fake.calls) == 3, "a goal with limit 3 runs exactly three turns"
+    platform, verdicts = goal_setup
+    verdicts.extend([{"progress": "progress", "reason": "One more note."}] * 11
+                    + [{"progress": "done", "reason": "All notes are written."}])
+    fake = Recording(*(completed(f"step {index}") for index in range(14)))
+    goal = start(platform, fake)
+    wait_idle(platform, fake, 12)
+    latest = goals.get_goal(goal["id"])
+    assert len(fake.calls) == 12, "nothing runs after it is done"
     assert fake.prompts[0].startswith("[Goal mode started]")
     assert all(prompt.startswith("[Goal continuation]") for prompt in fake.prompts[1:])
-    latest = goals.get_goal(goal["id"])
-    assert latest["turns_used"] == 3
-    assert latest["status"] == "paused"
-    assert latest["last_reason"] == "Reached its limit of 3 turns. Resume to keep going."
-    assert "Turn budget: 1/3" in fake.prompts[1], "a set limit is in the prompt"
-    notes = [row for row in platform.snapshot(CONVERSATION)["rows"] if row.get("note") == "continuation"]
-    assert [row["blocks"][0]["text"] for row in notes] == [
-        "Goal · turn 1 of 3", "Goal · turn 2 of 3", "Goal · turn 3 of 3",
-    ]
-    assert all("Goal mode" not in str(row) for row in notes), "the prompt never shows in the transcript"
-
-
-def test_a_goal_without_a_turn_limit_never_pauses_for_turns(goal_setup):
-    """B243: goals stopped after a fixed number of turns; by default none."""
-    from row_bot import goals
-    from row_bot.application import conversation_followups
-    platform, verdicts = goal_setup
-    verdicts.extend([{"verdict": "continue", "reason": "More to do."}] * 2
-                    + [{"verdict": "complete", "reason": "All notes are written."}])
-    fake = Recording(*(completed(f"step {index}") for index in range(6)))
-    platform.stream_factory = fake.stream
-    platform.resume_factory = fake.resume
-    goal = goals.start_goal(CONVERSATION, "Write synthetic notes until they are done")
-    conversation_followups.after_goal_change(platform, CONVERSATION, "start", goal)
-    wait_idle(platform, fake, 3)
-    latest = goals.get_goal(goal["id"])
-    assert latest["max_turns"] == 0, "no limit unless someone sets one"
-    assert (latest["status"], latest["turns_used"]) == ("completed", 3)
     assert not any("Turn budget" in prompt for prompt in fake.prompts)
+    assert (latest["status"], latest["turns_used"], latest["last_reason"]) == (
+        "completed", 12, "All notes are written.")
     notes = [row for row in platform.snapshot(CONVERSATION)["rows"] if row.get("note") == "continuation"]
-    assert [row["blocks"][0]["text"] for row in notes] == [
-        "Goal · turn 1", "Goal · turn 2", "Goal · turn 3",
-    ]
+    assert [row["blocks"][0]["text"] for row in notes] == [f"Goal · turn {turn}" for turn in range(1, 13)]
+    assert all("Goal mode" not in str(row) for row in notes), "the prompt never shows in the transcript"
 
 
 def test_a_goal_that_stops_making_progress_pauses_with_the_reason(goal_setup):
@@ -124,7 +102,7 @@ def test_a_goal_that_stops_making_progress_pauses_with_the_reason(goal_setup):
     platform, verdicts = goal_setup
     verdicts.extend([{"progress": "no_progress", "reason": "Searched the same folder again."}] * 2)
     fake = Recording(*(completed(f"step {index}") for index in range(4)))
-    goal = start(platform, fake, max_turns=0)
+    goal = start(platform, fake)
     wait_idle(platform, fake, 2)
     latest = goals.get_goal(goal["id"])
     assert len(fake.calls) == 2, "nothing runs after the goal stalls"
@@ -143,7 +121,7 @@ def test_a_usage_limit_waits_for_the_reset_and_then_continues(goal_setup, monkey
     limited = ("error", "⚠️ Rate limit reached — please wait a moment and try again. "
                         "The provider says: try again in 1m30s.")
     fake = Recording((limited,), completed("after the reset"))
-    goal = start(platform, fake, max_turns=0)
+    goal = start(platform, fake)
     wait_idle(platform, fake, 1)
     waiting = goals.get_goal(goal["id"])
     assert waiting["status"] == "active"
@@ -164,7 +142,7 @@ def test_a_usage_limit_without_a_reset_time_pauses_and_says_so(goal_setup, monke
     monkeypatch.setattr(conversation_followups, "_schedule", lambda delay, run: waits.append(delay))
     limited = ("error", "⚠️ API error: Claude subscription rate/usage limit reached: {\"type\": \"error\"}")
     fake = Recording((limited,), completed("never runs"))
-    goal = start(platform, fake, max_turns=0)
+    goal = start(platform, fake)
     wait_idle(platform, fake, 1)
     latest = goals.get_goal(goal["id"])
     assert (latest["status"], latest["last_reason"]) == (
@@ -186,7 +164,7 @@ def test_the_goal_counts_the_tokens_its_turns_used(goal_setup):
         return (CheckpointCommit((message,), native_id), ("done", label))
 
     fake = Recording(with_usage("step 0", 1200), with_usage("step 1", 800))
-    goal = start(platform, fake, max_turns=0)
+    goal = start(platform, fake)
     wait_idle(platform, fake, 2)
     assert goals.get_goal(goal["id"])["tokens_used"] == 2000
 
@@ -197,7 +175,7 @@ def test_goal_ends_when_the_verifier_says_it_is_done(goal_setup):
     verdicts.extend([{"verdict": "continue", "reason": "Two notes left."},
                      {"verdict": "complete", "reason": "All three notes are written."}])
     fake = Recording(*(completed(f"step {index}") for index in range(5)))
-    goal = start(platform, fake, max_turns=10)
+    goal = start(platform, fake)
     wait_idle(platform, fake, 2)
     latest = goals.get_goal(goal["id"])
     assert len(fake.calls) == 2
@@ -207,14 +185,16 @@ def test_goal_ends_when_the_verifier_says_it_is_done(goal_setup):
 
 def test_an_approval_pauses_the_goal_until_it_is_decided(goal_setup):
     from row_bot import goals
-    platform, _ = goal_setup
+    platform, verdicts = goal_setup
+    verdicts.extend([{"verdict": "continue", "reason": "One more step."},
+                     {"verdict": "complete", "reason": "Every step is done."}])
     fake = Recording(
         (("interrupt", {"__interrupt_id": "goal-approval", "tool": "fixture_tool",
                          "description": "Synthetic approval", "args": {}}),),
         completed("approved step"),
         completed("third step"),
     )
-    goal = start(platform, fake, max_turns=3)
+    goal = start(platform, fake)
     wait_idle(platform, fake, 1)
     assert not platform.registry.active(CONVERSATION)
     waiting = goals.get_goal(goal["id"])
@@ -230,7 +210,7 @@ def test_an_approval_pauses_the_goal_until_it_is_decided(goal_setup):
     latest = goals.get_goal(goal["id"])
     assert fake.calls[1]["kind"] == "resume" and fake.calls[1]["approved"] is True
     assert latest["turns_used"] == 3
-    assert latest["status"] == "paused"
+    assert latest["status"] == "completed"
 
 
 def test_a_denied_approval_stops_the_goal(goal_setup):
@@ -242,7 +222,7 @@ def test_a_denied_approval_stops_the_goal(goal_setup):
         completed("denied step"),
         completed("never runs"),
     )
-    goal = start(platform, fake, max_turns=5)
+    goal = start(platform, fake)
     wait_idle(platform, fake, 1)
     from row_bot.tasks import _get_conn
     with _get_conn() as conn:
@@ -262,7 +242,7 @@ def test_stop_ends_the_goal_loop(goal_setup):
     platform, _ = goal_setup
     barrier = StreamBarrier(release_on_cancel=True)
     fake = Recording((("token", "Working on it"), barrier), completed("never runs"))
-    goal = start(platform, fake, max_turns=5)
+    goal = start(platform, fake)
     assert barrier.entered.wait(10)
     platform.execute(owner_id="owner", idempotency_key="goal-stop", target=CONVERSATION,
                      command=command("conversation.stop", "goal-stop", {}))
@@ -279,7 +259,7 @@ def test_pause_keeps_the_running_turn_and_starts_nothing_after_it(goal_setup):
     platform, _ = goal_setup
     barrier = StreamBarrier()
     fake = Recording(completed("current step", barrier), completed("never runs"))
-    goal = start(platform, fake, max_turns=5)
+    goal = start(platform, fake)
     assert barrier.entered.wait(10)
     paused = goals.set_goal_status(goal["id"], "paused", reason="Paused by user.", verdict="paused")
     conversation_followups.after_goal_change(platform, CONVERSATION, "pause", paused)
@@ -325,7 +305,8 @@ def test_the_agent_graph_input_keeps_the_follow_up_note(goal_setup):
     from row_bot import goals
     from row_bot.agent import _new_agent_graph_input
     from row_bot.application import conversation_followups
-    platform, _ = goal_setup
+    platform, verdicts = goal_setup
+    verdicts.append({"verdict": "complete", "reason": "The note is written."})
     fake = Recording(completed("step 0"))
     graph_inputs = []
 
@@ -335,18 +316,18 @@ def test_the_agent_graph_input_keeps_the_follow_up_note(goal_setup):
 
     platform.stream_factory = provider
     platform.resume_factory = fake.resume
-    goal = goals.start_goal(CONVERSATION, "Write one synthetic note", max_turns=1)
+    goal = goals.start_goal(CONVERSATION, "Write one synthetic note")
     conversation_followups.after_goal_change(platform, CONVERSATION, "start", goal)
     wait_idle(platform, fake, 1)
     human = graph_inputs[0]["messages"][0]
     assert human.content.startswith("[Goal mode started]")
     assert human.additional_kwargs["platform_note"] == "continuation"
-    assert human.additional_kwargs["platform_public_content"] == "Goal · turn 1 of 1"
+    assert human.additional_kwargs["platform_public_content"] == "Goal · turn 1"
 
 
 def test_the_turn_that_finishes_a_goal_counts(goal_setup):
     """The model can mark the goal done with its goal tool during a turn; that
-    turn still counts ("Done · turn 1 of 3", not "turn 0"), while a later chat
+    turn still counts ("Done · turn 1", not "turn 0"), while a later chat
     turn after the goal ended does not."""
     from row_bot import goals
     platform, _ = goal_setup
@@ -360,7 +341,7 @@ def test_the_turn_that_finishes_a_goal_counts(goal_setup):
             yield from super().stream(text, enabled_tools, config, stop_event=stop_event)
 
     fake = FinishesGoal(completed("step 0"), completed("chat after"))
-    goal = start(platform, fake, max_turns=3)
+    goal = start(platform, fake)
     wait_idle(platform, fake, 1)
     latest = goals.get_goal(goal["id"])
     assert latest["status"] == "completed"
@@ -388,7 +369,7 @@ def test_answering_the_goals_question_resumes_it_and_the_verifier_judges_the_ans
     verdicts.extend([{"progress": "blocked", "reason": "Needs the launch date."},
                      {"progress": "done", "reason": "The X post uses 18 October."}])
     fake = Recording(completed("Which launch date?"), completed("Here is the post for 18 October."))
-    goal = start(platform, fake, max_turns=10)
+    goal = start(platform, fake)
     wait_idle(platform, fake, 1)
     assert goals.get_goal(goal["id"])["status"] == "blocked"
 
@@ -401,13 +382,14 @@ def test_answering_the_goals_question_resumes_it_and_the_verifier_judges_the_ans
 
 def test_a_paused_goal_stays_paused_when_the_person_chats(goal_setup):
     from row_bot import goals
-    platform, _ = goal_setup
-    fake = Recording(completed("step 0"), completed("chat"))
-    goal = start(platform, fake, max_turns=1)
-    wait_idle(platform, fake, 1)
+    platform, verdicts = goal_setup
+    verdicts.extend([{"progress": "no_progress", "reason": "Nothing new."}] * 2)
+    fake = Recording(completed("step 0"), completed("step 1"), completed("chat"))
+    goal = start(platform, fake)
+    wait_idle(platform, fake, 2)
     assert goals.get_goal(goal["id"])["status"] == "paused"
     answer(platform, "What did you do so far?", "goal-chat")
-    wait_idle(platform, fake, 2)
+    wait_idle(platform, fake, 3)
     assert goals.get_goal(goal["id"])["status"] == "paused"
 
 
@@ -429,7 +411,7 @@ def test_a_goal_waiting_on_the_person_starts_no_hand_off_until_they_answer(goal_
             yield from super().stream(text, enabled_tools, config, stop_event=stop_event)
 
     fake = SetsUpADesign(completed("Which launch date?"), completed("Noted."), completed("Page built."))
-    goal = start(platform, fake, max_turns=10)
+    goal = start(platform, fake)
     wait_idle(platform, fake, 1)
     threading.Event().wait(0.3)
     assert len(fake.calls) == 1 and goals.get_goal(goal["id"])["status"] == "blocked"
@@ -444,9 +426,10 @@ def test_a_goal_waiting_on_the_person_starts_no_hand_off_until_they_answer(goal_
 
 def test_a_goal_started_in_an_empty_conversation_names_it(goal_setup):
     """B319: the sidebar, header and Home kept "New conversation" for a goal's conversation."""
-    platform, _ = goal_setup
+    platform, verdicts = goal_setup
+    verdicts.append({"verdict": "complete", "reason": "The note is written."})
     fake = Recording(completed("step 0"))
-    start(platform, fake, max_turns=1)
+    start(platform, fake)
     wait_idle(platform, fake, 1)
 
     assert platform.get_conversation(CONVERSATION)["title"].startswith("Write three synthetic notes")
@@ -463,7 +446,7 @@ def test_a_reply_the_provider_cut_off_is_tried_again_once_then_pauses_with_the_r
     monkeypatch.setattr(conversation_followups, "_schedule", lambda delay, run: waits.append((delay, run)))
     cut = ("error", PROVIDER_CUT_MESSAGE)
     fake = Recording((cut,), (cut,), completed("never runs"))
-    goal = start(platform, fake, max_turns=0)
+    goal = start(platform, fake)
     wait_idle(platform, fake, 1)
     retrying = goals.get_goal(goal["id"])
     assert (retrying["status"], retrying["last_reason"]) == (
@@ -499,7 +482,7 @@ def test_a_goal_waiting_on_the_person_marks_its_conversation_as_needing_them(goa
     platform, verdicts = goal_setup
     verdicts.append({"progress": "blocked", "reason": "Needs the launch date."})
     fake = Recording(completed("Which launch date?"))
-    start(platform, fake, max_turns=5)
+    start(platform, fake)
     wait_idle(platform, fake, 1)
 
     view = platform.get_conversation(CONVERSATION)
@@ -526,7 +509,7 @@ def test_a_goal_with_a_check_runs_it_after_the_turn_and_fixes_what_it_reported(g
     fake = ClaimsDone(completed("step 0"), completed("step 1"), completed("never"))
     platform.stream_factory = fake.stream
     platform.resume_factory = fake.resume
-    goal = goals.start_goal(CONVERSATION, "Fix the docs links", max_turns=0,
+    goal = goals.start_goal(CONVERSATION, "Fix the docs links",
                             check=goal_checks.review_check(CONVERSATION, "npm test"))
     from row_bot.application import conversation_followups
     conversation_followups.after_goal_change(platform, CONVERSATION, "start", goal)

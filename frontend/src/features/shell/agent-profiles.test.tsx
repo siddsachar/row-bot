@@ -62,11 +62,10 @@ it('opens the reviewed profile library rather than a text summary (B10)', () => 
     returnFocusTo: opener,
   });
   const content = task.content;
-  if (!isValidElement<{ profilesOnly?: boolean }>(content))
+  if (!isValidElement(content))
     throw new Error('Expected a rendered profile library');
   expect(content.type).toBe(GoalProfileSettings);
   expect(content.props).toMatchObject({
-    profilesOnly: true,
     session,
     sandboxesHere: true,
   });

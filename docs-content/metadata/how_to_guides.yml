@@ -121,7 +121,7 @@ guides:
     route: /docs/profiles-goals-agents/
     sources:
     - frontend/src/features/settings/GoalProfileSettings.tsx
-    - frontend/src/features/shell/ContextGoal.tsx
+    - frontend/src/features/shell/KeepGoing.tsx
     - src/row_bot/agent_profiles.py
     - src/row_bot/goals.py
     - src/row_bot/agent_runs.py

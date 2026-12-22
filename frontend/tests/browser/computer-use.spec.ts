@@ -310,7 +310,9 @@ async function asksRowByRow(
       expect(words.width).toBeGreaterThan(120);
       expect(words.height).toBeLessThan(90);
       expect(said.y).toBeGreaterThanOrEqual(words.y + words.height);
-      expect(said.width).toBeGreaterThan(words.width * 0.8);
+      // What it says has room: it sizes to its words, two lines at most.
+      expect(said.width).toBeGreaterThan(120);
+      expect(said.height).toBeLessThan(60);
     }
   };
   await everywhere(page, info, name, settle);
