@@ -40,7 +40,9 @@ pytestmark = pytest.mark.subsystem
 # [], where sending it is the same as leaving the field out), measured as sent (provider_tool). Raised to 34,950
 # (22 Dec 2026, 5.6, tools audit WP3), +142: one web_search(query, source) is bound where duckduckgo was, and
 # wikipedia, arxiv and youtube_search (on demand, 1,894 characters) are its sources.
-BUDGET = 34_950
+# Lowered to 34,750 (22 Dec 2026, tools audit WP3b), -200: row_bot_status 'docs' replaced row_bot_docs; the agent's
+# wiki_rebuild and wiki_stats are gone (Settings › Knowledge, and the vault's numbers in 'memory').
+BUDGET = 34_750
 SNAPSHOT = Path(__file__).resolve().parents[2] / "snapshots" / "tools" / "plain_chat_tool_set.txt"
 OPTIONAL_DEFAULT_MODULES = ("row_bot.tools.developer_tool", "row_bot.tools.chart_tool", "row_bot.tools.browser_tool")
 MODEL = "anthropic:claude-test"

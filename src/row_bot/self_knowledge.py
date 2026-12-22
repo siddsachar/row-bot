@@ -28,8 +28,8 @@ _ABOUT_ROW_BOT_INTRO = (
 
 _ABOUT_ROW_BOT_OUTRO = (
     "For how to do something in Row-Bot or where a setting is, search your guides with\n"
-    "row_bot_docs and answer from them in steps, each setting linked. For live state\n"
-    "(model, settings, what needs attention), use row_bot_status. Don't guess.\n"
+    "row_bot_status 'docs' and answer from them in steps, each setting linked. For live state\n"
+    "(model, settings, what needs attention), use its other areas. Don't guess.\n"
 )
 
 # ═════════════════════════════════════════════════════════════════════════════

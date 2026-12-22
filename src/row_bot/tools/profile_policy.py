@@ -32,11 +32,11 @@ _READ_OPERATIONS = {
         "developer_list_agent_changes",
     },
     "browser": {"browser_extract", "browser_wait_for"},
-    "row_bot_status": {"row_bot_status", "row_bot_docs"},
+    "row_bot_status": {"row_bot_status"},
     "conversation_search": {"search_conversations", "list_conversations"},
     "calculator": {"calculate"},
     "system_info": {"get_system_info"},
-    "wiki": {"wiki_read", "wiki_stats"},
+    "wiki": {"wiki_read"},
     "youtube": {"youtube_search", "youtube_transcript", "web_search"},
     # The one web_search runs under the parent of the first source this chat has (tools audit WP3); every
     # source is a search.
