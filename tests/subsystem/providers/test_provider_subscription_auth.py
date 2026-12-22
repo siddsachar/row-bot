@@ -747,6 +747,39 @@ def test_codex_runtime_preserves_multimodal_human_image_blocks(tmp_path, monkeyp
     }]
 
 
+def test_codex_runtime_sends_the_page_picture_after_an_action_as_an_input_image(tmp_path, monkeypatch):
+    """The picture a browser or computer action keeps goes to the ChatGPT plan after that action's result, as
+    the Responses API takes it: an input_text caption and an input_image data URL in a user message."""
+    from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+    from row_bot.browser import model_view
+    from row_bot.providers.transports.codex_responses import ChatCodexResponses
+
+    monkeypatch.setattr(provider_config, "CONFIG_PATH", tmp_path / "providers.json")
+    monkeypatch.setattr(model_view, "model_sees_images", lambda model=None: True)
+    model_view.keep("chat-sol", b"\xff\xd8\xff\xe0page", caption="Notepad after that action (1280x800)")
+    conversation = [
+        HumanMessage(content="Type hello in Notepad."),
+        AIMessage(content="", tool_calls=[{"id": "call_1", "name": "computer", "args": {}, "type": "tool_call"}]),
+        ToolMessage(content="Typed.", tool_call_id="call_1", name="computer"),
+    ]
+    request = model_view.with_page_picture(conversation, "chat-sol")
+    _set_backend_for_tests(_MemoryKeyring())
+    _save_runtime_tokens()
+    client = _HttpClient([_Response(body=_sse(_assistant_message("Done."), _completed()))])
+    try:
+        ChatCodexResponses(model_name="gpt-5.5", http_client=client).invoke(request)
+    finally:
+        _set_backend_for_tests(None)
+        model_view.forget("chat-sol")
+
+    *_, output, picture = client.calls[0][1]["json"]["input"]
+    assert output["type"] == "function_call_output" and output["call_id"] == "call_1"
+    assert picture == {"type": "message", "role": "user", "content": [
+        {"type": "input_text", "text": "Notepad after that action (1280x800)"},
+        {"type": "input_image", "image_url": "data:image/jpeg;base64," + base64.b64encode(b"\xff\xd8\xff\xe0page").decode()},
+    ]}
+
+
 def test_codex_runtime_streams_text_deltas(tmp_path, monkeypatch):
     from langchain_core.messages import HumanMessage
     from row_bot.providers.transports.codex_responses import ChatCodexResponses
