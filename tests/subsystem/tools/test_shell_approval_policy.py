@@ -220,7 +220,9 @@ def test_a_blocked_command_stays_blocked_under_full_autonomy(tmp_path, monkeypat
     monkeypatch.setattr(shell_tool._session_manager, "get_session",
                         lambda *_a: pytest.fail("a blocked command never runs"))
     for command in ("rm -rf /", "mkfs /dev/sda1"):
-        assert shell_tool.ShellTool().execute(command).startswith("🚫 BLOCKED")
+        # The root's delete is refused in the delete reader's own words off Windows ("…the root of a drive").
+        refused = shell_tool.ShellTool().execute(command)
+        assert refused.removeprefix("🚫 ").startswith("BLOCKED"), refused
     tool = shell_tool.ShellTool()
     monkeypatch.setattr(tool, "get_config", lambda key, default=None: "deploy-prod" if key == "blocked_commands"
                         else default)
