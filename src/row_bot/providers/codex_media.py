@@ -63,7 +63,7 @@ def _post(path: str, body: dict[str, Any], http_client: Any | None) -> Any:
         if response.status_code == 401:
             credentials = codex_auth.codex_runtime_credentials(refresh_if_needed=False)
             if credentials.refresh_token:
-                codex_auth.save_codex_oauth_tokens(codex_auth.refresh_codex_token(credentials.refresh_token))
+                codex_auth.refresh_saved_codex(credentials.refresh_token)
                 response = client.post(url, json=body, headers=_headers(), timeout=CODEX_IMAGE_TIMEOUT)
         if not 200 <= response.status_code < 300:
             raise RuntimeError(_failure(response))

@@ -287,6 +287,27 @@ def read_provider_oauth_bundle_snapshot(provider_id: str) -> tuple[dict[str, str
     return values, dict(entry), provider_config_revision(cfg)
 
 
+def save_renewed_sign_in(provider_id: str, save: Callable[[str], dict], *, spent: str, revision: str) -> dict:
+    """Save a renewed sign-in with ``save(expected_revision)``, even when another setting was saved meanwhile.
+
+    The provider has used up ``spent``, so the renewed refresh token is the only one left: losing it to an
+    unrelated write (a model list, a probe) would sign the person out at the next renewal. A sign-in disconnected
+    or replaced meanwhile is never brought back: that conflict is raised.
+    """
+    from row_bot.providers.config import ProviderConfigError
+
+    for _attempt in range(3):
+        try:
+            return save(revision)
+        except ProviderConfigError as exc:
+            if str(exc) != "revision_conflict":
+                raise
+            values, entry, revision = read_provider_oauth_bundle_snapshot(provider_id)
+            if values.get("refresh_token") != spent or not entry.get("configured"):
+                raise
+    return save(revision)
+
+
 @_serialized_provider_writer
 def replace_provider_oauth_bundle(provider_id: str, values: dict[str, str] | None, *,
                                  update_metadata: Callable[[dict], None],

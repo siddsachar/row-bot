@@ -2,11 +2,11 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import hmac
 import json
 import os
 import re
 import secrets
-import threading
 import time
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
@@ -596,12 +596,9 @@ def refresh_xai_oauth_token(
     safe_body = _safe_error_body(response)
     lowered = safe_body.lower()
     if status_code == 401 or "invalid_grant" in lowered:
-        _mark_xai_oauth_requires_reconnect(
-            "xAI OAuth sign-in expired or was revoked. Reconnect xAI Grok in Settings › Models.",
-            rejected=token,
-        )
+        _mark_xai_oauth_requires_reconnect(XAI_OAUTH_SIGN_IN_AGAIN, rejected=token)
         raise XAIOAuthError(
-            "xAI OAuth sign-in expired or was revoked. Reconnect xAI Grok in Settings › Models.",
+            XAI_OAUTH_SIGN_IN_AGAIN,
             status_code=status_code,
             kind="reconnect_required",
         )
@@ -626,57 +623,51 @@ def refresh_xai_oauth_token(
     return _token_set_from_payload(payload, fallback_refresh_token=token)
 
 
-# One renewal at a time. xAI's refresh tokens work once: two callers renewing the same one together (the Settings
-# check, the model list, a chat) made the second fail with invalid_grant, and that signed a working Grok out.
-_REFRESH = threading.Lock()
-
-
 def refresh_saved_xai_oauth(stale_refresh_token: str, *, http_client: Any | None = None) -> XAIOAuthTokenSet:
     """Renew the saved Grok sign-in and save it; what every caller uses instead of renewing on its own.
 
-    ``stale_refresh_token`` is the refresh token the caller read. When the saved one is already another, someone
-    renewed it meanwhile, and that sign-in is returned without asking xAI again. Raises :class:`XAIOAuthError`, or
-    ``ProviderConfigError("revision_conflict")`` when the sign-in was disconnected or replaced meanwhile.
+    One renewal at a time, across threads and Row-Bot processes: xAI's refresh tokens work once, and two callers
+    renewing the same one together (the Settings check, the model list, a chat) made the second fail with
+    invalid_grant, which signed a working Grok out. ``stale_refresh_token`` is the refresh token the caller read;
+    when the saved one is already another, someone renewed it meanwhile, and that sign-in is returned without asking
+    xAI again. Raises :class:`XAIOAuthError`, or ``ProviderConfigError("revision_conflict")`` when the sign-in was
+    disconnected or replaced meanwhile.
     """
-    from row_bot.providers.auth_store import read_provider_oauth_bundle_snapshot
+    from row_bot.providers.auth_store import read_provider_oauth_bundle_snapshot, save_renewed_sign_in
+    from row_bot.providers.config import ProviderConfigError, sign_in_renewal
 
-    with _REFRESH:
-        captured = read_provider_oauth_bundle_snapshot(XAI_OAUTH_PROVIDER_ID)
-        current = xai_oauth_runtime_credentials(refresh_if_needed=False, _snapshot=captured)
-        if current.access_token and current.refresh_token and current.refresh_token != stale_refresh_token:
-            return current
-        if not current.refresh_token:
-            raise XAIOAuthError("xAI OAuth refresh token is missing.", kind="missing_refresh_token")
-        refreshed = refresh_xai_oauth_token(current.refresh_token, http_client=http_client)
-        refreshed = replace(refreshed, refresh_token=refreshed.refresh_token or current.refresh_token,
-                            id_token=refreshed.id_token or current.id_token,
-                            account_id=refreshed.account_id or current.account_id,
-                            user_id=refreshed.user_id or current.user_id)
-        saved = _save_refreshed(refreshed, spent=current.refresh_token, revision=captured[2])
-        return replace(refreshed, expires_at=refreshed.expires_at or str(saved.get("expires_at") or ""),
-                       email_hash=refreshed.email_hash or current.email_hash,
-                       scopes=refreshed.scopes or current.scopes)
+    try:
+        with sign_in_renewal(XAI_OAUTH_PROVIDER_ID):
+            captured = read_provider_oauth_bundle_snapshot(XAI_OAUTH_PROVIDER_ID)
+            current = xai_oauth_runtime_credentials(refresh_if_needed=False, _snapshot=captured)
+            if current.access_token and current.refresh_token and current.refresh_token != stale_refresh_token:
+                return current
+            if not current.refresh_token:
+                raise XAIOAuthError("xAI OAuth refresh token is missing.", kind="missing_refresh_token")
+            if _refused(captured[1], current.refresh_token):  # Never asked again: it would only be refused again.
+                raise XAIOAuthError(XAI_OAUTH_SIGN_IN_AGAIN, kind="reconnect_required")
+            refreshed = refresh_xai_oauth_token(current.refresh_token, http_client=http_client)
+            refreshed = replace(refreshed, refresh_token=refreshed.refresh_token or current.refresh_token,
+                                id_token=refreshed.id_token or current.id_token,
+                                account_id=refreshed.account_id or current.account_id,
+                                user_id=refreshed.user_id or current.user_id)
+            saved = save_renewed_sign_in(
+                XAI_OAUTH_PROVIDER_ID, lambda revision: save_xai_oauth_tokens(refreshed, expected_revision=revision),
+                spent=current.refresh_token, revision=captured[2])
+    except ProviderConfigError as exc:
+        if str(exc) != "sign_in_renewal_busy":
+            raise
+        raise XAIOAuthError("Grok's sign-in is being renewed; try again in a moment.",
+                            kind="transient_refresh_failure") from None
+    return replace(refreshed, expires_at=refreshed.expires_at or str(saved.get("expires_at") or ""),
+                   email_hash=refreshed.email_hash or current.email_hash,
+                   scopes=refreshed.scopes or current.scopes)
 
 
-def _save_refreshed(token_set: XAIOAuthTokenSet, *, spent: str, revision: str) -> dict[str, Any]:
-    """Save a renewed sign-in, even when another setting was saved meanwhile (a model list, a probe).
-
-    xAI has already used up ``spent``, so the renewed refresh token is the only one left: losing it to an unrelated
-    write would sign Grok out at the next renewal. A sign-in disconnected or replaced meanwhile is never brought back.
-    """
-    from row_bot.providers.auth_store import read_provider_oauth_bundle_snapshot
-    from row_bot.providers.config import ProviderConfigError
-
-    for _attempt in range(3):
-        try:
-            return save_xai_oauth_tokens(token_set, expected_revision=revision)
-        except ProviderConfigError as exc:
-            if str(exc) != "revision_conflict":
-                raise
-            values, entry, revision = read_provider_oauth_bundle_snapshot(XAI_OAUTH_PROVIDER_ID)
-            if values.get("refresh_token") != spent or not entry.get("configured"):
-                raise
-    return save_xai_oauth_tokens(token_set, expected_revision=revision)
+def _refused(entry: dict[str, Any], refresh_token: str) -> bool:
+    """xAI refused this refresh token: the sign-in is kept, and says to sign in again, until the person does."""
+    marked = str(entry.get("refused_refresh") or "")
+    return bool(marked and refresh_token and hmac.compare_digest(marked, secret_store.fingerprint(refresh_token)))
 
 
 def save_xai_oauth_tokens(token_set: XAIOAuthTokenSet, *, expected_revision: str | None = None,
@@ -715,6 +706,7 @@ def save_xai_oauth_tokens(token_set: XAIOAuthTokenSet, *, expected_revision: str
             "updated_at": now,
             "last_error": "",
         })
+        entry.pop("refused_refresh", None)
         if client_override:
             entry["oauth_client_id"] = client_override
             entry["oauth_client_id_source"] = "override"
@@ -802,6 +794,8 @@ def xai_oauth_runtime_credentials(
     if not scopes:
         scopes = tuple(metadata.get("scopes") or ())
 
+    if _refused(provider_cfg, refresh_token):
+        return XAIOAuthTokenSet(access_token="")
     if refresh_if_needed and refresh_token and (not access_token or _expires_soon(expires_at, skew_seconds=300)):
         refreshed = refresh_saved_xai_oauth(refresh_token, http_client=http_client)
         access_token = refreshed.access_token
@@ -844,6 +838,8 @@ def check_xai_oauth_token_health(
     except Exception as exc:
         return XAIOAuthTokenHealth("error", f"Could not read xAI OAuth credentials: {_redact_text(str(exc))}")
 
+    if _refused(captured[1], captured[0].get("refresh_token", "")):
+        return XAIOAuthTokenHealth("expired", XAI_OAUTH_SIGN_IN_AGAIN, XAIOAuthTokenSet(access_token=""))
     if not credentials.access_token and not credentials.refresh_token:
         return XAIOAuthTokenHealth(
             "missing",
@@ -904,6 +900,9 @@ def xai_oauth_reconnect_message(detail: str = "") -> str:
         f"{suffix}"
     )
 
+
+#: What xAI refusing the saved sign-in says: it stays saved until the person signs in again or disconnects.
+XAI_OAUTH_SIGN_IN_AGAIN = "xAI OAuth sign-in expired or was revoked. Reconnect xAI Grok in Settings › Models."
 
 #: What a refused request says when the sign-in is fine and there is nothing left to use.
 XAI_OAUTH_USED_UP = (
@@ -1804,24 +1803,19 @@ def _configured_token_endpoint() -> str:
 
 
 def _mark_xai_oauth_requires_reconnect(message: str, *, rejected: str) -> None:
-    """Sign Grok out after xAI refused ``rejected``, unless the saved sign-in has moved on to another token."""
-    from row_bot.providers.auth_store import delete_provider_secret, read_provider_oauth_bundle_snapshot
+    """xAI refused ``rejected``: Grok says to sign in again, keeping the saved sign-in until the person reconnects or
+    disconnects (deleting it gains nothing). Nothing changes when the saved sign-in has moved on to another token."""
+    from row_bot.providers.auth_store import read_provider_oauth_bundle_snapshot
     from row_bot.providers.config import update_provider_config
 
     if read_provider_oauth_bundle_snapshot(XAI_OAUTH_PROVIDER_ID)[0].get("refresh_token") != rejected:
         return
-    for credential_name in ("access_token", "refresh_token", "id_token", "user_id", "account"):
-        delete_provider_secret(XAI_OAUTH_PROVIDER_ID, credential_name)
 
     def _update(cfg: dict[str, Any]) -> None:
         entry = cfg.setdefault("providers", {}).setdefault(XAI_OAUTH_PROVIDER_ID, {})
         entry.update({
-            "provider_id": XAI_OAUTH_PROVIDER_ID,
-            "configured": False,
             "health": ProviderHealth.MISSING_AUTH.value,
-            "source": AuthMethod.OAUTH_PKCE.value,
-            "auth_method": AuthMethod.OAUTH_PKCE.value,
-            "fingerprint": "",
+            "refused_refresh": secret_store.fingerprint(rejected),
             "last_error": _redact_text(message),
         })
 

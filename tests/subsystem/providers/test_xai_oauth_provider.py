@@ -37,6 +37,7 @@ from row_bot.providers.xai_oauth import (
     wait_for_xai_oauth_loopback_authorization,
     xai_oauth_base_url,
     xai_oauth_client_id_status,
+    xai_oauth_runtime_credentials,
     xai_oauth_default_client_id,
     xai_oauth_saved_client_id_override,
     xai_oauth_vision_probe_needed,
@@ -547,31 +548,32 @@ def test_xai_oauth_status_requires_stored_credentials(tmp_path, monkeypatch):
         _set_backend_for_tests(None)
 
 
-def test_xai_oauth_expired_refresh_reconnect_clears_oauth_only(tmp_path, monkeypatch):
+def test_a_refused_grok_sign_in_says_sign_in_again_and_stays_saved_until_the_person_acts(tmp_path, monkeypatch):
     monkeypatch.setattr(provider_config, "CONFIG_PATH", tmp_path / "providers.json")
     backend = _MemoryKeyring()
     _set_backend_for_tests(backend)
     expired_token = _jwt({"exp": 946684800, "sub": "old-user"})
     try:
         save_xai_oauth_client_id("client-123")
-        save_xai_oauth_tokens(XAIOAuthTokenSet(
-            access_token=expired_token,
-            refresh_token="refresh-secret",
-        ))
+        save_xai_oauth_tokens(XAIOAuthTokenSet(access_token=expired_token, refresh_token="refresh-secret"))
         health = check_xai_oauth_token_health(
             http_client=_HttpClient([_Response(400, {"error": "invalid_grant"})]),
         )
         cfg = provider_config.load_provider_config()["providers"]["xai_oauth"]
 
-        assert health.status == "expired"
-        assert health.runnable is False
-        assert cfg["configured"] is False
-        assert cfg["auth_method"] == AuthMethod.OAUTH_PKCE.value
+        assert (health.status, health.runnable) == ("expired", False)
+        assert "Reconnect xAI Grok" in health.detail
+        # Kept, so Settings shows Reconnect, not a fresh sign-in, and the person's own client stays.
+        assert cfg["configured"] is True
         assert cfg["oauth_client_id"] == "client-123"
-        assert cfg["oauth_client_id_source"] == "override"
-        assert get_provider_secret("xai_oauth", "access_token") == ""
-        assert get_provider_secret("xai_oauth", "refresh_token") == ""
+        assert get_provider_secret("xai_oauth", "refresh_token") == "refresh-secret"
         assert get_provider_secret("xai", "api_key") == ""
+        # The refused token is never sent to xAI again: it would only be refused again.
+        assert check_xai_oauth_token_health(http_client=_HttpClient([])).status == "expired"
+        assert xai_oauth_runtime_credentials(http_client=_HttpClient([])).access_token == ""
+
+        save_xai_oauth_tokens(XAIOAuthTokenSet(access_token=_jwt({"exp": 4102444800}), refresh_token="refresh-2"))
+        assert check_xai_oauth_token_health(refresh_if_needed=False).status == "valid"
     finally:
         _set_backend_for_tests(None)
 

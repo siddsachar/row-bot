@@ -379,7 +379,8 @@ def gather(arms: Sequence[WorkerArm]) -> tuple[list[Credential], dict[str, Any],
 
 def write_back(credential: Credential, refreshed: Mapping[str, Any]) -> str:
     """Save tokens the worker refreshed into the person's own store; nothing when they didn't change,
-    or when the person's sign-in changed meanwhile (it is theirs, newer than ours)."""
+    or when the person's sign-in changed meanwhile (it is theirs, newer than ours). Another setting saved meanwhile
+    doesn't stop it: ChatGPT has used up the refresh token the worker spent, so its new one is the only one left."""
 
     if credential.kind != "codex_oauth":
         return "unchanged"
@@ -389,13 +390,16 @@ def write_back(credential: Credential, refreshed: Mapping[str, Any]) -> str:
     if not merged["access_token"] or all(merged[key] == credential.values.get(key, "") for key in tokens):
         return "unchanged"
     from row_bot.providers import codex
+    from row_bot.providers.auth_store import save_renewed_sign_in
     from row_bot.providers.config import ProviderConfigError
 
+    token_set = codex.CodexTokenSet(
+        access_token=merged["access_token"], refresh_token=merged["refresh_token"], id_token=merged["id_token"],
+        expires_at=merged["expires_at"], account_id=merged["account_id"], plan_type=merged["plan_type"])
     try:
-        codex.save_codex_oauth_tokens(codex.CodexTokenSet(
-            access_token=merged["access_token"], refresh_token=merged["refresh_token"], id_token=merged["id_token"],
-            expires_at=merged["expires_at"], account_id=merged["account_id"], plan_type=merged["plan_type"],
-        ), expected_revision=credential.revision or None)
+        save_renewed_sign_in(
+            "codex", lambda revision: codex.save_codex_oauth_tokens(token_set, expected_revision=revision or None),
+            spent=credential.values.get("refresh_token", ""), revision=credential.revision)
     except ProviderConfigError:
         return "not_written"
     from row_bot.providers.auth_store import read_provider_oauth_bundle_snapshot
