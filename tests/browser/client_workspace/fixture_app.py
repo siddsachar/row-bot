@@ -10494,16 +10494,16 @@ def n9_reset(x_fixture_token: str = Header(default="")) -> dict:
 
 _X5_TASK = "Order replies"
 _X5_FILES = {
-    "Made-up Telegram": "outbox/2026-12-04 090212 made-up-telegram-order-replies.md",
-    "Made-up Slack": "outbox/2026-12-04 090212 made-up-slack-order-replies.md",
+    "Telegram outbox": "outbox/2026-12-04 090212 telegram-outbox-order-replies.md",
+    "Slack outbox": "outbox/2026-12-04 090212 slack-outbox-order-replies.md",
 }
-_X5_TARGETS = ("made-up-telegram", "made-up-email", "made-up-slack")
+_X5_TARGETS = ("outbox-telegram", "outbox-email", "outbox-slack")
 
 
 @app.post("/__x5_fixture/outbox")
 def x5_outbox(x_fixture_token: str = Header(default="")) -> dict:
-    """As a sandbox shows it (X5): its made-up delivery targets, a brought workflow delivering to the made-up
-    Telegram and Slack, and a finished run whose delivery went to the made-up outbox, each file attached to the
+    """As a sandbox shows it (X5): its outbox delivery targets, a brought workflow delivering to the Telegram
+    and Slack outboxes, and a finished run whose delivery went to the outbox, each file attached to the
     run's chat. Nothing is scheduled or run."""
     from datetime import datetime, timedelta
 
@@ -10521,7 +10521,7 @@ def x5_outbox(x_fixture_token: str = Header(default="")) -> dict:
     task_id = tasks.create_task(
         _X5_TASK, description="Drafts a reply to each new order.", icon="\U0001f4e6",
         prompts=["Draft a reply to each new order in orders/."], schedule="daily:09:00", enabled=False,
-        channels=["made-up-telegram", "made-up-slack"], apply_default_skills=False)
+        channels=["outbox-telegram", "outbox-slack"], apply_default_skills=False)
     thread_id = tasks._prepare_task_thread(tasks.get_task(task_id))
     started = datetime.now() - timedelta(minutes=20)
     actions = []
@@ -10530,7 +10530,7 @@ def x5_outbox(x_fixture_token: str = Header(default="")) -> dict:
                 "Order 1042: thanks, it ships Friday.\nOrder 1043: the blue one is back next week.\n")
         file = register_attachment(thread_id, name.rsplit("/", 1)[-1], body.encode("utf-8"),
                                    text_type="text/markdown")["attachment_ref"]
-        actions.append({"tool": "made_up_outbox", "title": "Made-up outbox",
+        actions.append({"tool": "made_up_outbox", "title": "Outbox",
                         "result": sandbox_outbox.sent_line(name), "link": "", "file": file})
     conn = tasks._get_conn()
     try:
@@ -10538,7 +10538,7 @@ def x5_outbox(x_fixture_token: str = Header(default="")) -> dict:
             "INSERT INTO task_runs (id,task_id,thread_id,started_at,finished_at,status,status_message,steps_total,"
             "steps_done,task_name,task_icon,notice,actions_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
             ("x5-delivered", task_id, thread_id, started.isoformat(), (started + timedelta(minutes=2)).isoformat(),
-             "completed", sandbox_outbox.sent_line(_X5_FILES["Made-up Telegram"]), 1, 1, _X5_TASK, "\U0001f4e6", "Finished.",
+             "completed", sandbox_outbox.sent_line(_X5_FILES["Telegram outbox"]), 1, 1, _X5_TASK, "\U0001f4e6", "Finished.",
              json.dumps(actions)))
         conn.commit()
     finally:
