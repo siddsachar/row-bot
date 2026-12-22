@@ -931,6 +931,23 @@ export default function ChannelSettings({
               </div>
             )}
             {fieldEditor(channel, field)}
+            {step.pairInstead &&
+              channel.availability.pairing === 'available' && (
+                <details className="settings-plugin-details">
+                  <summary>{step.pairInstead.summary}</summary>
+                  <div className="stack">
+                    <p className="settings-help">{step.pairInstead.text}</p>
+                    <div className="actions">
+                      <Button
+                        disabled={locked}
+                        onClick={() => void requestReview(channel, 'pair')}
+                      >
+                        Get pairing code for {channel.display_name}
+                      </Button>
+                    </div>
+                  </div>
+                </details>
+              )}
           </div>
         ) : undefined,
       };
@@ -1055,7 +1072,9 @@ export default function ChannelSettings({
       });
     const pairing = PAIRING_STEPS[channel.channel_id];
     const known = pairing ? fields.get(pairing.known.field) : undefined;
-    if (channel.availability.pairing === 'available')
+    // Folded under the step that says who the person is (SMS), it isn't a step of its own.
+    const pairedInStep = (guide ?? []).some((step) => step.pairInstead);
+    if (channel.availability.pairing === 'available' && !pairedInStep)
       steps.push({
         id: 'pair',
         text:

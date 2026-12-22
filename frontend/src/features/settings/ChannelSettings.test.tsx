@@ -426,6 +426,38 @@ it('finds the Twilio account’s numbers from the SID and token, then picks one 
   ]);
 });
 
+it('asks SMS for your own number, with pairing folded under it rather than a step of its own (SMS1)', async () => {
+  const props = options();
+  props.load.mockResolvedValue(sms(null));
+  render(<ChannelSettings {...props} />);
+  fireEvent.click(
+    (await screen.findByLabelText('SMS channel')).querySelector('summary')!,
+  );
+  const steps = screen
+    .getAllByRole('listitem')
+    .map((step) => (step.textContent ?? '').replace(/^\d+/, ''));
+  expect(steps.map((text) => text.slice(0, 24))).toEqual([
+    'Sign in to Twilio and co',
+    'Paste the auth token.Aut',
+    'Choose the Twilio number',
+    'Paste your own phone num',
+    'Connect SMS. Twilio need',
+    'Once it runs, send yours',
+  ]);
+  const pair = screen
+    .getByText('Or pair from your phone instead')
+    .closest('details')!;
+  expect(pair.open).toBe(false);
+  expect(screen.getAllByRole('listitem')[3]).toContainElement(pair);
+  fireEvent.click(
+    within(pair).getByRole('button', { name: 'Get pairing code for SMS' }),
+  );
+  await waitFor(() => expect(props.execute).toHaveBeenCalledTimes(1));
+  expect(props.review.mock.calls.map(([payload]) => payload)).toEqual([
+    expect.objectContaining({ channel_id: 'sms', operation: 'pair' }),
+  ]);
+});
+
 it('connects in one click: saves the write-only token, then starts (audit #3)', async () => {
   const props = options();
   render(<ChannelSettings {...props} />);

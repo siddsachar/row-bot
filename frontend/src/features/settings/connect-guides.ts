@@ -19,6 +19,12 @@ export type GuideStep = {
    * and the button that saves them.
    */
   choicesFrom?: { fields: string[]; label: string };
+  /**
+   * This step's field says who the person is, and pairing is folded under it
+   * as the other way (SMS: their own number, or a code texted from their
+   * phone), instead of being a step of its own.
+   */
+  pairInstead?: { summary: string; text: string };
 };
 
 /** The bot scopes Slack's runtime needs, and the two that let it follow a thread without a mention. */
@@ -148,6 +154,10 @@ export const CHANNEL_GUIDES: Record<string, GuideStep[]> = {
     {
       text: 'Paste your own phone number so Row-Bot answers you.',
       field: 'user_phone',
+      pairInstead: {
+        summary: 'Or pair from your phone instead',
+        text: 'Get a code and text it to your Twilio number from your phone.',
+      },
     },
   ],
   whatsapp: [
