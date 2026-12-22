@@ -102,7 +102,8 @@ test('Settings › Apps › X lists each account with its handle, name and ID, a
   page,
 }, info) => {
   await page.goto('/app-v2/settings/apps/x');
-  const article = page.getByRole('article', { name: 'X account' });
+  // An account's page is its app's: "X" (GH1).
+  const article = page.getByRole('article', { name: 'X', exact: true });
   await article.getByRole('link', { name: 'Open', exact: true }).click();
   const list = page.getByRole('list', { name: 'X accounts' });
   await expect(list.getByRole('listitem')).toHaveCount(2);
