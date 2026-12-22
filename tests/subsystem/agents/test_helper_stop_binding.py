@@ -1,6 +1,8 @@
 """A helper can be stopped in one call (J6): while one this chat started is still going, agent_stop is bound.
 
-Offered only on demand, agent_stop sat behind tool_search while a helper ran for minutes. These tests build
+Offered only on demand, agent_stop sat behind tool_search while a helper ran for minutes. Its status and wait
+join it at that same tool-list change (tools audit WP2): on demand when no helper runs, bound while one does.
+These tests build
 Row-Bot's real tool assembly over its default tools (the plain chat of the B1 budget test) with a real
 helper run on record. Nothing reaches a provider.
 """
@@ -11,6 +13,8 @@ import pytest
 from tests.subsystem.agents.test_default_tool_budget import plain_chat  # noqa: F401 -- shared harness
 
 pytestmark = pytest.mark.subsystem
+
+HELPER = {"agent_stop", "agent_status", "agent_wait"}
 
 
 @pytest.fixture
@@ -31,15 +35,15 @@ def _helper(chat, status: str, parent: str = "") -> None:
 
 def test_agent_stop_is_on_demand_until_a_helper_of_this_chat_runs(chat):
     bound, on_demand = chat.graph()
-    assert "agent_stop" in on_demand and "agent_stop" not in bound
+    assert HELPER <= set(on_demand) and not HELPER & set(bound)
 
     _helper(chat, "running", parent="another-chat")
-    assert "agent_stop" in chat.graph()[1]  # another chat's helper changes nothing here
+    assert HELPER <= set(chat.graph()[1])  # another chat's helper changes nothing here
 
     _helper(chat, "queued")
     bound, on_demand = chat.graph()
 
-    assert "agent_stop" in bound and "agent_stop" not in on_demand
+    assert HELPER <= set(bound) and not HELPER & set(on_demand)
     assert {"agent_message", "task_delete"} <= set(on_demand)  # the rest stays on demand
 
 
@@ -47,7 +51,7 @@ def test_agent_stop_is_on_demand_until_a_helper_of_this_chat_runs(chat):
 def test_a_waiting_helper_can_still_be_stopped(chat, status):
     _helper(chat, status)
 
-    assert "agent_stop" in chat.graph()[0]
+    assert HELPER <= set(chat.graph()[0])
 
 
 @pytest.mark.parametrize("status", ["stopping", "completed", "stopped", "failed"])

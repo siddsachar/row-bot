@@ -6555,7 +6555,9 @@ LOCAL_MIDDLE_CONTEXT_TOKENS = 131_072
 # The middle tier (64K or less, or local up to 128K) also offers Row-Bot's self-management on demand.
 ON_DEMAND_TOOL_GROUPS = frozenset({"row_bot_status"})
 # Rarely used on any window: offered through tool search (and by name), not bound to every call.
-# Pages, questions, helpers, processes, tasks, memory and web stay bound: Row-Bot uses them unasked.
+# Pages, questions, helpers, processes, tasks, memory and web stay bound: Row-Bot uses them unasked. Their
+# follow-ups (a page's update and read, a process's check and stop, the list and stop of waits) are on demand,
+# each named in the result that makes it relevant (tools audit WP2), as are copying and moving a file.
 # B1: the plain-chat tool block stays within its budget (tests/subsystem/agents/test_default_tool_budget.py).
 RARELY_USED_TOOL_GROUPS = frozenset({
     "row_bot_updater", "custom_tool_builder", "video_editing", "file_delivery", "tracker", "wiki", "goal",
@@ -6570,6 +6572,8 @@ RARELY_USED_TOOLS = frozenset({
     "row_bot_update_setting", "agent_message", "agent_stop", "read_terminal", "clone_repository",
     "link_memories", "explore_connections", "list_memories", "task_run_now", "task_delete", "export_to_pdf",
     "list_conversations",
+    "page_update", "page_read", "check_process", "stop_process", "waits", "wait_stop",
+    "workspace_copy_file", "workspace_move_file", "agent_status", "agent_wait",
 })
 # M7: a chat that makes media keeps its media tools bound for the rest of it. Deferred, one video chat
 # reached them through 552 tool_invoke calls, and the delivery step was the one forgotten.
@@ -6644,9 +6648,10 @@ def _sticky_media_for_this_chat(*, small: bool) -> StickyMedia:
     return sticky_media_for(used, small=small)
 
 
-# J6: while a helper this chat started can still be stopped, agent_stop is bound rather than offered on
-# demand, so "stop it" is one call. The tool list changes when the first starts and after the last ends.
-HELPER_STOP_TOOLS = frozenset({"agent_stop"})
+# J6: while a helper this chat started can still be stopped, its follow-ups are bound rather than offered on
+# demand, so "stop it" or "is it done?" is one call. The tool list changes when the first starts and after the
+# last ends (the helper's status and wait join the stop at that same change: tools audit WP2).
+HELPER_TOOLS = frozenset({"agent_stop", "agent_status", "agent_wait"})
 
 
 def _helper_running_here() -> bool:
@@ -7150,10 +7155,10 @@ def get_agent_graph(enabled_tool_names: list[str] | None = None,
     small_profile = _small_context_profile(effective_context)
     defer_to_core = small_profile and normalized_allowlist is None
     # Once this chat makes media its media tools stay bound (M7): one tool-list change, then stable. While
-    # one of its helpers runs, agent_stop is bound too (J6).
+    # one of its helpers runs, its stop, status and wait are bound too (J6).
     kept_bound = _sticky_media_for_this_chat(small=small_window) if defer_rarely_used else StickyMedia()
     if defer_rarely_used and _helper_running_here():
-        kept_bound = StickyMedia(groups=kept_bound.groups, tools=kept_bound.tools | HELPER_STOP_TOOLS)
+        kept_bound = StickyMedia(groups=kept_bound.groups, tools=kept_bound.tools | HELPER_TOOLS)
     has_code_folder = _has_code_folder()
     # A chat whose project instructions the prompt cut reads the rest with project_info (5.6 Projects P3).
     from row_bot.chat_project_prompt import block_for as _project_block_for
