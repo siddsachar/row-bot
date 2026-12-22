@@ -313,6 +313,18 @@
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
+/* Under the Chats heading, the quiet Run them from one chat line (P9). */
+.project-hint {
+  margin: var(--space-1) 0 0;
+  color: var(--text-muted);
+  font-size: var(--type-size-metadata);
+}
+.project-text-action[aria-expanded='true'] svg {
+  transform: rotate(90deg);
+}
+.project-chats > .project-text-action {
+  margin: 0 0 var(--space-2);
+}
 .project-section-head .input {
   max-width: 220px;
   min-height: 28px;
@@ -458,6 +470,19 @@
   .project-chat-list > li > button {
     opacity: 1;
   }
+}
+/* The board (P10): Stop and Continue now stay in sight while a chat works. */
+.project-chat-list > li > .project-chat-live {
+  opacity: 1;
+}
+.project-chat-list > li[data-coordinator] .project-chat-title {
+  font-weight: 600;
+}
+.project-chat-title .project-chat-meta {
+  display: block;
+  color: var(--text-muted);
+  font-size: var(--type-size-metadata);
+  font-weight: 400;
 }
 .project-row-text {
   display: grid;

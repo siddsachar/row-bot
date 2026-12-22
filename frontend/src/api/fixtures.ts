@@ -701,10 +701,25 @@ export class FixtureTransport implements ClientTransport {
         !this.projectsData.some((item) => item.id === payload.project_id)
       )
         throw { code: 'not_found', status: 404 };
+      // The project's coordinator (P9): the one it has, or this new chat.
+      const leads = payload.coordinator
+        ? this.projectsData.find((item) => item.id === payload.project_id)
+        : undefined;
+      if (payload.coordinator && !leads)
+        throw { code: 'invalid_command', status: 422 };
+      if (leads?.coordinator_id)
+        return {
+          command_id: command.command_id,
+          conversation_id: leads.coordinator_id,
+          status: 'completed',
+        };
+      if (leads) leads.coordinator_id = id;
       this.conversations.unshift({
         ...base,
         id,
-        title: payload.title ?? 'New conversation',
+        title: leads
+          ? `${leads.name} coordinator`
+          : (payload.title ?? 'New conversation'),
         incognito: Boolean(payload.incognito),
         project_id: payload.project_id || null,
       });

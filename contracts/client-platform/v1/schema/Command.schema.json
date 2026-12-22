@@ -2826,6 +2826,11 @@
           "title": "Agent Profile Id",
           "type": "string"
         },
+        "coordinator": {
+          "default": false,
+          "title": "Coordinator",
+          "type": "boolean"
+        },
         "incognito": {
           "default": false,
           "title": "Incognito",

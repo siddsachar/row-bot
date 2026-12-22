@@ -193,11 +193,17 @@ test('a proposed conversation starts with one tap and reads as from this chat (5
   await page.setViewportSize({ width: 1280, height: 900 });
 
   await card.getByRole('button', { name: 'Start' }).click();
-  const started = page.getByRole('group', {
+  // Started, the whole card is the way to it: name · state ›, no button (5.6 P9).
+  const started = page.getByRole('link', {
     name: /^Make the 5\.3 demo video · (working|done)$/,
   });
-  await expect(started.getByRole('button', { name: 'Open' })).toBeVisible();
-  await started.getByRole('button', { name: 'Open' }).click();
+  await expect(started).toBeVisible();
+  await page.mouse.move(0, 0);
+  await views(page, info, 'linked-conversation-started');
+  await page.setViewportSize(PHONE);
+  await views(page, info, 'linked-conversation-started-phone');
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await started.click();
   // The message it started from takes one line, and opens to the whole text.
   const from = page
     .getByRole('note')

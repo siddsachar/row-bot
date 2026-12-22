@@ -64,9 +64,11 @@ def _cut(text: str, room: int) -> str:
     return (head[:space] if space >= room * _LINE_SLACK else head).rstrip()
 
 
-def render(project: dict[str, Any] | None, *, context_window: int | None, tools: bool = True) -> ProjectBlock:
+def render(project: dict[str, Any] | None, *, context_window: int | None, tools: bool = True,
+           coordinator: bool = False) -> ProjectBlock:
     """The prompt block for a chat in *project* (``chat_projects.get_project``'s view) on this window; *tools*
-    says ``project_info`` can be called (Chat Only has no tools)."""
+    says ``project_info`` can be called (Chat Only has no tools), *coordinator* that this chat runs the project's
+    others (P9)."""
     if not project or project.get("deleted_at"):
         return ProjectBlock()
     name = _clean(project.get("name") or "").replace("\n", " ") or "Untitled project"
@@ -91,6 +93,12 @@ def render(project: dict[str, Any] | None, *, context_window: int | None, tools:
             lines.append(f"The instructions continue; read them in full with {TOOL_NAME}.")
         elif cut:
             lines.append("The instructions continue, but this model's window is too small for the rest.")
+    if coordinator and tools:
+        lines.append("You coordinate this project: conversation_links lists every chat in it, and the chats you "
+                     "start join it. When the person asks for work in several chats, "
+                     "skill_load('coordinate_chats') first.")
+        if (context_window or 0) and int(context_window or 0) <= SMALL_WINDOW_TOKENS:
+            lines.append("This model answers one request at a time: run at most two chats at once.")
     lines.append(END_MARKER)
     return ProjectBlock("\n".join(lines), cut)
 
@@ -104,7 +112,8 @@ def block_for(conversation_id: str, *, context_window: int | None, tools: bool =
 
         project_id = chat_projects.project_of(conversation_id)
         project = chat_projects.get_project(project_id) if project_id else None
-        return render(project, context_window=context_window, tools=tools)
+        coordinator = bool(project) and project.get("coordinator_id") == conversation_id
+        return render(project, context_window=context_window, tools=tools, coordinator=coordinator)
     except Exception as exc:
         logger.debug("Project block skipped (non-fatal): %s", exc)
         return ProjectBlock()

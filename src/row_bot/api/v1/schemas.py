@@ -205,6 +205,8 @@ class CreatePayload(WireModel):
     incognito: bool = False
     # Started in a project (5.6).
     project_id: str = Field(default="", max_length=128, pattern=r"^[A-Za-z0-9:_-]*$")
+    # The project's coordinator (5.6 P9): the one it has already, or this new chat.
+    coordinator: bool = False
 
 
 class PinPayload(WireModel):
@@ -10952,6 +10954,8 @@ class ProjectView(WireModel):
     archived: bool = False
     chat_count: int = Field(ge=0)
     last_used_at: str = Field(default="", max_length=80)
+    # The chat that runs the project's other chats (5.6 P9), if the person made one.
+    coordinator_id: OpaqueId | None = None
 
 
 class ProjectList(WireModel):

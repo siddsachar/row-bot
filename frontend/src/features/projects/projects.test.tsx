@@ -7,7 +7,7 @@ import {
 } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { ClientController } from '../../api/controller';
 import { FixtureTransport } from '../../api/fixtures';
 import type { ProjectView } from '../../api/types';
@@ -349,7 +349,14 @@ it("a project's page lists only its chats and saves its instructions", async () 
   );
   const [outside, , inside] = transport.conversations;
 
+  expect(
+    await screen.findByRole('button', { name: /^Run from one chat/ }),
+  ).toBeVisible();
   const chats = await screen.findByRole('region', { name: 'Chats' });
+  // One chat: nothing to run together, so no line about it.
+  expect(
+    within(chats).queryByRole('button', { name: 'Run them from one chat' }),
+  ).toBeNull();
   expect(
     await within(chats).findByRole('link', {
       name: new RegExp(`^${inside.title}`),
@@ -431,7 +438,15 @@ it("a chat's own settings become its project's defaults, with Undo (5.6 P3)", as
   const card = await screen.findByRole('region', {
     name: 'New chats start with',
   });
-  expect(within(card).getByText(/^Your usual settings/)).toBeVisible();
+  expect(within(card).getByText('Your usual settings')).toBeVisible();
+  // How to change them is one quiet line, shown on request.
+  const how = within(card).getByText(/^In a chat in this project, choose/);
+  expect(how).not.toBeVisible();
+  await user.click(within(card).getByRole('button', { name: 'Change' }));
+  expect(how).toBeVisible();
+  expect(how).toHaveTextContent(
+    "In a chat in this project, choose ⋯ › Use this chat's settings for new chats.",
+  );
 
   render(
     <MemoryRouter>
@@ -463,6 +478,101 @@ it("a chat's own settings become its project's defaults, with Undo (5.6 P3)", as
 
   fireEvent.click(screen.getByRole('button', { name: 'Undo the change' }));
   await waitFor(() => expect(transport.projectsData[0].defaults).toEqual({}));
+});
+
+it('a project with two chats offers to run them from one chat, quietly (5.6 P9)', async () => {
+  await setup(
+    (fixture) => {
+      fixture.projectsData.push(project('p-writing', 'Writing', 2));
+      fixture.conversations[1].project_id = 'p-writing';
+      fixture.conversations[2].project_id = 'p-writing';
+    },
+    { path: '/projects/p-writing' },
+  );
+  const chats = await screen.findByRole('region', { name: 'Chats' });
+  expect(
+    await within(chats).findByRole('button', {
+      name: 'Run them from one chat',
+    }),
+  ).toBeVisible();
+});
+
+it("a project's board puts its coordinator first and stops a working chat (5.6 P10)", async () => {
+  const user = userEvent.setup();
+  const { transport, controller } = await setup(
+    (fixture) => {
+      fixture.projectsData.push({
+        ...project('p-writing', 'Writing', 3),
+        coordinator_id: fixture.conversations[0].id,
+      });
+      fixture.conversations.forEach((row) => (row.project_id = 'p-writing'));
+      fixture.conversations[2].activity_state = 'active';
+    },
+    { path: '/projects/p-writing' },
+  );
+  const [lead, , working] = transport.conversations;
+  const stopOther = vi.spyOn(controller, 'stopOther');
+
+  const chats = await screen.findByRole('region', { name: 'Chats' });
+  await waitFor(() =>
+    expect(within(chats).getAllByRole('link')[0]).toHaveTextContent(
+      `${lead.title}Runs the other chats`,
+    ),
+  );
+  expect(
+    screen.queryByRole('button', { name: 'Run them from one chat' }),
+  ).toBeNull();
+  expect(
+    screen.queryByRole('button', { name: /^Run from one chat/ }),
+  ).toBeNull();
+  const row = within(chats)
+    .getByRole('link', { name: new RegExp(`^${working.title}`) })
+    .closest('li')!;
+  expect(within(row).getByText('Working')).toBeVisible();
+  await user.click(
+    within(row).getByRole('button', { name: `Stop ${working.title}` }),
+  );
+  expect(stopOther).toHaveBeenCalledWith(working.id);
+});
+
+it("a project's board shows a chat writing its reply as Working, and one asking as Waiting for you (5.6 P10)", async () => {
+  const generation = (id: string, status: 'running' | 'waiting_approval') => ({
+    execution_id: `execution-${id}`,
+    conversation_id: id,
+    generation_id: `generation-${id}`,
+    pass_id: `pass-${id}`,
+    segment_id: null,
+    status,
+    revision: '1',
+    cancel_requested: false,
+    quiesced: false,
+    cleanup_complete: false,
+    external_outcome: 'not_applicable' as const,
+    approval_id: null,
+    can_stop: true,
+  });
+  const { transport } = await setup(
+    (fixture) => {
+      fixture.projectsData.push(project('p-writing', 'Writing', 2));
+      const [, writing, asking] = fixture.conversations;
+      writing.project_id = 'p-writing';
+      asking.project_id = 'p-writing';
+      // A started chat writing its reply: no agent work, only its generation.
+      writing.generation_state = [generation(writing.id, 'running')];
+      asking.generation_state = [generation(asking.id, 'waiting_approval')];
+    },
+    { path: '/projects/p-writing' },
+  );
+  const [, writing, asking] = transport.conversations;
+  const chats = await screen.findByRole('region', { name: 'Chats' });
+  const row = (title: string) =>
+    within(chats)
+      .getByRole('link', { name: new RegExp(`^${title}`) })
+      .closest('li')!;
+  await waitFor(() =>
+    expect(within(row(writing.title)).getByText('Working')).toBeVisible(),
+  );
+  expect(within(row(asking.title)).getByText('Waiting for you')).toBeVisible();
 });
 
 it('deletes a project keeping its chats unless asked, and Undo brings it back', async () => {

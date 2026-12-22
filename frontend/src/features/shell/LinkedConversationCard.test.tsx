@@ -75,11 +75,11 @@ it('offers a proposal to start with one tap, and then opens it', async () => {
     { link_id: LINK },
     '7',
   );
-  expect(
-    await screen.findByRole('group', { name: 'Plan the launch · working' }),
-  ).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Open' })).toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: 'Start' })).toBeNull();
+  const started = await screen.findByRole('link', {
+    name: 'Plan the launch · working',
+  });
+  expect(started).toHaveAttribute('href', '/conversations/conversation-c');
+  expect(screen.queryByRole('button')).toBeNull();
 });
 
 it('says not now plainly and offers nothing more', async () => {
@@ -98,16 +98,17 @@ it('says not now plainly and offers nothing more', async () => {
   expect(screen.queryByRole('button')).toBeNull();
 });
 
-it('shows a started conversation waiting for the person, with Open', async () => {
+it('shows a started conversation waiting for the person; the whole card opens it (5.6 P9)', async () => {
   setup({
     state: 'waiting',
     proposed: false,
     conversation_id: 'conversation-c',
   });
-  expect(
-    await screen.findByRole('group', {
-      name: 'Plan the launch · waiting for you',
-    }),
-  ).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Open' })).toBeInTheDocument();
+  const card = await screen.findByRole('link', {
+    name: 'Plan the launch · waiting for you',
+  });
+  expect(card).toHaveAttribute('href', '/conversations/conversation-c');
+  expect(card).toHaveTextContent('Plan the launch · waiting for you');
+  // No separate Open button: one tap target, a third of the height on a phone.
+  expect(screen.queryByRole('button')).toBeNull();
 });
