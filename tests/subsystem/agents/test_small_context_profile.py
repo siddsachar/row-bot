@@ -166,12 +166,12 @@ def test_a_32k_local_model_gets_an_agent_request_under_its_usable_input(local_mo
 
     assert prepared.estimate < prepared.usable
     assert "the quarterly figures, their sources" in json.dumps([str(m.content) for m in prepared.messages])
-    # The envelope (system prompt and bound schemas) leaves most of the window to the conversation. A third
-    # left 2 tokens and moved with the test order (10,920 on Windows, 10,924 on a Linux shard): the bound has
-    # room for a sentence, still well under half the window.
+    # The envelope (system prompt and bound schemas) leaves most of the window to the conversation, and the
+    # first request is short: a Mac reads a prompt at about 200 tokens a second (P1-6b; 9,724 before the short
+    # MEMORY guidance, 8,818 after). The bound has room for a few sentences.
     envelope = local_model.agent._count_prepared_tokens(
         [m for m in prepared.messages if isinstance(m, SystemMessage)], prepared.tools)
-    assert envelope < SMALL * 0.36
+    assert envelope < SMALL * 0.29
 
 
 def test_a_small_window_binds_core_tools_and_offers_the_rest_through_tool_search(local_model):
