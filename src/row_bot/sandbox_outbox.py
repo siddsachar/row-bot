@@ -1,9 +1,10 @@
-"""A sandbox's made-up outbox (X5): in a sandbox's own process, what a workflow delivers and every email Row-Bot
+"""A sandbox's outbox (X5): in a sandbox's own process, what a workflow delivers and every email Row-Bot
 sends is written to the ``outbox`` folder of its workspace instead. Nothing reaches anyone; the person reads it
 there. Outside a sandbox nothing here does anything.
 
-A sandbox offers made-up delivery targets: "Made-up Telegram" and "Made-up email" always, and one for each other
-channel a workflow there delivers to ("Made-up Slack"), made when a brought workflow needs it.
+A sandbox offers outbox delivery targets: "Telegram outbox" and "Email outbox" always, and one for each other
+channel a workflow there delivers to ("Slack outbox"), made when a brought workflow needs it. Their names say
+outbox, not made-up (F5): a model reading "made-up-telegram" took real things in a sandbox for fake ones.
 """
 
 from __future__ import annotations
@@ -18,11 +19,12 @@ from pathlib import Path
 from row_bot.channels.base import Channel, ChannelCapabilities
 
 FOLDER = "outbox"
-SENT = "Sent to the made-up outbox"
-PREFIX = "made-up-"
-ALWAYS = ("made-up-telegram", "made-up-email")
-# How a channel is named in a made-up target's label; any other is its name, capitalised ("matrix" -> "Matrix").
-_NAMES = {"telegram": "Telegram", "email": "email", "slack": "Slack", "discord": "Discord", "sms": "SMS",
+SENT = "Sent to the outbox"
+PREFIX = "outbox-"
+LEGACY_PREFIX = "made-up-"  # Before 5.6: a sandbox's workflows saved with it move to PREFIX (register_channels).
+ALWAYS = ("outbox-telegram", "outbox-email")
+# How a channel is named in an outbox target's label; any other is its name, capitalised ("matrix" -> "Matrix").
+_NAMES = {"telegram": "Telegram", "email": "Email", "slack": "Slack", "discord": "Discord", "sms": "SMS",
           "whatsapp": "WhatsApp"}
 _written: contextvars.ContextVar[list[str] | None] = contextvars.ContextVar("sandbox_outbox_written", default=None)
 
@@ -40,10 +42,10 @@ def active() -> bool:
 
 
 def write(kind: str, to: str, subject: str, body: str) -> str:
-    """Write one made-up message to the outbox; its path in the workspace (``outbox/<file>``)."""
+    """Write one message to the outbox; its path in the workspace (``outbox/<file>``)."""
     outbox = folder()
     if outbox is None:
-        raise RuntimeError("The made-up outbox is only in a sandbox.")
+        raise RuntimeError("The outbox is only in a sandbox.")
     outbox.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now().strftime("%Y-%m-%d %H%M%S")
     slug = re.sub(r"[^a-z0-9]+", "-", f"{kind} {subject}".lower()).strip("-")[:60] or "message"
@@ -90,15 +92,24 @@ def collecting() -> Iterator[list[str]]:
 
 
 def label(name: str) -> str:
-    """A made-up target's name as the person reads it: "Made-up Slack"."""
-    channel = name.removeprefix(PREFIX)
-    return f"Made-up {_NAMES.get(channel) or channel.replace('-', ' ').replace('_', ' ').capitalize()}"
+    """An outbox target's name as the person reads it: "Slack outbox"."""
+    channel = _current(name).removeprefix(PREFIX)
+    return f"{_NAMES.get(channel) or channel.replace('-', ' ').replace('_', ' ').capitalize()} outbox"
+
+
+def is_outbox(name: str) -> bool:
+    """Whether a channel name is a sandbox's outbox target (either spelling)."""
+    return name.startswith((PREFIX, LEGACY_PREFIX))
+
+
+def _current(name: str) -> str:
+    return PREFIX + name.removeprefix(LEGACY_PREFIX) if name.startswith(LEGACY_PREFIX) else name
 
 
 def made_up_channels(names: list[str] | None) -> list[str] | None:
-    """A brought workflow's delivery in a sandbox: the made-up target for each channel it delivers to here
+    """A brought workflow's delivery in a sandbox: the outbox target for each channel it delivers to here
     (None, "as the sandbox's own default", when it delivers nowhere but the app)."""
-    found = [name if name.startswith(PREFIX) else (PREFIX + name)[:64] for name in names or [] if name]
+    found = [_current(name) if is_outbox(name) else (PREFIX + name)[:64] for name in names or [] if name]
     return list(dict.fromkeys(found)) or None
 
 
@@ -148,16 +159,21 @@ class MadeUpChannel(Channel):
 
 
 def register_channels(names: list[str] | None = None) -> bool:
-    """In a sandbox's own process, add its made-up delivery targets: Telegram and email, each one its workflows
-    deliver to, and ``names``; elsewhere nothing."""
+    """In a sandbox's own process, add its outbox delivery targets: Telegram and email, each one its workflows
+    deliver to, and ``names``; elsewhere nothing. A workflow saved before 5.6 with a "made-up-" target is moved
+    to the same target's outbox name first, so it keeps delivering."""
     if not active():
         return False
     from row_bot import tasks
     from row_bot.channels import registry
 
-    wanted = [*ALWAYS, *(names or [])]
+    wanted = [*ALWAYS, *(_current(name) for name in names or [] if isinstance(name, str))]
     for task in tasks.list_tasks():
-        wanted.extend(task.get("channels") or [])
+        channels = [name for name in task.get("channels") or [] if isinstance(name, str)]
+        moved = [_current(name) for name in channels]
+        if moved != channels:
+            tasks.update_task(task["id"], channels=list(dict.fromkeys(moved)))
+        wanted.extend(moved)
     for name in dict.fromkeys(wanted):
         if isinstance(name, str) and name.startswith(PREFIX) and registry.get(name) is None:
             registry.register(MadeUpChannel(name))

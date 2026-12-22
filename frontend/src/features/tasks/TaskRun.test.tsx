@@ -478,13 +478,13 @@ it('shows how a run ended and what it did outside Row-Bot, with links (F31)', as
 });
 
 it('opens a sandbox run’s outbox file in one tap (X5)', async () => {
-  const name = '2026-12-04 090212 made-up-slack-order-replies.md';
+  const name = '2026-12-04 090212 slack-outbox-order-replies.md';
   const delivered = {
     ...runSummary('run-a', 'completed'),
     actions: [
       {
-        title: 'Made-up outbox',
-        result: `Sent to the made-up outbox: outbox/${name}`,
+        title: 'Outbox',
+        result: `Sent to the outbox: outbox/${name}`,
         link: '',
         file: 'conversation-a:7d0c1a52-8a5e-4c41-9f0b-5f1b6f2f6a10',
       },

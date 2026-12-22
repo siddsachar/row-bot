@@ -114,8 +114,9 @@ def connections_here() -> list[dict[str, str]]:
             at = {key: server.get(key) for key in ("transport", "command", "args", "url", "cwd")}
             found.append((f"mcp:{name}:{_digest(at)}", str(server.get("label") or name)))
     for row in builtin.rows():
-        made_up = str(row["id"]).startswith(f"builtin:channel:{sandbox_outbox.PREFIX}")  # Reaches nobody.
-        if row["lifecycle"] == "installed" and not row["blockers"] and not made_up:
+        channel = str(row["id"]).removeprefix("builtin:channel:")
+        outbox = channel != row["id"] and sandbox_outbox.is_outbox(channel)  # Reaches nobody.
+        if row["lifecycle"] == "installed" and not row["blockers"] and not outbox:
             found.append((str(row["id"]), str(row["name"])))
     rows, _errors = facts.inventory(lambda: None)
     found += [(str(row["id"]), str(row["name"])) for row in rows

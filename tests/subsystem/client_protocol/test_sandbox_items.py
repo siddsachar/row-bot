@@ -96,7 +96,7 @@ def test_bring_makes_each_item_there_through_its_own_commands_and_a_second_bring
         fields = get_task_editor(made["id"]).fields
         assert fields.prompts == ("Read the new orders.", "Draft a reply to each.")
         assert fields.schedule == "daily:09:00" and fields.enabled is False, "paused: it never runs there by itself"
-        assert fields.channels == ("made-up-telegram-owner",), "a made-up target, none of this Row-Bot's"
+        assert fields.channels == ("outbox-telegram-owner",), "an outbox target, none of this Row-Bot's"
         skills.load_skills()
         assert skills.get_skill("order_notes").instructions.strip() == "Write one line per new order: who, what, when."
         agent = agent_profiles.get_agent_profile("shop_helper", enabled_only=False)
@@ -534,12 +534,12 @@ def test_a_brought_workflow_delivers_to_a_made_up_target_for_each_of_its_channel
         box = _sandbox(client)
         sandbox_items.bring(BOX, ["workflow:Email replies"], lambda _id, act: act(box))
     [made] = tasks.list_tasks()
-    assert get_task_editor(made["id"]).fields.channels == ("made-up-telegram", "made-up-slack")
+    assert get_task_editor(made["id"]).fields.channels == ("outbox-telegram", "outbox-slack")
     tasks.delete_task(made["id"])
     monkeypatch.setattr(sandbox_items, "_host_workflow", own)  # Keep reads this Row-Bot's own workflow.
 
     create_saved_task(host.fields, stable_task_id="host-email", validate=lambda: None)
-    there = {**vars(host.fields), "prompts": ["Read the new orders."], "channels": ["made-up-telegram"]}
+    there = {**vars(host.fields), "prompts": ["Read the new orders."], "channels": ["outbox-telegram"]}
     keep = _keep(_workflow_box(there), "workflow:Email replies")
     assert keep.fields["channels"] == ["telegram", "slack"], "where it delivers stays this Row-Bot's"
     sandbox_items.write(keep)
@@ -549,7 +549,7 @@ def test_a_brought_workflow_delivers_to_a_made_up_target_for_each_of_its_channel
     box = _Box({"/api/v1/tasks?": {"items": [{"id": "box-stock", "name": "Stock check"}]},
                 "/api/v1/tasks/box-stock/editing": {"fields": fresh},
                 "/api/v1/tasks/box-stock/settings": {"fields": {"approval_mode": "", "model_override": None}}})
-    assert _keep(box, "workflow:Stock check").fields["channels"] is None, "a new one arrives with no made-up target"
+    assert _keep(box, "workflow:Stock check").fields["channels"] is None, "a new one arrives with no outbox target"
 
 
 class _Pages:
