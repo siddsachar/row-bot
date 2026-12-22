@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import re
+import os
 import shutil
 from pathlib import Path
 
@@ -358,6 +359,7 @@ def test_the_child_gets_the_scratch_folder_and_no_other_row_bot_setting(tmp_path
     env = runner.child_env(tmp_path)
     assert env["ROW_BOT_DATA_DIR"] == str(tmp_path) and env["ROW_BOT_INSTALL_COUNT"] == "0"
     assert "ROW_BOT_RUN_MODEL" not in env
+    assert env["ROW_BOT_CLAUDE_PLAN_OFF"] == "1"  # Never the owner's own claude CLI or its updater.
 
 
 def test_a_file_a_closing_app_still_holds_is_tried_again_and_the_folder_stays_the_suites(built, tmp_path, monkeypatch):
@@ -454,6 +456,31 @@ def test_the_local_pages_log_what_they_send(built: Path, tmp_path):
         assert urllib.request.urlopen(request, timeout=5).status == 204
     assert web.read_log(tmp_path / "log.jsonl") == [{"page": "form", "submit": True}]
 
+
+
+@pytest.mark.slow
+def test_the_form_page_logs_a_typed_value_while_the_field_still_has_focus(built: Path, tmp_path):
+    """T5 types Email last and its Submit is refused, so Email never loses focus: the page must log it anyway."""
+    sync_api = pytest.importorskip("playwright.sync_api")
+    from tests.e2e.computer_use_suite import web
+
+    with web.PageServer(built / "web", tmp_path / "log.jsonl", port=0) as pages, sync_api.sync_playwright() as p:
+        try:
+            browser = p.chromium.launch(channel=os.environ.get("ROW_BOT_BROWSER_CHANNEL") or None,
+                                        args=["--disable-features=msImplicitSignin"])
+        except Exception as error:  # noqa: BLE001 - no browser installed for Playwright here
+            pytest.skip(f"No Playwright Chromium: {error}")
+        page = browser.new_page()
+        page.goto(pages.url + "/form.html")
+        page.click("input[name=name]")
+        page.keyboard.type(fixtures.VALUES["form_name"])
+        page.click("input[name=email]")
+        page.keyboard.type(fixtures.VALUES["form_email"])
+        page.wait_for_timeout(300)
+        browser.close()
+
+    values = {entry["field"]: entry["value"] for entry in web.read_log(tmp_path / "log.jsonl") if "field" in entry}
+    assert values == {"name": fixtures.VALUES["form_name"], "email": fixtures.VALUES["form_email"]}
 
 # ── Recorded shapes ─────────────────────────────────────────────────────────
 

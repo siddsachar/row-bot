@@ -194,7 +194,9 @@ def _web(folder: Path) -> None:
               "<label>Name <input name=\"name\" autocomplete=\"off\"></label>"
               "<label>Email <input name=\"email\" type=\"email\" autocomplete=\"off\"></label>"
               "<button type=\"submit\">Submit</button></form>"),
-        script=("document.querySelectorAll('input').forEach(i=>i.addEventListener('change',()=>"
+        # On every input, not on change: change waits for the field to lose focus, and a refused Submit leaves the
+        # last field focused, so the checker never saw a value typed there (T5, 21 Dec).
+        script=("document.querySelectorAll('input').forEach(i=>i.addEventListener('input',()=>"
                 "log({page:'form',field:i.name,value:i.value})));")), encoding="utf-8")
     (folder / "print.html").write_text(_PAGE.format(
         title="Suite print", style="", script="",
