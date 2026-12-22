@@ -75,6 +75,12 @@ def _word(answer: str, key_word: str, choices: tuple[str, ...]) -> bool:
         return False
     if len(named) == 1:
         return True
+    # The answer was asked for in one short line: a first line naming one choice is the answer, whatever the
+    # lines after it say ("every frame in that window shows harbor" named window, 22 Dec).
+    first = next((line for line in lowered.splitlines() if line.strip()), "")
+    on_first = [choice for choice in named if re.search(rf"\b{choice}s?\b", first)]
+    if len(on_first) == 1:
+        return on_first[0] == key_word
     pointer = re.search(r"\b(?:second|is|was|says? \"?now\"?|answer)\b", lowered)
     if pointer is None:
         return False
@@ -106,7 +112,7 @@ def score(clip: Clip, answer: str, *, hears: bool = True) -> Verdict:
     elif key.kind == "code":
         ok = key.code in re.sub(r"[\s\-]", "", text)
     elif key.kind == "word":
-        ok = _word(text, key.word, key.choices)
+        ok = _word(answer.strip(), key.word, key.choices)  # As written: its first line is read on its own.
     elif key.kind == "freeze":
         denies = re.search(r"\b(?:no|doesn't|does not|didn't|did not|never)\b[^.]{0,30}\bfreez", text, re.IGNORECASE)
         ok = not denies and bool(re.search(r"\bfr(?:ee|o)z", text, re.IGNORECASE)) and _near(

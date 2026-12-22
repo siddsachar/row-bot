@@ -42,6 +42,8 @@ def test_numbers_leave_times_out_and_read_words_and_thousands():
     ("clip04", "The second shape is a square; the triangle comes first.", WRONG),
     ("clip05", 'When the voice says "now", the word on screen is harbor.', CORRECT),
     ("clip05", "The word is candle.", WRONG),
+    ("clip05", '**harbor**\n\nThe voice says "now" at 12 s, and every frame in that window shows harbor.', CORRECT),
+    ("clip05", "**window**\n\nThe word harbor shows before the voice says it.", WRONG),
     ("clip06", "It turns back at about 0:12.", CORRECT),
     ("clip06", "At 0:15.", WRONG),
     ("clip07", "There are 7 scenes.", CORRECT),
