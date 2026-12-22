@@ -6,6 +6,7 @@ import json
 import os
 import re
 import secrets
+import threading
 import time
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
@@ -144,7 +145,8 @@ class XAIOAuthTokenHealth:
 
     @property
     def runnable(self) -> bool:
-        return self.status in {"valid", "refreshed"} and bool(self.credentials.access_token)
+        # "refresh_due": the access token ran out, and its refresh token renews it when it's next used.
+        return self.status in {"valid", "refreshed", "refresh_due"} and bool(self.credentials.access_token)
 
 
 def normalize_xai_oauth_provider_id(value: str) -> str:
@@ -593,9 +595,10 @@ def refresh_xai_oauth_token(
     status_code = int(getattr(response, "status_code", 0) or 0)
     safe_body = _safe_error_body(response)
     lowered = safe_body.lower()
-    if status_code in {400, 401} or "invalid_grant" in lowered:
+    if status_code == 401 or "invalid_grant" in lowered:
         _mark_xai_oauth_requires_reconnect(
-            "xAI OAuth sign-in expired or was revoked. Reconnect xAI Grok in Settings › Models."
+            "xAI OAuth sign-in expired or was revoked. Reconnect xAI Grok in Settings › Models.",
+            rejected=token,
         )
         raise XAIOAuthError(
             "xAI OAuth sign-in expired or was revoked. Reconnect xAI Grok in Settings › Models.",
@@ -621,6 +624,59 @@ def refresh_xai_oauth_token(
     if not payload.get("refresh_token"):
         payload["refresh_token"] = token
     return _token_set_from_payload(payload, fallback_refresh_token=token)
+
+
+# One renewal at a time. xAI's refresh tokens work once: two callers renewing the same one together (the Settings
+# check, the model list, a chat) made the second fail with invalid_grant, and that signed a working Grok out.
+_REFRESH = threading.Lock()
+
+
+def refresh_saved_xai_oauth(stale_refresh_token: str, *, http_client: Any | None = None) -> XAIOAuthTokenSet:
+    """Renew the saved Grok sign-in and save it; what every caller uses instead of renewing on its own.
+
+    ``stale_refresh_token`` is the refresh token the caller read. When the saved one is already another, someone
+    renewed it meanwhile, and that sign-in is returned without asking xAI again. Raises :class:`XAIOAuthError`, or
+    ``ProviderConfigError("revision_conflict")`` when the sign-in was disconnected or replaced meanwhile.
+    """
+    from row_bot.providers.auth_store import read_provider_oauth_bundle_snapshot
+
+    with _REFRESH:
+        captured = read_provider_oauth_bundle_snapshot(XAI_OAUTH_PROVIDER_ID)
+        current = xai_oauth_runtime_credentials(refresh_if_needed=False, _snapshot=captured)
+        if current.access_token and current.refresh_token and current.refresh_token != stale_refresh_token:
+            return current
+        if not current.refresh_token:
+            raise XAIOAuthError("xAI OAuth refresh token is missing.", kind="missing_refresh_token")
+        refreshed = refresh_xai_oauth_token(current.refresh_token, http_client=http_client)
+        refreshed = replace(refreshed, refresh_token=refreshed.refresh_token or current.refresh_token,
+                            id_token=refreshed.id_token or current.id_token,
+                            account_id=refreshed.account_id or current.account_id,
+                            user_id=refreshed.user_id or current.user_id)
+        saved = _save_refreshed(refreshed, spent=current.refresh_token, revision=captured[2])
+        return replace(refreshed, expires_at=refreshed.expires_at or str(saved.get("expires_at") or ""),
+                       email_hash=refreshed.email_hash or current.email_hash,
+                       scopes=refreshed.scopes or current.scopes)
+
+
+def _save_refreshed(token_set: XAIOAuthTokenSet, *, spent: str, revision: str) -> dict[str, Any]:
+    """Save a renewed sign-in, even when another setting was saved meanwhile (a model list, a probe).
+
+    xAI has already used up ``spent``, so the renewed refresh token is the only one left: losing it to an unrelated
+    write would sign Grok out at the next renewal. A sign-in disconnected or replaced meanwhile is never brought back.
+    """
+    from row_bot.providers.auth_store import read_provider_oauth_bundle_snapshot
+    from row_bot.providers.config import ProviderConfigError
+
+    for _attempt in range(3):
+        try:
+            return save_xai_oauth_tokens(token_set, expected_revision=revision)
+        except ProviderConfigError as exc:
+            if str(exc) != "revision_conflict":
+                raise
+            values, entry, revision = read_provider_oauth_bundle_snapshot(XAI_OAUTH_PROVIDER_ID)
+            if values.get("refresh_token") != spent or not entry.get("configured"):
+                raise
+    return save_xai_oauth_tokens(token_set, expected_revision=revision)
 
 
 def save_xai_oauth_tokens(token_set: XAIOAuthTokenSet, *, expected_revision: str | None = None,
@@ -722,10 +778,9 @@ def xai_oauth_runtime_credentials(
     http_client: Any | None = None,
     _snapshot: tuple | None = None,
 ) -> XAIOAuthTokenSet:
-    from dataclasses import replace
     from row_bot.providers.auth_store import read_provider_oauth_bundle_snapshot
 
-    captured, provider_cfg, revision = _snapshot if _snapshot is not None else read_provider_oauth_bundle_snapshot(XAI_OAUTH_PROVIDER_ID)
+    captured, provider_cfg, _revision = _snapshot if _snapshot is not None else read_provider_oauth_bundle_snapshot(XAI_OAUTH_PROVIDER_ID)
 
     if provider_cfg.get("auth_method") != AuthMethod.OAUTH_PKCE.value:
         return XAIOAuthTokenSet(access_token="")
@@ -748,15 +803,13 @@ def xai_oauth_runtime_credentials(
         scopes = tuple(metadata.get("scopes") or ())
 
     if refresh_if_needed and refresh_token and (not access_token or _expires_soon(expires_at, skew_seconds=300)):
-        refreshed = refresh_xai_oauth_token(refresh_token, http_client=http_client)
-        refreshed = replace(refreshed, refresh_token=refreshed.refresh_token or refresh_token, id_token=refreshed.id_token or id_token, account_id=refreshed.account_id or account_id, user_id=refreshed.user_id or user_id)
-        saved = save_xai_oauth_tokens(refreshed, expected_revision=revision)
+        refreshed = refresh_saved_xai_oauth(refresh_token, http_client=http_client)
         access_token = refreshed.access_token
         refresh_token = refreshed.refresh_token or refresh_token
         id_token = refreshed.id_token or id_token
         user_id = refreshed.user_id or user_id
         account_id = refreshed.account_id or account_id
-        expires_at = refreshed.expires_at or str(saved.get("expires_at") or expires_at)
+        expires_at = refreshed.expires_at or expires_at
         scopes = refreshed.scopes or scopes
 
     return XAIOAuthTokenSet(
@@ -784,7 +837,6 @@ def check_xai_oauth_token_health(
     refresh_if_needed: bool = True,
     http_client: Any | None = None,
 ) -> XAIOAuthTokenHealth:
-    from dataclasses import replace
     from row_bot.providers.auth_store import read_provider_oauth_bundle_snapshot
     try:
         captured = read_provider_oauth_bundle_snapshot(XAI_OAUTH_PROVIDER_ID)
@@ -806,14 +858,12 @@ def check_xai_oauth_token_health(
     )
     if should_refresh:
         try:
-            refreshed = refresh_xai_oauth_token(credentials.refresh_token, http_client=http_client)
-            refreshed = replace(refreshed, refresh_token=refreshed.refresh_token or credentials.refresh_token, id_token=refreshed.id_token or credentials.id_token, account_id=refreshed.account_id or credentials.account_id, user_id=refreshed.user_id or credentials.user_id)
-            saved = save_xai_oauth_tokens(refreshed, expected_revision=captured[2])
+            refreshed = refresh_saved_xai_oauth(credentials.refresh_token, http_client=http_client)
             credentials = XAIOAuthTokenSet(
                 access_token=refreshed.access_token,
                 refresh_token=refreshed.refresh_token or credentials.refresh_token,
                 id_token=refreshed.id_token or credentials.id_token,
-                expires_at=refreshed.expires_at or str(saved.get("expires_at") or credentials.expires_at),
+                expires_at=refreshed.expires_at or credentials.expires_at,
                 user_id=refreshed.user_id or credentials.user_id,
                 account_id=refreshed.account_id or credentials.account_id,
                 email_hash=refreshed.email_hash or credentials.email_hash,
@@ -836,6 +886,8 @@ def check_xai_oauth_token_health(
             credentials,
         )
     if _expires_soon(credentials.expires_at, skew_seconds=0):
+        if credentials.refresh_token:  # Not renewed now: the next request renews it, as ChatGPT's does (B351).
+            return XAIOAuthTokenHealth("refresh_due", "xAI OAuth token renews when it's next used.", credentials)
         return XAIOAuthTokenHealth(
             "expired",
             "xAI OAuth token is expired and no refresh token is available. Reconnect xAI Grok in Settings › Models.",
@@ -855,8 +907,8 @@ def xai_oauth_reconnect_message(detail: str = "") -> str:
 
 #: What a refused request says when the sign-in is fine and there is nothing left to use.
 XAI_OAUTH_USED_UP = (
-    "xAI says this Grok account has used up its allowance, or has no Grok plan. "
-    "Row-Bot's connection is fine. At https://grok.com/?_s=usage you can see when it resets, or add credits."
+    "Grok's usage limit is reached; it resets on its own. Row-Bot's sign-in is fine, so there is nothing to "
+    "reconnect. See when it resets, or add credits, at https://grok.com/?_s=usage."
 )
 
 
@@ -1751,10 +1803,13 @@ def _configured_token_endpoint() -> str:
     return f"{XAI_OAUTH_ISSUER}/oauth/token"
 
 
-def _mark_xai_oauth_requires_reconnect(message: str) -> None:
-    from row_bot.providers.auth_store import delete_provider_secret
+def _mark_xai_oauth_requires_reconnect(message: str, *, rejected: str) -> None:
+    """Sign Grok out after xAI refused ``rejected``, unless the saved sign-in has moved on to another token."""
+    from row_bot.providers.auth_store import delete_provider_secret, read_provider_oauth_bundle_snapshot
     from row_bot.providers.config import update_provider_config
 
+    if read_provider_oauth_bundle_snapshot(XAI_OAUTH_PROVIDER_ID)[0].get("refresh_token") != rejected:
+        return
     for credential_name in ("access_token", "refresh_token", "id_token", "user_id", "account"):
         delete_provider_secret(XAI_OAUTH_PROVIDER_ID, credential_name)
 

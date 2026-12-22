@@ -280,6 +280,67 @@ it('a sign-in that connects in the dialog says Connected, not the card’s Not c
     vi.useRealTimers();
   }
 });
+it('an expired Grok sign-in that reconnects says Connected, with no Reconnect left to press', async () => {
+  // The owner's 5.5.2 report: "it shows Reconnect again, but it actually connects". Grok's loopback page
+  // finishes the sign-in by itself, and the dialog kept the card's "Sign-in expired" from when it opened.
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    const saved = {
+      ...snapshot,
+      accounts: snapshot.accounts.map((account) =>
+        account.provider_id === 'xai_oauth'
+          ? { ...account, saved_state: 'saved' }
+          : account,
+      ),
+    } as SubscriptionAccountsSnapshot;
+    const grok: SubscriptionFlowSnapshot = {
+      ...flow,
+      provider_id: 'xai_oauth',
+      method: 'loopback',
+      device_code: null,
+    };
+    const p = props({
+      compact: true,
+      initialProvider: 'xai_oauth',
+      initialAction: 'connect',
+      signInExpired: true,
+      connectedHere: true,
+      load: vi.fn().mockResolvedValue(saved),
+      apply: vi.fn<SubscriptionAccountsProps['apply']>(
+        async (_intent, _review, commandId) => ({
+          command_id: commandId,
+          status: 'completed',
+          accounts: saved,
+          flow: grok,
+        }),
+      ),
+    });
+    render(<SubscriptionAccounts {...p} />);
+    expect(await screen.findByText('Sign-in expired')).toBeVisible();
+    fireEvent.click(await screen.findByRole('button', { name: 'Reconnect' }));
+    await screen.findByText('Waiting for you to sign in');
+    const connected = { ...grok, state: 'connected', quiescent: true } as const;
+    vi.mocked(p.readFlow).mockResolvedValue(connected);
+    vi.mocked(p.apply).mockImplementation(
+      async (_intent, _review, commandId) => ({
+        command_id: commandId,
+        status: 'completed',
+        accounts: saved,
+        flow: connected,
+      }),
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5100);
+    });
+    expect(await screen.findByText(/^Signed in/)).toBeVisible();
+    expect(screen.getByText(/^Connected/)).toBeVisible();
+    expect(screen.queryByText('Sign-in expired')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Reconnect' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Close' })).toBeVisible();
+  } finally {
+    vi.useRealTimers();
+  }
+});
 it('Check now appears on a ChatGPT sign-in only once its own checking stops, and reads it (U4, B357)', async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   try {

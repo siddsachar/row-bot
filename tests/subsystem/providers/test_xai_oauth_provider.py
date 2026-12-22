@@ -1211,3 +1211,123 @@ def test_xai_oauth_disconnect_removes_oauth_metadata_only(tmp_path, monkeypatch)
         assert get_provider_secret("xai_oauth", "refresh_token") == ""
     finally:
         _set_backend_for_tests(None)
+
+
+class _RotatingTokenEndpoint:
+    """xAI's token endpoint: each refresh token works once, and a used one is refused with invalid_grant."""
+
+    def __init__(self, callers=1):
+        self.used, self.issued, self.lock = set(), 0, threading.Lock()
+        self.together = threading.Barrier(callers)
+
+    def post(self, url, **kwargs):
+        token = kwargs["data"]["refresh_token"]
+        with self.lock:
+            if token in self.used:
+                return _Response(400, {"error": "invalid_grant"})
+            self.used.add(token)
+            self.issued += 1
+            return _Response(200, {"access_token": _jwt({"exp": 4102444800, "sub": "grok-user"}),
+                                   "refresh_token": f"rotated-{self.issued}", "expires_in": 3600})
+
+    def close(self):
+        pass
+
+
+def _expired_grok_sign_in(tmp_path, monkeypatch):
+    monkeypatch.setattr(provider_config, "CONFIG_PATH", tmp_path / "providers.json")
+    _set_backend_for_tests(_MemoryKeyring())
+    save_xai_oauth_client_id("client-123")
+    save_xai_oauth_tokens(XAIOAuthTokenSet(access_token=_jwt({"exp": 946684800, "sub": "grok-user"}),
+                                           refresh_token="first-refresh"))
+
+
+def test_two_renewals_at_once_keep_grok_signed_in(tmp_path, monkeypatch):
+    """The owner's "disconnects several times a day": the Settings check and a chat renewed the same token."""
+    _expired_grok_sign_in(tmp_path, monkeypatch)
+    endpoint = _RotatingTokenEndpoint()
+    try:
+        import row_bot.providers.xai_oauth as xai_oauth_module
+
+        both_read, reads = threading.Barrier(2), []
+        original = xai_oauth_module.xai_oauth_runtime_credentials
+
+        def read_then_wait(**kwargs):
+            credentials = original(**kwargs)
+            reads.append(1)
+            if len(reads) <= 2:
+                both_read.wait(5)  # Both callers have read the expired sign-in before either renews it.
+            return credentials
+
+        monkeypatch.setattr(xai_oauth_module, "xai_oauth_runtime_credentials", read_then_wait)
+        results = []
+        threads = [threading.Thread(target=lambda: results.append(check_xai_oauth_token_health(http_client=endpoint)))
+                   for _ in range(2)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(10)
+        cfg = provider_config.load_provider_config()["providers"]["xai_oauth"]
+
+        assert sorted(result.runnable for result in results) == [True, True]
+        assert endpoint.issued == 1  # One renewal reached xAI; the other used it.
+        assert cfg["configured"] is True
+        assert get_provider_secret("xai_oauth", "refresh_token") == "rotated-1"
+    finally:
+        _set_backend_for_tests(None)
+
+
+def test_a_renewal_survives_another_setting_saved_meanwhile(tmp_path, monkeypatch):
+    """xAI has spent the old refresh token, so losing the new one to an unrelated write would sign Grok out later."""
+    _expired_grok_sign_in(tmp_path, monkeypatch)
+    endpoint = _RotatingTokenEndpoint()
+    original_post = endpoint.post
+
+    def post_while_the_model_list_saves(url, **kwargs):
+        provider_config.update_provider_config(
+            lambda cfg: cfg.setdefault("providers", {}).setdefault("xai_oauth", {}).update({"catalog_count": 7}))
+        return original_post(url, **kwargs)
+
+    endpoint.post = post_while_the_model_list_saves
+    try:
+        first = check_xai_oauth_token_health(http_client=endpoint)
+        assert first.status == "refreshed"
+        assert get_provider_secret("xai_oauth", "refresh_token") == "rotated-1"
+        assert provider_config.load_provider_config()["providers"]["xai_oauth"]["catalog_count"] == 7
+    finally:
+        _set_backend_for_tests(None)
+
+
+def test_a_refused_token_signs_grok_out_only_while_it_is_the_saved_one(tmp_path, monkeypatch):
+    _expired_grok_sign_in(tmp_path, monkeypatch)
+    try:
+        save_xai_oauth_tokens(XAIOAuthTokenSet(access_token=_jwt({"exp": 4102444800, "sub": "grok-user"}),
+                                               refresh_token="newer-refresh"))
+        with pytest.raises(XAIOAuthError):
+            refresh_xai_oauth_token("first-refresh", http_client=_HttpClient([_Response(400, {"error": "invalid_grant"})]))
+        assert provider_config.load_provider_config()["providers"]["xai_oauth"]["configured"] is True
+        assert get_provider_secret("xai_oauth", "refresh_token") == "newer-refresh"
+
+        with pytest.raises(XAIOAuthError) as other_400:
+            refresh_xai_oauth_token("newer-refresh", http_client=_HttpClient([_Response(400, {"error": "invalid_request"})]))
+        assert other_400.value.kind == "transient_refresh_failure"
+        assert get_provider_secret("xai_oauth", "refresh_token") == "newer-refresh"
+    finally:
+        _set_backend_for_tests(None)
+
+
+def test_an_access_token_past_its_life_renews_at_the_next_chat_instead_of_asking_to_sign_in(tmp_path, monkeypatch):
+    """Settings and the chat's sign-in check read without renewing: an hour-old token must not read "Sign in again"."""
+    from row_bot.providers.runtime import provider_status, require_signed_in
+
+    _expired_grok_sign_in(tmp_path, monkeypatch)
+    try:
+        health = check_xai_oauth_token_health(refresh_if_needed=False, http_client=_HttpClient([]))
+        assert (health.status, health.runnable) == ("refresh_due", True)
+        require_signed_in("xai_oauth")  # The chat starts; its request renews the token (transport tests).
+        status = provider_status("xai_oauth", refresh_tokens=False)
+        assert status["runtime_enabled"] is True
+        assert get_provider_secret("xai_oauth", "refresh_token") == "first-refresh"  # Nothing renewed or wiped.
+    finally:
+        _set_backend_for_tests(None)
+

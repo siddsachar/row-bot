@@ -217,6 +217,8 @@ export default function SubscriptionAccounts(props: SubscriptionAccountsProps) {
     props.connectedHere === false &&
     provider === props.initialProvider &&
     flow?.state !== 'connected';
+  // "Sign-in expired" is what the card said when the dialog opened: a sign-in that connected here is newer.
+  const expired = !!props.signInExpired && flow?.state !== 'connected';
   const active =
     !!flow &&
     (!flow.quiescent ||
@@ -657,7 +659,7 @@ export default function SubscriptionAccounts(props: SubscriptionAccountsProps) {
         {notice && !props.quiet && <p role="status">{notice}</p>}
         {account && !props.quiet && !flowShown && (
           <p>
-            {account.saved_state === 'saved' && props.signInExpired
+            {account.saved_state === 'saved' && expired
               ? 'Sign-in expired'
               : account.saved_state === 'saved' && savedButUnread
                 ? 'Not connected'
@@ -668,7 +670,7 @@ export default function SubscriptionAccounts(props: SubscriptionAccountsProps) {
                     : 'Not connected'}
             {/* An access token renews itself; only a time still ahead means anything. */}
             {account.expires_at &&
-            !props.signInExpired &&
+            !expired &&
             !savedButUnread &&
             (parseTimestamp(account.expires_at)?.getTime() ?? 0) > Date.now()
               ? ` · Expires ${parseTimestamp(account.expires_at)?.toLocaleString() ?? account.expires_at}`
@@ -774,8 +776,10 @@ export default function SubscriptionAccounts(props: SubscriptionAccountsProps) {
           </Field>
         )}
         <div className="actions">
+          {/* Signed in here: nothing is left to press but Close. */}
           {!active &&
-            (props.initialAction === 'connect' || props.signInExpired) && (
+            flow?.state !== 'connected' &&
+            (props.initialAction === 'connect' || expired) && (
               <Button
                 variant={flow?.state === 'expired' ? 'primary' : undefined}
                 disabled={locked}

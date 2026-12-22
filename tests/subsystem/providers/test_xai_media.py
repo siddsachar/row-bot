@@ -203,7 +203,7 @@ def test_xai_media_oauth_refreshes_once_after_401(oauth_store, monkeypatch):
     ])
     refreshed = []
 
-    def _refresh(refresh_token):
+    def _refresh(refresh_token, **_kw):
         refreshed.append(refresh_token)
         return XAIOAuthTokenSet(access_token=new_token, refresh_token=refresh_token)
 
@@ -259,7 +259,8 @@ def test_a_used_up_grok_allowance_is_not_called_a_missing_right(oauth_store, sta
         xai_media_json_request("xai_oauth", "POST", "/videos/generations", json={"model": "grok-imagine-video-1.5"},
                                http_client=client)
     message = str(refused.value)
-    assert "used up its allowance" in message and "https://grok.com/?_s=usage" in message
+    assert "Grok's usage limit is reached" in message and "https://grok.com/?_s=usage" in message
+    assert "reconnect" not in message.replace("nothing to reconnect", "")
     assert "not authorized" not in message
 
 
