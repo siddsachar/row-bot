@@ -7,7 +7,6 @@ import {
   Trash2,
 } from 'lucide-react';
 import type { ProjectView } from '../../api/types';
-import { When } from '../../ui/When';
 import {
   Button,
   Disclosure,
@@ -20,6 +19,7 @@ import { PhoneBack } from './PhoneProjects';
 import { ProjectMark } from './ProjectMark';
 import { useProjectActions } from './project-actions';
 import { useProjects } from './projects-store';
+import { shortTime } from '../shell/conversation-groups';
 
 const chats = (count: number) =>
   count ? `${count} chat${count === 1 ? '' : 's'}` : 'No chats';
@@ -109,7 +109,9 @@ function ProjectRows({
               {project.last_used_at && (
                 <>
                   {' · '}
-                  <When value={project.last_used_at} />
+                  <time dateTime={project.last_used_at}>
+                    {shortTime(project.last_used_at)}
+                  </time>
                 </>
               )}
             </span>

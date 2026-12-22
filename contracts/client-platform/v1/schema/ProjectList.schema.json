@@ -1,5 +1,25 @@
 {
   "$defs": {
+    "ProjectDefaultNames": {
+      "additionalProperties": false,
+      "description": "The names of a project's default agent and code folder, as the person knows them (\"\" if gone).",
+      "properties": {
+        "agent": {
+          "default": "",
+          "maxLength": 120,
+          "title": "Agent",
+          "type": "string"
+        },
+        "folder": {
+          "default": "",
+          "maxLength": 120,
+          "title": "Folder",
+          "type": "string"
+        }
+      },
+      "title": "ProjectDefaultNames",
+      "type": "object"
+    },
     "ProjectDefaults": {
       "additionalProperties": false,
       "description": "What a new chat in a project starts with; empty means as any new chat does.",
@@ -80,6 +100,9 @@
           "maxLength": 80,
           "title": "Created At",
           "type": "string"
+        },
+        "default_names": {
+          "$ref": "#/$defs/ProjectDefaultNames"
         },
         "defaults": {
           "$ref": "#/$defs/ProjectDefaults"

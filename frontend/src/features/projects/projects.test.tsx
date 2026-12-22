@@ -15,8 +15,11 @@ import { createFakePlatform } from '../../platform/fake';
 import { RuntimeContext } from '../../runtime';
 import { OverlayProvider } from '../../ui/overlays';
 import Navigation from '../shell/Navigation';
+import { shortTime } from '../shell/conversation-groups';
 import ProjectPage from './ProjectPage';
+import ProjectsIndex from './ProjectsIndex';
 import { useProjectActions, type MovableChat } from './project-actions';
+import { useProjects } from './projects-store';
 
 // Projects (5.6 P2): the sidebar's section, Move to project with Undo, a
 // project's page and deleting one, against the fixture client.
@@ -58,6 +61,22 @@ function MoveButton({ chats }: { chats: MovableChat[] }) {
       onClick={(event) => actions.moveChats(chats, event.currentTarget)}
     >
       Move these
+    </button>
+  );
+}
+
+/** Makes a chat's settings its project's defaults when pressed. */
+function AdoptButton({ project, chat }: { project: string; chat: string }) {
+  const actions = useProjectActions();
+  const { projects } = useProjects();
+  const found = projects.find((item) => item.id === project);
+  return (
+    <button
+      type="button"
+      disabled={!found}
+      onClick={() => found && void actions.adoptChatSettings(found, chat)}
+    >
+      Use these settings
     </button>
   );
 }
@@ -202,6 +221,67 @@ it('the move dialog shows where a chat is now, takes it out, and opens on a choi
   await waitFor(() => expect(chat.project_id).toBeFalsy());
 });
 
+it('the move dialog opens on Remove from project when no other project is there', async () => {
+  const user = userEvent.setup();
+  const { transport, nav } = await setup((fixture) => {
+    fixture.projectsData.push(project('p-travel', 'Travel'));
+    fixture.conversations[1].project_id = 'p-travel';
+  });
+  const chat = transport.conversations[1];
+  await within(nav).findByRole('link', { name: 'Travel' });
+  await user.click(
+    await within(nav).findByRole('button', {
+      name: `Actions for ${chat.title}`,
+    }),
+  );
+  await user.click(
+    await screen.findByRole('menuitem', { name: 'Move to project…' }),
+  );
+  const dialog = await screen.findByRole('dialog', {
+    name: `Move '${chat.title}' to a project`,
+  });
+  await waitFor(() =>
+    expect(
+      within(dialog).getByRole('button', { name: 'Remove from project' }),
+    ).toHaveFocus(),
+  );
+});
+
+it('the Projects index shows when a project was used as the chat list does', async () => {
+  const today = new Date();
+  today.setHours(9, 5, 0, 0);
+  const stamp = today.toISOString();
+  await setup(
+    (fixture) => {
+      fixture.projectsData.push({
+        ...project('p-garden', 'Garden', 2),
+        last_used_at: stamp,
+      });
+    },
+    { path: '/projects', page: <ProjectsIndex /> },
+  );
+  const main = await screen.findByRole('heading', { name: 'Projects' });
+  const page = main.closest('.projects-index') as HTMLElement;
+  const row = await within(page).findByRole('link', { name: /Garden/ });
+  expect(row).toHaveTextContent(`chats · ${shortTime(stamp)}`);
+  expect(row).not.toHaveTextContent('ago');
+});
+
+it("an empty project's Instructions card offers Add instructions", async () => {
+  const user = userEvent.setup();
+  await setup(
+    (fixture) => {
+      fixture.projectsData.push(project('p-writing', 'Writing'));
+    },
+    { path: '/projects/p-writing' },
+  );
+  const card = await screen.findByRole('region', { name: 'Instructions' });
+  await user.click(
+    within(card).getByRole('button', { name: 'Add instructions' }),
+  );
+  expect(within(card).getByRole('textbox')).toHaveFocus();
+});
+
 it('Undo puts each moved chat back in the project it came from', async () => {
   const user = userEvent.setup();
   const { transport } = await setup(
@@ -292,6 +372,97 @@ it("a project's page lists only its chats and saves its instructions", async () 
     instructions: 'Answer in British English.',
     revision: '2',
   });
+});
+
+it("a project's page shows what new chats start with, and clears one (5.6 P3)", async () => {
+  const user = userEvent.setup();
+  const { transport } = await setup(
+    (fixture) =>
+      fixture.projectsData.push({
+        ...project('p-writing', 'Writing'),
+        defaults: {
+          provider_id: 'ollama',
+          model_ref: 'model:ollama:qwen3.8:27b',
+          approval_mode: 'full',
+          agent_profile_id: 'research',
+          workspace_id: 'folder-gone',
+        },
+        default_names: { agent: 'Research', folder: '' },
+      }),
+    { path: '/projects/p-writing' },
+  );
+
+  const card = await screen.findByRole('region', {
+    name: 'New chats start with',
+  });
+  const rows = () =>
+    within(card)
+      .queryAllByRole('term')
+      .map((term) => `${term.textContent}: ${term.nextSibling?.textContent}`);
+  expect(rows()).toEqual([
+    'Model: qwen3.8:27b',
+    'Agent: Research',
+    'Approval: Auto', // a new chat never starts Hands-off
+    'Code folder: No longer available',
+  ]);
+
+  await user.click(
+    within(card).getByRole('button', { name: 'Clear the default model' }),
+  );
+  await waitFor(() => expect(rows()).toHaveLength(3));
+  expect(transport.projectsData[0].defaults).toMatchObject({
+    model_ref: '',
+    provider_id: '',
+    agent_profile_id: 'research',
+  });
+});
+
+it("a chat's own settings become its project's defaults, with Undo (5.6 P3)", async () => {
+  const user = userEvent.setup();
+  let chat = '';
+  const { transport } = await setup(
+    (fixture) => {
+      fixture.projectsData.push(project('p-writing', 'Writing', 1));
+      fixture.conversations[0].project_id = 'p-writing';
+      chat = fixture.conversations[0].id;
+    },
+    { path: '/projects/p-writing' },
+  );
+  const card = await screen.findByRole('region', {
+    name: 'New chats start with',
+  });
+  expect(within(card).getByText(/^Your usual settings/)).toBeVisible();
+
+  render(
+    <MemoryRouter>
+      <RuntimeContext.Provider
+        value={{ controller: clients[0], platform: createFakePlatform() }}
+      >
+        <OverlayProvider>
+          <AdoptButton project="p-writing" chat={chat} />
+        </OverlayProvider>
+      </RuntimeContext.Provider>
+    </MemoryRouter>,
+  );
+  await user.click(
+    await screen.findByRole('button', { name: 'Use these settings' }),
+  );
+
+  expect(
+    await screen.findByText(
+      "New chats in 'Writing' start with this chat's settings.",
+    ),
+  ).toBeVisible();
+  await waitFor(() =>
+    expect(within(card).getByText('fixture-model')).toBeVisible(),
+  );
+  expect(transport.projectsData[0].defaults).toMatchObject({
+    model_ref: 'model:fixture:fixture-model',
+    approval_mode: 'approve',
+  });
+
+  fireEvent.click(screen.getByRole('button', { name: 'Undo the change' }));
+  await waitFor(() => expect(transport.projectsData[0].defaults).toEqual({}));
 });
 
 it('deletes a project keeping its chats unless asked, and Undo brings it back', async () => {

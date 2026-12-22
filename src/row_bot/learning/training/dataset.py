@@ -575,9 +575,12 @@ def _paragraphs(text: str) -> list[str]:
     return [part for part in text.split("\n\n") if part.strip()]
 
 
-# A code folder's notes (the stable section ``developer.project_notes``): that conversation's own, always between
-# these two lines (a file's own copy of either is replaced before it is sent).
-_PROJECT_NOTES = re.compile(r"<<<PROJECT NOTES>>>.*?<<<END PROJECT NOTES>>>", re.DOTALL)
+# A code folder's notes (the stable section ``developer.project_notes``) and a chat project's block
+# (``project.instructions``, 5.6): that conversation's own, always between these lines (a file's or the
+# person's own copy of a marker is replaced before it is sent).
+_PROJECT_NOTES = re.compile(
+    r"<<<PROJECT NOTES>>>.*?<<<END PROJECT NOTES>>>|<<<CHAT PROJECT>>>.*?<<<END CHAT PROJECT>>>", re.DOTALL
+)
 
 
 def _without_project_notes(text: str) -> str:
@@ -612,7 +615,7 @@ def past_frame(episodes: Sequence[Episode], book: _Book) -> PastFrame | None:
     if newest is None:
         return None
     _episode, text, tools = newest
-    text = _without_project_notes(text)  # two chats in one code folder share them; an imported chat had none
+    text = _without_project_notes(text)  # two chats in one folder or project share them; an imported chat had none
     if shared is not None:
         kept = [part for part in _paragraphs(text) if part in shared]
         text = "\n\n".join(kept) or text

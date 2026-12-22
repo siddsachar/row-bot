@@ -265,6 +265,11 @@
   align-items: start;
 }
 .project-columns.is-phone,
+.project-cards {
+  display: grid;
+  align-content: start;
+  gap: 12px;
+}
 .project-columns:has(> .project-cards:empty) {
   grid-template-columns: minmax(0, 1fr);
 }
@@ -286,6 +291,27 @@
   color: var(--text-secondary);
   font-size: var(--type-size-label);
   font-weight: var(--weight-semibold);
+}
+.project-text-action {
+  display: inline-flex;
+  gap: 2px;
+  align-items: center;
+  margin-top: var(--space-2);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-link);
+  font: inherit;
+  font-size: var(--type-size-metadata);
+  cursor: pointer;
+}
+.project-text-action:hover {
+  text-decoration: underline;
+}
+.project-text-action:focus-visible {
+  border-radius: 4px;
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
 }
 .project-section-head .input {
   max-width: 220px;
@@ -331,6 +357,45 @@
   color: var(--text-muted);
   font-size: var(--text-13);
   line-height: var(--leading-13);
+}
+
+/* New chats start with (5.6 P3): one row a default, its clear button on the right. */
+.project-defaults {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+}
+.project-default {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+}
+.project-default dt {
+  color: var(--text-secondary);
+  font-size: var(--text-13);
+}
+.project-default dd {
+  margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-primary);
+  font-size: var(--text-13);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.project-default .icon-button {
+  opacity: 0;
+}
+.project-default:hover .icon-button,
+.project-default:focus-within .icon-button {
+  opacity: 1;
+}
+@media (hover: none) {
+  .project-default .icon-button {
+    opacity: 1;
+  }
 }
 
 /* Chat rows on a project's page, and project rows on All projects. */

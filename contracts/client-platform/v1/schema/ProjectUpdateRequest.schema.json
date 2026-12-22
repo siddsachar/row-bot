@@ -96,6 +96,21 @@
       ],
       "default": null
     },
+    "defaults_from_conversation": {
+      "anyOf": [
+        {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9:_-]+$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Defaults From Conversation"
+    },
     "description": {
       "anyOf": [
         {

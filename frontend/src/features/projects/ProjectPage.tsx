@@ -34,6 +34,7 @@ import {
 import { ConversationGlyph } from '../shell/ConversationGlyph';
 import { shortTime } from '../shell/conversation-groups';
 import { useWorkspaceActions } from '../shell/workspace-actions';
+import { ProjectDefaults } from './ProjectDefaults';
 import { ProjectMark } from './ProjectMark';
 import { useProjectActions } from './project-actions';
 import { PhoneBack } from './PhoneProjects';
@@ -159,6 +160,7 @@ function Project({ project }: { project: ProjectView }) {
         <ProjectChats project={project} chats={chats} />
         <aside className="project-cards" aria-label="About this project">
           <Instructions project={project} />
+          <ProjectDefaults project={project} />
         </aside>
       </div>
     </div>
@@ -394,9 +396,22 @@ function Instructions({ project }: { project: ProjectView }) {
       ) : project.instructions ? (
         <p className="project-instructions">{project.instructions}</p>
       ) : (
-        <p className="project-empty">
-          What every chat in this project should know or follow.
-        </p>
+        <>
+          <p className="project-empty">
+            What every chat in this project should know or follow.
+          </p>
+          {/* An empty project's one obvious next step, besides the pencil. */}
+          <button
+            type="button"
+            className="project-text-action"
+            onClick={() => {
+              setText('');
+              setEditing(true);
+            }}
+          >
+            Add instructions
+          </button>
+        </>
       )}
     </section>
   );

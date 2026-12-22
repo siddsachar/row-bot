@@ -19,6 +19,7 @@ import {
   FileText,
   FlaskConical,
   FolderInput,
+  SlidersHorizontal,
   HatGlasses,
   Home,
   Hourglass,
@@ -801,6 +802,21 @@ export default function Navigation({
                         ),
                     },
                   ]),
+              // In a project: this chat's settings become what its new chats start with (5.6 P3).
+              ...(project && !project.archived && !conversation.incognito
+                ? [
+                    {
+                      label: "Use this chat's settings for new chats",
+                      description: `Model, agent, approval and code folder, for new chats in ${project.name}`,
+                      icon: <SlidersHorizontal size={16} />,
+                      onSelect: () =>
+                        void projectActions.adoptChatSettings(
+                          project,
+                          conversation.id,
+                        ),
+                    },
+                  ]
+                : []),
               incognitoAction(conversation, turnIncognito),
               {
                 label: 'Export as Markdown',

@@ -172,6 +172,19 @@ test('a project is made from the sidebar, holds its chats and instructions, and 
   await page.keyboard.press('Escape');
   await expect(current).toHaveCount(0);
 
+  // Its settings become what new chats in the project start with (5.6 P3).
+  await nav
+    .getByRole('button', { name: 'Actions for Essay outline', exact: true })
+    .click();
+  await page
+    .getByRole('menuitem', { name: /^Use this chat's settings for new chats/ })
+    .click();
+  await expect(
+    page.getByText("New chats in 'Writing' start with this chat's settings.", {
+      exact: true,
+    }),
+  ).toBeVisible();
+
   // Another chat moves in from its sidebar row, with Undo.
   await nav
     .getByRole('button', { name: 'Actions for Tides essay notes', exact: true })
@@ -207,6 +220,9 @@ test('a project is made from the sidebar, holds its chats and instructions, and 
     chats.getByRole('link', { name: /^Tides essay notes/ }),
   ).toBeVisible();
   await dismissNotices(page);
+  const starts = page.getByRole('region', { name: 'New chats start with' });
+  await expect(starts.getByRole('term')).toHaveText(['Approval']);
+  await expect(starts.getByRole('definition')).toHaveText(['Auto']);
   await views(page, info, 'project-page');
 
   // Delete: the chats move out and stay, unless asked; Undo brings it back.
