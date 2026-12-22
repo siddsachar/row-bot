@@ -8,23 +8,33 @@ import type {
 } from '../../api/types';
 import { Button, Field, Input, Select } from '../../ui/primitives';
 import { ModalTask } from '../../ui/overlays';
+import type { InstallKind } from './install-link';
 import { itemHref } from './parts';
+
+/** What an install link (EC-M1) brought: an address to fill in, or a link Row-Bot didn't open. */
+export type LinkedAddress =
+  | { address: string; kind: InstallKind; refused?: undefined }
+  | { refused: true; address?: undefined; kind?: undefined };
 
 /** Paste a link (its type is detected) or pick a .zip, .skill or .mcpb file; nothing is fetched or run yet. */
 export default function AddFromLink({
   open,
   kind,
+  linked = null,
   onClose,
 }: {
   open: boolean;
   kind: 'app' | 'skill';
+  linked?: LinkedAddress | null;
   onClose: () => void;
 }) {
   const { controller } = useRuntime();
   const navigate = useNavigate();
-  const [link, setLink] = useState('');
+  const [link, setLink] = useState(linked?.address ?? '');
   const [file, setFile] = useState<File | null>(null);
-  const [type, setType] = useState<IntegrationResolveRequest['kind']>('');
+  const [type, setType] = useState<IntegrationResolveRequest['kind']>(
+    linked?.kind ?? '',
+  );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const submit = async (event: FormEvent) => {
@@ -51,9 +61,19 @@ export default function AddFromLink({
       open={open}
       onOpenChange={(value) => !value && onClose()}
       title="Add from link or file"
-      description={`Row-Bot shows what it found before anything is added.`}
+      description={
+        linked?.address
+          ? 'A link from a web page filled this in. Row-Bot looks it up only when you continue, and shows what it found before anything is added.'
+          : 'Row-Bot shows what it found before anything is added.'
+      }
     >
       <form className="stack" onSubmit={(event) => void submit(event)}>
+        {linked?.refused && (
+          <p role="alert">
+            Row-Bot didn't open that link. A link that adds an app gives only
+            its https address, never a command or a key.
+          </p>
+        )}
         <Field
           label="Link"
           hint="An app's address, a GitHub repository, or a skill page."

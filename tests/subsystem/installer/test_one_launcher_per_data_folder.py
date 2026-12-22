@@ -31,13 +31,16 @@ def data_dir(tmp_path, monkeypatch):
     monkeypatch.setattr(launcher, "_INSTANCE_WAIT_SECONDS", 1.0)
     monkeypatch.setattr(launcher, "_has_display_server", lambda: True)
     monkeypatch.setattr(launcher, "_show_splash", lambda port: started.append("splash"))
-    monkeypatch.setattr(launcher, "_open_in_browser", lambda port: started.append(f"browser:{port}"))
-    monkeypatch.setattr(launcher, "_run_direct", lambda args: started.append("server"))
+    monkeypatch.setattr(launcher, "_open_in_browser",
+                        lambda port, page="": started.append(f"browser:{port}" + (f"/{page}" if page else "")))
+    monkeypatch.setattr(launcher, "_run_direct", lambda args: started.extend(
+        ([f"page:{args.install_page}"] if args.install_page else []) + ["server"]))
     monkeypatch.setattr(launcher, "_reset_all_local_dbs", lambda: started.append("reset") or 0)
 
     class Tray:
-        def __init__(self, **_kwargs):
-            pass
+        def __init__(self, **kwargs):
+            if kwargs.get("first_page"):
+                started.append(f"page:{kwargs['first_page']}")
 
         def run(self):
             started.append("server")
@@ -115,6 +118,85 @@ def test_a_headless_instance_is_opened_in_the_browser(data_dir) -> None:
 
     assert done.value.code == 0
     assert started == ["browser:8080"]
+
+
+_LINK = "row-bot://add-app?url=https%3A%2F%2Fmcp.example.com%2Fmcp"
+_PAGE = "settings/apps?add=https%3A%2F%2Fmcp.example.com%2Fmcp"
+
+
+def test_a_second_start_with_an_install_link_hands_the_link_over(data_dir) -> None:
+    """EC-M1: the running launcher opens the link; this start starts nothing."""
+    folder, started = data_dir
+    first = _hold(folder)
+    links: list[str] = []
+    control = LauncherControlServer(lambda: None, open_window=lambda: True,
+                                    open_link=lambda link: links.append(link) or True)
+    control.start()
+    _state(folder, phase="running", control=control)
+    try:
+        with pytest.raises(SystemExit) as done:
+            launcher.main(["--open-link", _LINK])
+    finally:
+        control.stop()
+        first.release()
+
+    assert done.value.code == 0
+    assert links == [_LINK]
+    assert started == []
+
+
+def test_an_install_link_waits_for_a_launcher_that_is_still_starting(data_dir) -> None:
+    folder, started = data_dir
+    first = _hold(folder)
+    links: list[str] = []
+    control = LauncherControlServer(lambda: None, open_link=lambda link: links.append(link) or True)
+    control.start()
+    _state(folder, phase="starting")
+    timer = threading.Timer(0.3, lambda: _state(folder, phase="running", control=control))
+    timer.start()
+    try:
+        with pytest.raises(SystemExit) as done:
+            launcher.main(["--open-link", _LINK])
+    finally:
+        timer.join()
+        control.stop()
+        first.release()
+
+    assert done.value.code == 0
+    assert links == [_LINK]
+    assert started == []
+
+
+def test_a_first_start_with_an_install_link_opens_on_add_from_link(data_dir) -> None:
+    _folder, started = data_dir
+    launcher.main(["--open-link", _LINK])
+    assert started == ["splash", f"page:{_PAGE}", "server"]
+
+
+def test_the_macos_menu_bar_apps_window_flags_may_come_with_a_link(data_dir) -> None:
+    _folder, started = data_dir
+    launcher.main(["--no-tray", "--native", "--open-link", _LINK])
+    assert started == ["splash", f"page:{_PAGE}", "server"]
+
+
+@pytest.mark.parametrize("argv", [
+    ["--open-link", _LINK, "--reset-db"],
+    ["--open-link", _LINK, "--open-link", _LINK],
+    ["--no-tray", "--open-link", _LINK, "--server"],
+    ["--open-link"],
+    ["--reset-db", "--open-link", _LINK],
+    ["--open-link", 'row-bot://add-app?url=x" --reset-db "'],
+    ["--open-link", "row-bot://add-app?url=https%3A%2F%2Fmcp.example.com%2Fmcp%3Fapi_key%3Dsk-live-1"],
+])
+def test_an_install_link_with_anything_beside_or_in_it_is_refused_and_does_nothing_else(
+    data_dir, caplog, argv
+) -> None:
+    """A link that broke out of its quotes can't add options: only Add from link or file, saying it was refused."""
+    _folder, started = data_dir
+    with caplog.at_level("INFO", logger="row_bot.launcher"):
+        launcher.main(argv)
+    assert started == ["splash", f"page:{launcher.REFUSED_PAGE}", "server"]
+    assert "sk-live-1" not in caplog.text and "mcp.example.com" not in caplog.text
 
 
 def test_a_second_server_start_is_refused_at_once(data_dir, caplog, monkeypatch) -> None:

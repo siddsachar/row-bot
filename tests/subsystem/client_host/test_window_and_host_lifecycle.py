@@ -12,6 +12,7 @@ import os
 import signal
 import threading
 from types import SimpleNamespace
+from urllib.parse import quote
 
 import pytest
 
@@ -48,7 +49,7 @@ def events(monkeypatch):
 
 
 def _run_direct_with_a_second_start(tmp_path, monkeypatch, *, windows, native=True, window_answers=False,
-                                    ask="open_window"):
+                                    ask="open_window", ask_with=()):
     """Run the launcher in direct mode; while it runs, a second start (or the macOS menu-bar app's
     Open in Browser, ASK="open_browser") asks it to show Row-Bot."""
     opened, browsed, asked, terminated, pages = [], [], [], [], []
@@ -88,9 +89,9 @@ def _run_direct_with_a_second_start(tmp_path, monkeypatch, *, windows, native=Tr
             return {}
 
     def second_start(server, owns_server, **_kwargs):
-        assert controls[0][ask]() is True
+        assert controls[0][ask](*ask_with) is True
         for thread in threading.enumerate():
-            if thread.name in {"row-bot-open-again", "row-bot-open-browser"}:
+            if thread.name in {"row-bot-open-again", "row-bot-open-browser", "row-bot-open-link"}:
                 thread.join(5)
 
     def open_window(port, control_port=None, page=""):
@@ -115,7 +116,7 @@ def _run_direct_with_a_second_start(tmp_path, monkeypatch, *, windows, native=Tr
         "LauncherControlServer": FakeControl,
         "_block_until_interrupted": second_start,
         "_open_window": open_window,
-        "_open_in_browser": lambda port: browsed.append(port),
+        "_open_in_browser": lambda port, page="": browsed.append((port, page) if page else port),
         "_ask_window": lambda port, path, **_k: asked.append((port, path)) or window_answers,
         "_apply_ready_update_on_quit": lambda: None,
     }.items():
@@ -156,6 +157,67 @@ def test_a_second_start_shows_the_window_that_is_still_open(tmp_path, monkeypatc
 
     assert run.asked == [(18092, "/main/show")]
     assert run.opened == [18092] and run.state["window_pid"] == 2222
+
+
+_LINK = "row-bot://add-app?url=https%3A%2F%2Fmcp.example.com%2Fmcp"
+_PAGE = "settings/apps?add=https%3A%2F%2Fmcp.example.com%2Fmcp"
+
+
+def test_an_install_link_from_a_second_start_opens_in_the_open_window(tmp_path, monkeypatch, events) -> None:
+    """EC-M1: the window is asked for Add from link or file, filled in; it checks the page again."""
+    run = _run_direct_with_a_second_start(tmp_path, monkeypatch, windows=[_Window(2222)], window_answers=True,
+                                          ask="open_link", ask_with=(_LINK,))
+
+    assert run.asked == [(18092, "/main/add-app?page=" + quote(_PAGE))]
+    assert run.opened == [18092]
+
+
+def test_an_install_link_opens_a_new_window_on_its_page_when_the_old_one_has_gone(
+    tmp_path, monkeypatch, events
+) -> None:
+    run = _run_direct_with_a_second_start(tmp_path, monkeypatch, windows=[_Window(2222, exit_code=0), _Window(3333)],
+                                          ask="open_link", ask_with=(_LINK,))
+
+    assert run.pages == ["", _PAGE]
+
+
+def test_an_install_link_opens_its_page_in_the_browser_for_row_bot_in_the_browser(
+    tmp_path, monkeypatch, events
+) -> None:
+    run = _run_direct_with_a_second_start(tmp_path, monkeypatch, windows=[], native=False,
+                                          ask="open_link", ask_with=(_LINK,))
+
+    assert run.browsed == [8092, (8092, _PAGE)]
+
+
+def test_a_refused_install_link_opens_add_from_link_saying_so(tmp_path, monkeypatch, events) -> None:
+    run = _run_direct_with_a_second_start(tmp_path, monkeypatch, windows=[], native=False,
+                                          ask="open_link", ask_with=("row-bot://add-app?url=http%3A%2F%2Fx.example",))
+
+    assert run.browsed == [8092, (8092, launcher.REFUSED_PAGE)]
+
+
+def test_the_tray_opens_an_install_link_where_row_bot_is_and_refuses_while_quitting(monkeypatch) -> None:
+    monkeypatch.setattr(launcher, "_create_tray_backend", lambda _entries: object())
+    tray = launcher.RowBotTray(no_ollama=True)
+    tray._server = SimpleNamespace(is_alive=True)
+    seen: list = []
+    alive = [True]
+    monkeypatch.setattr(tray, "_is_window_alive", lambda: alive[0])
+    monkeypatch.setattr(launcher, "_ask_window", lambda port, path, **_k: seen.append(("asked", path)) or True)
+    monkeypatch.setattr(launcher, "_load_window_mode", lambda: "native")
+    monkeypatch.setattr(launcher, "_open_in_browser", lambda port, page="": seen.append(("browser", page)))
+    monkeypatch.setattr(tray, "_launch_window", lambda page="": seen.append(("window", page)))
+
+    tray._open_page(_PAGE)  # the window is open: it is asked
+    alive[0] = False
+    tray._open_page(_PAGE)  # no window: one opens on the page
+    monkeypatch.setattr(launcher, "_load_window_mode", lambda: "browser")
+    tray._open_page(_PAGE)  # Row-Bot in the browser: a tab on the page
+
+    assert seen == [("asked", "/main/add-app?page=" + quote(_PAGE)), ("window", _PAGE), ("browser", _PAGE)]
+    tray._quitting = True
+    assert tray._open_link_for_second_start(_LINK) is False
 
 
 def test_a_window_that_does_not_answer_is_replaced(tmp_path, monkeypatch, events) -> None:

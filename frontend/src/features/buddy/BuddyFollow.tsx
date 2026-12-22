@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import type { ClientController } from '../../api/controller';
 import type { ClientPlatform } from '../../platform';
 import { mainWindowTarget, nativeConversationId } from '../../platform';
+import { INSTALL_LINK_EVENT, installLinkPage } from '../apps/install-link';
 
 /**
  * Main windows tell the native host which conversation they show; the
@@ -69,6 +70,15 @@ export function OpenConversationRequests() {
     };
     window.addEventListener('row-bot-open-target', open);
     return () => window.removeEventListener('row-bot-open-target', open);
+  }, [navigate]);
+  useEffect(() => {
+    // An install link a second start brought (EC-M1): Apps, with Add from link or file filled in.
+    const open = (event: Event) => {
+      const page = installLinkPage((event as CustomEvent<unknown>).detail);
+      if (page) navigate(`/${page}`);
+    };
+    window.addEventListener(INSTALL_LINK_EVENT, open);
+    return () => window.removeEventListener(INSTALL_LINK_EVENT, open);
   }, [navigate]);
   return null;
 }
