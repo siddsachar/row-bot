@@ -1618,15 +1618,24 @@ def _sandbox_send(item: Any, message: str, chat: str) -> str:
     return _exchange_text(item, exchange, went_on=bool(use))
 
 
+_SAY_WHAT_TO_BRING = ('Say what to bring in bring, e.g. bring=["skill:<name>"]: workflow:, skill:, agent: or mcp:<name>, '
+                      "or file:<workspace path>.")
+
+
 def _sandbox_bring(item: Any, refs: list[str], kept: str = "") -> str:
     from row_bot import sandbox_chat, sandbox_items
 
     if item.status != "running":
         return f"\"{item.name}\" isn't running: start it first."
     if not refs:
-        return ('Say what to bring in bring, e.g. bring=["skill:<name>"]: workflow:, skill:, agent: or mcp:<name>, '
-                "or file:<workspace path>." + (" item is only for keep." if kept else ""))
+        return _SAY_WHAT_TO_BRING + (" item is only for keep." if kept else "")
     return "\n".join(sandbox_items.bring(item.sandbox_id, refs, sandbox_chat.signed_in))
+
+
+def _started_with(item: Any, refs: list[str], open_it: bool) -> str:
+    """A sandbox just made or started, with what it was asked to bring."""
+    return f"{_sandbox_line(item, using=True)}\n{_files_line(item)}\n{_sandbox_bring(item, refs)}" + \
+        _opened_line(item, open_it)
 
 
 def _keep_card(item: Any, keep: Any) -> dict[str, Any]:
@@ -1909,6 +1918,9 @@ def sandbox(action: str = "list", sandbox: str = "", name: str = "", pack: str =
         found = sandboxes.list_sandboxes()
         return "\n".join(f"{_sandbox_line(item)}\n{_files_line(item)}" for item in found) if found else \
             "There are no sandboxes yet."
+    if action in {"create", "start"} and kept and not brought:
+        # Keep's field: it would start without what it was meant to try, and say nothing of it (flow 4).
+        return f"Nothing was done. {_SAY_WHAT_TO_BRING} item is only for keep."
     try:
         if action == "create":
             # Made-up data on this computer: no approval to make or start one (SB4, Q2). The person's own sign-ins
@@ -1921,17 +1933,17 @@ def sandbox(action: str = "list", sandbox: str = "", name: str = "", pack: str =
             sandboxes.start(item.sandbox_id)
             item = sandboxes.wait_running(item.sandbox_id, 90) or item
             if brought and item.status == "running":
-                return f"{_sandbox_line(item, using=True)}\n{_files_line(item)}\n{_sandbox_bring(item, brought)}" + \
-                    _opened_line(item, open)
+                return _started_with(item, brought, open)
         else:
             item = sandboxes.get(sandbox.strip())
             if item is None:
                 return f"{sandbox or 'That'} isn't a sandbox here: list them, or create one."
-            if action == "start" and item.status == "running":
-                pass
-            elif action == "start":
-                sandboxes.start(item.sandbox_id)
-                item = sandboxes.wait_running(item.sandbox_id, 90) or item
+            if action == "start":
+                if item.status != "running":
+                    sandboxes.start(item.sandbox_id)
+                    item = sandboxes.wait_running(item.sandbox_id, 90) or item
+                if brought and item.status == "running":
+                    return _started_with(item, brought, open)
             elif action == "stop":
                 item = sandboxes.stop(item.sandbox_id)
             elif action in {"reset", "save"}:
