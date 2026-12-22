@@ -5170,6 +5170,45 @@ it('keeps empty Conversation details out of a wide chat; its toggle still opens 
   expect(localStorage.getItem('row-bot.context-hidden.v1')).toBeNull();
 });
 
+it('says the details are shown or not only once the chat’s agents have loaded (5.6 K1)', async () => {
+  idleConversation();
+  localStorage.removeItem('row-bot.context-hidden.v1');
+  let loaded: (page: DelegatedActivityView) => void = () => undefined;
+  mock.delegatedPage.mockImplementation(
+    () => new Promise<DelegatedActivityView>((resolve) => (loaded = resolve)),
+  );
+  await act(async () => {
+    render(<HostedConversation />);
+  });
+  const toggle = screen.getByRole('button', { name: 'Conversation details' });
+  // Still loading: a click now could close details about to show by themselves.
+  expect(toggle).not.toHaveAttribute('aria-pressed');
+  await act(async () => {
+    loaded({
+      conversation_id: 'conversation-a',
+      parent_conversation_id: null,
+      items: [
+        {
+          run_id: 'run-1',
+          parent_conversation_id: 'conversation-a',
+          child_conversation_id: 'child-1',
+          name: 'Dates check',
+          status: 'running',
+          summary: '',
+          profile_id: '',
+        },
+      ],
+      next_cursor: null,
+      has_more: false,
+    } as unknown as DelegatedActivityView);
+  });
+  // A helper is working: the details show by themselves, and say so.
+  expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  expect(
+    screen.getByRole('complementary', { name: 'Conversation details' }),
+  ).toBeVisible();
+});
+
 const row = (
   id: string,
   role: 'user' | 'assistant',

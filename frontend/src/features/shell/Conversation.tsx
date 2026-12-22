@@ -4027,7 +4027,17 @@ export default function Conversation({
     shortcutCount.current = contextToggle;
     toggleFromShortcut();
   }, [contextToggle]);
-  const contextShown = hosted ? cardActive : undefined;
+  // The toggle says shown or not once the details know whether they are
+  // empty: until the chat's agents load and show in them, a wide chat can't
+  // yet tell whether its details will open by themselves (5.6 K1).
+  const agentsPageHasContent = Boolean(
+    delegatedPage?.items.length || delegatedPage?.own_run,
+  );
+  const detailsKnown =
+    floatingContext ||
+    !detailsEmpty ||
+    (delegatedPage !== null && !agentsPageHasContent);
+  const contextShown = hosted && detailsKnown ? cardActive : undefined;
   const needsModel =
     !isRunning &&
     Boolean(state.workspace) &&

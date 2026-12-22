@@ -288,6 +288,13 @@ test('the context rail hides empty sections and keeps Connected quiet (B7)', asy
   const rail = page.getByRole('complementary', {
     name: 'Conversation details',
   });
+  // Details with nothing in them stay out of a wide chat; the header's
+  // toggle still opens them (5.6 K1).
+  const toggle = page.locator('[data-context-toggle]');
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  await expect(rail).toBeHidden();
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
   await expect(rail).toBeVisible();
   await expect(rail.getByRole('heading', { name: 'Working on' })).toHaveCount(
     0,
