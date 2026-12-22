@@ -484,3 +484,38 @@ def test_encrypted_server_store_survives_a_fresh_python_process(
         check=False,
     )
     assert read_result.returncode == 0, read_result.stderr
+
+
+def test_a_secret_saved_past_the_credential_manager_is_logged_with_windows_reason(tmp_path, monkeypatch, caplog):
+    """When the Credential Manager refuses a write, the fallback says why (the error's type and Windows' code), and
+    never the secret, its name or the service it belongs to."""
+    import logging
+
+    from keyring.errors import PasswordSetError
+
+    from row_bot import secret_store
+
+    class Refused(_CapacityLimitedKeyring):
+        def set_password(self, service, account, value):
+            failure = OSError("CredWrite failed")
+            failure.winerror = 1312  # ERROR_NO_SUCH_LOGON_SESSION, as pywin32 reports it
+            raise PasswordSetError("Can't write the credential") from failure
+
+    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path))
+    monkeypatch.delenv("ROW_BOT_SECRETS_DIR", raising=False)
+    monkeypatch.setattr(secret_store, "_windows_user_secret_supported", lambda: True)
+    monkeypatch.setattr(secret_store, "_protect_windows_user_data", lambda value, entropy: value[::-1])
+    monkeypatch.setattr(secret_store, "_unprotect_windows_user_data", lambda value, entropy: value[::-1])
+    secret_store._set_backend_for_tests(Refused())
+    try:
+        with caplog.at_level(logging.WARNING, logger="row_bot.secret_store"):
+            assert secret_store.set_secret("oauth.refresh", "fake-refresh-value", namespace="providers:codex") == (
+                "encrypted_file")
+    finally:
+        secret_store._set_backend_for_tests(None)
+
+    said = [record.getMessage() for record in caplog.records if "Credential Manager refused" in record.getMessage()]
+    assert said == ["Windows' Credential Manager refused a providers:codex secret (PasswordSetError, Windows error "
+                    "1312); it was saved encrypted in the data folder instead"]
+    for private in ("fake-refresh-value", "oauth.refresh", secret_store.SERVICE_NAME):
+        assert private not in said[0]
