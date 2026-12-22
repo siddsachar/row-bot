@@ -23,17 +23,16 @@ logger = logging.getLogger(__name__)
 DEFAULT_WINDOW = 32_768
 VISION_ROUTE_WINDOW = 32_768
 
-DESCRIPTION = ("Watch a video: frames from start to end (seconds) at fps, each with its time, and what's said then. "
-               "Call without times for an overview, then watch the moments that matter, more closely.")
+DESCRIPTION = ("Watch a video from start to end (seconds) at fps: frames with their times, and what's said. "
+               "First without times for an overview, then the moments that matter, closer.")
 
 
 class WatchVideoInput(BaseModel):
-    video: str = Field(description="A chat file by name, a workspace path, rec-… or edit-….")
-    start: float = Field(default=0, description="Seconds.")
-    end: float = Field(default=0, description="Seconds. end 0: to the end.")
-    fps: float = Field(default=0, description="Frames a second (0: as many as fit). Raise it for brief or fast "
-                                              "moments.")
-    question: str = Field(default="", description="What to look for. Needed only when another model looks for you.")
+    video: str = Field(description="Chat file name, workspace path, rec-… or edit-….")
+    start: float = 0
+    end: float = Field(default=0, description="0: to the end.")
+    fps: float = Field(default=0, description="0: as many as fit. Raise it for brief or fast moments.")
+    question: str = Field(default="", description="What to look for, only when another model looks for you.")
 
 
 def _chat_window() -> int:

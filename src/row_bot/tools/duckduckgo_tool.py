@@ -19,9 +19,7 @@ class DuckDuckGoTool(BaseTool):
     @property
     def description(self) -> str:
         return (
-            "Search the web using DuckDuckGo (no API key needed). "
-            "Use this for current events, news, real-time data, prices, weather, "
-            "recent developments, or any question requiring up-to-date information."
+            "Search the web: current events, news, prices, weather, anything that needs up-to-date information."
         )
 
     @property

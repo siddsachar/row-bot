@@ -327,7 +327,7 @@ class VisionTool(BaseTool):
             file_path: str = Field(default="", description="For source='file'.")
             files: list[str] = Field(
                 default_factory=list,
-                description="Up to 8: chat files by name, paths, 'browser', rec-…, edit-… (a video gives frames).",
+                description="Up to 8: chat files by name, paths, 'browser', rec-…, edit-….",
             )
             contact_sheet: bool = Field(default=False, description="Tile files (up to 48) into one labelled picture.")
 
@@ -338,7 +338,7 @@ class VisionTool(BaseTool):
                 description=(
                     "Answer a question about an image. source: browser (Row-Bot's browser page), file "
                     "(file_path), screen or camera (only when the person asks about them; each asks first). "
-                    "files: several pictures or videos at once."
+                    "files: several pictures at once."
                 ),
                 args_schema=_AnalyzeInput,
             ),
