@@ -22,7 +22,11 @@ import { useRuntime } from '../../runtime';
 import { Button, CopyGlyph, useCopyFeedback } from '../../ui/primitives';
 import { TEACH_ICON, useTeach } from '../learning/chat-learning';
 import { AppIcon } from '../apps/parts';
-import { BrowserStepDone, siteOfSteps } from '../browser/BrowserThumbnail';
+import {
+  BrowserStepDone,
+  basketOfSteps,
+  siteOfSteps,
+} from '../browser/BrowserThumbnail';
 import {
   activityLabel,
   approvedWithoutYou,
@@ -875,6 +879,7 @@ export default function TranscriptTrace({
         <BrowserStepDone
           conversationId={conversation}
           site={siteOfSteps(steps)}
+          basket={basketOfSteps(steps)}
         />
       )}
       {children}

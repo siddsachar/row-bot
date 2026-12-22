@@ -1073,10 +1073,10 @@ export function SurfaceView({
     say:
       place === 'board'
         ? undefined
-        : (words) => {
+        : (words, tapped) => {
             if (
               !target.conversationId ||
-              !sendPrompt(target.conversationId, words)
+              !sendPrompt(target.conversationId, words, tapped)
             )
               notify(
                 'Row-Bot can’t take that right now. Try again when it’s ready.',

@@ -435,6 +435,31 @@
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
+/* J7: a Buy press left the basket ready at the shop's payment. */
+.browser-step-basket {
+  text-align: start;
+}
+/* The shop's name wraps on a phone, so Open checkout always shows. */
+.browser-step-basket .browser-step-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.browser-step-checkout {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  margin-left: var(--space-2);
+  color: var(--text-link);
+  font-size: var(--text-13);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+}
+.browser-step-basket:hover .browser-step-checkout {
+  text-decoration: underline;
+}
 .browser-step-open {
   display: inline-flex;
   align-items: center;

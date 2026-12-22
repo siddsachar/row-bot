@@ -460,12 +460,41 @@ def _run(session: BrowserSession, thread_id: str, label: str, step: Any, *, sett
     return with_approval(line, result.text) if line else result.text
 
 
+# J7: the line a Buy turn's browser step starts with, which the chat shows with Open checkout.
+BASKET_READY = "Basket ready at {site}."
+
+
+def _buy_press() -> bool:
+    """This turn began with the person's Buy press on a product card (J7)."""
+
+    from row_bot.agent import current_turn_messages
+    from row_bot.approval_review import is_persons_own
+
+    for message in reversed(current_turn_messages()):
+        if is_persons_own(message):
+            extra = getattr(message, "additional_kwargs", None)
+            return isinstance(extra, dict) and extra.get("buy_press") is True
+    return False
+
+
+def _basket_ready(consequence: Consequence) -> str:
+    """A Buy press stops at the shop's payment (J7): the basket is ready, and the person pays there themselves."""
+
+    return (f"{BASKET_READY.format(site=consequence.site)}\n"
+            f'Not pressed: "{consequence.control}". The person pays themselves: under this step the chat shows '
+            f"their basket at {consequence.site} with Open checkout, which opens this page in Row-Bot's browser. "
+            "Tell them it's ready and what's in it; don't press a payment button or look for another way to pay.")
+
+
 def _ask_first(session: BrowserSession, thread_id: str, tool: str, consequence: Consequence, url: str,
                verb: str) -> str | None:
     """The approval a consequential action needs (D19); a refusal, or None to go ahead."""
 
     from row_bot.tools.approval_gate import SAID_NO_TO_PAYING, approval_check, call_binding, payment_approval
 
+    if consequence.moves_money and _buy_press():
+        # Payments are off (with them on, a payment goes through _pay_on_page): a Buy press hands over here.
+        return _basket_ready(consequence)
     session.set_waiting(thread_id, "Waiting for your OK in the chat")
     request = approval_request(tool, consequence, url=url, verb=verb)
     blocked = (f"{BLOCKED_PREFIX}{consequence.question()[:-1]} needs approval, and this chat is on Block. "

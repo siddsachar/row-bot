@@ -127,9 +127,10 @@ it('a card shows the facts Row-Bot read, and its buttons answer the chat as the 
   expect((buy as HTMLButtonElement).disabled).toBe(true);
   fireEvent.click(within(card).getByRole('button', { name: 'Large' }));
   fireEvent.click(within(card).getByRole('button', { name: 'Buy' }));
+  // Marked as a Buy press (J7): Row-Bot fills the basket and stops before paying.
   expect(sent).toHaveBeenLastCalledWith(
     'Buy the Stoneware Teapot, size Large.',
-    undefined,
+    { buy: true },
   );
 });
 

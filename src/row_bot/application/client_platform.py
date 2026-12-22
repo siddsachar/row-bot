@@ -579,7 +579,7 @@ class ClientPlatformService:
                         note: str = "", retry: bool = False, shown: dict[str, str] | None = None,
                         linked: dict[str, Any] | None = None, held: tuple[dict, ...] = (),
                         tapped_choice: dict[str, str] | None = None,
-                        video_panel: dict[str, str] | None = None,
+                        video_panel: dict[str, str] | None = None, buy_press: bool = False,
                         kept_out: list[dict[str, Any]] | None = None) -> Any:
         """Single admission path for every conversation turn.
 
@@ -656,6 +656,10 @@ class ClientPlatformService:
                 # The Video panel's request (C1): the person's own words, from one of its buttons. Never a note: the
                 # turn stays the person's request; this only says which button sent it.
                 public_metadata = {**public_metadata, "video_panel": dict(video_panel)}
+            elif buy_press:
+                # A product card's Buy press (J7): the person's own words; the browser stops at the shop's payment
+                # with the basket ready (browser_tool._basket_ready). Never a note: the turn stays the person's.
+                public_metadata = {**public_metadata, "buy_press": True}
             if kept_out and text is not None:
                 public_metadata = {**public_metadata, "row_bot_ui": {
                     **dict(public_metadata.get("row_bot_ui") or {}), "kept_out": [dict(item) for item in kept_out]}}
@@ -1943,6 +1947,11 @@ class ClientPlatformService:
                       or frozen_context is not None or attachment_refs):
             raise ClientPlatformError("invalid_command")
         pressed = _surface_action(conversation_id, payload.get("surface_action"))
+        buy_press = payload.get("buy_press") is True
+        if buy_press and (tapped or panel or pressed or page_id or resume or followup is not None
+                          or queue_record is not None or frozen_context is not None or attachment_refs
+                          or payload.get("retry")):
+            raise ClientPlatformError("invalid_command")
         if pressed and (tapped or panel or page_id or resume or followup is not None or queue_record is not None
                         or frozen_context is not None or attachment_refs or payload.get("retry")):
             raise ClientPlatformError("invalid_command")
@@ -2074,7 +2083,7 @@ class ClientPlatformService:
                 linked=({"text": followup.shown or followup.prompt, **(followup.linked_from or {})}
                         if followup is not None and followup.kind == "linked" else None),
                 held=followup.held if followup is not None else (),
-                tapped_choice=tapped, video_panel=panel,
+                tapped_choice=tapped, video_panel=panel, buy_press=buy_press,
                 kept_out=_kept_out_view(kept_out) if kept_out and followup is None else None)
         except BaseException:
             if page_id:
