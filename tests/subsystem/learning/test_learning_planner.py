@@ -208,6 +208,33 @@ def test_a_plan_that_got_past_the_count_keeps_its_spacing(work, setup, monkeypat
     assert not planner.due() and planner.plan().reason == "later" and calls == [1]
 
 
+def test_quitting_waits_for_the_screens_count_so_it_writes_nothing_afterwards(work, setup, monkeypatch):
+    # The count builds the tools' schemas, which makes the workspace folder. Left running past the runner's
+    # shutdown, it made the next test's workspace folder under that test (a macOS Platform flake on #1658).
+    import threading
+
+    from row_bot.learning import runner as runner_module
+    from row_bot.learning.training import dataset as dataset_module
+
+    planner, *_ = setup
+    _turns(work, 4)
+    release, finished = threading.Event(), threading.Event()
+
+    def slow(*args, **kwargs):
+        release.wait(10)
+        finished.set()
+        raise dataset_module.DatasetError("store_closed")  # how it ends doesn't matter: only that it has
+
+    monkeypatch.setattr(dataset_module, "compile_dataset", slow)
+    runner_module.configure(planner=planner)
+    assert planner.summary(compute=False) is None and planner.counting()
+    threading.Timer(0.2, release.set).start()  # the count is still under way when Row-Bot quits
+
+    runner_module.shutdown(10.0)
+
+    assert finished.is_set() and not planner.counting()
+
+
 def test_the_screens_count_is_made_on_its_own_thread_and_never_waited_for(work, setup, monkeypatch):
     # L-4: the screens' read compiled every example when the cached count was old (over a minute on a large
     # profile). It reads the count as last made; a missing or old one is made on a thread of its own, one at a

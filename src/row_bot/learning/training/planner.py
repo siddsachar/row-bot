@@ -244,6 +244,14 @@ class Planner:
             self._counting = threading.Thread(target=self._count, name="learning-examples-count", daemon=True)
             self._counting.start()
 
+    def wait_for_count(self, timeout: float) -> bool:
+        """Row-Bot is quitting: wait up to ``timeout`` seconds for a count under way; True when none is left."""
+
+        thread = self._counting
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(timeout)
+        return not self.counting()
+
     def _count(self) -> None:
         try:
             self.summary(compute=True)
