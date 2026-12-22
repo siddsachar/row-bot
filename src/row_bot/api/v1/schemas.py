@@ -205,6 +205,8 @@ class CreatePayload(WireModel):
     incognito: bool = False
     # Started in a project (5.6).
     project_id: str = Field(default="", max_length=128, pattern=r"^[A-Za-z0-9:_-]*$")
+    # The project's coordinator (5.6 P9): the one it has already, or this new chat.
+    coordinator: bool = False
 
 
 class PinPayload(WireModel):
@@ -1370,6 +1372,8 @@ class AccountSettingsItem(WireModel):
     address: str | None = Field(default=None, max_length=256)
     # X only (N7): each connected account, first added first. Never a token.
     x_accounts: list[XAccountSummary] = Field(default_factory=list, max_length=17)
+    # Google's products only: Google last said this product's server is off in the person's project.
+    server_off: bool = False
 
 
 class AccountSettingsSnapshot(WireModel):
@@ -10439,6 +10443,7 @@ class ContextBreakdown(WireModel):
     memory: int = Field(ge=0, le=2147483647)
     conversation: int = Field(ge=0, le=2147483647)
     tool_count: int = Field(ge=0, le=2147483647)
+    project: int = Field(default=0, ge=0, le=2147483647)
 
 
 class ContextUpdated(WireModel):
@@ -10946,6 +10951,12 @@ class ProjectDefaults(WireModel):
     workspace_id: str = Field(default="", max_length=256)
 
 
+class ProjectDefaultNames(WireModel):
+    """The names of a project's default agent and code folder, as the person knows them ("" if gone)."""
+    agent: str = Field(default="", max_length=120)
+    folder: str = Field(default="", max_length=120)
+
+
 class ProjectView(WireModel):
     """A project (5.6): a named place for related chats, with instructions and new chats' defaults."""
     id: OpaqueId
@@ -10955,12 +10966,15 @@ class ProjectView(WireModel):
     description: str = Field(default="", max_length=200)
     instructions: str = Field(default="", max_length=8000)
     defaults: ProjectDefaults
+    default_names: ProjectDefaultNames = Field(default_factory=ProjectDefaultNames)
     revision: Revision
     created_at: str = Field(max_length=80)
     updated_at: str = Field(max_length=80)
     archived: bool = False
     chat_count: int = Field(ge=0)
     last_used_at: str = Field(default="", max_length=80)
+    # The chat that runs the project's other chats (5.6 P9), if the person made one.
+    coordinator_id: OpaqueId | None = None
 
 
 class ProjectList(WireModel):
@@ -10986,6 +11000,8 @@ class ProjectUpdateRequest(WireModel):
     description: str | None = Field(default=None, max_length=200)
     instructions: str | None = Field(default=None, max_length=8000)
     defaults: ProjectDefaults | None = None
+    # The defaults become this chat's own model, agent, approval level and code folder (5.6 P3).
+    defaults_from_conversation: OpaqueId | None = None
     archived: bool | None = None
 
 

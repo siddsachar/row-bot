@@ -235,6 +235,10 @@ def _init_thread_db(*, raise_on_error: bool = False):
                 "deleted_at TEXT NOT NULL DEFAULT '', "
                 "revision INTEGER NOT NULL DEFAULT 1)"
             )
+            # The project's coordinator chat (P9): it counts only while it is still in the project.
+            project_cols = {row[1] for row in conn.execute("PRAGMA table_info(chat_projects)").fetchall()}
+            if "coordinator_id" not in project_cols:
+                conn.execute("ALTER TABLE chat_projects ADD COLUMN coordinator_id TEXT NOT NULL DEFAULT ''")
             conn.execute(
                 "CREATE TABLE IF NOT EXISTS chat_project_documents ("
                 "project_id TEXT NOT NULL, "

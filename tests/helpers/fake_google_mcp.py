@@ -11,6 +11,7 @@ an ``httpx.MockTransport`` and fakes the saved sign-in.
 
 from __future__ import annotations
 
+import base64
 import itertools
 import json
 from types import SimpleNamespace
@@ -72,6 +73,12 @@ class FakeGoogleWorkspace:
         if (request.headers.get("mcp-protocol-version") != google_mcp.PROTOCOL
                 or meta.get("io.modelcontextprotocol/protocolVersion") != google_mcp.PROTOCOL):
             return self._reply(message, error={"code": -32602, "message": "Unsupported protocol version"})
+        name = (message.get("params") or {}).get("name") if message.get("method") == "tools/call" else None
+        if request.headers.get("mcp-method") != message.get("method") or (
+                name is not None and _header_value(request.headers.get("mcp-name", "")) != name):
+            # Google's servers check MCP's request headers against the body (MCP 2026-07-28, HeaderMismatch).
+            return httpx.Response(400, json={"jsonrpc": "2.0", "id": message.get("id"),
+                                             "error": {"code": -32020, "message": "Header mismatch"}})
         if "elicitation" not in (meta.get("io.modelcontextprotocol/clientCapabilities") or {}):
             return self._reply(message, error={"code": -32021, "message": "MissingRequiredClientCapability"})
         if message.get("method") == "tools/list":
@@ -306,6 +313,13 @@ class FakeGoogleWorkspace:
     def _google_tasks_delete_task(self, arguments: dict[str, Any]) -> dict[str, Any]:
         del self.tasks[arguments["taskId"]]
         return {}
+
+
+def _header_value(value: str) -> str:
+    """An MCP header's value, decoded when it is Base64 in MCP's wrapper."""
+    if value.startswith("=?base64?") and value.endswith("?="):
+        return base64.b64decode(value[len("=?base64?"):-2]).decode("utf-8")
+    return value
 
 
 def _display_names(sender: str) -> list[dict[str, str]]:

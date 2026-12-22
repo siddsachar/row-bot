@@ -41,10 +41,18 @@ def test_a_read_declares_the_protocol_and_capability_and_reads_either_reply(goog
     [request] = google.requests
     assert request.url == "https://gmailmcp.googleapis.com/mcp/v1"
     assert request.headers["mcp-protocol-version"] == "2026-07-28"
+    assert (request.headers["mcp-method"], request.headers["mcp-name"]) == ("tools/call", "search_threads")
     assert "text/event-stream" in request.headers["accept"]
     meta = json.loads(request.content)["params"]["_meta"]
     assert meta["io.modelcontextprotocol/clientCapabilities"] == {"elicitation": {"form": {}}}
     assert meta["io.modelcontextprotocol/clientInfo"]["name"] == "Row-Bot"
+
+
+def test_a_tool_name_that_is_not_plain_ascii_goes_in_its_header_as_base64(google):
+    with pytest.raises(google_mcp.GoogleError, match="Unknown tool"):  # Google read the name: no header mismatch.
+        google_mcp.call("gmail", "lire_les_brouillons_é", {})
+
+    assert google.requests[0].headers["mcp-name"].startswith("=?base64?")
 
 
 def test_every_product_is_reached_only_on_its_own_google_host(google):
@@ -83,7 +91,8 @@ def test_without_a_yes_google_is_told_deny_once_and_nothing_is_done(google, conf
 
 
 @pytest.mark.parametrize(("said", "code"), [(DECLINED, "denied"),
-                                             ("Your administrator has blocked this action.", "blocked")])
+                                             ("Your administrator has blocked this action.", "blocked"),
+                                             ("The service is currently unavailable.", "unreachable")])
 def test_googles_own_refusal_of_a_finished_call_reads_in_words(google, said, code):
     google.error_results["search_files"] = said
 
@@ -116,6 +125,22 @@ def test_refused_access_says_what_google_needs_with_the_link_that_turns_it_on(go
         raised.value.words)
     assert "Reconnect Google" in raised.value.words
     assert google.checks == [], "a refusal of one product is not a lapsed sign-in"
+
+
+def test_a_server_off_in_the_project_is_said_with_its_page_and_remembered_until_it_answers(google, monkeypatch):
+    monkeypatch.setattr(google_mcp, "_OFF", set())
+    google.fail["list_events"] = (403, '{"error": {"code": 403, "message": "Google Calendar MCP API has not been used '
+                                       'in project 12 before or it is disabled.", "status": "PERMISSION_DENIED", '
+                                       '"details": [{"reason": "SERVICE_DISABLED"}]}}')
+
+    with pytest.raises(google_mcp.GoogleError) as raised:
+        google_mcp.call("calendar", "list_events", {"calendarId": "primary"})
+
+    assert raised.value.code == "off"
+    assert "enableapi?apiid=calendarmcp.googleapis.com" in raised.value.words
+    assert google_mcp.servers_off() == {"calendar"}  # Settings › Apps shows it on Calendar's row.
+    google_mcp.check_servers(["gmail", "calendar"])  # Check: it answers now.
+    assert google_mcp.servers_off() == set()
 
 
 @pytest.mark.parametrize("fail", [

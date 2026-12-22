@@ -39,7 +39,6 @@ for _handler in logging.getLogger().handlers:
 for _noisy in ("httpx", "httpcore", "urllib3", "asyncio", "multipart",
                "watchfiles", "uvicorn.error", "uvicorn.access",
                "sentence_transformers", "transformers", "huggingface_hub",
-               "googleapiclient", "googleapiclient.discovery_cache",
                "primp", "ddgs", "ddgs.ddgs", "faster_whisper",
                "streamlit", "kaleido", "choreographer", "pyngrok",
                "pyngrok.process", "pyngrok.process.ngrok"):

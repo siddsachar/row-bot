@@ -171,12 +171,8 @@ test('Google reads Connected with Gmail and Calendar on after its first sign-in 
     await expect(
       page.getByText('Connected', { exact: true }).filter({ visible: true }),
     ).toBeVisible();
-    await expect(
-      page.getByRole('switch', { name: 'Gmail access' }),
-    ).toBeChecked();
-    await expect(
-      page.getByRole('switch', { name: 'Calendar access' }),
-    ).toBeChecked();
+    await expect(page.getByRole('switch', { name: 'Gmail' })).toBeChecked();
+    await expect(page.getByRole('switch', { name: 'Calendar' })).toBeChecked();
     await everywhere(page, info, 'google-connected');
   } finally {
     await seed(page, '/__s12_fixture/google/remove');

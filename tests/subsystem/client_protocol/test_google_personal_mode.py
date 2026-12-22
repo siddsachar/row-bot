@@ -153,7 +153,13 @@ def test_a_grant_google_let_the_person_narrow_keeps_what_was_allowed_and_turns_o
         _, headers = bootstrap(local)
         accounts = local.get("/api/v1/settings/snapshot", headers=headers).json()["accounts"]
     assert accounts["gmail"]["authentication_state"] == "connected"
-    assert accounts["calendar"]["authentication_state"] == "not_authenticated"  # Its "Allow Calendar too".
+    assert accounts["calendar"]["authentication_state"] == "not_authenticated"  # Its "Turn on".
+    assert accounts["gmail"]["server_off"] is False
+    monkeypatch.setattr(google_mcp, "_OFF", {"gmail"})  # Google said Gmail's server is off in the project.
+    with local:
+        _, headers = bootstrap(local)
+        accounts = local.get("/api/v1/settings/snapshot", headers=headers).json()["accounts"]
+    assert (accounts["gmail"]["server_off"], accounts["calendar"]["server_off"]) == (True, False)
 
 
 def test_one_sign_in_asks_for_the_products_chosen_and_adding_one_keeps_the_rest_as_they_were(
@@ -165,14 +171,14 @@ def test_one_sign_in_asks_for_the_products_chosen_and_adding_one_keeps_the_rest_
     for product in google_mcp.PRODUCTS:
         registry.set_enabled(product, False)
     finished, pages, _ = _sign_in_here(monkeypatch, _grant(f"{GMAIL} {DRIVE}"), products=["google_drive", "gmail"])
-    assert _query(pages[0])["scope"] == f"{GMAIL} {DRIVE}"
+    assert _query(pages[0])["scope"] == f"openid email {GMAIL} {DRIVE}"
     assert finished["snapshot"]["products"] == ["gmail", "google_drive"]
     assert {product for product in google_mcp.PRODUCTS if registry.is_enabled(product)} == {"gmail", "google_drive"}
 
     registry.set_enabled("gmail", False)  # The person turned Gmail off.
     again, pages, _ = _sign_in_here(monkeypatch, _grant(f"{GMAIL} {DRIVE} {TASKS}"),
                                     products=["gmail", "google_drive", "google_tasks"])
-    assert _query(pages[0])["scope"] == f"{GMAIL} {DRIVE} {TASKS}"
+    assert _query(pages[0])["scope"] == f"openid email {GMAIL} {DRIVE} {TASKS}"
     assert again["snapshot"]["products"] == ["gmail", "google_drive", "google_tasks"]
     assert {product for product in google_mcp.PRODUCTS if registry.is_enabled(product)} == {
         "google_drive", "google_tasks"}

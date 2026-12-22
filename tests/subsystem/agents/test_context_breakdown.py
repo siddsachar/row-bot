@@ -18,7 +18,7 @@ from tests.helpers.agent_requests import MODEL_REF, AgentConversation, text_of_t
 
 pytestmark = pytest.mark.subsystem
 
-BUCKETS = ("instructions", "tools", "skills", "memory", "conversation")
+BUCKETS = ("instructions", "tools", "skills", "project", "memory", "conversation")
 GUIDES = "Tool guide: read a file before you change it.\n" * 40
 TOOLS = tuple(
     {"type": "function", "function": {"name": f"tool_{index}", "description": "Does one thing. " * 20,
@@ -95,6 +95,29 @@ def test_a_turn_without_recalled_memories_has_no_memory_bucket(conversation):
 
     assert usage.breakdown["memory"] == 0
     assert _total(usage.breakdown) == usage.estimated_input_tokens
+
+
+def test_a_project_chats_block_has_its_own_bucket(conversation, monkeypatch):
+    """5.6 P3: the project's name and instructions are counted apart from Row-Bot's own instructions."""
+    instructions = "Answer in British English, in under 100 words.\n" * 30
+    monkeypatch.setattr("row_bot.chat_projects.project_of", lambda conversation_id: "p-1")
+    monkeypatch.setattr("row_bot.chat_projects.get_project", lambda project_id: {
+        "id": "p-1", "name": "Writing", "description": "", "instructions": instructions, "defaults": {}})
+    conversation.say("Draft the intro.")
+
+    _inputs, usage = _settle(conversation, tools=TOOLS)
+
+    assert usage.breakdown["project"] >= math.ceil(len(instructions.strip()) / 4)
+    assert usage.breakdown["project"] < math.ceil(len(instructions) / 4) + 100  # its header is short
+    assert _total(usage.breakdown) == usage.estimated_input_tokens
+
+
+def test_a_chat_outside_a_project_has_no_project_bucket(conversation):
+    conversation.say("Hello there.")
+
+    _inputs, usage = _settle(conversation, tools=TOOLS)
+
+    assert usage.breakdown["project"] == 0
 
 
 def test_a_compaction_summary_counts_as_conversation(conversation, monkeypatch):

@@ -534,6 +534,13 @@
           "title": "Memory",
           "type": "integer"
         },
+        "project": {
+          "default": 0,
+          "maximum": 2147483647,
+          "minimum": 0,
+          "title": "Project",
+          "type": "integer"
+        },
         "skills": {
           "maximum": 2147483647,
           "minimum": 0,

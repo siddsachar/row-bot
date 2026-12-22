@@ -87,19 +87,49 @@ def _defaults(raw: object) -> dict[str, str]:
     return out
 
 
+def _default_names(defaults: dict[str, str]) -> dict[str, str]:
+    """The names the person knows a project's default agent and code folder by ("" for one gone or unset)."""
+    names = {"agent": "", "folder": ""}
+    if defaults.get("agent_profile_id"):
+        try:
+            from row_bot.agent_profiles import get_agent_profile
+
+            profile = get_agent_profile(defaults["agent_profile_id"])
+            names["agent"] = str((profile or {}).get("display_name") or "")[:120]
+        except Exception:
+            pass
+    if defaults.get("workspace_id"):
+        try:
+            from row_bot.developer.storage import get_workspace
+
+            workspace = get_workspace(defaults["workspace_id"])
+            names["folder"] = str(getattr(workspace, "name", "") or "")[:120]
+        except Exception:
+            pass
+    return names
+
+
 def _view(row: sqlite3.Row) -> dict[str, Any]:
+    defaults = json.loads(row["defaults_json"] or "{}")
     return {
         "id": row["id"], "name": row["name"], "icon": row["icon"], "colour": row["colour"],
         "description": row["description"], "instructions": row["instructions"],
-        "defaults": json.loads(row["defaults_json"] or "{}"), "revision": str(row["revision"]),
+        "defaults": defaults, "default_names": _default_names(defaults), "revision": str(row["revision"]),
         "created_at": row["created_at"], "updated_at": row["updated_at"],
         "archived": bool(row["archived_at"]), "chat_count": int(row["chats"]),
         "last_used_at": max(str(row["last_used"] or ""), str(row["updated_at"] or "")),
+        "coordinator_id": row["coordinator"] or None,
     }
 
 
+# The coordinator only while it is a chat in the project: one moved out or deleted coordinates nothing.
+_COORDINATOR = (
+    "CASE WHEN EXISTS (SELECT 1 FROM thread_meta c WHERE c.thread_id = p.coordinator_id AND c.chat_project_id = p.id "
+    "AND COALESCE(c.deleted_at, '') = '') THEN p.coordinator_id ELSE '' END"
+)
 _LISTED = (
-    "SELECT p.*, COUNT(t.thread_id) AS chats, COALESCE(MAX(t.updated_at), '') AS last_used "
+    f"SELECT p.*, {_COORDINATOR} AS coordinator, COUNT(t.thread_id) AS chats, "
+    "COALESCE(MAX(t.updated_at), '') AS last_used "
     "FROM chat_projects p LEFT JOIN thread_meta t ON t.chat_project_id = p.id "
     "AND COALESCE(t.deleted_at, '') = '' AND COALESCE(t.thread_type, '') <> 'proactive' "
     "WHERE p.deleted_at = '' {where} GROUP BY p.id"
@@ -155,6 +185,43 @@ def project_of(conversation_id: str) -> str:
             "SELECT t.chat_project_id FROM thread_meta t JOIN chat_projects p ON p.id = t.chat_project_id "
             "WHERE t.thread_id = ? AND p.deleted_at = ''", (str(conversation_id or ""),)).fetchone()
     return str(row[0]) if row else ""
+
+
+def coordinated_by(conversation_id: str) -> str:
+    """The project *conversation_id* coordinates (P9), or ``""``."""
+    project_id = project_of(conversation_id)
+    if not project_id:
+        return ""
+    project = get_project(project_id)
+    return project_id if project and project["coordinator_id"] == conversation_id else ""
+
+
+@_publishes_live("projects")
+def make_coordinator(project_id: str, conversation_id: str) -> str:
+    """Make a chat in the project its coordinator, unless it has one: the coordinator's id either way."""
+    with closing(_connect()) as conn, conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(f"SELECT {_COORDINATOR} FROM chat_projects p WHERE p.id = ? AND p.deleted_at = ''",
+                           (str(project_id or ""),)).fetchone()
+        if row is None:
+            raise ChatProjectError("not_found")
+        if row[0]:
+            return str(row[0])
+        if conn.execute("SELECT 1 FROM thread_meta WHERE thread_id = ? AND chat_project_id = ? "
+                        "AND COALESCE(deleted_at, '') = ''", (conversation_id, project_id)).fetchone() is None:
+            raise ChatProjectError("invalid_command")  # Only a chat in the project coordinates it.
+        conn.execute("UPDATE chat_projects SET coordinator_id = ?, updated_at = ?, revision = revision + 1 "
+                     "WHERE id = ?", (conversation_id, _now(), project_id))
+    return conversation_id
+
+
+def chats_in(project_id: str, *, limit: int = 50) -> list[str]:
+    """The chats in a project, most recently used first."""
+    with closing(_connect()) as conn:
+        return [row[0] for row in conn.execute(
+            "SELECT thread_id FROM thread_meta WHERE chat_project_id = ? AND COALESCE(deleted_at, '') = '' "
+            "AND COALESCE(thread_type, '') <> 'proactive' ORDER BY updated_at DESC LIMIT ?",
+            (str(project_id or ""), int(limit)))]
 
 
 def memberships() -> dict[str, str]:

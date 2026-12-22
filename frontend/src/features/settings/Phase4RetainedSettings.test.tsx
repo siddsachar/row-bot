@@ -2446,7 +2446,9 @@ it('renders System, Tracker, Accounts, and Utilities controls from one snapshot'
     'password',
   );
   // What Row-Bot may do in Google comes once Google is connected.
-  expect(screen.queryByLabelText('Gmail access')).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole('switch', { name: 'Gmail' }),
+  ).not.toBeInTheDocument();
   expect(accounts.container.textContent).not.toMatch(
     /[A-Z]:\\|\/Users\/|\/home\//,
   );
@@ -2459,7 +2461,7 @@ it('renders System, Tracker, Accounts, and Utilities controls from one snapshot'
     expect.stringContaining('/auth/overview/personal?'),
   );
   fireEvent.click(
-    screen.getByRole('button', { name: 'Choose x access actions' }),
+    screen.getByRole('button', { name: 'Choose X access actions' }),
   );
   expect(screen.getByText('Search posts')).toBeVisible();
   accounts.unmount();
