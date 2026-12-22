@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import Any
 
 from row_bot.channels.agent_output import break_before_tool
+from row_bot.channels.approval import NO_LONGER_PENDING
 from row_bot.channels.base import Channel, ChannelCapabilities, ConfigField
 from row_bot.channels.auth_store import get_channel_secret
 from row_bot.channels import commands as ch_commands
@@ -1299,8 +1300,7 @@ async def _handle_dm(
                 else:
                     from row_bot.channels import approval as approval_helpers
 
-                    await say(approval_helpers.not_taken_text(
-                        task_approval["resume_token"], "⚠️ Could not process approval — it may have expired."),
+                    await say(approval_helpers.not_taken_text(task_approval["resume_token"]),
                         **reply_kwargs)
             except Exception as exc:
                 log.error("Task approval error: %s", exc)
@@ -1345,7 +1345,7 @@ async def _handle_dm(
             exact=conv_ts is not None,
         )
         if interrupt is None:
-            await say("This approval is no longer pending.", **reply_kwargs)
+            await say(NO_LONGER_PENDING, **reply_kwargs)
             return
         if resume_values is not None:
             await say(chosen, **where)
@@ -1694,7 +1694,7 @@ async def _handle_approval_button(body: dict, client, *, approved: bool) -> None
         try:
             await client.chat_update(
                 channel=channel_id, ts=msg_ts,
-                text="ℹ️ This approval is no longer pending.",
+                text=NO_LONGER_PENDING,
                 blocks=[],
             )
         except Exception:
@@ -1728,8 +1728,7 @@ async def _handle_approval_button(body: dict, client, *, approved: bool) -> None
         if result:
             await show(f"{approval_helpers.resolution_words('approved' if approved else 'denied')} — {task_name}")
         else:
-            reply = approval_helpers.not_taken_text(
-                info["resume_token"], "⚠️ Could not process approval — it may have expired.")
+            reply = approval_helpers.not_taken_text(info["resume_token"])
             card = approval_helpers.card_after_refusal(info["resume_token"])
             if card is not None:
                 await show(card if card == approval_helpers.PAYMENT_CARD_WAITS else f"{card} — {task_name}")
@@ -1775,7 +1774,7 @@ async def _handle_interrupt_button(body: dict, client, *, approved: bool) -> Non
             await client.chat_update(
                 channel=channel_id,
                 ts=msg_ts,
-                text="This approval is no longer pending.",
+                text=NO_LONGER_PENDING,
                 blocks=[],
             )
         except Exception:

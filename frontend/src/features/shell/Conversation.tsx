@@ -1221,6 +1221,19 @@ export default function Conversation({
         )
       : undefined;
   const answering = Boolean(running) && answerStreaming(rows, state.activity);
+  // What a local model's silent wait is, when its server says (P1-6c): the
+  // newest word from the model's side, whatever else the turn reports.
+  const lastModelWord = state.activity
+    .filter(({ event }) =>
+      ['generation.wait', 'generation.activity', 'tool.activity'].includes(
+        event.type,
+      ),
+    )
+    .at(-1)?.event;
+  const modelWait =
+    running && lastModelWord?.type === 'generation.wait'
+      ? lastModelWord.payload.phase
+      : undefined;
   // The sidebar row follows this conversation's agents and turn as they end,
   // not only its 15 s re-read (B302).
   const lastAgentEvent = state.activity
@@ -4381,6 +4394,7 @@ export default function Conversation({
                           startedAt: runStartedAt,
                           answering,
                           local: Boolean(state.workspace?.model_status?.local),
+                          modelWait,
                         }}
                       >
                         {browserLive && (

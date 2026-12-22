@@ -11,6 +11,7 @@ import time
 import re
 import uuid
 from collections import OrderedDict
+from contextlib import contextmanager
 from collections.abc import Iterable, Mapping
 from typing import Any, Iterator
 
@@ -6084,18 +6085,22 @@ def _wrap_with_interrupt_gate(tool, *, always_ask: bool = False, money: bool = F
         refused = refuses_first(dict(kwargs)) if callable(refuses_first) else ""
         if refused:
             return refused, ""
+        # A tool may word its own card for this call: a workspace folder's delete says "Delete folder" and how
+        # much goes with it, on one card.
+        own_words = getattr(sync_target, "row_bot_card", None)
+        words = own_words(dict(kwargs)) if callable(own_words) else None
+        named, question = words if words else (label, "")
         mode = get_approval_mode()
         decision = decision_for_action(mode)
         if decision == "block":
             # Noted as Block's decision, for the activity log.
-            resolve_approval_line({"tool": tool.name, "label": label, "args": kwargs}, approval_mode=mode)
-            return (f"{BLOCKED_PREFIX}'{label}' is unavailable while this "
+            resolve_approval_line({"tool": tool.name, "label": named, "args": kwargs}, approval_mode=mode)
+            return (f"{BLOCKED_PREFIX}'{named}' is unavailable while this "
                     "thread is in Block approval mode. Do NOT retry this "
                     "tool. Inform the user that this action was skipped "
                     "and move on."), ""
         # What the person reads names what was given: an option left unset (None) is not part of the action.
         given = {key: value for key, value in kwargs.items() if value is not None}
-        question = ""
         if tool.name.startswith("mcp_"):
             # An app's tool: its card names the app and the tool's own title, so this says only what is sent,
             # as labelled fields with their own line breaks; never its internal name or an escaped dump (B332).
@@ -6114,7 +6119,7 @@ def _wrap_with_interrupt_gate(tool, *, always_ask: bool = False, money: bool = F
                 args_str = _argument(args[0]) if len(args) == 1 else _argument(args)
                 if given:
                     args_str += ", " + ", ".join(f"{key}={_argument(value)}" for key, value in given.items())
-            description = _enrich_description(tool.name, label, args_str, kwargs)
+            description = _enrich_description(tool.name, named, args_str, kwargs)
         # Outlook's and Google Calendar's own cards name who it goes to and what it says, or the event's time,
         # guests and place; without one, the call's own arguments say whether it reaches other people.
         card = _own_approval_card(tool.name, given)
@@ -6128,7 +6133,7 @@ def _wrap_with_interrupt_gate(tool, *, always_ask: bool = False, money: bool = F
         except Exception:
             external_discovery_active = False
         payload = {
-            "tool": tool.name, "label": label, "description": description,
+            "tool": tool.name, "label": named, "description": description,
             "args": kwargs or (args[0] if args else {}),
             "external_discovery_active": external_discovery_active,
             **({"question": question} if question else {}),
@@ -8182,14 +8187,15 @@ def _wrap_platform_tool_call(request: Any, execute: Any) -> Any:
         state.get("messages") if isinstance(state, dict) else getattr(state, "messages", None))
     messages_token = _current_turn_messages_var.set(tuple(messages or ()))
     try:
-        turn = _current_learning_turn_var.get() if learning.is_enabled() else None
-        if turn is None:
-            return _platform_tool_call(request, execute, None)
-        token = _current_learning_tool_call_var.set(str((request.tool_call or {}).get("id") or ""))
-        try:
-            return _platform_tool_call(request, execute, turn)
-        finally:
-            _current_learning_tool_call_var.reset(token)
+        with _computer_other_work(dict(request.tool_call or {})):
+            turn = _current_learning_turn_var.get() if learning.is_enabled() else None
+            if turn is None:
+                return _platform_tool_call(request, execute, None)
+            token = _current_learning_tool_call_var.set(str((request.tool_call or {}).get("id") or ""))
+            try:
+                return _platform_tool_call(request, execute, turn)
+            finally:
+                _current_learning_tool_call_var.reset(token)
     finally:
         _current_turn_messages_var.reset(messages_token)
 
@@ -8282,6 +8288,24 @@ def _unknown_tool_message(call: dict) -> ToolMessage:
                        status="error")
 
 
+@contextmanager
+def _computer_other_work(call: dict[str, Any]) -> Iterator[None]:
+    """A tool that isn't ``computer`` runs: when it is still running a few seconds after Row-Bot last used the
+    computer, the turn's computer session is set aside until its next computer call (a quick read between two
+    clicks leaves it be). Nothing is imported when computer use never ran in this process.
+    """
+    import sys
+
+    module = sys.modules.get("row_bot.computer_use.service")
+    service = getattr(module, "_SERVICE", None)
+    thread_id = str((get_active_runtime_context() or {}).get("thread_id") or "")
+    if service is None or not thread_id or _tool_call_runtime_name(call) == "computer":
+        yield
+        return
+    with service.other_work(thread_id):
+        yield
+
+
 def _platform_tool_call(request: Any, execute: Any, learning_turn: Any) -> Any:
     from row_bot.application.attachment_context import tool_attachment_scope
     from row_bot.runtime.executions import current_execution, generation_registry
@@ -8310,7 +8334,9 @@ def _platform_tool_call(request: Any, execute: Any, learning_turn: Any) -> Any:
     _note_media_tool_call(request.tool_call or {})
     from row_bot.tool_outputs import QUOTED_CONVERSATIONS_KEY, collect_quoted_conversations
     from row_bot.tools.approval_gate import NO_PERSON_REFUSAL, collect_activity, refused_for_nobody
-    with tool_attachment_scope() as caches, collect_activity() as decisions, collect_quoted_conversations() as quoted:
+    from row_bot.browser.model_view import collect_frames, keep_frames
+    with tool_attachment_scope() as caches, collect_activity() as decisions, collect_quoted_conversations() as quoted, \
+            collect_frames() as frames:
         try:
             result = execute(request)
         except BaseException as exc:
@@ -8332,6 +8358,8 @@ def _platform_tool_call(request: Any, execute: Any, learning_turn: Any) -> Any:
 
         # The conversation is found as read_tool_output finds it; the source decides its read-back fence.
         result = cap_tool_message(result, source=_tool_call_runtime_name(request.tool_call or {}))
+        if frames:  # What the call showed (watch_video) goes with this result only, never saved (W2).
+            keep_frames(get_current_thread_id(), str((request.tool_call or {}).get("id") or ""), frames)
         media: list[dict] = []
         media_failed = False
         if caches is not None:

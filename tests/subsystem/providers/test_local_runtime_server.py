@@ -159,6 +159,35 @@ def test_an_idle_server_stops_after_30_minutes_and_a_busy_one_keeps_going(instal
         local.stop()
 
 
+@pytest.mark.slow
+def test_a_chats_wait_says_the_model_loads_then_reads_as_the_router_says(installed):
+    """P1-6c: the chat's line before the first word follows the router's own state."""
+    import threading
+
+    local = server.LocalServer(installed["root"], command=python_command, monitor=False, environment={
+        "FAKE_LLAMA_RECORD": str(installed["record"]), "FAKE_LLAMA_CHILDREN": str(installed["children"]),
+        "FAKE_LLAMA_LOAD_SECONDS": "1.5"})
+    model_id = installed["model"].id
+    assert local.phase(model_id) == ""  # not running: nothing to say
+    connection = local.connection()
+    try:
+        assert local.phase(model_id) == "loading"  # not in memory yet: the chat's wait starts with its load
+        first = threading.Thread(target=_chat, args=(connection, model_id))
+        first.start()
+        try:
+            seen = {local.phase(model_id) for _ in range(5)}
+            assert seen == {"loading"}
+        finally:
+            first.join(10)
+        assert local.phase(model_id) == ""  # loaded and idle
+        headers = {"Authorization": f"Bearer {connection.api_key}"}
+        httpx.post(f"http://127.0.0.1:{connection.port}/__busy", json={"busy": True}, headers=headers,
+                   trust_env=False)
+        assert local.phase(model_id) == "reading"
+    finally:
+        local.stop()
+
+
 def test_release_gpu_gives_the_card_back_unless_a_chat_is_being_answered(installed):
     local = _server(installed)
     connection = local.connection()

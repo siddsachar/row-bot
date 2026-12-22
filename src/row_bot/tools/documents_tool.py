@@ -19,10 +19,8 @@ class DocumentsTool(BaseTool):
     @property
     def description(self) -> str:
         return (
-            "Search the user's personal uploaded documents and files. "
-            "Use this tool whenever the user asks about their own notes, reports, "
-            "manuals, or any content they have previously uploaded. "
-            "Always check here first if the question could relate to the user's own materials."
+            "Search the person's uploaded documents and files: their notes, reports, manuals. "
+            "Check here first when a question could be about their own materials."
         )
 
     @property

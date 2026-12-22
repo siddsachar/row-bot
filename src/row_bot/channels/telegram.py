@@ -46,6 +46,7 @@ from telegram.ext import (
 )
 
 from row_bot.brand import APP_DISPLAY_NAME
+from row_bot.channels.approval import NO_LONGER_PENDING
 from row_bot.channels import auth as ch_auth
 from row_bot.channels import commands as ch_commands
 from row_bot.channels import runtime as ch_runtime
@@ -2015,7 +2016,7 @@ async def _handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             info = _pending_task_approvals.get(msg_id)
             info = _pending_task_approvals.pop(msg_id, None) if info is not None and info.get("data") is None else None
         if info is None:
-            await query.edit_message_text("ℹ️ This approval is no longer pending.")
+            await query.edit_message_text(NO_LONGER_PENDING)
             return
         from row_bot.channels import approval as approval_helpers
 
@@ -2039,8 +2040,7 @@ async def _handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -
                 words = approval_helpers.resolution_words("approved" if approved else "denied")
                 await query.edit_message_text(f"{words} — {task_name}")
             else:
-                reply = approval_helpers.not_taken_text(
-                    info["resume_token"], "⚠️ Could not process approval — request may have expired.")
+                reply = approval_helpers.not_taken_text(info["resume_token"])
                 card = approval_helpers.card_after_refusal(info["resume_token"])
                 if card is not None:
                     try:

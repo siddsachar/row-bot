@@ -168,7 +168,7 @@ def test_a_link_to_a_folder_outside_that_holds_nothing_of_ours_takes_the_usual_a
     assert shell.session.ran == ["rm -rf data"]
 
 
-UNREAD_LINE = "Where this delete lands couldn't be read before it runs."
+UNREAD_LINE = "Row-Bot can't tell which folder this deletes."
 
 
 @pytest.mark.parametrize("command", [

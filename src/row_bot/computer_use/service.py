@@ -1,7 +1,12 @@
 """Computer use: Row-Bot works in an app on this computer with the real mouse and keyboard, in view.
 
 One session at a time (there is one mouse): it belongs to the chat whose turn
-is using the computer and ends with that turn. The session:
+is using the computer and ends with that turn. While the turn does other work
+(a tool that isn't ``computer`` still running after ``OTHER_WORK_SECONDS``, or
+the person's hand on the mouse when Row-Bot hasn't used it for
+``ASIDE_SECONDS``) it is set aside: the Stop bar goes, the
+person's input isn't watched and nothing says Row-Bot is using the computer;
+the next ``computer`` call takes it up again, with no new card. The session:
 
 - brings the chosen window to the front and acts on it with real input
   (Cua Driver's foreground delivery), one action at a time;
@@ -152,7 +157,7 @@ class _Session:
     # The window the chosen one belongs to (a dialog's), or 0.
     owner: int = 0
     live: tuple[bytes, float] | None = None
-    state: str = "working"  # working | waiting_approval | waiting_person | paused
+    state: str = "working"  # working | waiting_approval | waiting_person | paused | aside
     doing: str = ""
     # The app an approval asks about: it has no picture yet, and the last app's isn't it.
     asking: str = ""
@@ -176,6 +181,8 @@ class _Session:
     # A browser titled as a Row-Bot page whose address couldn't be read: it may be this Row-Bot, so its
     # approval cards are never decided from here (R15).
     maybe_own: bool = False
+    # Apps Row-Bot started itself in this run (open_app on an app that wasn't open): it closes them when done.
+    started: set[str] = field(default_factory=set)
     # The person pressed Stop or Esc: the pill says so when the run ends.
     stopped: bool = False
     # "Show again", after the run: a look at its window, not a run of its own.
@@ -318,6 +325,12 @@ class ComputerUseService:
     MARKS_KEPT_SECONDS = 40.0
     # An action waits this long at most for the person to stop, then says nothing was done.
     LONGEST_PAUSE_SECONDS = 60.0
+    # This long without a computer call, the person's own input sets the computer aside instead of pausing a
+    # Row-Bot that isn't using it (the owner, 22 Dec: "paused" and "using" in turn while it rendered a video).
+    ASIDE_SECONDS = 30.0
+    # Another tool still running this long after Row-Bot last used the computer sets the computer aside: a quick
+    # read between two clicks leaves the Stop bar be.
+    OTHER_WORK_SECONDS = 5.0
 
     def __init__(
         self,
@@ -366,6 +379,11 @@ class ComputerUseService:
         self._problems: dict[str, tuple[ComputerError, str]] = {}
         # The session's steps so far, timed (CU-WP0): its closing log line.
         self._totals = timing.Totals()
+        # The computer calls running now, and when Row-Bot last used the computer (a call ended, a picture).
+        self._calls = 0
+        self._call_ended = -math.inf
+        # Other tools running now in the session's turn.
+        self._others = 0
 
     # ── The session ──────────────────────────────────────────────────────────
 
@@ -374,9 +392,16 @@ class ComputerUseService:
 
         with self._lock:
             session = self._session
+            set_aside_elsewhere = session is not None and session.thread_id != thread_id and session.state == "aside"
+        if set_aside_elsewhere:
+            self.stop()  # Another chat's turn isn't using the computer now: this one may.
+        with self._lock:
+            session = self._session
             if session is not None and session.thread_id != thread_id:
                 raise ComputerError("Row-Bot is using the computer in another chat.",
                                     fix="Wait for it to finish there, or stop it with Esc.", code="busy")
+            taken_up = session is not None and session.state == "aside"
+            self._call_ended = max(self._call_ended, self._clock())
             if session is None:
                 self._cancel.clear()
                 self._session = _Session(thread_id, generation_id)
@@ -387,6 +412,63 @@ class ComputerUseService:
                     # The turn before ended on a card nobody answered: that question is over.
                     session.asking, session.mark = "", None
                 session.generation_id = generation_id
+                if taken_up:
+                    session.state = "working"
+                    self._revision += 1
+        if taken_up:
+            logger.info("Computer use taken up again after other work")
+        if taken_up and session.window is not None:
+            # Back to the app it was working in: the Stop bar and the pill say so again.
+            self._bar(session)
+            self._show(session)
+
+    @contextmanager
+    def other_work(self, thread_id: str) -> Iterator[None]:
+        """Another tool runs in *thread_id*'s turn; still running ``OTHER_WORK_SECONDS`` after Row-Bot last used the
+        computer, it sets the computer aside."""
+
+        with self._lock:
+            session = self._session
+            watched = session is not None and session.thread_id == thread_id and session.state in {"working", "paused"}
+            self._others += 1
+        if watched:
+            self._spawn(lambda: self._aside_if_still_elsewhere(session))
+        try:
+            yield
+        finally:
+            with self._lock:
+                self._others -= 1
+
+    def _aside_if_still_elsewhere(self, session: _Session) -> None:
+        if self._wait(self.OTHER_WORK_SECONDS):
+            return  # Computer use stopped meanwhile.
+        with self._lock:
+            due = (self._session is session and self._others > 0 and not self._calls
+                   and self._clock() - self._call_ended >= self.OTHER_WORK_SECONDS)
+        if due:
+            self.set_aside(session.thread_id)
+
+    def set_aside(self, thread_id: str) -> None:
+        """The turn goes on with other work: the computer is given back until its next ``computer`` call.
+
+        The Stop bar goes, the person's input isn't watched, and the pill and the chat no longer say Row-Bot is
+        using the computer. The apps the chat may use, the window and its picture stay, so the next call takes
+        it up again with no new card. A session waiting for the person's OK or step keeps it.
+        """
+
+        with self._lock:
+            session = self._session
+            if session is None or session.thread_id != thread_id or session.state not in {"working", "paused"}:
+                return
+            bar, session.bar = session.bar, None
+            session.state, session.thinking, session.doing = "aside", False, ""
+            session.paused_since, session.paused_seconds = None, 0.0
+            session.armed_after = math.inf
+            self._revision += 1
+        logger.info("Computer use set aside while the turn does other work")
+        if bar is not None:
+            bar.close()
+        self._publish(presence.state("done", conversation_id=thread_id))
 
     def _current(self) -> _Session:
         with self._lock:
@@ -404,10 +486,15 @@ class ComputerUseService:
         """Time one ``computer`` call and log it as one line (CU-WP0); the caller sets its outcome."""
 
         step: timing.Step | None = None
+        with self._lock:
+            self._calls += 1
         try:
             with timing.step(action, self._clock) as step:
                 yield step
         finally:
+            with self._lock:
+                self._calls -= 1
+                self._call_ended = self._clock()
             if step is not None:
                 with self._lock:
                     number = self._totals.add(step)
@@ -500,6 +587,15 @@ class ComputerUseService:
             if (session is None or session.thread_id != thread_id or session.state not in {"working", "paused"}
                     or self._clock() < session.armed_after):
                 return
+            idle = (session.state == "working" and not self._calls
+                    and self._clock() - self._call_ended >= self.ASIDE_SECONDS)
+        if idle:
+            # Row-Bot hasn't used the computer for a while: it gives it back rather than pause.
+            self.set_aside(thread_id)
+            return
+        with self._lock:
+            if session.state not in {"working", "paused"}:
+                return
             session.person_last = self._clock()
             session.moved = True
             starts = session.state == "working"
@@ -567,6 +663,13 @@ class ComputerUseService:
         self._arm(session)
         return paused, shot, False
 
+    def started(self, app: str) -> bool:
+        """Row-Bot itself started *app* in this run (it wasn't open when open_app was called)."""
+
+        with self._lock:
+            session = self._session
+            return session is not None and _key(" ".join(str(app or "").split())) in session.started
+
     def also_elsewhere(self, app: str) -> str:
         """macOS: only the app was named, and it also has a document in full screen or on another desktop: a
         sentence that says so, or ""."""
@@ -594,6 +697,7 @@ class ComputerUseService:
 
         with self._lock:
             session.armed_after = max(self._clock(), session.answered + self.PERSON_GRACE_SECONDS)
+            self._call_ended = max(self._call_ended, self._clock())  # It just used the window.
 
     def _show(self, session: _Session, words: str = "") -> None:
         window = session.window
@@ -1062,6 +1166,7 @@ class ComputerUseService:
                     with self._lock:
                         self._allowed.setdefault(session.thread_id, {}).setdefault(
                             _key(window.allowed_as), self._allowed[session.thread_id].get(_key(name), "person"))
+                        session.started.add(_key(name))
                     return self._select(session, window)
             if self._clock() >= deadline:
                 raise ComputerError(f"{name} started, but no window of it showed up.", code="no_window",
@@ -1899,12 +2004,15 @@ class ComputerUseService:
         with self._lock:
             session = self._session
             window = session.window if session and not session.asking else None
+            using = session is not None and session.state != "aside"
             return {
                 "engine": "computer",
-                "active": session is not None,
+                # Set aside, the session isn't using the computer: the chat shows it as it does after the turn.
+                "active": using,
+                "holds": session is not None,
                 "thread_id": session.thread_id if session else "",
                 "generation_id": session.generation_id if session else "",
-                "state": session.state if session else "ready",
+                "state": session.state if using else "ready",
                 "app": session.asking if session and session.asking else window.shown if window else "",
                 "window": _title_of(window) if window else "",
                 "doing": session.doing if session else "",

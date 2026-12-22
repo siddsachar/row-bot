@@ -513,6 +513,8 @@ export type LiveActivity = {
   answering?: boolean;
   /** The chat's model runs on this computer (or the user's own server). */
   local?: boolean;
+  /** What that model's silent first wait is, when its server says (P1-6c). */
+  modelWait?: 'loading' | 'reading';
 };
 
 /** What holds the turn on screen: an approval, or Row-Bot's question. */
@@ -520,13 +522,18 @@ export type HeldTurn = '' | 'approval' | 'question';
 
 /**
  * A local model's silent first wait (launch P1-6): it may be loading into
- * memory or reading a long prompt, and nothing reports which yet, so the line
- * says only what is true of both.
+ * memory or reading a long prompt. Its server says which for Row-Bot's own
+ * llama.cpp and Ollama (P1-6c); for any other, the line says only what is
+ * true of both.
  */
 const LOCAL_WAIT = {
   text: 'Waiting for the model…',
   said: 'Waiting for the model',
 };
+const MODEL_WAIT = {
+  loading: { text: 'Loading the model…', said: 'Loading the model' },
+  reading: { text: 'Reading your message…', said: 'Reading your message' },
+} as const;
 
 /** A command that scripts another Mac app waits this long before its line says why that may be. */
 const MAC_PERMISSION_AFTER_MS = 10_000;
@@ -671,7 +678,9 @@ export default function TranscriptTrace({
   // Before a local model's first word or thought, say it waits on the model.
   const silent =
     running && Boolean(live?.local) && !live?.thinking && !steps.length
-      ? LOCAL_WAIT
+      ? live?.modelWait
+        ? MODEL_WAIT[live.modelWait]
+        : LOCAL_WAIT
       : null;
   const durations = steps.map(stepDuration);
   const measured =

@@ -1384,6 +1384,7 @@
               "generation.activity": "#/$defs/GenerationActivityEvent",
               "generation.error": "#/$defs/GenerationErrorEvent",
               "generation.state": "#/$defs/GenerationStateEvent",
+              "generation.wait": "#/$defs/GenerationWaitEvent",
               "media.available": "#/$defs/MediaAvailableEvent",
               "media.error": "#/$defs/MediaErrorEvent",
               "projection.reset": "#/$defs/ProjectionResetEvent",
@@ -1453,6 +1454,9 @@
             },
             {
               "$ref": "#/$defs/QueueChangedEvent"
+            },
+            {
+              "$ref": "#/$defs/GenerationWaitEvent"
             }
           ],
           "title": "Event"
@@ -2060,6 +2064,126 @@
         "payload"
       ],
       "title": "GenerationStateEvent",
+      "type": "object"
+    },
+    "GenerationWait": {
+      "additionalProperties": false,
+      "description": "Before a local model's first word: it is loading into memory, or reading the message (P1-6c).",
+      "properties": {
+        "phase": {
+          "enum": [
+            "loading",
+            "reading"
+          ],
+          "title": "Phase",
+          "type": "string"
+        }
+      },
+      "required": [
+        "phase"
+      ],
+      "title": "GenerationWait",
+      "type": "object"
+    },
+    "GenerationWaitEvent": {
+      "additionalProperties": false,
+      "properties": {
+        "conversation_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9:_-]+$",
+          "title": "Conversation Id",
+          "type": "string"
+        },
+        "event_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9:_-]+$",
+          "title": "Event Id",
+          "type": "string"
+        },
+        "payload": {
+          "$ref": "#/$defs/GenerationWait"
+        },
+        "projection_revision": {
+          "pattern": "^(0|[1-9][0-9]{0,19})$",
+          "title": "Projection Revision",
+          "type": "string"
+        },
+        "protocol_version": {
+          "const": "1.0",
+          "default": "1.0",
+          "title": "Protocol Version",
+          "type": "string"
+        },
+        "server_epoch": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9:_-]+$",
+          "title": "Server Epoch",
+          "type": "string"
+        },
+        "source": {
+          "default": "runtime",
+          "enum": [
+            "runtime",
+            "checkpoint",
+            "approval",
+            "resource"
+          ],
+          "title": "Source",
+          "type": "string"
+        },
+        "source_epoch": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9:_-]+$",
+          "title": "Source Epoch",
+          "type": "string"
+        },
+        "source_sequence_end": {
+          "pattern": "^(0|[1-9][0-9]{0,19})$",
+          "title": "Source Sequence End",
+          "type": "string"
+        },
+        "source_sequence_start": {
+          "pattern": "^(0|[1-9][0-9]{0,19})$",
+          "title": "Source Sequence Start",
+          "type": "string"
+        },
+        "source_stream_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9:_-]+$",
+          "title": "Source Stream Id",
+          "type": "string"
+        },
+        "topic": {
+          "maxLength": 160,
+          "minLength": 1,
+          "title": "Topic",
+          "type": "string"
+        },
+        "type": {
+          "const": "generation.wait",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "event_id",
+        "topic",
+        "server_epoch",
+        "conversation_id",
+        "projection_revision",
+        "source_stream_id",
+        "source_epoch",
+        "source_sequence_start",
+        "source_sequence_end",
+        "type",
+        "payload"
+      ],
+      "title": "GenerationWaitEvent",
       "type": "object"
     },
     "HeldMessage": {

@@ -449,13 +449,11 @@ it('asks SMS for your own number, with pairing folded under it rather than a ste
     .closest('details')!;
   expect(pair.open).toBe(false);
   expect(screen.getAllByRole('listitem')[3]).toContainElement(pair);
-  fireEvent.click(
+  // A code goes to the running bot, so there is none to get before Connect (F5).
+  expect(
     within(pair).getByRole('button', { name: 'Get pairing code for SMS' }),
-  );
-  await waitFor(() => expect(props.execute).toHaveBeenCalledTimes(1));
-  expect(props.review.mock.calls.map(([payload]) => payload)).toEqual([
-    expect.objectContaining({ channel_id: 'sms', operation: 'pair' }),
-  ]);
+  ).toBeDisabled();
+  expect(within(pair).getByText('Connect SMS first.')).toBeTruthy();
 });
 
 it('connects in one click: saves the write-only token, then starts (audit #3)', async () => {
@@ -614,6 +612,10 @@ it('stops waiting for an action that was cut short, and says where to look', asy
 
 it('shows a pairing code after one explicit click', async () => {
   const props = options();
+  props.load.mockResolvedValue({
+    ...page,
+    items: [{ ...page.items[0], running: true }],
+  });
   props.execute.mockImplementationOnce(async (command) => ({
     command_id: command.command_id,
     status: 'completed',
@@ -902,6 +904,126 @@ it('names the Telegram bot a saved token reaches, and pairs the person’s accou
   expect(known.open).toBe(false);
   expect(within(known).getByLabelText('Your Telegram user ID')).toBeTruthy();
   expect(screen.queryByText('More settings')).toBeNull();
+});
+
+it('saves a known Telegram user ID from its own fold, and pairs only once the bot runs (F4, F5)', async () => {
+  const props = options();
+  const [slack] = page.items;
+  props.load.mockResolvedValue({
+    ...page,
+    items: [
+      {
+        ...slack,
+        channel_id: 'telegram',
+        display_name: 'Telegram',
+        paired_identities: [],
+        fields: [
+          { ...slack.fields[0], help_text: '' },
+          {
+            ...slack.fields[0],
+            key: 'user_id',
+            label: 'Your Telegram user ID',
+            field_type: 'text',
+            help_text: '',
+            configured: false,
+            source: '',
+            fingerprint: '',
+          },
+        ],
+      },
+    ],
+  });
+  render(<ChannelSettings {...props} />);
+  fireEvent.click((await screen.findByText('Telegram')).closest('summary')!);
+  expect(
+    screen.getByRole('button', { name: 'Get pairing code for Telegram' }),
+  ).toBeDisabled();
+  expect(screen.getByText('Connect Telegram first.')).toBeVisible();
+  const known = screen
+    .getByText('I already know my Telegram user ID')
+    .closest('details')!;
+  fireEvent.click(
+    within(known).getByText('I already know my Telegram user ID'),
+  );
+  const save = within(known).getByRole('button', { name: 'Save' });
+  expect(save).toBeDisabled();
+  fireEvent.change(within(known).getByLabelText('Your Telegram user ID'), {
+    target: { value: '123456789' },
+  });
+  fireEvent.click(save);
+  await waitFor(() => expect(props.execute).toHaveBeenCalledTimes(1));
+  // Only the user ID is saved; the bot doesn't start.
+  expect(props.review.mock.calls.map(([payload]) => payload)).toEqual([
+    expect.objectContaining({
+      operation: 'configure',
+      field_key: 'user_id',
+      value: '123456789',
+    }),
+  ]);
+});
+
+it('ticks the pairing step once someone is paired, and names them (F6)', async () => {
+  const props = options();
+  props.load.mockResolvedValue({
+    ...page,
+    items: [{ ...page.items[0], running: true }],
+  });
+  render(<ChannelSettings {...props} />);
+  await openSyntheticChannel();
+  const step = (
+    await screen.findByRole('button', {
+      name: 'Get pairing code for Synthetic Slack',
+    })
+  ).closest('li')!;
+  expect(step).toHaveAttribute('data-done', 'true');
+  expect(within(step).getByText('Paired: Synthetic person')).toBeVisible();
+});
+
+it('picks a Twilio account’s only number for you, and Connect saves it (F7)', async () => {
+  const props = options();
+  props.load.mockResolvedValue(sms(['+14155550123']));
+  render(<ChannelSettings {...props} />);
+  fireEvent.click(
+    (await screen.findByLabelText('SMS channel')).querySelector('summary')!,
+  );
+  const number = await screen.findByRole('combobox', {
+    name: /^Twilio phone number/,
+  });
+  await waitFor(() => expect(number).toHaveValue('+14155550123'));
+  fireEvent.click(screen.getByRole('button', { name: 'Connect SMS' }));
+  await waitFor(() => expect(props.review).toHaveBeenCalled());
+  expect(props.review.mock.calls[0][0]).toMatchObject({
+    operation: 'configure',
+    field_key: 'phone_number',
+    value: '+14155550123',
+  });
+});
+
+it('leads with Find my Twilio numbers until a number is chosen, then with Connect (F9)', async () => {
+  const props = options();
+  props.load.mockResolvedValue(sms(null));
+  render(<ChannelSettings {...props} />);
+  fireEvent.click(
+    (await screen.findByLabelText('SMS channel')).querySelector('summary')!,
+  );
+  fireEvent.change(screen.getByLabelText(/^Account SID/), {
+    target: { value: 'private-sid' },
+  });
+  fireEvent.change(screen.getByLabelText(/^Auth token/), {
+    target: { value: 'private-token' },
+  });
+  expect(
+    screen.getByRole('button', { name: 'Find my Twilio numbers' }),
+  ).toHaveClass('primary');
+  expect(screen.getByRole('button', { name: 'Connect SMS' })).toHaveClass(
+    'secondary',
+  );
+  fireEvent.change(screen.getByLabelText(/^Twilio phone number/), {
+    target: { value: '+14155550123' },
+  });
+  expect(screen.getByRole('button', { name: 'Connect SMS' })).toHaveClass(
+    'primary',
+  );
 });
 
 it('shows the voice-note reply switch with the channel and saves it on a tap', async () => {

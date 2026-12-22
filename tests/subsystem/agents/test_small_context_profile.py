@@ -201,7 +201,9 @@ def test_a_small_windows_tool_search_finds_tools_by_their_word_forms_and_group_n
     assert first("calculator") == "calculate"
     assert first("youtube transcripts") == "youtube_transcript"
     assert first("transcripts") == "transcribe"  # the sound group's name in Settings: "Voice, music and transcripts"
-    assert first("vision") == "analyze_image"  # its group's name in Settings ("👁️ Vision")
+    # The group's name in Settings ("👁️ Vision") finds its tools: analyze_image and watch_video.
+    assert {result["name"] for result in json.loads(search.invoke({"query": "vision"}))["results"][:2]} \
+        == {"analyze_image", "watch_video"}
     assert first("file delivery") == "send_file"  # its group ("file_delivery")
     assert first("Mezze House") is None
 

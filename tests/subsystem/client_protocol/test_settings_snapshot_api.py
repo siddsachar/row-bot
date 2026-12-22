@@ -1202,7 +1202,7 @@ def test_computer_use_disclosure_and_check_are_explicit_and_recoverable(
         "value": True,
     }
     review = _review(client, headers, accept)
-    assert "Cua Driver telemetry notice" in review["value_summary"]
+    assert "Cua Driver notice" in review["value_summary"]
     assert not (data / "computer_use_settings.json").exists()
     result = _execute(client, headers, accept, review, str(uuid4()))
     assert result.status_code == 200, result.text

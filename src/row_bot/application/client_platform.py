@@ -37,6 +37,9 @@ class ClientPlatformError(ValueError):
 
 
 _COMMAND_LOCK = threading.RLock()
+# What ends a local model's silent wait: its first output, or the turn ending without one (P1-6c).
+_MODEL_OUTPUT = frozenset({"thinking", "thinking_token", "token", "tool_call", "tool_start", "tool_writing", "done",
+                           "error", "interrupt", "provider_refusal"})
 _SENDING: set[str] = set()  # Messages whose request is still running: only that request may decide them.
 # A chat's approval nobody answered for this long is withdrawn (G2): its turn is long over, and an answer
 # days later would act on what the chat has since moved past.
@@ -2139,6 +2142,16 @@ class ClientPlatformService:
             sign_in = ""  # Why, when its model isn't signed in: trying again can't help.
             started_goal = None
             _buddy(conversation_id, "generation.started", "Thinking")
+
+            def waiting(phase: str) -> None:
+                with _COMMAND_LOCK:
+                    if not model_waits.is_set():  # never after the model's first output
+                        self.projection.publish(conversation_id, "generation.wait", {"phase": phase})
+
+            # Until a local model's first output, the chat says whether it is loading or reading (P1-6c).
+            from row_bot.application.model_wait import watch
+            model_waits = threading.Event()
+            watch(model_ref, waiting, model_waits)
             try:
                 # A chat on one local runtime: Row-Bot's own model on the other leaves the card first (G15).
                 from row_bot.local_release import before_turn
@@ -2229,6 +2242,8 @@ class ClientPlatformService:
                             computer=bool(approval_context.get("computer")),
                             memory=bool(approval_context.get("memory")), model_ref=handle.model_ref)
                     for event in events:
+                        if event[0] in _MODEL_OUTPUT:
+                            model_waits.set()
                         self.registry.check_dispatch(handle)
                         if self.stream_factory is not None and event[0] in {"token", "tool_start", "tool_done", "output_binding"}:
                             client_queue.acknowledge_consumed(handle)
@@ -2283,6 +2298,7 @@ class ClientPlatformService:
                     _LOG.exception("Conversation generation failed for %s", conversation_id)
                     self.projection.publish(conversation_id, "generation.error", {"code": "generation_failed"})
             finally:
+                model_waits.set()
                 if handle.cancel_scope.is_cancelled():
                     status = "stopped"
                     _buddy(conversation_id, "generation.stopped", "Stopped")

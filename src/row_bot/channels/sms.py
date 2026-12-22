@@ -31,6 +31,7 @@ from typing import Any
 
 from row_bot.app_port import get_app_port
 from row_bot.channels.agent_output import break_before_tool
+from row_bot.channels.approval import NO_LONGER_PENDING
 from row_bot.channels.base import Channel, ChannelCapabilities, CheckedSecret, ConfigField
 from row_bot.channels.auth_store import get_channel_secret
 from row_bot.channels import commands as ch_commands
@@ -633,8 +634,7 @@ async def _handle_inbound_sms(request) -> Any:
                 else:
                     from row_bot.channels import approval as approval_helpers
 
-                    _send_reply(from_number, approval_helpers.not_taken_text(
-                        task_approval["resume_token"], "Could not process approval — it may have expired."))
+                    _send_reply(from_number, approval_helpers.not_taken_text(task_approval["resume_token"]))
             except Exception as exc:
                 log.error("Task approval error: %s", exc)
                 _send_reply(from_number,
@@ -664,7 +664,7 @@ async def _handle_inbound_sms(request) -> Any:
         with _pending_lock:
             interrupt = _pending_interrupts.pop(from_number, None)
         if interrupt is None:
-            _send_reply(from_number, "This approval is no longer pending.")
+            _send_reply(from_number, NO_LONGER_PENDING)
             return Response("<Response/>", media_type=_XML)
         if resume_values is not None:
             _send_reply(from_number, chosen)

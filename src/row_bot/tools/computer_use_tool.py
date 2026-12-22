@@ -221,7 +221,11 @@ def computer(
                 opened = service.open_app(str(app or ""))
                 if (capture := _screen_capture(thread_id)) is not None:
                     capture.act("open")  # A new window: a video's camera eases out before it.
-                result = _result(lead + (f"Opened {app}." if app else "Opened."), opened, thread_id)
+                said = f"Opened {app}." if app else "Opened."
+                if app and service.started(str(app)):
+                    said += (" It wasn't open: when you're done, close it unless the person used it, or tell them "
+                             "it's still open.")
+                result = _result(lead + said, opened, thread_id)
             elif action == "screenshot":
                 shot = service.screenshot(str(app or ""))
                 said = lead + "Took a screenshot." + (service.also_elsewhere(str(app)) if app else "")
