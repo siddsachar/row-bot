@@ -415,6 +415,8 @@ class ComputerUseService:
                 if taken_up:
                     session.state = "working"
                     self._revision += 1
+        if taken_up:
+            logger.info("Computer use taken up again after other work")
         if taken_up and session.window is not None:
             # Back to the app it was working in: the Stop bar and the pill say so again.
             self._bar(session)
