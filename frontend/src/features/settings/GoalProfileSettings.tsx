@@ -43,7 +43,6 @@ import {
   Input,
   Menu,
   Select,
-  Tabs,
   Toggle,
 } from '../../ui/primitives';
 import { humanizeToken } from '../../ui/format';
@@ -54,72 +53,6 @@ import {
   toggleAgentFavourite,
   useAgentFavourites,
 } from '../shell/agent-favourites';
-
-export type GoalStatus =
-  | 'active'
-  | 'paused'
-  | 'waiting_approval'
-  | 'blocked'
-  | 'completed'
-  | 'cleared';
-export type GoalSummary = {
-  id: string;
-  scope: 'conversation';
-  conversation_id: string;
-  objective: string;
-  status: GoalStatus;
-  revision: string;
-  turns_used: number;
-  max_turns: number;
-  token_budget: number;
-  tokens_used: number;
-  last_progress: string;
-  last_reason: string;
-  evidence: string[];
-  blockers: string[];
-  active_profile_id: string;
-};
-export type GoalPage = {
-  schema_version: 1;
-  scope: 'conversation';
-  conversation_id: string;
-  revision: string;
-  current_goal_id: string | null;
-  current_revision: string;
-  items: GoalSummary[];
-  total: number;
-  next_cursor: string | null;
-  /** The turn limit a new goal starts with; 0 = no limit. */
-  default_max_turns: number;
-};
-export type GoalOperation = 'start' | 'pause' | 'resume' | 'complete' | 'clear';
-export type GoalPayload = {
-  conversation_id: string;
-  goal_id: string | null;
-  revision: string;
-  operation: GoalOperation;
-  objective: string | null;
-  max_turns: number | null;
-  reason: string | null;
-};
-export type GoalReview = GoalPayload & {
-  schema_version: 1;
-  action_digest: string;
-  disclosures: string[];
-  review_id: string;
-};
-export type GoalCommand = {
-  command_id: string;
-  type: 'goal.control';
-  payload: GoalPayload;
-};
-export type GoalReceipt = {
-  command_id: string;
-  status: string;
-  operation?: GoalOperation | null;
-  goal?: GoalSummary | null;
-  code?: string | null;
-};
 
 export type ProfileScope =
   'system' | 'user' | 'workspace' | 'plugin' | 'imported';
@@ -282,13 +215,10 @@ function namedList(ids: readonly string[], shown = 20) {
     : names.join(', ');
 }
 
-type GoalAttempt = { kind: 'goal'; command: GoalCommand; review: GoalReview };
-type ProfileAttempt = {
-  kind: 'profile';
+type Attempt = {
   command: ProfileCommand;
   review: ProfileReview;
 };
-type Attempt = GoalAttempt | ProfileAttempt;
 type ProfileDraft = Omit<ProfileFields, 'skills'> & {
   skills: string;
   replace_instructions: boolean;
@@ -297,24 +227,15 @@ type ProfileDraft = Omit<ProfileFields, 'skills'> & {
 };
 type State = {
   active: boolean;
-  tab: 'goals' | 'profiles';
-  goalPage: GoalPage | null;
   profilePage: ProfilePage | null;
   selectedProfile: ProfileSummary | null;
-  goalQuery: string;
   profileQuery: string;
-  profileScope: '' | ProfileScope;
-  objective: string;
-  /** Typed turn limit; null shows the page's default ("" = no limit). */
-  maxTurns: string | null;
-  reason: string;
   profileMode: '' | 'create' | 'edit' | 'duplicate' | 'view';
   profileDraft: ProfileDraft;
   reviewed: Attempt | null;
   pending: Attempt | null;
   busy: string;
   message: string;
-  goalsRefresh: number;
   profilesRefresh: number;
 };
 
@@ -338,23 +259,15 @@ const emptyProfileDraft = (): ProfileDraft => ({
 export function createGoalProfileSettingsSession() {
   let state: State = {
     active: true,
-    tab: 'goals',
-    goalPage: null,
     profilePage: null,
     selectedProfile: null,
-    goalQuery: '',
     profileQuery: '',
-    profileScope: '',
-    objective: '',
-    maxTurns: null,
-    reason: '',
     profileMode: '',
     profileDraft: emptyProfileDraft(),
     reviewed: null,
     pending: null,
     busy: '',
     message: '',
-    goalsRefresh: 0,
     profilesRefresh: 0,
   };
   const listeners = new Set<() => void>();
@@ -384,7 +297,6 @@ export function createGoalProfileSettingsSession() {
       return controller;
     },
     endRead: (controller: AbortController) => reads.delete(controller),
-    refreshGoals: () => update({ goalsRefresh: state.goalsRefresh + 1 }),
     refreshProfiles: () =>
       update({ profilesRefresh: state.profilesRefresh + 1 }),
     hasRetained: () =>
@@ -392,8 +304,6 @@ export function createGoalProfileSettingsSession() {
       Boolean(
         state.reviewed ||
         state.pending ||
-        state.objective ||
-        state.reason ||
         state.profileMode ||
         state.profileDraft.instructions,
       ),
@@ -403,18 +313,14 @@ export function createGoalProfileSettingsSession() {
       state = {
         ...state,
         active: false,
-        goalPage: null,
         profilePage: null,
         selectedProfile: null,
-        objective: '',
-        maxTurns: null,
-        reason: '',
         profileMode: '',
         profileDraft: emptyProfileDraft(),
         reviewed: null,
         pending: null,
         busy: '',
-        message: 'Sign in again to manage goals and profiles.',
+        message: 'Sign in again to manage agent profiles.',
       };
       listeners.forEach((listener) => listener());
     },
@@ -464,18 +370,12 @@ const INSTRUCTION_TEMPLATES: { label: string; text: string }[] = [
 ];
 
 export type GoalProfileSettingsProps = {
-  conversationId?: string;
-  profilesOnly?: boolean;
   /** "Try in a sandbox" on the person's own agents (X1): only on Row-Bot's own computer. */
   sandboxesHere?: boolean;
   onStartProfileChat?: (profile: ProfileSummary) => void;
   session: GoalProfileSettingsSession;
-  loadGoals?: (
-    query: { conversation_id: string; query: string; cursor?: string },
-    signal: AbortSignal,
-  ) => Promise<GoalPage>;
   loadProfiles: (
-    query: { query: string; scope?: ProfileScope; cursor?: string },
+    query: { query: string; cursor?: string },
     signal: AbortSignal,
   ) => Promise<ProfilePage>;
   loadProfile: (
@@ -492,14 +392,6 @@ export type GoalProfileSettingsProps = {
     profileId: string,
     signal: AbortSignal,
   ) => Promise<ProfileInstructions>;
-  reviewGoal?: (
-    payload: GoalPayload,
-    signal: AbortSignal,
-  ) => Promise<GoalReview>;
-  executeGoal?: (
-    command: GoalCommand,
-    review: GoalReview,
-  ) => Promise<GoalReceipt>;
   reviewProfile: (
     payload: ProfilePayload,
     signal: AbortSignal,
@@ -509,25 +401,6 @@ export type GoalProfileSettingsProps = {
     review: ProfileReview,
   ) => Promise<ProfileReceipt>;
 };
-
-/** The limit field: what was typed, else the default ("" = no limit). */
-function shownTurns(typed: string | null, page: GoalPage | null) {
-  return (
-    typed ?? (page?.default_max_turns ? String(page.default_max_turns) : '')
-  );
-}
-
-function validGoalPage(page: GoalPage, conversationId: string) {
-  if (
-    page.schema_version !== 1 ||
-    page.scope !== 'conversation' ||
-    page.conversation_id !== conversationId ||
-    page.items.length > 50 ||
-    page.items.some((item) => item.conversation_id !== conversationId)
-  )
-    throw Error('invalid goal page');
-  return page;
-}
 
 function validProfilePage(page: ProfilePage) {
   if (
@@ -592,17 +465,12 @@ const APPROVAL_MODES: Record<ProfileDraft['approval_mode'], string> = {
 
 export default function GoalProfileSettings(props: GoalProfileSettingsProps) {
   const {
-    conversationId,
-    profilesOnly = false,
     onStartProfileChat,
     session,
-    loadGoals,
     loadProfiles,
     loadProfile,
     loadProfileInstructions,
     searchSkills,
-    reviewGoal,
-    executeGoal,
     reviewProfile,
     executeProfile,
   } = props;
@@ -633,9 +501,8 @@ export default function GoalProfileSettings(props: GoalProfileSettingsProps) {
     );
   }, [searchingProfiles, state.profilePage]);
   const locked = !state.active || Boolean(state.busy || state.pending);
-  const loadGoalsRef = useRef(loadGoals);
   const loadProfilesRef = useRef(loadProfiles);
-  const profilesLoadKey = useRef('');
+  const profilesLoadKey = useRef(-1);
   const profileEditorRef = useRef<HTMLFieldSetElement>(null);
   const profileDetailsRef = useRef<HTMLElement>(null);
   const profileReturnFocus = useRef<HTMLElement | null>(null);
@@ -644,7 +511,6 @@ export default function GoalProfileSettings(props: GoalProfileSettingsProps) {
     undefined,
   );
   useEffect(() => () => clearTimeout(profileSearchTimer.current), []);
-  loadGoalsRef.current = loadGoals;
   loadProfilesRef.current = loadProfiles;
   useEffect(() => {
     const previous = previousProfileMode.current;
@@ -657,60 +523,14 @@ export default function GoalProfileSettings(props: GoalProfileSettingsProps) {
 
   useEffect(() => {
     const current = session.getSnapshot();
-    if (
-      !current.active ||
-      profilesOnly ||
-      current.tab !== 'goals' ||
-      current.busy ||
-      !loadGoalsRef.current ||
-      !conversationId
-    )
-      return;
-    const abort = session.beginRead();
-    session.update({ busy: 'load-goals' });
-    void loadGoalsRef.current!(
-      { conversation_id: conversationId, query: current.goalQuery },
-      abort.signal,
-    )
-      .then((page) => {
-        if (!abort.signal.aborted)
-          session.update({
-            goalPage: validGoalPage(page, conversationId),
-            busy: '',
-          });
-      })
-      .catch(() => {
-        if (!abort.signal.aborted)
-          session.update({
-            busy: '',
-            message:
-              'Conversation goals are unavailable. Refresh to try again.',
-          });
-      })
-      .finally(() => session.endRead(abort));
-  }, [conversationId, profilesOnly, session, state.goalsRefresh, state.tab]);
-
-  useEffect(() => {
-    const current = session.getSnapshot();
-    const key = `${profilesOnly}:${current.tab}:${current.profilesRefresh}`;
-    if (
-      !current.active ||
-      (!profilesOnly && current.tab !== 'profiles') ||
-      current.busy ||
-      profilesLoadKey.current === key
-    )
+    const key = current.profilesRefresh;
+    if (!current.active || current.busy || profilesLoadKey.current === key)
       return;
     profilesLoadKey.current = key;
     const abort = session.beginRead();
     session.update({ busy: 'load-profiles' });
     void loadProfilesRef
-      .current(
-        {
-          query: current.profileQuery,
-          scope: current.profileScope || undefined,
-        },
-        abort.signal,
-      )
+      .current({ query: current.profileQuery }, abort.signal)
       .then((page) => {
         if (!abort.signal.aborted)
           session.update({ profilePage: validProfilePage(page), busy: '' });
@@ -723,7 +543,7 @@ export default function GoalProfileSettings(props: GoalProfileSettingsProps) {
           });
       })
       .finally(() => session.endRead(abort));
-  }, [profilesOnly, session, state.profilesRefresh, state.tab, state.busy]);
+  }, [session, state.profilesRefresh, state.busy]);
 
   const loadMoreProfiles = async () => {
     const current = session.getSnapshot();
@@ -735,7 +555,6 @@ export default function GoalProfileSettings(props: GoalProfileSettingsProps) {
         await loadProfiles(
           {
             query: current.profileQuery,
-            scope: current.profileScope || undefined,
             cursor: current.profilePage.next_cursor,
           },
           abort.signal,
@@ -762,76 +581,6 @@ export default function GoalProfileSettings(props: GoalProfileSettingsProps) {
         session.update({
           busy: '',
           message: 'More profiles are unavailable. Try again.',
-        });
-    } finally {
-      session.endRead(abort);
-    }
-  };
-
-  const requestGoalReview = async (operation: GoalOperation) => {
-    const current = session.getSnapshot();
-    const page = current.goalPage;
-    if (
-      !page ||
-      !conversationId ||
-      !reviewGoal ||
-      locked ||
-      current.busy ||
-      current.pending
-    )
-      return;
-    const typed = shownTurns(current.maxTurns, page).trim();
-    // No number means no turn limit (B243).
-    const maxTurns = typed ? Number(typed) : null;
-    if (
-      operation === 'start' &&
-      (!current.objective.trim() ||
-        (maxTurns !== null &&
-          (!Number.isInteger(maxTurns) || maxTurns < 1 || maxTurns > 1000)))
-    ) {
-      session.update({
-        message: 'Enter a goal, and a turn limit from 1 to 1000 or none.',
-      });
-      return;
-    }
-    const payload: GoalPayload = {
-      conversation_id: conversationId,
-      goal_id: page.current_goal_id,
-      revision: page.current_revision,
-      operation,
-      objective: operation === 'start' ? current.objective.trim() : null,
-      max_turns: operation === 'start' ? maxTurns : null,
-      reason: operation === 'start' ? null : current.reason.trim(),
-    };
-    const abort = session.beginRead();
-    session.update({ busy: 'review-goal', reviewed: null, message: '' });
-    try {
-      const review = await reviewGoal(payload, abort.signal);
-      if (abort.signal.aborted) return;
-      if (
-        review.conversation_id !== payload.conversation_id ||
-        review.goal_id !== payload.goal_id ||
-        review.revision !== payload.revision ||
-        review.operation !== payload.operation
-      )
-        throw Error('goal review mismatch');
-      const attempt: GoalAttempt = {
-        kind: 'goal',
-        command: {
-          command_id: crypto.randomUUID(),
-          type: 'goal.control',
-          payload,
-        },
-        review,
-      };
-      session.update({ busy: '', reviewed: attempt, message: '' });
-      if (operation !== 'clear') void apply(attempt);
-    } catch {
-      if (!abort.signal.aborted)
-        session.update({
-          busy: '',
-          message:
-            'The goal change could not be validated. Refresh and try again.',
         });
     } finally {
       session.endRead(abort);
@@ -1016,8 +765,7 @@ export default function GoalProfileSettings(props: GoalProfileSettingsProps) {
         review.operation !== payload.operation
       )
         throw Error('profile review mismatch');
-      const attempt: ProfileAttempt = {
-        kind: 'profile',
+      const attempt: Attempt = {
         command: {
           command_id: crypto.randomUUID(),
           type: 'profile.mutate',
@@ -1050,43 +798,28 @@ export default function GoalProfileSettings(props: GoalProfileSettingsProps) {
       message: '',
     });
     try {
-      const receipt =
-        attempt.kind === 'goal'
-          ? await executeGoal!(attempt.command, attempt.review)
-          : await executeProfile(attempt.command, attempt.review);
+      const receipt = await executeProfile(attempt.command, attempt.review);
       if (!session.getSnapshot().active) return;
       if (receipt.command_id !== attempt.command.command_id) throw Error();
       if (receipt.status === 'completed') {
         session.update({
           busy: '',
           pending: null,
-          objective: attempt.kind === 'goal' ? '' : current.objective,
-          reason: attempt.kind === 'goal' ? '' : current.reason,
-          selectedProfile:
-            attempt.kind === 'profile' ? null : current.selectedProfile,
-          profileMode: attempt.kind === 'profile' ? '' : current.profileMode,
-          profileDraft:
-            attempt.kind === 'profile'
-              ? emptyProfileDraft()
-              : current.profileDraft,
-          message:
-            attempt.kind === 'goal'
-              ? 'Goal change completed.'
-              : 'Profile change completed.',
+          selectedProfile: null,
+          profileMode: '',
+          profileDraft: emptyProfileDraft(),
+          message: 'Profile change completed.',
         });
-        if (attempt.kind === 'goal') session.refreshGoals();
-        else {
-          // Created and duplicated profiles are user profiles; open their
-          // group so the new row is visible.
-          const { operation } = attempt.command.payload;
-          if (operation === 'create' || operation === 'duplicate')
-            setExpandedGroups((previous) =>
-              previous.has('My Profiles')
-                ? previous
-                : new Set([...previous, 'My Profiles']),
-            );
-          session.refreshProfiles();
-        }
+        // Created and duplicated profiles are user profiles; open their
+        // group so the new row is visible.
+        const { operation } = attempt.command.payload;
+        if (operation === 'create' || operation === 'duplicate')
+          setExpandedGroups((previous) =>
+            previous.has('My Profiles')
+              ? previous
+              : new Set([...previous, 'My Profiles']),
+          );
+        session.refreshProfiles();
       } else if (receipt.status === 'rejected') {
         session.update({
           busy: '',
@@ -1110,170 +843,9 @@ export default function GoalProfileSettings(props: GoalProfileSettingsProps) {
           ended ||
           'The original change is unconfirmed. Check it before making another change.',
       });
-      if (!ended) return;
-      if (attempt.kind === 'goal') session.refreshGoals();
-      else session.refreshProfiles();
+      if (ended) session.refreshProfiles();
     }
   };
-
-  const goals = (
-    <section aria-label="Goals" className="settings-section stack">
-      <h2>Conversation goals</h2>
-      <p>
-        Goals belong to this conversation. Starting a new one replaces its
-        current goal after review.
-      </p>
-      <Field label="Search this conversation's goals">
-        <Input
-          type="search"
-          maxLength={256}
-          value={state.goalQuery}
-          disabled={locked}
-          onChange={(event) =>
-            session.update({ goalQuery: event.target.value, reviewed: null })
-          }
-        />
-      </Field>
-      <div className="button-row">
-        <Button disabled={locked} onClick={() => session.refreshGoals()}>
-          Search goals
-        </Button>
-        <Button
-          disabled={locked || !state.goalPage?.next_cursor}
-          onClick={() => {
-            const current = session.getSnapshot();
-            if (!current.goalPage?.next_cursor || !loadGoals || !conversationId)
-              return;
-            const abort = session.beginRead();
-            session.update({ busy: 'load-goals' });
-            void loadGoals(
-              {
-                conversation_id: conversationId,
-                query: current.goalQuery,
-                cursor: current.goalPage.next_cursor,
-              },
-              abort.signal,
-            )
-              .then((page) =>
-                session.update({
-                  goalPage: validGoalPage(page, conversationId),
-                  busy: '',
-                }),
-              )
-              .catch(() =>
-                session.update({
-                  busy: '',
-                  message: 'The goal page changed. Refresh it.',
-                }),
-              )
-              .finally(() => session.endRead(abort));
-          }}
-        >
-          Next goals
-        </Button>
-      </div>
-      <fieldset disabled={locked}>
-        <legend>Start a goal</legend>
-        <Field label="Goal objective">
-          <textarea
-            maxLength={4096}
-            value={state.objective}
-            onChange={(event) =>
-              session.update({ objective: event.target.value, reviewed: null })
-            }
-          />
-        </Field>
-        <Field label="Maximum turns">
-          <Input
-            type="number"
-            min={1}
-            max={1000}
-            placeholder="No limit"
-            value={shownTurns(state.maxTurns, state.goalPage)}
-            onChange={(event) =>
-              session.update({ maxTurns: event.target.value, reviewed: null })
-            }
-          />
-        </Field>
-        <Button onClick={() => void requestGoalReview('start')}>
-          Start goal
-        </Button>
-      </fieldset>
-      <Field label="Reason for goal status change">
-        <Input
-          maxLength={1024}
-          value={state.reason}
-          disabled={locked}
-          onChange={(event) =>
-            session.update({ reason: event.target.value, reviewed: null })
-          }
-        />
-      </Field>
-      {state.goalPage && (
-        <p role="status">{state.goalPage.total} goals in this conversation.</p>
-      )}
-      <ul className="settings-results">
-        {state.goalPage?.items.map((goal) => (
-          <li className="surface" key={goal.id}>
-            <strong>{goal.objective}</strong>
-            <p>
-              {humanizeToken(goal.status)} ·{' '}
-              {goal.max_turns
-                ? `${goal.turns_used} of ${goal.max_turns} turns`
-                : `${goal.turns_used} turns`}
-            </p>
-            {goal.last_progress && <p>{goal.last_progress}</p>}
-            {goal.last_reason && <p>{goal.last_reason}</p>}
-            {goal.id === state.goalPage?.current_goal_id && (
-              <div
-                className="button-row"
-                role="group"
-                aria-label="Current goal actions"
-              >
-                {['active', 'waiting_approval'].includes(goal.status) && (
-                  <Button
-                    disabled={locked}
-                    onClick={() => void requestGoalReview('pause')}
-                  >
-                    Pause
-                  </Button>
-                )}
-                {['paused', 'blocked', 'waiting_approval'].includes(
-                  goal.status,
-                ) && (
-                  <Button
-                    disabled={locked}
-                    onClick={() => void requestGoalReview('resume')}
-                  >
-                    Resume
-                  </Button>
-                )}
-                {['active', 'paused', 'blocked', 'waiting_approval'].includes(
-                  goal.status,
-                ) && (
-                  <Button
-                    disabled={locked}
-                    onClick={() => void requestGoalReview('complete')}
-                  >
-                    Complete
-                  </Button>
-                )}
-                {goal.status !== 'cleared' && (
-                  <Button
-                    variant="danger"
-                    disabled={locked}
-                    onClick={() => void requestGoalReview('clear')}
-                  >
-                    Clear goal
-                  </Button>
-                )}
-              </div>
-            )}
-          </li>
-        ))}
-      </ul>
-    </section>
-  );
 
   const profileEditor = state.profileMode && state.profileMode !== 'view' && (
     <fieldset
@@ -1731,106 +1303,49 @@ export default function GoalProfileSettings(props: GoalProfileSettingsProps) {
       message: '',
     });
   };
-  // The Agent profiles dialog (profilesOnly) holds the library directly,
-  // with no card inside the dialog.
-  const sectionClass = profilesOnly ? 'stack' : 'settings-section stack';
+  // The library sits directly in its dialog, with no card inside it.
   const profiles = (
-    <section aria-label="Agents" className={sectionClass}>
-      {!profilesOnly && (
-        <>
-          <h2>Agent Profiles</h2>
-          <p>
-            Reusable profiles are global. Saved instructions load only when you
-            choose Show instructions.
-          </p>
-        </>
-      )}
-      {profilesOnly ? (
-        <div className="profile-library-toolbar settings-list-toolbar">
-          <label className="settings-inline-search">
-            <span className="visually-hidden">Search profiles</span>
-            <Search size={14} aria-hidden />
-            <Input
-              type="search"
-              maxLength={256}
-              placeholder="Search profiles"
-              value={state.profileQuery}
-              disabled={locked}
-              onChange={(event) => {
-                session.update({
-                  profileQuery: event.target.value,
-                  reviewed: null,
-                });
-                clearTimeout(profileSearchTimer.current);
-                profileSearchTimer.current = setTimeout(
-                  () => session.refreshProfiles(),
-                  350,
-                );
-              }}
-              onKeyDown={(event) => {
-                if (event.key !== 'Enter') return;
-                event.preventDefault();
-                clearTimeout(profileSearchTimer.current);
-                session.refreshProfiles();
-              }}
-            />
-          </label>
-          <IconButton
-            label="Refresh profiles"
+    <section aria-label="Agents" className="stack">
+      <div className="profile-library-toolbar settings-list-toolbar">
+        <label className="settings-inline-search">
+          <span className="visually-hidden">Search profiles</span>
+          <Search size={14} aria-hidden />
+          <Input
+            type="search"
+            maxLength={256}
+            placeholder="Search profiles"
+            value={state.profileQuery}
             disabled={locked}
-            onClick={() => session.refreshProfiles()}
-          >
-            <RefreshCw size={16} aria-hidden />
-          </IconButton>
-          <Button variant="primary" disabled={locked} onClick={beginCreate}>
-            Create profile
-          </Button>
-        </div>
-      ) : (
-        <div className="field-row">
-          <Field label="Search profiles">
-            <Input
-              type="search"
-              maxLength={256}
-              value={state.profileQuery}
-              disabled={locked}
-              onChange={(event) =>
-                session.update({
-                  profileQuery: event.target.value,
-                  reviewed: null,
-                })
-              }
-            />
-          </Field>
-          <Field label="Profile scope">
-            <Select
-              value={state.profileScope}
-              disabled={locked}
-              onChange={(event) =>
-                session.update({
-                  profileScope: event.target.value as State['profileScope'],
-                  reviewed: null,
-                })
-              }
-            >
-              <option value="">All scopes</option>
-              {['system', 'user', 'workspace', 'plugin', 'imported'].map(
-                (item) => (
-                  <option value={item} key={item}>
-                    {item}
-                  </option>
-                ),
-              )}
-            </Select>
-          </Field>
-          <Button disabled={locked} onClick={() => session.refreshProfiles()}>
-            Search profiles
-          </Button>
-          <Button disabled={locked} onClick={beginCreate}>
-            Create profile
-          </Button>
-        </div>
-      )}
+            onChange={(event) => {
+              session.update({
+                profileQuery: event.target.value,
+                reviewed: null,
+              });
+              clearTimeout(profileSearchTimer.current);
+              profileSearchTimer.current = setTimeout(
+                () => session.refreshProfiles(),
+                350,
+              );
+            }}
+            onKeyDown={(event) => {
+              if (event.key !== 'Enter') return;
+              event.preventDefault();
+              clearTimeout(profileSearchTimer.current);
+              session.refreshProfiles();
+            }}
+          />
+        </label>
+        <IconButton
+          label="Refresh profiles"
+          disabled={locked}
+          onClick={() => session.refreshProfiles()}
+        >
+          <RefreshCw size={16} aria-hidden />
+        </IconButton>
+        <Button variant="primary" disabled={locked} onClick={beginCreate}>
+          Create profile
+        </Button>
+      </div>
       {state.profilePage && (
         <p role="status">
           {state.profilePage.total}{' '}
@@ -1887,39 +1402,18 @@ export default function GoalProfileSettings(props: GoalProfileSettingsProps) {
   );
 
   return (
-    <section aria-label="Goals and agents" className={sectionClass}>
-      {profilesOnly ? (
-        profiles
-      ) : (
-        <Tabs
-          label="Goal and profile settings"
-          value={state.tab}
-          onChange={(value) =>
-            session.update({
-              tab: value as State['tab'],
-              reviewed: null,
-              message: '',
-            })
-          }
-          items={[
-            { id: 'goals', label: 'Goals', content: goals },
-            { id: 'profiles', label: 'Agents', content: profiles },
-          ]}
-        />
-      )}
+    <section aria-label="Goals and agents" className="stack">
+      {profiles}
       {state.reviewed && (
         <section
           aria-label="Goal or profile change review"
           className="surface settings-profile-confirm"
         >
           <h3>
-            {state.reviewed.kind === 'profile' && state.selectedProfile
+            {state.selectedProfile
               ? `Delete “${state.selectedProfile.display_name}”?`
               : 'Confirm removal'}
           </h3>
-          {state.reviewed.kind === 'goal' && (
-            <p>Goal action: {state.reviewed.review.operation}.</p>
-          )}
           {state.reviewed.review.disclosures.map((item) => (
             <p key={item}>{item}</p>
           ))}
@@ -1935,7 +1429,7 @@ export default function GoalProfileSettings(props: GoalProfileSettingsProps) {
               disabled={locked}
               onClick={() => session.update({ reviewed: null, message: '' })}
             >
-              {state.reviewed.kind === 'profile' ? 'Keep profile' : 'Keep goal'}
+              Keep profile
             </Button>
           </div>
         </section>

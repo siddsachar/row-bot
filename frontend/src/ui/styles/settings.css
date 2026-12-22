@@ -3039,7 +3039,6 @@
   }
   .settings-page-content .settings-plugin-details > summary,
   .settings-page-content .settings-supplemental-disclosure > summary,
-  .settings-page-content .context-goal-history > summary,
   .settings-page-content .settings-tool-detail > summary {
     min-height: 44px;
   }

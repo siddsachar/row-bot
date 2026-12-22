@@ -84,7 +84,7 @@ export function FullAutonomyNotice() {
           Screen and camera captures, and reading Row-Bot&rsquo;s own data when
           that setting is on
         </li>
-        <li>Pauses in workflows and goals that run while you&rsquo;re away</li>
+        <li>Pauses in workflows and Keep going runs while you&rsquo;re away</li>
       </ul>
       <p>What stays in place:</p>
       <ul>

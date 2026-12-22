@@ -1019,11 +1019,14 @@ export class HttpTransport implements ClientTransport {
       signal,
     );
   }
-  accountAuth(account: 'google' | 'x' | 'microsoft', signal?: AbortSignal) {
+  accountAuth(
+    account: 'google' | 'x' | 'microsoft' | 'github',
+    signal?: AbortSignal,
+  ) {
     return wire.getAccountAuth(this.base, this.session(), account, signal);
   }
   accountAuthCommand(
-    account: 'google' | 'x' | 'microsoft',
+    account: 'google' | 'x' | 'microsoft' | 'github',
     command: wire.AccountAuthCommand,
     signal?: AbortSignal,
   ) {
@@ -1036,7 +1039,7 @@ export class HttpTransport implements ClientTransport {
     );
   }
   accountAuthReceipt(
-    account: 'google' | 'x' | 'microsoft',
+    account: 'google' | 'x' | 'microsoft' | 'github',
     commandId: string,
     signal?: AbortSignal,
   ) {
@@ -1049,7 +1052,7 @@ export class HttpTransport implements ClientTransport {
     );
   }
   cancelAccountAuth(
-    account: 'google' | 'x' | 'microsoft',
+    account: 'google' | 'x' | 'microsoft' | 'github',
     commandId: string,
     signal?: AbortSignal,
   ) {

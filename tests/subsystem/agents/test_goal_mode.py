@@ -36,9 +36,10 @@ def test_goal_slash_lifecycle_and_channel_scope(tmp_path, reload_for_data_dir):
 
     specs = {spec.id: spec for spec in slash_commands.get_command_specs(include_skills=False)}
     assert specs["goal"].handler_key == "goal"
+    assert (specs["goal"].slash, specs["goal"].aliases) == ("/keepgoing", ("/goal",))
 
     response = commands.dispatch("sms", "/goal ship a small feature", thread_id=thread_id)
-    assert response and "Goal started" in response
+    assert response and "Keeping going" in response
     goal = goals.get_current_goal(thread_id)
     assert goal is not None
     assert goal["status"] == "active"
@@ -56,11 +57,11 @@ def test_goal_slash_lifecycle_and_channel_scope(tmp_path, reload_for_data_dir):
     assert channel_status and "ship a small feature" in channel_status
 
     paused = commands.dispatch("sms", "/goal pause", thread_id=thread_id)
-    assert paused and "Goal paused" in paused
+    assert paused and "Paused" in paused
     assert goals.get_current_goal(thread_id)["status"] == "paused"
 
     resumed = commands.dispatch("sms", "/goal resume", thread_id=thread_id)
-    assert resumed and "Goal resumed" in resumed
+    assert resumed and "Keeping going" in resumed
     assert goals.get_current_goal(thread_id)["status"] == "active"
 
     goals.set_goal_status(
@@ -70,17 +71,22 @@ def test_goal_slash_lifecycle_and_channel_scope(tmp_path, reload_for_data_dir):
         verdict="paused",
     )
     resumed_from_approval = commands.dispatch("sms", "/goal resume", thread_id=thread_id)
-    assert resumed_from_approval and "Goal resumed" in resumed_from_approval
+    assert resumed_from_approval and "Keeping going" in resumed_from_approval
     assert goals.get_current_goal(thread_id)["status"] == "active"
 
     completed = commands.dispatch("sms", "/goal done tested", thread_id=thread_id)
-    assert completed and "marked complete" in completed.lower()
+    assert completed and "marked done" in completed.lower()
     assert goals.get_current_goal(thread_id, include_terminal=True)["status"] == "completed"
-    assert commands.dispatch("sms", "/goal resume", thread_id=thread_id) == "No paused goal to resume."
+    assert commands.dispatch("sms", "/goal resume", thread_id=thread_id) == "Nothing here is paused."
 
     cleared = commands.dispatch("sms", "/goal clear", thread_id=thread_id)
-    assert cleared and "Goal cleared" in cleared
+    assert cleared and "Stopped" in cleared
     assert goals.get_current_goal(thread_id, include_terminal=True) is None
+
+    started = commands.dispatch("sms", "/keepgoing tidy the notes", thread_id=thread_id)
+    assert started and "Keeping going" in started
+    assert goals.get_current_goal(thread_id)["objective"] == "tidy the notes"
+    assert "tidy the notes" in commands.dispatch("sms", "/keepgoing status", thread_id=thread_id)
 
 
 def test_goal_tool_registers_and_updates_current_goal(tmp_path, reload_for_data_dir):
@@ -398,26 +404,120 @@ def test_goal_continuation_is_posted_to_shared_parent_runner(tmp_path, monkeypat
     assert captured[0]["event_payload"]["goal_id"] == goal["id"]
 
 
-def test_saved_goals_keep_their_turn_limits_after_the_upgrade(tmp_path, reload_for_data_dir):
-    """B243 changes the default, never a goal someone already started."""
-    data_dir = tmp_path / "data"
-    data_dir.mkdir()
-    modules = ("row_bot.tasks", "row_bot.agent_runs", "row_bot.goals")
-    _tasks, _runs, goals = reload_for_data_dir(data_dir, *modules)
-    saved = goals.start_goal("thread", "Saved with a count", max_turns=3)
+def _leave_limits(goals, goal_id: str, *, max_turns: int = 0, max_minutes: int = 0, turns_used: int = 0) -> None:
+    """The row as a build with limits left it."""
+    conn = goals._get_conn()
+    try:
+        conn.execute("UPDATE thread_goals SET max_turns = ?, max_minutes = ?, turns_used = ? WHERE id = ?",
+                     (max_turns, max_minutes, turns_used, goal_id))
+        conn.commit()
+    finally:
+        conn.close()
 
-    def keep_going(_goal, _context):
-        return {"verdict": "continue", "reason": "More to do."}
 
-    for turn in range(2):
-        goals.after_turn(thread_id="thread", turn_id=f"turn-{turn}", verifier=keep_going)
+def _stored_limits(goals, goal_id: str) -> tuple[int, int]:
+    """The columns themselves, which a 5.5.x build reads after a rollback: 0 means no limit there too."""
+    conn = goals._get_conn()
+    try:
+        return tuple(conn.execute("SELECT max_turns, max_minutes FROM thread_goals WHERE id = ?",
+                                  (goal_id,)).fetchone())
+    finally:
+        conn.close()
 
-    # The next version starts with the same data folder.
-    _tasks, _runs, goals = reload_for_data_dir(data_dir, *modules)
-    assert goals.get_goal(saved["id"])["max_turns"] == 3
-    decision = goals.after_turn(thread_id="thread", turn_id="turn-2", verifier=keep_going)
-    assert (decision.status, decision.goal["turns_used"]) == ("paused", 3)
-    assert goals.start_goal("other", "Started after the upgrade")["max_turns"] == 0
+
+def test_unfinished_goals_from_an_earlier_build_lose_their_limits_once(tmp_path, reload_for_data_dir):
+    goals = goal_modules(tmp_path, reload_for_data_dir)
+    active = goals.start_goal("active", "Tidy the photo library")
+    _leave_limits(goals, active["id"], max_turns=30, max_minutes=480, turns_used=4)
+    at_limit = goals.start_goal("at-limit", "Write the release notes")
+    goals.set_goal_status(at_limit["id"], "paused", reason="Reached its limit of 3 turns. Resume to keep going.")
+    _leave_limits(goals, at_limit["id"], max_turns=3, turns_used=3)
+    waiting = goals.start_goal("waiting", "Send the invoice")
+    goals.set_goal_status(waiting["id"], "waiting_approval", reason="Waiting for approval.")
+    _leave_limits(goals, waiting["id"], max_minutes=60)
+    stuck = goals.start_goal("stuck", "Deploy")
+    goals.block_goal("stuck", reason="Needs the deploy key.")
+    _leave_limits(goals, stuck["id"], max_turns=10)
+    done = goals.start_goal("done", "Plan the trip")
+    goals.complete_goal("done")
+    _leave_limits(goals, done["id"], max_turns=5, max_minutes=60, turns_used=5)
+    finished = goals.get_goal(done["id"])
+
+    goals.settle_interrupted_goals()
+
+    unfinished = (active, at_limit, waiting, stuck)
+    for goal in unfinished:
+        assert _stored_limits(goals, goal["id"]) == (0, 0)
+        # The note is added to the reason, never over it: why it waits or needs the person stays.
+        assert goals.get_goal(goal["id"])["last_reason"].endswith("Now keeps going until done; no turn or time limit.")
+    assert goals.get_goal(stuck["id"])["last_reason"].startswith("Needs the deploy key.")
+    assert goals.get_goal(waiting["id"])["last_reason"].startswith("Waiting for approval.")
+    assert goals.get_goal(at_limit["id"])["status"] == "paused"
+    assert goals.get_goal(waiting["id"])["status"] == "waiting_approval"
+    assert goals.get_goal(stuck["id"])["status"] == "blocked"
+    assert goals.get_goal(done["id"]) == finished
+    assert _stored_limits(goals, done["id"]) == (5, 60)
+
+    after = [goals.get_goal(goal["id"]) for goal in unfinished]
+    assert goals.drop_goal_limits() == 0
+    goals.settle_interrupted_goals()
+    assert [goals.get_goal(goal["id"]) for goal in unfinished] == after
+
+    goals.resume_goal("at-limit")
+    assert judge(goals, "at-limit", 1, progress="progress", reason="Drafted more.").should_continue
+
+
+def test_dropping_limits_leaves_an_active_goal_working(tmp_path, reload_for_data_dir):
+    goals = goal_modules(tmp_path, reload_for_data_dir)
+    goal = goals.start_goal("thread", "Tidy the photo library")
+    _leave_limits(goals, goal["id"], max_turns=2, turns_used=2)
+
+    assert goals.drop_goal_limits() == 1
+
+    current = goals.get_goal(goal["id"])
+    assert (current["status"], current["revision"]) == ("active", goal["revision"] + 1)
+    assert judge(goals, "thread", 1, progress="progress", reason="More sorted.").should_continue
+
+
+def test_a_goal_runs_past_many_turns_and_days_until_it_is_done(tmp_path, reload_for_data_dir, monkeypatch):
+    """5.6 K1: no turn or time limit; only done, a stop or being stuck ends it."""
+    from datetime import datetime, timedelta
+
+    goals = goal_modules(tmp_path, reload_for_data_dir)
+    start = datetime(2026, 9, 30, 22, 0)
+    clock = {"now": start}
+    monkeypatch.setattr(goals, "_now", lambda: clock["now"].isoformat())
+    goal = goals.start_goal("thread", "Research the archive")
+
+    for turn in range(1, 13):
+        clock["now"] = start + timedelta(days=turn)
+        assert judge(goals, "thread", turn, progress="progress", reason="Found more.").should_continue
+    assert not judge(goals, "thread", 13, progress="done", reason="The archive is covered.").should_continue
+
+    latest = goals.get_goal(goal["id"])
+    assert (latest["status"], latest["turns_used"]) == ("completed", 13)
+
+
+def test_goal_update_drafts_what_done_means_only_while_the_goal_has_none(tmp_path, monkeypatch, reload_for_data_dir):
+    threads, _agent_runs, goals, _slash, _commands, goal_tool = _fresh_goal_modules(tmp_path, reload_for_data_dir)
+    drafted, worded = threads.create_thread("Drafted"), threads.create_thread("Worded")
+    bare = goals.start_goal(drafted, "Fix the docs links")
+    own = goals.start_goal(worded, "Fix the docs links", done_means="Done when every link opens.")
+    assert "`done_means`" in goals.build_initial_goal_prompt(bare)
+    assert "`done_means`" not in goals.build_initial_goal_prompt(own)
+    tools = {tool.name: tool for tool in goal_tool.GoalTool().as_langchain_tools()}
+    here = {"thread_id": drafted}
+    monkeypatch.setattr(goal_tool, "_runtime_context", lambda: here)
+
+    tools["goal_update"].invoke({"done_means": "Done when the link check\n  passes."})
+    tools["goal_update"].invoke({"done_means": "Done when I say so."})
+    here["thread_id"] = worded
+    tools["goal_update"].invoke({"done_means": "Done when most links open.", "progress": "Started."})
+
+    assert goals.get_goal(bare["id"])["done_means"] == "Done when the link check passes."
+    assert goals.get_goal(own["id"])["done_means"] == "Done when every link opens."
+    assert goals.get_goal(own["id"])["last_progress"] == "Started."
+    assert "Done when the link check passes." in goals.build_continuation_prompt(goals.get_goal(bare["id"]))
 
 
 def test_two_turns_without_progress_pause_the_goal_with_the_reason(tmp_path, reload_for_data_dir):
@@ -472,33 +572,6 @@ def test_the_verifier_judgement_done_or_blocked_ends_the_goal(tmp_path, reload_f
     judge(goals, "other", 1, progress="blocked", reason="Needs the deploy key.")
     assert (goals.get_goal(blocked["id"])["status"], goals.get_goal(blocked["id"])["last_reason"]) == (
         "blocked", "Needs the deploy key.")
-
-
-def test_a_time_limit_pauses_the_goal_and_resume_gives_another_window(tmp_path, reload_for_data_dir, monkeypatch):
-    """B244: optional time limit ("up to 8 hours"), checked between turns."""
-    from datetime import datetime, timedelta
-
-    goals = goal_modules(tmp_path, reload_for_data_dir)
-    start = datetime(2026, 9, 30, 22, 0)
-    clock = {"now": start}
-    monkeypatch.setattr(goals, "_now", lambda: clock["now"].isoformat())
-    goal = goals.start_goal("thread", "Research overnight", max_minutes=480)
-    keep_going = {"progress": "progress", "reason": "Found more."}
-
-    clock["now"] = start + timedelta(hours=7, minutes=59)
-    assert judge(goals, "thread", 1, **keep_going).should_continue
-    clock["now"] = start + timedelta(hours=8, minutes=1)
-    assert not judge(goals, "thread", 2, **keep_going).should_continue
-    paused = goals.get_goal(goal["id"])
-    assert (paused["status"], paused["last_reason"]) == (
-        "paused", "Reached its time limit of 8 hours. Resume to keep going.")
-
-    clock["now"] = start + timedelta(hours=9)
-    goals.resume_goal("thread")
-    clock["now"] = start + timedelta(hours=16, minutes=59)
-    assert judge(goals, "thread", 3, **keep_going).should_continue
-    clock["now"] = start + timedelta(hours=17, minutes=1)
-    assert not judge(goals, "thread", 4, **keep_going).should_continue
 
 
 @pytest.mark.parametrize("verdict", ["paused", "waiting_user", "needs_user"])

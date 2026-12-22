@@ -845,7 +845,9 @@ it('lists a goal waiting for your answer in Needs you', async () => {
     ],
   });
   const needs = await screen.findByRole('list', { name: 'Needs you' });
-  expect(within(needs).getByText('Goal waiting for your answer')).toBeVisible();
+  expect(
+    within(needs).getByText('Keep going is waiting for your answer'),
+  ).toBeVisible();
   expect(buttonNames('Needs you')).toEqual([
     'Answer the goal in Autumn launch',
   ]);

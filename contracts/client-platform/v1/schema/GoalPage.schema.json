@@ -121,6 +121,39 @@
       "title": "GoalCheckResult",
       "type": "object"
     },
+    "GoalSpend": {
+      "additionalProperties": false,
+      "description": "What a Keep going run has cost since it started: free on this computer, a plan's allowance, or an\napproximate price where the provider or catalog gives one (``None`` when unknown).",
+      "properties": {
+        "billing": {
+          "enum": [
+            "local",
+            "plan",
+            "paid"
+          ],
+          "title": "Billing",
+          "type": "string"
+        },
+        "cost_usd": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Cost Usd"
+        }
+      },
+      "required": [
+        "billing"
+      ],
+      "title": "GoalSpend",
+      "type": "object"
+    },
     "GoalSummary": {
       "additionalProperties": false,
       "properties": {
@@ -166,6 +199,12 @@
           "title": "Evidence",
           "type": "array"
         },
+        "finished_at": {
+          "default": "",
+          "maxLength": 64,
+          "title": "Finished At",
+          "type": "string"
+        },
         "id": {
           "maxLength": 128,
           "minLength": 1,
@@ -181,18 +220,6 @@
           "maxLength": 2049,
           "title": "Last Reason",
           "type": "string"
-        },
-        "max_minutes": {
-          "maximum": 10080,
-          "minimum": 0,
-          "title": "Max Minutes",
-          "type": "integer"
-        },
-        "max_turns": {
-          "maximum": 1000,
-          "minimum": 0,
-          "title": "Max Turns",
-          "type": "integer"
         },
         "objective": {
           "maxLength": 4096,
@@ -240,11 +267,6 @@
           "minimum": 0,
           "title": "Turns Used",
           "type": "integer"
-        },
-        "window_started_at": {
-          "maxLength": 64,
-          "title": "Window Started At",
-          "type": "string"
         }
       },
       "required": [
@@ -255,12 +277,9 @@
         "status",
         "revision",
         "turns_used",
-        "max_turns",
         "token_budget",
         "tokens_used",
         "started_at",
-        "window_started_at",
-        "max_minutes",
         "last_progress",
         "last_reason",
         "evidence",
@@ -301,12 +320,6 @@
       "title": "Current Revision",
       "type": "string"
     },
-    "default_max_turns": {
-      "maximum": 1000,
-      "minimum": 0,
-      "title": "Default Max Turns",
-      "type": "integer"
-    },
     "items": {
       "items": {
         "$ref": "#/$defs/GoalSummary"
@@ -342,6 +355,17 @@
       "title": "Scope",
       "type": "string"
     },
+    "spend": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/GoalSpend"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
     "total": {
       "maximum": 500,
       "minimum": 0,
@@ -359,7 +383,6 @@
     "items",
     "total",
     "next_cursor",
-    "default_max_turns",
     "check_place"
   ],
   "title": "GoalPage",

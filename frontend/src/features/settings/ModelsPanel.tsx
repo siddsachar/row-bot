@@ -95,14 +95,9 @@ const agentFields: {
     label: 'Stop a helper after (seconds)',
     help: '0 means no limit. Time waiting in line doesn’t count.',
   },
-  {
-    key: 'goal_max_turns',
-    label: 'Most rounds for a goal',
-    help: '0 means no limit. New goals start with this; each goal can change it.',
-  },
 ];
 /** Fields where 0 switches the limit off. */
-const ZERO_OFF = new Set(['child_timeout_seconds', 'goal_max_turns']);
+const ZERO_OFF = new Set(['child_timeout_seconds']);
 /** The smallest reading limit the server accepts. */
 const MIN_CONTEXT = 16384;
 const media: {
@@ -1000,7 +995,7 @@ export default function ModelsPanel({
                     <Input
                       type="number"
                       min={ZERO_OFF.has(key) ? 0 : 1}
-                      max={key === 'goal_max_turns' ? 1000 : 1000000}
+                      max={1000000}
                       step={1}
                       value={agentDraft[key] ?? ''}
                       onChange={(event) =>

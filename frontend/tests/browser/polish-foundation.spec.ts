@@ -288,20 +288,24 @@ test('the context rail hides empty sections and keeps Connected quiet (B7)', asy
   const rail = page.getByRole('complementary', {
     name: 'Conversation details',
   });
+  // Details with nothing in them stay out of a wide chat; the header's
+  // toggle still opens them (5.6 K1).
+  const toggle = page.locator('[data-context-toggle]');
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  await expect(rail).toBeHidden();
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
   await expect(rail).toBeVisible();
   await expect(rail.getByRole('heading', { name: 'Working on' })).toHaveCount(
     0,
   );
   await expect(rail.locator('summary', { hasText: 'Agents' })).toBeHidden();
-  // No Utilities (B223): Find and the terminal live in the header. Without a
-  // goal there is no Goal row, only a small Set a goal.
+  // No Utilities (B223): Find and the terminal live in the header. Keep going
+  // lives above the composer, not here (5.6 K1).
   await expect(rail.locator('summary', { hasText: 'Utilities' })).toHaveCount(
     0,
   );
   await expect(rail.locator('summary', { hasText: 'Goal' })).toHaveCount(0);
-  await expect(
-    rail.getByRole('button', { name: 'Set a goal', exact: true }),
-  ).toBeVisible();
   const status = page.locator('.connection-status.connected');
   await expect(status).toHaveText('Connected');
   expect(

@@ -130,7 +130,7 @@ function mount(
         account: 'microsoft',
         action: 'start',
         phase: 'cancelled',
-        message: 'Authentication cancelled.',
+        message: 'Sign-in stopped.',
         snapshot: snapshot(),
       }),
     ),

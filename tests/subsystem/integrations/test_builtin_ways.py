@@ -70,6 +70,29 @@ def test_github_is_an_app_to_connect_until_someone_signs_in(owners, monkeypatch,
         assert settings_snapshot._github_state() != "not_configured"
 
 
+def test_githubs_page_offers_sign_in_with_github_and_names_who_signed_in(owners, monkeypatch):
+    """GH1: with Row-Bot's own GitHub app the one step is GitHub's sign-in, so the page's button says so; once
+    signed in, the page names the account. No app registered: the plain "Set up" that opens the setup guide."""
+    from row_bot import github_sign_in
+
+    monkeypatch.setattr(github_sign_in, "ROW_BOT_CLIENT_ID", "Ov23liRowBotTest0000")
+    row = builtin.read("builtin:account:github")
+    assert (row["next_action"]["label"], row["account_label"]) == ("Sign in with GitHub", "")
+    monkeypatch.setattr(github_account, "shared_github_status",
+                        lambda: github_account.GitHubAccountStatus(connected=True, state="connected",
+                                                                   source="github_sign_in"))
+    monkeypatch.setattr(github_sign_in, "login", lambda: "octocat")
+    row = builtin.read("builtin:account:github")
+    assert (row["lifecycle"], row["account_label"]) == ("installed", "octocat")
+    monkeypatch.setattr(github_account, "shared_github_status",  # Signed in with the GitHub CLI: no name to show.
+                        lambda: github_account.GitHubAccountStatus(connected=True, state="connected",
+                                                                   source="github_cli"))
+    assert builtin.read("builtin:account:github")["account_label"] == ""
+    monkeypatch.setattr(github_sign_in, "ROW_BOT_CLIENT_ID", "")
+    monkeypatch.setattr(github_account, "shared_github_status", lambda: SimpleNamespace(state="not_configured"))
+    assert builtin.read("builtin:account:github")["next_action"]["label"] != "Sign in with GitHub"
+
+
 def test_outlook_with_only_row_bots_app_is_an_app_to_connect_until_someone_signs_in(owners, monkeypatch):
     """O1: Row-Bot's own Microsoft app is built in, so everyone's Outlook reads "not signed in". Until the person
     signs in, or saves their own app, it is an app to connect: not one of theirs, and not one they turned off."""
@@ -315,7 +338,7 @@ def test_a_lookup_without_the_github_cli_never_makes_the_next_one_ask_it_again(m
 
 def test_an_apps_card_opens_its_recommended_way_built_in_first_when_recommended(owners, tmp_path, monkeypatch):
     """One card per app, opening the way the app recommends: Tavily's is Row-Bot's own web search
-    (a key tool), GitHub's is GitHub's hosted server; the others are on the app's page."""
+    (a key tool), GitHub's is Row-Bot's own sign-in (GH1); the others are on the app's page."""
     monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path))
     builtin.rows()  # The snapshot exists, as after start-up.
     page = api.read_items(owner_id="owner", scope="catalog", kind="app", query="tavily", limit=50)
@@ -329,4 +352,4 @@ def test_an_apps_card_opens_its_recommended_way_built_in_first_when_recommended(
     assert detail["about"]["ways"][0]["id"] == "builtin:tool:web_search" and detail["about"]["ways"][0]["recommended"]
     page = api.read_items(owner_id="owner", scope="catalog", kind="app", query="github", limit=50)
     github = next(item for item in page["items"] if (item["app"] or {}).get("id") == "github")
-    assert github["id"] == "mcp:curated:github-hosted" and github["verified"]
+    assert (github["id"], github["method"]) == ("builtin:account:github", "built_in")

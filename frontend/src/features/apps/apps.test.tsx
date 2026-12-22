@@ -486,7 +486,7 @@ it('loads every icon on screen in one local request, and draws letters itself', 
   expect(document.querySelectorAll('.app-icon img[data-mono]')).toHaveLength(1);
 });
 
-it("lists an app's other ways to connect, recommended first", async () => {
+it("folds an app's other ways to connect away, each opening its own page", async () => {
   const value = detail();
   value.about.ways = [
     {
@@ -511,13 +511,16 @@ it("lists an app's other ways to connect, recommended first", async () => {
   show('/settings/apps/item?id=mcp:curated:notion', {
     integrationDetail: vi.fn(async () => value),
   });
-  const group = (
-    await screen.findByRole('heading', { name: 'Ways to connect' })
-  ).closest('section') as HTMLElement;
-  expect(within(group).getByText('This one')).toBeVisible();
-  expect(within(group).getByText(/Recommended/)).toBeVisible();
+  // The way you're on is the page itself: only the others are listed, folded away.
+  const others = (await screen.findByText('Other ways to connect')).closest(
+    'details',
+  ) as HTMLElement;
+  expect(others).not.toHaveAttribute('open');
+  fireEvent.click(screen.getByText('Other ways to connect'));
+  expect(within(others).queryByText(/Notion MCP/)).toBeNull();
+  expect(screen.queryByText('This one')).toBeNull();
   expect(
-    within(group).getByRole('link', { name: /notion-mcp-server/ }),
+    within(others).getByRole('link', { name: /notion-mcp-server/ }),
   ).toHaveAttribute(
     'href',
     expect.stringContaining(
@@ -2083,7 +2086,7 @@ it('folds ready built-in skills into one row after your own, and keeps one needi
   ).toBeInTheDocument();
 });
 
-it('names a built-in way as itself, not as the app it is one way to', async () => {
+it('opens a built-in account as its app, signed in, with no Built in chip', async () => {
   const account = entry({
     id: 'builtin:account:github',
     kind: 'builtin',
@@ -2105,6 +2108,7 @@ it('names a built-in way as itself, not as the app it is one way to', async () =
     enabled: true,
     lifecycle: 'installed',
     readiness: 'ready',
+    account_label: 'octocat',
     next_action: { kind: 'none', label: '' },
   });
   show('/settings/apps/item?id=builtin%3Aaccount%3Agithub', {
@@ -2112,17 +2116,19 @@ it('names a built-in way as itself, not as the app it is one way to', async () =
       detail({ entry: account, plan: null }),
     ),
   });
-  expect(
-    await screen.findByRole('heading', { name: 'GitHub account' }),
-  ).toBeVisible();
+  expect(await screen.findByRole('heading', { name: 'GitHub' })).toBeVisible();
+  expect(screen.queryByText('Built in')).toBeNull();
   expect(
     screen.getByText('Lets Row-Bot work with GitHub for skills and Developer.'),
   ).toBeVisible();
   expect(
     screen.getByText(
-      'Part of Row-Bot: it works through your own GitHub sign-in or key.',
+      'Part of Row-Bot: it works through your GitHub sign-in, the GitHub CLI or a token.',
     ),
   ).toBeVisible();
+  // An account says whether you're signed in: "Ready" would say neither.
+  expect(screen.getByText('Signed in as octocat')).toBeVisible();
+  expect(screen.queryByText('Ready')).toBeNull();
   expect(screen.queryByRole('button', { name: 'Try it' })).toBeNull();
 });
 
@@ -2434,17 +2440,17 @@ it("lists on an app's page the skills made for it, and which of its ways are you
     within(skills).getByRole('link', { name: /^Fix failing CI/ }),
   ).toHaveAttribute('href', expect.stringContaining('/settings/skills/item'));
   expect(within(skills).queryByRole('link', { name: /^Meeting/ })).toBeNull();
+  fireEvent.click(screen.getByText('Other ways to connect'));
   const ways = screen
-    .getByRole('heading', { name: 'Ways to connect' })
-    .closest('section') as HTMLElement;
+    .getByText('Other ways to connect')
+    .closest('details') as HTMLElement;
   await waitFor(() =>
     expect(
       within(ways).getByRole('link', { name: /GitHub MCP.*Key needed/ }),
     ).toBeVisible(),
   );
-  // This way's own status is the heading's, said once.
-  expect(within(ways).queryAllByText('Ready')).toHaveLength(0);
-  expect(within(ways).getByText('This one')).toBeVisible();
+  // This way is the page itself, so it isn't listed again.
+  expect(within(ways).queryByText(/GitHub account/)).toBeNull();
 });
 
 it.each([

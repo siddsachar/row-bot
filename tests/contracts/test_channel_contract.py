@@ -63,6 +63,7 @@ def test_generic_new_moves_a_chat_only_through_its_adapters_hook() -> None:
     assert custom == "Reply in this thread."
     assert moved == ["chat"]
     assert "`/new`" in commands.cmd_help("Fake Channel")
+    assert "`/keepgoing`" in commands.cmd_help("Fake Channel")
 
 
 def test_channel_base_thread_id_contract() -> None:
