@@ -13,6 +13,18 @@ export type GuideStep = {
   slackApp?: true;
   /** The field whose saved value Row-Bot builds this step's link from (Discord's invite, S2). */
   linkFrom?: string;
+  /**
+   * The fields whose saved values make the service offer this step's field
+   * to pick from (SMS1: the SID and token list the Twilio account's numbers),
+   * and the button that saves them.
+   */
+  choicesFrom?: { fields: string[]; label: string };
+  /**
+   * This step's field says who the person is, and pairing is folded under it
+   * as the other way (SMS: their own number, or a code texted from their
+   * phone), instead of being a step of its own.
+   */
+  pairInstead?: { summary: string; text: string };
 };
 
 /** The bot scopes Slack's runtime needs, and the two that let it follow a thread without a mention. */
@@ -132,12 +144,20 @@ export const CHANNEL_GUIDES: Record<string, GuideStep[]> = {
     },
     { text: 'Paste the auth token.', field: 'auth_token' },
     {
-      text: 'Paste the Twilio phone number Row-Bot answers on (+15551234567).',
+      text: 'Choose the Twilio number Row-Bot answers on. Once the SID and token are saved, Row-Bot lists your account’s numbers.',
       field: 'phone_number',
+      choicesFrom: {
+        fields: ['account_sid', 'auth_token'],
+        label: 'Find my Twilio numbers',
+      },
     },
     {
       text: 'Paste your own phone number so Row-Bot answers you.',
       field: 'user_phone',
+      pairInstead: {
+        summary: 'Or pair from your phone instead',
+        text: 'Get a code and text it to your Twilio number from your phone.',
+      },
     },
   ],
   whatsapp: [
