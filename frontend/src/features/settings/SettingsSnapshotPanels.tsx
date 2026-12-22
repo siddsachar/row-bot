@@ -6003,12 +6003,18 @@ function GoogleAccountList({
             )
               .map(({ name }) => name)
               .join(', ');
+            // The header already says Connected: a row shows a state only when it needs something.
+            const state = accountState([row.state]);
             return (
               <EntityRow
                 key={row.id || 'default'}
                 title={address}
                 icon={<Mail size={16} />}
-                status={ACCOUNT_STATES[accountState([row.state])]}
+                status={
+                  state === 'connected' || state === 'unchecked'
+                    ? undefined
+                    : ACCOUNT_STATES[state]
+                }
                 meta={row.default ? `Default · ${allows}` : allows}
                 action={
                   auth && (
@@ -6017,6 +6023,7 @@ function GoogleAccountList({
                         <IconButton
                           size="sm"
                           label={`Make ${address} the default, used when a chat doesn’t say which`}
+                          hint="Make default"
                           disabled={auth.locked}
                           onClick={() => auth.makeDefault(row.id)}
                         >
@@ -6026,6 +6033,7 @@ function GoogleAccountList({
                       <IconButton
                         size="sm"
                         label={`Remove ${address}`}
+                        hint="Remove account"
                         disabled={auth.locked}
                         onClick={() =>
                           auth.removeGoogle({ id: row.id, address })

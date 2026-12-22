@@ -842,6 +842,10 @@ it('lists several Google accounts, makes one the default and removes one, keepin
       google_accounts: [
         googleAccount('111', 'me@gmail.com', true),
         googleAccount('222', 'work@company.com', false),
+        {
+          ...googleAccount('333', 'club@example.org', false),
+          state: 'expired',
+        },
       ],
     });
   const { controller } = page(signedInToGoogle, (controller) => {
@@ -861,7 +865,10 @@ it('lists several Google accounts, makes one the default and removes one, keepin
   const list = await screen.findByRole('list', { name: 'Google accounts' });
   expect(within(list).getByText('me@gmail.com')).toBeVisible();
   expect(within(list).getByText('Default · Gmail, Calendar')).toBeVisible();
-  expect(within(list).getByText('Gmail, Calendar')).toBeVisible();
+  expect(within(list).getAllByText('Gmail, Calendar')).toHaveLength(2);
+  // The header says Connected; a row says its state only when it needs something.
+  expect(within(list).queryByText('Connected')).toBeNull();
+  expect(within(list).getAllByText('Needs reconnecting')).toHaveLength(1);
   // Each account is removed from its own row: no Disconnect for all of Google.
   expect(
     screen.queryByRole('button', { name: 'Disconnect Google' }),
