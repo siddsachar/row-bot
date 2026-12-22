@@ -478,6 +478,102 @@ it('shows bounded plain-text attachments as code, never as markup', async () => 
   expect(container.querySelector('iframe,object,embed')).toBeNull();
 });
 
+it('a text file has one download, its code block’s, which saves the file itself (desktop)', async () => {
+  platform.discover.mockResolvedValue({
+    status: 'ok',
+    value: { kind: 'pywebview', platform: 'windows', capabilities: ['save'] },
+  });
+  platform.save.mockResolvedValue({ status: 'ok', value: { kind: 'file' } });
+  mock.download.mockResolvedValue(
+    new Blob(['{"order": 1042}'], { type: 'application/json' }),
+  );
+  render(
+    <MediaPreview
+      reference="json-reference"
+      mime="application/json"
+      label="order.json"
+      downloadName="order.json"
+      fill
+    />,
+  );
+
+  const save = await screen.findByRole('button', {
+    name: 'Download order.json',
+  });
+  expect(screen.queryAllByRole('link', { name: /Download/ })).toEqual([]);
+  expect(screen.queryAllByRole('button', { name: /Download/ })).toEqual([save]);
+  expect(screen.queryByRole('button', { name: 'Show as text' })).toBeNull();
+  fireEvent.click(save);
+  await vi.waitFor(() =>
+    expect(platform.save).toHaveBeenCalledExactlyOnceWith(
+      'json-reference',
+      'order.json',
+    ),
+  );
+});
+
+it('in a browser, a text file’s download is the file’s own bytes under its name', async () => {
+  platform.discover.mockResolvedValue({ status: 'unavailable' });
+  const clicked: HTMLAnchorElement[] = [];
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
+    this: HTMLAnchorElement,
+  ) {
+    clicked.push(this);
+  });
+  mock.download.mockResolvedValue(new Blob(['a,b\n1,2'], { type: 'text/csv' }));
+  render(
+    <MediaPreview
+      reference="csv-reference"
+      mime="text/csv"
+      label="sales.csv"
+      downloadName="sales.csv"
+    />,
+  );
+
+  fireEvent.click(
+    await screen.findByRole('button', { name: 'Download sales.csv' }),
+  );
+  await vi.waitFor(() => expect(clicked).toHaveLength(1));
+  expect(clicked[0].getAttribute('href')).toBe('blob:fixture-1');
+  expect(clicked[0].download).toBe('sales.csv');
+  expect(clicked[0].isConnected).toBe(false);
+  expect(platform.save).not.toHaveBeenCalled();
+});
+
+it('a Markdown file reads as a chat reply, its source one toggle away, never as markup', async () => {
+  mock.download.mockResolvedValue(
+    new Blob(['# Order replies\n\n- **1042** ships Friday\n\n<b>raw</b>'], {
+      type: 'text/markdown',
+    }),
+  );
+  const { container } = render(
+    <MediaPreview
+      reference="md-reference"
+      mime="text/markdown"
+      label="Slack outbox.md"
+      downloadName="Slack outbox.md"
+    />,
+  );
+
+  expect(
+    await screen.findByRole('heading', { name: 'Order replies' }),
+  ).toBeVisible();
+  expect(screen.getByText('1042').tagName).toBe('STRONG');
+  expect(container.querySelector('b')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Wrap lines' })).toBeNull();
+
+  const toggle = screen.getByRole('button', { name: 'Show as text' });
+  expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  fireEvent.click(toggle);
+  expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  expect(screen.queryByRole('heading', { name: 'Order replies' })).toBeNull();
+  expect(screen.getByText(/# Order replies/)).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Wrap lines' })).toBeVisible();
+  expect(
+    screen.getAllByRole('button', { name: 'Download Slack outbox.md' }),
+  ).toHaveLength(1);
+});
+
 it('downloads a result once when it mounts again, and again only on retry', async () => {
   mock.download.mockResolvedValue(new Blob(['pixels'], { type: 'image/png' }));
   const first = render(

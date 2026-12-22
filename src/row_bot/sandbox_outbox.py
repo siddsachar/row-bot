@@ -20,13 +20,14 @@ from row_bot.channels.base import Channel, ChannelCapabilities
 
 FOLDER = "outbox"
 SENT = "Sent to the outbox"
+SAVED = "Saved here, not sent"  # A run's line for an outbox delivery; its file opens from the line (F11).
 PREFIX = "outbox-"
 LEGACY_PREFIX = "made-up-"  # Before 5.6: a sandbox's workflows saved with it move to PREFIX (register_channels).
 ALWAYS = ("outbox-telegram", "outbox-email")
 # How a channel is named in an outbox target's label; any other is its name, capitalised ("matrix" -> "Matrix").
 _NAMES = {"telegram": "Telegram", "email": "Email", "slack": "Slack", "discord": "Discord", "sms": "SMS",
           "whatsapp": "WhatsApp"}
-_written: contextvars.ContextVar[list[str] | None] = contextvars.ContextVar("sandbox_outbox_written", default=None)
+_written: contextvars.ContextVar[list[tuple[str, str]] | None] = contextvars.ContextVar("sandbox_outbox_written", default=None)
 
 
 def folder() -> Path | None:
@@ -47,19 +48,20 @@ def write(kind: str, to: str, subject: str, body: str) -> str:
     if outbox is None:
         raise RuntimeError("The outbox is only in a sandbox.")
     outbox.mkdir(parents=True, exist_ok=True)
-    stamp = datetime.now().strftime("%Y-%m-%d %H%M%S")
+    now = datetime.now()
+    stamp = now.strftime("%Y-%m-%d %H%M%S")  # Sorts in the folder; the file itself says when in words (F21).
     slug = re.sub(r"[^a-z0-9]+", "-", f"{kind} {subject}".lower()).strip("-")[:60] or "message"
     path = outbox / f"{stamp} {slug}.md"
     count = 1
     while path.exists():
         count += 1
         path = outbox / f"{stamp} {slug} {count}.md"
-    path.write_text(f"# {subject or '(no subject)'}\n\n{kind} · to {to or 'you'} · {stamp}\n\n{body}\n",
+    path.write_text(f"# {subject or '(no subject)'}\n\n{kind} · to {to or 'you'} · {now.day} {now:%b %Y, %H:%M}\n\n{body}\n",
                     encoding="utf-8", newline="\n")
     name = f"{FOLDER}/{path.name}"
     written = _written.get()
     if written is not None:
-        written.append(name)
+        written.append((kind, name))
     return name
 
 
@@ -81,9 +83,9 @@ def sent_line(name: str) -> str:
 
 
 @contextlib.contextmanager
-def collecting() -> Iterator[list[str]]:
-    """The outbox files written while it is open, in this thread (a workflow's delivery)."""
-    written: list[str] = []
+def collecting() -> Iterator[list[tuple[str, str]]]:
+    """Each outbox file written while it is open, in this thread (a workflow's delivery): its outbox and path."""
+    written: list[tuple[str, str]] = []
     token = _written.set(written)
     try:
         yield written
