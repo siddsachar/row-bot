@@ -91,7 +91,7 @@ BUILTIN_COMMANDS: tuple[SlashCommandSpec, ...] = (
     ),
     SlashCommandSpec(
         "goal", "/keepgoing", ("/goal",), "Keep going",
-        "Keep going until it's done: Row-Bot works on, and stops when you say.", "all_inclusive",
+        "Keep going until it's done: Row-Bot carries on, and stops when you say.", "all_inclusive",
         "Agents", "prefix", "goal",
     ),
     SlashCommandSpec(

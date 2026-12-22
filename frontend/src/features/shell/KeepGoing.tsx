@@ -605,7 +605,11 @@ export default function KeepGoingRow({
           {editing === null ? (
             <div className="keep-going-line">
               <span className={done ? undefined : 'keep-going-muted'}>
-                {done || 'Row-Bot says what done looks like in its first step.'}
+                {done ? (
+                  <WithCode text={done} />
+                ) : (
+                  'Row-Bot says what done looks like in its first step.'
+                )}
               </span>
               {shown.status !== 'completed' && (
                 <IconButton

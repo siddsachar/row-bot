@@ -522,7 +522,7 @@
                 "/goal"
               ],
               "label": "Keep going",
-              "description": "Keep going until it's done: Row-Bot works on, and stops when you say.",
+              "description": "Keep going until it's done: Row-Bot carries on, and stops when you say.",
               "icon": "all_inclusive",
               "category": "Agents",
               "argument_mode": "prefix",
@@ -993,7 +993,7 @@
                 "/goal"
               ],
               "label": "Keep going",
-              "description": "Keep going until it's done: Row-Bot works on, and stops when you say.",
+              "description": "Keep going until it's done: Row-Bot carries on, and stops when you say.",
               "icon": "all_inclusive",
               "category": "Agents",
               "argument_mode": "prefix",
@@ -1418,7 +1418,7 @@
                 "/goal"
               ],
               "label": "Keep going",
-              "description": "Keep going until it's done: Row-Bot works on, and stops when you say.",
+              "description": "Keep going until it's done: Row-Bot carries on, and stops when you say.",
               "icon": "all_inclusive",
               "category": "Agents",
               "argument_mode": "prefix",
@@ -1916,7 +1916,7 @@
                 "/goal"
               ],
               "label": "Keep going",
-              "description": "Keep going until it's done: Row-Bot works on, and stops when you say.",
+              "description": "Keep going until it's done: Row-Bot carries on, and stops when you say.",
               "icon": "all_inclusive",
               "category": "Agents",
               "argument_mode": "prefix",
@@ -2336,7 +2336,7 @@
                 "/goal"
               ],
               "label": "Keep going",
-              "description": "Keep going until it's done: Row-Bot works on, and stops when you say.",
+              "description": "Keep going until it's done: Row-Bot carries on, and stops when you say.",
               "icon": "all_inclusive",
               "category": "Agents",
               "argument_mode": "prefix",
@@ -2742,7 +2742,7 @@
                 "/goal"
               ],
               "label": "Keep going",
-              "description": "Keep going until it's done: Row-Bot works on, and stops when you say.",
+              "description": "Keep going until it's done: Row-Bot carries on, and stops when you say.",
               "icon": "all_inclusive",
               "category": "Agents",
               "argument_mode": "prefix",
