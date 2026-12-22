@@ -276,13 +276,15 @@ class PrivateMcpSession:
                     raise RuntimeError("Private MCP session is not connected")
                 return await self._session.call_tool(str(tool_name), dict(arguments or {}))
 
-    def call_raw(self, tool_name: str, arguments: dict[str, Any] | None = None) -> Any:
-        """Return the SDK CallToolResult without generic text normalization."""
+    def call_raw(self, tool_name: str, arguments: dict[str, Any] | None = None, *,
+                 timeout: float | None = None) -> Any:
+        """Return the SDK CallToolResult without generic text normalization. *timeout*: this call's own
+        deadline in seconds, instead of the session's."""
 
         scope = current_cancellation_scope()
         if scope is not None and scope.is_cancelled():
             raise concurrent.futures.CancelledError()
-        deadline = time.monotonic() + self.timeout
+        deadline = time.monotonic() + (self.timeout if timeout is None else float(timeout))
         future = _schedule(self._call_raw_async(tool_name, dict(arguments or {}), deadline=deadline))
         unregister = scope.register(self.close, "private_mcp.close") if scope is not None else None
         try:

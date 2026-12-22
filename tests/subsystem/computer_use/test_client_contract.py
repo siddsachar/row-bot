@@ -80,7 +80,7 @@ def test_private_transport_uses_exact_platform_launch_profile(tmp_path, monkeypa
         def open(self) -> None:
             errlogs.append(self.errlog)
 
-        def call_raw(self, name, arguments=None):
+        def call_raw(self, name, arguments=None, *, timeout=None):
             return RawCallResult((RawCallContent(kind="text", text="ok"),), {"ok": True}, False)
 
         def close(self) -> None:
@@ -174,7 +174,7 @@ def test_a_lost_driver_is_reported_not_retried(desktop) -> None:
     client = _client(desktop)
     client.call("list_windows", {})
 
-    def disconnected(_name, _arguments=None):
+    def disconnected(_name, _arguments=None, *, timeout=None):
         raise ConnectionError("gone")
 
     desktop.call_raw = disconnected

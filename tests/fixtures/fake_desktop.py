@@ -65,6 +65,7 @@ class FakeWindow:
     frozen: bool = False  # the app has stopped answering
     # Cua's read itself leaves the app stuck, and says it ran out of time (Paint with its colour picker open, 22 Dec).
     freezes_on_read: bool = False
+    hangs: bool = False  # Cua itself never answers a read of it (Paint with its colour dialog open, 21 Dec)
     busy: int = 0  # how many more times it doesn't answer
     # On another desktop of a Mac (an app in full screen has its own): only activating the app shows it.
     elsewhere: bool = False
@@ -146,6 +147,7 @@ class FakeDesktop:
 
     def __post_init__(self) -> None:
         self.calls: list[tuple[str, dict[str, Any]]] = []
+        self.deadlines: dict[str, float | None] = {}  # tool → the deadline its last call was given
         self.inputs: list[dict[str, Any]] = []
         self.typed: list[tuple[int, str]] = []
         self.activated: list[int] = []
@@ -323,10 +325,12 @@ class FakeDesktop:
                                     "target_visible_ordinary": not (window.elsewhere or window.minimized)},
         }, True)
 
-    def call_raw(self, name: str, arguments: dict[str, Any] | None = None) -> RawCallResult:
+    def call_raw(self, name: str, arguments: dict[str, Any] | None = None, *,
+                 timeout: float | None = None) -> RawCallResult:
         args = dict(arguments or {})
         recorded = {key: ("<typed>" if key == "text" else value) for key, value in args.items()}
         self.calls.append((name, recorded))
+        self.deadlines[name] = timeout
         if self.permission_denied and name not in {"start_session", "end_session"}:
             return self._error("permission_denied", "Accessibility permission is missing")
         if self.foreground_refused and name in {"bring_to_front", "click", "double_click", "right_click", "drag",
@@ -436,6 +440,8 @@ class FakeDesktop:
             window.frozen = True
             return self._error("failed", "timeout budget ran out after 0 nodes; screenshot unavailable: window "
                                          "capture did not finish within 4s")
+        if window.hangs:
+            raise TimeoutError()  # As the MCP session does once the call's deadline passes.
         if window.frozen:
             return self._error("failed", "get_window_state timed out after 4s (UIA provider unresponsive on hwnd "
                                          f"0x{window.window_id:x}, class 'MSPaintApp'). Fallback options: …")

@@ -845,6 +845,18 @@ class ComputerUseService:
                                 fix=f"Try again. If it keeps happening, run Check setup in {SETUP_FIX[5:]}") from exc
         except PermissionError:
             raise
+        except TimeoutError as exc:
+            # Cua is stuck on that read (a dialog the app waits on): it may answer nothing else, so it is stopped
+            # and the next call starts a fresh one.
+            self._check_cancelled()
+            logger.info("Cua Driver call %s didn't answer in time; Cua is restarted", tool)
+            with self._lock:
+                stuck, session.client = session.client, None
+            if stuck is not None:
+                stuck.close(graceful=False)
+            raise ComputerError("The window didn't answer in time.", code="driver",
+                                fix="A dialog may be open in it, or the app is busy: wait a moment, or ask the "
+                                    "person to close or answer the dialog, then try again.") from exc
         except Exception as exc:
             self._check_cancelled()
             logger.info("Cua Driver call %s failed", tool, exc_info=True)

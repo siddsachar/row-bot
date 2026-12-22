@@ -284,6 +284,26 @@ def test_a_read_that_runs_out_of_time_counts_as_not_responding(turn, desktop, pa
     assert "tell the person" in turn.call("screenshot") and reads(desktop) == before
 
 
+
+def test_a_read_cua_never_answers_is_said_and_cua_starts_afresh(turn, desktop, painting):
+    """With Paint's colour dialog open, Cua's read of Paint didn't answer for over two minutes (21 Dec): the read has
+    a deadline of its own, and the stuck Cua is stopped so the next call isn't queued behind it."""
+
+    from row_bot.computer_use.client import READ_TIMEOUT_SECONDS
+
+    starts = sum(name == "start_session" for name, _args in desktop.calls)
+    desktop.window(5101).hangs = True
+
+    said = turn.call("screenshot", app="Paint")
+
+    assert said.startswith("Error: The window didn't answer in time.") and "ask the person" in said
+    assert desktop.deadlines["get_window_state"] == READ_TIMEOUT_SECONDS
+    assert desktop.closed and desktop.deadlines.get("click", "unset") in {"unset", None}
+
+    desktop.window(5101).hangs = False
+    assert turn.call("screenshot", app="Paint").startswith("Took a screenshot.")
+    assert sum(name == "start_session" for name, _args in desktop.calls) == starts + 1
+
 def test_a_click_is_told_when_its_window_cant_be_pictured_after_it(turn, desktop, painting):
     desktop.window(5101).control("File").on_click = lambda _desk, window: setattr(window, "minimized", True)
     clicked = click(turn, painting, "File")

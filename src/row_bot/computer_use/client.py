@@ -53,13 +53,18 @@ ACTION_TOOLS = frozenset({
     "drag",
 })
 INTERNAL_TOOLS = frozenset({"health_report", "check_permissions", "start_session", "end_session"})
+# Reading windows has a deadline of its own: with Paint's colour dialog open, Cua's get_window_state didn't answer
+# for over two minutes (21 Dec), where it otherwise answers in a second or gives up on an app itself after 4 s.
+READ_TOOLS = frozenset({"list_apps", "list_windows", "get_window_state"})
+READ_TIMEOUT_SECONDS = 30.0
 # Screen recording (F2) runs only through ``CuaClient.call_recording`` on a client of its own.
 RECORDING_TOOLS = frozenset({"start_recording", "stop_recording", "get_recording_state"})
 
 
 class CuaTransport(Protocol):
     def open(self) -> None: ...
-    def call_raw(self, tool_name: str, arguments: dict[str, Any] | None = None) -> Any: ...
+    def call_raw(self, tool_name: str, arguments: dict[str, Any] | None = None, *,
+                 timeout: float | None = None) -> Any: ...
     def close(self) -> None: ...
 
 
@@ -383,8 +388,9 @@ class _LoggedCuaSession:
             self._session.errlog = None
             log.stream.close()
 
-    def call_raw(self, tool_name: str, arguments: dict[str, Any] | None = None) -> Any:
-        return self._session.call_raw(tool_name, arguments)
+    def call_raw(self, tool_name: str, arguments: dict[str, Any] | None = None, *,
+                 timeout: float | None = None) -> Any:
+        return self._session.call_raw(tool_name, arguments, timeout=timeout)
 
     def close(self) -> None:
         self._session.close()
@@ -448,6 +454,8 @@ class CuaClient:
         if self._transport is None:
             self.start()
         assert self._transport is not None
+        if tool_name in READ_TOOLS:  # A read that doesn't answer in time raises TimeoutError.
+            return parse_cua_result(self._transport.call_raw(tool_name, arguments, timeout=READ_TIMEOUT_SECONDS))
         return parse_cua_result(self._transport.call_raw(tool_name, arguments))
 
     def call(self, tool_name: str, arguments: dict[str, Any] | None = None) -> CuaResponse:
