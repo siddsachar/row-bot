@@ -4892,7 +4892,9 @@ def _prepare_agent_request(
 
 # After this many tool rounds in a turn without a word to the person, one short note asks for a line (owner,
 # 28 Oct): models that batch tool calls (GPT) often work in silence. It's added to this request only, at its
-# end: never stored, never in the cached prefix, and marked so Learning's capture can tell it apart.
+# end: never stored, never in the cached prefix, and marked so Learning's capture can tell it apart. A
+# command-line run gets none: no one reads its lines, and a line sent alone costs another model call (the
+# airline A/B, 19 Nov: without the note, the same score in 16% fewer turns).
 SILENT_ROUNDS = 3
 _SILENT_AGAIN = 5
 PROGRESS_NOTE = ("Row-Bot note, not from the person: you've worked through several tools without a word to the "
@@ -5008,6 +5010,10 @@ def _with_progress_note(messages: list, conversation: list) -> list:
                                         additional_kwargs={"ephemeral": True, "row_bot_note": "empty_reply"})]
     rounds = _silent_rounds(conversation)
     if rounds < SILENT_ROUNDS or (rounds - SILENT_ROUNDS) % _SILENT_AGAIN:
+        return messages
+    from row_bot.prompts import in_a_command_line_run
+
+    if in_a_command_line_run():
         return messages
     if not _interactive_progress_contract(_current_runtime_surface_var.get("")):
         return messages
