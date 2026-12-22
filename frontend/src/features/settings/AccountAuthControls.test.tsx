@@ -265,6 +265,11 @@ it('labels Gmail and Calendar by name and keeps their actions behind Choose', as
   expect(screen.getByRole('switch', { name: 'Calendar' })).not.toBeChecked();
   expect(screen.getByText('1 of 5 actions')).toBeVisible();
   expect(screen.getByText('1 of 6 actions')).toBeVisible();
+  // Each row says what asks first, in a few words.
+  expect(
+    screen.getByText('Search, read and draft email. Sending asks you first.'),
+  ).toBeVisible();
+  expect(screen.queryByText(/unless you chose Hands-off/)).toBeNull();
   expect(screen.queryByRole('checkbox', { name: 'Search email' })).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Choose Gmail actions' }));
   const dialog = screen.getByRole('dialog', { name: 'Gmail: actions' });
@@ -274,6 +279,21 @@ it('labels Gmail and Calendar by name and keeps their actions behind Choose', as
   expect(
     within(dialog).getByRole('checkbox', { name: 'Send email' }),
   ).not.toBeChecked();
+});
+
+it('says what Hands-off changes once, under the signed-in Google account', async () => {
+  page({
+    ...accounts,
+    gmail: { ...accounts.gmail, authentication_state: 'connected' },
+  });
+  expect(
+    screen.getAllByText(/On Hands-off, nothing asks first\./),
+  ).toHaveLength(1);
+  expect(
+    screen.getByText(
+      'See and add events. Changing or deleting asks you first.',
+    ),
+  ).toBeVisible();
 });
 
 it('chooses Google’s sign-in file with a file picker and never shows its contents', async () => {

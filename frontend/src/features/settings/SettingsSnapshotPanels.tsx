@@ -5428,7 +5428,7 @@ const GOOGLE_PRODUCTS: {
   {
     key: 'gmail',
     name: 'Gmail',
-    help: 'Search, read and draft email. Sending needs approval first, unless you chose Hands-off.',
+    help: 'Search, read and draft email. Sending asks you first.',
     options: [
       'search_gmail',
       'get_gmail_message',
@@ -5441,7 +5441,7 @@ const GOOGLE_PRODUCTS: {
   {
     key: 'calendar',
     name: 'Calendar',
-    help: 'See and add events. Changing or deleting needs approval first, unless you chose Hands-off.',
+    help: 'See and add events. Changing or deleting asks you first.',
     options: [
       'get_current_datetime',
       'search_events',
@@ -5455,7 +5455,7 @@ const GOOGLE_PRODUCTS: {
   {
     key: 'google_drive',
     name: 'Drive',
-    help: 'Search, read and add files. Sharing and the bin need approval first, unless you chose Hands-off.',
+    help: 'Search, read and add files. Sharing and the bin ask you first.',
     options: [
       'drive_search_files',
       'drive_read_file',
@@ -5468,14 +5468,14 @@ const GOOGLE_PRODUCTS: {
   {
     key: 'google_docs',
     name: 'Docs',
-    help: 'Read and edit documents. Edits need approval first, unless you chose Hands-off.',
+    help: 'Read and edit documents. Edits ask you first.',
     options: ['docs_read', 'docs_append_text', 'docs_replace_text'],
     services: ['docsmcp.googleapis.com', 'docs.googleapis.com'],
   },
   {
     key: 'google_sheets',
     name: 'Sheets',
-    help: 'Read and change spreadsheets. Changes need approval first, unless you chose Hands-off.',
+    help: 'Read and change spreadsheets. Changes ask you first.',
     options: [
       'sheets_get_values',
       'sheets_update_values',
@@ -5486,7 +5486,7 @@ const GOOGLE_PRODUCTS: {
   {
     key: 'google_tasks',
     name: 'Tasks',
-    help: 'See, add and finish tasks. Deleting needs approval first, unless you chose Hands-off.',
+    help: 'See, add and finish tasks. Deleting asks you first.',
     options: [
       'tasks_list',
       'tasks_list_lists',
@@ -5497,6 +5497,20 @@ const GOOGLE_PRODUCTS: {
     services: ['tasksmcp.googleapis.com'],
   },
 ];
+
+/**
+ * A signed-in account's line, then what Hands-off changes, said once: each
+ * product row says what asks you first.
+ */
+function withHandsOff(line: string) {
+  return (
+    <>
+      {line}
+      <br />
+      On Hands-off, nothing asks first.
+    </>
+  );
+}
 
 /** Google Cloud's page that turns on these products' services in the person's own project. */
 function googleServicesLink(products: GoogleProduct[]): string {
@@ -5583,12 +5597,14 @@ function GoogleAccount({
           : state === 'reconnect'
             ? 'Google · the sign-in expired or was turned down'
             : ends && signedIn(state)
-              ? `${who} · this sign-in ends on ${endsOn}. ${testing}`
+              ? withHandsOff(
+                  `${who} · this sign-in ends on ${endsOn}. ${testing}`,
+                )
               : state === 'unchecked'
-                ? `${who} · Check confirms it works`
+                ? withHandsOff(`${who} · Check confirms it works`)
                 : signedIn(state)
-                  ? who
-                  : 'Gmail, Calendar, Drive, Docs, Sheets and Tasks. Sending, sharing and deleting need approval first, unless you chose Hands-off.'
+                  ? withHandsOff(who)
+                  : 'Gmail, Calendar, Drive, Docs, Sheets and Tasks. Sending, sharing and deleting ask you first.'
       }
       actions={
         usable && (
@@ -6238,12 +6254,14 @@ function OutlookAccount({
         state === 'reconnect'
           ? `${address || 'Outlook'} · sign in again to keep using it`
           : state === 'unchecked'
-            ? `${address || 'Signed in'} · Check confirms it works`
+            ? withHandsOff(
+                `${address || 'Signed in'} · Check confirms it works`,
+              )
             : signedIn(state)
-              ? address || 'Mail and calendar'
+              ? withHandsOff(address || 'Mail and calendar')
               : rowBotApp
-                ? 'Mail and calendar. Sending and invitations need approval first, unless you chose Hands-off.'
-                : 'Mail and calendar through your own Microsoft app. Sending and invitations need approval first, unless you chose Hands-off.'
+                ? 'Mail and calendar. Sending and invitations ask you first.'
+                : 'Mail and calendar through your own Microsoft app. Sending and invitations ask you first.'
       }
       actions={
         usable && (
@@ -6268,7 +6286,7 @@ function OutlookAccount({
           mutation={mutation}
           field="outlook_mail.enabled"
           label="Outlook mail"
-          hint="Search, read, draft and file email. Sending, replying, forwarding and deleting need approval first, unless you chose Hands-off."
+          hint="Search, read, draft and file email. Sending, replying, forwarding and deleting ask you first."
           value={mail.enabled}
           row={{ sub: true }}
         />
@@ -6278,7 +6296,7 @@ function OutlookAccount({
           mutation={mutation}
           field="outlook_calendar.enabled"
           label="Outlook calendar"
-          hint="See events and free times, and add your own. Invitations, cancelling and answers need approval first, unless you chose Hands-off."
+          hint="See events and free times, and add your own. Invitations, cancelling and answers ask you first."
           value={calendar.enabled}
           row={{ sub: true }}
         />

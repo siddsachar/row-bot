@@ -236,7 +236,7 @@ it('signs in with Row-Bot’s Microsoft app: nothing to register, and your own a
   });
   expect(start).toBeEnabled();
   expect(outlookRow()).toHaveTextContent(
-    'Mail and calendar. Sending and invitations need approval first, unless you chose Hands-off.',
+    'Mail and calendar. Sending and invitations ask you first.',
   );
   expect(screen.getByText('1 step')).toBeVisible(); // Signing in is all there is.
   // The registration is folded away under the sign-in, not a step to do.
@@ -275,7 +275,13 @@ it('signs in from another device with Microsoft’s code', async () => {
 it('shows who is signed in, and a sign-in that stopped working asks to sign in again', async () => {
   mount('connected', 'this_computer');
   expect(within(outlookRow()).getByText('Connected')).toBeVisible();
-  expect(within(outlookRow()).getByText(ADDRESS)).toBeVisible();
+  // Who is signed in, then what Hands-off changes, said once for every row below.
+  expect(
+    within(outlookRow()).getByText(
+      (_text, node) =>
+        node?.textContent === `${ADDRESS}On Hands-off, nothing asks first.`,
+    ),
+  ).toBeVisible();
   expect(
     await within(outlookRow()).findByRole('button', { name: 'Check Outlook' }),
   ).toBeVisible();
