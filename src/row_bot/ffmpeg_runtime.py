@@ -38,6 +38,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Literal
 
+from row_bot.refusals import BLOCKED_PREFIX
 from row_bot.data_paths import models_folder_words
 
 logger = logging.getLogger(__name__)
@@ -624,7 +625,7 @@ def ensure(purpose: str, tool: str, *, also: str = "", risks: tuple[str, ...] = 
     refusal, line = approval_check(
         consent_request(purpose, tool, wheel=wheel, also=also),
         risks=consent_risks(wheel) + tuple(risks),
-        blocked_message=(f"BLOCKED: {subject} needs ffmpeg, and downloading it needs approval, but this chat is "
+        blocked_message=(f"{BLOCKED_PREFIX}{subject} needs ffmpeg, and downloading it needs approval, but this chat is "
                          "on Block. Install ffmpeg yourself or change the approval level."),
         cancelled_message="The person didn't allow downloading ffmpeg; nothing was downloaded.",
     )

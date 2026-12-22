@@ -19,6 +19,7 @@ file in place, and any other file elsewhere asks again.
 
 from __future__ import annotations
 
+from row_bot.refusals import BLOCKED_PREFIX
 import threading
 import time
 from typing import Literal
@@ -253,7 +254,7 @@ def _both_downloads_consent() -> tuple[str, str] | None:
         request,
         risks=(*ffmpeg_runtime.consent_risks(wheel),
                f"downloads a voice model ({voice}) from GitHub and keeps it in Row-Bot's models folder"),
-        blocked_message=("BLOCKED: making this video needs ffmpeg and Row-Bot's voice, and downloading them needs "
+        blocked_message=(f"{BLOCKED_PREFIX}making this video needs ffmpeg and Row-Bot's voice, and downloading them needs "
                          "approval, but this chat is on Block. Install the voice in Settings › Voice, or change "
                          "the approval level."),
         cancelled_message="The person didn't allow the downloads; nothing was downloaded or made.",

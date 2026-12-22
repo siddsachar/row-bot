@@ -28,6 +28,7 @@ from typing import Any, Literal
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, Field
 
+from row_bot.refusals import BLOCKED_PREFIX
 from row_bot.browser import BrowserSession, BrowserSessionManager
 from row_bot.browser import local_access as _local
 from row_bot.browser import model_view
@@ -300,7 +301,7 @@ def _local_address_refusal(session: BrowserSession, thread_id: str, url: str, to
         _local.approval_request(origin, tool=tool),
         risks=(_local.LOCAL_ADDRESS_RISK,),
         blocked_message=(
-            f"BLOCKED: Opening {label} needs approval, and this chat is on Block. "
+            f"{BLOCKED_PREFIX}Opening {label} needs approval, and this chat is on Block. "
             "Ask the person to allow it or change the approval level."
         ),
         cancelled_message=f"The person didn't allow {label}; it wasn't opened.",
@@ -412,7 +413,7 @@ def _own_browser_consent() -> tuple[str, str]:
          "args": {"download": f"Chromium ({OWN_BROWSER_SIZE})", "from": OWN_BROWSER_HOST}},
         risks=(f"downloads a browser ({OWN_BROWSER_SIZE}) and keeps it in Row-Bot's data folder "
                f"({OWN_BROWSER_DISK})",),
-        blocked_message=("BLOCKED: using websites needs a browser, and downloading Row-Bot's own needs approval, "
+        blocked_message=(f"{BLOCKED_PREFIX}using websites needs a browser, and downloading Row-Bot's own needs approval, "
                          "but this chat is on Block. Install Chrome or Edge, or Row-Bot's browser in Settings › "
                          "System › Browser and computer use."),
         cancelled_message=("The person didn't allow downloading Row-Bot's browser; nothing was downloaded. "
@@ -467,7 +468,7 @@ def _ask_first(session: BrowserSession, thread_id: str, tool: str, consequence: 
 
     session.set_waiting(thread_id, "Waiting for your OK in the chat")
     request = approval_request(tool, consequence, url=url, verb=verb)
-    blocked = (f"BLOCKED: {consequence.question()[:-1]} needs approval, and this chat is on Block. "
+    blocked = (f"{BLOCKED_PREFIX}{consequence.question()[:-1]} needs approval, and this chat is on Block. "
                "Ask the person to do it in the browser pane, or to change the approval level.")
     cancelled = SAID_NO_TO_PAYING if consequence.moves_money else f"The person said no; Row-Bot didn't {verb} it."
     if consequence.moves_money:
@@ -627,7 +628,7 @@ def _pay_on_page(session: BrowserSession, thread_id: str, tool: str, consequence
     if refusal:
         return refusal
     if current_approval_mode() == "block":
-        return (f"BLOCKED: {consequence.question()[:-1]} needs approval, and this chat is on Block. "
+        return (f"{BLOCKED_PREFIX}{consequence.question()[:-1]} needs approval, and this chat is on Block. "
                 "Ask the person to do it in the browser pane, or to change the approval level.")
     if payments.is_paused():
         return f"Not paid: Payments are paused. {_TELL_THE_PERSON}"
@@ -790,7 +791,7 @@ def browser_navigate(url: str) -> str:
         return error
     policy, reason = _navigation_policy(selected)
     if policy == "block":
-        return f"BLOCKED: {reason}"
+        return f"{BLOCKED_PREFIX}{reason}"
     refusal, note = _local_address_refusal(session, thread_id, selected, "browser_navigate")
     if refusal:
         return refusal
@@ -1194,7 +1195,7 @@ def browser_tabs(action: str = "list", tab: str | None = None, url: str | None =
             return error
         policy, reason = _navigation_policy(selected_url)
         if policy == "block":
-            return f"BLOCKED: {reason}"
+            return f"{BLOCKED_PREFIX}{reason}"
         refusal, note = _local_address_refusal(session, thread_id, selected_url, "browser_tabs")
         if refusal:
             return refusal
@@ -1430,7 +1431,7 @@ def browser_record(action: str, pointer: bool = False, beat: str = "live", note:
     refusal, _line = approval_check(
         _record_approval(bool(pointer)),
         risks=("records Row-Bot's browser window to a video saved in the chat",),
-        blocked_message="BLOCKED: Recording needs approval, and this chat is on Block.",
+        blocked_message=f"{BLOCKED_PREFIX}Recording needs approval, and this chat is on Block.",
         cancelled_message="The person didn't allow recording; nothing was recorded.",
     )
     if refusal:

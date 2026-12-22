@@ -39,6 +39,7 @@ from typing import Any
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, Field
 
+from row_bot.refusals import BLOCKED_PREFIX
 from row_bot.providers.minimax import H3_IMAGE_MODELS
 from row_bot.tools.base import BaseTool
 from row_bot.tool_outputs import ConversationLists
@@ -1140,7 +1141,7 @@ def paid_generation_check(tool: str, surface: str, selection: str, what: str, pr
          # For the card only: the reviewer and the model never see it.
          "price": price},
         risks=(f"costs money: {label} charges the person's API key for it",),
-        blocked_message=(f"BLOCKED: this would {what} on {label}, which costs money and needs approval, but this "
+        blocked_message=(f"{BLOCKED_PREFIX}this would {what} on {label}, which costs money and needs approval, but this "
                          "chat is on Block. Ask the person to change the approval level, or to choose a model "
                          "their plan includes in Settings › Models."),
         cancelled_message=f"The person didn't allow it; nothing was made and nothing was charged on {label}.",
