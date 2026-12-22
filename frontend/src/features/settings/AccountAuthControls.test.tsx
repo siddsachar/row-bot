@@ -865,7 +865,9 @@ it('lists several Google accounts, makes one the default and removes one, keepin
   ).toBeVisible();
   expect(within(list).getByText('Gmail, Calendar')).toBeVisible();
   // Each account is removed from its own row: no Disconnect for all of Google.
-  expect(screen.queryByRole('button', { name: 'Disconnect Google' })).toBeNull();
+  expect(
+    screen.queryByRole('button', { name: 'Disconnect Google' }),
+  ).toBeNull();
   expect(
     screen.queryByRole('button', { name: 'Make me@gmail.com the default' }),
   ).toBeNull();
