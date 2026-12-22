@@ -61,7 +61,9 @@ def _confirm(tool_name: str, arguments: dict[str, Any], gated: bool,
             asked = f"{plain_tool_call(tool_name, {})}?"
             sent = {key: value for key, value in arguments.items() if not key.lower().endswith("id")}
             description = approval_fields(sent) or asked
-        payload = {"tool": tool_name, "label": google_mcp.PRODUCTS[question.product].name, "question": asked,
+        from row_bot.agent import _DESTRUCTIVE_LABELS  # The step's name as its card under Ask gives it.
+
+        payload = {"tool": tool_name, "label": _DESTRUCTIVE_LABELS.get(tool_name, tool_name), "question": asked,
                    "description": description, "args": card if card is not None else arguments}
         allowed, _line = person_approval(payload, binding=call_binding(tool_name, arguments),
                                          reason=f"{google_mcp.PRODUCTS[question.product].name} asks you to confirm "

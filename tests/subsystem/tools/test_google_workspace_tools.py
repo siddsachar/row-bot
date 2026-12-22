@@ -98,6 +98,8 @@ def test_googles_confirmation_shows_what_changes_and_who_it_reaches_never_a_tool
 
     assert [card["question"] for card in shown] == [
         "Share “Q1 budget” with amy@example.test?", "Delete “Renew passport”?", "Move “Q1 budget” to the bin?"]
+    # The activity log's row names the step as under Ask, not only the product.
+    assert [card["label"] for card in shown] == ["Share a Drive file", "Delete a task", "Move a Drive file to the bin"]
     assert "With: amy@example.test" in shown[0]["description"] and "They can: Edit" in shown[0]["description"]
     for card in shown:
         text = card["question"] + card["description"]
