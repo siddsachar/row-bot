@@ -314,7 +314,8 @@ it('a card priced in another currency than the budget says so, never comparing o
 
   const boots = await screen.findByRole('article', { name: 'Trail Boots' });
   expect(within(boots).getByText(/129\.00/)).toBeTruthy(); // the shop's own price, as written
-  expect(within(boots).getByText('Priced in USD')).toBeTruthy();
+  // The one line says it: no "Priced in USD" marker beside the price as well.
+  expect(within(boots).queryByText('Priced in USD')).toBeNull();
   expect(
     within(boots).getByText(
       'Not compared with your £150 budget: priced in USD',

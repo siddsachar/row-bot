@@ -423,9 +423,6 @@ export function ProductCard({ component, context }: Props) {
               {product.availability}
             </span>
           )}
-          {apart && (
-            <span className="genui-product-apart">Priced in {apart}</span>
-          )}
         </span>
         {budget && apart && (
           <span className="genui-product-uncompared">
