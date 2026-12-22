@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import {
   CircleDollarSign,
   Clock,
@@ -229,6 +229,34 @@ const AUTO_IN_CHAT =
   'Approves this and switches this chat to Auto: a reviewer approves what matches your request, and anything else still asks you.';
 const ALWAYS_ALLOW =
   'Approve this now and from now on, in any chat. You’ll see what it would have covered first.';
+
+const FIELD_LABEL = /^([A-Z][A-Za-z ]{0,30}):(?= |$)/;
+
+/** A reason written as labelled fields ("To: …", "Subject: …"): each label muted, its value as the card's text. */
+function ReasonText({ text }: { text: string }) {
+  const lines = text.split('\n');
+  if (lines.length < 2 || !FIELD_LABEL.test(lines[0])) return <>{text}</>;
+  return (
+    <>
+      {lines.map((line, index) => {
+        const label = FIELD_LABEL.exec(line)?.[1];
+        return (
+          <Fragment key={index}>
+            {index > 0 && '\n'}
+            {label ? (
+              <>
+                <span className="approval-card-field-label">{label}:</span>
+                {line.slice(label.length + 1)}
+              </>
+            ) : (
+              line
+            )}
+          </Fragment>
+        );
+      })}
+    </>
+  );
+}
 
 /** Whether a card shows only the first lines of a text: Details has the rest, and the card says so. */
 function isLong(text: string, characters = LONG_REASON, lines = 8): boolean {
@@ -1022,7 +1050,7 @@ export default function ApprovalCard({
                   }
                   data-long={isLong(reasonWords(view)) || undefined}
                 >
-                  {reasonWords(view)}
+                  <ReasonText text={reasonWords(view)} />
                 </span>
                 <MoreInDetails
                   texts={isLong(reasonWords(view)) ? [reasonWords(view)] : []}

@@ -126,40 +126,52 @@ def _saved_on(entity: dict[str, Any]) -> date:
 
 # --- Gmail and Google Calendar -----------------------------------------------------------------------------
 
+def _google(product: str, tool: str, arguments: dict[str, Any]) -> dict:
+    """One read from Google's MCP server for a product (G2). Never confirms anything: watchers only read."""
+    from row_bot import google_mcp
+
+    found = google_mcp.call(product, tool, arguments)
+    return found if isinstance(found, dict) else {}
+
+
+def _mail_time(value: Any) -> float:
+    """A Gmail message's date: RFC 3339, or the mail header's own form."""
+    from email.utils import parsedate_to_datetime
+
+    try:
+        return _parse_time(str(value))
+    except ValueError:
+        try:
+            return parsedate_to_datetime(str(value)).timestamp()
+        except (TypeError, ValueError):
+            return 0.0
+
+
 class GmailSource:
     name = "gmail"
 
     def available(self) -> bool:
         return _tool_ready("gmail") and _google_working()
 
-    def _service(self) -> Any:
-        from row_bot.tools import registry
-
-        return registry.get_tool("gmail")._build_api_resource()
-
     @staticmethod
-    def _headers(message: dict) -> dict[str, str]:
-        return {item["name"].lower(): item["value"] for item in message.get("payload", {}).get("headers", [])}
-
-    def _threads(self, service: Any, query: str) -> list[dict]:
-        found = service.users().threads().list(userId="me", q=query, maxResults=25).execute().get("threads", [])
-        return [service.users().threads().get(userId="me", id=item["id"], format="metadata",
-                                              metadataHeaders=["From", "To", "Subject"]).execute()
-                for item in found]
+    def _last(thread: dict) -> dict:
+        """A thread's newest message; Google's search lists only a few, so a longer thread is read whole."""
+        messages = [item for item in thread.get("messages") or [] if isinstance(item, dict)]
+        if int(thread.get("messageCount") or len(messages)) > len(messages):
+            messages = _google("gmail", "get_thread", {"threadId": thread["id"]}).get("messages") or messages
+        return max(messages, key=lambda item: _mail_time(item.get("date")), default={})
 
     def _scan(self, query: str, since: float, before: float, *, mine: bool) -> list[MailThread]:
-        service = self._service()
-        me = str(service.users().getProfile(userId="me").execute().get("emailAddress") or "").lower()
         result = []
-        for thread in self._threads(service, query):
-            last = (thread.get("messages") or [{}])[-1]
-            headers = self._headers(last)
-            at = int(last.get("internalDate") or 0) / 1000
-            if (_address(headers.get("from", "")) == me) != mine or not since <= at <= before:
+        for thread in _google("gmail", "search_threads", {"query": query, "pageSize": 25}).get("threads") or []:
+            last = self._last(thread)
+            at = _mail_time(last.get("date"))
+            if ("SENT" in (last.get("labelIds") or [])) != mine or not since <= at <= before:
                 continue
-            other = headers.get("to", "") if mine else headers.get("from", "")
-            result.append(MailThread("gmail", thread["id"], last.get("id", ""), _address(other) or other.strip(),
-                                     headers.get("subject", ""), at, str(last.get("snippet") or "")[:_SNIPPET_CHARS]))
+            other = ", ".join(last.get("toRecipients") or []) if mine else str(last.get("sender") or "")
+            result.append(MailThread("gmail", str(thread["id"]), str(last.get("id") or ""),
+                                     _address(other) or other.strip(), str(last.get("subject") or ""), at,
+                                     str(last.get("snippet") or "")[:_SNIPPET_CHARS]))
         return result
 
     def unanswered_sent(self, since: float, before: float) -> list[MailThread]:
@@ -170,9 +182,9 @@ class GmailSource:
                           since, before, mine=False)
 
     def still_last(self, thread_id: str, message_id: str) -> bool | None:
-        thread = self._service().users().threads().get(userId="me", id=thread_id, format="minimal").execute()
-        messages = thread.get("messages") or []
-        return bool(messages) and messages[-1].get("id") == message_id
+        messages = _google("gmail", "get_thread", {"threadId": thread_id}).get("messages") or []
+        newest = max(messages, key=lambda item: _mail_time(item.get("date")), default={})
+        return bool(messages) and newest.get("id") == message_id
 
 
 class GoogleCalendarSource:
@@ -180,11 +192,6 @@ class GoogleCalendarSource:
 
     def available(self) -> bool:
         return _tool_ready("calendar") and _google_working()
-
-    def _service(self) -> Any:
-        from row_bot.tools import registry
-
-        return registry.get_tool("calendar")._build_api_resource()
 
     @staticmethod
     def _event(calendar_id: str, item: dict) -> Event | None:
@@ -198,24 +205,25 @@ class GoogleCalendarSource:
                      item.get("status") == "cancelled")
 
     def events(self, start: float, end: float) -> list[Event]:
-        service = self._service()
         found: list[Event] = []
-        for calendar in service.calendarList().list().execute().get("items", []):
+        for calendar in _google("calendar", "list_calendars", {}).get("calendars") or []:
             calendar_id = str(calendar.get("id") or "")
-            items = service.events().list(calendarId=calendar_id, timeMin=_iso(start), timeMax=_iso(end),
-                                          singleEvents=True, orderBy="startTime", maxResults=50).execute()
-            found.extend(event for item in items.get("items", []) if (event := self._event(calendar_id, item)))
+            items = _google("calendar", "list_events", {"calendarId": calendar_id, "startTime": _iso(start),
+                                                        "endTime": _iso(end), "orderBy": "startTime", "pageSize": 50})
+            found.extend(event for item in items.get("events") or [] if (event := self._event(calendar_id, item)))
         return found
 
     def event(self, event_id: str) -> Event | None:
+        from row_bot import google_mcp
+
         calendar_id, _sep, own_id = event_id.partition("|")
         try:
-            item = self._service().events().get(calendarId=calendar_id, eventId=own_id).execute()
-        except Exception as exc:
-            if getattr(getattr(exc, "resp", None), "status", None) in (404, 410):
+            item = _google("calendar", "get_event", {"calendarId": calendar_id, "eventId": own_id})
+        except google_mcp.GoogleError as error:
+            if error.code == "failed" and re.search(r"not ?found|404|410|deleted", error.words, re.I):
                 return None
             raise
-        return self._event(calendar_id, item)
+        return self._event(calendar_id, item) if item else None
 
 
 # --- Outlook mail and calendar (Microsoft Graph) -----------------------------------------------------------

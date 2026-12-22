@@ -41,6 +41,22 @@
       "title": "Expected Revision",
       "type": "string"
     },
+    "products": {
+      "items": {
+        "enum": [
+          "gmail",
+          "calendar",
+          "google_drive",
+          "google_docs",
+          "google_sheets",
+          "google_tasks"
+        ],
+        "type": "string"
+      },
+      "maxItems": 6,
+      "title": "Products",
+      "type": "array"
+    },
     "x_account": {
       "default": "",
       "pattern": "^[0-9]{0,20}$",

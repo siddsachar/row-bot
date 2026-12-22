@@ -1,7 +1,7 @@
 """Each built-in watcher speaks only on change, and re-checks its own evidence before a moment is shown."""
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -10,8 +10,9 @@ from row_bot.proactive.changes import SignInWatcher, WorkflowWatcher, workflow_f
 from row_bot.proactive.dates import DatesWatcher, next_date
 from row_bot.proactive.follow_ups import ChatsWatcher, find_promise
 from row_bot.proactive.meetings import CalendarWatcher
-from row_bot.proactive.sources import DatedMemory, GmailSource, MemorySource, _parse_time
+from row_bot.proactive.sources import DatedMemory, GmailSource, GoogleCalendarSource, MemorySource, _parse_time
 from tests.subsystem.proactive.conftest import AT_DESK, at, start_day
+from tests.helpers.fake_google_mcp import FakeGoogleWorkspace
 from tests.subsystem.proactive.fakes import FakeCalendar, FakeChats, meeting, remember
 
 pytestmark = pytest.mark.subsystem
@@ -158,48 +159,55 @@ def test_a_sign_in_that_turns_to_an_error_is_one_change(proactive):
     assert watcher.scan(cursor, MONDAY_NOON + 1800)[0] == [], "still broken is not news"
 
 
-class _GmailService:
-    """Gmail's API shape, with one thread the person wrote last and one someone else wrote last."""
-
-    def __init__(self, threads: dict[str, list[dict]]) -> None:
-        self.threads_by_id = threads
-
-    def users(self):
-        return self
-
-    def getProfile(self, userId):  # noqa: N802, N803
-        return SimpleNamespace(execute=lambda: {"emailAddress": "me@example.com"})
-
-    def threads(self):
-        return self
-
-    def list(self, userId, q, maxResults):  # noqa: N803
-        return SimpleNamespace(execute=lambda: {"threads": [{"id": key} for key in self.threads_by_id]})
-
-    def get(self, userId, id, **_values):  # noqa: A002, N803
-        return SimpleNamespace(execute=lambda: {"id": id, "messages": self.threads_by_id[id]})
+def _iso(moment: float) -> str:
+    return datetime.fromtimestamp(moment, timezone.utc).isoformat().replace("+00:00", "Z")
 
 
-def _message(sender: str, at_ms: int, subject: str = "The deck") -> dict:
-    return {"id": f"m{at_ms}", "internalDate": str(at_ms), "snippet": "See attached",
-            "payload": {"headers": [{"name": "From", "value": sender}, {"name": "To", "value": "Ana <ana@example.com>"},
-                                    {"name": "Subject", "value": subject}]}}
+@pytest.fixture
+def google(tmp_path, monkeypatch):
+    """Google's Gmail and Calendar servers, faked (G2)."""
+    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path))
+    return FakeGoogleWorkspace().install(monkeypatch)
 
 
-def test_gmail_finds_threads_the_person_wrote_last(monkeypatch):
-    sent_at = int(at("2026-11-12 09:00") * 1000)
-    service = _GmailService({"t-mine": [_message("Ana <ana@example.com>", sent_at - 1000),
-                                        _message("Me <me@example.com>", sent_at)],
-                             "t-theirs": [_message("Me <me@example.com>", sent_at - 1000),
-                                          _message("Ana <ana@example.com>", sent_at)]})
+def test_gmail_finds_threads_the_person_wrote_last(google):
+    sent_at = at("2026-11-12 09:00")
+    google.add_message("t-mine", sender="Ana <ana@example.com>", subject="The deck", date=_iso(sent_at - 1))
+    google.add_message("t-mine", sender="Me <me@example.com>", subject="The deck", date=_iso(sent_at),
+                       to=("Ana <ana@example.com>",), sent=True)
+    google.add_message("t-theirs", sender="Me <me@example.com>", subject="The deck", date=_iso(sent_at - 1),
+                       to=("Ana <ana@example.com>",), sent=True)
+    google.add_message("t-theirs", sender="Ana <ana@example.com>", subject="The deck", date=_iso(sent_at))
+    mine = google.threads["t-mine"][-1]["id"]
     source = GmailSource()
-    monkeypatch.setattr(source, "_service", lambda: service)
 
     [found] = source.unanswered_sent(at("2026-11-06 09:00"), at("2026-11-13 09:00"))
     assert (found.thread_id, found.other, found.subject, found.last_message_id) == (
-        "t-mine", "ana@example.com", "The deck", f"m{sent_at}")
+        "t-mine", "ana@example.com", "The deck", mine)
     [waiting] = source.waiting_on_me(at("2026-11-06 09:00"), at("2026-11-13 09:00"))
     assert waiting.thread_id == "t-theirs"
+    assert source.still_last("t-mine", mine) is True
+    google.add_message("t-mine", sender="Ana <ana@example.com>", subject="The deck", date=_iso(sent_at + 60))
+    assert source.still_last("t-mine", mine) is False
+    assert google.answers == [], "the watchers only read"
+
+
+def test_google_calendar_reads_every_calendar_and_a_gone_event_is_none(google):
+    google.calendars.append({"id": "team", "summary": "Team"})
+    google.add_event({"id": "a", "summary": "Pitch", "start": {"dateTime": _iso(at("2026-11-16 14:00"))},
+                      "end": {"dateTime": _iso(at("2026-11-16 15:00"))},
+                      "attendees": [{"email": "me@example.com", "self": True}, {"email": "ana@example.com"}]})
+    google.add_event({"id": "b", "summary": "Holiday", "start": {"date": "2026-11-16"}, "end": {"date": "2026-11-17"}})
+    google.add_event({"id": "c", "summary": "Retro", "start": {"dateTime": _iso(at("2026-11-16 16:00"))},
+                      "end": {"dateTime": _iso(at("2026-11-16 17:00"))}}, calendar_id="team")
+    source = GoogleCalendarSource()
+
+    found = source.events(at("2026-11-16 00:00"), at("2026-11-17 00:00"))
+
+    assert [(event.id, event.title, event.attendees) for event in found] == [
+        ("primary|a", "Pitch", ("ana@example.com",)), ("team|c", "Retro", ())]
+    assert source.event("team|c").title == "Retro"
+    assert source.event("primary|gone") is None
 
 
 @pytest.mark.parametrize("value", ["2026-11-16T10:00:00.0000000", "2026-11-16T10:00:00Z", "2026-11-16T11:00:00+01:00"])

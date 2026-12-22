@@ -1309,6 +1309,14 @@ button.conversation-waiting-chip:hover {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+/* A field's label is muted, its value reads as the card's text. */
+.approval-card-reason:has(.approval-card-field-label) {
+  color: var(--text-primary);
+  font-weight: var(--weight-regular);
+}
+.approval-card-field-label {
+  color: var(--text-muted);
+}
 .approval-card-reason[data-long] {
   display: -webkit-box;
   overflow: hidden;

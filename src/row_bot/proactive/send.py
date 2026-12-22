@@ -122,17 +122,10 @@ def ask(draft: dict[str, Any], moment: dict[str, Any] | None, *, now: float) -> 
 
 
 def _gmail(arguments: dict[str, Any], thread_id: str) -> str:
-    import base64
+    from row_bot.tools.gmail_tool import send_reply
 
-    from row_bot.tools import registry
-    from row_bot.tools.gmail_tool import _build_mime_message
-
-    mime = _build_mime_message(arguments["message"], arguments["to"], arguments["subject"])
-    body: dict[str, Any] = {"raw": base64.urlsafe_b64encode(mime.as_bytes()).decode("ascii")}
-    if thread_id:
-        body["threadId"] = thread_id  # A reply in its thread (Gmail threads it when the subject matches).
-    sent = registry.get_tool("gmail")._build_api_resource().users().messages().send(userId="me", body=body).execute()
-    return f"Sent. Message Id: {sent.get('id', '')}"
+    # A reply in its thread; the person's own yes on the card is the only confirmation.
+    return send_reply(arguments["to"], arguments["subject"], arguments["message"], thread_id)
 
 
 def _outlook(arguments: dict[str, Any], thread_id: str) -> str:

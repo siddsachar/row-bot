@@ -6000,8 +6000,18 @@ _DESTRUCTIVE_LABELS: dict[str, str] = {
     "create_calendar_events": "Create events",
     "update_calendar_event": "Change an event",
     "delete_calendar_event": "Delete an event",
-    "move_calendar_event": "Move an event",
     "send_gmail_message": "Send email",
+    # Google's other products (G2).
+    "drive_create_file": "Add a Drive file",
+    "drive_share_file": "Share a Drive file",
+    "drive_trash_file": "Move a Drive file to the bin",
+    "docs_append_text": "Add text to a document",
+    "docs_replace_text": "Replace text in a document",
+    "sheets_update_values": "Change spreadsheet cells",
+    "sheets_append_rows": "Add spreadsheet rows",
+    "tasks_create": "Add a task",
+    "tasks_complete": "Complete a task",
+    "tasks_delete": "Delete a task",
     "outlook_send_mail": "Send email",
     "outlook_reply_mail": "Reply to email",
     "outlook_forward_mail": "Forward email",
@@ -6092,14 +6102,10 @@ def _tells_guests(value) -> bool:
 def _own_approval_card(tool_name: str, given: dict) -> tuple[str, str, bool] | None:
     """A calendar or Outlook action's own card: its question, what it will do, and whether it invites other people
     or tells an event's guests; None for other tools, or when it can't be written (the call itself asks)."""
-    from row_bot.tools import calendar_tool
-
     if tool_name.startswith("outlook_"):
         from row_bot.tools.outlook_tool import approval_card
-    elif tool_name in calendar_tool.CHANGE_OPERATIONS:
-        approval_card = calendar_tool.approval_card
     else:
-        return None
+        from row_bot.tools.google_workspace_tool import own_card as approval_card  # None for any other tool
     try:
         return approval_card(tool_name, given)
     except Exception:

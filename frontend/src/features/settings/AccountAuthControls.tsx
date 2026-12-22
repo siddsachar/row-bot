@@ -120,6 +120,9 @@ export function signInBlocked(snapshot: AccountAuthSnapshot | null): string {
   }
 }
 
+/** Google products a sign-in asks for (G2). */
+export type GoogleProducts = NonNullable<AccountAuthCommand['products']>;
+
 /** A Google or X account's actions, for its row on the Accounts page (B263). */
 export type AccountAuth = {
   snapshot: AccountAuthSnapshot | null;
@@ -136,6 +139,8 @@ export type AccountAuth = {
   check: () => void;
   /** Sign in (again): in the browser here, or with a code from another device. */
   start: () => void;
+  /** Google: sign in allowing exactly these products (G2). */
+  signInFor: (products: GoogleProducts) => void;
   /** Asks to remove the saved sign-in (confirmed in `feedback`). */
   disconnect: () => void;
   /**
@@ -244,6 +249,7 @@ export function useAccountAuth(
     action: AccountAuthCommand['action'],
     credentials_json = '',
     x_account = '',
+    products: GoogleProducts = [],
   ) {
     if (!snapshot || pending || busy || active.current) return;
     active.current = true;
@@ -259,6 +265,7 @@ export function useAccountAuth(
       confirmed: action === 'disconnect',
       credentials_json,
       ...(x_account ? { x_account } : {}),
+      ...(products.length ? { products } : {}),
     };
     sessionStorage.setItem(pendingKey(account), command.command_id);
     setPending(command.command_id);
@@ -496,6 +503,7 @@ export function useAccountAuth(
     locked: busy || Boolean(pending),
     check: () => void send('check'),
     start: () => void send('start'),
+    signInFor: (products) => void send('start', '', '', products),
     disconnect: () => {
       setRemoving(null);
       setConfirmDisconnect(true);
