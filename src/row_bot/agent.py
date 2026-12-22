@@ -6658,6 +6658,8 @@ HELPER_TOOLS = frozenset({"agent_stop", "agent_status", "agent_wait"})
 PAGE_TOOLS = frozenset({"page_update", "page_read"})
 PROCESS_TOOLS = frozenset({"check_process", "stop_process"})
 WAIT_TOOLS = frozenset({"waits", "wait_stop"})
+# A project's coordinator starts and lists its chats without searching for the tools (5.6 K2).
+COORDINATOR_TOOLS = frozenset({"conversation_start", "conversation_links"})
 
 
 def _helper_running_here() -> bool:
@@ -7192,7 +7194,10 @@ def get_agent_graph(enabled_tool_names: list[str] | None = None,
     # A chat whose project instructions the prompt cut reads the rest with project_info (5.6 Projects P3).
     from row_bot.chat_project_prompt import block_for as _project_block_for
 
-    project_info_bound = _project_block_for(get_current_thread_id(), context_window=effective_context).cut
+    project_block = _project_block_for(get_current_thread_id(), context_window=effective_context)
+    project_info_bound = project_block.cut
+    if defer_rarely_used and project_block.coordinator:
+        kept_bound = StickyMedia(groups=kept_bound.groups, tools=kept_bound.tools | COORDINATOR_TOOLS)
     if not has_code_folder and "developer" in enabled_tool_names:
         # Developer tools work only on a code folder (F34); one bound mid-turn is used by the turn after,
         # a configuration change like any other (one new tool list).
