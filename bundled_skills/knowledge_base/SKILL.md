@@ -59,11 +59,13 @@ The user's knowledge exists in three layers that you manage together:
   my knowledge base for Y", or when you need broader context than auto-recall provides.
 - **wiki_read** — When you need the full wiki article for a specific entity, including
   its frontmatter, connections, and complete description.
-- **wiki_rebuild** — After bulk memory operations (importing many facts, cleaning
-  up duplicates) to regenerate all markdown files and indexes.
+- **Rebuilding the vault** — After bulk memory operations (importing many facts, cleaning
+  up duplicates), tell the person they can rebuild it in Settings › Knowledge; it keeps
+  files they wrote or edited.
 - **wiki_export_conversation** — When the user says "save this conversation",
   "export our chat", or "add this to my wiki".
-- **wiki_stats** — When the user asks about the state of their knowledge base.
+- **row_bot_status** (category `memory`) — When the user asks about the state of their
+  knowledge base: entities, relations, and the wiki vault's articles and exported conversations.
 
 ## Building a Rich Knowledge Base
 
