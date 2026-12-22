@@ -5916,18 +5916,14 @@ function GoogleAccountList({
                 title={address}
                 icon={<Mail size={16} />}
                 status={ACCOUNT_STATES[accountState([row.state])]}
-                meta={
-                  row.default
-                    ? 'Default · used when a chat doesn’t say which'
-                    : allows
-                }
+                meta={row.default ? `Default · ${allows}` : allows}
                 action={
                   auth && (
                     <>
                       {!row.default && (
                         <IconButton
                           size="sm"
-                          label={`Make ${address} the default`}
+                          label={`Make ${address} the default, used when a chat doesn’t say which`}
                           disabled={auth.locked}
                           onClick={() => auth.makeDefault(row.id)}
                         >

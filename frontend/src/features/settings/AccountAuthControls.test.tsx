@@ -860,20 +860,18 @@ it('lists several Google accounts, makes one the default and removes one, keepin
   });
   const list = await screen.findByRole('list', { name: 'Google accounts' });
   expect(within(list).getByText('me@gmail.com')).toBeVisible();
-  expect(
-    within(list).getByText('Default · used when a chat doesn’t say which'),
-  ).toBeVisible();
+  expect(within(list).getByText('Default · Gmail, Calendar')).toBeVisible();
   expect(within(list).getByText('Gmail, Calendar')).toBeVisible();
   // Each account is removed from its own row: no Disconnect for all of Google.
   expect(
     screen.queryByRole('button', { name: 'Disconnect Google' }),
   ).toBeNull();
   expect(
-    screen.queryByRole('button', { name: 'Make me@gmail.com the default' }),
+    screen.queryByRole('button', { name: /^Make me@gmail.com the default/ }),
   ).toBeNull();
 
   fireEvent.click(
-    screen.getByRole('button', { name: 'Make work@company.com the default' }),
+    screen.getByRole('button', { name: /^Make work@company.com the default/ }),
   );
   await waitFor(() =>
     expect(controller.accountAuthCommand).toHaveBeenCalledWith(
