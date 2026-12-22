@@ -188,7 +188,8 @@ def _turn(results: dict) -> None:
 
         accepted = service.execute(owner_id="rehearsal", idempotency_key=ident("key"), target=conversation, command={
             "command_id": ident("command"), "client_session_id": ident("session"), "type": "conversation.submit",
-            "expected_revision": "0", "payload": {
+            # A chat moved into a project has a later revision than a fresh one.
+            "expected_revision": service.get_conversation(conversation)["revision"], "payload": {
                 "submission_id": ident("submission"), "text": "Are you still there?", "attachment_refs": [],
                 "model_selection": {"provider_id": "custom_openai_rehearsal", "model_ref": model}}})
         handle = service.registry.get(accepted["execution_id"])
