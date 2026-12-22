@@ -523,12 +523,23 @@ test('GitHub is one card, and its token goes only to the keychain', async ({
   await expect(
     page.getByRole('heading', { name: 'GitHub', exact: true }),
   ).toBeVisible();
-  const ways = page.getByRole('region', { name: 'Ways to connect' });
+  // GitHub's card opens Row-Bot's own sign-in (GH1); GitHub's servers are its other ways.
+  await expect(
+    page.getByRole('button', { name: 'Sign in with GitHub' }),
+  ).toBeVisible();
+  await page.getByText('Other ways to connect', { exact: true }).click();
+  const ways = page.locator('details', { hasText: 'Other ways to connect' });
   await expect(ways.getByText('GitHub with your own OAuth app')).toBeVisible();
   await expect(
     ways.getByText('GitHub MCP Server on this computer'),
   ).toBeVisible();
   await views(page, info, 'p4-github-detail', true);
+  // The token way: GitHub's hosted server.
+  await ways
+    .getByRole('link')
+    .filter({ hasNotText: /own OAuth app|on this computer/ })
+    .first()
+    .click();
   await page.getByRole('button', { name: 'Connect', exact: true }).click();
   await page
     .getByRole('dialog')

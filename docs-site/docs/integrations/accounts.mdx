@@ -18,15 +18,25 @@ Each account is an app in **Settings › Apps**: **GitHub**, **Google**, **Outlo
 5. Back in Row-Bot, **Check** confirms the account works.
 6. Test a read-only action before approving writes, posts, email, calendar, or repository changes.
 
-Each account shows its state (**Connected**, **Not checked yet**, **Needs reconnecting** or **Not connected**) with **Check**, **Reconnect** when a sign-in expired, and **Disconnect**. Disconnecting asks first and removes the sign-in from this computer; it doesn't take away Row-Bot's access at the service. The confirmation links to where you do that: Google's connections page, X's connected apps, or Microsoft's app permissions (My Apps for a work or school account).
+Each account shows its state (**Connected**, **Not checked yet**, **Needs reconnecting** or **Not connected**) with **Check**, **Reconnect** when a sign-in expired, and **Disconnect**. Disconnecting asks first and removes the sign-in from this computer; it doesn't take away Row-Bot's access at the service. The confirmation links to where you do that: Google's connections page, X's connected apps, Microsoft's app permissions (My Apps for a work or school account), or GitHub's authorized apps.
 
 ## GitHub
+
+Since Row-Bot 5.6, **Sign in with GitHub** needs nothing installed and no token to paste:
+
+1. Choose **Sign in with GitHub**, on GitHub's page in **Settings › Apps** or here. Row-Bot shows a short code and GitHub's page, `github.com/login/device`.
+2. Open that page on this device or any other, enter the code and allow Row-Bot. It asks for your repositories (issues, pull requests and code) and to read your organisations, as the GitHub CLI does.
+3. Row-Bot shows who signed in: GitHub's page in Apps reads **Signed in as** your GitHub name. The sign-in stays in your keychain and is the GitHub account Row-Bot uses; a `GITHUB_TOKEN` in Row-Bot's environment still comes first.
+
+**Disconnect** removes the sign-in from this computer; GitHub's own record of Row-Bot stays until you revoke it in GitHub's authorized apps, which the confirmation links to.
+
+The other ways stay under **Use a token or the GitHub CLI instead**:
 
 1. Sign in with the GitHub CLI on this computer (**Sign in with the GitHub CLI**, offered when the CLI is installed), or **Create a token**: a fine-grained token for the repositories Row-Bot should use.
 2. If you made a token, paste it under **GitHub token**. It stays in your keychain.
 3. **Check GitHub** confirms Row-Bot can reach GitHub. Public repositories work without an account; **Use public access only** says so.
 
-GitHub's page also lists GitHub's hosted server and its server on this computer as other ways to connect. Each keeps its own token: the GitHub account's token is never used for a GitHub server connection, or the other way round.
+GitHub's page in Apps also lists GitHub's hosted server, GitHub with your own OAuth app and its server on this computer, folded under **Other ways to connect**. Each keeps its own token: the GitHub account's token is never used for a GitHub server connection, or the other way round.
 
 ## Google
 

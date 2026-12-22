@@ -19,7 +19,7 @@ import { useRuntime } from '../../runtime';
 import { Button } from '../../ui/primitives';
 import SignInWait from '../apps/SignInWait';
 
-type Account = 'google' | 'x' | 'microsoft';
+type Account = 'google' | 'x' | 'microsoft' | 'github';
 type Owner = {
   load: (account: Account) => Promise<AccountAuthSnapshot>;
   send: (
@@ -43,6 +43,7 @@ const NAMES: Record<Account, string> = {
   google: 'Google',
   x: 'X',
   microsoft: 'Microsoft',
+  github: 'GitHub',
 };
 /** Where the person takes Row-Bot's access away at the service itself (H1). */
 const REVOKE: Record<Account, { href: string; label: string }[]> = {
@@ -64,6 +65,12 @@ const REVOKE: Record<Account, { href: string; label: string }[]> = {
       label: 'Microsoft’s app permissions',
     },
     { href: 'https://myapps.microsoft.com', label: 'My Apps (work or school)' },
+  ],
+  github: [
+    {
+      href: 'https://github.com/settings/applications',
+      label: 'GitHub’s authorized apps',
+    },
   ],
 };
 
@@ -136,6 +143,8 @@ export type AccountAuth = {
   blocked: string;
   /** An action is running or its outcome is still being checked. */
   locked: boolean;
+  /** A sign-in code is showing, with its own steps: the setup guide folds meanwhile. */
+  showingCode: boolean;
   check: () => void;
   /** Sign in (again): in the browser here, or with a code from another device. */
   start: () => void;
@@ -309,7 +318,12 @@ export function useAccountAuth(
         sessionStorage.removeItem(pendingKey(account));
         setPending('');
       }
-      setError(issue.message);
+      // The shared wording is Outlook's (its app setting): GitHub's code comes from Row-Bot's own app.
+      setError(
+        account === 'github' && issue.code === 'account_device_code_unavailable'
+          ? 'GitHub didn’t give a sign-in code. Check your connection and try again, or use a token or the GitHub CLI.'
+          : issue.message,
+      );
     } finally {
       active.current = false;
       setBusy(false);
@@ -522,6 +536,7 @@ export function useAccountAuth(
       snapshot?.sign_in === 'device',
     blocked: signInBlocked(snapshot),
     locked: busy || Boolean(pending),
+    showingCode: Boolean(code),
     check: () => void send('check'),
     start: () => void send('start'),
     signInFor: (products) => void send('start', '', '', products),

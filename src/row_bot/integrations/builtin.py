@@ -78,7 +78,7 @@ def _accounts(only: str = "") -> list[dict]:
     for account, (name, tools) in ACCOUNTS.items():
         if only and account != only:
             continue
-        unchecked_cli = ""
+        unchecked_cli = signed_in_as = ""
         try:
             if account == "github":
                 from row_bot import github_account
@@ -89,6 +89,9 @@ def _accounts(only: str = "") -> list[dict]:
                     state = "not_configured"
                 elif state == "configured_unchecked" and getattr(status, "source", "") == "github_cli":
                     unchecked_cli = status.message  # "Check GitHub", not a guess either way.
+                if getattr(status, "source", "") == "github_sign_in":
+                    from row_bot import github_sign_in
+                    signed_in_as = github_sign_in.login()
             else:
                 auth = read_account_auth(account=account)
                 state = auth["state"]
@@ -106,12 +109,19 @@ def _accounts(only: str = "") -> list[dict]:
             blockers = [facts.blocker(code, unchecked_cli)] if code else []
             on = not tools or any(_tool_on(tool) for tool in tools)
             lifecycle = "installed" if on else "off"
-        found.append(_row("account:" + account, name, app_ref="account:" + account, lifecycle=lifecycle, blockers=blockers,
-                          tools=tools, description={"github": "Lets Row-Bot work with GitHub for skills and Developer.",
-                                                    "google": "Gmail, Calendar, Drive, Docs, Sheets and Tasks through your own Google sign-in.",
-                                                    "x": "Read and post on X through your own app.",
-                                                    "microsoft": "Outlook mail and calendar through your Microsoft "
-                                                                 "sign-in."}[account]))
+        row = _row("account:" + account, name, app_ref="account:" + account, lifecycle=lifecycle, blockers=blockers,
+                   tools=tools, description={"github": "Lets Row-Bot work with GitHub for skills and Developer.",
+                                             "google": "Gmail, Calendar, Drive, Docs, Sheets and Tasks through your own Google sign-in.",
+                                             "x": "Read and post on X through your own app.",
+                                             "microsoft": "Outlook mail and calendar through your Microsoft "
+                                                          "sign-in."}[account])
+        if account == "github":
+            from row_bot import github_sign_in
+            # With Row-Bot's own GitHub app the one step is GitHub's sign-in, so the page says so (GH1).
+            if lifecycle == "available" and github_sign_in.client() is not None:
+                row["next_action"] = {**row["next_action"], "label": "Sign in with GitHub"}
+            row["account_label"] = signed_in_as[:128]
+        found.append(row)
     return found
 
 

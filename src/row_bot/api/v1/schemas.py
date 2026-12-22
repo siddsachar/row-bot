@@ -1405,7 +1405,7 @@ class GitHubAccessSnapshot(WireModel):
         "secondary_limited",
         "offline",
     ]
-    credential_source: Literal["none", "environment", "keyring", "github_cli"]
+    credential_source: Literal["none", "environment", "github_sign_in", "keyring", "github_cli"]
     connected: bool
     anonymous_ok: bool
     cli_installed: bool
@@ -1433,7 +1433,7 @@ GoogleProduct = Literal["gmail", "calendar", "google_drive", "google_docs", "goo
 
 class AccountAuthSnapshot(WireModel):
     schema_version: Literal[1]
-    account: Literal["google", "x", "microsoft"]
+    account: Literal["google", "x", "microsoft", "github"]
     revision: str = Field(pattern=r"^[0-9a-f]{64}$")
     configured: bool
     # From the last check while the token files are as it left them (B263).
@@ -1458,9 +1458,9 @@ class AccountAuthSnapshot(WireModel):
         Literal["public_address_required", "desktop_client", "redirect_not_listed"]
         | None
     ) = None
-    # Who is signed in ("you@yourdomain.com"), when the account says (Microsoft's).
+    # Who is signed in ("you@yourdomain.com", or GitHub's login), when the account says (Microsoft's, GitHub's).
     address: str | None = Field(default=None, max_length=256)
-    # Which Microsoft app Outlook signs in with: Row-Bot's or the person's own (O1).
+    # Which app the account signs in with: Row-Bot's or the person's own (Microsoft's, O1; GitHub's is Row-Bot's).
     app: Literal["row_bot", "own"] | None = None
     # When Google said its sign-in ends (ISO, UTC): a client in Testing. None when it said nothing.
     sign_in_ends_at: str | None = Field(default=None, max_length=40)
@@ -1470,7 +1470,7 @@ class AccountAuthSnapshot(WireModel):
 
 class AccountAuthCommand(WireModel):
     command_id: UUID
-    account: Literal["google", "x", "microsoft"]
+    account: Literal["google", "x", "microsoft", "github"]
     expected_revision: str = Field(pattern=r"^[0-9a-f]{64}$")
     action: Literal["import_credentials", "check", "start", "disconnect"]
     confirmed: bool = False
@@ -1486,7 +1486,7 @@ class AccountAuthCommand(WireModel):
 class AccountAuthReceipt(WireModel):
     schema_version: Literal[1]
     command_id: UUID
-    account: Literal["google", "x", "microsoft"]
+    account: Literal["google", "x", "microsoft", "github"]
     action: Literal["import_credentials", "check", "start", "disconnect"]
     phase: Literal["running", "cancel_requested", "cancelled", "completed", "failed"]
     message: str = Field(max_length=256)
