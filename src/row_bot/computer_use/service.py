@@ -1191,7 +1191,7 @@ class ComputerUseService:
         self._show(session)
         with self._acting:
             self._front(session, window, strict=False)
-            shot = self._capture(session)
+            shot = self._capture(session, past_tooltip=True)
         self._arm(session)
         return shot
 
@@ -1281,9 +1281,11 @@ class ComputerUseService:
     # ── Pictures ─────────────────────────────────────────────────────────────
 
     def _capture(self, session: _Session, *, controls: bool = True, window: Window | None = None,
-                 listed: list[Window] | None = None, keep: bool = True) -> Shot:
+                 listed: list[Window] | None = None, keep: bool = True, past_tooltip: bool = False,
+                 passed: frozenset[int] = frozenset()) -> Shot:
         """A picture of the session's window (or *window*), from *listed* when the windows were just listed. Not
-        *keep*: for a look of Row-Bot's own; the model's points stay in the picture it saw."""
+        *keep*: for a look of Row-Bot's own; the model's points stay in the picture it saw. *past_tooltip*: the app
+        was chosen by name, and a window that holds only a tooltip isn't it."""
 
         started = self._clock()
         window = window or self._require_window(session)
@@ -1307,6 +1309,14 @@ class ComputerUseService:
             raise ComputerError(f"Row-Bot couldn't take a picture of {current.shown}.", code="no_picture",
                                 fix="Make sure its window is on the screen and not minimized, then try again.")
         session.frozen.pop(current.pid, None)
+        if response.tooltip and past_tooltip and controls and keep:
+            # Only a tooltip in front of the app (a WinUI app's "Pop-upHost"): the app's own window is what the
+            # model asked for, never an answer read off a tooltip (Paint's "Black", 22 Dec).
+            passed = passed | {current.window_id}
+            behind = next((item for item in listed if item.pid == current.pid and item.window_id not in passed
+                           and not item.minimized), None)
+            if behind is not None:
+                return self._capture(session, window=behind, listed=listed, past_tooltip=True, passed=passed)
         port, hosts = _this_instance()
         own = policy.own_address(response.elements, port, hosts)
         if own:
