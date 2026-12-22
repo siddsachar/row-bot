@@ -64,6 +64,13 @@ _OPEN_REQUEST = re.compile(
     r"|should i|what (?:can|could|should) i|help me (?:choose|pick|decide|plan|find)|do you think (?:i|we) should"
     r"|do you think (?:it|that) (?:might|could) be|(?:could|might) there be a reason)\b",
     re.IGNORECASE)
+# A request to find, book or buy something is planned around the person's standing preferences ("I only travel by
+# train"), which the request rarely resembles in meaning: "the cheapest flight to Edinburgh" scored 0.41 against that
+# preference, under the 0.45 bar, on qwen and Sol alike (R10, 12 Dec). Their preferences come in at the open bar.
+_PLAN_REQUEST = re.compile(
+    r"\b(?:find|get|book|order|reserve) (?:me|us)\b|\bbook (?:a|an|the|my|our)\b|\b(?:buy|cheapest|reserve)\b"
+    r"|\b(?:look|search|shop) for\b|\bplan (?:a|an|the|my|our)\b|\bwhere (?:can|should) (?:i|we) (?:buy|get|stay)\b",
+    re.IGNORECASE)
 FOLLOW_UP_TERMS = 3  # A latest message with fewer words than this is read with the one before it.
 RUNTIME_REQUEST_MAX_TERMS = 6
 
@@ -520,6 +527,7 @@ def build_auto_recall(
             return _finish(False, "no_memories", [], 0, gating_ms=gating_ms, retrieve_ms=retrieve_ms)
         retrieval_diagnostics: dict[str, object] = {}
         open_request = bool(_OPEN_REQUEST.search(latest))
+        plan_request = not open_request and bool(_PLAN_REQUEST.search(latest))
         candidates = kg.retrieve_memory_candidates(
             query,
             top_k=AUTO_RECALL_OPEN_TOP_K if open_request else 10,
@@ -576,7 +584,8 @@ def build_auto_recall(
         if not _resource_is_anchored(candidate, query, tier):
             rejected.append({**debug, "reason": "resource_not_anchored"})
             continue
-        min_score = (AUTO_RECALL_OPEN_MIN_SCORE if open_request and tier != "resource"
+        preference = str(candidate.get("entity_type") or candidate.get("category") or "") == "preference"
+        min_score = (AUTO_RECALL_OPEN_MIN_SCORE if (open_request and tier != "resource") or (plan_request and preference)
                      else AUTO_RECALL_BROAD_MIN_SCORE if is_broad else AUTO_RECALL_MIN_SCORE)
         if _is_weak_description_match(candidate, score, min_score):
             rejected.append({**debug, "reason": "weak_description_match"})
@@ -660,6 +669,7 @@ def build_auto_recall(
         "candidates_seen": len(candidates),
         "selected_count": len(selected),
         "open_request": open_request,
+        "plan_request": plan_request,
         "top_scores": [debug for _score, _cand, debug in scored[:5]],
         "rejected": rejected[:8],
     })
