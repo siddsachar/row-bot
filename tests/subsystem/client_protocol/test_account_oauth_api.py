@@ -239,6 +239,7 @@ def test_disconnect_requires_confirmation_and_removes_only_account_tokens(tmp_pa
     assert account_tokens.read("google") is not None
     receipt = owner.execute_account_auth(**_command(snapshot, "disconnect", confirmed=True))
     assert receipt["phase"] == "completed"
+    assert receipt["message"].startswith("Your Google sign-in was removed from")  # Plain words, not "tokens".
     assert account_tokens.read("google_client") is not None  # The person's client stays; only the sign-in goes.
     assert account_tokens.read("google") is None
     assert not [value for value in keychain.values.values() if "google-token" in value]

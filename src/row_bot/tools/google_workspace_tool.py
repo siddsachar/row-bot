@@ -342,9 +342,10 @@ class GoogleTasksTool(GoogleProductTool):
                          lambda a: {"title": a["title"], "description": a.get("notes") or None,
                                     "deadlineDate": a.get("due_date") or None,
                                     "taskListId": a.get("task_list_id") or None},
-                         "Add a task to Google Tasks."),
+                         "Add a to-do to the person's Google Tasks: what \"add a task\" means. A reminder or "
+                         "workflow that runs by itself is task_create."),
         "tasks_complete": ("complete_task", _TaskId, lambda a: {"taskId": a["task_id"]},
-                           "Mark a Google Tasks task done."),
+                           "Mark a to-do in Google Tasks done (\"mark the task done\")."),
         "tasks_delete": ("delete_task", _TaskId, lambda a: {"taskId": a["task_id"]}, "Delete a Google Tasks task."),
     }
 

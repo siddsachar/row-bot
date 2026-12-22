@@ -768,7 +768,10 @@ def execute_account_auth(
                 microsoft_account.forget()
             else:
                 account_tokens.delete(account)
-            phase, message = "completed", "Local account tokens removed. Provider authorization may still exist."
+            name = {"google": "Google", "microsoft": "Microsoft"}.get(account, account.capitalize())
+            from row_bot.hosting import where_row_bot_runs
+            phase, message = "completed", (f"Your {name} sign-in was removed from {where_row_bot_runs()}. {name} may "
+                                           "still list Row-Bot as allowed; you can remove it there.")
         else:
             validate()
             # Each check remembers its verdict for Settings › Apps.
