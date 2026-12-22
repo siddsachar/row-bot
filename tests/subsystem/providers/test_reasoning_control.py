@@ -56,7 +56,7 @@ def test_reasoning_choices_are_exact_and_mandatory_models_omit_off() -> None:
         "Provider default",
         "Low",
         "High",
-        "XHigh",
+        "Extra high",
     ]
     xhigh = reasoning_choices(caps)[-1]
     assert xhigh.to_json() == {"kind": "effort", "effort": "xhigh"}

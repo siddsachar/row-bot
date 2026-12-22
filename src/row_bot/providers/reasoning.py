@@ -17,7 +17,7 @@ logger = logging.getLogger(__name__)
 PROVIDER_DEFAULT = "provider_default"
 SELECTION_KINDS = frozenset({PROVIDER_DEFAULT, "effort", "on", "off", "budget"})
 _EFFORT_ORDER = ("none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra")
-_EFFORT_LABELS = {"xhigh": "XHigh"}
+_EFFORT_LABELS = {"xhigh": "Extra high"}
 
 
 @dataclass(frozen=True)
