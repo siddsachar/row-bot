@@ -144,7 +144,7 @@ export const CHANNEL_GUIDES: Record<string, GuideStep[]> = {
     },
     { text: 'Paste the auth token.', field: 'auth_token' },
     {
-      text: 'Choose the Twilio number Row-Bot answers on. Once the SID and token are saved, Row-Bot lists your account’s numbers.',
+      text: 'Choose the Twilio number Row-Bot answers on.',
       field: 'phone_number',
       choicesFrom: {
         fields: ['account_sid', 'auth_token'],
