@@ -1,4 +1,10 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import type {
   ClientPanelSuggestion,
   ClientStatus,
@@ -79,6 +85,8 @@ type Props = {
   onDismissSuggestion: (suggestion: ClientPanelSuggestion) => void;
   /** A phone's context line, first in the details (B2). */
   contextLine?: ReactNode;
+  /** Told whether the details hold nothing but their ⋯ and Add resource (5.6 K1). */
+  onEmptyChange?: (empty: boolean) => void;
 };
 
 function resourceKind(resource: ResourceView) {
@@ -116,6 +124,7 @@ export default function ConversationContextRail({
   onOpenSuggestion,
   onDismissSuggestion,
   contextLine,
+  onEmptyChange,
 }: Props) {
   const { controller } = useRuntime();
   const [summaries, setSummaries] = useState<Record<string, ResourceSummary>>(
@@ -272,6 +281,22 @@ export default function ConversationContextRail({
             : 'live';
   const firstMark = (section: typeof first) =>
     first === section ? 'true' : undefined;
+  // What waits or runs for this chat shows in the live host's sections, each
+  // of which renders nothing when it has nothing to say.
+  const liveHost = useRef<HTMLDivElement>(null);
+  const [liveEmpty, setLiveEmpty] = useState(true);
+  useLayoutEffect(() => {
+    const host = liveHost.current;
+    if (!host) return;
+    const read = () => setLiveEmpty(host.childElementCount === 0);
+    read();
+    const observer = new MutationObserver(read);
+    observer.observe(host, { childList: true });
+    return () => observer.disconnect();
+  }, []);
+  const empty =
+    !ready || (first === 'live' && agentsEmpty && !contextLine && liveEmpty);
+  useEffect(() => onEmptyChange?.(empty), [empty, onEmptyChange]);
   return (
     <aside
       className="conversation-context-rail"
@@ -482,7 +507,11 @@ export default function ConversationContextRail({
         {/* What it waits for, what runs for it, its workflow and linked
             conversations. With nothing else to show it takes the first
             section's heading row. */}
-        <div className="context-live-host" data-first={firstMark('live')}>
+        <div
+          ref={liveHost}
+          className="context-live-host"
+          data-first={firstMark('live')}
+        >
           <ContextLive conversationId={conversationId} />
         </div>
 

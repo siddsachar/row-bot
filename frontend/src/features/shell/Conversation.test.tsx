@@ -1463,6 +1463,7 @@ function PlacedConversation({
 
 it('opens Conversation details with one tap after moving between a desktop and a phone layout (B402)', async () => {
   idleConversation();
+  withBoundFolder();
   localStorage.removeItem('row-bot.context-hidden.v1');
   let rendered!: ReturnType<typeof render>;
   await act(async () => {
@@ -1659,6 +1660,26 @@ it('follows media and pane size changes without moving older readers or acceptin
   expect(latest.disconnect).toHaveBeenCalledOnce();
   expect(log.scrollTop).toBe(123);
 });
+
+/** A folder bound to the chat, so its details have something to show. */
+function withBoundFolder() {
+  mock.state.workspace!.resources = [
+    {
+      resource_ref: 'conversation-a:binding',
+      conversation_revision: '1',
+      binding: {
+        binding_id: 'binding',
+        kind: 'workspace',
+        resource_id: 'workspace',
+        role: 'primary',
+        revision: '2',
+      },
+      title: 'Project',
+      resource_revision: '3',
+      available: true,
+    },
+  ] as unknown as ConversationWorkspace['resources'];
+}
 
 function idleConversation() {
   activeConversation();
@@ -5093,6 +5114,7 @@ function HostedConversation() {
 
 it('keeps Conversation details open in a wide chat, beside the column, until its toggle hides it (U3)', async () => {
   idleConversation();
+  withBoundFolder();
   localStorage.removeItem('row-bot.context-hidden.v1');
   await act(async () => {
     render(<HostedConversation />);
@@ -5114,6 +5136,37 @@ it('keeps Conversation details open in a wide chat, beside the column, until its
   fireEvent.click(toggle);
   expect(workspace).toHaveClass('details-open');
   expect(details).toBeVisible();
+  expect(localStorage.getItem('row-bot.context-hidden.v1')).toBeNull();
+});
+
+it('keeps empty Conversation details out of a wide chat; its toggle still opens them (5.6 K1)', async () => {
+  idleConversation();
+  localStorage.removeItem('row-bot.context-hidden.v1');
+  await act(async () => {
+    render(<HostedConversation />);
+  });
+  const workspace = document.querySelector('.chat-workspace')!;
+  const details = screen.getByRole('complementary', {
+    name: 'Conversation details',
+    hidden: true,
+  });
+  // Nothing bound, nothing running: no card with only ⋯ and Add resource.
+  expect(details).not.toBeVisible();
+  expect(workspace).not.toHaveClass('details-open');
+  const toggle = screen.getByRole('button', { name: 'Conversation details' });
+  expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  // Asked for, they open, with the conversation's actions and Add resource.
+  fireEvent.click(toggle);
+  expect(details).toBeVisible();
+  expect(
+    within(details).getByRole('button', { name: 'Conversation actions' }),
+  ).toBeVisible();
+  expect(
+    within(details).getByRole('button', { name: 'Add resource' }),
+  ).toBeVisible();
+  // Closed again, nothing is remembered as hidden for chats with content.
+  fireEvent.click(toggle);
+  expect(details).not.toBeVisible();
   expect(localStorage.getItem('row-bot.context-hidden.v1')).toBeNull();
 });
 

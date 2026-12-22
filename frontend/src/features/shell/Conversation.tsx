@@ -763,8 +763,17 @@ export default function Conversation({
   const [floatingOpen, setFloatingOpen] = useState(false);
   const floatingContext = hosted && narrowChat;
   const pinnedContext = hosted && !narrowChat;
+  // Details with nothing in them (no resources, outputs, agents or waits)
+  // stay out of the chat until the header's toggle asks for them (5.6 K1).
+  const [detailsEmpty, setDetailsEmpty] = useState(true);
+  const [detailsAsked, setDetailsAsked] = useState(false);
+  useEffect(() => setDetailsAsked(false), [id]);
   const cardActive =
-    Boolean(id) && hosted && (floatingContext ? floatingOpen : !contextHidden);
+    Boolean(id) &&
+    hosted &&
+    (floatingContext
+      ? floatingOpen
+      : !contextHidden && (!detailsEmpty || detailsAsked));
   // Without a host, a wide chat still gives the card a column of its own.
   const compactContext = hosted
     ? floatingContext
@@ -3047,6 +3056,7 @@ export default function Conversation({
           <ContextLine usage={state.workspace?.context_usage} />
         ) : undefined
       }
+      onEmptyChange={setDetailsEmpty}
     />
   ) : null;
   const isRunning = Boolean(running);
@@ -3995,9 +4005,11 @@ export default function Conversation({
     const narrowNow = width ? isNarrowChat(width, narrowChat) : narrowChat;
     if (narrowNow !== narrowChat) setNarrowChat(narrowNow);
     if (narrowNow) setFloatingOpen((open) => (floatingContext ? !open : true));
+    else if (!contextHidden && detailsEmpty) setDetailsAsked((asked) => !asked);
     else {
       const hidden = !contextHidden;
       setContextHiddenState(hidden);
+      if (!hidden) setDetailsAsked(true);
       try {
         if (hidden) localStorage.setItem(CONTEXT_HIDDEN_KEY, '1');
         else localStorage.removeItem(CONTEXT_HIDDEN_KEY);
