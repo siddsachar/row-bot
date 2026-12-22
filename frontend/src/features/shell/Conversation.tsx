@@ -81,6 +81,7 @@ import {
   TriangleAlert,
   X,
   FolderInput,
+  SlidersHorizontal,
 } from 'lucide-react';
 import SearchConversations from './SearchConversations';
 import ConversationActions, {
@@ -1221,6 +1222,19 @@ export default function Conversation({
         )
       : undefined;
   const answering = Boolean(running) && answerStreaming(rows, state.activity);
+  // What a local model's silent wait is, when its server says (P1-6c): the
+  // newest word from the model's side, whatever else the turn reports.
+  const lastModelWord = state.activity
+    .filter(({ event }) =>
+      ['generation.wait', 'generation.activity', 'tool.activity'].includes(
+        event.type,
+      ),
+    )
+    .at(-1)?.event;
+  const modelWait =
+    running && lastModelWord?.type === 'generation.wait'
+      ? lastModelWord.payload.phase
+      : undefined;
   // The sidebar row follows this conversation's agents and turn as they end,
   // not only its 15 s re-read (B302).
   const lastAgentEvent = state.activity
@@ -4158,7 +4172,18 @@ export default function Conversation({
                         ),
                     }
                   : null;
-              return [move, item].filter(
+              // In a project: this chat's settings become what its new chats start with (5.6 P3).
+              const adopt: MenuAction | null =
+                id && project && !project.archived
+                  ? {
+                      label: "Use this chat's settings for new chats",
+                      description: `Model, agent, approval and code folder, for new chats in ${project.name}`,
+                      icon: <SlidersHorizontal size={16} />,
+                      onSelect: () =>
+                        void projectActions.adoptChatSettings(project, id),
+                    }
+                  : null;
+              return [move, adopt, item].filter(
                 (entry): entry is MenuAction => entry !== null,
               );
             })()}
@@ -4378,6 +4403,7 @@ export default function Conversation({
                           startedAt: runStartedAt,
                           answering,
                           local: Boolean(state.workspace?.model_status?.local),
+                          modelWait,
                         }}
                       >
                         {browserLive && (

@@ -5193,6 +5193,9 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
     if "steering fixture" in text:
         yield from steering_stream(config, stop_event=stop_event)
         return
+    if "model wait fixture" in text:
+        yield from silent_wait_stream(config, stop_event=stop_event, phase="loading")
+        return
     if "silent wait fixture" in text:
         yield from silent_wait_stream(config, stop_event=stop_event)
         return
@@ -5267,14 +5270,21 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
         call["quiesced"] = True
 
 
-def silent_wait_stream(config: dict, *, stop_event=None):
-    """A local model's first wait (launch P1-6): nothing at all comes back until the spec releases it."""
+def silent_wait_stream(config: dict, *, stop_event=None, phase: str = ""):
+    """A local model's first wait (launch P1-6): nothing at all comes back until the spec releases it. With a
+    ``phase``, the model's server says what the wait is first, as Row-Bot's model wait does (P1-6c)."""
     from row_bot.threads import append_checkpoint_messages, get_latest_checkpoint_revision
     call = predecessor._record("submit", config, "silent-wait")
     try:
+        said = 0.0
         while not predecessor._barriers[call["barrier_id"]].wait(0.05):
             if stop_event is not None and stop_event.is_set():
                 return
+            if phase and time.monotonic() - said >= 1.0:  # said again while it lasts, as the model wait is
+                from row_bot.application.client_platform import client_platform_service
+                client_platform_service.projection.publish(call["conversation_id"], "generation.wait",
+                                                           {"phase": phase})
+                said = time.monotonic()
         text = "Loaded and read; here is the answer."
         native = fixture_id("silent-wait-final:" + call["generation_id"])
         append_checkpoint_messages(call["conversation_id"], [AIMessage(id=native, content=text)])
@@ -10526,12 +10536,12 @@ def x5_outbox(x_fixture_token: str = Header(default="")) -> dict:
     started = datetime.now() - timedelta(minutes=20)
     actions = []
     for kind, name in _X5_FILES.items():
-        body = (f"# {_X5_TASK}\n\n{kind} · to you · 2026-12-04 090212\n\n"
+        body = (f"# {_X5_TASK}\n\n{kind} · to you · 4 Dec 2026, 09:02\n\n"
                 "Order 1042: thanks, it ships Friday.\nOrder 1043: the blue one is back next week.\n")
         file = register_attachment(thread_id, name.rsplit("/", 1)[-1], body.encode("utf-8"),
                                    text_type="text/markdown")["attachment_ref"]
-        actions.append({"tool": "made_up_outbox", "title": "Outbox",
-                        "result": sandbox_outbox.sent_line(name), "link": "", "file": file})
+        actions.append({"tool": "made_up_outbox", "title": kind, "result": sandbox_outbox.SAVED, "link": "",
+                        "file": file})
     conn = tasks._get_conn()
     try:
         conn.execute(

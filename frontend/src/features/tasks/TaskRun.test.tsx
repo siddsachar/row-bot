@@ -477,14 +477,13 @@ it('shows how a run ended and what it did outside Row-Bot, with links (F31)', as
   );
 });
 
-it('opens a sandbox run’s outbox file in one tap (X5)', async () => {
-  const name = '2026-12-04 090212 slack-outbox-order-replies.md';
+it('opens a sandbox run’s outbox message in one tap, named by its outbox (X5, F11)', async () => {
   const delivered = {
     ...runSummary('run-a', 'completed'),
     actions: [
       {
-        title: 'Outbox',
-        result: `Sent to the outbox: outbox/${name}`,
+        title: 'Slack outbox',
+        result: 'Saved here, not sent',
         link: '',
         file: 'conversation-a:7d0c1a52-8a5e-4c41-9f0b-5f1b6f2f6a10',
       },
@@ -500,12 +499,16 @@ it('opens a sandbox run’s outbox file in one tap (X5)', async () => {
   );
   const selected = await screen.findByRole('region', { name: 'Selected run' });
   const done = within(selected).getByRole('list', { name: 'What it did' });
+  expect(within(done).getByText('Saved here, not sent')).toBeInTheDocument();
   expect(within(done).getAllByRole('button')).toHaveLength(1);
-  fireEvent.click(within(done).getByRole('button', { name: `Open ${name}` }));
+  fireEvent.click(
+    within(done).getByRole('button', { name: 'Open the Slack outbox message' }),
+  );
   expect(openMediaViewer).toHaveBeenCalledWith(expect.anything(), {
     reference: 'conversation-a:7d0c1a52-8a5e-4c41-9f0b-5f1b6f2f6a10',
     mime: 'text/markdown',
-    name,
+    name: 'Slack outbox.md',
+    title: 'Slack outbox',
   });
 });
 

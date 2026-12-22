@@ -19,7 +19,6 @@ import urllib.error
 import urllib.request
 
 from row_bot.environment_secrets import take_secret
-from row_bot.integrations.install_link import InstallLinkRefused, parse_install_link
 
 LAUNCH_SECRET_ENV = "ROW_BOT_LAUNCH_SECRET"
 LAUNCHER_CONTROL_PORT_ENV = "ROW_BOT_LAUNCHER_CONTROL_PORT"
@@ -257,6 +256,9 @@ class LauncherControlServer:
                 ).start()
 
             def _open_link(self, content_length: int) -> None:
+                # Imported here: this module loads before the profile restore, which loads nothing else.
+                from row_bot.integrations.install_link import InstallLinkRefused, parse_install_link
+
                 if not 0 < content_length <= _MAX_LINK_BODY:
                     self._respond(400, {"ok": False, "error": "invalid_request"})
                     return

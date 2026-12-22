@@ -11,6 +11,7 @@ import time
 import re
 import uuid
 from collections import OrderedDict
+from contextlib import contextmanager
 from collections.abc import Iterable, Mapping
 from typing import Any, Iterator
 
@@ -2221,6 +2222,31 @@ def _project_notes_text(budget: Any, small_profile: bool) -> str:
     return text
 
 
+# The chat project's block (5.6 Projects P3), read once per turn: an edit mid-turn applies from the next turn.
+_CHAT_PROJECT_BLOCKS: dict[tuple[str, str], str] = {}
+
+
+def _chat_project_text(budget: Any, context_size: int) -> str:
+    """This chat's project block as read at this turn's first model call; "" outside a project."""
+    from row_bot.chat_project_prompt import block_for
+
+    thread_id = _current_thread_id_var.get() or ""
+    turn_id = _turn_id_from_budget(budget)
+    if not turn_id:
+        return block_for(thread_id, context_window=context_size).text
+    key = (thread_id, turn_id)
+    with _TURN_CONTEXT_VALUES_LOCK:
+        cached = _CHAT_PROJECT_BLOCKS.get(key)
+    if cached is not None:
+        return cached
+    text = block_for(thread_id, context_window=context_size).text
+    with _TURN_CONTEXT_VALUES_LOCK:
+        _CHAT_PROJECT_BLOCKS[key] = text
+        while len(_CHAT_PROJECT_BLOCKS) > _TURN_CONTEXT_VALUES_MAX:
+            _CHAT_PROJECT_BLOCKS.pop(next(iter(_CHAT_PROJECT_BLOCKS)))
+    return text
+
+
 def _agent_summary_state(messages: list) -> dict | None:
     """The validated compaction summary in force for this Agent thread, or None."""
     thread_id = _current_thread_id_var.get() or ""
@@ -3200,6 +3226,11 @@ def _collect_agent_complete_input(state: dict, *, policy: Any = None, pressure: 
         tool_guides_text,
         source="skills",
     )
+    if _section is not None:
+        _stable_injection_sections.append(_section)
+
+    # The chat project's name and instructions (5.6 Projects P3): before a code folder's notes, which they outrank.
+    _section = stable_section("project.instructions", _chat_project_text(budget, context_size), source="project")
     if _section is not None:
         _stable_injection_sections.append(_section)
 
@@ -4198,6 +4229,22 @@ def _recall_block_chars(messages: list[BaseMessage]) -> int:
     return total
 
 
+def _project_block_chars(messages: list) -> int:
+    """Characters of the chat project's block (5.6 Projects P3) in the system messages."""
+    from row_bot.chat_project_prompt import END_MARKER, START_MARKER
+
+    total = 0
+    for message in messages:
+        if not isinstance(message, SystemMessage):
+            continue
+        text = _content_to_str(message.content)
+        start = text.find(START_MARKER)
+        end = text.find(END_MARKER, start + 1) if start >= 0 else -1
+        if end > start:
+            total += end + len(END_MARKER) - start
+    return total
+
+
 def _context_breakdown(inputs: PreparationInputs, prepared: PreparedModelInput) -> dict[str, int] | None:
     """What fills the prepared request, in the estimate's tokens: counts only, never text or names.
 
@@ -4218,12 +4265,14 @@ def _context_breakdown(inputs: PreparationInputs, prepared: PreparedModelInput) 
     tool_tokens = _count_prepared_tokens([], inputs.canonical_tools)
     # Four characters a token, as the approximate counter reckons text.
     skills = min(system, math.ceil(max(0, inputs.skill_prompt_chars) / 4))
+    project = min(system - skills, math.ceil(_project_block_chars(prepared.messages) / 4))
     rest = max(0, total - system - tool_tokens)
     memory = min(rest, math.ceil(_recall_block_chars(prepared.messages) / 4))
     raw = {
-        "instructions": system - skills,
+        "instructions": system - skills - project,
         "tools": tool_tokens,
         "skills": skills,
+        "project": project,
         "memory": memory,
         "conversation": rest - memory,
     }
@@ -7100,6 +7149,10 @@ def get_agent_graph(enabled_tool_names: list[str] | None = None,
     if defer_rarely_used and _helper_running_here():
         kept_bound = StickyMedia(groups=kept_bound.groups, tools=kept_bound.tools | HELPER_STOP_TOOLS)
     has_code_folder = _has_code_folder()
+    # A chat whose project instructions the prompt cut reads the rest with project_info (5.6 Projects P3).
+    from row_bot.chat_project_prompt import block_for as _project_block_for
+
+    project_info_bound = _project_block_for(get_current_thread_id(), context_window=effective_context).cut
     if not has_code_folder and "developer" in enabled_tool_names:
         # Developer tools work only on a code folder (F34); one bound mid-turn is used by the turn after,
         # a configuration change like any other (one new tool list).
@@ -7236,6 +7289,7 @@ def get_agent_graph(enabled_tool_names: list[str] | None = None,
         f"skills:{skill_fingerprint}",
         f"apps_off:{sorted(app_scope.get('off_servers') or [])}:{sorted(app_scope.get('off_tools') or [])}",
         f"small_window:{small_window}:{small_profile}:{defer_to_core}:{has_code_folder}",
+        f"project_info:{project_info_bound}",
         f"low_latency:{low_latency}",
         f"kept_bound:{sorted(kept_bound.groups)}:{sorted(kept_bound.tools)}",
     })
@@ -7472,6 +7526,14 @@ def get_agent_graph(enabled_tool_names: list[str] | None = None,
                     )
                     _install_custom_tool_validation_repair(asker, readiness.provider_id)
                     lc_tools.extend(asker)
+                if project_info_bound:
+                    from row_bot.chat_project_prompt import build_tool as build_project_info_tool
+
+                    project_info = _apply_provider_tool_schema_compatibility(
+                        [build_project_info_tool()], readiness, has_explicit_allowlist=False
+                    )
+                    _install_custom_tool_validation_repair(project_info, readiness.provider_id)
+                    lc_tools.extend(project_info)
 
             from row_bot.tools.discovery import estimate_bound_tool_schema_tokens
 
@@ -8186,14 +8248,15 @@ def _wrap_platform_tool_call(request: Any, execute: Any) -> Any:
         state.get("messages") if isinstance(state, dict) else getattr(state, "messages", None))
     messages_token = _current_turn_messages_var.set(tuple(messages or ()))
     try:
-        turn = _current_learning_turn_var.get() if learning.is_enabled() else None
-        if turn is None:
-            return _platform_tool_call(request, execute, None)
-        token = _current_learning_tool_call_var.set(str((request.tool_call or {}).get("id") or ""))
-        try:
-            return _platform_tool_call(request, execute, turn)
-        finally:
-            _current_learning_tool_call_var.reset(token)
+        with _computer_other_work(dict(request.tool_call or {})):
+            turn = _current_learning_turn_var.get() if learning.is_enabled() else None
+            if turn is None:
+                return _platform_tool_call(request, execute, None)
+            token = _current_learning_tool_call_var.set(str((request.tool_call or {}).get("id") or ""))
+            try:
+                return _platform_tool_call(request, execute, turn)
+            finally:
+                _current_learning_tool_call_var.reset(token)
     finally:
         _current_turn_messages_var.reset(messages_token)
 
@@ -8286,6 +8349,24 @@ def _unknown_tool_message(call: dict) -> ToolMessage:
                        status="error")
 
 
+@contextmanager
+def _computer_other_work(call: dict[str, Any]) -> Iterator[None]:
+    """A tool that isn't ``computer`` runs: when it is still running a few seconds after Row-Bot last used the
+    computer, the turn's computer session is set aside until its next computer call (a quick read between two
+    clicks leaves it be). Nothing is imported when computer use never ran in this process.
+    """
+    import sys
+
+    module = sys.modules.get("row_bot.computer_use.service")
+    service = getattr(module, "_SERVICE", None)
+    thread_id = str((get_active_runtime_context() or {}).get("thread_id") or "")
+    if service is None or not thread_id or _tool_call_runtime_name(call) == "computer":
+        yield
+        return
+    with service.other_work(thread_id):
+        yield
+
+
 def _platform_tool_call(request: Any, execute: Any, learning_turn: Any) -> Any:
     from row_bot.application.attachment_context import tool_attachment_scope
     from row_bot.runtime.executions import current_execution, generation_registry
@@ -8314,7 +8395,9 @@ def _platform_tool_call(request: Any, execute: Any, learning_turn: Any) -> Any:
     _note_media_tool_call(request.tool_call or {})
     from row_bot.tool_outputs import QUOTED_CONVERSATIONS_KEY, collect_quoted_conversations
     from row_bot.tools.approval_gate import NO_PERSON_REFUSAL, collect_activity, refused_for_nobody
-    with tool_attachment_scope() as caches, collect_activity() as decisions, collect_quoted_conversations() as quoted:
+    from row_bot.browser.model_view import collect_frames, keep_frames
+    with tool_attachment_scope() as caches, collect_activity() as decisions, collect_quoted_conversations() as quoted, \
+            collect_frames() as frames:
         try:
             result = execute(request)
         except BaseException as exc:
@@ -8336,6 +8419,8 @@ def _platform_tool_call(request: Any, execute: Any, learning_turn: Any) -> Any:
 
         # The conversation is found as read_tool_output finds it; the source decides its read-back fence.
         result = cap_tool_message(result, source=_tool_call_runtime_name(request.tool_call or {}))
+        if frames:  # What the call showed (watch_video) goes with this result only, never saved (W2).
+            keep_frames(get_current_thread_id(), str((request.tool_call or {}).get("id") or ""), frames)
         media: list[dict] = []
         media_failed = False
         if caches is not None:
@@ -8473,6 +8558,12 @@ def _collect_chat_only_preparation_inputs(
     profile_context = _agent_profile_system_context(thread_id)
     if profile_context:
         messages.append(SystemMessage(content=profile_context))
+    from row_bot.chat_project_prompt import block_for
+
+    # The chat project's block (5.6 Projects P3); Chat Only has no tools, so no project_info for a cut.
+    project_block = block_for(thread_id, context_window=get_context_size(), tools=False).text
+    if project_block:
+        messages.append(SystemMessage(content=project_block))
     for msg in ui_messages:
         role = str(msg.get("role") or "")
         content = _chat_only_content_from_ui_message(msg)

@@ -365,6 +365,9 @@ def test_install_sh_records_the_release_and_keeps_the_one_it_replaces(tmp_path):
         (package / "install.sh").chmod(0o755)
         (package / "share" / "applications").mkdir(parents=True)
         (package / "share" / "applications" / "ai.row-bot.RowBot.desktop").write_text("Exec=row-bot\n", encoding="utf-8")
+        # The row-bot:// install-link handler (EC-M1), as build_linux_app.sh writes it.
+        (package / "share" / "applications" / "ai.row-bot.RowBot.OpenLink.desktop").write_text(
+            "Exec=row-bot --open-link %u\nMimeType=x-scheme-handler/row-bot;\n", encoding="utf-8")
         (package / "install_info.json").write_text(json.dumps({"version": version}), encoding="utf-8")
         python = package / "python" / "bin" / "python3"
         python.write_text(f'#!/usr/bin/env bash\nexec "{sys.executable}" "$@"\n', encoding="utf-8")
@@ -377,3 +380,5 @@ def test_install_sh_records_the_release_and_keeps_the_one_it_replaces(tmp_path):
     assert os.readlink(root / "current") == "releases/1.2.0"
     assert sorted(path.name for path in (root / "releases").iterdir()) == ["1.1.0", "1.2.0"]
     assert os.readlink(home / ".local" / "bin" / "row-bot") == str(root / "current" / "bin" / "row-bot")
+    handler = (xdg / "applications" / "ai.row-bot.RowBot.OpenLink.desktop").read_text(encoding="utf-8")
+    assert handler.startswith(f"Exec={home / '.local' / 'bin' / 'row-bot'} --open-link %u\n")

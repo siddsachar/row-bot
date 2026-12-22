@@ -24,6 +24,7 @@ from pydantic import BaseModel, Field
 
 from row_bot.tools.base import BaseTool
 from row_bot.tools import registry
+from row_bot.tools.watch_video_tool import DESCRIPTION as WATCH_DESCRIPTION, WatchVideoInput, watch_video
 from row_bot.vision_runtime import get_vision_service
 
 logger = logging.getLogger(__name__)
@@ -189,7 +190,19 @@ def _analyze_files(question: str, files: list[str], contact_sheet: bool, frames:
     else:
         answer = service.analyze_many(pictures, question)
         result = f"Looked at {len(pictures)} image{'s' if len(pictures) != 1 else ''}.\n{answer}"
+    if _has_video(files, conversation):
+        result += "\nThose were evenly spread stills: use watch_video to look at chosen moments."
     return with_approval(line, result) if line else result
+
+
+def _has_video(files: list[str], conversation: str) -> bool:
+    from row_bot.media_sources import SourceError, resolve
+
+    try:
+        return any(entry.kind == "video" for value in files if str(value).strip().casefold() != "browser"
+                   for entry in resolve(value, conversation))
+    except SourceError:
+        return False
 
 
 def _keep_sheet(sheet: bytes) -> None:
@@ -206,7 +219,7 @@ def _keep_sheet(sheet: bytes) -> None:
 
 def _analyze_image(
     question: str, source: str | None = None, file_path: str = "", files: list[str] | None = None,
-    contact_sheet: bool = False, frames: int = 0,
+    contact_sheet: bool = False,
 ) -> str:
     """Analyze the page in Row-Bot's browser, an image file, or (after asking) the person's screen or camera."""
     from row_bot.approval_policy import normalize_approval_mode
@@ -223,7 +236,7 @@ def _analyze_image(
         if source in _CAPTURES:
             # A capture keeps its own question (B327): never mixed with other pictures.
             return "Look at the screen or the camera in a call of its own; it can't be mixed with files."
-        return _analyze_files(question, [str(item) for item in files], bool(contact_sheet), frames)
+        return _analyze_files(question, [str(item) for item in files], bool(contact_sheet), 0)
     if contact_sheet:
         return "A contact sheet needs files: the pictures or videos to tile."
     if not chosen:
@@ -301,7 +314,7 @@ class VisionTool(BaseTool):
     @property
     def untrusted_tool_names(self) -> set[str]:
         # Answers read text off web pages, screens and image files.
-        return {"analyze_image"}
+        return {"analyze_image", "watch_video"}
 
     def as_langchain_tools(self) -> list:
 
@@ -314,10 +327,9 @@ class VisionTool(BaseTool):
             file_path: str = Field(default="", description="For source='file'.")
             files: list[str] = Field(
                 default_factory=list,
-                description="Up to 8: chat files by name, paths, 'browser', rec-…, edit-… (a video gives frames).",
+                description="Up to 8: chat files by name, paths, 'browser', rec-…, edit-….",
             )
             contact_sheet: bool = Field(default=False, description="Tile files (up to 48) into one labelled picture.")
-            frames: int = Field(default=0, description="Per video (4 if 0; 12 on a sheet).")
 
         return [
             StructuredTool.from_function(
@@ -326,9 +338,12 @@ class VisionTool(BaseTool):
                 description=(
                     "Answer a question about an image. source: browser (Row-Bot's browser page), file "
                     "(file_path), screen or camera (only when the person asks about them; each asks first). "
-                    "files: several pictures or videos at once."
+                    "files: several pictures at once."
                 ),
                 args_schema=_AnalyzeInput,
+            ),
+            StructuredTool.from_function(
+                func=watch_video, name="watch_video", description=WATCH_DESCRIPTION, args_schema=WatchVideoInput,
             ),
         ]
 

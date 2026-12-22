@@ -1514,8 +1514,7 @@ def test_making_a_tidy_video_without_the_speech_model_asks_for_it_first(studio, 
                                      recipe="vlog")
 
     assert said.startswith("The person didn't allow downloading the speech model")
-    assert asked == ["Transcribing needs the speech model (Whisper small, about 486 MB) from Hugging Face. "
-                     "Download it now?"]
+    assert asked == ["To transcribe this, Row-Bot needs a one-time 486 MB speech download."]
     assert video_projects.list_projects("conversation-a")[0].latest.status == "", "nothing made"
 
 

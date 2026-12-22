@@ -650,9 +650,15 @@ def _bare_surface_spans(text: str) -> list[Span]:
     return spans
 
 
-# The person asked to see the code itself ("Show me the JSON", "what's its source?") (F3).
-_ASKS_FOR_CODE_RE = re.compile(r"\b(json|a2ui)\b|\b(the|its|your|this|that)\s+(code|source|markup|raw)\b",
-                               re.IGNORECASE)
+# The person asked to see the reply's own code: "Show me the JSON", "what's its source?", "as JSON" (F3). Only a
+# show or see verb, a "what's", or "as/in JSON" counts: "a checklist for reviewing the code" or "turn this JSON
+# into a table" asks for something made, and that is drawn (F22).
+_CODE = r"(?:raw\s+)?(?:json|a2ui|code|source|markup)\b"
+_ASKS_FOR_CODE_RE = re.compile(
+    rf"\b(?:show|see|give|print|display|view)(?:\s+me)?\s+(?:(?:the|its|your|this|that)\s+)?{_CODE}"
+    rf"|\bwhat(?:'s|\u2019s|\s+is)\s+(?:the|its|your|this|that)\s+{_CODE}"
+    r"|\b(?:as|in)\s+(?:raw\s+)?(?:json|a2ui|markup)\b",
+    re.IGNORECASE)
 
 
 def asks_for_code(text: str) -> bool:

@@ -110,7 +110,7 @@ developer = [
 ]
 local-embeddings = [
   "sentence-transformers>=5.1,<6.0",
-  "huggingface-hub>=1.5,<2.0",
+  "huggingface-hub>=2.4,<3.0",
   "transformers>=5.3,<6.0",
   "tokenizers>=0.22,<1.0",
   "einops>=0.8,<1.0",
@@ -156,7 +156,7 @@ all = [
   "langchain-mcp-adapters>=0.1,<1.0",
   "pywinpty>=2.0,<3.0; sys_platform == 'win32'",
   "sentence-transformers>=5.1,<6.0",
-  "huggingface-hub>=1.5,<2.0",
+  "huggingface-hub>=2.4,<3.0",
   "transformers>=5.3,<6.0",
   "tokenizers>=0.22,<1.0",
   "einops>=0.8,<1.0",

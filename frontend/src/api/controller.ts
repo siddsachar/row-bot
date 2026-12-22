@@ -236,9 +236,12 @@ function turnActivity(
     ended.status === 'waiting_approval'
   )
     return activity;
+  // A wait for the model (P1-6c) is only ever its own turn's.
   return activity.filter(
     ({ event }) =>
-      event.type !== 'tool.activity' && event.type !== 'media.available',
+      event.type !== 'tool.activity' &&
+      event.type !== 'media.available' &&
+      event.type !== 'generation.wait',
   );
 }
 
@@ -1902,6 +1905,7 @@ export class ClientController {
     const activity = [
       'tool.activity',
       'generation.activity',
+      'generation.wait',
       'agent.activity',
       'queue.updated',
       'queue.changed',

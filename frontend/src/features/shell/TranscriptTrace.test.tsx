@@ -845,6 +845,30 @@ it('a local model says it waits for the model until its first thought or word (P
   expect(screen.queryByText('Waiting for the model…')).toBeNull();
 });
 
+it('a local model whose server says so is loading, then reading, until its first thought (P1-6c)', () => {
+  const view = (live: Partial<LiveActivity> = {}) => (
+    <TranscriptTrace
+      conversation="conversation-a"
+      groups={[]}
+      live={{ running: true, startedAt: 0, local: true, ...live }}
+    />
+  );
+  const { rerender } = render(view({ modelWait: 'loading' }));
+  expect(screen.getByText('Loading the model…')).toBeVisible();
+  expect(screen.getByRole('status')).toHaveTextContent(/^Loading the model$/);
+  expect(screen.queryByText('Waiting for the model…')).toBeNull();
+
+  rerender(view({ modelWait: 'reading' }));
+  expect(screen.getByText('Reading your message…')).toBeVisible();
+  expect(screen.getByRole('status')).toHaveTextContent(
+    /^Reading your message$/,
+  );
+
+  rerender(view({ modelWait: 'reading', thinking: true }));
+  expect(screen.getByText('Thinking…')).toBeVisible();
+  expect(screen.queryByText('Reading your message…')).toBeNull();
+});
+
 it('a command that scripts a Mac app says macOS may be asking, once it has not returned for a while (T29)', () => {
   vi.useFakeTimers();
   vi.setSystemTime(0);
