@@ -4,6 +4,7 @@ import {
   listConversations,
   getConversation,
   getConversationLinks,
+  openConversation,
   getAnswerState,
   getApproval,
   getBuddy,
@@ -1017,5 +1018,50 @@ it('a sign-in never waits, and the reads after it make room for it', async () =>
   abort.abort();
   await vi.runAllTimersAsync();
   await next;
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it('opens the chat the person picked before its panels’ reads, and a burst of opens still can’t pass the server’s view budget', async () => {
+  vi.useFakeTimers();
+  const fetcher = vi.fn(async (_url: string) => ({
+    ok: true,
+    json: async () => ({}),
+  }));
+  vi.stubGlobal('fetch', fetcher);
+  const proof: SessionProof = {
+    client_session_id: crypto.randomUUID(),
+    csrf_token: 'synthetic'.repeat(8),
+  };
+  const sent = (part: string) =>
+    fetcher.mock.calls.filter(([url]) => String(url).includes(part)).length;
+  const abort = new AbortController();
+  // A run of quick switches has used the view lane up, and the panels’ reads are queued.
+  const panels = Promise.allSettled(
+    Array.from({ length: 60 }, () =>
+      getConversationLinks('', proof, 'chat-a', abort.signal),
+    ),
+  );
+  for (let i = 0; i < 10; i++) await Promise.resolve();
+  expect(sent('/links')).toBe(50);
+  // The chat the person picks is read at once, ahead of them.
+  const opens = Array.from({ length: 6 }, (_, n) =>
+    openConversation('', proof, `chat-${n}`, abort.signal).catch(
+      () => undefined,
+    ),
+  );
+  for (let i = 0; i < 10; i++) await Promise.resolve();
+  expect(sent('/open')).toBe(5);
+  expect(sent('/links')).toBe(50);
+  // Five over the lane’s 50 stays under the server’s 60: the sixth waits for a token to come back,
+  // and the panels’ reads until the lane has room again.
+  await vi.advanceTimersByTimeAsync(200);
+  expect(sent('/open')).toBe(5);
+  await vi.advanceTimersByTimeAsync(100);
+  expect(sent('/open')).toBe(6);
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(sent('/links')).toBe(50);
+  abort.abort();
+  await vi.runAllTimersAsync();
+  await Promise.all([panels, ...opens]);
   expect(vi.getTimerCount()).toBe(0);
 });

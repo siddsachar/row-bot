@@ -4262,6 +4262,8 @@ export default function Conversation({
             aria-label="Conversation"
             aria-live="polite"
             aria-relevant="additions"
+            // Busy while the messages above the newest are still to be drawn.
+            aria-busy={olderWaiting || undefined}
             className="transcript"
             ref={transcriptRef}
             tabIndex={0}
