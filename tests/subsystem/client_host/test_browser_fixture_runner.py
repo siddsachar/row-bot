@@ -94,17 +94,20 @@ def test_a_run_that_died_without_a_summary_shows_its_last_lines() -> None:
 
 
 def test_playwrights_output_reaches_the_console_as_it_comes_with_the_runs_secrets_redacted() -> None:
-    """A run stopped at a CI job's limit still shows the tests it started, never its control token."""
+    """A run stopped at a CI job's limit still shows the tests it started, never its control token or launch
+    secret, nor the checkout's path."""
     import io
 
     from tests.browser.client_foundation.run_browser import ROOT, relay
 
     lines = ["  start [chromium-desktop] › tests/browser/a.spec.ts:5 › opens\n",
-             f"  GET http://127.0.0.1:9/x?token=secret-token from {ROOT}\\frontend\n"]
+             f"  GET http://127.0.0.1:9/x?token=secret-token&launch=launch-secret from {ROOT}\\frontend\n"]
     log, console = io.StringIO(), io.StringIO()
 
-    relay(io.StringIO("".join(lines)), log, console, "secret-token")
+    relay(io.StringIO("".join(lines)), log, console,
+          {"secret-token": "<fixture-control>", "launch-secret": "<launch-secret>"})
 
     assert log.getvalue() == "".join(lines)
-    assert console.getvalue() == ("  start [chromium-desktop] › tests/browser/a.spec.ts:5 › opens\n"
-                                  "  GET http://127.0.0.1:9/x?token=<fixture-control> from <checkout>\\frontend\n")
+    assert console.getvalue() == (
+        "  start [chromium-desktop] › tests/browser/a.spec.ts:5 › opens\n"
+        "  GET http://127.0.0.1:9/x?token=<fixture-control>&launch=<launch-secret> from <checkout>\\frontend\n")
