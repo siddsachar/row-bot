@@ -3753,6 +3753,19 @@ def _take_host_menu_claim(platform: str | None = None) -> Path | None:
     return path if path.is_absolute() else None
 
 
+def _forget_host_python(platform: str | None = None) -> None:
+    """The Mac app runs a launcher that draws its menu-bar item as Row-Bot (``row-bot --run-python``), so macOS
+    names the item Row-Bot, not python3. That way of running sets PYTHONHOME and PYTHONEXECUTABLE to Row-Bot's own
+    Python, which only its start needed: they go, so no program this launcher starts (the server, a person's shell
+    command and the Python it runs) is pointed at Row-Bot's Python by them."""
+    if (platform or sys.platform) != "darwin" or os.environ.get(_NATIVE_HOST_ENV) != "1":
+        return
+    home = os.environ.get("PYTHONHOME")
+    if home and os.path.realpath(home) == os.path.realpath(sys.base_prefix):
+        os.environ.pop("PYTHONHOME", None)
+        os.environ.pop("PYTHONEXECUTABLE", None)
+
+
 def _claim_menu_bar(claim: Path) -> bool:
     """Claim the menu-bar item: True when this launcher created the claim file first, and so draws the item."""
     try:
@@ -4847,6 +4860,7 @@ def _only_the_link(argv: list[str]) -> list[str]:
 def main(argv: list[str] | None = None) -> None:
     # First: no child this process starts (the server, the window, a `run`) inherits the host's claim file.
     menu_claim = _take_host_menu_claim()
+    _forget_host_python()
     start_folder.adopt()
     args = _build_arg_parser().parse_args(_only_the_link(list(sys.argv[1:] if argv is None else argv)))
     if getattr(args, "command", "") == "run":

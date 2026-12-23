@@ -154,6 +154,15 @@ static BOOL RowBotIsVersionName(id value) {
     return [pattern numberOfMatchesInString:name options:0 range:NSMakeRange(0, name.length)] == 1;
 }
 
+// Whether HOME (a version's python folder) has the library `--run-python` loads.
+static BOOL RowBotHasPythonLibrary(NSString *home) {
+    NSString *pattern = [home stringByAppendingPathComponent:@"lib/libpython3.*.dylib"];
+    glob_t found = {0};
+    BOOL has = glob(pattern.fileSystemRepresentation, 0, NULL, &found) == 0 && found.gl_pathc > 0;
+    globfree(&found);
+    return has;
+}
+
 static NSString *RowBotVersionOrNil(id value) {
     return RowBotIsVersionName(value) ? (NSString *)value : nil;
 }
@@ -1161,9 +1170,18 @@ static NSString *RowBotInstallCopy(NSString *source, NSString *folder, NSString 
     }
 
     NSTask *task = [[NSTask alloc] init];
-    task.executableURL = [NSURL fileURLWithPath:python];
+    NSString *home = [self.versionDir stringByAppendingPathComponent:@"python"];
+    // A launcher that draws the menu-bar item runs as Row-Bot (--run-python, B385): macOS names the item by its
+    // process, and the interpreter run directly is "python3" there (System Settings > Menu Bar listed it so).
+    BOOL asRowBot = claim != nil && RowBotHasPythonLibrary(home);
+    if (asRowBot) {
+        task.executableURL = [NSURL fileURLWithPath:[[NSBundle mainBundle] executablePath]];
+        task.arguments = [@[@"--run-python", home, launcher] arrayByAddingObjectsFromArray:arguments];
+    } else {
+        task.executableURL = [NSURL fileURLWithPath:python];
+        task.arguments = [@[launcher] arrayByAddingObjectsFromArray:arguments];
+    }
     task.currentDirectoryURL = [NSURL fileURLWithPath:appDir];
-    task.arguments = [@[launcher] arrayByAddingObjectsFromArray:arguments];
     NSMutableDictionary *environment = [self launcherEnvironment];
     if (claim) {
         [environment setObject:claim forKey:RowBotMenuClaimEnv];
@@ -1184,8 +1202,8 @@ static NSString *RowBotInstallCopy(NSString *source, NSString *folder, NSString 
     if (linkAt != NSNotFound && linkAt + 1 < logged.count) {
         logged[linkAt + 1] = @"<link>";
     }
-    RowBotLog(self.dataDir, @"python_launched version=%@ pid=%d args=%@", self.activeVersion,
-              task.processIdentifier, [logged componentsJoinedByString:@" "]);
+    RowBotLog(self.dataDir, @"python_launched version=%@ pid=%d as=%@ args=%@", self.activeVersion,
+              task.processIdentifier, asRowBot ? @"row-bot" : @"python", [logged componentsJoinedByString:@" "]);
     return task;
 }
 

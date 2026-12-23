@@ -256,3 +256,34 @@ def test_a_launcher_given_its_own_tray_or_server_is_not_asked(app) -> None:
     mac.wait_for("menu_bar owner=host reason=launcher_mode")
 
     assert mac.first_launcher().startswith("start Resources claim= args=")
+
+
+# A launcher.py for a real Python: says what macOS calls its process, then claims the item and runs until stopped.
+AS_ROW_BOT = '''import os, subprocess, sys, time
+claim = os.environ.get("ROW_BOT_HOST_MENU_CLAIM")
+name = subprocess.run(["ps", "-o", "comm=", "-p", str(os.getpid())], capture_output=True, text=True).stdout.strip()
+with open(os.environ["ROW_BOT_TEST_RECORD"], "a") as record:
+    record.write(f"python as={os.path.basename(name)} claim={'set' if claim else ''}\\n")
+if claim:
+    os.close(os.open(claim, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+while True:
+    time.sleep(0.1)
+'''
+
+
+def test_a_launcher_that_draws_the_item_runs_as_row_bot_so_macos_names_it_so(app) -> None:
+    """Run directly, the bundled interpreter is "python3" to macOS, and System Settings > Menu Bar listed the item
+    under that name. A launcher that draws it runs inside the app's own program (--run-python), as the window does."""
+    home = Path(sys.base_prefix)
+    if not any((home / "lib").glob("libpython3.*.dylib")) or not (home / "bin" / "python3").exists():
+        pytest.skip("needs a Python with its shared library")
+    mac = app("5.6.0")
+    resources = mac.program.parent.parent / "Resources"
+    shutil.rmtree(resources / "python")
+    (resources / "python").symlink_to(home, target_is_directory=True)
+    (resources / "app" / "launcher.py").write_text(AS_ROW_BOT, encoding="utf-8")
+
+    mac.open("claim", wait="20").wait_for("menu_bar owner=launcher")
+
+    assert mac.first_launcher() == "python as=row-bot claim=set"
+    assert [line for line in mac.lines() if "python_launched" in line and " as=row-bot " in line]

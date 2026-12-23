@@ -7,6 +7,7 @@ faked here; the app's side is tests/subsystem/installer/test_macos_host_menu_bar
 """
 from __future__ import annotations
 
+import os
 import signal
 import sys
 import threading
@@ -294,6 +295,33 @@ def test_only_one_side_ever_wins_the_claim(tmp_path) -> None:
 
     assert launcher._claim_menu_bar(claim) is True
     assert launcher._claim_menu_bar(claim) is False
+
+
+def test_a_launcher_run_as_row_bot_points_none_of_its_programs_at_row_bots_python(monkeypatch) -> None:
+    """The Mac app runs a launcher that draws the item as Row-Bot (--run-python), which names Row-Bot's Python in
+    PYTHONHOME and PYTHONEXECUTABLE. A person's shell command, and the Python it runs, must never inherit them."""
+    monkeypatch.setenv(launcher._NATIVE_HOST_ENV, "1")
+    monkeypatch.setenv("PYTHONHOME", sys.base_prefix)
+    monkeypatch.setenv("PYTHONEXECUTABLE", sys.executable)
+
+    launcher._forget_host_python("darwin")
+
+    assert "PYTHONHOME" not in os.environ and "PYTHONEXECUTABLE" not in os.environ
+
+
+@pytest.mark.parametrize(("platform", "under_host", "home"), [
+    ("darwin", "1", "elsewhere"),  # one the person set: not Row-Bot's own, so not the app's to take away
+    ("darwin", "", "own"),          # not started by the Mac app
+    ("win32", "1", "own"),
+])
+def test_only_the_mac_apps_own_python_home_is_taken_away(monkeypatch, tmp_path, platform, under_host, home) -> None:
+    monkeypatch.setenv(launcher._NATIVE_HOST_ENV, under_host)
+    value = sys.base_prefix if home == "own" else str(tmp_path)
+    monkeypatch.setenv("PYTHONHOME", value)
+
+    launcher._forget_host_python(platform)
+
+    assert os.environ["PYTHONHOME"] == value
 
 
 def test_without_appkit_the_launcher_claims_nothing(mac, monkeypatch) -> None:
