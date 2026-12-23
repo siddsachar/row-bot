@@ -303,3 +303,47 @@ test('a reply draws an interface the person edits and presses', async ({
   await board.getByRole('button', { name: 'Unpin from Home' }).click();
   await expect(board).toHaveCount(0);
 });
+
+test('a drawn reply shows its JSON on a tap, and its drawing again (F22)', async ({
+  page,
+}, info) => {
+  test.skip(
+    info.project.name !== 'chromium-desktop',
+    'One focused Chromium pass',
+  );
+  await newConversation(page);
+  await composer(page).fill('genui trip fixture');
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  const log = page.getByRole('log', { name: 'Conversation' });
+  const trip = log.getByRole('region', { name: 'Lisbon trip' });
+  await expect(
+    trip.getByRole('heading', { name: 'Lisbon · 12–15 March' }),
+  ).toBeVisible();
+  await settled(page);
+  await dismissNotices(page);
+
+  // The chat's one drawn reply.
+  const reply = log;
+  const show = reply.getByRole('button', { name: 'Show the JSON' });
+  await expect(show).toHaveAttribute('aria-pressed', 'false');
+  await show.click();
+  const code = reply.locator('.message-text pre');
+  await expect(code).toContainText('"surfaceId": "lisbon_trip"');
+  await expect(trip).toHaveCount(0);
+  const back = reply.getByRole('button', { name: 'Show the drawing' });
+  await expect(back).toHaveAttribute('aria-pressed', 'true');
+  await screens(page, info, 'genui-json', () => back);
+
+  await back.click();
+  await expect(
+    log
+      .getByRole('region', { name: 'Lisbon trip' })
+      .getByRole('heading', { name: 'Lisbon · 12–15 March' }),
+  ).toBeVisible();
+  await expect(code).toHaveCount(0);
+  // Its tooltip says what it does.
+  await page.mouse.move(0, 0);
+  await show.hover();
+  await expect(page.getByRole('tooltip').first()).toHaveText('Show the JSON');
+  await screens(page, info, 'genui-json-button', () => show);
+});

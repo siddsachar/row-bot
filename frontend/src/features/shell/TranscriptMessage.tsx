@@ -14,6 +14,7 @@ import {
   BookOpen,
   BookmarkCheck,
   BookmarkPlus,
+  Braces,
   ChevronDown,
   Copy,
   CornerDownRight,
@@ -598,6 +599,7 @@ export const TranscriptMessage = memo(function TranscriptMessage({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [copied, setCopied] = useState(false);
+  const [asJson, setAsJson] = useState(false);
   const [readFailure, setReadFailure] = useState<ClientError | null>(null);
   const [editing, setEditing] = useState(false);
   const [forking, setForking] = useState(false);
@@ -618,6 +620,8 @@ export const TranscriptMessage = memo(function TranscriptMessage({
         : 'Tool result';
   const stop = stoppedMarker(keptOutShort(row));
   const shown = stop.blocks;
+  const drawn =
+    row.role === 'assistant' && shown.some((block) => block.type === 'surface');
   const text = expanded || visibleText(shown);
   const failure =
     row.role === 'assistant' && !expanded ? turnError(text) : null;
@@ -1088,6 +1092,7 @@ export const TranscriptMessage = memo(function TranscriptMessage({
                 copyText={copyCode}
                 conversationId={conversationId ?? undefined}
                 messageId={row.message_id ?? undefined}
+                surfacesAsJson={asJson}
               />
             )}
           </div>
@@ -1198,6 +1203,17 @@ export const TranscriptMessage = memo(function TranscriptMessage({
             >
               <CopyGlyph copied={copied} />
             </IconButton>
+            {drawn && (
+              // The drawn interface's JSON, on the person's tap rather than a guess from their words (F22).
+              <IconButton
+                size="sm"
+                label={asJson ? 'Show the drawing' : 'Show the JSON'}
+                pressed={asJson}
+                onClick={() => setAsJson((value) => !value)}
+              >
+                <Braces size={15} aria-hidden />
+              </IconButton>
+            )}
             {row.role === 'assistant' && (
               <IconButton
                 size="sm"
