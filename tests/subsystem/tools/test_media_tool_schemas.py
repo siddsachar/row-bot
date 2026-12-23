@@ -1,8 +1,9 @@
 """The picture and chart tools' arguments, after their schemas were cut to a third (tools audit WP6).
 
-A rule that left the text is enforced instead, with an error that says what to send: a size or quality outside the
-list is refused naming the list, and a fourth reference picture is refused saying three is the most. A chart's
-optional columns are "" when not given, and mean what leaving them out meant.
+A rule that left the text is enforced instead, with an error that says what to send: a size that isn't width x height
+or a quality that isn't one of the four (or a provider's own word for one) is refused, and a fourth reference picture
+is refused saying three is the most. A chart's optional columns are "" when not given, and mean what leaving them
+out meant.
 """
 from __future__ import annotations
 
@@ -23,19 +24,21 @@ def picture_tools(monkeypatch):
 
 
 @pytest.mark.parametrize("name", ["generate_image", "edit_image"])
-def test_a_listed_size_and_quality_reach_the_tool(picture_tools, name):
-    assert picture_tools[name].invoke({"prompt": "a lighthouse", "size": "1536x864", "quality": "high"}) \
-        .endswith("1536x864 high")
+def test_any_width_x_height_and_the_providers_own_quality_words_reach_the_tool(picture_tools, name):
+    assert picture_tools[name].invoke({"prompt": "a lighthouse", "size": "2560 X 1440", "quality": "HD"}) \
+        .endswith("2560x1440 high")
+    assert picture_tools[name].invoke({"prompt": "a lighthouse", "quality": "standard"}).endswith("auto medium")
     assert picture_tools[name].invoke({"prompt": "a lighthouse"}).endswith("auto auto")
 
 
 @pytest.mark.parametrize("name", ["generate_image", "edit_image"])
-@pytest.mark.parametrize(("field", "value", "listed"), [("size", "1792x1024", "1536x864"), ("quality", "hd", "medium")])
-def test_a_size_or_quality_off_the_list_is_refused_naming_the_list(picture_tools, name, field, value, listed):
+@pytest.mark.parametrize(("field", "value", "says"), [("size", "huge", "width x height"), ("size", "0x512", "width x height"),
+                                                    ("quality", "ultra", "medium")])
+def test_a_size_or_quality_it_cant_read_is_refused_saying_what_to_send(picture_tools, name, field, value, says):
     with pytest.raises(ValidationError) as refused:
         picture_tools[name].invoke({"prompt": "a lighthouse", field: value})
 
-    assert listed in str(refused.value)
+    assert says in str(refused.value)
 
 
 def test_a_fourth_reference_picture_is_refused_saying_three_is_the_most():

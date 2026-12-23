@@ -28,16 +28,17 @@ from __future__ import annotations
 import base64
 import io
 import logging
+import math
 import time
 from collections.abc import Mapping, Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from langchain_core.tools import StructuredTool
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, BeforeValidator, Field
 
 from row_bot.refusals import BLOCKED_PREFIX
 from row_bot.providers.minimax import H3_IMAGE_MODELS
@@ -54,27 +55,41 @@ NO_IMAGE_MODEL = (
     "then ask again."
 )
 
-# What the picture tools take: closed sets, so any other value is refused naming them (tools audit WP6).
-ImageSize = Literal["auto", "1024x1024", "1536x1024", "1024x1536", "1536x864", "864x1536", "1024x1280"]
-ImageQuality = Literal["auto", "low", "medium", "high"]
+
+def _size(value: object) -> object:
+    """'auto' or any width x height in pixels: each route sends it, or the nearest its provider takes (tools
+    audit WP6), so no size one provider takes is refused because another lacks it."""
+    text = str(value).strip().lower().replace("×", "x").replace(" ", "")
+    width, _, height = text.partition("x")
+    if text == "auto" or all(side.isascii() and side.isdigit() and int(side) > 0 for side in (width, height)):
+        return text
+    raise ValueError(f"size {value!r}: 'auto' or width x height in pixels, e.g. 1536x864")
+
+
+# DALL·E's and GLM-Image's words for the same tiers; any other word is refused naming the four.
+_QUALITY_WORDS = {"standard": "medium", "hd": "high"}
+ImageSize = Annotated[str, BeforeValidator(_size)]
+ImageQuality = Annotated[Literal["auto", "low", "medium", "high"],
+                         BeforeValidator(lambda value: _QUALITY_WORDS.get(str(value).strip().lower(), value))]
+
 
 # ── Size / aspect-ratio mapping ──────────────────────────────────────────
-# 16:9, 9:16 and 4:5 are multiples of 32 within every listed provider's custom-size range (GPT Image 2:
-# multiples of 16 up to 3840; GLM-Image: multiples of 32 in 512-2048; Qwen-Image: 512²-2048² pixels).
-_OPENAI_SIZE_TO_ASPECT: dict[str, str] = {
-    "1024x1024": "1:1",
-    "1536x1024": "3:2",
-    "1024x1536": "2:3",
-    "1536x864": "16:9",
-    "864x1536": "9:16",
-    "1024x1280": "4:5",
-}
 
-_OPENAI_SIZE_TO_GOOGLE = {size: (aspect, "1K") for size, aspect in _OPENAI_SIZE_TO_ASPECT.items()}
+def _shape(size: str) -> str | None:
+    """A "WxH" size's aspect ratio as "W:H" (None for auto); each route takes the nearest its provider lists."""
+    width, _, height = size.partition("x")
+    if not height:
+        return None
+    common = math.gcd(int(width), int(height))
+    return f"{int(width) // common}:{int(height) // common}"
+
+
+# The aspect ratios Nano Banana takes, also what OpenRouter is sent for a model that lists none.
+_ASPECTS = ["1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:9", "21:9"]
 # The sizes GPT Image 1, DALL·E and other fixed-size models on the OpenAI images route take.
 _CLASSIC_SIZES = ["1024x1024", "1536x1024", "1024x1536"]
 # Aspect ratios the providers list (https://docs.x.ai/developers/rest-api-reference/inference/images,
-# https://platform.minimax.io/docs/api-reference/image-generation-t2i); Nano Banana takes all the tool's.
+# https://platform.minimax.io/docs/api-reference/image-generation-t2i).
 _XAI_ASPECTS = ["1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3", "2:1", "1:2", "19.5:9", "9:19.5", "20:9",
                 "9:20", "21:9", "5:2"]
 _MINIMAX_ASPECTS = ["1:1", "16:9", "4:3", "3:2", "2:3", "3:4", "9:16", "21:9"]
@@ -104,7 +119,7 @@ _JOB_POLL_INTERVAL = 2
 # edit, and Atlas Cloud's image field differs per model.
 _NEW_IMAGES_ONLY = {"together", "minimax", "zai", "atlascloud"}
 
-# The sizes Z.AI's GLM-Image takes that are nearest each size the tool offers.
+# The sizes Z.AI's GLM-Image takes nearest the sizes the tool names; another goes as the nearest of these.
 _ZAI_SIZES = {"1024x1024": "1280x1280", "1536x1024": "1568x1056", "1024x1536": "1056x1568",
               "1536x864": "1536x864", "864x1536": "864x1536", "1024x1280": "1024x1280"}
 
@@ -118,10 +133,10 @@ def _map_google_params(size: str, quality: str) -> tuple[str, str | None]:
     Returns ``("1:1", "1K")`` by default.  Quality can override the
     resolution tier (e.g. ``quality="high"`` → ``"2K"``).
     """
-    if size != "auto" and size in _OPENAI_SIZE_TO_GOOGLE:
-        aspect_ratio, base_res = _OPENAI_SIZE_TO_GOOGLE[size]
-    else:
-        aspect_ratio, base_res = "1:1", "1K"
+    from row_bot.providers.media import nearest_aspect_ratio
+
+    shape = _shape(size)
+    aspect_ratio, base_res = (nearest_aspect_ratio(shape, _ASPECTS) if shape else None) or "1:1", "1K"
 
     # Quality can override the resolution tier
     if quality != "auto" and quality in _QUALITY_TO_RESOLUTION:
@@ -383,7 +398,7 @@ def _image_b64(item: dict) -> str:
 
 def _shaped(b64_str: str, size: str) -> tuple[str, str]:
     """The picture cropped to the shape of *size* when the model made another (its nearest), and a note saying so."""
-    wanted = _OPENAI_SIZE_TO_ASPECT.get(size)
+    wanted = _shape(size)
     if not wanted:
         return b64_str, ""
     from PIL import Image
@@ -483,9 +498,9 @@ def _first_item_b64(data: dict) -> str:
 def _openrouter_image(provider_id: str, model: str, prompt: str, size: str, quality: str, sources: list[str]) -> str:
     from row_bot.providers.media import generation_options, nearest_aspect_ratio, nearest_resolution
 
-    aspect = _OPENAI_SIZE_TO_ASPECT.get(size, "1:1") if size != "auto" else None
+    aspect = _shape(size)
     wanted = quality if quality != "auto" else None
-    settings: dict = {"aspect_ratio": aspect, "quality": wanted}
+    settings: dict = {"aspect_ratio": nearest_aspect_ratio(aspect, _ASPECTS) if aspect else None, "quality": wanted}
     options = generation_options(provider_id, model)
     if options is not None:
         # Each setting is the nearest the model lists; one it lists nothing for is left to the model.
@@ -527,7 +542,7 @@ def _minimax_image(provider_id: str, model: str, prompt: str, size: str, quality
 
     body: dict = {"model": model, "prompt": prompt, "n": 1, "response_format": "base64"}
     if size != "auto":
-        body["aspect_ratio"] = nearest_aspect_ratio(_OPENAI_SIZE_TO_ASPECT.get(size, "1:1"), _MINIMAX_ASPECTS)
+        body["aspect_ratio"] = nearest_aspect_ratio(_shape(size), _MINIMAX_ASPECTS)
     if sources:
         body["subject_reference"] = [{"type": "character", "image_file": sources[0]}]
     data = _request_json(provider_id, "POST", "/image_generation", body)
@@ -540,9 +555,11 @@ def _minimax_image(provider_id: str, model: str, prompt: str, size: str, quality
 
 
 def _zai_image(provider_id: str, model: str, prompt: str, size: str, quality: str, sources: list[str]) -> str:
+    from row_bot.providers.media import nearest_size
+
     body: dict = {"model": model, "prompt": prompt}
     if size != "auto":
-        body["size"] = _ZAI_SIZES.get(size, "1280x1280")
+        body["size"] = _ZAI_SIZES.get(size) or nearest_size(_shape(size), "1k", [*_ZAI_SIZES.values()]) or "1280x1280"
     if quality == "high":
         body["quality"] = "hd"
     return _first_item_b64(_request_json(provider_id, "POST", "/images/generations", body))
@@ -873,14 +890,14 @@ def _resolve_image_source(image_source: str) -> bytes:
 # ── Core generation functions ────────────────────────────────────────────
 
 def _openai_size(model: str, size: str) -> str:
-    """The size the OpenAI images route is sent: GPT Image 2 and later take any size the tool offers; GPT
+    """The size the OpenAI images route is sent: GPT Image 2 and later take the size asked; GPT
     Image 1 and DALL·E only their three, so a 16:9, 9:16 or 4:5 asks for the nearest and is cropped."""
     from row_bot.providers.media import nearest_size
 
     lower = model.lower()
     if size in _CLASSIC_SIZES or not any(old in lower for old in ("gpt-image-1", "dall-e")):
         return size
-    return nearest_size(_OPENAI_SIZE_TO_ASPECT[size], "1k", _CLASSIC_SIZES) or "1024x1024"
+    return nearest_size(_shape(size), "1k", _CLASSIC_SIZES) or "1024x1024"
 
 
 def _openai_image(client, provider_id: str, label: str, model: str, prompt: str, size: str, quality: str,
@@ -942,7 +959,7 @@ def _xai_image(provider_id: str, label: str, model: str, prompt: str, size: str,
         body["image"] = {"url": _data_uri(pictures[0]), "type": "image_url"}
     elif pictures:
         body["images"] = [{"url": _data_uri(data)} for data in pictures]
-    aspect = nearest_aspect_ratio(_OPENAI_SIZE_TO_ASPECT[size], _XAI_ASPECTS) if size in _OPENAI_SIZE_TO_ASPECT else None
+    aspect = nearest_aspect_ratio(_shape(size), _XAI_ASPECTS) if size != "auto" else None
     if aspect:
         body["aspect_ratio"] = aspect
     plan = _plan_xai_image_request(provider_id, model, quality)
@@ -1225,7 +1242,8 @@ _TITLE = "The picture's short name, as your reply calls it. Empty: from the prom
 
 class _GenerateImageInput(BaseModel):
     prompt: str = Field(description="What to draw: subject, style, composition, colours.")
-    size: ImageSize = Field(default="auto", description="Width x height; auto: 1024x1024.")
+    size: ImageSize = Field(default="auto", description="Width x height, e.g. 1536x864 for 16:9, made at the "
+                                                         "model's nearest; auto: 1024x1024.")
     quality: ImageQuality = "auto"
     references: list[str] = Field(default_factory=list, description=_REFERENCES)
     character: str = ""
@@ -1237,7 +1255,8 @@ class _EditImageInput(BaseModel):
     prompt: str = Field(description="The change, e.g. 'add a red hat to the cat'.")
     image_source: str = Field(default="last", description="'last' (the newest picture), a picture's name in this "
                                                           "chat, or a workspace file.")
-    size: ImageSize = Field(default="auto", description="Width x height; auto keeps the original's.")
+    size: ImageSize = Field(default="auto", description="Width x height, made at the model's nearest; auto "
+                                                         "keeps the original's.")
     quality: ImageQuality = "auto"
     references: list[str] = Field(default_factory=list, description=_REFERENCES)
     character: str = ""
