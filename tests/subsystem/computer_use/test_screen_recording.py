@@ -310,3 +310,12 @@ def test_a_screen_recording_of_row_bot_records_normally_while_computer_use_stays
     assert (record.status, record.stopped_by) == ("saved", "agent")
     assert read_attachment(record.media_ref)[1] == _MP4
 
+
+
+def test_the_model_is_told_the_same_time_limit_a_recording_keeps() -> None:
+    from row_bot.tools.computer_use_tool import ComputerRecordInput
+
+    told = ComputerRecordInput.model_json_schema()["properties"]["minutes"]["description"]
+    longest, default = recordings.minutes(10_000), recordings.minutes(0)
+
+    assert f"default {default}, at most {longest})" in told

@@ -19,6 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from row_bot import agent_budget
 from row_bot.computer_use import recipes, timing
+from row_bot.recordings import DEFAULT_MINUTES, MAX_MINUTES
 from row_bot.computer_use.service import ACTIONS, SETUP_FIX, ComputerError, get_computer_use_service
 from row_bot.tools import registry
 from row_bot.tools.base import BaseTool
@@ -92,7 +93,8 @@ class ComputerInput(BaseModel):
 
 class ComputerRecordInput(BaseModel):
     action: str = Field(description="start, stop, or beat: mark this moment while it records")
-    minutes: int = Field(default=0, description="For start: stop by itself after this many minutes (default 5, at most 10)")
+    minutes: int = Field(default=0, description=(
+        f"For start: stop by itself after this many minutes (default {DEFAULT_MINUTES}, at most {MAX_MINUTES})"))
     beat: Literal["live", "work", "cut"] = Field(
         default="live", description="For beat: live (watch as it is), work (a wait to speed up) or cut (leave out)")
     note: str = Field(default="", description="For beat: what happens next, in a few words (its title)")
