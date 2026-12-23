@@ -730,7 +730,8 @@ def _make_discord_question_view(item: dict, progress: dict):
     view = ui.View(timeout=None)
     prefix = f"{progress['token']}:{progress['step']}:"
     for label, choice in approval_helpers.question_buttons(item, progress):
-        button = ui.Button(label=label[:80], style=discord.ButtonStyle.secondary, custom_id=f"rowbot_q:{prefix}{choice}",
+        style = discord.ButtonStyle.primary if choice == "d" else discord.ButtonStyle.secondary  # Done stands out.
+        button = ui.Button(label=label[:80], style=style, custom_id=f"rowbot_q:{prefix}{choice}",
                            row=0 if choice.isdigit() else 1)
 
         async def pressed(interaction, value: str = prefix + choice) -> None:
