@@ -191,6 +191,27 @@ it('opens a new workflow in the full-page editor and resumes its draft after unm
   act(() => taskEditSessions.dispose());
 });
 
+it('says when the workflow editor could not open, and stops saying it once one opens', async () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const { taskEditSessions, application } = harness();
+  const view = render(application());
+  await screen.findByText('No workflows yet');
+
+  act(() => void taskEditSessions.open('settings', ''));
+
+  expect(screen.getByRole('alert')).toHaveTextContent(
+    'Couldn’t open the workflow editor. Try again.',
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'New workflow' }));
+  expect(screen.getByRole('form', { name: 'Create task' })).toBeVisible();
+  expect(
+    screen.queryByText('Couldn’t open the workflow editor. Try again.'),
+  ).toBeNull();
+  view.unmount();
+  act(() => taskEditSessions.dispose());
+  warn.mockRestore();
+});
+
 it('edits a saved workflow in the same full-page editor as New (B253)', async () => {
   const { taskEditSessions, application, taskEditor } = harness([
     {

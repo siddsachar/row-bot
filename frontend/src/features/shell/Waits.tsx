@@ -217,7 +217,10 @@ export function WatchCard({
       fields: workflowFields(wait),
       afterCreate: () => void stop(wait.wait_id),
     });
-    if (opened) navigate('/?tab=workflows');
+    // Eight drafts already open: Workflows says so, and which to continue.
+    if (opened || taskEditSessions?.getSnapshot().refused === 'full')
+      navigate('/?tab=workflows');
+    else setProblem('Couldn’t open the workflow editor. Try again.');
   };
   const offerWorkflow = (ended || atLimit) && !!taskEditSessions;
   const note = atLimit

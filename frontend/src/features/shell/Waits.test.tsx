@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { expect, it, vi } from 'vitest';
@@ -291,4 +291,29 @@ it('opens the workflow editor filled from an ended watch; saving it puts the wat
   expect(controller.stopWait).not.toHaveBeenCalled();
   opened.session.afterCreate?.();
   expect(controller.stopWait).toHaveBeenCalledWith('b1b2c3d4e5f6');
+});
+
+it('says so on the card when the workflow editor could not open, and stays here', async () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const ended: WaitView = {
+    ...WATCH,
+    status: 'ended',
+    watch: { ...WATCH.watch!, ended: 'capped', changes: 20 },
+  };
+  const { taskEditSessions } = setup([ended]);
+  const card = (await screen.findByText('PR 590 is ready')).closest('li')!;
+  // The page is closing: the editor can't open.
+  act(() => taskEditSessions.dispose());
+
+  await userEvent.click(
+    screen.getByRole('button', { name: 'Make this a workflow' }),
+  );
+
+  expect(card).toHaveTextContent(
+    'Couldn’t open the workflow editor. Try again.',
+  );
+  expect(screen.getByLabelText('location')).not.toHaveTextContent(
+    '?tab=workflows',
+  );
+  warn.mockRestore();
 });

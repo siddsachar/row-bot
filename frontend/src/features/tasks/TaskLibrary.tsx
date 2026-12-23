@@ -1083,7 +1083,12 @@ function PhoneEditorAway({
 }
 
 const noTaskSubscription = () => () => {};
-const emptyTaskSessions = { selected: null, drafts: [], capacity: false };
+const emptyTaskSessions = {
+  selected: null,
+  drafts: [],
+  capacity: false,
+  refused: null,
+};
 const noTaskSnapshot = () => emptyTaskSessions;
 
 function EditorFrame({
@@ -1488,6 +1493,13 @@ export default function TaskLibrary() {
     );
   return (
     <div className="workflow-home">
+      {sessions.refused && sessions.refused !== 'full' && (
+        <p role="alert" className="workflow-capacity">
+          {sessions.refused === 'disconnected'
+            ? 'Couldn’t open the workflow editor: Row-Bot isn’t connected. Try again in a moment.'
+            : 'Couldn’t open the workflow editor. Try again.'}
+        </p>
+      )}
       {sessions.capacity && (
         <p role="alert" className="workflow-capacity">
           Eight workflows already have unsaved or unresolved changes. Continue
