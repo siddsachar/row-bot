@@ -297,7 +297,7 @@ export function InputsForm({
   submitLabel = 'Continue',
   secondary,
 }: {
-  step: Pick<PlanStep, 'inputs'>;
+  step: Pick<PlanStep, 'inputs' | 'plain_http'>;
   busy: boolean;
   onSubmit: (values: Record<string, string>) => void;
   submitLabel?: string;
@@ -386,6 +386,13 @@ export function InputsForm({
           </Field>
         );
       })}
+      {secret && step.plain_http && (
+        <p className="settings-help" role="note">
+          This address starts with http://, so your key travels unencrypted and
+          others on the network could read it. Use its https:// address if it
+          has one.
+        </p>
+      )}
       <p className="settings-help">
         {secret && plain
           ? `Keys are saved only ${keptSecret(place)}; other settings stay with this app.`
