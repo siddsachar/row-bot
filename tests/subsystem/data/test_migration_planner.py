@@ -174,6 +174,20 @@ class MigrationPlannerTests(unittest.TestCase):
         self.assertTrue(any("Choose OpenClaw" in warning for warning in plan.warnings))
 
 
+def test_an_api_key_row_says_in_plain_words_how_it_comes_over(tmp_path) -> None:
+    from row_bot.migration import MigrationCategory, build_hermes_plan
+    from row_bot.migration.fixtures import create_realistic_hermes_home
+
+    source = create_realistic_hermes_home(tmp_path / ".hermes")
+
+    def reasons(include_secrets: bool) -> set[str]:
+        plan = build_hermes_plan(source, target_root=tmp_path / "target", include_secrets=include_secrets)
+        return {item.reason for item in plan.items if item.category == MigrationCategory.API_KEYS}
+
+    assert reasons(False) == {"Comes over only if you turn on Include API keys and tokens."}
+    assert reasons(True) == {"Saved in Row-Bot's key store once you confirm the import."}
+
+
 def _write(path: Path, content: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(content, encoding="utf-8")
