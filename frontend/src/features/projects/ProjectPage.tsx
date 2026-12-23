@@ -184,9 +184,35 @@ function Project({ project }: { project: ProjectView }) {
         <aside className="project-cards" aria-label="About this project">
           <Instructions project={project} />
           <ProjectDefaults project={project} />
+          <ProjectMemory project={project} />
         </aside>
       </div>
     </div>
+  );
+}
+
+/**
+ * Memory: what this project's chats teach Row-Bot stays with the project
+ * (P5), and the way to see it, filtered, in Knowledge.
+ */
+function ProjectMemory({ project }: { project: ProjectView }) {
+  const headingId = useId();
+  return (
+    <section className="project-card" aria-labelledby={headingId}>
+      <div className="project-section-head">
+        <h2 id={headingId}>Memory</h2>
+      </div>
+      <p className="project-empty">
+        What Row-Bot learns in this project&rsquo;s chats stays with this
+        project. Chats outside projects can still recall it.
+      </p>
+      <Link
+        className="project-text-action"
+        to={`/?tab=knowledge&project=${encodeURIComponent(project.id)}`}
+      >
+        See what it learned here
+      </Link>
+    </section>
   );
 }
 

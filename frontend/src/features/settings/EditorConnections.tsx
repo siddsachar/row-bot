@@ -32,7 +32,6 @@ import {
   useCopyFeedback,
 } from '../../ui/primitives';
 import { When } from '../../ui/When';
-import './editors.css';
 
 const TAGLINES: Record<EditorId, string> = {
   'claude-code': 'You run one command to add Row-Bot to Claude Code.',

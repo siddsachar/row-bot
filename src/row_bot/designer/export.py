@@ -117,6 +117,12 @@ def _carried_font_link(href: str, families: list[str]) -> bool:
     return True
 
 
+def _from_the_web(value: str) -> bool:
+    """A source fetched from the web (http, https or //host): the only kind an offline export says it left out.
+    The design's own assets, data: and other local paths aren't web pictures (R19)."""
+    return value.strip().strip('"\'').lower().startswith(('http://', 'https://', '//'))
+
+
 def _offline_export_html(html: str, project: DesignerProject) -> str:
     state = _STRICT_EXPORT.get()
     if state is None:
@@ -133,12 +139,19 @@ def _offline_export_html(html: str, project: DesignerProject) -> str:
     # Bundled and cached faces are embedded below from the files, so they are not web assets.
     checked = _without_local_font_faces(html, families)
     soup = BeautifulSoup(html, 'html.parser')
-    if (any(not _carried_font_link(str(link['href']), families) for link in soup.find_all('link', href=True))
-            or any(str(tag.get(attr, '')).strip() and not str(tag.get(attr, '')).startswith('data:')
-                   for tag in soup.find_all(True) for attr in ('src', 'poster', 'srcset'))
-            or re.search(r'@import\b', html, re.IGNORECASE)
+    # A srcset lists its candidates as "url width" pairs, separated by commas.
+    sources = [str(tag.get(attr, '')) for tag in soup.find_all(True) for attr in ('src', 'poster')]
+    sources += [candidate for tag in soup.find_all(srcset=True) for candidate in str(tag['srcset']).split(',')]
+    if (any(_from_the_web(str(link['href'])) and not _carried_font_link(str(link['href']), families)
+            for link in soup.find_all('link', href=True))
+            or any(_from_the_web(source) for source in sources)
+            or any(_from_the_web(target) for target in re.findall(
+                r'@import\s+(?:url\()?\s*([^\s;)]+)', html, re.IGNORECASE))
+            or any(_from_the_web(value) for value in re.findall(r'url\((.*?)\)', checked, re.IGNORECASE | re.DOTALL))
+            # A face Row-Bot can't carry is lost wherever it was to come from (local faces were embedded above).
             or any(not value.strip().strip('\"\x27').startswith('data:')
-                   for value in re.findall(r'url\((.*?)\)', checked, re.IGNORECASE | re.DOTALL))):
+                   for face in re.findall(r'@font-face\s*\{[^}]*\}', checked, re.IGNORECASE)
+                   for value in re.findall(r'url\((.*?)\)', face, re.IGNORECASE | re.DOTALL))):
         state.warnings.add('external_assets_unavailable')
     return isolate_preview_html(html, strict_fonts=True, font_families=tuple(families))
 

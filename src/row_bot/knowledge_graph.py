@@ -3007,6 +3007,22 @@ def delete_entities_by_source_prefix(prefix: str) -> int:
     return total
 
 
+def entities_with_property(key: str, values: list[str]) -> list[dict]:
+    """The entities whose ``properties[key]`` is one of *values* (a memory's project, for one)."""
+    if not values:
+        return []
+    conn = _get_conn()
+    try:
+        rows = conn.execute(
+            f"SELECT * FROM entities WHERE json_valid(properties) "
+            f"AND json_extract(properties, ?) IN ({', '.join('?' * len(values))})",
+            (f"$.{key}", *values),
+        ).fetchall()
+    finally:
+        conn.close()
+    return [dict(r) for r in rows]
+
+
 def list_entities(
     entity_type: str | None = None,
     limit: int = 50,

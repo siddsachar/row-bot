@@ -134,3 +134,12 @@
   display: grid;
   justify-items: center;
 }
+.phone-memory-scope {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--text-13);
+}

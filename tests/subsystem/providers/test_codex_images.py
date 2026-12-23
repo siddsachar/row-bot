@@ -81,6 +81,14 @@ def test_a_chatgpt_plan_makes_an_image_on_the_codex_backend(chatgpt_images):
                          "background": "opaque", "quality": "high", "size": "1536x1024"}
 
 
+def test_a_chatgpt_plan_gets_the_size_asked(chatgpt_images):
+    chatgpt_images.client.responses.append(_Response({"data": [{"b64_json": PNG}]}))
+
+    chatgpt_images.tool._generate_image("a lighthouse at dawn", size="2560x1440")
+
+    assert chatgpt_images.client.calls[0].json["size"] == "2560x1440"
+
+
 def test_a_chatgpt_plan_edits_the_last_image(chatgpt_images, monkeypatch):
     monkeypatch.setattr(chatgpt_images.tool, "_resolve_image_source", lambda source: b"\x89PNG\r\n\x1a\nsource")
     chatgpt_images.client.responses.append(_Response({"data": [{"b64_json": PNG}]}))

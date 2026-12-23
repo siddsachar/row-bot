@@ -55,6 +55,7 @@ import { useAttention } from './needs';
 import { LEARNING_VIEWS, type LearningView } from '../learning/learning-views';
 import { learningTabShown, useLearning } from '../learning/learning-state';
 import { LearningIntro } from '../learning/LearningIntro';
+import { useProjects } from '../projects/projects-store';
 
 // Home opens on Overview; the code of its other tabs comes right after it.
 const TaskLibrary = loadedPage(() => import('../tasks/TaskLibrary'));
@@ -165,6 +166,18 @@ export default function Home({
     tabs.includes(requestedTab) ? requestedTab : 'overview',
   );
   const requestedView = search.get('view') ?? '';
+  const memoryProject = search.get('project') ?? '';
+  const projects = useProjects(tab === 'knowledge');
+  const projectNames = useMemo(
+    () =>
+      Object.fromEntries(
+        [...projects.projects, ...projects.archived].map((item) => [
+          item.id,
+          item.name,
+        ]),
+      ),
+    [projects.projects, projects.archived],
+  );
   const learningView: LearningView =
     LEARNING_VIEWS.find((item) => item.value === requestedView)?.value ??
     'overview';
@@ -631,7 +644,9 @@ export default function Home({
         ? `${subject} archived.`
         : action === 'knowledge.restore'
           ? `${subject} restored.`
-          : `${subject} marked as reviewed.`,
+          : action === 'knowledge.make_general'
+            ? `${subject} is general memory now. Every chat can recall it.`
+            : `${subject} marked as reviewed.`,
     );
     setKnowledgeReload((value) => value + 1);
     return true;
@@ -776,6 +791,8 @@ export default function Home({
               content: (
                 <KnowledgeHome
                   snapshot={knowledge}
+                  projectNames={projectNames}
+                  initialProject={memoryProject}
                   loading={knowledgeLoading}
                   error={knowledgeError}
                   reload={() => setKnowledgeReload((value) => value + 1)}

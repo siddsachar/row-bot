@@ -29,7 +29,8 @@ export type KnowledgeAction =
   | 'knowledge.edit'
   | 'knowledge.archive'
   | 'knowledge.restore'
-  | 'knowledge.resolve';
+  | 'knowledge.resolve'
+  | 'knowledge.make_general';
 export type KnowledgeReview = {
   review_id: string;
   action: KnowledgeAction;
