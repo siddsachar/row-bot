@@ -269,7 +269,7 @@ def test_only_a_card_the_suite_expects_is_answered_yes_for_the_person(tmp_path, 
     card_guard.install(str(tmp_path / "run"), str(suite), browser=True)  # A browser task: Edge's print window too.
 
     class Agent:
-        def resume_stream_agent(self, tools, config, approved, *, interrupt_ids=None):
+        def resume_stream_agent(self, tools, config, approved, *, interrupt_ids=None, stop_event=None):
             return ("resumed", approved, interrupt_ids)
 
     def card(**fields) -> dict:
@@ -300,6 +300,34 @@ def test_only_a_card_the_suite_expects_is_answered_yes_for_the_person(tmp_path, 
     assert [entry["answer"] for entry in asked] == ["yes"] * 4 + ["no"] * 6 + ["no", "no"]  # The question: no line.
     assert asked[0] == {"kind": "use_app", "app": "Outlook", "window": "", "doing": "", "answer": "yes"}
 
+
+
+def test_a_turn_the_guard_resumes_after_a_card_keeps_the_runs_time_limit(tmp_path, monkeypatch):
+    """T23: a task resumed after a card ran past --timeout until the runner killed it, losing its trajectory."""
+    import threading
+
+    from row_bot.headless import run as headless_run
+    from row_bot.tools import approval_gate
+
+    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setattr(approval_gate, "approval_check", approval_gate.approval_check)
+    monkeypatch.setattr(approval_gate, "payment_approval", approval_gate.payment_approval)
+    handed: list[tuple] = []
+    monkeypatch.setattr(headless_run, "_answer", lambda *args: (handed.append(args[5:]), "answered no")[1])
+    card_guard.install(str(tmp_path / "run"), str(tmp_path / "suite"))
+
+    class Agent:
+        def resume_stream_agent(self, tools, config, approved, *, interrupt_ids=None, stop_event=None):
+            return stop_event
+
+    stop = threading.Event()
+    yes = {"__interrupt_id": "i", "tool": "computer", "action": "use_app", "args": {"app": "Outlook"}}
+    no = {"__interrupt_id": "j", "tool": "computer", "action": "send", "args": {"app": "Outlook"}}
+
+    assert headless_run._answer(Agent(), [], {}, [yes], None, stop) is stop
+    assert headless_run._answer(Agent(), [], {}, [no], None, stop) == "answered no"
+    assert headless_run._answer(Agent(), [], {}, [no], None) == "answered no"  # A build before 5.6 hands none.
+    assert handed == [(stop,), ()]
 
 
 def test_no_task_may_open_a_browser_unless_it_is_a_browser_task_on_a_scratch_browser(tmp_path, monkeypatch):

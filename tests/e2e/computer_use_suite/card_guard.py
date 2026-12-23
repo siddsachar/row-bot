@@ -209,7 +209,9 @@ def install(out_dir: str, suite: str = "", browser: bool = False, scratch_browse
     original_answer = headless_run._answer
 
     def answer(agent: Any, tools: list[str], config: dict[str, Any], waiting: list[dict[str, Any]],
-               result: Any) -> Any:
+               result: Any, stop: Any = None) -> Any:
+        """*stop*: the run's --timeout (T23), which a build from 5.6 hands over; the resumed turn keeps it, so a
+        task that went on after a card still ends at its budget and writes its trajectory."""
         from row_bot import questions
 
         yes = bool(waiting) and all(not questions.is_question(item) and not refused(item) and expected(item, suite)
@@ -218,8 +220,8 @@ def install(out_dir: str, suite: str = "", browser: bool = False, scratch_browse
             if not questions.is_question(item):
                 record(asked, {**item, "answer": "yes" if yes else "no"})
         if not yes:
-            return original_answer(agent, tools, config, waiting, result)
+            return original_answer(agent, tools, config, waiting, result, *(() if stop is None else (stop,)))
         ids = [str(item["__interrupt_id"]) for item in waiting if item.get("__interrupt_id")]
-        return agent.resume_stream_agent(tools, config, True, interrupt_ids=ids or None)
+        return agent.resume_stream_agent(tools, config, True, interrupt_ids=ids or None, stop_event=stop)
 
     headless_run._answer = answer
