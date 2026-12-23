@@ -143,6 +143,8 @@ class Shot:
     shown: tuple[int, int] = (0, 0)
     # What a dialog or a message box in it says (its plain text), for the model to read beside the controls.
     says: str = field(default="", repr=False)
+    # What the model needs to know about this picture: that it is of the app's menu in front, not of the window asked.
+    note: str = field(default="", repr=False)
     # The revision of Cua's read this picture came with: Cua refuses an action planned on it once a later read has
     # seen the window change (S2).
     revision: int | None = field(default=None, repr=False)

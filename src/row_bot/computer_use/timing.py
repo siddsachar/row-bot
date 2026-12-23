@@ -28,6 +28,8 @@ class Step:
     # Phase name → [milliseconds, times].
     phases: dict[str, list[float]] = field(default_factory=dict)
     controls: int | None = None
+    # What else the step met, in a few words of Row-Bot's own ("no picture (covered)").
+    notes: list[str] = field(default_factory=list)
     ms: float = 0.0
 
     def add(self, name: str, ms: float) -> None:
@@ -42,6 +44,8 @@ class Step:
             line += "; " + ", ".join(parts)
         if self.controls is not None:
             line += f"; {self.controls} controls"
+        if self.notes:
+            line += "; " + ", ".join(self.notes)
         return line
 
 
@@ -95,6 +99,14 @@ def controls(count: int) -> None:
     current = _STEP.get()
     if current is not None:
         current.controls = count
+
+
+def note(words: str) -> None:
+    """Something the step met, for its line: a kind in Row-Bot's own words, never a title or what a window says."""
+
+    current = _STEP.get()
+    if current is not None:
+        current.notes.append(words)
 
 
 @dataclass

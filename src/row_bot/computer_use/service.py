@@ -179,6 +179,22 @@ def _stop_turn(thread_id: str) -> None:
 _TIMED_OUT = ("timed out", "timeout budget", "did not finish within")
 
 
+def _why_no_picture(response: CuaResponse) -> str:
+    """Why Cua's read came without a picture, as a kind for the log: never Cua's words, which can name a window.
+    Cua 0.64 says it in ``screenshot_error`` beside a tree it did read, whose text isn't looked at."""
+
+    said = str(response.structured.get("screenshot_error") or (response.text if response.is_error else "")).casefold()
+    if "minimized" in said or response.error_code == "minimized":
+        return "minimized"
+    if "occluded" in said:
+        return "covered"  # Windows' capture failed, and another window lies over the app's on screen.
+    if any(words in said for words in _TIMED_OUT):
+        return "timed out"
+    if "graphics.capture" in said or "fallback failed" in said:
+        return "capture failed"
+    return "error" if response.is_error else "no image"
+
+
 @dataclass
 class _Session:
     thread_id: str
@@ -1613,10 +1629,11 @@ class ComputerUseService:
 
     def _capture(self, session: _Session, *, controls: bool = True, window: Window | None = None,
                  listed: list[Window] | None = None, keep: bool = True, past_tooltip: bool = False,
-                 passed: frozenset[int] = frozenset()) -> Shot:
+                 passed: frozenset[int] = frozenset(), recover: bool = True) -> Shot:
         """A picture of the session's window (or *window*), from *listed* when the windows were just listed. Not
         *keep*: for a look of Row-Bot's own; the model's points stay in the picture it saw. *past_tooltip*: the app
-        was chosen by name, and a window that holds only a tooltip isn't it."""
+        was chosen by name, and a window that holds only a tooltip isn't it. Not *recover*: no second try when
+        Cua gives no picture (``_no_picture``)."""
 
         started = self._clock()
         window = window or self._require_window(session)
@@ -1640,8 +1657,8 @@ class ComputerUseService:
         if response.is_error and any(words in response.text.casefold() for words in _TIMED_OUT):
             raise self._not_responding(session, current)
         if response.is_error or response.image_bytes is None:
-            raise ComputerError(f"Row-Bot couldn't take a picture of {current.shown}.", code="no_picture",
-                                fix="Make sure its window is on the screen and not minimized, then try again.")
+            return self._no_picture(session, current, listed, response, recover=recover and controls and keep,
+                                    past_tooltip=past_tooltip, passed=passed)
         session.frozen.pop(current.pid, None)
         if snapshot := str(response.structured.get("snapshot_id") or ""):
             session.snapshots[current.window_id] = snapshot
@@ -1684,6 +1701,77 @@ class ComputerUseService:
             session.live = (shot.thumbnail(), self._clock())
             self._revision += 1
         return shot
+
+    def _no_picture(self, session: _Session, window: Window, listed: list[Window], response: CuaResponse, *,
+                    recover: bool, past_tooltip: bool, passed: frozenset[int]) -> Shot:
+        """Cua read *window* but gave no picture of it. Paint, just after a click opened its menu (23 Dec): Cua
+        crops the screen when Windows' capture fails, and refuses the crop while another window lies over the
+        app's. A window of the app's own in front of it (a menu, a flyout, a dialog) is pictured instead, and the
+        next actions go to it; with none there, one more read once the app has settled (a menu still opening).
+        Otherwise the model is told what's wrong and what helps: Escape only when it is known to be a menu or
+        other popup in front, never a dialog, which may hold what the person typed. *recover*: try at all."""
+
+        why = _why_no_picture(response)
+        logger.info("Computer use: Cua gave no picture of a window (%s)", why)
+        timing.note(f"no picture ({why})")
+        shown = window.shown
+        if why == "minimized":
+            raise ComputerError(f"Row-Bot couldn't take a picture of {shown}.", code="no_picture",
+                                fix="Make sure its window is on the screen and not minimized, then try again.")
+        over = self._in_front_of(window)
+        if recover and over is not None:
+            target = next((item for item in listed if item.window_id == over[0]), None)
+            if target is not None:
+                try:
+                    shot = self._capture(session, window=target, listed=listed, recover=False)
+                except ComputerError as exc:
+                    if exc.code != "no_picture":
+                        raise
+                else:
+                    timing.note("pictured the window in front")
+                    kind = "a menu or popup" if over[1] else "a window"
+                    shot.note = (f"{shown} has {kind} open in front of its window, and Row-Bot couldn't take a "
+                                 "picture of the window behind it. This picture is of what's in front, and your "
+                                 "next actions go to it.")
+                    return shot
+        if recover and over is None and why != "timed out":
+            self._pause(self.SETTLE_SECONDS, "picture_again")
+            return self._capture(session, window=window, listed=self.windows(session), recover=False,
+                                 past_tooltip=past_tooltip, passed=passed)
+        if over is not None and over[1]:
+            raise ComputerError(f"Row-Bot couldn't take a picture of {shown}: a menu or popup of it is open in "
+                                "front of its window.", code="no_picture",
+                                fix="Press Escape once to close the menu or popup, then take a screenshot.")
+        if over is not None:
+            raise ComputerError(f"Row-Bot couldn't take a picture of {shown}: another window of it is open in front "
+                                "of the one you're using.", code="no_picture",
+                                fix=f"Call list_apps, and take a screenshot of the {shown} window that's in front "
+                                    "by its title.")
+        covered = " Another window may be in front of it." if why == "covered" else ""
+        raise ComputerError(f"Row-Bot couldn't take a picture of {shown}.{covered}", code="no_picture",
+                            fix=f'Take a screenshot with app="{shown}", which brings it to the front. If there\'s '
+                                f"still no picture, stop and tell the person Row-Bot can't see {shown} right now.")
+
+    def _in_front_of(self, window: Window) -> tuple[int, bool] | None:
+        """Windows: a window of the app's own lying over *window* where Cua checks whether it is covered (its
+        middle and corners), and whether it is a menu or other popup; None when none of the app's is there."""
+
+        x, y, width, height = window.bounds
+        if width <= 4 or height <= 4:
+            return None
+        for point in ((x + width / 2, y + height / 2), (x + 2, y + 2), (x + width - 3, y + 2),
+                      (x + 2, y + height - 3), (x + width - 3, y + height - 3)):
+            hit = self._real_input.window_at(*point)
+            if hit is None or hit[0] == window.window_id:
+                continue
+            owner = hit[0]
+            for _hop in range(4):  # A flyout of a menu of the window: a short chain of owners.
+                owner = self._real_input.owner_of(owner)
+                if not owner or owner == window.window_id:
+                    break
+            if (hit[1] == window.pid and not window.hosted) or owner == window.window_id:
+                return hit[0], self._real_input.is_popup(hit[0])
+        return None
 
     def _wait_for_app(self, session: _Session, window: Window, *, ours: bool) -> None:
         """A busy app gets time to answer before its window is read, and a frozen one isn't read: a read that gets

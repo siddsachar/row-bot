@@ -121,6 +121,9 @@ class FakeWindow:
     freezes_on_read: bool = False
     hangs: bool = False  # Cua itself never answers a read of it (Paint with its colour dialog open, 21 Dec)
     busy: int = 0  # how many more times it doesn't answer
+    # Windows' own capture fails for it (Paint with a menu just opened, 23 Dec): Cua crops the screen instead, and
+    # gives no picture while another window lies over it.
+    wgc_fails: bool = False
     # On another desktop of a Mac (an app in full screen has its own): only activating the app shows it.
     elsewhere: bool = False
     # In full screen on a Mac: Cua says it couldn't raise the window, though the app is in front.
@@ -690,13 +693,27 @@ class FakeDesktop:
             })
         # As Cua 0.64 has it: the Markdown tree alone unless the call asks for the elements too.
         shape = str(args.get("tree_format") or "markdown")
-        return self._result({"pid": window.pid, "window_id": window.window_id,
-                             **({"elements": elements} if shape in {"elements", "both"} and not self.drops_elements
-                                else {}),
-                             **({"tree_markdown": "\n".join(tree)} if shape in {"markdown", "both"} else {}),
-                             "snapshot_id": snapshot, "ui_tree_revision": self.revisions[window.window_id][0],
-                             "screenshot_width": width, "screenshot_height": height},
+        structured = {"pid": window.pid, "window_id": window.window_id,
+                      **({"elements": elements} if shape in {"elements", "both"} and not self.drops_elements else {}),
+                      **({"tree_markdown": "\n".join(tree)} if shape in {"markdown", "both"} else {}),
+                      "snapshot_id": snapshot, "ui_tree_revision": self.revisions[window.window_id][0]}
+        if window.wgc_fails and self.occluded(window):
+            # Cua 0.64.4's answer (capture.rs, get_window_state.rs): the tree it read, and why there's no picture.
+            said = (f"cannot capture occluded window 0x{window.window_id:x}: screen-region fallback contains "
+                    "covering-window pixels. Call bring_to_front with this window_id and take a fresh snapshot, or "
+                    "use get_desktop_state.")
+            return self._result({**structured, "screenshot_error": said}, text=f"screenshot unavailable: {said}")
+        return self._result({**structured, "screenshot_width": width, "screenshot_height": height},
                             image=png if args.get("include_screenshot", True) else None)
+
+    def occluded(self, window: FakeWindow) -> bool:
+        """Cua's check before it crops the screen: another window is where two of the window's middle and corners
+        are."""
+
+        x, y, width, height = window.bounds
+        points = [(x + 2, y + 2), (x + width - 3, y + 2), (x + 2, y + height - 3), (x + width - 3, y + height - 3),
+                  (x + width // 2, y + height // 2)]
+        return sum((self.window_at(*point) or (window.window_id,))[0] != window.window_id for point in points) >= 2
 
     # ── Input ────────────────────────────────────────────────────────────────
 

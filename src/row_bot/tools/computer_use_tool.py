@@ -187,6 +187,8 @@ def _result(done: str, shot: Any, thread_id: str) -> str:
     window = shot.window
     head = (f'{done}\n{window.shown} · "{window.title[:90]}" · screenshot {shot.size[0]}×{shot.size[1]}'
             + ("" if sees else " (no picture: this model reads the controls below)"))
+    if shot.note:
+        head += "\n" + shot.note
     if dialog := _file_dialog(shot):
         head += "\n" + dialog
     if shot.says:
