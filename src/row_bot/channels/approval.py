@@ -167,9 +167,10 @@ def is_approval_text(text: str) -> bool | None:
 # ── Row-Bot's questions (N4) ─────────────────────────────────────────
 #
 # A question waits where an approval would, but is answered, never approved:
-# the chat shows its options (numbered, or as Telegram buttons), the person
-# replies with the number(s) or their own words, or "skip", one question at a
-# time, and the turn goes on with that answer for the question alone.
+# the chat shows its options (as buttons on Telegram, Slack and Discord,
+# numbered elsewhere), the person taps or replies with the number(s) or their
+# own words, or "skip", one question at a time, and the turn goes on with
+# that answer for the question alone.
 
 _SKIP_WORDS = frozenset({"skip", "/skip"})
 _NUMBERS = re.compile(r"\s*\d+(?:\s*[,\s]\s*\d+)*\s*")
@@ -205,6 +206,75 @@ def question_prompt(item: dict[str, Any], step: int = 0, *, numbered: bool = Tru
                if question["multi_select"] else "Tap one, or reply with your own answer.")
     lines.extend(["", how + " Reply skip to skip."])
     return "\n".join(lines)
+
+
+def start_question(pending: dict) -> dict[str, Any]:
+    """Begin a question card with buttons on its pending entry: its progress, with the token its buttons carry."""
+    import secrets
+
+    progress = question_progress(pending)
+    progress["token"] = secrets.token_hex(4)
+    return progress
+
+
+def question_card_text(item: dict[str, Any], step: int) -> str:
+    """One question of a card with buttons, as Markdown: the header, the question, what each option means, and how
+    to answer (S19: Slack and Discord; Telegram draws the same in HTML)."""
+    questions = item["questions"]
+    question = questions[step]
+    count = f" ({step + 1} of {len(questions)})" if len(questions) > 1 else ""
+    lines = [f"❓ **Row-Bot has a question**{count} · {question['header']}", f"**{question['question']}**"]
+    lines.extend(f"• {option['label']}: {option['description']}" for option in question["options"]
+                 if option["description"])
+    how = ("Tap the ones you want, then Done, or reply with your own answer." if question["multi_select"]
+           else "Tap one, or reply with your own answer.")
+    lines.extend(["", f"_{how}_"])
+    return "\n".join(lines)
+
+
+def question_buttons(item: dict[str, Any], progress: dict[str, Any]) -> list[tuple[str, str]]:
+    """The buttons of the step showing: ``(label, choice)``, one per option (a toggle when several may be picked),
+    then Done (several only) and Skip. A tap carries ``<token>:<step>:<choice>``."""
+    question = item["questions"][progress["step"]]
+    buttons = []
+    for index, option in enumerate(question["options"]):
+        label = option["label"] + (" (recommended)" if option["recommended"] else "")
+        if question["multi_select"]:
+            label = ("☑ " if index in progress["picked"] else "☐ ") + label
+        buttons.append((label, str(index)))
+    if question["multi_select"]:
+        buttons.append(("Done", "d"))
+    buttons.append(("Skip", "s"))
+    return buttons
+
+
+def question_tap(pending: dict, step: int, choice: str) -> tuple[str, Any]:
+    """A tap on a question's button.
+
+    ``("stale", None)`` for a step already answered, ``("ignored", None)`` for a tap that does nothing (Done with
+    nothing picked), ``("toggled", None)`` when one of several was picked or unpicked, ``("next", step)`` for the
+    next question, ``("answered", value)`` or ``("skipped", value)`` when the card is done.
+    """
+    from row_bot.questions import skipped
+
+    item = question_of(pending.get("data"))
+    progress = question_progress(pending)
+    if item is None or progress["step"] != step:
+        return "stale", None
+    question = item["questions"][step]
+    if choice == "s":
+        return "skipped", skipped()
+    if choice == "d":
+        if not progress["picked"]:
+            return "ignored", None
+        return question_step(pending, {"choices": sorted(progress["picked"]), "other": ""})
+    if choice.isdigit() and int(choice) < len(question["options"]):
+        index = int(choice)
+        if question["multi_select"]:
+            progress["picked"] = sorted(set(progress["picked"]) ^ {index})
+            return "toggled", None
+        return question_step(pending, {"choices": [index], "other": ""})
+    return "ignored", None
 
 
 def interrupt_prompt(data: Any, approval_hint: str) -> str:

@@ -1687,21 +1687,14 @@ def _question_html(item: dict, step: int) -> str:
 
 
 def _question_keyboard(item: dict, progress: dict) -> InlineKeyboardMarkup:
-    """A button per option (toggles for several), then Done and Skip: ``q:<token>:<step>:<choice>``."""
-    step = progress["step"]
-    question = item["questions"][step]
-    prefix = f"q:{progress['token']}:{step}:"
-    rows = []
-    for index, option in enumerate(question["options"]):
-        label = option["label"] + (" (recommended)" if option["recommended"] else "")
-        if question["multi_select"]:
-            label = ("☑ " if index in progress["picked"] else "☐ ") + label
-        rows.append([InlineKeyboardButton(label, callback_data=f"{prefix}{index}")])
-    last = [InlineKeyboardButton("Skip", callback_data=f"{prefix}s")]
-    if question["multi_select"]:
-        last.insert(0, InlineKeyboardButton("Done", callback_data=f"{prefix}d"))
-    rows.append(last)
-    return InlineKeyboardMarkup(rows)
+    """A button per option (toggles for several), then Done and Skip on one row: ``q:<token>:<step>:<choice>``."""
+    from row_bot.channels import approval as approval_helpers
+
+    prefix = f"q:{progress['token']}:{progress['step']}:"
+    buttons = [InlineKeyboardButton(label, callback_data=f"{prefix}{choice}")
+               for label, choice in approval_helpers.question_buttons(item, progress)]
+    options = [[button] for button in buttons if button.callback_data[len(prefix):].isdigit()]
+    return InlineKeyboardMarkup([*options, buttons[len(options):]])
 
 
 def _start_question(pending: dict) -> tuple[str, InlineKeyboardMarkup]:
@@ -1709,8 +1702,7 @@ def _start_question(pending: dict) -> tuple[str, InlineKeyboardMarkup]:
     from row_bot.channels import approval as approval_helpers
 
     item = approval_helpers.question_of(pending["data"])
-    progress = approval_helpers.question_progress(pending)
-    progress["token"] = secrets.token_hex(4)
+    progress = approval_helpers.start_question(pending)
     return _question_html(item, progress["step"]), _question_keyboard(item, progress)
 
 
@@ -2122,7 +2114,6 @@ async def _answer_question_by_reply(update: Update, context: ContextTypes.DEFAUL
 async def _handle_question_button(update: Update, context: ContextTypes.DEFAULT_TYPE, query, data: str) -> None:
     """A tap on Row-Bot's question (N4): pick, toggle, Done or Skip, for the step the buttons belong to."""
     from row_bot.channels import approval as approval_helpers
-    from row_bot.questions import skipped
 
     try:
         _prefix, token, step_text, choice = data.split(":")
@@ -2139,25 +2130,13 @@ async def _handle_question_button(update: Update, context: ContextTypes.DEFAULT_
     if pending is None:
         await query.edit_message_text("This question is no longer waiting.")
         return
-    if approval_helpers.question_progress(pending)["step"] != step:
-        return  # A second tap on a question already answered: its next one is showing.
     item = approval_helpers.question_of(pending["data"])
     progress = approval_helpers.question_progress(pending)
-    question = item["questions"][step]
-    if choice == "s":
-        state, value = "skipped", skipped()
-    elif choice == "d":
-        if not progress["picked"]:
-            return
-        state, value = approval_helpers.question_step(pending, {"choices": sorted(progress["picked"]), "other": ""})
-    elif choice.isdigit() and int(choice) < len(question["options"]):
-        index = int(choice)
-        if question["multi_select"]:
-            progress["picked"] = sorted(set(progress["picked"]) ^ {index})
-            await query.edit_message_reply_markup(reply_markup=_question_keyboard(item, progress))
-            return
-        state, value = approval_helpers.question_step(pending, {"choices": [index], "other": ""})
-    else:
+    state, value = approval_helpers.question_tap(pending, step, choice)
+    if state in {"stale", "ignored"}:
+        return  # A second tap on a question already answered (its next one is showing), or Done with none picked.
+    if state == "toggled":
+        await query.edit_message_reply_markup(reply_markup=_question_keyboard(item, progress))
         return
     if state == "next":
         await query.edit_message_text(_question_html(item, value), parse_mode="HTML",
