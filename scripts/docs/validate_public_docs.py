@@ -346,7 +346,7 @@ def _validate_screenshots(errors: list[str], surfaces: dict[str, Any], screensho
         if capture_policy not in {"automated", "hand-curated"}:
             errors.append(f"Screenshot {screenshot_id} capture_policy is invalid")
         dimension_policy = str(screenshot.get("dimension_policy") or "viewport")
-        if dimension_policy not in {"viewport", "flexible"}:
+        if dimension_policy not in {"viewport", "flexible", "cropped"}:
             errors.append(f"Screenshot {screenshot_id} dimension_policy is invalid")
         curated_sha256 = str(screenshot.get("curated_sha256") or "").strip().lower()
         if capture_policy == "hand-curated":
@@ -365,6 +365,16 @@ def _validate_screenshots(errors: list[str], surfaces: dict[str, Any], screensho
         if dimension_policy == "flexible" and capture_policy != "hand-curated":
             errors.append(
                 f"Flexible dimensions are reserved for hand-curated screenshot {screenshot_id}"
+            )
+        # A cropped shot is automated and cut to the part of the window its crop_selector names.
+        has_crop = bool(str(screenshot.get("crop_selector") or "").strip())
+        if dimension_policy == "cropped" and (capture_policy != "automated" or not has_crop):
+            errors.append(
+                f"Cropped screenshot {screenshot_id} must be automated and name a crop_selector"
+            )
+        if has_crop and dimension_policy != "cropped":
+            errors.append(
+                f"Screenshot {screenshot_id} has a crop_selector, so it needs dimension_policy cropped"
             )
         if not isinstance(screenshot.get("public_asset"), bool):
             errors.append(f"Screenshot {screenshot_id} public_asset must be true or false")
