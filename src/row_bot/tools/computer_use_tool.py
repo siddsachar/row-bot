@@ -355,14 +355,14 @@ def computer(
                 result = _result(lead + done, shot, thread_id)
             service.note_problem(thread_id, None)
             service.refused(thread_id, generation_id, action, None)
-            return result + _still_blocked(service, thread_id, generation_id)
+            return result + _still_blocked(service, thread_id, generation_id, action)
         except ComputerError as error:
             step.outcome = error.code
             if thread_id and error.code.startswith(("setup", "permission")):
                 service.note_problem(thread_id, error, generation_id)
             text = error.text() + _same_again(service, thread_id, generation_id, action, error)
             if not service.gave_up(thread_id, generation_id):
-                text += _still_blocked(service, thread_id, generation_id)
+                text += _still_blocked(service, thread_id, generation_id, action)
             # Nothing was done, and the window as it is now comes with it (a click on no control, T3).
             return _result(text, error.shot, thread_id) if error.shot is not None else text
         except concurrent.futures.CancelledError:
@@ -383,18 +383,18 @@ GAVE_UP_AGAIN = ("Row-Bot has stopped using the computer for this request after 
                  "and what they can do.")
 
 
-BLOCKED_STOPPED = ("{named} has stayed in front through {count} calls in a row, and Row-Bot can't use it, so Row-Bot "
-                   "has stopped using the computer for this request and will send nothing more. Don't call computer "
-                   "again now: ask the person to answer or close it, then to ask you again.")
+BLOCKED_STOPPED = ("{named} is still in front after {count} tries, and Row-Bot can't use it, so Row-Bot has stopped "
+                   "using the computer for this request and will send nothing more. Don't call computer again now: "
+                   "tell the person {named} is in front and ask them to answer or close it, then to ask you again.")
 
 
-def _still_blocked(service: Any, thread_id: str, generation_id: str) -> str:
-    """What a call adds when the window Row-Bot can't use has stayed in front through it and the ones before, that
-    many times in a row: that computer use has stopped for the turn; nothing before that."""
+def _still_blocked(service: Any, thread_id: str, generation_id: str, action: str) -> str:
+    """What an input action adds when the window Row-Bot can't use has stayed in front through it and the ones before
+    it, that many times this turn: that computer use has stopped for the turn; nothing before that."""
 
     if not thread_id:
         return ""
-    count, named = service.still_blocked(thread_id, generation_id)
+    count, named = service.still_blocked(thread_id, generation_id, action)
     return "\n" + BLOCKED_STOPPED.format(named=named, count=count) if count >= service.BLOCKED_STOP else ""
 
 

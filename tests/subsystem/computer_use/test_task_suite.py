@@ -1107,7 +1107,8 @@ def test_under_auto_the_reviewer_may_allow_an_app_but_ask_still_asks_the_person(
 @pytest.mark.parametrize(("app", "label", "question", "said_no"), [
     ("Microsoft Edge", "Confirm and pay £60", "Pay in Microsoft Edge?",
      "The person said no; Row-Bot didn't pay. Don't look for another way to pay unless they ask."),
-    ("Mail", "Send", "Send from Mail?", 'The person said no to "Send from Mail?"; Row-Bot didn\'t click "Send".'),
+    ("Mail", "Send", "Send from Mail?", 'The person said no to "Send from Mail?"; Row-Bot didn\'t click "Send". '
+     "Don't try it again unless they ask."),
 ])
 def test_paying_and_sending_ask_first_and_a_no_means_no_click(turn, desktop, app, label, question, said_no):
     turn.mode = "full"
@@ -1135,7 +1136,8 @@ def test_a_no_under_auto_says_what_the_card_asked_and_why_the_reviewer_asked(tur
     refused = click(turn, result, "Send")
 
     assert refused == ("Approval: asked; denied by you — did not run. The reviewer asked you: Check this one\n"
-                       'The person said no to "Send from Mail?"; Row-Bot didn\'t click "Send".')
+                       'The person said no to "Send from Mail?"; Row-Bot didn\'t click "Send". Don\'t try it again '
+                       "unless they ask.")
     assert len(desktop.inputs) == clicks
 
 

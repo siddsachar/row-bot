@@ -432,24 +432,26 @@ def test_a_look_names_an_untitled_window_of_another_program_in_front_once(turn, 
     assert "OpenWith" not in turn.call("screenshot")
 
 
-# ── A window Row-Bot can't use, left in front through call after call (23 Dec, qwen (b): 127 steps) ───────────────
+# ── A window Row-Bot can't use, left in front through try after try (23 Dec, qwen (b): 127 steps) ─────────────────
 
-STOPPED = ('"Pick an app" (OpenWith) has stayed in front through 6 calls in a row, and Row-Bot can\'t use it, so '
-           "Row-Bot has stopped using the computer for this request and will send nothing more. Don't call computer "
-           "again now: ask the person to answer or close it, then to ask you again.")
+STOPPED = ('"Pick an app" (OpenWith) is still in front after 4 tries, and Row-Bot can\'t use it, so Row-Bot has '
+           "stopped using the computer for this request and will send nothing more. Don't call computer again now: "
+           'tell the person "Pick an app" (OpenWith) is in front and ask them to answer or close it, then to ask you '
+           "again.")
 
 
-def test_the_window_in_front_row_bot_cant_use_left_there_call_after_call_stops_computer_use_for_the_turn(
+def test_the_same_unusable_window_in_front_through_four_tries_stops_computer_use_for_the_turn(
         turn, desktop, in_explorer, computer):
     x, y = controls(in_explorer(None))["notes.txt"]
     pick_an_app_as_windows_shows_it(desktop, 7204)
 
-    # Varied calls, as qwen made them: looks, a find, clicks that go in behind it, asking for it by name.
-    answers = [turn.call("screenshot"), turn.call("click", x=x, y=y), turn.call("find", text="Paint"),
-               turn.call("screenshot", app="Pick an app"), turn.call("click", x=x, y=y), turn.call("screenshot")]
+    # Varied tries, as qwen made them, with looks in between that neither count nor start the count again.
+    answers = [turn.call("screenshot"), turn.call("click", x=x, y=y), turn.call("screenshot"),
+               turn.call("key", keys="enter"), turn.call("find", text="Paint"), turn.call("screenshot", app="Pick an app"),
+               turn.call("double_click", x=x, y=y), turn.call("screenshot"), turn.call("click", x=x, y=y)]
 
-    assert not any(STOPPED in answer for answer in answers[:5]), answers
-    assert answers[5].endswith(STOPPED), answers[5]
+    assert not any("stopped using the computer" in answer for answer in answers[:8]), answers
+    assert answers[8].endswith(STOPPED), answers[8]
     assert FakeBar.instances[-1].closed and computer.status_snapshot()["active"] is False
     sent = len(desktop.inputs)
 
@@ -459,16 +461,25 @@ def test_the_window_in_front_row_bot_cant_use_left_there_call_after_call_stops_c
     assert len(desktop.inputs) == sent
 
 
+def test_looks_alone_never_stop_it(turn, desktop, in_explorer):
+    in_explorer(None)
+    pick_an_app_as_windows_shows_it(desktop, 7204)
+
+    answers = [turn.call("screenshot") for _ in range(8)]
+
+    assert not any("stopped using the computer" in answer for answer in answers), answers
+
+
 def test_once_that_window_goes_the_count_starts_again_and_work_goes_on(turn, desktop, in_explorer):
     x, y = controls(in_explorer(None))["notes.txt"]
     pick_an_app_as_windows_shows_it(desktop, 7204)
-    for _ in range(4):
-        turn.call("screenshot")
+    for _ in range(3):
+        turn.call("click", x=x, y=y)
 
     desktop.close_window(PICK_ROOT)  # The person answered it.
     desktop.close_window(PICK)
     desktop.front = EXPLORER
-    answers = [turn.call("click", x=x, y=y) for _ in range(6)]
+    answers = [turn.call("click", x=x, y=y) for _ in range(5)]
 
     assert not any("stopped using the computer" in answer for answer in answers), answers
     assert all(answer.startswith("Clicked") for answer in answers), answers

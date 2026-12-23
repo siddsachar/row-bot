@@ -93,6 +93,9 @@ _FRAME_HOSTS = frozenset({"applicationframehost"}) | _PYTHON_HOSTS
 # file(s)", T23): a dialog of the app it belongs to, not another app.
 _PICKER_HOSTS = frozenset({"pickerhost"})
 _DONE = {"click": "Clicked", "double_click": "Double-clicked", "right_click": "Right-clicked"}
+# The calls that send input (or would have): counted while a window Row-Bot can't use stays in front.
+_INPUT_ACTIONS = frozenset({"click", "double_click", "right_click", "type", "key", "scroll", "drag", "steps", "menu",
+                            "save_as", "open_file", "close", "upload_files"})
 # The stage says what comes next before the input ("Clicking "D14""), then what was done.
 _AHEAD = {"click": "Clicking", "double_click": "Double-clicking", "right_click": "Right-clicking",
           "drag": "Dragging", "scroll": "Scrolling"}
@@ -535,10 +538,11 @@ class ComputerUseService:
     # use stops for the turn (qwen double-clicked into "foreground" 150 times until its time ran out, 23 Dec).
     SAME_REFUSAL_ADVICE = 3
     SAME_REFUSAL_STOP = 5
-    # A window Row-Bot can't use, named to the model as such, still in front after this many calls in a row in one
-    # turn, whatever they were: computer use stops for the turn and the model asks the person (qwen tried 127 steps
-    # around Windows' untitled "Pick an app" for 10 minutes, varying its calls, 23 Dec).
-    BLOCKED_STOP = 6
+    # The same window Row-Bot can't use, named to the model as such, still in front through this many input actions
+    # in one turn (each refused or sent in behind it): computer use stops for the turn and the model asks the person
+    # (qwen tried 127 steps around Windows' untitled "Pick an app" for 10 minutes, varying its calls, 23 Dec). A look
+    # neither counts nor starts the count again; the window going does.
+    BLOCKED_STOP = 4
 
     def __init__(
         self,
@@ -800,12 +804,15 @@ class ComputerUseService:
             self.close_for_thread(thread_id)
         return count
 
-    def still_blocked(self, thread_id: str, generation_id: str) -> tuple[int, str]:
-        """How many calls in a row this turn ended with the same window Row-Bot can't use still in front, after Row-Bot
-        named it to the model as such, and its name ((0, "") once it is gone or there is none). A screenshot or a click
-        that went in behind it doesn't start the count again; only the window going does. The ``BLOCKED_STOP``th stops
-        computer use for the rest of the turn, as the same refusal again and again does."""
+    def still_blocked(self, thread_id: str, generation_id: str, action: str) -> tuple[int, str]:
+        """How many input actions this turn (a click, keys, typing, a drag...: refused, or sent in behind it) ended
+        with the same window Row-Bot can't use still in front, after Row-Bot named it to the model as such, and its
+        name ((0, "") once it is gone or there is none). A look (*action* not input) neither counts nor starts the count
+        again; only the window going does. The ``BLOCKED_STOP``th stops computer use for the rest of the turn, as the
+        same refusal again and again does."""
 
+        if action not in _INPUT_ACTIONS:
+            return 0, ""
         with self._lock:
             session = self._session
             blocker = session.blocker if session is not None and session.thread_id == thread_id else None
@@ -1391,7 +1398,7 @@ class ComputerUseService:
             # was asked, and a card that asked the wrong thing shows.
             cancelled_message=(SAID_NO_TO_PAYING if consequence.moves_money
                                else f'The person said no to "{consequence.question()}"; Row-Bot didn\'t '
-                                    f"{consequence.doing}."),
+                                    f"{consequence.doing}. Don't try it again unless they ask."),
             mark=point,
             # Money is the person's own at every level, bound to exactly this click (PAY0).
             payment=call_binding("computer", {**payload["args"], "doing": consequence.doing})

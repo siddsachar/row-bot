@@ -27,7 +27,7 @@ QUESTION = "Give Photos the folder D:\\Pictures\\Trip?"
 DESCRIPTION = ('Row-Bot will click "Select Folder" in Photos ("Select Folder"). Folder: D:\\Pictures\\Trip. This '
                "gives the app the folder: it may add it to its library, or sync, watch or change what's in it.")
 SAID_NO = (f'Approval: asked; denied by you — did not run\nThe person said no to "{QUESTION}"; Row-Bot didn\'t '
-           'click "Select Folder".')
+           'click "Select Folder". Don\'t try it again unless they ask.')
 
 
 def _picker(*, folder: str | None = "Trip", address: str | None = "Address: D:\\Pictures",
@@ -183,7 +183,8 @@ def test_under_auto_the_reviewer_decides_as_it_does_for_a_send(turn, desktop, re
     else:
         assert questions_asked(turn) == [QUESTION]
         assert said == ("Approval: asked; denied by you — did not run. The reviewer asked you: Check this one\n"
-                        f'The person said no to "{QUESTION}"; Row-Bot didn\'t click "Select Folder".')
+                        f'The person said no to "{QUESTION}"; Row-Bot didn\'t click "Select Folder". Don\'t try it '
+                        "again unless they ask.")
         assert len(_sent(desktop)) == before
 
 
