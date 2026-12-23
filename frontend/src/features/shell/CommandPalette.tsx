@@ -30,6 +30,7 @@ import { useOptionalTheme } from '../../ui/theme';
 import type { Appearance } from '../../ui/theme-model';
 import type { ConversationView, OutputView, SearchHit } from '../../api/types';
 import { fuzzyScore } from './fuzzy';
+import { MarkedText } from './SearchConversations';
 import { ConversationGlyph } from './ConversationGlyph';
 import { OUTPUT_ICONS } from './outputs';
 import {
@@ -109,6 +110,8 @@ type Item = {
   group: PaletteGroup;
   label: string;
   detail?: string;
+  /** The searched words to mark in the detail (a message hit). */
+  marks?: string;
   icon: ReactNode;
   shortcut?: string;
   score: number;
@@ -126,6 +129,19 @@ export function plainSnippet(text: string): string {
     .replace(/\[([^\]]*)\]\([^()]*(?:\([^()]*\)[^()]*)*\)/g, '$1')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+/**
+ * A one-line detail that shows where it matched: when the match sits far in,
+ * the line starts a few words before it ("…the booking deadline.").
+ */
+export function nearMatch(text: string, words: string, lead = 24): string {
+  const lower = text.toLocaleLowerCase();
+  const at = lower.indexOf(words.toLocaleLowerCase());
+  if (!words.trim() || at <= lead || lower.length !== text.length) return text;
+  // Start at a word: the first space within the lead, else the match itself.
+  const space = text.indexOf(' ', at - lead);
+  return '…' + text.slice(space >= 0 && space < at ? space + 1 : at);
 }
 
 /** Words people search for that are not in a settings page's name. */
@@ -255,6 +271,8 @@ export default function CommandPalette({
   const { controller } = useRuntime();
   const theme = useOptionalTheme();
   const [query, setQuery] = useState('');
+  // The words the shown message hits were found for, marked in each.
+  const [searched, setSearched] = useState('');
   // The result Enter runs when it was chosen with the arrows or the pointer;
   // null follows the best result.
   const [chosen, setChosen] = useState<number | null>(null);
@@ -288,10 +306,10 @@ export default function CommandPalette({
       void controller.searchLibrary('');
       return;
     }
-    const timer = window.setTimeout(
-      () => void controller.searchAllChats(trimmed).catch(() => undefined),
-      220,
-    );
+    const timer = window.setTimeout(() => {
+      setSearched(trimmed);
+      void controller.searchAllChats(trimmed).catch(() => undefined);
+    }, 220);
     return () => window.clearTimeout(timer);
   }, [controller, trimmed]);
   useEffect(() => () => void controller.searchLibrary(''), [controller]);
@@ -577,7 +595,7 @@ export default function CommandPalette({
           )
         )
           return;
-        const detail = plainSnippet(hit.excerpt);
+        const detail = nearMatch(plainSnippet(hit.excerpt), searched);
         const key = `${hit.conversation_id}\n${detail.slice(0, 60)}`;
         if (shown.has(key)) return;
         shown.add(key);
@@ -586,6 +604,7 @@ export default function CommandPalette({
           group: 'Messages',
           label: hit.title || 'Untitled conversation',
           detail,
+          marks: searched,
           icon: <FileText size={16} />,
           score: -index,
           run: () => onOpenSearchHit(hit),
@@ -651,6 +670,7 @@ export default function CommandPalette({
     phone,
     state.conversations,
     state.handshake?.application_capabilities,
+    searched,
     state.search,
     switches,
     trimmed,
@@ -797,7 +817,11 @@ export default function CommandPalette({
                   <span className="command-palette-label">{item.label}</span>
                   {item.detail && (
                     <span className="command-palette-detail">
-                      {item.detail}
+                      {item.marks ? (
+                        <MarkedText text={item.detail} words={item.marks} />
+                      ) : (
+                        item.detail
+                      )}
                     </span>
                   )}
                 </span>
