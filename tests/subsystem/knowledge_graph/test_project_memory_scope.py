@@ -204,3 +204,36 @@ def test_moving_a_chat_changes_where_its_next_memories_go_not_its_earlier_ones(w
     kg = world["kg"]
     assert _props(kg.find_by_subject(None, "Editor Maya")).get("chat_project_id") == world["writing"]
     assert _props(kg.find_by_subject(None, "Client contact Raj")).get("chat_project_id") == world["client"]
+
+
+# What a 5.5.x build (which the launcher may go back to by itself) reads of memory, copied from the v5.5.2 tag
+# (knowledge_graph.py's entities table, knowledge_views.py's status read). A project is only a key in a memory's
+# properties: no new column, table or value 5.5.x would refuse.
+_ENTITY_COLUMNS_5_5 = ["id", "entity_type", "subject", "description", "aliases", "tags", "properties", "source",
+                       "created_at", "updated_at"]
+_READ_5_5 = ("SELECT id, subject, CASE WHEN json_valid(properties) THEN lower(COALESCE("
+             "json_extract(properties,'$.status'),'active')) ELSE 'active' END FROM entities ORDER BY id")
+
+
+def test_a_5_5_build_still_reads_every_memory_of_a_database_with_project_memories(world, monkeypatch,
+                                                                                  reload_for_data_dir):
+    import sqlite3
+    from contextlib import closing
+
+    (memory_tool,) = reload_for_data_dir(None, "row_bot.tools.memory_tool")
+    import row_bot.tool_outputs as tool_outputs
+
+    monkeypatch.setattr(tool_outputs, "current_thread_id", lambda: world["in_writing"])
+    memory_tool._save_memory("person", "Editor Maya", "Maya edits the novel.")
+    memory_tool._save_memory("person", "User", "The user writes in the mornings.")
+    world["chat_projects"].hold_deletion(world["client"])
+    kg = world["kg"]
+    kg.save_entity("person", "Raj", "Raj signs off invoices.", properties={"chat_project_id": world["client"]})
+
+    with closing(sqlite3.connect(kg.DB_PATH)) as conn:
+        assert [row[1] for row in conn.execute("PRAGMA table_info(entities)")] == _ENTITY_COLUMNS_5_5
+        read = conn.execute(_READ_5_5).fetchall()
+        assert sorted(subject for _id, subject, _status in read) == ["Editor Maya", "Raj", "User"]
+        assert {status for _id, _subject, status in read} == {"active"}
+        for (raw,) in conn.execute("SELECT properties FROM entities"):
+            assert isinstance(json.loads(raw), dict)
