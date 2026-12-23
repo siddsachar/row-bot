@@ -77,7 +77,7 @@ class Change:
 
     setting: str
     label: str
-    where: str  # "Settings › Preferences › Dream Cycle" ("" when it has no row).
+    where: str  # "Settings › Memory › Dream Cycle" ("" when it has no row).
     href: str  # The row in the app ("" when it has no row).
     before: Value | None  # None for an action (run the Dream Cycle now).
     after: Value

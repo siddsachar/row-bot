@@ -904,7 +904,7 @@ export type SettingsLink = { to: string; label: string };
 
 /**
  * Where a link Row-Bot wrote goes in Settings, with the row's own name
- * ("Preferences › Dream Cycle"), never the words the model wrote. Accepts
+ * ("Memory › Dream Cycle"), never the words the model wrote. Accepts
  * `/settings/…` and `/app-v2/settings/…`. Null when the page or row isn't
  * there, so a stale link reads as plain text instead of landing nowhere.
  */

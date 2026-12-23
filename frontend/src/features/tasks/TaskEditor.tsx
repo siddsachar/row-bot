@@ -89,7 +89,7 @@ function approvalLabel(mode: string) {
   return {
     approve: 'Ask before actions',
     block: 'Block actions',
-    auto: 'Auto, reviewed within the profile',
+    auto: 'Auto, reviewed',
     full: 'Hands-off',
   }[approvalLevel(mode)];
 }
@@ -621,9 +621,10 @@ export default function TaskEditor({
               </dl>
             ) : (
               <p className="task-rail-note">
-                New workflows use the default agent profile and model (or their
-                project’s model), and block actions until you allow them. Change
-                this after the first save.
+                New workflows use the default agent profile, their project’s
+                model if it has one (else the default model), and the approval
+                level new chats start at: the last one you chose, Auto until you
+                choose. Change these after the first save.
               </p>
             )}
             {snapshot && onTaskSettings && (

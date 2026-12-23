@@ -396,13 +396,13 @@ const EXACT: Record<string, Verb> = {
     GitPullRequest,
   ),
   developer_import_sandbox_changes: verb(
-    'Applied the sandbox changes',
-    'Applying the sandbox changes',
+    'Applied the container changes',
+    'Applying the container changes',
     FilePen,
   ),
   developer_prepare_sandbox: verb(
-    'Prepared the sandbox',
-    'Preparing the sandbox',
+    'Prepared the container',
+    'Preparing the container',
     PackageOpen,
   ),
   developer_read_file: verb('Read a file', 'Reading a file', FileText),
@@ -470,12 +470,31 @@ function describe(name: string): Verb | null {
 /** The app behind a step or approval, and the tool's readable title in it ("Delete page"). */
 type ToolApp = { name: string; tool?: string } | null | undefined;
 
+// A done step whose result says there was nothing to do reads as that, never as done ("Prepared
+// the container" when commands run on this computer). Older chats said "sandbox" (X9).
+const NOTHING_TO_DO: Record<string, [RegExp, string][]> = {
+  developer_prepare_sandbox: [
+    [
+      /^This code folder runs commands on this computer, not in (a container|the Docker sandbox)/i,
+      'No container to prepare',
+    ],
+  ],
+  developer_import_sandbox_changes: [
+    [
+      /^There are no (container|sandbox) changes waiting to import/i,
+      'No container changes to import',
+    ],
+  ],
+};
+
 /** "Searched the web", "Searching the web" or "Web search failed"; an app's tool reads as its own
- * title ("Delete page", shown after the app's name). */
+ * title ("Delete page", shown after the app's name). With the step's result, a step that had
+ * nothing to do says so ("No container to prepare"). */
 export function stepVerb(
   name: string,
   status: StepStatus,
   app?: ToolApp,
+  result?: string,
 ): string {
   const tool = app?.tool;
   if (tool) {
@@ -496,7 +515,12 @@ export function stepVerb(
     return action ? `Couldn't ${action}` : `${fallback} failed`;
   if (status === 'blocked' || status === 'cancelled')
     return action ? `Didn't ${action}` : `${fallback} skipped`;
-  return known?.done ?? fallback;
+  const nothing = result?.trim()
+    ? NOTHING_TO_DO[bareName(name).toLowerCase().replace(/\s+/g, '_')]?.find(
+        ([said]) => said.test(result.trim()),
+      )
+    : undefined;
+  return nothing?.[1] ?? known?.done ?? fallback;
 }
 
 // A denial's result leads with its approval line; older rows kept only the
@@ -868,6 +892,7 @@ const SILENT_E = new Set([
   'explor',
   'generat',
   'mov',
+  'prepar',
   'sav',
   'typ',
   'updat',

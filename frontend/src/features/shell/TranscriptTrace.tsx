@@ -389,7 +389,12 @@ function TraceItem({
                   )}
                 </span>
               )}
-              {stepVerb(item.canonical_name, item.status, item.app)}
+              {stepVerb(
+                item.canonical_name,
+                item.status,
+                item.app,
+                approval.body,
+              )}
               {reason && <span className="activity-step-tag">{reason}</span>}
               {!reason && decidedBy && (
                 <span className="activity-step-tag">{decidedBy}</span>

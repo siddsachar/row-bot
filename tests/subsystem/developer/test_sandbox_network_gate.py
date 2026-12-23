@@ -259,7 +259,7 @@ def test_a_gate_that_cant_start_runs_the_sandbox_with_its_network_off_and_says_w
     outcome = env.runtime.run_docker_sandbox_command(env.workspace, "python app.py", thread_id="thread-1")
     # The command still runs, offline, and the agent is told why.
     assert outcome.returncode == 0
-    assert outcome.stderr.startswith("The sandbox's network is off for now. Row-Bot couldn't start the sandbox's "
+    assert outcome.stderr.startswith("The container's network is off for now. Row-Bot couldn't start the container's "
                                      "network gate:")
     assert "python3" in outcome.stderr and "tries again with the next command" in outcome.stderr
     assert [call for call in env.docker.calls if call[:1] == ["exec"]]

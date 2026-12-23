@@ -124,6 +124,17 @@ def missing() -> list[Part]:
     return [part for part in parts if part is not None]
 
 
+def talk_speaks_with_kokoro() -> bool:
+    """Talk is set up (what it listens with is downloaded) and Kokoro, downloaded, speaks its replies."""
+    from row_bot.voice.runtime import load_voice_runtime_settings
+
+    settings = load_voice_runtime_settings()
+    if not _speaking(settings.speech_output_provider) or _part("kokoro", "") is not None:
+        return False
+    listening = _listening(settings.talk_provider, settings.talk_model)
+    return not listening or _part(listening, "Talk") is None
+
+
 def describe(parts: list[Part]) -> str:
     """The downloads in one line, as the cards say them."""
     return "; ".join(f"{part.words} for {part.used_for}" for part in parts)
