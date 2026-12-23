@@ -78,6 +78,12 @@ describe('tool activity', () => {
     expect(stepVerb('watch_video', 'pending')).toBe('Watching a video');
     expect(stepVerb('watch_video', 'succeeded')).toBe('Watched a video');
     expect(stepVerb('row_bot_docs', 'succeeded')).toBe('Read the guides');
+    expect(stepVerb('row_bot_reject_proposal', 'succeeded')).toBe(
+      'Turned down a proposed change',
+    );
+    expect(stepVerb('row_bot_verify_proposal', 'pending')).toBe(
+      'Confirming a change worked',
+    );
     expect(stepVerb('wikipedia', 'pending')).toBe('Searching Wikipedia');
     // Failed or denied steps never read as done.
     expect(stepVerb('read_file', 'failed')).toBe("Couldn't read a file");

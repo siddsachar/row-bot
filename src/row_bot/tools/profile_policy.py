@@ -33,7 +33,7 @@ _READ_OPERATIONS = {
     },
     "browser": {"browser_extract", "browser_wait_for"},
     "row_bot_status": {"row_bot_status"},
-    "conversation_search": {"search_conversations", "list_conversations"},
+    "conversation_search": {"search_conversations"},
     "calculator": {"calculate"},
     "system_info": {"get_system_info"},
     "wiki": {"wiki_read"},
@@ -45,7 +45,7 @@ _READ_OPERATIONS = {
     "arxiv": {"web_search"},
     "url_reader": {"read_url"},
     "agents": {"agent_status", "agent_wait", "agent_profiles"},
-    "weather": {"get_current_weather", "get_weather_forecast"},
+    "weather": {"weather"},
     "pages": {"page_read", "board_show"},
     "x": {"x_accounts"},
 }

@@ -6565,12 +6565,11 @@ RARELY_USED_TOOL_GROUPS = frozenset({
 })
 RARELY_USED_TOOLS = frozenset({
     "agent_profiles", "agent_profile_save", "agent_promote", "agent_retry", "board_show",
-    "row_bot_create_skill", "row_bot_patch_skill", "row_bot_send_feedback", "row_bot_apply_proposal",
-    "row_bot_reject_proposal", "row_bot_verify_proposal", "row_bot_review_skill_library", "row_bot_fix",
+    "row_bot_create_skill", "row_bot_patch_skill", "row_bot_send_feedback", "row_bot_proposal",
+    "row_bot_review_skill_library", "row_bot_fix",
     "browser_record", "browser_viewport", "browser_upload", "browser_download", "browser_select", "browser_mouse",
     "row_bot_update_setting", "agent_message", "agent_stop", "read_terminal",
     "link_memories", "explore_connections", "list_memories", "task_run_now", "task_delete", "export_to_pdf",
-    "list_conversations",
     "page_update", "page_read", "check_process", "stop_process", "waits", "wait_stop",
     "workspace_copy_file", "workspace_move_file", "agent_status", "agent_wait",
 })

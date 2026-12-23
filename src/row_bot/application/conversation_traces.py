@@ -351,6 +351,8 @@ def _identifier(
 # tools audit WP3).
 _SEARCH_SOURCES = {"wikipedia": "wikipedia", "arxiv": "arxiv", "youtube": "youtube_search"}
 _CODE_FOLDER_ACTIONS = {"create": "create_code_folder", "use": "use_code_folder", "clone": "clone_repository"}
+_PROPOSAL_ACTIONS = {"apply": "row_bot_apply_proposal", "reject": "row_bot_reject_proposal",
+                     "verify": "row_bot_verify_proposal"}
 
 
 def canonical_tool_name(name: Any, args: Any = None) -> str:
@@ -363,6 +365,17 @@ def canonical_tool_name(name: Any, args: Any = None) -> str:
         return "row_bot_docs"
     if clean == "code_folder" and isinstance(args, Mapping):
         return _CODE_FOLDER_ACTIONS.get(str(args.get("action") or ""), clean)
+    # Each merged tool reads as the step it replaced (tools audit WP3): a forecast, a listing, an applied proposal.
+    if clean == "weather" and isinstance(args, Mapping):
+        try:
+            days = int(args.get("days") or 0)
+        except (TypeError, ValueError):
+            days = 0
+        return "get_weather_forecast" if days > 0 else "get_current_weather"
+    if clean == "search_conversations" and isinstance(args, Mapping) and not str(args.get("query") or "").strip():
+        return "list_conversations"
+    if clean == "row_bot_proposal" and isinstance(args, Mapping):
+        return _PROPOSAL_ACTIONS.get(str(args.get("action") or ""), clean)
     if clean.startswith("browser_"):
         return clean.replace("browser_", "Browser ").replace("_", " ").title()
     if clean in {"computer", "computer_use"}:  # computer_use: the tool's name before 5.3

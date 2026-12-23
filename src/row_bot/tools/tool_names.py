@@ -26,11 +26,16 @@ _CLOSE_ENOUGH = 0.5
 RENAMED = {"workspace_file_delete": "workspace_delete_file",
            "duckduckgo": "web_search", "wikipedia": "web_search", "arxiv": "web_search", "youtube_search": "web_search",
            "row_bot_docs": "row_bot_status", "create_code_folder": "code_folder", "use_code_folder": "code_folder",
-           "clone_repository": "code_folder", "youtube_transcript": "read_url"}
+           "clone_repository": "code_folder", "youtube_transcript": "read_url",
+           "get_current_weather": "weather", "get_weather_forecast": "weather",
+           "row_bot_apply_proposal": "row_bot_proposal", "row_bot_reject_proposal": "row_bot_proposal",
+           "row_bot_verify_proposal": "row_bot_proposal", "list_conversations": "search_conversations"}
 PRESET = {"duckduckgo": {"source": "web"}, "wikipedia": {"source": "wikipedia"}, "arxiv": {"source": "arxiv"},
           "youtube_search": {"source": "youtube"}, "row_bot_docs": {"category": "docs"},
           "create_code_folder": {"action": "create"}, "use_code_folder": {"action": "use"},
-          "clone_repository": {"action": "clone"}}
+          "clone_repository": {"action": "clone"}, "get_weather_forecast": {"days": 3},
+          "row_bot_apply_proposal": {"action": "apply"}, "row_bot_reject_proposal": {"action": "reject"},
+          "row_bot_verify_proposal": {"action": "verify"}}
 
 
 def _words(name: str) -> set[str]:

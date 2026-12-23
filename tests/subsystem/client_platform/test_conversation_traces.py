@@ -758,3 +758,20 @@ def _shown_as(name: str, args: dict) -> str:
 def test_a_code_folder_step_reads_as_its_action(args, shown):
     """Tools audit WP3: code_folder replaced three tools; its step still says "Cloned a repository"."""
     assert _shown_as("code_folder", args) == shown
+
+
+@pytest.mark.parametrize(("name", "args", "shown"), [
+    ("weather", {"location": "Lisbon"}, "get_current_weather"),
+    ("weather", {"location": "Lisbon", "days": 0}, "get_current_weather"),
+    ("weather", {"location": "Lisbon", "days": 5}, "get_weather_forecast"),
+    ("weather", {"location": "Lisbon", "days": "5"}, "get_weather_forecast"),
+    ("search_conversations", {}, "list_conversations"),
+    ("search_conversations", {"query": "  "}, "list_conversations"),
+    ("search_conversations", {"query": "taxes"}, "search_conversations"),
+    ("row_bot_proposal", {"action": "apply", "proposal_id": "p1"}, "row_bot_apply_proposal"),
+    ("row_bot_proposal", {"action": "reject", "proposal_id": "p1"}, "row_bot_reject_proposal"),
+    ("row_bot_proposal", {"action": "verify", "proposal_id": "p1"}, "row_bot_verify_proposal"),
+])
+def test_a_merged_tools_step_reads_as_the_step_it_replaced(name, args, shown):
+    """Tools audit WP3d: a forecast still reads "Checked the forecast", a listing "Listed conversations"."""
+    assert _shown_as(name, args) == shown

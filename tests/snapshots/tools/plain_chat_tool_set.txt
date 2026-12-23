@@ -23,7 +23,7 @@ row_bot_status: 1011
 run_command: 636
 sandbox: 1886
 save_memory: 631
-search_conversations: 527
+search_conversations: 538
 search_memory: 506
 skill_load: 538
 skill_search: 2055
@@ -33,7 +33,7 @@ task_create: 1712
 task_list: 430
 task_update: 1487
 tool_invoke: 374
-tool_search: 1910
+tool_search: 1770
 update_memory: 921
 wait_for: 1743
 watch_video: 701
@@ -43,5 +43,5 @@ workspace_edit_file: 644
 workspace_find: 408
 workspace_read_file: 630
 workspace_write_file: 680
-TOTAL (45 tools): 34750
-ON DEMAND (68 tools): agent_message, agent_profile_save, agent_profiles, agent_promote, agent_retry, agent_status, agent_stop, agent_wait, board_show, browser_download, browser_mouse, browser_record, browser_select, browser_upload, browser_viewport, check_process, conversation_links, conversation_read, conversation_send, conversation_start, conversation_stop, create_chart, custom_tool_builder, edit_video, explore_connections, export_to_pdf, get_current_weather, get_system_info, get_weather_forecast, goal_status, goal_update, link_memories, list_conversations, list_memories, make_music, media_bring, media_find, media_tag, page_read, page_update, read_terminal, row_bot_apply_proposal, row_bot_check_for_updates, row_bot_create_skill, row_bot_fix, row_bot_install_update, row_bot_patch_skill, row_bot_reject_proposal, row_bot_review_skill_library, row_bot_send_feedback, row_bot_update_setting, row_bot_verify_proposal, send_file, speak, stop_process, task_delete, task_run_now, tracker_delete, tracker_log, tracker_query, transcribe, video, wait_stop, waits, wiki_export_conversation, wiki_read, workspace_copy_file, workspace_move_file
+TOTAL (45 tools): 34621
+ON DEMAND (64 tools): agent_message, agent_profile_save, agent_profiles, agent_promote, agent_retry, agent_status, agent_stop, agent_wait, board_show, browser_download, browser_mouse, browser_record, browser_select, browser_upload, browser_viewport, check_process, conversation_links, conversation_read, conversation_send, conversation_start, conversation_stop, create_chart, custom_tool_builder, edit_video, explore_connections, export_to_pdf, get_system_info, goal_status, goal_update, link_memories, list_memories, make_music, media_bring, media_find, media_tag, page_read, page_update, read_terminal, row_bot_check_for_updates, row_bot_create_skill, row_bot_fix, row_bot_install_update, row_bot_patch_skill, row_bot_proposal, row_bot_review_skill_library, row_bot_send_feedback, row_bot_update_setting, send_file, speak, stop_process, task_delete, task_run_now, tracker_delete, tracker_log, tracker_query, transcribe, video, wait_stop, waits, weather, wiki_export_conversation, wiki_read, workspace_copy_file, workspace_move_file

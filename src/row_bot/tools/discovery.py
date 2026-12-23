@@ -129,7 +129,12 @@ class ExternalToolRecord:
         # The group ("calculator") and its label are searchable too, but only for words the tool doesn't already
         # have, so the tool's own words keep their weight and today's best match stays first.
         own = set(normalize_tokens(" ".join((self.name, self.source, self.description, *parameter_names))))
-        group = [word for word in dict.fromkeys(normalize_tokens(f"{self.parent} {self.label}")) if word not in own]
+        # A built-in tool's old names find it too ("list conversations" finds search_conversations, tools audit WP3).
+        from row_bot.tools.tool_names import RENAMED
+
+        former = " ".join(old for old, new in RENAMED.items() if new == self.name) if self.source == "core" else ""
+        group = [word for word in dict.fromkeys(normalize_tokens(f"{self.parent} {self.label} {former}"))
+                 if word not in own]
         return CapabilityDocument(
             canonical_id=self.name,
             name=self.name,

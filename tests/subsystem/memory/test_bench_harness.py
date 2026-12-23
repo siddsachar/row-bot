@@ -1047,7 +1047,7 @@ def test_a_benchmark_turn_reaches_only_the_pinned_tools_and_never_the_web(tmp_pa
     def tool(name: str) -> StructuredTool:
         return StructuredTool.from_function(lambda query="": f"{name} ran", name=name, description=f"The {name} tool.")
 
-    assert {"search_memory", "list_memories", "search_conversations", "list_conversations"} <= pinned_tool_names(
+    assert {"search_memory", "list_memories", "search_conversations"} <= pinned_tool_names(
         ("memory", "conversation_search"))
     withheld: set[str] = set()
     original = prebuilt.ToolNode
@@ -1104,8 +1104,8 @@ def test_the_agent_a_benchmark_builds_keeps_b1s_deferral_but_binds_no_question_t
     assert "ask_person" not in bound and "ask_person" in withheld
     assert set(bound) <= pinned_tool_names(groups) | {"tool_search", "tool_invoke", "skill_search", "skill_load",
                                                      "read_tool_output"}
-    found = json.loads(bound["tool_search"].invoke({"query": "list conversations"}))["results"]
-    assert "list_conversations" in {item["name"] for item in found}  # deferred by B1, still reachable
+    found = json.loads(bound["tool_search"].invoke({"query": "list memories"}))["results"]
+    assert "list_memories" in {item["name"] for item in found}  # deferred by B1, still reachable
 
 
 def test_with_tool_deferral_off_every_pinned_tool_is_bound_and_on_comes_back_after(monkeypatch) -> None:
@@ -1136,9 +1136,9 @@ def test_with_tool_deferral_off_every_pinned_tool_is_bound_and_on_comes_back_aft
     finally:
         fence()
         agent.clear_agent_cache()
-    assert {"list_conversations", "list_memories", "search_conversations", "search_memory"} <= off
+    assert {"list_memories", "search_conversations", "search_memory"} <= off
     assert not off & {"tool_search", "tool_invoke"}
-    assert "list_conversations" not in on and {"tool_search", "tool_invoke"} <= on
+    assert "list_memories" not in on and {"tool_search", "tool_invoke"} <= on
 
 
 def test_the_clock_pin_skips_a_module_that_no_longer_reads_the_clock(monkeypatch) -> None:
