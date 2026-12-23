@@ -157,6 +157,12 @@ export type AccountAuth = {
    * ID ('' for the sign-in from before 5.3 not yet named) and its handle.
    */
   removeX: (account: { id: string; handle: string }) => void;
+  /** Google: add another account, through Google's account chooser (EC-G4). */
+  addGoogle: () => void;
+  /** Google: asks to remove one of several accounts, confirmed in `feedback`; the others stay. */
+  removeGoogle: (account: { id: string; address: string }) => void;
+  /** Google: make one of several accounts the default, used when a chat doesn't say which. */
+  makeDefault: (id: string) => void;
   importFile: (file: File | undefined) => void;
   /** Saves the person's own Google client as pasted: its Client ID and Client secret. */
   saveGoogleClient: (clientId: string, clientSecret: string) => void;
@@ -200,6 +206,11 @@ export function useAccountAuth(
   const [removing, setRemoving] = useState<{
     id: string;
     handle: string;
+  } | null>(null);
+  /** The Google account a confirmed disconnect removes, while several are connected. */
+  const [removingGoogle, setRemovingGoogle] = useState<{
+    id: string;
+    address: string;
   } | null>(null);
   const [missingReceipt, setMissingReceipt] = useState(false);
   const active = useRef(false);
@@ -261,6 +272,7 @@ export function useAccountAuth(
     credentials_json = '',
     x_account = '',
     products: GoogleProducts = [],
+    google: { add_account?: boolean; google_account?: string } = {},
   ) {
     if (!snapshot || pending || busy || active.current) return;
     active.current = true;
@@ -279,6 +291,10 @@ export function useAccountAuth(
       ...(products.length ? { products } : {}),
       ...(action === 'disconnect' && account === 'google' && keepMemories
         ? { keep_memories: true }
+        : {}),
+      ...(google.add_account ? { add_account: true } : {}),
+      ...(google.google_account
+        ? { google_account: google.google_account }
         : {}),
     };
     sessionStorage.setItem(pendingKey(account), command.command_id);
@@ -374,6 +390,11 @@ export function useAccountAuth(
               Remove {removing.handle} from Row-Bot? Its sign-in is deleted from{' '}
               {place.noun}; your other X accounts stay.
             </p>
+          ) : removingGoogle ? (
+            <p>
+              Remove {removingGoogle.address} from Row-Bot? Its sign-in is
+              deleted from {place.noun}; your other Google accounts stay.
+            </p>
           ) : (
             <p>
               Remove {name}’s sign-in from {place.noun}? You’ll need to sign in
@@ -392,7 +413,11 @@ export function useAccountAuth(
                   checked={!keepMemories}
                   onChange={(event) => setKeepMemories(!event.target.checked)}
                 />
-                <span>Also delete memories saved from Google</span>
+                <span>
+                  {removingGoogle
+                    ? `Also delete memories saved from ${removingGoogle.address}`
+                    : 'Also delete memories saved from Google'}
+                </span>
               </label>
             </>
           )}
@@ -416,10 +441,23 @@ export function useAccountAuth(
               onClick={() => {
                 setConfirmDisconnect(false);
                 setRemoving(null);
-                void send('disconnect', '', removing?.id ?? '');
+                setRemovingGoogle(null);
+                void send(
+                  'disconnect',
+                  '',
+                  removing?.id ?? '',
+                  [],
+                  removingGoogle
+                    ? { google_account: removingGoogle.id || undefined }
+                    : {},
+                );
               }}
             >
-              {removing ? `Remove ${removing.handle}` : 'Remove sign-in'}
+              {removing
+                ? `Remove ${removing.handle}`
+                : removingGoogle
+                  ? `Remove ${removingGoogle.address}`
+                  : 'Remove sign-in'}
             </Button>
             <Button
               variant="ghost"
@@ -427,6 +465,7 @@ export function useAccountAuth(
               onClick={() => {
                 setConfirmDisconnect(false);
                 setRemoving(null);
+                setRemovingGoogle(null);
               }}
             >
               Cancel
@@ -542,13 +581,23 @@ export function useAccountAuth(
     signInFor: (products) => void send('start', '', '', products),
     disconnect: () => {
       setRemoving(null);
+      setRemovingGoogle(null);
       setKeepMemories(false); // each time, delete is the default
       setConfirmDisconnect(true);
     },
     removeX: (x) => {
       setRemoving(x);
+      setRemovingGoogle(null);
       setConfirmDisconnect(true);
     },
+    addGoogle: () => void send('start', '', '', [], { add_account: true }),
+    removeGoogle: (google) => {
+      setRemoving(null);
+      setRemovingGoogle(google);
+      setConfirmDisconnect(true);
+    },
+    makeDefault: (id) =>
+      void send('make_default', '', '', [], { google_account: id }),
     importFile: (file) => void importFile(file),
     saveGoogleClient: (clientId, clientSecret) =>
       void send(

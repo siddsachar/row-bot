@@ -713,6 +713,21 @@ def _delete_windows_user_secret(service: str, account: str) -> bool:
     return True
 
 
+def _win32_error_code(exc: BaseException) -> int | None:
+    """The Windows error code behind a keyring failure (keyring may wrap pywin32's error), or None."""
+    seen: set[int] = set()
+    current: BaseException | None = exc
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        code = getattr(current, "winerror", None)
+        if isinstance(code, int) and code:
+            return code
+        if type(current).__module__ == "pywintypes" and current.args and isinstance(current.args[0], int):
+            return current.args[0]  # pywintypes.error(winerror, funcname, strerror)
+        current = current.__cause__ or current.__context__
+    return None
+
+
 def _is_unavailable_error(exc: BaseException) -> bool:
     """Return True for expected missing/disabled keyring backend failures."""
     name = exc.__class__.__name__.lower()
@@ -821,6 +836,11 @@ def set_secret(name: str, value: str, *, namespace: str = "api_keys", service: s
             notify_change(namespace)
             return "encrypted_file"
         if _write_windows_user_secret(resolved_service, account, str(value)):
+            # Seen once with a Credential Manager far from full: say why, so the next time shows the cause. Never the
+            # secret, its name or the service; the namespace says only what kind of sign-in it was.
+            code = _win32_error_code(exc)
+            logger.warning("Windows' Credential Manager refused a %s secret (%s%s); it was saved encrypted in the data "
+                           "folder instead", namespace, type(exc).__name__, f", Windows error {code}" if code else "")
             notify_change(namespace)
             return "encrypted_file"
         _raise_secret_error("write", name, exc)

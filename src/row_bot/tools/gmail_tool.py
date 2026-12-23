@@ -22,7 +22,8 @@ from row_bot import account_tokens, google_content, google_mcp
 from row_bot.data_paths import get_row_bot_data_dir
 from row_bot.tools import registry
 from row_bot.tools.base import BaseTool
-from row_bot.tools.google_workspace_tool import failure_text, google_call
+from row_bot.tools.google_workspace_tool import (account_line, card_slot, failure_text, for_accounts, google_call,
+                                                 with_account)
 
 logger = logging.getLogger(__name__)
 
@@ -132,7 +133,8 @@ class _CreateDraftInput(_EmailRecipientsInput):
     )
 
 
-def _compose(tool_name: str, google_tool: str, done: str, kwargs: dict[str, Any], *, extra: dict | None = None) -> str:
+def _compose(tool_name: str, google_tool: str, done: str, kwargs: dict[str, Any], *, extra: dict | None = None,
+             slot: str = "google") -> str:
     try:
         attached, missing = _attachments(kwargs.get("attachments"))
     except (OSError, ValueError) as exc:
@@ -142,7 +144,7 @@ def _compose(tool_name: str, google_tool: str, done: str, kwargs: dict[str, Any]
                  "attachments": attached or None, "replyToMessageId": kwargs.get("reply_to_message_id") or None,
                  **(extra or {})}
     try:
-        result = google_call("gmail", google_tool, arguments, tool_name=tool_name, gated=True, card=kwargs)
+        result = google_call("gmail", google_tool, arguments, tool_name=tool_name, gated=True, card=kwargs, slot=slot)
     except google_mcp.GoogleError as error:
         return failure_text(error)
     note = f" with {len(attached)} attachment(s)" if attached else ""
@@ -158,11 +160,15 @@ def _send_gmail_message(**kwargs: Any) -> str:
         recipients = ", ".join(kwargs.get("to") or [])
         return sandbox_outbox.sent_line(sandbox_outbox.write("Email outbox", recipients, kwargs.get("subject", ""),
                                                              kwargs.get("message", "")))
-    return _compose("send_gmail_message", "send_message", "Message sent", kwargs)
+    account = kwargs.get("account", "")
+    return for_accounts(account, read=False, run=lambda item: _compose(
+        "send_gmail_message", "send_message", "Message sent", kwargs, slot=item.slot))
 
 
 def _create_gmail_draft(**kwargs: Any) -> str:
-    return _compose("create_gmail_draft", "create_draft", "Draft created", kwargs)
+    account = kwargs.get("account", "")
+    return for_accounts(account, read=False, run=lambda item: _compose(
+        "create_gmail_draft", "create_draft", "Draft created", kwargs, slot=item.slot))
 
 
 def approval_card(kwargs: dict[str, Any]) -> tuple[str, str, bool]:
@@ -175,9 +181,10 @@ def approval_card(kwargs: dict[str, Any]) -> tuple[str, str, bool]:
     replied: dict[str, Any] = {}
     if given.get("reply_to_message_id"):
         try:
-            found = google_mcp.call("gmail", "get_message", {"messageId": str(given["reply_to_message_id"])})
+            found = google_mcp.call("gmail", "get_message", {"messageId": str(given["reply_to_message_id"])},
+                                    slot=card_slot(given))
             replied = found if isinstance(found, dict) else {}
-            google_content.note_google_result()  # the card shows what Google said
+            google_content.note_google_result(card_slot(given))  # the card shows what Google said
         except google_mcp.GoogleError:
             replied = {}
         for item in replied.get("addressDisplayNames") or []:
@@ -192,6 +199,7 @@ def approval_card(kwargs: dict[str, Any]) -> tuple[str, str, bool]:
         return ", ".join(who(str(item)) for item in ([value] if isinstance(value, str) else list(value or [])))
 
     fields = {
+        "From": account_line(card_slot(given)),  # While several Google accounts are connected.
         "To": people(given.get("to")), "Cc": people(given.get("cc")), "Bcc": people(given.get("bcc")),
         "Subject": given.get("subject") or "(no subject)",
         "In reply to": (f"“{replied['subject']}” from {who(str(replied.get('sender') or ''))}"
@@ -202,11 +210,11 @@ def approval_card(kwargs: dict[str, Any]) -> tuple[str, str, bool]:
     return "Send this email?", approval_fields({key: value for key, value in fields.items() if value}), False
 
 
-def send_reply(to: list[str], subject: str, message: str, thread_id: str = "") -> str:
-    """Send a message the person approved on their own card (Proactive's drafts): Google's own confirmation for
-    it, if it asks one, is that same yes. Raises GoogleError."""
+def send_reply(to: list[str], subject: str, message: str, thread_id: str = "", slot: str = "google") -> str:
+    """Send a message the person approved on their own card (Proactive's drafts), from the account its thread is
+    in: Google's own confirmation for it, if it asks one, is that same yes. Raises GoogleError."""
     arguments = {"to": to, "subject": subject, "body": message, **({"replyThreadId": thread_id} if thread_id else {})}
-    sent = google_mcp.call("gmail", "send_message", arguments, confirm=lambda _question: True)
+    sent = google_mcp.call("gmail", "send_message", arguments, confirm=lambda _question: True, slot=slot)
     return f"Sent. Message Id: {(sent if isinstance(sent, dict) else {}).get('id', '')}"
 
 
@@ -266,7 +274,9 @@ class GmailTool(BaseTool):
         return account_tokens.google_client() is not None
 
     def is_authenticated(self) -> bool:
-        return "gmail" in account_tokens.google_granted()
+        from row_bot import google_accounts
+
+        return any("gmail" in account_tokens.google_granted(item.slot) for item in google_accounts.listed())
 
     def check_token_health(self) -> tuple[str, str]:
         """Probe the Google sign-in, refreshing it if needed: (status, detail), status one of ``valid``,
@@ -294,7 +304,7 @@ class GmailTool(BaseTool):
                     "For a reply, pass reply_to_message_id so it joins "
                     "that conversation."
                 ),
-                args_schema=_CreateDraftInput,
+                args_schema=with_account(_CreateDraftInput, read=False),
             ))
         if "send_gmail_message" in selected:
             tools.append(StructuredTool.from_function(
@@ -306,7 +316,7 @@ class GmailTool(BaseTool):
                     "For a reply, pass reply_to_message_id so it joins "
                     "that conversation."
                 ),
-                args_schema=_SendMessageInput,
+                args_schema=with_account(_SendMessageInput, read=False),
             ))
         return tools
 
@@ -363,9 +373,10 @@ def _summary(message: dict[str, Any], thread_id: str = "") -> dict[str, Any]:
             "subject": message.get("subject", ""), "snippet": message.get("snippet", "")}
 
 
-def _search_gmail(query: str, resource: _SearchResource = _SearchResource.MESSAGES, max_results: int = 10) -> Any:
+def _search_gmail(query: str, resource: _SearchResource = _SearchResource.MESSAGES, max_results: int = 10,
+                  slot: str = "google") -> Any:
     found = google_call("gmail", "search_threads", {"query": query, "pageSize": max(1, min(int(max_results), 50))},
-                        tool_name="search_gmail", gated=False)
+                        tool_name="search_gmail", gated=False, slot=slot)
     threads = [thread for thread in (found or {}).get("threads") or [] if isinstance(thread, dict)]
     if _SearchResource(resource) is _SearchResource.THREADS:
         return [{"id": thread.get("id", ""), "messages": [_summary(message, thread.get("id", ""))
@@ -375,11 +386,11 @@ def _search_gmail(query: str, resource: _SearchResource = _SearchResource.MESSAG
     return messages[:max(1, int(max_results))]
 
 
-def _get_gmail_message(message_id: str) -> Any:
+def _get_gmail_message(message_id: str, slot: str = "google") -> Any:
     from row_bot.tool_outputs import bounded
 
     message = google_call("gmail", "get_message", {"messageId": message_id}, tool_name="get_gmail_message",
-                          gated=False)
+                          gated=False, slot=slot)
     if not isinstance(message, dict) or not message:
         return message
     body = str(message.get("plaintextBody") or "")
@@ -389,8 +400,9 @@ def _get_gmail_message(message_id: str) -> Any:
                             if isinstance(item, dict) and item.get("filename")]}
 
 
-def _get_gmail_thread(thread_id: str) -> Any:
-    thread = google_call("gmail", "get_thread", {"threadId": thread_id}, tool_name="get_gmail_thread", gated=False)
+def _get_gmail_thread(thread_id: str, slot: str = "google") -> Any:
+    thread = google_call("gmail", "get_thread", {"threadId": thread_id}, tool_name="get_gmail_thread", gated=False,
+                         slot=slot)
     if not isinstance(thread, dict) or not thread:
         return thread
     return {"id": thread.get("id", thread_id),
@@ -432,15 +444,21 @@ def _gmail_read_tool(name: str) -> StructuredTool:
     read, schema, description = _READ_TOOLS[name]
 
     def _read(**kwargs):
-        try:
-            result = read(**kwargs)
-        except google_mcp.GoogleError as error:
-            return failure_text(error)
-        if not result:
-            return _EMPTY_MESSAGES[name]
-        return compact_json(result) if isinstance(result, (dict, list)) else str(result)
+        account = kwargs.pop("account", "")
 
-    return StructuredTool.from_function(func=_read, name=name, description=description, args_schema=schema)
+        def one(item) -> str:
+            try:
+                result = read(**kwargs, slot=item.slot)
+            except google_mcp.GoogleError as error:
+                return failure_text(error)
+            if not result:
+                return _EMPTY_MESSAGES[name]
+            return compact_json(result) if isinstance(result, (dict, list)) else str(result)
+
+        return for_accounts(account, read=True, run=one)
+
+    return StructuredTool.from_function(func=_read, name=name, description=description,
+                                        args_schema=with_account(schema, read=True))
 
 
 registry.register(GmailTool())

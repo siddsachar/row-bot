@@ -167,16 +167,16 @@ def _client():
     return httpx.Client(timeout=httpx.Timeout(60, connect=15), trust_env=False, follow_redirects=False)
 
 
-def _token(product: Product) -> str:
+def _token(product: Product, slot: str) -> str:
     from row_bot import account_tokens
 
     try:
-        return str(account_tokens.google_credentials().token or "")
+        return str(account_tokens.google_credentials(slot).token or "")
     except account_tokens.AccountTokenError:
         raise GoogleError("signed_out", _words("signed_out", product)) from None
     except Exception as exc:
         if "invalid_grant" in str(exc).lower() or "revoked" in str(exc).lower():
-            account_tokens.record_check("google", "expired")  # Known not to work: watchers pause (H1).
+            account_tokens.record_check(slot, "expired")  # Known not to work: watchers pause (H1).
             raise GoogleError("signed_out", _words("signed_out", product)) from None
         raise GoogleError("unreachable", _words("unreachable", product)) from None
 
@@ -216,13 +216,14 @@ def _header_value(value: str) -> str:
     return "=?base64?" + base64.b64encode(value.encode("utf-8")).decode("ascii") + "?="
 
 
-def _post(product: Product, method: str, params: dict[str, Any], request_id: int) -> dict[str, Any]:
+def _post(product: Product, method: str, params: dict[str, Any], request_id: int,
+          slot: str = "google") -> dict[str, Any]:
     """One request to the product's server; its JSON-RPC ``result``. Raises GoogleError in words."""
     import httpx
 
     from row_bot import account_tokens
 
-    headers = {"Authorization": f"Bearer {_token(product)}", "Content-Type": "application/json",
+    headers = {"Authorization": f"Bearer {_token(product, slot)}", "Content-Type": "application/json",
                "Accept": "application/json, text/event-stream", "MCP-Protocol-Version": PROTOCOL,
                "Mcp-Method": method}
     if "name" in params:  # tools/call: the server checks the tool's name in the header against the body's.
@@ -240,7 +241,7 @@ def _post(product: Product, method: str, params: dict[str, Any], request_id: int
         raise GoogleError("unreachable", _words("unreachable", product)) from None
     text = bytes(body).decode("utf-8", "replace")
     if status == 401:
-        account_tokens.record_check("google", "expired")  # Google refuses this sign-in: it needs signing in again.
+        account_tokens.record_check(slot, "expired")  # Google refuses this sign-in: it needs signing in again.
         raise GoogleError("signed_out", _words("signed_out", product))
     if status == 429 or "RESOURCE_EXHAUSTED" in text or (status == 403 and "quota" in text.lower()):
         raise GoogleError("quota", _words("quota", product))
@@ -311,15 +312,16 @@ def _outcome(product: Product, result: dict[str, Any]) -> Any:
 
 
 def call(product_key: str, tool: str, arguments: dict[str, Any], *,
-         confirm: Callable[[Confirmation], bool] | None = None) -> Any:
-    """Call one of Google's tools for a product with the saved Google sign-in; its result (a dict, or text).
+         confirm: Callable[[Confirmation], bool] | None = None, slot: str = "google") -> Any:
+    """Call one of Google's tools for a product with a saved Google sign-in (the default account's unless ``slot``
+    names another, ``google_accounts``); its result (a dict, or text).
 
     ``confirm``: asked when Google wants the person to confirm this call; True only for the person's own yes to
     exactly this call. Without it, or on a no, Google is told DENY_ONCE and nothing is done.
     """
     product = PRODUCTS[product_key]
     params = {"name": tool, "arguments": arguments}
-    result = _post(product, "tools/call", params, 1)
+    result = _post(product, "tools/call", params, 1, slot)
     if result.get("resultType") == "input_required":
         asked = _approval_request(result)
         if asked is None or not isinstance(result.get("requestState"), str):
@@ -330,7 +332,7 @@ def call(product_key: str, tool: str, arguments: dict[str, Any], *,
         allowed = bool(confirm and confirm(question)) and "ALLOW_ONCE" in (schema.get("enum") or ["ALLOW_ONCE"])
         choice = "ALLOW_ONCE" if allowed else "DENY_ONCE"
         result = _post(product, "tools/call", {**params, "requestState": result["requestState"], "inputResponses": {
-            "approval_choice": {"action": "accept", "content": {"approval_choice": choice}}}}, 2)
+            "approval_choice": {"action": "accept", "content": {"approval_choice": choice}}}}, 2, slot)
         if result.get("resultType") == "input_required":
             raise GoogleError("failed", f"Google's {product.name} server asked again; nothing was done.")
         if not allowed:

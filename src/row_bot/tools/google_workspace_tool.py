@@ -16,9 +16,9 @@ import logging
 from typing import Any, Callable
 
 from langchain_core.tools import StructuredTool
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, create_model
 
-from row_bot import account_tokens, google_content, google_mcp
+from row_bot import account_tokens, google_accounts, google_content, google_mcp
 from row_bot.tools import registry
 from row_bot.tools.base import BaseTool, NullMeansUnset
 
@@ -73,13 +73,51 @@ def _confirm(tool_name: str, arguments: dict[str, Any], gated: bool,
 
 
 def google_call(product: str, google_tool: str, arguments: dict[str, Any], *, tool_name: str,
-                gated: bool, card: dict[str, Any] | None = None) -> Any:
-    """One call to Google's server for ``product`` on behalf of Row-Bot's ``tool_name``; ``card`` is the tool's own
-    arguments, which word the card if Google wants the person to confirm. Raises GoogleError."""
+                gated: bool, card: dict[str, Any] | None = None, slot: str = "google") -> Any:
+    """One call to Google's server for ``product`` on behalf of Row-Bot's ``tool_name``, with the sign-in in ``slot``
+    (the default account's unless it names another); ``card`` is the tool's own arguments, which word the card if
+    Google wants the person to confirm. Raises GoogleError."""
     given = {key: value for key, value in arguments.items() if value is not None}
-    result = google_mcp.call(product, google_tool, given, confirm=_confirm(tool_name, given, gated, card))
-    google_content.note_google_result()  # Google's data is in this chat from now on (A1)
+    if card is not None and (named := account_line(slot)):
+        card = {**card, "account": named}  # Google's own confirmation names the account this call acts as.
+    result = google_mcp.call(product, google_tool, given, confirm=_confirm(tool_name, given, gated, card), slot=slot)
+    google_content.note_google_result(slot)  # Google's data is in this chat from now on (A1), and whose (EC-G4)
     return result
+
+
+# ── Several Google accounts (EC-G4) ───────────────────────────────────────────
+
+
+def with_account(schema: type[BaseModel], *, read: bool) -> type[BaseModel]:
+    """A tool's arguments, with ``account`` added only while several Google accounts are connected: with one, the
+    model sees exactly what it always did."""
+    accounts = google_accounts.listed()
+    if len(accounts) < 2:
+        return schema
+    words = (f"Which Google account, by its address: {google_accounts.names(accounts)}. Leave it empty for the "
+             f"default, {accounts[0].label}" + (", or say all for every account." if read else "."))
+    return create_model(schema.__name__, __base__=schema, account=(str, Field(default="", description=words)))
+
+
+def for_accounts(account: Any, *, read: bool, run: Callable[[google_accounts.GoogleAccount], str]) -> str:
+    """Run a tool's call for the account it names (the default when it names none), or for every account when a
+    read says all, each result headed by the account's address."""
+    try:
+        accounts = google_accounts.resolve(str(account or ""), read=read)
+    except google_accounts.GoogleAccountChoice as error:
+        return json.dumps({"ok": False, "error": "account", "detail": str(error)}, ensure_ascii=False)
+    if len(accounts) == 1:
+        return run(accounts[0])
+    return "\n\n".join(f"== {item.label} ==\n{run(item)}" for item in accounts)
+
+
+def account_line(slot: str) -> str:
+    """"From work@company.com" for a card while several accounts are connected; "" with one."""
+    accounts = google_accounts.listed()
+    if len(accounts) < 2:
+        return ""
+    found = next((item for item in accounts if item.slot == slot), None)
+    return found.label if found is not None else ""
 
 
 def result_text(value: Any, *, tool_name: str) -> str:
@@ -148,7 +186,7 @@ class GoogleProductTool(BaseTool):
         return account_tokens.google_client() is not None
 
     def is_authenticated(self) -> bool:
-        return self.product in account_tokens.google_granted()
+        return any(self.product in account_tokens.google_granted(item.slot) for item in google_accounts.listed())
 
     def check_token_health(self) -> tuple[str, str]:
         return account_tokens.check_google()
@@ -162,13 +200,19 @@ class GoogleProductTool(BaseTool):
         kind = google_mcp.OPERATIONS[self.product][name]
 
         def run(**kwargs: Any) -> str:
-            try:
-                return result_text(google_call(self.product, google_tool, build(kwargs), tool_name=name,
-                                               gated=kind != "read", card=kwargs), tool_name=name)
-            except google_mcp.GoogleError as error:
-                return failure_text(error)
+            account = kwargs.pop("account", "")
 
-        return StructuredTool.from_function(func=run, name=name, description=description, args_schema=schema)
+            def one(item: google_accounts.GoogleAccount) -> str:
+                try:
+                    return result_text(google_call(self.product, google_tool, build(kwargs), tool_name=name,
+                                                   gated=kind != "read", card=kwargs, slot=item.slot), tool_name=name)
+                except google_mcp.GoogleError as error:
+                    return failure_text(error)
+
+            return for_accounts(account, read=kind == "read", run=one)
+
+        return StructuredTool.from_function(func=run, name=name, description=description,
+                                            args_schema=with_account(schema, read=kind == "read"))
 
     def as_langchain_tools(self) -> list:
         if not self.has_credentials_file() or not self.is_authenticated():
@@ -361,25 +405,39 @@ class GoogleTasksTool(GoogleProductTool):
 _CAN = {"reader": "View", "commenter": "Comment", "writer": "Edit"}
 
 
-def _lookup(product: str, google_tool: str, arguments: dict[str, Any]) -> dict[str, Any]:
+def card_slot(kwargs: dict[str, Any]) -> str:
+    """The sign-in a change's card reads titles with: the account the call names, else the default's."""
+    try:
+        return google_accounts.resolve(str(kwargs.get("account") or ""), read=False)[0].slot
+    except google_accounts.GoogleAccountChoice:
+        return google_accounts.DEFAULT_SLOT
+
+
+def with_account_field(fields: dict[str, Any], kwargs: dict[str, Any]) -> dict[str, Any]:
+    """A card's fields, led by the account it acts as while several are connected (``Account: work@x.com``)."""
+    named = account_line(card_slot(kwargs))
+    return {"Account": named, **fields} if named else fields
+
+
+def _lookup(product: str, google_tool: str, arguments: dict[str, Any], slot: str = "google") -> dict[str, Any]:
     """A read for a card's words (a file's or a task's title); empty when the product isn't allowed or it fails."""
-    if product not in account_tokens.google_granted():
+    if product not in account_tokens.google_granted(slot):
         return {}
     try:
-        found = google_mcp.call(product, google_tool, arguments)
+        found = google_mcp.call(product, google_tool, arguments, slot=slot)
     except google_mcp.GoogleError:
         return {}
-    google_content.note_google_result()  # the card shows what Google said
+    google_content.note_google_result(slot)  # the card shows what Google said
     return found if isinstance(found, dict) else {}
 
 
-def _file_title(file_id: str) -> str:
+def _file_title(file_id: str, slot: str = "google") -> str:
     """A Drive file's title (Docs and Sheets are Drive files too)."""
-    return str(_lookup("google_drive", "get_file_metadata", {"fileId": file_id}).get("title") or "")
+    return str(_lookup("google_drive", "get_file_metadata", {"fileId": file_id}, slot).get("title") or "")
 
 
-def _task_title(task_id: str) -> str:
-    tasks = _lookup("google_tasks", "list_tasks", {"filter": {"state": "ALL"}}).get("tasks") or []
+def _task_title(task_id: str, slot: str = "google") -> str:
+    tasks = _lookup("google_tasks", "list_tasks", {"filter": {"state": "ALL"}}, slot).get("tasks") or []
     return next((str(task.get("title") or "") for task in tasks if isinstance(task, dict) and task.get("id") == task_id),
                 "")
 
@@ -399,12 +457,13 @@ def approval_card(tool: str, kwargs: dict[str, Any]) -> tuple[str, str, bool] | 
     from row_bot.approval_messages import approval_fields, excerpt
 
     given = {key: value for key, value in kwargs.items() if value not in (None, "")}
+    slot = card_slot(given)
     tells = False
     if tool == "drive_create_file":
         question = f"Add {_named(str(given.get('title') or ''), 'a file')} to Drive"
         fields = {"Text": excerpt(given.get("text"))}
     elif tool in {"drive_share_file", "drive_trash_file"}:
-        title = _file_title(str(given.get("file_id") or ""))
+        title = _file_title(str(given.get("file_id") or ""), slot)
         fields = {"File": title or given.get("file_id")}
         if tool == "drive_share_file":
             role = str(given.get("role") or "reader")
@@ -414,7 +473,7 @@ def approval_card(tool: str, kwargs: dict[str, Any]) -> tuple[str, str, bool] | 
         else:
             question = f"Move {_named(title, 'this file')} to the bin"
     elif tool in {"docs_append_text", "docs_replace_text"}:
-        title = _file_title(str(given.get("document_id") or ""))
+        title = _file_title(str(given.get("document_id") or ""), slot)
         fields = {"Document": title or given.get("document_id")}
         if tool == "docs_append_text":
             question = f"Add text to {_named(title, 'this document')}"
@@ -423,7 +482,7 @@ def approval_card(tool: str, kwargs: dict[str, Any]) -> tuple[str, str, bool] | 
             question = f"Replace text in {_named(title, 'this document')}"
             fields.update({"Find": excerpt(given.get("find")), "Replace with": excerpt(given.get("replace_with"))})
     elif tool in {"sheets_update_values", "sheets_append_rows"}:
-        title = _file_title(str(given.get("spreadsheet_id") or ""))
+        title = _file_title(str(given.get("spreadsheet_id") or ""), slot)
         values = list(given.get("values") or [])
         if tool == "sheets_update_values":
             question = f"Change {given.get('range')} in {_named(title, 'this spreadsheet')}"
@@ -435,13 +494,14 @@ def approval_card(tool: str, kwargs: dict[str, Any]) -> tuple[str, str, bool] | 
         question = f"Add the task {_named(str(given.get('title') or ''), 'a task')}"
         fields = {"Due": given.get("due_date"), "Notes": excerpt(given.get("notes"))}
     elif tool in {"tasks_complete", "tasks_delete"}:
-        title = _task_title(str(given.get("task_id") or ""))
+        title = _task_title(str(given.get("task_id") or ""), slot)
         verb = "Mark {} done" if tool == "tasks_complete" else "Delete {}"
         question = verb.format(_named(title, "this task"))
         fields = {"Task": title or given.get("task_id")}
     else:
         return None
     question = question[:239] + "?"
+    fields = with_account_field(fields, given)
     return question, approval_fields({key: value for key, value in fields.items() if value}) or question, tells
 
 

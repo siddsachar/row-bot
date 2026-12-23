@@ -1433,6 +1433,17 @@ class GitHubAccessReceipt(WireModel):
 GoogleProduct = Literal["gmail", "calendar", "google_drive", "google_docs", "google_sheets", "google_tasks"]
 
 
+class GoogleAccountSummary(WireModel):
+    """One connected Google account (EC-G4): the default first, then the others in the order they were added."""
+
+    # Google's lasting ID for the account; "" for a default sign-in from before 5.6, which didn't say.
+    id: str = Field(pattern=r"^[0-9A-Za-z_-]{0,128}$")
+    address: str | None = Field(default=None, max_length=256)
+    default: bool
+    state: Literal["not_authenticated", "saved_unchecked", "connected", "invalid", "expired", "unavailable"]
+    products: list[GoogleProduct] = Field(default_factory=list, max_length=6)
+
+
 class AccountAuthSnapshot(WireModel):
     schema_version: Literal[1]
     account: Literal["google", "x", "microsoft", "github"]
@@ -1468,13 +1479,15 @@ class AccountAuthSnapshot(WireModel):
     sign_in_ends_at: str | None = Field(default=None, max_length=40)
     # The Google products the sign-in allows (Google's only).
     products: list[GoogleProduct] = Field(default_factory=list, max_length=6)
+    # Every connected Google account, the default first (Google's only; one entry with one account).
+    google_accounts: list[GoogleAccountSummary] = Field(default_factory=list, max_length=8)
 
 
 class AccountAuthCommand(WireModel):
     command_id: UUID
     account: Literal["google", "x", "microsoft", "github"]
     expected_revision: str = Field(pattern=r"^[0-9a-f]{64}$")
-    action: Literal["import_credentials", "check", "start", "disconnect"]
+    action: Literal["import_credentials", "check", "start", "disconnect", "make_default"]
     confirmed: bool = False
     credentials_json: str = Field(default="", max_length=65536)
     # X's disconnect removes one account (N7): its numeric ID ("" is the sign-in from before 5.3 not yet named).
@@ -1483,13 +1496,17 @@ class AccountAuthCommand(WireModel):
     products: list[GoogleProduct] = Field(default_factory=list, max_length=6)
     # Google's disconnect: keep the memories saved from Google's data (A1; they are deleted unless kept).
     keep_memories: bool = False
+    # Google's start: add another Google account (Google shows its account chooser) instead of signing in again.
+    add_account: bool = False
+    # Google's disconnect, check and make_default: the account's ID ("" is the default account).
+    google_account: str = Field(default="", pattern=r"^[0-9A-Za-z_-]{0,128}$")
 
 
 class AccountAuthReceipt(WireModel):
     schema_version: Literal[1]
     command_id: UUID
     account: Literal["google", "x", "microsoft", "github"]
-    action: Literal["import_credentials", "check", "start", "disconnect"]
+    action: Literal["import_credentials", "check", "start", "disconnect", "make_default"]
     phase: Literal["running", "cancel_requested", "cancelled", "completed", "failed"]
     message: str = Field(max_length=256)
     snapshot: AccountAuthSnapshot

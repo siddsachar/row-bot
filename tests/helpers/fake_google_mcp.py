@@ -6,7 +6,8 @@ POST per request, the client's capabilities in ``params._meta``, a reply as JSON
 and runs only when the same call comes back with ``ALLOW_ONCE``; ``DENY_ONCE`` gets Google's declined error.
 ``fail`` makes one tool answer an HTTP status or a JSON-RPC error once, ``error_results`` a finished call's error. Every call is kept in ``calls`` and
 every confirmation answer in ``answers``. Nothing reaches Google: ``install`` hands ``google_mcp`` a client on
-an ``httpx.MockTransport`` and fakes the saved sign-in.
+an ``httpx.MockTransport`` and fakes the saved sign-in: one Google account, or several (``accounts``), each with
+its own access token; ``slots`` records which account's sign-in each call that ran used.
 """
 
 from __future__ import annotations
@@ -19,7 +20,7 @@ from typing import Any
 
 import httpx
 
-from row_bot import account_tokens, google_mcp
+from row_bot import account_tokens, google_accounts, google_mcp
 
 TOKEN = "fake-google-access-token"
 ALL_PRODUCTS = tuple(google_mcp.PRODUCTS)
@@ -38,6 +39,8 @@ class FakeGoogleWorkspace:
         self.calls: list[tuple[str, str, dict[str, Any]]] = []  # (product, tool, arguments) of calls that ran
         self.answers: list[tuple[str, str]] = []  # (tool, approval choice)
         self.requests: list[httpx.Request] = []
+        self.slots: list[str] = []  # The keychain slot of the account each call in ``calls`` used.
+        self._tokens: dict[str, str] = {"google": TOKEN}
         self._ids = itertools.count(1)
         self.threads: dict[str, list[dict[str, Any]]] = {}  # thread id -> its messages, oldest first
         self.sent: list[dict[str, Any]] = []
@@ -52,13 +55,22 @@ class FakeGoogleWorkspace:
 
     # --- Wiring -----------------------------------------------------------------------------------------------
 
-    def install(self, monkeypatch: Any, *, granted: tuple[str, ...] = ALL_PRODUCTS) -> "FakeGoogleWorkspace":
-        """Signed in to Google for ``granted`` with a client saved, every request answered here."""
+    def install(self, monkeypatch: Any, *, granted: tuple[str, ...] = ALL_PRODUCTS,
+                accounts: tuple[str, ...] = ()) -> "FakeGoogleWorkspace":
+        """Signed in to Google for ``granted`` with a client saved, every request answered here. ``accounts``: the
+        addresses of every connected account, the default first (none: one account that didn't say who it is)."""
+        listed = [google_accounts.GoogleAccount(f"{100 + index}" if accounts else "", address, default=index == 0)
+                  for index, address in enumerate(accounts or ("",))]
+        self._tokens = {account.slot: TOKEN if account.default else f"{TOKEN}-{index}"
+                        for index, account in enumerate(listed)}
         monkeypatch.setattr(google_mcp, "_client",
                             lambda: httpx.Client(transport=httpx.MockTransport(self.handle), trust_env=False))
-        monkeypatch.setattr(account_tokens, "google_credentials", lambda *a, **k: SimpleNamespace(token=TOKEN))
-        monkeypatch.setattr(account_tokens, "google_granted", lambda: set(granted))
+        monkeypatch.setattr(account_tokens, "google_credentials",
+                            lambda slot="google": SimpleNamespace(token=self._tokens[slot]))
+        monkeypatch.setattr(account_tokens, "google_granted",
+                            lambda slot="google": set(granted) if slot in self._tokens else set())
         monkeypatch.setattr(account_tokens, "google_client", lambda *a, **k: {"client_id": "fake"})
+        monkeypatch.setattr(google_accounts, "listed", lambda: list(listed))
         return self
 
     def handle(self, request: httpx.Request) -> httpx.Response:
@@ -66,7 +78,9 @@ class FakeGoogleWorkspace:
         product = _BY_HOST.get(request.url.host)
         if request.method != "POST" or product is None or request.url.path != "/mcp/v1":
             return httpx.Response(404)
-        if request.headers.get("authorization") != f"Bearer {TOKEN}":
+        slot = next((slot for slot, token in self._tokens.items()
+                     if request.headers.get("authorization") == f"Bearer {token}"), None)
+        if slot is None:
             return httpx.Response(401, json={"error": {"code": 401, "message": "Request had invalid credentials."}})
         message = json.loads(request.content)
         meta = (message.get("params") or {}).get("_meta") or {}
@@ -114,6 +128,7 @@ class FakeGoogleWorkspace:
             return self._reply(message, result={"isError": True, "content": [{"type": "text",
                                                                                "text": f"Unknown tool {tool}"}]})
         self.calls.append((product, tool, arguments))
+        self.slots.append(slot)
         try:
             found = handler(arguments)
         except LookupError as missing:
