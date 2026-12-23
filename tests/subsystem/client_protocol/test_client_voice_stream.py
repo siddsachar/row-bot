@@ -20,6 +20,7 @@ from starlette.websockets import WebSocketDisconnect
 
 from row_bot.voice.client_transport import DictationError
 from row_bot.voice.coordinator import VoiceSessionCoordinator
+from row_bot.voice.provider_base import VoiceProviderError
 from tests.helpers.client_platform_fakes import CheckpointCommit, ScriptedAgentStream
 from tests.helpers.voice_fakes import (
     SILENT, VOICED, FakeClock, FakeSpeechToText, fake_browser_speech, fake_engine_parts,
@@ -160,6 +161,24 @@ def test_an_unknown_or_expired_ticket_is_still_refused(voice, monkeypatch):
     later = time.monotonic() + 31  # The ticket's 30 seconds are over.
     monkeypatch.setattr(voice.service.talk, "_clock", lambda: later)
     assert _refused(voice.client, started["ticket"]) == 1008
+
+
+@pytest.mark.parametrize(("failure", "code"), [
+    (VoiceProviderError("speech_model_missing"), "speech_model_missing"),
+    (VoiceProviderError("speech_engine_closed"), "speech_engine_closed"),
+    (OSError("the model file could not be read"), "voice_start_failed"),
+])
+def test_voice_that_cannot_start_says_why_before_it_closes(voice, failure, code):
+    """The bar said only "Voice disconnected." when the host's models failed to load: it hears the reason first."""
+    def warm() -> None:
+        raise failure
+
+    voice.stt.warm = warm
+    started = _start(voice.client, voice.headers, voice.conversation, voice.body)
+    with voice.client.websocket_connect(STREAM, headers={"Origin": "http://localhost"}) as socket:
+        socket.send_text(json.dumps({"type": "hello", "ticket": started["ticket"]}))
+        assert _until(socket, "error") == {"type": "error", "code": code}
+        assert socket.receive()["type"] == "websocket.close"
 
 
 def test_a_reloaded_page_starts_voice_at_once_but_never_over_a_live_session(voice):
