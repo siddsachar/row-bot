@@ -323,7 +323,7 @@ it('signs in with GitHub with a code, the CLI and a token folded away', async ()
   expect(
     screen.getByRole('button', { name: 'Sign in with GitHub' }),
   ).not.toBeVisible();
-  fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
   expect(await screen.findByText('Sign-in stopped.')).toBeVisible();
   expect(
     screen.getByRole('button', { name: 'Sign in with GitHub' }),

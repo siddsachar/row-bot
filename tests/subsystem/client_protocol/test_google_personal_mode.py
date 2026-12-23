@@ -88,15 +88,17 @@ def test_a_pasted_quick_setup_client_is_kept_as_the_desktop_app_client_it_is(tmp
     assert PASTED["client_secret"] not in json.dumps(saved) and _no_files(profile)
 
 
-def test_a_client_pasted_on_another_device_lists_row_bots_public_callback(tmp_path, monkeypatch, keychain):
+@pytest.mark.parametrize("origins", [(), (_ORIGIN,)])
+def test_a_client_pasted_on_another_device_is_the_desktop_app_client_it_is(tmp_path, monkeypatch, keychain, origins):
+    """Quick setup's Desktop app client, pasted on a phone with or without a public address, signs in from there
+    by pasting back the address the browser ends on (EC-G3): one guide everywhere."""
     monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path / "profile"))
-    phone = owner.Device(on_this_computer=False, public_origins=(_ORIGIN,))
+    phone = owner.Device(on_this_computer=False, public_origins=origins)
     before = owner.read_account_auth(account="google", device=phone)
     owner.execute_account_auth(**_command(before, "import_credentials", credentials_json=json.dumps(PASTED)),
                                device=phone)
-    client = account_tokens.read("google_client")["web"]
-    assert client["redirect_uris"] == [_GOOGLE_CALLBACK]
-    assert owner.read_account_auth(account="google", device=phone)["sign_in"] == "link"
+    assert account_tokens.read("google_client")["installed"]["client_id"] == PASTED["client_id"]
+    assert owner.read_account_auth(account="google", device=phone)["sign_in"] == "paste"
 
 
 @pytest.mark.parametrize(("given", "device", "code"), [
@@ -105,7 +107,6 @@ def test_a_client_pasted_on_another_device_lists_row_bots_public_callback(tmp_pa
     ({**PASTED, "client_secret": "has spaces in it"}, owner.Device(), "account_credentials_invalid"),
     ({**PASTED, "client_secret": ""}, owner.Device(), "account_credentials_invalid"),
     ({**PASTED, "redirect_uris": ["https://evil.test"]}, owner.Device(), "account_credentials_invalid"),
-    (PASTED, owner.Device(on_this_computer=False), "account_callback_unavailable"),
 ])
 def test_a_pasted_client_google_could_not_have_issued_is_refused_and_nothing_changes(
         tmp_path, monkeypatch, keychain, given, device, code):
