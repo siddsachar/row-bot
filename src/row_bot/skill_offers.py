@@ -103,7 +103,7 @@ _WRITES = frozenset({
     "developer_create_pull_request", "developer_fast_forward_merge", "developer_push_current_branch",
     "developer_switch_branch", "developer_import_media", "developer_import_sandbox_changes",
     "developer_revert_agent_changes", "developer_run_command", "developer_run_detected_test",
-    "run_command", "start_process", "sandbox", "clone_repository", "create_code_folder", "create_design",
+    "run_command", "start_process", "sandbox", "clone_repository", "create_code_folder", "code_folder", "create_design",
     "create_chart", "page_create", "page_update", "export_to_pdf", "generate_image", "edit_image",
     "animate_image", "generate_video", "edit_video", "make_music", "send_file", "conversation_send",
     "task_create", "task_update", "task_delete", "task_run_now", "tracker_log", "tracker_delete",

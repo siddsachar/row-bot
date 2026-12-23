@@ -76,6 +76,8 @@ _RESOURCE_CARDS: dict[tuple[str, str], TraceSpecializationKind] = {
     ("create_code_folder", "resource_created"): "resource_created",
     ("use_code_folder", "resource_bound"): "resource_bound",
     ("clone_repository", "resource_bound"): "resource_bound",
+    ("code_folder", "resource_created"): "resource_created",  # the three above as one tool (tools audit WP3)
+    ("code_folder", "resource_bound"): "resource_bound",
 }
 _CONNECTION_PAGES = {
     "google": "accounts", "github": "accounts", "x": "accounts",
@@ -345,8 +347,10 @@ def _identifier(
 
 
 # A web_search of one source reads as that source's search did ("Searched Wikipedia"), and row_bot_status 'docs'
-# as the guides tool it replaced ("Read the guides", tools audit WP3).
+# as the guides tool it replaced ("Read the guides"), and code_folder by its action ("Cloned a repository",
+# tools audit WP3).
 _SEARCH_SOURCES = {"wikipedia": "wikipedia", "arxiv": "arxiv", "youtube": "youtube_search"}
+_CODE_FOLDER_ACTIONS = {"create": "create_code_folder", "use": "use_code_folder", "clone": "clone_repository"}
 
 
 def canonical_tool_name(name: Any, args: Any = None) -> str:
@@ -357,6 +361,8 @@ def canonical_tool_name(name: Any, args: Any = None) -> str:
         return _SEARCH_SOURCES.get(str(args.get("source") or ""), clean)
     if clean == "row_bot_status" and isinstance(args, Mapping) and args.get("category") == "docs":
         return "row_bot_docs"
+    if clean == "code_folder" and isinstance(args, Mapping):
+        return _CODE_FOLDER_ACTIONS.get(str(args.get("action") or ""), clean)
     if clean.startswith("browser_"):
         return clean.replace("browser_", "Browser ").replace("_", " ").title()
     if clean in {"computer", "computer_use"}:  # computer_use: the tool's name before 5.3

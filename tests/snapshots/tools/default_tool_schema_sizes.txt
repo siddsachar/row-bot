@@ -27,14 +27,13 @@ browser_viewport: 393
 browser_wait_for: 468
 calculate: 712
 check_process: 452
-clone_repository: 608
+code_folder: 735
 conversation_links: 215
 conversation_read: 432
 conversation_send: 887
 conversation_start: 1274
 conversation_stop: 371
 create_chart: 1950
-create_code_folder: 409
 create_design: 606
 custom_tool_builder: 1712
 delegate_work: 1606
@@ -118,7 +117,6 @@ tracker_log: 1539
 tracker_query: 597
 transcribe: 432
 update_memory: 921
-use_code_folder: 398
 video: 13140
 wait_for: 1743
 wait_stop: 252
@@ -136,4 +134,4 @@ workspace_read_file: 630
 workspace_write_file: 680
 youtube_search: 660
 youtube_transcript: 720
-TOTAL (138 tools): 99362
+TOTAL (136 tools): 98682

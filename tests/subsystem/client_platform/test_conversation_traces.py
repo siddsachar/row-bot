@@ -748,3 +748,13 @@ def _shown_as(name: str, args: dict) -> str:
                  "tool_call_id": "call-s", "blocks": [{"type": "text", "text": "[1] Result"}]}},
     ])
     return rows[0]["traces"][0]["items"][0]["canonical_name"]
+
+
+@pytest.mark.parametrize(("args", "shown"), [
+    ({"action": "create", "name": "Tiny date app"}, "create_code_folder"),
+    ({"action": "use", "name": "tide-app"}, "use_code_folder"),
+    ({"action": "clone", "repo_url": "https://github.com/example/demo.git"}, "clone_repository"),
+])
+def test_a_code_folder_step_reads_as_its_action(args, shown):
+    """Tools audit WP3: code_folder replaced three tools; its step still says "Cloned a repository"."""
+    assert _shown_as("code_folder", args) == shown

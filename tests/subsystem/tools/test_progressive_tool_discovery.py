@@ -280,12 +280,12 @@ TODAYS_SEARCHES = {
     "install update": "row_bot_install_update", "system info": "get_system_info", "delegate work": "delegate_work",
     "agent status": "agent_status", "goal status": "goal_status", "update goal": "goal_update",
     "analyze image": "analyze_image", "arxiv": "arxiv", "wikipedia": "wikipedia", "documents": "documents",
-    "create design": "create_design", "clone repository": "clone_repository", "custom tool": "custom_tool_builder",
+    "create design": "create_design", "clone repository": "code_folder", "custom tool": "custom_tool_builder",
     "update setting": "row_bot_update_setting", "send feedback": "row_bot_send_feedback",
     "row_bot_status": "row_bot_status", "wiki read": "wiki_read",
     "export conversation": "wiki_export_conversation", "delete tracker entry": "tracker_delete",
     "generate video": "generate_video", "animate image": "animate_image",
-    "suggest apps": "suggest_apps", "code folder": "create_code_folder",
+    "suggest apps": "suggest_apps", "code folder": "code_folder",
     "stop agent": "agent_stop", "wait for agent": "agent_wait", "agent profiles": "agent_profiles",
     "apply proposal": "row_bot_apply_proposal", "reject proposal": "row_bot_reject_proposal",
     "patch skill": "row_bot_patch_skill", "review skill library": "row_bot_review_skill_library",
@@ -329,7 +329,7 @@ def test_every_builtin_tool_keeps_todays_first_result(every_builtin_tool) -> Non
 def test_every_builtin_tool_is_found_by_other_forms_of_its_words(every_builtin_tool) -> None:
     for query, tool in {
         "calculator": "calculate", "charting": "create_chart", "youtube transcripts": "youtube_transcript",
-        "retrying": "agent_retry", "cloning": "clone_repository", "repositories": "clone_repository",
+        "retrying": "agent_retry", "cloning": "code_folder", "code folders": "code_folder",
         "delegation": "delegate_work", "installer": "row_bot_install_update",
     }.items():
         assert (_names(every_builtin_tool, query) or [None])[0] == tool, query
