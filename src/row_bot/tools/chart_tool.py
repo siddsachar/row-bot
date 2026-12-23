@@ -76,47 +76,18 @@ _MAX_PLOT_ROWS = 10_000
 
 # ── Pydantic input schema ───────────────────────────────────────────────
 class _CreateChartInput(BaseModel):
+    # Optional columns are "" when not given (not null): each costs less in every request (tools audit WP6).
     chart_type: Literal[
         "bar", "horizontal_bar", "line", "scatter", "pie", "donut", "histogram", "box", "area", "heatmap"
-    ] = Field(
-        description="Chart type. For grouped or stacked bars use 'bar' with several y_column names."
-    )
-    data_source: str = Field(
-        description=(
-            "Inline CSV/TSV (e.g. 'City,Population\\nLondon,9000000'), a workspace CSV, Excel, JSON, "
-            "JSONL or TSV file path, or the name of a file attached in this conversation."
-        )
-    )
-    x_column: Optional[str] = Field(
-        default=None,
-        description="Column name for the X axis (categories or values).",
-    )
-    y_column: Optional[str] = Field(
-        default=None,
-        description=(
-            "Column name for the Y axis.  For multiple series, separate "
-            "column names with a comma: 'revenue,cost'."
-        ),
-    )
-    color_column: Optional[str] = Field(
-        default=None,
-        description="Optional column to use for colour grouping / legend.",
-    )
-    title: Optional[str] = Field(
-        default=None,
-        description="Chart title.  If omitted a sensible default is generated.",
-    )
-    sheet: Optional[str] = Field(
-        default=None,
-        description="(Excel only) Sheet name to read.  Defaults to the first sheet.",
-    )
-    save_to_file: Optional[str] = Field(
-        default=None,
-        description=(
-            "Also save the chart as a PNG in the workspace (e.g. 'sales_chart.png'); the result gives "
-            "its path, for sending by Telegram or email."
-        ),
-    )
+    ] = Field(description="Grouped or stacked bars: 'bar' with several y_column names.")
+    data_source: str = Field(description="Inline CSV (e.g. 'City,Population\\nLondon,9000000'), a workspace "
+                                         "CSV/Excel/JSON/TSV file, or a file attached in this chat.")
+    x_column: str = ""
+    y_column: str = Field(default="", description="Several series: 'revenue,cost'.")
+    color_column: str = Field(default="", description="Groups the colours and legend.")
+    title: str = ""
+    sheet: str = Field(default="", description="Excel: the sheet (default the first).")
+    save_to_file: str = Field(default="", description="Also save it as a workspace PNG, e.g. 'sales.png'.")
 
 
 # ── Data loading helper ─────────────────────────────────────────────────
@@ -422,6 +393,9 @@ def _create_chart(
     save_to_file: str | None = None,
 ) -> str:
     """Create a chart and return a JSON marker for the UI to render."""
+    # The schema's "" (not given) is None here.
+    x_column, y_column, color_column = x_column or None, y_column or None, color_column or None
+    title, sheet, save_to_file = title or None, sheet or None, save_to_file or None
 
     chart_type = chart_type.strip().lower()
     if chart_type in _MERMAID_DIAGRAM_TYPES:
@@ -560,10 +534,8 @@ class ChartTool(BaseTool):
                 name="create_chart",
                 # Chart types are the chart_type enum; data formats are on data_source.
                 description=(
-                    "Create an interactive chart from tabular data when the person asks to plot, chart "
-                    "or visualise data, or a chart would explain it. Columns are picked automatically "
-                    "when x/y are not given. Not for flowcharts, process diagrams or relationship "
-                    "graphs: write Mermaid for those."
+                    "Chart tabular data when the person asks to plot or visualise it, or a chart would explain "
+                    "it; columns are picked when x/y aren't given. Flowcharts and diagrams: write Mermaid."
                 ),
                 args_schema=_CreateChartInput,
             )

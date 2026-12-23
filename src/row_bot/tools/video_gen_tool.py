@@ -1397,74 +1397,39 @@ def _animate_image_tool(prompt: str, image_source: str = "last", duration_second
 
 # ── Pydantic input schemas ───────────────────────────────────────────────
 
-_PROMPT_WORDS = "Use plain shot words (close-up, wide, slow push-in, handheld); they reach the model unchanged."
-_REFERENCES = ("Up to 3 pictures the shot holds to (a character, a product, a place): names of pictures in this "
-               "chat's files, 'last' or files in the workspace.")
-_CHARACTER = "A character saved in Library › Media (pictures tagged 'character: <name>'), by name."
-_STYLE = "A style saved in Library › Media (a still tagged 'style: <name>'), by name."
-_LAST_FRAME = "A picture the shot ends on, so the next shot can start there; named as references are."
+_PROMPT_WORDS = "Shot words (close-up, wide, push-in, handheld) reach the model as written."
+_REFERENCES = "Pictures the shot holds to: 'last', names in this chat, or workspace files."
 # A title only names the saved clip (agent._media_label): the tools take it and leave it.
-_TITLE = ("A short name for the clip, as your reply calls it (e.g. 'Waves at Dusk'): its file's name and its title "
-          "in the chat. Empty: named from the prompt.")
-_RESOLUTION = ("Leave empty for the highest the model makes at this length, up to 1080p; or '480p', '720p', "
-               "'1080p', '4k'.")
+_TITLE = "The clip's short name, as your reply calls it. Empty: from the prompt."
+_RESOLUTION = "'480p', '720p', '1080p' or '4k'; empty: the model's best at this length, up to 1080p."
+# Length, shape and resolution go to each model as its nearest (tools audit WP6: said once, in the descriptions).
 
 
 class _GenerateVideoInput(BaseModel):
-    prompt: str = Field(
-        description=(
-            "A detailed description of the video to generate: subject, action, style, camera and ambiance. "
-            f"{_PROMPT_WORDS} With extend, what happens next."
-        )
-    )
-    duration_seconds: int = Field(
-        default=8,
-        description="Length in seconds (with extend, the seconds to add); each model's nearest is used. Default: 8.",
-    )
-    aspect_ratio: str = Field(
-        default="16:9",
-        description="Aspect ratio, e.g. '16:9' (default) or '9:16'; each model's nearest is used.",
-    )
+    prompt: str = Field(description=f"Subject, action, style, camera, mood. {_PROMPT_WORDS} With extend: what "
+                                    "happens next.")
+    duration_seconds: int = Field(default=8, description="With extend: the seconds to add.")
+    aspect_ratio: str = Field(default="16:9", description="e.g. '9:16'.")
     resolution: str = Field(default="", description=_RESOLUTION)
     references: list[str] = Field(default_factory=list, description=_REFERENCES)
-    character: str = Field(default="", description=_CHARACTER)
-    style: str = Field(default="", description=_STYLE)
-    last_frame: str = Field(default="", description=_LAST_FRAME)
-    extend: str = Field(
-        default="",
-        description=("An earlier clip to continue instead of starting a new one: 'last' for this chat's newest "
-                     "video, or its name in this chat's files."),
-    )
+    character: str = ""
+    style: str = ""
+    last_frame: str = ""
+    extend: str = Field(default="", description="An earlier clip to continue: 'last' or its name in this chat.")
     title: str = Field(default="", description=_TITLE)
 
 
 class _AnimateImageInput(BaseModel):
-    prompt: str = Field(
-        description=(
-            "How the image should move. Example: 'The cat slowly turns its head and blinks, soft light, "
-            f"gentle push-in'. {_PROMPT_WORDS}"
-        )
-    )
-    image_source: str = Field(
-        default="last",
-        description=(
-            "The picture the shot starts on: 'last' for the last generated image (default), the filename of "
-            "an attached or pasted image (e.g. 'photo.jpg'), or a file in the workspace."
-        ),
-    )
-    duration_seconds: int = Field(
-        default=8,
-        description="Video length in seconds. Default: 8.",
-    )
-    aspect_ratio: str = Field(
-        default="16:9",
-        description="Video aspect ratio. Default: '16:9'.",
-    )
+    prompt: str = Field(description=f"How it moves, e.g. 'the cat turns its head and blinks'. {_PROMPT_WORDS}")
+    image_source: str = Field(default="last", description="The picture it starts on: 'last' (the newest), a "
+                                                          "picture's name in this chat, or a workspace file.")
+    duration_seconds: int = 8
+    aspect_ratio: str = "16:9"
     resolution: str = Field(default="", description=_RESOLUTION)
     references: list[str] = Field(default_factory=list, description=_REFERENCES)
-    character: str = Field(default="", description=_CHARACTER)
-    style: str = Field(default="", description=_STYLE)
-    last_frame: str = Field(default="", description=_LAST_FRAME)
+    character: str = ""
+    style: str = ""
+    last_frame: str = ""
     title: str = Field(default="", description=_TITLE)
 
 
@@ -1505,11 +1470,10 @@ class VideoGenTool(BaseTool):
                 func=_generate_video_tool,
                 name="generate_video",
                 description=(
-                    "Generate a video from a text description, or continue an earlier clip (extend). Use this "
-                    "when the user asks you to create, produce, or generate any kind of video, animation, "
-                    "clip, or motion content. For shots that belong together, give the same references, "
-                    "character or style, and end a shot on the picture the next one starts from (last_frame). "
-                    "The result says what the chosen model doesn't take."
+                    "Create a video or clip from a prompt, or continue one (extend); length, shape and resolution "
+                    "become the model's nearest. Shots that belong together: the same references, character or "
+                    "style (saved in Library › Media), each ending where the next starts (last_frame, a picture). "
+                    "The result says what the model doesn't take."
                 ),
                 args_schema=_GenerateVideoInput,
             ),
@@ -1517,10 +1481,7 @@ class VideoGenTool(BaseTool):
                 func=_animate_image_tool,
                 name="animate_image",
                 description=(
-                    "Turn a still image into a short video clip that starts on it. Use this when the user "
-                    "wants to animate an existing image — the last generated image, an attached/pasted "
-                    "image, or a file in the workspace. Describe how the image should move; references, "
-                    "character, style and last_frame work as in generate_video."
+                    "Animate a picture: a short clip that starts on it. Arguments work as in generate_video."
                 ),
                 args_schema=_AnimateImageInput,
             ),
