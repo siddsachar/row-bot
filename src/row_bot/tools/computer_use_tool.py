@@ -339,7 +339,8 @@ def computer(
             step.outcome = error.code
             if thread_id and error.code.startswith(("setup", "permission")):
                 service.note_problem(thread_id, error, generation_id)
-            return error.text()
+            # Nothing was done, and the window as it is now comes with it (a click on no control, T3).
+            return _result(error.text(), error.shot, thread_id) if error.shot is not None else error.text()
         except concurrent.futures.CancelledError:
             raise
 

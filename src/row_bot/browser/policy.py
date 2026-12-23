@@ -180,6 +180,7 @@ _SEND = _rx(
 )
 _DELETE = _rx(
     r"delete(?: \w+)?|remove(?: \w+)?|erase|discard|empty (?:trash|bin)|"
+    r"move to (?:the )?(?:trash|bin|recycle bin|wastebasket)|recycle|"
     r"clear (?:all|history|data)|cancel (?:my |the |this )?(?:subscription|order|booking|appointment|plan|"
     r"membership|account|claim|policy|cover)|close (?:my |this )?account|unsubscribe|deactivate|terminate"
 )

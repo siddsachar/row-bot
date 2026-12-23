@@ -546,9 +546,11 @@ def _classify(
                 return Consequence("send", app, title, pressed)
         elif app_key in _MESSAGING_APPS and key == "return" and set(modifiers) <= {"ctrl", "cmd"}:
             return Consequence("send", app, title, pressed)
+        # Delete, Shift+Delete, Ctrl+Delete and Ctrl+D in File Explorer; Cmd+Delete and Cmd+Option+Delete in Finder.
         if app_key in _FILE_MANAGERS and (
-            (key == "delete" and set(modifiers) <= {"shift"})
-            or (key == "backspace" and set(modifiers) == {"cmd"})
+            (key == "delete" and set(modifiers) <= {"shift", "ctrl"})
+            or (key == "d" and set(modifiers) == {"ctrl"} and app_key != "finder")
+            or (key == "backspace" and {"cmd"} <= set(modifiers) <= {"cmd", "alt"})
         ):
             return Consequence("delete", app, title, f"{pressed} on the selected files")
         if app_key in _SETTINGS_APPS and key in {"return", "space"} and not modifiers:

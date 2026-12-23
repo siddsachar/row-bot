@@ -48,10 +48,20 @@ class FakeControl:
     colour: tuple[int, int, int] | None = None  # filled with it in the picture, for a test to find it by eye
     password: bool = False  # Cua marks it ``is_password``
     keys_only: bool = False  # it has no UI Automation value: set_value is refused
+    # How far past the box it reports a click still lands on it (Cua's hit test counts the box's edges and rounds
+    # to whole pixels, and an app's own hit region can be larger): Explorer's menu in T3 (23 Dec).
+    reach: float = 0.0
 
     def centre(self) -> tuple[int, int]:
         x, y, width, height = self.box
         return x + width // 2, y + height // 2
+
+    def takes(self, local: tuple[float, float]) -> bool:
+        """Whether a click at *local* (in the window's bitmap) lands on it."""
+
+        x, y, width, height = self.box
+        return (x - self.reach <= local[0] < x + width + self.reach
+                and y - self.reach <= local[1] < y + height + self.reach)
 
 
 @dataclass
@@ -410,9 +420,7 @@ class FakeDesktop:
         at = self.window_at(*point)
         target = self.window(at[0]) if at else None
         local = target.local_point(point) if target else (0, 0)
-        hit = next((control for control in (target.controls if target else [])
-                    if control.box[0] <= local[0] < control.box[0] + control.box[2]
-                    and control.box[1] <= local[1] < control.box[1] + control.box[3]), None)
+        hit = next((control for control in (target.controls if target else []) if control.takes(local)), None)
         kind = {"right": "right_click"}.get(button, "double_click" if count == 2 else "click")
         self.inputs.append({"kind": kind, "screen": point, "window_id": at[0] if at else 0,
                             "control": hit.label if hit else "", "delivery": "real"})
@@ -716,9 +724,7 @@ class FakeDesktop:
         self._activate(args)
         target = self.window(self._target(args))
         local = target.local_point(screen)
-        hit = next((control for control in target.controls
-                    if control.box[0] <= local[0] < control.box[0] + control.box[2]
-                    and control.box[1] <= local[1] < control.box[1] + control.box[3]), None)
+        hit = next((control for control in target.controls if control.takes(local)), None)
         self.inputs.append({"kind": kind, "screen": screen, "window_id": target.window_id,
                             "control": hit.label if hit else "", "delivery": args.get("delivery_mode")})
         if hit is not None:

@@ -23,6 +23,7 @@ they map into the model's picture by the inverse of the same mapping.
 from __future__ import annotations
 
 import io
+import math
 import re
 import time
 from collections.abc import Callable
@@ -105,6 +106,16 @@ class Scaling:
     scale: float = 1.0
     # The window's frame on screen less its whole rectangle's origin: the invisible border (physical pixels).
     border: tuple[float, float] = (0.0, 0.0)
+
+
+@dataclass(frozen=True)
+class Hit:
+    """What a click at a point lands on (:meth:`Shot.hit`)."""
+
+    on: Control | None  # the control under the point that the controls list names
+    near: Control | None  # else the nearest such control within the slop
+    under: Control | None  # whatever is under the point: that control, or a canvas, a document
+    nearest: tuple[str, tuple[int, int]] | None  # the nearest named control anywhere, and its middle, for words
 
 
 # Two pictures show the same place when this much around it (model pixels) differs less than this on average (of
@@ -199,12 +210,13 @@ class Shot:
         right, bottom = self.from_screen(x + width, y + height)
         return left, top, right, bottom
 
-    def _hits(self, x: float, y: float) -> tuple[list[CuaElement], CuaElement | None]:
+    def _hits(self, x: float, y: float,
+              elements: tuple[CuaElement, ...] | None = None) -> tuple[list[CuaElement], CuaElement | None]:
         """The controls under a point, the smallest first, and the one a click there acts on (the smallest that a
-        click acts on, else the smallest)."""
+        click acts on, else the smallest). *elements*: another window's over this one (screen coordinates)."""
 
         hits: list[tuple[int, CuaElement]] = []
-        for element in self.elements:
+        for element in self.elements if elements is None else elements:
             left, top, right, bottom = self._box(element)
             if left <= x < right and top <= y < bottom and right > left and bottom > top:
                 hits.append(((right - left) * (bottom - top), element))
@@ -228,6 +240,42 @@ class Shot:
             return None
         label = chosen.label or next((element.label for element in found if element.label), "")
         return Control(role=chosen.role, label=label, password=chosen.password)
+
+    def hit(self, x: float, y: float, slop: float, elements: tuple[CuaElement, ...] | None = None) -> "Hit":
+        """What a click at a point of this picture lands on, as Row-Bot can tell before it clicks (T3).
+
+        The control under the point that the controls list names; else the nearest such control within *slop*
+        (model pixels), which a click there may well press: Cua's hit test counts a box's edges and whole pixels,
+        and an app's own hit region can reach past the box it reports; else whatever is under the point (a canvas,
+        a document). *elements*: those of another window over this one (a menu), in screen coordinates.
+        """
+
+        found, chosen = self._hits(x, y, elements)
+        named = [element for element in (self.elements if elements is None else elements)
+                 if role_of(element.role) in _ROLE_WORDS]
+        on = chosen if chosen is not None and role_of(chosen.role) in _ROLE_WORDS else None
+        near: tuple[float, CuaElement] | None = None
+        nearest: tuple[float, CuaElement, tuple[int, int]] | None = None
+        for element in named:
+            left, top, right, bottom = self._box(element)
+            if right <= left or bottom <= top:
+                continue
+            distance = math.hypot(max(left - x, 0.0, x - (right - 1)), max(top - y, 0.0, y - (bottom - 1)))
+            if distance <= slop and (near is None or distance < near[0]):
+                near = (distance, element)
+            centre = (left + right) // 2, (top + bottom) // 2
+            if element.label and self.contains(*centre) and (nearest is None or distance < nearest[0]):
+                nearest = (distance, element, centre)
+
+        def control(element: CuaElement | None) -> Control | None:
+            if element is None:
+                return None
+            label = element.label or next((item.label for item in found if item.label), "")
+            return Control(role=element.role, label=label, password=element.password)
+
+        return Hit(on=control(on), near=None if on is not None or near is None else control(near[1]),
+                   under=control(chosen),
+                   nearest=None if nearest is None else (" ".join(nearest[1].label.split())[:60], nearest[2]))
 
     def shift_to(self, now: "Shot", point: tuple[float, float]) -> Callable[[float, float], tuple[float, float]] | None:
         """How points around *point* move from this picture to *now*, a later one of the same window: with the

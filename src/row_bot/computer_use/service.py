@@ -53,7 +53,7 @@ from langgraph.errors import GraphBubbleUp
 from row_bot.buddy import presence
 from row_bot.cancellation import current_cancellation_scope
 from row_bot.computer_use import display, policy, timing
-from row_bot.computer_use.client import MAX_FIELD_CHARS, CuaClient, CuaResponse
+from row_bot.computer_use.client import MAX_FIELD_CHARS, CuaClient, CuaElement, CuaResponse
 from row_bot.computer_use.control_bar import ControlBar
 from row_bot.computer_use.screen import Shot, Window, take
 from row_bot.computer_use.stage_bar import StageBar
@@ -97,6 +97,10 @@ _BEHIND_ACTIONS = frozenset({"click", "double_click", "right_click", "type", "ke
 # A click on one of these is Cua's UI Automation invoke, not the mouse; any other click, a double or right click
 # and a drag are real mouse input, which lands in whatever window is at the point.
 _INVOKED_ROLES = frozenset({"button", "splitbutton", "menubutton", "hyperlink", "link", "menuitem", "menubaritem"})
+# How near (model pixels) a click with no control under it must be to one to be judged by it: Cua's hit test counts
+# a box's edges and whole pixels, and an app's own hit region can reach past the box it reports (T3, 23 Dec: 500,50
+# pressed Explorer's menu's Delete, two pixels past its box, with no card).
+_HIT_SLOP = 8
 # Controls that hold typed words, whose value Cua reads back after a type.
 _HOLDS_WORDS = frozenset({"edit", "textfield", "textbox", "textarea", "searchfield", "combobox", "document"})
 
@@ -126,11 +130,13 @@ _MAY_ASK: contextvars.ContextVar[bool] = contextvars.ContextVar("computer_use_ma
 class ComputerError(RuntimeError):
     """What went wrong, in words the model and the person read, and how to fix it."""
 
-    def __init__(self, message: str, *, fix: str = "", code: str = "failed") -> None:
+    def __init__(self, message: str, *, fix: str = "", code: str = "failed", shot: Shot | None = None) -> None:
         super().__init__(message)
         self.message = message
         self.fix = fix
         self.code = code
+        # The window as it is now, for the model to aim again from (nothing was done).
+        self.shot = shot
 
     def text(self) -> str:
         """The tool's result: "Blocked:" for what Row-Bot won't do, the person's own "no" as the card said it,
@@ -1450,6 +1456,8 @@ class ComputerUseService:
             return False
         if keys is not None and _closes_a_window(*keys):
             return False
+        if action in {"key", "type"} and self._real_input.is_popup(window.window_id):
+            return False  # A menu or flyout takes no keys sent behind: T3's Esc did nothing, and read as pressed.
         if point is None:
             return True
         return shot.scaling is not None and self._covering(window, shot.to_screen(*point), self._bar(session)) is None
@@ -1732,6 +1740,8 @@ class ComputerUseService:
         # Where real mouse input goes down: a drag's start, and any click Cua doesn't invoke through UI Automation.
         pressed = point if action in {"drag", "double_click", "right_click"} or (
             action == "click" and (control is None or policy.role_of(control.role) not in _INVOKED_ROLES)) else None
+        if action in _DONE and aim is None and point is not None:
+            control = self._judge_click(session, window, shot, point)
         parsed_keys: tuple[tuple[str, ...], str] | None = None
         if action == "key":
             parsed_keys = policy.parse_keys(keys)
@@ -1741,6 +1751,8 @@ class ComputerUseService:
             refused = policy.refused_keys(*parsed_keys)
             if refused:
                 raise ComputerError(refused, code="not_allowed")
+        if (action == "type" or (parsed_keys is not None and _picks_an_item(*parsed_keys))) and aim is None:
+            self._check_menu_keys(session, window, shot)
         if session.maybe_own and ((control is not None and policy.approval_control(control.label))
                                   or (parsed_keys is not None and policy.approves_by_key(*parsed_keys))):
             # A Row-Bot page whose address couldn't be read may be this Row-Bot: its cards are the person's (R15).
@@ -2122,6 +2134,95 @@ class ComputerUseService:
         if action != "type" or terminal:
             return False
         return self._in_front(window)
+
+    def _judge_click(self, session: _Session, window: Window, shot: Shot, point: tuple[float, float]
+                     ) -> policy.Control | None:
+        """The control a click at *point* is judged by before any input (T3): never a click Row-Bot can't tell.
+
+        The control under the point; else the nearest one within ``_HIT_SLOP``, which the click may well press (a
+        card when it deletes, sends or pays); else, outside a menu, whatever is under the point (a canvas, a
+        document). A click on no item of a menu, or on nothing Row-Bot read, is refused with a fresh picture. On
+        Windows a window of the app's own over the point (a menu, a flyout) is read and judged, not the one behind.
+        A window whose read gave no controls at all is left to the card that asks first (``unread``)."""
+
+        if not shot.elements:
+            return shot.control_at(*point)
+        elements, menu = None, False
+        if shot.scaling is not None:
+            menu = self._real_input.is_popup(window.window_id)
+            at = self._real_input.window_at(*shot.to_screen(*point))
+            if at is not None and at[0] != window.window_id and at[1] == window.pid:
+                elements = self._controls_of(session, at)
+                if not elements:
+                    raise ComputerError(
+                        f"A window of {window.shown}'s own (a menu or a panel) is over that point, and Row-Bot "
+                        "couldn't read what's there, so nothing was clicked.", code="input",
+                        fix="Take a screenshot and aim again. To close a menu press Escape.")
+                menu = self._real_input.is_popup(at[0])
+        hit = shot.hit(*point, _HIT_SLOP, elements)
+        if hit.on is not None or hit.near is not None:
+            return hit.on or hit.near
+        if hit.under is not None and not menu:
+            return hit.under
+        x, y = round(point[0]), round(point[1])
+        nearest = ""
+        if hit.nearest is not None:
+            label, (near_x, near_y) = hit.nearest
+            nearest = f' (the nearest is "{label}" at {near_x},{near_y})'
+        logger.info("Computer use: a click at %s,%s in %s is on no %s; nothing was sent", x, y, window.app,
+                    "menu item" if menu else "control")
+        self._no_input_while_asking(session)  # A parallel step while a card waits: no new picture either.
+        fresh = self._capture(session, window=window)  # Its own errors (frozen, closed) say what is true now.
+        if menu:
+            raise ComputerError(f"Nothing clickable is at {x},{y}{nearest}: that point isn't on any item of the menu, "
+                                "so nothing was clicked.", code="input", shot=fresh,
+                                fix="Click an item by its x,y or id. To close the menu press Escape or click the "
+                                    "app's own window.")
+        raise ComputerError(f"Nothing clickable is at {x},{y}{nearest}, so nothing was clicked.", code="input",
+                            shot=fresh, fix="Aim at a control from the list, by its x,y or id.")
+
+    def _controls_of(self, session: _Session, at: tuple[int, int]) -> tuple[CuaElement, ...]:
+        """The controls of another window (a menu or flyout of the app's), none when they can't be read."""
+
+        response = self._call(session, "get_window_state", {
+            "pid": at[1], "window_id": at[0], "include_screenshot": False, "tree_format": "elements",
+            "max_elements": 1500, "max_depth": 25,
+        })
+        return () if response.is_error else response.elements
+
+    def _check_menu_keys(self, session: _Session, window: Window, shot: Shot) -> None:
+        """Windows: Enter, Space, a letter or typed words in a menu pick an item Row-Bot can't see (the highlighted
+        one, or one by its access key), never checked as a click on it is: refused before any input while the menu
+        holds an item that would ask first (Delete, Send, Pay). The menu is the window itself, or one of the app's
+        own in front of it."""
+
+        if shot.scaling is None or policy.is_terminal(window.app):
+            return
+        if self._real_input.is_popup(window.window_id):
+            elements = shot.elements
+        else:
+            front = self._real_input.foreground()
+            popup = self._own_popup(window, front)
+            if not popup or front is None:
+                return
+            elements = self._controls_of(session, (popup, front[1]))
+            if not elements:
+                raise ComputerError(f"A window of {window.shown}'s own (a menu or a panel) is in front, and Row-Bot "
+                                    "couldn't read it, so nothing was pressed.", code="input",
+                                    fix="Take a screenshot, then click what you need. To close a menu press Escape.")
+        facts = policy.window_facts(_title_of(window), [element.label for element in elements if element.label])
+        asking = list(dict.fromkeys(
+            " ".join(element.label.split())[:60] for element in elements
+            if policy.role_of(element.role) == "menuitem" and policy.classify(
+                "click", app=window.app, window=facts, control=policy.Control(element.role, element.label))))
+        if asking:
+            logger.info("Computer use: a key or typing in %s's menu would pick an item unchecked; nothing was sent",
+                        window.app)
+            named = " and ".join(f'"{label}"' for label in asking[:3])
+            raise ComputerError(f"In this menu Enter, Space or a letter picks an item Row-Bot can't check first, and "
+                                f"the menu has {named}, so nothing was pressed.", code="input",
+                                fix="Click the item itself: one that deletes, sends or pays asks the person first. To "
+                                    "close the menu press Escape.")
 
     def _own_popup(self, window: Window, front: tuple[int, int, int] | None = None) -> int:
         """Windows: the window in front when *window* owns it (a colour picker, a menu, a flyout), else 0."""
@@ -2742,6 +2843,13 @@ def _clicked_at(response: CuaResponse) -> tuple[float, float] | None:
 
     found = _CLICKED_AT.search(response.text or "")
     return (float(found.group(1)), float(found.group(2))) if found else None
+
+
+def _picks_an_item(modifiers: tuple[str, ...], key: str) -> bool:
+    """Whether a key picks a menu's item: Enter and Space pick the highlighted one, a letter the item it is the
+    access key of (with Shift or Alt too)."""
+
+    return (key in {"return", "space"} and not modifiers) or (len(key) == 1 and set(modifiers) <= {"shift", "alt"})
 
 
 def _clicked_anyway(response: CuaResponse) -> bool:
