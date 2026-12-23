@@ -257,7 +257,7 @@ test('a gain too small to tell waits under Testing, never Ready; a saved lesson 
   await open(page, 'changes');
   await expect(page.getByRole('radio', { name: 'Testing' })).toBeChecked();
   const testing = page.getByRole('list', { name: 'Changes being tested' });
-  await expect(testing.getByText('Too small a test to tell')).toBeVisible();
+  await expect(testing.getByText('Too small a test to tell')).toHaveCount(2);
   await shoot(page, info, 'changes-too-small-gain');
   await testing
     .getByRole('button', { name: 'Review Confirm the meeting room first' })
@@ -270,12 +270,31 @@ test('a gain too small to tell waits under Testing, never Ready; a saved lesson 
       'Too small a test to tell: only 3 tasks like it that it hadn’t seen. Not used yet: it’s tested again as you do more work like it. Testing used 90K tokens.',
     ),
   ).toBeVisible();
-  await expect(gain.getByRole('button', { name: 'Test now' })).toBeVisible();
+  // Nothing new like it since: a test now would run the same tasks, so it waits, and says why.
+  const testNow = gain.getByRole('button', { name: 'Test now' });
+  await expect(testNow).toBeDisabled();
+  await expect(testNow).toHaveAccessibleDescription(
+    'Needs more chats like this to test again.',
+  );
+  await expect(
+    gain.getByText('Needs more chats like this to test again.'),
+  ).toBeVisible();
   await expect(
     gain.getByRole('button', { name: 'Use this change' }),
   ).toHaveCount(0);
   await shoot(page, info, 'review-too-small-gain');
   await gain.getByRole('button', { name: 'Close review' }).click();
+
+  await testing
+    .getByRole('button', { name: 'Review Name the rota version' })
+    .click();
+  const fresh = page.getByRole('dialog', { name: 'Name the rota version' });
+  await expect(fresh.getByRole('button', { name: 'Test now' })).toBeEnabled();
+  await expect(
+    fresh.getByText('Tests again with 2 new chats like it.'),
+  ).toBeVisible();
+  await shoot(page, info, 'review-too-small-new-chats');
+  await fresh.getByRole('button', { name: 'Close review' }).click();
 
   await testing
     .getByRole('button', { name: 'Review Browser: wait for the login form' })

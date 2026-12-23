@@ -2154,6 +2154,20 @@ def _focused(replay: Sequence[ReplayCase], focus: Focus, *, judged: bool = False
     return sorted(chosen, key=lambda case: (case.created_at, case.decision_id))
 
 
+def own_chats(*, asked_by: str, store: Any | None = None, kind: str,
+              conversations: frozenset[str] | None = None) -> int:
+    """How many chats the person's hidden problems that are a change's own work came from (its chats', then others
+    of its kind; those a check can decide): the clusters a test of it can draw from. The packs' tasks are fixed, so
+    only this grows, as new work like it is kept back (a count only, E10)."""
+
+    vault = _vault(store)
+    who = f"{_caller()}: {asked_by}".strip(": ")
+    replay = [ReplayCase.from_content(item) for item in vault.replay_tasks(asked_by=who)]
+    every = 10**9
+    own = _focused(replay, Focus(kind, own=every, other=0, conversations=conversations, related=every))
+    return len({case.conversation_id or case.thread_id or case.decision_id for case in own})
+
+
 def unchecked_size(*, asked_by: str, store: Any | None = None, focus: Focus) -> int:
     """How many hidden problems from a change's own chats (``focus.conversations``) no check can decide without a
     judge, so a change's test doesn't run them (a count only, E10)."""
@@ -2659,6 +2673,7 @@ __all__ = [
     "can_tell",
     "decidable",
     "kind_label_of",
+    "own_chats",
     "unchecked_size",
     "freeze_check",
     "holm",

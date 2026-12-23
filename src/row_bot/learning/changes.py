@@ -152,13 +152,16 @@ class Result:
     problems: int = 0
     # Too few of its own kind of work's chats to tell any difference from chance (``evaluation.can_tell``).
     too_small: bool = False
+    # How many chats the person's hidden problems of its own work came from when it was tested
+    # (``evaluation.own_chats``): a test too small to tell runs again only once there are more (``Tester.new_chats``).
+    own_chats: int = 0
 
     def to_dict(self) -> dict[str, Any]:
         return {"verdict": self.verdict, "rows": self.rows, "note": self.note, "tokens": int(self.tokens),
                 "local_tokens": int(self.local_tokens), "own": self.own, "rest": self.rest,
                 "runs": list(self.runs)[:64], "small": bool(self.small), "stopped": self.stopped,
                 "tested_at": round(float(self.tested_at), 3), "problems": int(self.problems),
-                "too_small": bool(self.too_small)}
+                "too_small": bool(self.too_small), "own_chats": int(self.own_chats)}
 
 
 # ── Reading changes ─────────────────────────────────────────────────────────
@@ -410,6 +413,10 @@ def used_this_month(memory_id: str, *, root: Path | None = None, clock: Callable
 # ── Testing ─────────────────────────────────────────────────────────────────
 
 
+def _kind_of(meta: Mapping[str, Any]) -> str:
+    return kinds.from_label(str(meta.get("kind_of_work") or "")) if meta.get("kind_of_work") else kinds.OTHER
+
+
 def _family_key(label: str) -> str:
     return kinds.from_label(label)
 
@@ -635,7 +642,7 @@ class Tester:
         from row_bot.learning import evaluation
 
         meta = block(proposal)
-        kind = kinds.from_label(str(meta.get("kind_of_work") or "")) if meta.get("kind_of_work") else kinds.OTHER
+        kind = _kind_of(meta)
         main_ref = self._main()
         arms = self.arms(proposal, main_ref)
         container = self._has_container()
@@ -649,6 +656,7 @@ class Tester:
         cloud = 0 if _local(main_ref) else len(arms)
         # Its own work is first the hidden problems from the chats its evidence came from (L-a).
         chats = self._chats_of(meta)
+        own_chats = self._own_chats(kind, chats) if leave_out is None else 0
         # A change's own test is sized to what the month has left, so it finishes instead of stopping half-run
         # (FL1); a trial's arms keep the trial's size (equal budget, pre-registration §4).
         plans = self._smaller() if leave_out is None and cloud else [self.plan]
@@ -711,7 +719,8 @@ class Tester:
                     close()
                 except Exception:  # noqa: BLE001
                     logger.debug("Learning couldn't stop its evaluation worker", exc_info=True)
-        result = self._result(kind, shown, hidden, self._unchecked(focus) if hidden_total else 0)
+        result = replace(self._result(kind, shown, hidden, self._unchecked(focus) if hidden_total else 0),
+                         own_chats=own_chats)
         if progress:
             self._progress(state="done", done=done[0])
         return result
@@ -723,6 +732,29 @@ class Tester:
         from row_bot.learning import diagnosis
 
         return diagnosis.issue_conversations(self.store, str(meta.get("issue") or ""), now=self.store.now())
+
+    def _own_chats(self, kind: str, chats: frozenset[str] | None) -> int:
+        """How many chats its own hidden problems come from now (``evaluation.own_chats``; 0 with no vault)."""
+
+        from row_bot.learning import evaluation
+
+        if not self.store.exists():
+            return 0
+        try:
+            return evaluation.own_chats(asked_by=ASKED_BY, store=self.store, kind=kind, conversations=chats)
+        except Exception:  # noqa: BLE001 - no vault yet: nothing of its own to run
+            return 0
+
+    def new_chats(self, proposal: Mapping[str, Any]) -> int | None:
+        """How many new chats of its own work were kept back since a waiting change's test was too small to tell (0:
+        a test now would run the same tasks again, so neither Test now nor the night runs it). None for any other
+        change, an edited one included (its words changed), and for a test recorded before the count was kept."""
+
+        meta = block(proposal)
+        test = meta.get("test") if isinstance(meta.get("test"), Mapping) else {}
+        if view_state(proposal) != "waiting_to_test" or test.get("verdict") != "too_few" or "own_chats" not in test:
+            return None
+        return max(0, self._own_chats(_kind_of(meta), self._chats_of(meta)) - int(test.get("own_chats") or 0))
 
     def _unchecked(self, focus: Any) -> int:
         """How many hidden problems from its own chats no check could decide, so its test didn't run them."""
@@ -826,6 +858,8 @@ class Tester:
         elif result.verdict in ("too_few", "stopped", "unavailable"):
             # Nothing to tell yet: it waits for more of the person's work (or the next night).
             values["state"] = EDITED if meta.get("state") == EDITED else WAITING
+            # Too small a test to tell: no new chats like it yet, so Test now waits for more (``new_chats``).
+            values["new_chats"] = 0 if result.verdict == "too_few" else None
             _evolution().update_learning(change_id, values)
         else:
             values["state"] = NOT_BETTER
@@ -1266,6 +1300,18 @@ def last_tests(store: Any) -> dict[str, Any] | None:
     return found if isinstance(found, dict) else None
 
 
+def retest_worth_it(tester: Tester, proposal: Mapping[str, Any]) -> bool:
+    """Whether testing a change now could tell more than its last test: not when that test was too small to tell and
+    no new work like it was kept back since (it would run the same tasks again). Keeps the count for its review."""
+
+    found = tester.new_chats(proposal)
+    if found is None:
+        return True
+    if found != block(proposal).get("new_chats"):
+        _evolution().update_learning(str(proposal["id"]), {"new_chats": found})
+    return found > 0
+
+
 def test_waiting(tester: Tester, *, night: str, should_stop: Callable[[], bool] = lambda: False,
                  limit: int = MAX_TESTS_PER_NIGHT) -> NightTests:
     """Test tonight's waiting drafts (after the look, before training), at most ``limit`` (the learning method's
@@ -1277,7 +1323,7 @@ def test_waiting(tester: Tester, *, night: str, should_stop: Callable[[], bool] 
         for key in ("tested", "ready", "not_better", "unclear", "used", "tokens"):
             setattr(report, key, int(earlier.get(key) or 0))
         report.used_ids = list(earlier.get("used_ids") or [])
-    waiting = due()
+    waiting = [proposal for proposal in due() if retest_worth_it(tester, proposal)]
     if not waiting:
         report.state = "nothing" if not report.tested else "done"
     for proposal in waiting[: max(0, int(limit))]:

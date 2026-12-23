@@ -463,6 +463,7 @@ _STATUS.update(
         "learning_change_busy": 409,
         "learning_skill_changed": 409,
         "learning_skill_changed_in_use": 409,
+        "learning_change_needs_more_work": 409,
         "learning_method_changed": 409,
         "learning_question_changed": 409,
         "learning_hugging_face_unavailable": 409,

@@ -3318,6 +3318,10 @@ const CATALOG: Record<string, Entry> = {
     'The skill changed after this was tested. Test again to try the change on what it says now.',
     'none',
   ],
+  learning_change_needs_more_work: [
+    'Needs more chats like this to test again.',
+    'none',
+  ],
   learning_skill_changed_in_use: [
     'The skill changed after this change went in, so Undo would remove those later changes too. Change the skill in Skills instead.',
     'none',
