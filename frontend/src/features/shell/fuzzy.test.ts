@@ -22,6 +22,20 @@ describe('fuzzy matching', () => {
     );
   });
 
+  it('does not find a word strung across unrelated text, but still finds it misspelt', () => {
+    // "deadline" spread over a settings page's keywords is not a match.
+    expect(
+      fuzzyMatch(
+        'deadline',
+        'Documents: add files, read aloud, link pages, index them and keep everything',
+      ),
+    ).toBeNull();
+    expect(fuzzyMatch('modles', 'Open Models settings')).not.toBeNull();
+    expect(fuzzyMatch('telgram', 'Telegram')).not.toBeNull();
+    // Short abbreviations may still jump between words.
+    expect(fuzzyMatch('cp', 'Command palette')).not.toBeNull();
+  });
+
   it('treats an empty query as a neutral match', () => {
     expect(fuzzyMatch('  ', 'Anything')).toEqual({ score: 0, indices: [] });
   });

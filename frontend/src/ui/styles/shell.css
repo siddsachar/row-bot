@@ -2406,6 +2406,18 @@
 .search-result-group .button {
   width: 100%;
 }
+/* A hit's line is one run of text, its marks inline within it. */
+.search-result-group .search-result-copy {
+  display: block;
+}
+/* Where a hit matched: the theme's accent tint, readable in light and dark. */
+.search-hit-mark {
+  border-radius: 3px;
+  padding-inline: 1px;
+  background: var(--accent-subtle);
+  color: inherit;
+  font-weight: var(--weight-semibold);
+}
 .library-search-results .search-results {
   max-height: none;
   overflow: visible;
