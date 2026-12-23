@@ -999,6 +999,65 @@ def test_another_google_account_is_added_through_googles_account_chooser(tmp_pat
     assert "access" not in json.dumps(finished["snapshot"]["google_accounts"])
 
 
+def _sign_in_again(phone, headers, *, signs_in_as, **command):
+    """One public-address Google sign-in from the phone, Google answering as ``signs_in_as`` (subject, address)."""
+    snapshot = phone.get("/api/v1/accounts/google/auth", headers=headers).json()
+    command_id = str(uuid4())
+    receipt = phone.post("/api/v1/accounts/google/auth/commands", headers={**headers, "idempotency-key": command_id},
+                         json={"command_id": command_id, "account": "google", "action": "start",
+                               "expected_revision": snapshot["revision"], **command}).json()
+    page = _query(receipt["authorization_url"])
+    signs_in_as["now"] = signs_in_as["queue"].pop(0)
+    phone_browser = signs_in_as["browser"]
+    phone_browser.get("/api/v1/accounts/google/auth/callback", params={"state": page["state"], "code": "fixture-code"})
+    return page, phone.get(f"/api/v1/accounts/google/auth/commands/{command_id}", headers=headers).json()
+
+
+def test_with_several_google_accounts_a_sign_in_is_for_one_named_account_and_never_swaps_another(
+        tmp_path, monkeypatch, keychain):
+    """EC-G4b: turning on a product for one of several accounts signs in as that account (Google is told which),
+    and a sign-in that comes back as another account is refused and keeps every sign-in as it was, the default's
+    too (before, one that named no account replaced the default's with whichever account the browser was on)."""
+    import httpx
+
+    from row_bot import google_accounts
+
+    who: dict = {}
+
+    def grant(request):
+        subject, address = who["now"]
+        who["n"] = who.get("n", 0) + 1
+        answer = {**_google_grant(request).json(), "access_token": f"grant-{who['n']}"}  # Each sign-in its own.
+        answer["id_token"] = _id_token(sub=subject, email=address, email_verified=True)
+        return httpx.Response(200, json=answer)
+
+    _web_client_ready(tmp_path, monkeypatch, token=_google_account("111", "me@gmail.com", "access-111"))
+    google_accounts.save(_google_account("222", "work@company.com", "access-222"), add=True)
+    _provider(monkeypatch, grant)
+    phone, browser, _ = _phone()
+    who.update(browser=browser, queue=[("222", "work@company.com"), ("333", "club@example.org"),
+                                       ("222", "work@company.com")])
+    with phone, browser:
+        _, headers = bootstrap(phone)
+        page, turned_on = _sign_in_again(phone, headers, signs_in_as=who, google_account="222",
+                                         products=["gmail", "calendar", "google_drive"])
+        _, wrong = _sign_in_again(phone, headers, signs_in_as=who, google_account="222")
+        default_page, swapped = _sign_in_again(phone, headers, signs_in_as=who)
+
+    assert (page["login_hint"], page["prompt"]) == ("work@company.com", "consent")
+    assert "drive" in page["scope"]
+    assert (turned_on["phase"], turned_on["message"]) == ("completed", "Signed in as work@company.com.")
+    for refused, want in ((wrong, "work@company.com"), (swapped, "me@gmail.com")):
+        assert refused["phase"] == "failed"
+        assert refused["message"].startswith(f"You signed in as {'club@example.org' if refused is wrong else 'work@company.com'}, not {want}, so nothing changed.")
+    assert default_page["login_hint"] == "me@gmail.com"  # Naming no account means the default while there are several.
+    assert [item.address for item in google_accounts.listed()] == ["me@gmail.com", "work@company.com"]
+    # Both refusals kept every sign-in as it was: the default's, and work@'s from its own sign-in (the first).
+    assert account_tokens.read("google")["token"] == "access-111"
+    assert account_tokens.read("google:222")["token"] == "grant-1"
+    assert account_tokens.read("google:333") is None
+
+
 def test_the_default_google_account_changes_and_removing_one_keeps_the_others(tmp_path, monkeypatch, keychain):
     from row_bot import google_accounts, google_content
 
@@ -1008,8 +1067,9 @@ def test_the_default_google_account_changes_and_removing_one_keeps_the_others(tm
     _google_ready(tmp_path, monkeypatch, token=_google_account("111", "me@gmail.com", "access-111"))
     google_accounts.save(_google_account("222", "work@company.com", "access-222"), add=True)
 
-    with pytest.raises(Exception, match="invalid_account_command"):  # Only Google's own actions name an account.
-        owner.execute_account_auth(**_command(owner.read_account_auth(account="google"), "start", google_account="222"))
+    with pytest.raises(Exception, match="invalid_account_command"):  # Adding an account names none yet.
+        owner.execute_account_auth(**_command(owner.read_account_auth(account="google"), "start", google_account="222",
+                                              add_account=True))
     with pytest.raises(Exception, match="account_changed"):  # The default is already the default.
         owner.execute_account_auth(**_command(owner.read_account_auth(account="google"), "make_default",
                                               google_account="111"))
