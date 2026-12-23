@@ -6658,6 +6658,9 @@ HELPER_TOOLS = frozenset({"agent_stop", "agent_status", "agent_wait"})
 PAGE_TOOLS = frozenset({"page_update", "page_read"})
 PROCESS_TOOLS = frozenset({"check_process", "stop_process"})
 WAIT_TOOLS = frozenset({"waits", "wait_stop"})
+# Keep going's steps record what they did with goal_update (5.6 K2): bound while the chat has a run going, not
+# reached through tool_search at every first step.
+GOAL_TOOLS = frozenset({"goal_update", "goal_status"})
 # A project's coordinator starts and lists its chats without searching for the tools (5.6 K2).
 COORDINATOR_TOOLS = frozenset({"conversation_start", "conversation_links"})
 
@@ -6675,11 +6678,11 @@ def _helper_running_here() -> bool:
 
 def _state_tools_here() -> frozenset[str]:
     """The follow-ups this chat binds because their state exists: a helper running (J6), a page, a process, a
-    wait."""
+    wait, a Keep going run."""
     thread_id = _current_thread_id_var.get("")
     if not thread_id:
         return frozenset()
-    from row_bot import background_processes, pages, waits
+    from row_bot import background_processes, goals, pages, waits
 
     bound = set(HELPER_TOOLS) if _helper_running_here() else set()
     if pages.list_pages(thread_id):
@@ -6688,6 +6691,8 @@ def _state_tools_here() -> frozenset[str]:
         bound |= PROCESS_TOOLS
     if waits.waiting(thread_id):
         bound |= WAIT_TOOLS
+    if goals.get_current_goal(thread_id):
+        bound |= GOAL_TOOLS
     return frozenset(bound)
 
 

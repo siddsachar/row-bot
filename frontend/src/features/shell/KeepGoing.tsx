@@ -106,7 +106,7 @@ function dismissRun(id: string) {
 export function keepGoingState(
   goal: Pick<GoalSummary, 'status'>,
   running: boolean,
-  resting = '',
+  resting = false,
 ): { label: string; tone: Tone; pulse?: boolean } {
   switch (goal.status) {
     case 'active':
@@ -360,7 +360,7 @@ export default function KeepGoingRow({
   io,
   onStopTurn,
   onLive,
-  resting = '',
+  resting = false,
   now: suppliedNow,
 }: {
   conversationId: string;
@@ -374,9 +374,9 @@ export default function KeepGoingRow({
   onStopTurn?: () => void;
   /** Whether a run is going on in this conversation, for the composer. */
   onLive?: (live: boolean) => void;
-  /** What this chat waits for, from a wait it set ('' for none): the run
-   * rests until it happens, at no cost (5.6 K2). */
-  resting?: string;
+  /** This chat waits for something it set: the run rests until it happens,
+   * at no cost, and the chat's waiting chip says what (5.6 K2). */
+  resting?: boolean;
   /** The clock for "time running"; it advances by itself when not given. */
   now?: Date;
 }) {
@@ -525,21 +525,19 @@ export default function KeepGoingRow({
         {message}
       </p>
     ) : null;
-  const restingOn = shown.status === 'active' && !running ? resting : '';
-  const state = keepGoingState(shown, running, restingOn);
+  const state = keepGoingState(shown, running, resting);
   const usage = keepGoingUsage(shown, page?.spend, now);
   const handedBack = shown.status === 'paused' || shown.status === 'blocked';
   // Done with a check that passed: the check line says so, so the row says
-  // what Row-Bot did instead.
+  // what Row-Bot did instead. Resting names no wait: the chat's waiting chip
+  // already does.
   const reason = handedBack
     ? shown.last_reason || shown.last_progress
     : shown.status === 'completed'
       ? shown.check?.state === 'passed'
         ? shown.last_progress
         : shown.last_reason || shown.last_progress
-      : restingOn
-        ? `Until ${restingOn}`
-        : '';
+      : '';
   const checkLine = goalCheckLine(shown);
   const done = doneWhen(shown.done_means);
   return (
