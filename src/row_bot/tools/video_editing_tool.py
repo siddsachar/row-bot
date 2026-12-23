@@ -112,9 +112,10 @@ def _covers(steps) -> dict:
 
 
 def _check(inputs: list[str]) -> str:
-    """The finished check of any video: its loudness, black and still stretches, and one look at a review sheet of
-    frames across it by the person's vision model."""
-    from row_bot import ffmpeg_runtime, video_edits
+    """The finished check of any video: its loudness, black and still stretches, one look at a review sheet of frames
+    across it and one at the stretches its read flagged, moving, by the person's vision model; then how to check it
+    closer if the person asks (``video_check.closer``)."""
+    from row_bot import ffmpeg_runtime, video_check, video_edits, video_watch
     from row_bot.media_sources import SourceError
     from row_bot.video_editing import EditError
 
@@ -140,12 +141,13 @@ def _check(inputs: list[str]) -> str:
             checks, sheet = video_edits.check_file(ffmpeg, path, Path(folder), conversation_id=conversation,
                                                    name=output_name(f"{Path(source.label).stem} review",
                                                                     default="video review", suffix=".jpg"),
-                                                   label=source.label)
-        except EditError as error:
+                                                   label=source.label, key=video_watch.video_key(source))
+        except (EditError, video_watch.WatchError) as error:
             return str(error)
     verdict = "passed: ready to share" if checks.passed else "NOT passed: fix these, then check it again"
     shown = f"\nReview sheet: {sheet} in this chat's files (the checks include one look at it)." if sheet else ""
-    return f"Checks for {source.label} {verdict}:\n" + "\n".join(f"- {line}" for line in checks.lines) + shown
+    return (f"Checks for {source.label} {verdict}:\n" + "\n".join(f"- {line}" for line in checks.lines) + shown
+            + "\n" + video_check.closer(inputs[0]))
 
 
 def ffmpeg_consent(purpose: str, tool: str) -> tuple[str, str, bool]:

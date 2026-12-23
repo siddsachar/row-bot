@@ -5,19 +5,19 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <script>document.documentElement.classList.add('js');</script>
     <title>Row-Bot &mdash; Architecture</title>
-    <meta name="description" content="Row-Bot's architecture in ten simple maps: one agent on your computer, with memory, workflows, chat apps, design, code, skills and safety around it.">
+    <meta name="description" content="Row-Bot's architecture in simple maps: one agent on your computer, with memory, workflows, chat apps, models, apps, devices, voice, computer use, design, code, skills and safety around it.">
     <link rel="canonical" href="https://row-bot.ai/architecture.html">
     <meta name="theme-color" content="#080b0f">
     <meta property="og:type" content="website">
     <meta property="og:url" content="https://row-bot.ai/architecture.html">
     <meta property="og:title" content="Row-Bot Architecture">
-    <meta property="og:description" content="Ten simple maps of how Row-Bot, the local-first AI agent, works: the agent, context, memory, workflows, chat apps, design, code, skills, safety and self-evolution.">
+    <meta property="og:description" content="Simple maps of how Row-Bot, the local-first AI agent, works: the agent, context, memory, workflows, chat apps, design, code, skills, safety, self-evolution, computer use, models, apps, devices, voice, proactive and updates.">
     <meta property="og:image" content="https://row-bot.ai/marketing/core-agent-architecture.png">
     <meta property="og:image:width" content="1024">
     <meta property="og:image:height" content="1024">
     <meta name="twitter:card" content="summary_large_image">
     <meta name="twitter:title" content="Row-Bot Architecture">
-    <meta name="twitter:description" content="Ten simple maps of how Row-Bot, the local-first AI agent, works: the agent, context, memory, workflows, chat apps, design, code, skills, safety and self-evolution.">
+    <meta name="twitter:description" content="Simple maps of how Row-Bot, the local-first AI agent, works: the agent, context, memory, workflows, chat apps, design, code, skills, safety, self-evolution, computer use, models, apps, devices, voice, proactive and updates.">
     <meta name="twitter:image" content="https://row-bot.ai/marketing/core-agent-architecture.png">
     <link rel="icon" href="favicon.ico">
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -140,6 +140,34 @@
                         <img src="Self_Evolution_Arch.png" width="1024" height="1024" loading="lazy" decoding="async" alt="Row-Bot self-evolution architecture diagram">
                         <div class="diagram-caption"><span>10</span><h3>Self-Evolution</h3><p>Knows its own state and guides, checks its health, changes settings through your approval level, finds insights overnight, offers new skills, and learns from your corrections.</p></div>
                     </a>
+                    <a class="diagram-card" href="#computer-use" data-lightbox-open>
+                        <img src="Computer_Use_Arch.png" width="1024" height="1024" loading="lazy" decoding="async" alt="Row-Bot computer use architecture diagram">
+                        <div class="diagram-caption"><span>11</span><h3>Computer Use</h3><p>Off until you set it up: Row-Bot looks at one app window, clicks and types while Buddy shows where, asks first in each new app, and stops with Esc or Stop.</p></div>
+                    </a>
+                    <a class="diagram-card" href="#models" data-lightbox-open>
+                        <img src="Models_Arch.png" width="1024" height="1024" loading="lazy" decoding="async" alt="Row-Bot models architecture diagram">
+                        <div class="diagram-caption"><span>12</span><h3>Models</h3><p>Where the thinking happens: models downloaded to this computer, your ChatGPT, Claude or Grok subscription, or an API key, chosen per chat.</p></div>
+                    </a>
+                    <a class="diagram-card" href="#apps" data-lightbox-open>
+                        <img src="Apps_Arch.png" width="1024" height="1024" loading="lazy" decoding="async" alt="Row-Bot apps and connections architecture diagram">
+                        <div class="diagram-caption"><span>13</span><h3>Apps</h3><p>One catalog of apps and MCP servers, built-in Google, Outlook and Slack connections, what each app may do, and the same approvals as chat.</p></div>
+                    </a>
+                    <a class="diagram-card" href="#devices" data-lightbox-open>
+                        <img src="Devices_Arch.png" width="1024" height="1024" loading="lazy" decoding="async" alt="Row-Bot devices architecture diagram">
+                        <div class="diagram-caption"><span>14</span><h3>Devices</h3><p>One owner on every screen: the desktop app, a server or Docker, a private route, one-time invitations, and sessions you can sign out.</p></div>
+                    </a>
+                    <a class="diagram-card" href="#voice" data-lightbox-open>
+                        <img src="Voice_Arch.png" width="1024" height="1024" loading="lazy" decoding="async" alt="Row-Bot voice architecture diagram">
+                        <div class="diagram-caption"><span>15</span><h3>Voice</h3><p>Dictate, Talk and Read aloud on your computer by default, the same tools and approvals as chat, and Live voice or cloud voices only with your own key.</p></div>
+                    </a>
+                    <a class="diagram-card" href="#proactive" data-lightbox-open>
+                        <img src="Proactive_Arch.png" width="1024" height="1024" loading="lazy" decoding="async" alt="Row-Bot proactive architecture diagram">
+                        <div class="diagram-caption"><span>16</span><h3>Proactive</h3><p>Watchers notice changes, a moment is checked again before it shows, a small daily budget and good timing, and rules you shape.</p></div>
+                    </a>
+                    <a class="diagram-card" href="#updates" data-lightbox-open>
+                        <img src="Updates_Arch.png" width="1024" height="1024" loading="lazy" decoding="async" alt="Row-Bot installs and updates architecture diagram">
+                        <div class="diagram-caption"><span>17</span><h3>Updates</h3><p>Signed installers, small checked updates built beside your version, going back by itself or with Repair, and install stats you can turn off.</p></div>
+                    </a>
                 </div>
             </div>
         </section>
@@ -173,5 +201,12 @@
     <div class="lightbox" id="skills" data-lightbox role="dialog" aria-modal="true" aria-labelledby="skills-title" tabindex="-1"><figure class="lightbox-figure"><img src="Skills_System_Arch.png" width="1024" height="1024" loading="lazy" decoding="async" alt="Row-Bot skills architecture diagram"><figcaption><span id="skills-title">Skills Architecture</span><a class="lightbox-close" href="#diagrams" data-lightbox-close>Close</a></figcaption></figure></div>
     <div class="lightbox" id="safety" data-lightbox role="dialog" aria-modal="true" aria-labelledby="safety-title" tabindex="-1"><figure class="lightbox-figure"><img src="Safety_Privacy_Arch.png" width="1024" height="1024" loading="lazy" decoding="async" alt="Row-Bot safety and privacy architecture diagram"><figcaption><span id="safety-title">Safety &amp; Privacy Architecture</span><a class="lightbox-close" href="#diagrams" data-lightbox-close>Close</a></figcaption></figure></div>
     <div class="lightbox" id="self-evolution" data-lightbox role="dialog" aria-modal="true" aria-labelledby="self-evolution-title" tabindex="-1"><figure class="lightbox-figure"><img src="Self_Evolution_Arch.png" width="1024" height="1024" loading="lazy" decoding="async" alt="Row-Bot self-evolution architecture diagram"><figcaption><span id="self-evolution-title">Self-Evolution Architecture</span><a class="lightbox-close" href="#diagrams" data-lightbox-close>Close</a></figcaption></figure></div>
+    <div class="lightbox" id="computer-use" data-lightbox role="dialog" aria-modal="true" aria-labelledby="computer-use-title" tabindex="-1"><figure class="lightbox-figure"><img src="Computer_Use_Arch.png" width="1024" height="1024" loading="lazy" decoding="async" alt="Row-Bot computer use architecture diagram"><figcaption><span id="computer-use-title">Computer Use Architecture</span><a class="lightbox-close" href="#diagrams" data-lightbox-close>Close</a></figcaption></figure></div>
+    <div class="lightbox" id="models" data-lightbox role="dialog" aria-modal="true" aria-labelledby="models-title" tabindex="-1"><figure class="lightbox-figure"><img src="Models_Arch.png" width="1024" height="1024" loading="lazy" decoding="async" alt="Row-Bot models architecture diagram"><figcaption><span id="models-title">Models Architecture</span><a class="lightbox-close" href="#diagrams" data-lightbox-close>Close</a></figcaption></figure></div>
+    <div class="lightbox" id="apps" data-lightbox role="dialog" aria-modal="true" aria-labelledby="apps-title" tabindex="-1"><figure class="lightbox-figure"><img src="Apps_Arch.png" width="1024" height="1024" loading="lazy" decoding="async" alt="Row-Bot apps and connections architecture diagram"><figcaption><span id="apps-title">Apps Architecture</span><a class="lightbox-close" href="#diagrams" data-lightbox-close>Close</a></figcaption></figure></div>
+    <div class="lightbox" id="devices" data-lightbox role="dialog" aria-modal="true" aria-labelledby="devices-title" tabindex="-1"><figure class="lightbox-figure"><img src="Devices_Arch.png" width="1024" height="1024" loading="lazy" decoding="async" alt="Row-Bot devices architecture diagram"><figcaption><span id="devices-title">Devices Architecture</span><a class="lightbox-close" href="#diagrams" data-lightbox-close>Close</a></figcaption></figure></div>
+    <div class="lightbox" id="voice" data-lightbox role="dialog" aria-modal="true" aria-labelledby="voice-title" tabindex="-1"><figure class="lightbox-figure"><img src="Voice_Arch.png" width="1024" height="1024" loading="lazy" decoding="async" alt="Row-Bot voice architecture diagram"><figcaption><span id="voice-title">Voice Architecture</span><a class="lightbox-close" href="#diagrams" data-lightbox-close>Close</a></figcaption></figure></div>
+    <div class="lightbox" id="proactive" data-lightbox role="dialog" aria-modal="true" aria-labelledby="proactive-title" tabindex="-1"><figure class="lightbox-figure"><img src="Proactive_Arch.png" width="1024" height="1024" loading="lazy" decoding="async" alt="Row-Bot proactive architecture diagram"><figcaption><span id="proactive-title">Proactive Architecture</span><a class="lightbox-close" href="#diagrams" data-lightbox-close>Close</a></figcaption></figure></div>
+    <div class="lightbox" id="updates" data-lightbox role="dialog" aria-modal="true" aria-labelledby="updates-title" tabindex="-1"><figure class="lightbox-figure"><img src="Updates_Arch.png" width="1024" height="1024" loading="lazy" decoding="async" alt="Row-Bot installs and updates architecture diagram"><figcaption><span id="updates-title">Updates Architecture</span><a class="lightbox-close" href="#diagrams" data-lightbox-close>Close</a></figcaption></figure></div>
 </body>
 </html>

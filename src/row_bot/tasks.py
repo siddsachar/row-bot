@@ -1,25 +1,21 @@
-"""Tasks — scheduled and on-demand agent actions with optional channel delivery.
+"""Workflows, stored as *tasks*: chats that run on their own, by hand, on a schedule or once at a set time.
 
-A *task* is a named action (one or more prompts) that can run manually,
-on a recurring schedule, or once at a specific time.  Tasks subsume both
-the old "workflow" concept (multi-step prompt chains) and the old "timer"
-concept (notify-only one-shot reminders).
+A workflow is a chat that runs on its own (F31): each run sends the workflow's messages to its own conversation
+as chat turns (``workflow_turns``), with every tool a chat has and the conversation's approval level. A reminder
+(``notify_only``) only notifies.
 
-Key features beyond v2.2.0 workflows
--------------------------------------
-* Cron expressions via APScheduler ``CronTrigger``
-* One-shot ``at`` field (ISO datetime) for "remind me at 3 PM" style tasks
-* ``notify_only`` flag — fire a desktop / channel notification without
-  invoking the agent (replaces timer_tool)
-* ``delivery_channel`` / ``delivery_target`` — send results to Telegram
-  or Email in addition to the always-on desktop + in-app notification
-* ``model_override`` — per-task model selection
-* ``persistent_thread_id`` — opt-in to reuse the same conversation thread
-  across runs
+What a workflow keeps
+---------------------
+* ``schedule`` — daily, weekly, weekdays, weekends, an interval, a cron expression (APScheduler
+  ``CronTrigger``) or a one-shot delay; ``at`` — one future local date and time
+* ``notify_only`` — a desktop or channel notification without a chat turn
+* ``delivery_channel`` / ``delivery_target`` — also send the result through a connected channel, besides the
+  in-app notification
+* ``model_override`` — the workflow's own model
+* ``persistent_thread_id`` — the workflow's ongoing conversation, where each run is a dated turn
 
-Storage: SQLite at ``~/.row-bot/tasks.db``.
-Migration: on first import, existing ``workflows.db`` data is migrated
-automatically and the old file is kept as a backup.
+Storage: SQLite ``tasks.db`` in the data folder (``data_paths.get_tasks_db_path``). An old ``workflows.db`` is
+migrated on first import and kept as a backup.
 """
 
 from __future__ import annotations
