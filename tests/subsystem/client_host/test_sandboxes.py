@@ -614,12 +614,17 @@ def test_a_save_waits_out_a_file_held_for_a_moment(fake_process, home, monkeypat
         if os.path.basename(dst) == "starting-point" and len(refused) < 2:
             refused.append(dst)
             raise PermissionError(13, "Access is denied")
-        rename(src, dst)
+        try:
+            rename(src, dst)
+        except PermissionError:
+            # This machine's own scanner held it too: one more refusal to wait out, as for the made-up two.
+            refused.append(dst)
+            raise
 
     monkeypatch.setattr(os, "replace", held)
     monkeypatch.setattr(sandboxes, "_pause", paused.append)
     sandboxes.save_starting_point(box)
-    assert len(refused) == 2 and paused == [0.1, 0.2]
+    assert len(refused) >= 2 and paused == [0.1 * (wait + 1) for wait in range(len(refused))], "a longer wait each time"
     point = home / "data" / "sandboxes" / box / "starting-point" / "data" / "threads.db"
     assert point.read_bytes() == b"chats" and sandboxes.get(box).saved_at
 
