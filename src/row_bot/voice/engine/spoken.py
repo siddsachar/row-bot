@@ -30,10 +30,30 @@ def speakable(text: str) -> str:
     return " ".join(clean.split())[:_TITLE_CHARS]
 
 
-def approval_summary(title: str, voice: bool) -> str:
-    """What Row-Bot says when a card needs the person: its title, and how it may be answered."""
-    title = speakable(title)
-    return " ".join(part for part in ("I need your OK.", title, _ASK_VOICE if voice else _ASK_TAP) if part)
+def approval_summary(title: str, voice: bool, about: str = "") -> str:
+    """What Row-Bot says when a card needs the person: its title, and how it may be answered.
+
+    *about*: the workflow a Say to run phrase started, when the card is in that run's chat rather than this
+    one ("Morning brief is waiting for your OK.").
+    """
+    title, about = speakable(title), _name(about)
+    ask = f"{about} is waiting for your OK." if about else "I need your OK."
+    return " ".join(part for part in (ask, title, _ASK_VOICE if voice else _ASK_TAP) if part)
+
+
+def _name(name: str) -> str:
+    """A workflow's name to say inside a line: no symbols, no closing stop of its own."""
+    return speakable(name).rstrip(".!?;:, ")
+
+
+def starting_line(name: str) -> str:
+    """What Talk says when a Say to run phrase starts a workflow."""
+    return f"Starting {_name(name) or 'the workflow'}."
+
+
+def already_running_line(name: str) -> str:
+    """What Talk says when the workflow a phrase names is still running from before."""
+    return f"{_name(name) or 'That workflow'} is already running."
 
 # What a tool is doing, as "I'm …" would end: "checking your calendar". Own tool names, first match wins.
 _DOING: tuple[tuple[re.Pattern[str], str | None], ...] = tuple((re.compile(pattern), words) for pattern, words in (
@@ -108,15 +128,16 @@ _ENDS = frozenset({
     ("end", "call"), ("end", "the", "call"), ("hang", "up"), ("turn", "off", "voice"), ("voice", "off"),
     ("goodbye",), ("good", "bye"), ("bye",), ("bye", "bye"),
 })
-# Words around it that keep it a command ("okay, end voice please", "thanks, goodbye Row-Bot").
-_END_FILLER = frozenset({"please", "thanks", "thank", "you", "hey", "ok", "okay", "row", "bot", "rowbot", "robot",
+# Words around a command said alone that keep it one ("okay, end voice please", "thanks, goodbye Row-Bot",
+# "hey Row-Bot, morning brief"): End voice and Say to run phrases (``voice.phrases``) both allow them.
+COMMAND_FILLER = frozenset({"please", "thanks", "thank", "you", "hey", "ok", "okay", "row", "bot", "rowbot", "robot",
                          "now", "um", "uh", "oh", "well", "then", "just"})
 
 
 def spoken_end(text: str) -> bool:
     """Whether these words, said alone, end voice: "End voice", "Stop listening", "Goodbye, Row-Bot"."""
     words = _WORDS.findall(str(text or "").lower().replace("’", "'").replace("-", " "))
-    return 0 < len(words) <= 8 and tuple(word for word in words if word not in _END_FILLER) in _ENDS
+    return 0 < len(words) <= 8 and tuple(word for word in words if word not in COMMAND_FILLER) in _ENDS
 
 
 def spoken_answer(text: str) -> SpokenAnswer | None:

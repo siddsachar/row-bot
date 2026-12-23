@@ -239,6 +239,13 @@ class ConversationVoiceHost:
         self._owner = owner
         self._handle = handle
         self._validate = validate
+        # The session its phrase-started workflow runs report their cards to.
+        self.session: Any = None
+        # Workflow chats a phrase started a run in: the run's id, and the listener following it.
+        self._runs: dict[str, str] = {}
+        self._watching: dict[str, Callable[[tuple, Any], None]] = {}
+        # Cards of those runs Talk asked about: approval id -> the run's chat.
+        self._cards: dict[str, str] = {}
 
     def _admitted(self) -> None:
         self._validate()
@@ -272,11 +279,100 @@ class ConversationVoiceHost:
     def answer_approval(self, approval_id: str, approve: bool, utterance_id: str) -> str:
         try:
             self._admitted()
+            # A phrase-started workflow run's card is answered in its own chat, by the same command.
             return self._transport._admission.answer_approval(self._owner, approval_id, approve, utterance_id,
-                                                              self._admitted)
+                                                              self._admitted,
+                                                              conversation_id=self._cards.get(approval_id, ""))
         except Exception as exc:  # Refused or already answered: the card is the way now.
             _LOG.info("A spoken approval answer was not taken: %s", str(getattr(exc, "code", "") or type(exc).__name__))
             return "gone"
+
+    def run_phrase(self, text: str, utterance_id: str, still: Any = None) -> Any:
+        """A Say to run phrase said alone: its workflow starts (a fixed line says so) or its skill is used for
+        this turn. None for any other words, and for a skill phrase while a run works in this chat (then the
+        words steer, stop or ask after it, as they always do)."""
+        from row_bot.voice import phrases
+        from row_bot.voice.engine.session import TurnOutcome
+        from row_bot.voice.engine.spoken import already_running_line, starting_line
+
+        try:
+            phrase = phrases.match(text)
+        except Exception:
+            _LOG.warning("Row-Bot Voice could not read the Say to run phrases", exc_info=True)
+            return None
+        if phrase is None:
+            return None
+        admission = self._transport._admission
+        try:
+            self._admitted()
+            if phrase.kind == "skill":
+                if admission.active(self._owner) is not None or not admission.submit_skill(
+                        self._owner, phrase.item_id, text, utterance_id, self._admitted, still=still):
+                    return None
+                self._touch()
+                return TurnOutcome("submitted")
+            # Followed from before its turn starts, so a card it stops at at once is never missed.
+            started = admission.start_workflow(self._owner, phrase.item_id, self._admitted,
+                                               lambda conversation: self._watch(conversation, phrase.name))
+            self._touch()
+            if not started["started"]:
+                return TurnOutcome("phrase", speakable=already_running_line(phrase.name))
+            if started["conversation_id"] in self._runs:
+                self._runs[started["conversation_id"]] = started["run_id"]
+            return TurnOutcome("phrase", speakable=starting_line(phrase.name))
+        except DictationError as exc:
+            return TurnOutcome("rejected", code=exc.code)
+        except Exception as exc:
+            _LOG.warning("Row-Bot Voice could not start a Say to run phrase's %s", phrase.kind, exc_info=True)
+            return TurnOutcome("rejected", code=str(getattr(exc, "code", "") or "voice_admission_failed"))
+
+    def _touch(self) -> None:
+        with self._transport.coordinator._dictation_lock:
+            lease = self._transport._lease(self._owner, self._handle)
+            lease.last_activity = self._transport._clock()
+
+    def _watch(self, conversation_id: str, name: str) -> None:
+        """Follow a phrase-started run's chat for its cards: a card it stops at is said once in Talk."""
+        if not conversation_id or conversation_id == self._owner.conversation_id:
+            return  # A run in this very chat: its cards are this chat's own.
+        self._runs[conversation_id] = ""  # The run about to start: its id is known once it has.
+
+        def follow(event: tuple, handle: Any) -> None:
+            session = self.session
+            kind = str(event[0]) if event else ""
+            payload = event[1] if len(event) > 1 else None
+            if session is None or session.closed:
+                return
+            if kind == "interrupt":
+                from row_bot import tasks
+                from row_bot.voice.approvals import approval_notice
+
+                run = tasks.active_run_for_conversation(conversation_id)
+                if run is None or self._runs.get(conversation_id) not in {"", run["id"]}:
+                    return  # Only the run the phrase started (a scheduled one later goes to the inbox as ever).
+                approval_id = str(getattr(handle, "approval_id", "") or "")
+                payload = approval_notice(payload, approval_id)
+                if payload is None:
+                    return
+                self._cards[approval_id] = conversation_id
+            elif kind not in {"token", "tool_call", "done", "error", "finished"}:
+                return
+            session.workflow_event(name, kind, payload)
+
+        # Its turns are not spoken: a typed message there stays a typed one.
+        follow.live = lambda: False  # type: ignore[attr-defined]
+        with self._transport.coordinator._dictation_lock:
+            if self._transport._listeners.get(conversation_id) in {None, self._watching.get(conversation_id)}:
+                self._transport._listeners[conversation_id] = follow
+                self._watching[conversation_id] = follow
+
+    def close(self) -> None:
+        """Stop following the phrase-started runs when the session ends."""
+        with self._transport.coordinator._dictation_lock:
+            for conversation_id, follow in self._watching.items():
+                if self._transport._listeners.get(conversation_id) is follow:
+                    self._transport._listeners.pop(conversation_id, None)
+            self._watching.clear()
 
     def sees_images(self) -> bool:
         return self._transport._admission.sees_images(self._owner)
@@ -318,6 +414,7 @@ async def run_socket_session(transport: DuplexTalkTransport, redeemed: RedeemedT
     parts = await asyncio.to_thread(transport.engine.build)
     host = transport.host(redeemed, validate)
     session = DuplexSession(parts, link, host, settings=settings)
+    host.session = session
     ended = asyncio.Event()
     loop = asyncio.get_running_loop()
     stop_requested = False
@@ -378,4 +475,5 @@ async def run_socket_session(transport: DuplexTalkTransport, redeemed: RedeemedT
         try:
             await asyncio.shield(closing)
         finally:  # However its end goes, it lets go of voice.
+            host.close()
             transport.detach(redeemed, stop=stop_requested)
