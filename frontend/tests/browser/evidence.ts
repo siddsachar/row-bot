@@ -286,6 +286,16 @@ export const test = base.extend<{
             )
           )
             return;
+          // Firefox says the same of it in its own words (a click stopped
+          // Row-Bot Voice as its link opened).
+          const unopened =
+            browserName === 'firefox'
+              ? /^\[JavaScript Error: "Firefox can’t establish a connection to the server at (ws:\/\/[^/"]+)\/api\/v1\/voice\/stream\."/.exec(
+                  event.text(),
+                )
+              : null;
+          if (unopened && unopened[1] === origin.replace(/^http/, 'ws'))
+            return;
           // WebKit logs a picture still loading when its page is left, without a
           // reason; a failed request says why after a colon.
           if (
