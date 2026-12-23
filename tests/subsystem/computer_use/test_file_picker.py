@@ -66,15 +66,25 @@ def test_the_apps_file_picker_is_pictured_used_and_closed_as_its_own_dialog_with
 
 def test_a_click_on_the_app_while_its_picker_waits_goes_nowhere_and_the_picture_moves_to_the_picker(turn, desktop):
     shot = in_player(turn, desktop, None)
-    click(turn, shot, "Open file(s)")
-    behind = turn.call("screenshot", app="Media Player")  # The model looks at the app again.
+    desktop.open_window(picker(PLAYER))  # It opens after the picture (the app was slow to show it).
     sent = len(desktop.inputs)
 
-    said = click(turn, behind, "Play")
+    said = click(turn, shot, "Play")
 
     assert said.startswith('Nothing was done for this call: Media Player\'s "Open" window is open and waits'), said
     assert "File name:" in controls(said) and len(desktop.inputs) == sent
     assert turn.call("screenshot", app="Open").startswith("Took a screenshot.")  # The app's: no card of its own.
+    assert len(turn.asked) == 1
+
+
+def test_a_look_at_the_app_while_its_picker_waits_is_a_picture_of_the_picker(turn, desktop):
+    shot = in_player(turn, desktop, None)
+    click(turn, shot, "Open file(s)")
+
+    looked = turn.call("screenshot", app="Media Player")  # The model looks at the app again.
+
+    assert 'Media Player\'s "Open" window is open and waits for an answer, so this picture is of it' in looked
+    assert "File name:" in controls(looked) and "Play" not in controls(looked)
     assert len(turn.asked) == 1
 
 
