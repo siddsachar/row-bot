@@ -6,6 +6,12 @@
 export type FuzzyMatch = { score: number; indices: number[] };
 
 const WORD_BREAK = /[\s\-_/.:·,()[\]]/;
+/**
+ * A word-length query (4+ letters) scattered further than this many times
+ * its length is not that word misspelt: "deadline" strung across a page's
+ * keywords. Shorter queries are abbreviations ("cp" for Command palette).
+ */
+const SCATTER_SPAN = 3;
 
 export function fuzzyMatch(query: string, text: string): FuzzyMatch | null {
   const needle = query.trim().toLowerCase();
@@ -40,6 +46,12 @@ export function fuzzyMatch(query: string, text: string): FuzzyMatch | null {
     previous = index;
     from = index + 1;
   }
+  const letters = indices.length;
+  if (
+    letters >= 4 &&
+    indices[letters - 1] - indices[0] >= SCATTER_SPAN * letters
+  )
+    return null;
   score -= Math.min(indices[0] ?? 0, 40) / 4;
   return { score, indices };
 }

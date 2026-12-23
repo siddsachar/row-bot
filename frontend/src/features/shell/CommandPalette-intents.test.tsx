@@ -282,12 +282,12 @@ it.each(INTENTS)(
   },
 );
 
-it('"LANTERN" puts the message hit first, above scattered matches, and Enter opens it', async () => {
+it('"LANTERN" lists no letters strung across other names, puts the message hit first, and Enter opens it', async () => {
   const { onOpenSearchHit, onStartAgent } = await setup();
   await ask('LANTERN');
-  // Only scattered letters match until history answers: nothing is chosen
-  // for Enter, and Enter runs nothing (U25).
-  expect(options().map((option) => option.textContent)).toContain(
+  // A word spelt out across "Learn and test every review note" is not a
+  // match. Until history answers nothing is chosen, and Enter runs nothing.
+  expect(options().map((option) => option.textContent)).not.toContain(
     'Chat with Learn and test every review note',
   );
   expect(field()).not.toHaveAttribute('aria-activedescendant');

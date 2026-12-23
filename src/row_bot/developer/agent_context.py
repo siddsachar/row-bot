@@ -104,6 +104,12 @@ def build_developer_agent_context(workspace_id: str, thread_id: str = "") -> str
         lines.append(f"Git dirty: {'yes' if status.dirty else 'no'}")
         if status.remote:
             lines.append(f"Git remote: {status.remote}")
+        # Git's own branch line ("main...origin/main [ahead 1]"), when it says more than the branch's name.
+        tracking = status.ahead_behind.removeprefix("## ").strip()
+        if tracking and tracking != status.branch:
+            lines.append(f"Git status: {tracking}")
+        if status.repo_root and not status.is_repo_root:
+            lines.append(f"Git repository root: {status.repo_root} (this folder is inside it)")
     elif status.error:
         lines.append(f"Git status error: {status.error}")
     else:
