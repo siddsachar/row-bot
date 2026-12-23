@@ -199,7 +199,7 @@ def test_a_small_windows_tool_search_finds_tools_by_their_word_forms_and_group_n
         return results[0]["name"] if results else None
 
     assert first("calculator") == "calculate"
-    assert first("youtube transcripts") == "youtube_transcript"
+    assert first("youtube transcripts") == "read_url"  # it reads a YouTube link (tools audit WP3d)
     assert first("transcripts") == "transcribe"  # the sound group's name in Settings: "Voice, music and transcripts"
     # The group's name in Settings ("👁️ Vision") finds its tools: analyze_image and watch_video.
     assert {result["name"] for result in json.loads(search.invoke({"query": "vision"}))["results"][:2]} \

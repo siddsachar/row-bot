@@ -53,8 +53,9 @@ def build(runners: dict[str, list[tuple[str, Any]]], left_out: Callable[[str], s
                 return str(tool.invoke({"query": query}))
         return str(refusal)
 
+    absorbed = tuple(str(tool.name) for source in sources for _parent, tool in runners[source])
     return StructuredTool.from_function(func=search, name="web_search", description=_description(sources),
-                                        args_schema=schema)
+                                        args_schema=schema, metadata={"absorbed": absorbed})
 
 
 def merge(entries: list[dict], left_out: Callable[[str], str | None] | None = None) -> list[dict]:
