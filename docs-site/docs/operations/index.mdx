@@ -51,7 +51,7 @@ To restore a hand-made copy, restore related databases and files as one set whil
 - **MCP servers** are added to **Settings › Apps**, turned off. Their setting values, such as keys in `env` or headers, aren't copied: fill them in, check the server, then turn it on. A server with the same name as one of yours is left alone.
 - **Main model** is set when its provider is one Row-Bot has, such as OpenAI, Anthropic, OpenRouter, Google, xAI or Ollama. Others, such as Nous Portal models, are listed as not brought over.
 - **Model servers** (Hermes's custom providers) become **Custom endpoints**, unless you have one with the same name.
-- **API keys and tokens** come over only if you tick **Include API keys and tokens**, into the system keychain.
+- **API keys and tokens** come over only if you tick **Include API keys and tokens**, into the system keychain. A key you already have stays yours unless you turn on **Replace what you already have**; yours is then kept in the keychain as a backup.
 
 Memories, past chats and MCP servers come over only into the data folder this Row-Bot uses, so leave **Target folder** empty for them. Cron jobs aren't converted: make a workflow for each one. Hermes's sessions, logs, cron jobs and plugins can be copied into the import's report for you to look at, not imported. OpenClaw's channels and its approval, tool, hook and cron settings are listed for you to set up by hand. Moving from Hermes? [Coming From Hermes?](/docs/getting-started/coming-from-hermes) walks through it, with what doesn't come over and how Hermes's ideas map to Row-Bot's.
 

@@ -121,7 +121,11 @@ def apply_migration_plan(
             details = dict(item.details)
             if backups:
                 details["backup_count"] = len(backups)
-            result_items.append(_replace_item(item, status=MigrationStatus.MIGRATED, reason="applied", details=details))
+            kept_as = next((entry["kept_as"] for entry in backups if "kept_as" in entry), "")
+            if kept_as:
+                details["kept_as"] = kept_as
+            reason = f"applied; your earlier key is kept as {kept_as}" if kept_as else "applied"
+            result_items.append(_replace_item(item, status=MigrationStatus.MIGRATED, reason=reason, details=details))
         except Exception as exc:
             result_items.append(item.with_status(MigrationStatus.ERROR, str(exc)))
     memory_review = None
@@ -256,11 +260,24 @@ def _apply_secret_item(
     if env_var not in env:
         raise KeyError(f"{env_var} was not found in source env file")
     target, fragment = _target_file_and_fragment(item)
-    if target.exists() and item.status == MigrationStatus.CONFLICT and not overwrite:
-        raise FileExistsError(str(target))
+    name = fragment or env_var
+    from row_bot.api_keys import get_key_for_data_dir, set_key_for_data_dir
+
+    # The person's own key is never replaced unless they chose to, and then it is kept as a backup
+    # key in the same secret store (never in a file or the report).
+    own = get_key_for_data_dir(target_root, name)
+    if own and not overwrite:
+        raise FileExistsError(f"{name} is already saved; your key was kept")
     backups = _backup_existing(target, backup_dir, target_root, backed_up_targets)
-    from row_bot.api_keys import set_key_for_data_dir
-    set_key_for_data_dir(target_root, fragment or env_var, env[env_var])
+    if own and own != env[env_var]:
+        if backup_dir is None:
+            raise RuntimeError("backup is required before replacing a saved key")
+        kept_as = f"{name}_BEFORE_IMPORT_{backup_dir.name}"
+        set_key_for_data_dir(target_root, kept_as, own)
+        if get_key_for_data_dir(target_root, kept_as) != own:
+            raise RuntimeError(f"could not keep a backup of {name}")
+        backups.append({"source": f"{target}#{name}", "backup": f"key store: {kept_as}", "kept_as": kept_as})
+    set_key_for_data_dir(target_root, name, env[env_var])
     return backups
 
 
@@ -442,7 +459,8 @@ def _write_summary(path: Path, result: MigrationApplyResult) -> None:
         "## Items",
     ]
     for item in result.items:
-        lines.append(f"- {item.status.value}: {item.id} - {item.label or item.reason}")
+        kept = f" (your earlier key is kept as {item.details['kept_as']})" if item.details.get("kept_as") else ""
+        lines.append(f"- {item.status.value}: {item.id} - {item.label or item.reason}{kept}")
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 

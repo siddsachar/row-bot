@@ -437,3 +437,61 @@ it.each([
     ).toBeVisible();
   },
 );
+
+it('says plainly that a key you already have is kept unless you replace it, and then kept as a backup', async () => {
+  const owner = owners();
+  const keyed: MigrationPreview = {
+    ...preview,
+    items: [
+      ...preview.items,
+      {
+        id: 'api_keys:openai_api_key',
+        category: 'api_keys',
+        action: 'update',
+        status: 'conflict',
+        label: 'API key: OPENAI_API_KEY',
+        reason:
+          'You already have this key, so Row-Bot keeps yours. To use this one instead, turn on Replace what you already have: yours is then kept as a backup.',
+        target: 'api_keys.json#OPENAI_API_KEY',
+        sensitivity: 'secret',
+        selected: false,
+        requires_confirmation: true,
+      },
+    ],
+  };
+  owner.scan.mockResolvedValue(keyed);
+  owner.review.mockImplementation(
+    async (body: MigrationApplyReviewRequest) => ({
+      schema_version: 1 as const,
+      plan_id: body.plan_id,
+      revision: body.revision,
+      review_digest: 'b'.repeat(64),
+      selected: body.selected_ids.length,
+      conflicts: 1,
+      sensitive: 1,
+      overwrite: body.overwrite ?? false,
+      backup_required: true,
+    }),
+  );
+  render(<MigrationControls owner={owner} />);
+  fireEvent.change(screen.getByLabelText('Source folder'), {
+    target: { value: 'C:\\fixture\\hermes' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Scan folders' }));
+  const key = await screen.findByLabelText(/API key: OPENAI_API_KEY/);
+  expect(key).toBeDisabled();
+  expect(key).not.toBeChecked();
+  expect(screen.getByText(/Row-Bot keeps yours/)).toBeVisible();
+  fireEvent.click(
+    screen.getByRole('switch', { name: 'Replace what you already have' }),
+  );
+  fireEvent.click(key);
+  fireEvent.click(screen.getByRole('button', { name: 'Apply selected items' }));
+  const confirm = await screen.findByRole('alertdialog', {
+    name: 'Confirm migration',
+  });
+  expect(confirm).toHaveTextContent('0 conflicting files will be replaced');
+  expect(confirm).toHaveTextContent(
+    "1 API key you already have will be replaced by the imported one. Yours is kept as a backup in Row-Bot's key store.",
+  );
+});

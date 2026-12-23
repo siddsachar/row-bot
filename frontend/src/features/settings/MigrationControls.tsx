@@ -223,6 +223,14 @@ export function MigrationControls({
     .filter((item) => canSelect(item.status, item.action))
     .map((item) => item.id);
 
+  // Keys the person already has that this import replaces (each kept as a backup key).
+  const keysReplaced = (preview?.items ?? []).filter(
+    (item) =>
+      item.category === 'api_keys' &&
+      item.status === 'conflict' &&
+      selected.includes(item.id),
+  ).length;
+
   function choose(ids: string[]) {
     setSelected(ids);
     setReview(null);
@@ -562,10 +570,18 @@ export function MigrationControls({
           <h4>Confirm migration</h4>
           <p>
             {review.selected} selected items will be imported.{' '}
-            {review.conflicts} conflicting files will be replaced.{' '}
-            {review.sensitive} sensitive items are included. Backups and a
-            report will be written.
+            {review.conflicts - keysReplaced} conflicting files will be
+            replaced. {review.sensitive} sensitive items are included. Backups
+            and a report will be written.
           </p>
+          {keysReplaced > 0 && (
+            <p>
+              {plural(keysReplaced, 'API key')} you already have will be
+              replaced by the imported {keysReplaced === 1 ? 'one' : 'ones'}.
+              Yours {keysReplaced === 1 ? 'is' : 'are'} kept as a backup in
+              Row-Bot's key store.
+            </p>
+          )}
           <div className="actions">
             <Button disabled={busy} onClick={() => void apply()}>
               Confirm import

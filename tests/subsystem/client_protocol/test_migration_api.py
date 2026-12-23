@@ -331,3 +331,38 @@ def test_a_rescan_cannot_borrow_another_owners_preview(tmp_path):
     with pytest.raises(Exception, match="migration_plan_missing"):
         client_migration.scan_migration(owner_id="owner-b", provider="hermes", source="",
                                         target=str(tmp_path / "target"), same_source_as=preview["plan_id"])
+
+
+def test_a_key_the_person_already_has_is_kept_unless_they_choose_replace(tmp_path, monkeypatch):
+    from row_bot import secret_store
+    from row_bot.api_keys import get_key_for_data_dir, set_key_for_data_dir
+
+    secret_store._set_backend_for_tests(secret_store.MemoryBackend())
+    try:
+        monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path / "row-bot-profile"))
+        source = create_realistic_hermes_home(tmp_path / "source")
+        target = tmp_path / "target"
+        set_key_for_data_dir(target, "OPENAI_API_KEY", "sk-own-row-bot-key")
+        preview = client_migration.scan_migration(owner_id="local", provider="hermes", source=str(source),
+                                                  target=str(target), include_secrets=True)
+        row = next(item for item in preview["items"] if item["id"] == "api_keys:openai_api_key")
+        # What the person reads before anything happens: theirs stays, unless they replace it.
+        assert row["status"] == "conflict" and row["selected"] is False
+        assert "Row-Bot keeps yours" in row["reason"] and "kept as a backup" in row["reason"]
+        params = dict(owner_id="local", plan_id=preview["plan_id"], revision=preview["revision"], selected_ids=[row["id"]])
+        with pytest.raises(Exception, match="invalid_migration_selection"):
+            client_migration.review_migration_apply(**params, overwrite=False)
+        review = client_migration.review_migration_apply(**params, overwrite=True)
+        assert review["conflicts"] == 1
+        receipt = client_migration.apply_selected_migration(
+            **params, overwrite=True, command_id=str(uuid4()), review_digest=review["review_digest"], confirmed=True,
+        )
+        assert receipt["status"] == "completed"
+        assert get_key_for_data_dir(target, "OPENAI_API_KEY") == "sk-hermes-three-month-user"
+        kept = [entry["kept_as"] for entry in json.loads(next(target.glob("migration-reports/*/backup_manifest.json"))
+                                                         .read_text(encoding="utf-8"))["entries"] if "kept_as" in entry]
+        assert len(kept) == 1
+        assert get_key_for_data_dir(target, kept[0]) == "sk-own-row-bot-key"
+        assert "sk-own-row-bot-key" not in json.dumps(receipt)
+    finally:
+        secret_store._set_backend_for_tests(None)
