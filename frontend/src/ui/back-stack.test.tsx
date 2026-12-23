@@ -1,6 +1,13 @@
-import { act, render, screen, waitFor } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import * as Dropdown from '@radix-ui/react-dropdown-menu';
 import { useState } from 'react';
 import { ModalTask, OverlayProvider, useOverlay } from './overlays';
 import { Button, Menu } from './primitives';
@@ -89,6 +96,21 @@ it('closes an open sheet on Back and stays on the page', async () => {
   expect(screen.queryByRole('dialog')).toBeNull();
   expect(entry()).toBe(page);
   expect(window.location.href).toBe(url);
+});
+
+it('gives a sheet its entry as soon as it shows, so a Back right then closes it', async () => {
+  render(<Sheet />);
+  await landed();
+  const page = entry();
+  act(() => {
+    fireEvent.click(screen.getByRole('button', { name: 'Open workflow' }));
+  });
+  expect(screen.getByRole('dialog')).toBeVisible();
+  // No task has run since it showed: a Back now must find its entry.
+  expect(entry()).not.toBe(page);
+  await pressBack();
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(entry()).toBe(page);
 });
 
 it('gives the entry back once when the sheet closes by its ×, and never steps back twice', async () => {
@@ -318,13 +340,18 @@ it('closes a phone menu sheet on Back, and a dialog chosen from it takes its ent
     expect(entry()).toBe(page);
 
     await user.click(screen.getByRole('button', { name: 'Chat actions' }));
+    await waitFor(() => expect(entry()).not.toBe(page));
+    const depth = window.history.length;
     await user.click(screen.getByRole('menuitem', { name: 'Rename' }));
     await landed();
     expect(screen.getByRole('dialog')).toHaveAccessibleName('Rename chat');
-    expect(go).not.toHaveBeenCalled();
+    // The dialog took the menu's entry: no entry left under it to step back over.
+    expect(window.history.length).toBe(depth);
+    expect(entry()).not.toBe(page);
     await pressBack();
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(entry()).toBe(page);
+    expect(go).not.toHaveBeenCalled();
   } finally {
     go.mockRestore();
   }
@@ -367,4 +394,66 @@ it('keeps a task that cannot be dismissed open on Back, with a fresh entry', asy
   await pressBack();
   expect(screen.getByRole('dialog')).toBeVisible();
   expect(entry()).not.toBeNull();
+});
+
+/** A phone menu with a level below it, like the composer's + › Chat settings. */
+function Levels() {
+  const [level, setLevel] = useState<'top' | 'settings'>('top');
+  return (
+    <Dropdown.Root onOpenChange={(open) => open || setLevel('top')}>
+      <Dropdown.Trigger>Add files and more</Dropdown.Trigger>
+      <Dropdown.Portal>
+        <Dropdown.Content
+          className="menu"
+          data-level={level}
+          onEscapeKeyDown={(event) => {
+            if (level === 'top') return;
+            event.preventDefault();
+            setLevel('top');
+          }}
+        >
+          <Dropdown.Item
+            onSelect={(event) => {
+              event.preventDefault();
+              setLevel('settings');
+            }}
+          >
+            Chat settings
+          </Dropdown.Item>
+        </Dropdown.Content>
+      </Dropdown.Portal>
+    </Dropdown.Root>
+  );
+}
+
+it('goes up a menu level on Back with the level’s entry back at once, so the next Back closes the menu', async () => {
+  const user = userEvent.setup();
+  render(
+    <OverlayProvider>
+      <Levels />
+    </OverlayProvider>,
+  );
+  await landed(); // The step back of the test before's last sheet.
+  const page = entry();
+  await user.click(screen.getByRole('button', { name: 'Add files and more' }));
+  await waitFor(() => expect(entry()).not.toBe(page));
+  await user.click(screen.getByRole('menuitem', { name: 'Chat settings' }));
+  expect(screen.getByRole('menu')).toHaveAttribute('data-level', 'settings');
+
+  // The entry by the next task after the Back's: a second Back could come
+  // right then (a quick double swipe).
+  let afterBack: string | null | undefined;
+  const seen = () => setTimeout(() => (afterBack = entry()), 0);
+  window.addEventListener('popstate', seen);
+  try {
+    await pressBack();
+  } finally {
+    window.removeEventListener('popstate', seen);
+  }
+  expect(screen.getByRole('menu')).toHaveAttribute('data-level', 'top');
+  expect(afterBack).not.toBe(page);
+
+  await pressBack();
+  expect(screen.queryByRole('menu')).toBeNull();
+  expect(entry()).toBe(page);
 });

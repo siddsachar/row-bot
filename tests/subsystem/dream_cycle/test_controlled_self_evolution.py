@@ -708,13 +708,7 @@ def test_row_bot_status_exposes_evolution_and_proposal_tools(evolution_env):
     assert "**Controlled Self-Evolution**" in status._query_evolution()
 
     tool_names = {tool.name for tool in status.RowBotStatusTool().as_langchain_tools()}
-    assert {
-        "row_bot_apply_proposal",
-        "row_bot_reject_proposal",
-        "row_bot_send_feedback",
-        "row_bot_review_skill_library",
-        "row_bot_verify_proposal",
-    } <= tool_names
+    assert {"row_bot_proposal", "row_bot_send_feedback", "row_bot_review_skill_library"} <= tool_names
 
 
 def test_applying_a_skill_in_chat_asks_with_the_approval_card(evolution_env, monkeypatch):
@@ -739,10 +733,10 @@ def test_applying_a_skill_in_chat_asks_with_the_approval_card(evolution_env, mon
 
     monkeypatch.setattr(evolution_env.evolution, "gate_action", ask)
     apply_tool = next(tool for tool in status.RowBotStatusTool().as_langchain_tools()
-                      if tool.name == "row_bot_apply_proposal")
+                      if tool.name == "row_bot_proposal")
 
     with pytest.raises(GraphInterrupt):
-        apply_tool.func(proposal_id=proposal_id)
+        apply_tool.func(action="apply", proposal_id=proposal_id)
 
     assert asked and asked[0]["tool"] == "row_bot_apply_proposal"
     # The card reads as words, never as the proposal's data (F10).
@@ -775,9 +769,9 @@ def test_applying_a_long_skill_that_overlaps_says_so_and_that_its_instructions_a
 
     monkeypatch.setattr(evolution_env.evolution, "gate_action", ask)
     apply_tool = next(tool for tool in status.RowBotStatusTool().as_langchain_tools()
-                      if tool.name == "row_bot_apply_proposal")
+                      if tool.name == "row_bot_proposal")
     with pytest.raises(GraphInterrupt):
-        apply_tool.func(proposal_id=proposal_id)
+        apply_tool.func(action="apply", proposal_id=proposal_id)
 
     lines = asked[0]["description"].split("\n")
     assert lines[1:3] == ["It overlaps: Bakery orders.", "It's turned on as soon as it's added."]

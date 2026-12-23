@@ -22,14 +22,34 @@ class GitStatus:
     error: str = ""
 
 
+NOT_A_REPOSITORY = (
+    "This code folder isn't a Git repository yet, so it has no branches or commits. "
+    "Ask the person whether to make it one (git init) first."
+)
+
+
+class GitError(subprocess.CalledProcessError):
+    """A git command that failed, read as what git said: a bare exit status tells the model nothing."""
+
+    def __str__(self) -> str:
+        said = f"{self.stderr or ''}\n{self.stdout or ''}"
+        if "not a git repository" in said.lower():
+            return NOT_A_REPOSITORY
+        line = next((line.strip() for line in said.splitlines() if line.strip()), f"exit status {self.returncode}")
+        return f"git {self.cmd[3]} failed: {line}"
+
+
 def _run_git(path: pathlib.Path, args: list[str], *, timeout: int = 10) -> str:
-    result = subprocess.run(
-        ["git", "-C", str(path), *args],
-        check=True,
-        capture_output=True,
-        text=True,
-        timeout=timeout,
-    )
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(path), *args],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+        )
+    except subprocess.CalledProcessError as exc:
+        raise GitError(exc.returncode, exc.cmd, exc.output, exc.stderr) from None
     return result.stdout.strip()
 
 

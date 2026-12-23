@@ -31,6 +31,12 @@
       ],
       "title": "Channels"
     },
+    "chat_project_id": {
+      "default": "",
+      "maxLength": 128,
+      "title": "Chat Project Id",
+      "type": "string"
+    },
     "description": {
       "maxLength": 4096,
       "title": "Description",
