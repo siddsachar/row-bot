@@ -10,7 +10,10 @@
 //   3. starts it again only when it exits with 75, or after a failed start of a
 //      version that is not verified yet while the next launch can make
 //      progress. Two unverified launches in a row roll back to a runnable
-//      previous; a slow start is never stopped (the app may be migrating data).
+//      previous; a slow start is never stopped (the app may be migrating data);
+//   4. leaves the menu-bar item to a launcher from 5.6, so fixes to it come with
+//      background updates (S13). It draws its own only when the launcher doesn't
+//      claim it in time, ends, gives it back, or is older.
 // The same rules live in src/row_bot/install_layout.py, Row-Bot.exe and the
 // Linux row-bot wrapper (shared cases: contracts/install-layout/launch-cases.json).
 // Run from a download or a disk image, it first offers to move itself to
@@ -38,6 +41,12 @@ static NSInteger const RowBotMaxUnverifiedLaunches = 2;
 static NSTimeInterval const RowBotQuickRelaunch = 30.0;
 static NSInteger const RowBotMaxQuickRelaunches = 3;
 static NSInteger const RowBotMaxErrorRelaunches = 5;
+// The menu-bar item (S13): the host names a claim file in this variable for the launcher it starts, and waits.
+// Whoever creates the file first, the launcher or the host, draws the item; the other never does.
+static NSString * const RowBotMenuClaimEnv = @"ROW_BOT_HOST_MENU_CLAIM";
+// The first version whose launcher draws it; "-0" puts every 5.6.0 pre-release above it.
+static NSString * const RowBotFirstMenuLauncher = @"5.6.0-0";
+static NSTimeInterval const RowBotMenuClaimWait = 8.0;
 
 static NSString *RowBotHomeDataDir(void) {
     NSString *envDataDir = [[[NSProcessInfo processInfo] environment] objectForKey:@"ROW_BOT_DATA_DIR"];
@@ -97,6 +106,15 @@ static void RowBotLog(NSString *dataDir, NSString *format, ...) {
     } @finally {
         [handle closeFile];
     }
+}
+
+// How long the host waits for the launcher's claim; ROW_BOT_HOST_MENU_WAIT (seconds) shortens it for tests.
+static NSTimeInterval RowBotMenuClaimWaitSeconds(void) {
+    double seconds = [[[[NSProcessInfo processInfo] environment] objectForKey:@"ROW_BOT_HOST_MENU_WAIT"] doubleValue];
+    if (seconds <= 0) {
+        seconds = RowBotMenuClaimWait;
+    }
+    return MIN(30.0, MAX(0.5, seconds));
 }
 
 static NSDictionary *RowBotReadJSONFile(NSString *path) {
@@ -457,6 +475,9 @@ static NSString *RowBotInstallCopy(NSString *source, NSString *folder, NSString 
 @property(nonatomic, assign) NSInteger errorRelaunches;
 @property(nonatomic, strong) NSDate *launchedAt;
 @property(nonatomic, strong) dispatch_source_t termSource;
+// The running launcher's claim file when it was asked to draw the menu-bar item, and the timer that watches it.
+@property(nonatomic, copy) NSString *menuClaimPath;
+@property(nonatomic, strong) NSTimer *menuWatch;
 @end
 
 @implementation RowBotHost
@@ -478,8 +499,8 @@ static NSString *RowBotInstallCopy(NSString *source, NSString *folder, NSString 
     self.lastWindowPid = 0;
 
     // Arguments after "--" replace the default ones (smoke tests start a server this way). They keep --no-tray
-    // unless they choose the tray or the server themselves: this app draws the menu-bar item, and a launcher in tray
-    // mode beside it drew a second one (S13).
+    // unless they choose the tray or the server themselves: a launcher in tray mode draws a menu-bar item of its own
+    // way beside the one drawn for this app, a second one (S13).
     NSArray<NSString *> *argv = [[NSProcessInfo processInfo] arguments];
     NSUInteger separator = [argv indexOfObject:@"--"];
     self.argumentsGiven = separator != NSNotFound;
@@ -642,7 +663,7 @@ static NSString *RowBotInstallCopy(NSString *source, NSString *folder, NSString 
     if ([self offerMoveToApplications]) {
         return;
     }
-    [self installStatusItem];
+    // No menu-bar item yet: the launcher draws it, or this app does (launchPrimary).
     RowBotLog(self.dataDir, @"host_started bundle=%@ seed=%@ root=%@",
               [[NSBundle mainBundle] bundlePath], self.seedVersion, RowBotInstallRoot());
     self.finishedLaunching = YES;
@@ -854,6 +875,129 @@ static NSString *RowBotInstallCopy(NSString *source, NSString *folder, NSString 
     self.statusItem.menu = menu;
 }
 
+// -- Who draws the menu-bar item (S13) ----------------------------------------
+
+// Whether this launch asks the launcher to draw the menu-bar item, and the claim file it gets. Never once this app
+// drew its own (it keeps it), nor a launcher from before 5.6, nor one given --server or --tray, which draw none of
+// this kind: for those this app draws its own at once.
+- (NSString *)menuClaimForLaunch {
+    [self forgetMenuClaim];
+    if (self.statusItem) {
+        return nil;
+    }
+    NSString *reason = nil;
+    if (RowBotCompareVersions(self.activeVersion, RowBotFirstMenuLauncher) == NSOrderedAscending) {
+        reason = @"old_launcher";
+    } else if ([self.launchArguments containsObject:@"--server"] || [self.launchArguments containsObject:@"--tray"]) {
+        reason = @"launcher_mode";
+    }
+    if (reason) {
+        [self takeMenuBecause:reason];
+        return nil;
+    }
+    NSString *name = [NSString stringWithFormat:@"menu-bar-%@.claim", [[NSUUID UUID] UUIDString]];
+    self.menuClaimPath = [self.dataDir stringByAppendingPathComponent:name];
+    return self.menuClaimPath;
+}
+
+// The claim of a launcher that has ended: its file goes, and nothing watches it any more.
+- (void)forgetMenuClaim {
+    [self.menuWatch invalidate];
+    self.menuWatch = nil;
+    if (self.menuClaimPath) {
+        [[NSFileManager defaultManager] removeItemAtPath:self.menuClaimPath error:nil];
+    }
+    self.menuClaimPath = nil;
+}
+
+// Whether the running launcher drew the menu-bar item: its claim file is there, and this app drew none.
+- (BOOL)launcherHasMenu {
+    return !self.statusItem && self.menuClaimPath != nil &&
+           [[NSFileManager defaultManager] fileExistsAtPath:self.menuClaimPath];
+}
+
+- (BOOL)isWatchingClaim:(NSString *)claim of:(NSTask *)task {
+    return task != nil && self.pythonTask == task && task.running && !self.statusItem &&
+           [self.menuClaimPath isEqualToString:claim];
+}
+
+// Waits for the launcher's claim: there in time, the launcher draws the item; not there by then, this app does.
+- (void)watchMenuClaimOf:(NSTask *)task {
+    NSString *claim = self.menuClaimPath;
+    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:RowBotMenuClaimWaitSeconds()];
+    __weak RowBotHost *weakSelf = self;
+    self.menuWatch = [NSTimer scheduledTimerWithTimeInterval:0.2 repeats:YES block:^(NSTimer *timer) {
+        RowBotHost *host = weakSelf;
+        if (![host isWatchingClaim:claim of:task]) {
+            [timer invalidate];
+            return;
+        }
+        if ([[NSFileManager defaultManager] fileExistsAtPath:claim]) {
+            [timer invalidate];
+            RowBotLog(host.dataDir, @"menu_bar owner=launcher version=%@ pid=%d", host.activeVersion,
+                      task.processIdentifier);
+            [host watchClaimedMenu:claim of:task];
+        } else if ([deadline timeIntervalSinceNow] <= 0) {
+            [timer invalidate];
+            [host takeMenuBecause:@"no_answer"];
+        }
+    }];
+}
+
+// While the launcher has the item: its claim file gone means it couldn't draw it after all, and this app does.
+- (void)watchClaimedMenu:(NSString *)claim of:(NSTask *)task {
+    __weak RowBotHost *weakSelf = self;
+    self.menuWatch = [NSTimer scheduledTimerWithTimeInterval:2.0 repeats:YES block:^(NSTimer *timer) {
+        RowBotHost *host = weakSelf;
+        if (![host isWatchingClaim:claim of:task]) {
+            [timer invalidate];
+            return;
+        }
+        if (![[NSFileManager defaultManager] fileExistsAtPath:claim]) {
+            [timer invalidate];
+            [host takeMenuBecause:@"launcher_gave_back"];
+        }
+    }];
+    self.menuWatch.tolerance = 0.5;
+}
+
+// This app draws its own menu-bar item, as before 5.6, unless the launcher claimed it first. Once drawn it stays for
+// the rest of this app's run and no later launch is asked: there is never a second item.
+- (void)takeMenuBecause:(NSString *)reason {
+    if (self.statusItem) {
+        return;
+    }
+    NSString *claim = self.menuClaimPath;
+    if (claim) {
+        int fd = open(claim.fileSystemRepresentation, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+        if (fd < 0 && errno == EEXIST) {
+            RowBotLog(self.dataDir, @"menu_bar owner=launcher version=%@ pid=%d", self.activeVersion,
+                      self.pythonTask.processIdentifier);
+            [self watchClaimedMenu:claim of:self.pythonTask];
+            return;
+        }
+        if (fd >= 0) {
+            ssize_t written = write(fd, "host\n", 5);
+            (void)written;
+            close(fd);
+        }
+    }
+    [self installStatusItem];
+    RowBotLog(self.dataDir, @"menu_bar owner=host reason=%@", reason);
+}
+
+// A launcher that ends for good: one that drew the menu-bar item and ended normally was quit, so this app quits too;
+// otherwise this app draws its own item, so Row-Bot can be opened or quit from the menu bar again.
+- (void)launcherEnded:(int)code hadMenu:(BOOL)hadMenu {
+    if (hadMenu && code == 0) {
+        RowBotLog(self.dataDir, @"launcher_quit host_follows");
+        self.quitting = YES;
+        [NSApp terminate:nil];
+        return;
+    }
+    [self takeMenuBecause:@"launcher_ended"];
+}
+
 // The version a background update staged and marked ready, if it can start.
 - (NSString *)readyUpdate {
     NSDictionary *state = RowBotReadState();
@@ -978,6 +1122,7 @@ static NSString *RowBotInstallCopy(NSString *source, NSString *folder, NSString 
     [env setObject:@"utf-8" forKey:@"PYTHONIOENCODING"];
     [env setObject:@"1" forKey:@"PYTHONDONTWRITEBYTECODE"];
     [env setObject:@"1" forKey:@"ROW_BOT_NATIVE_TRAY_HOST"];
+    [env removeObjectForKey:RowBotMenuClaimEnv];  // Only launchPrimary asks, and only its own launcher.
     // The launcher runs the window and the splash with this, as Row-Bot (B385).
     [env setObject:[[NSBundle mainBundle] executablePath] forKey:@"ROW_BOT_HOST_EXECUTABLE"];
     // Python starts in the app folder: launcher.py counts the paths the person types from the folder Row-Bot
@@ -997,6 +1142,11 @@ static NSString *RowBotInstallCopy(NSString *source, NSString *folder, NSString 
 }
 
 - (NSTask *)startPythonLauncherWithArguments:(NSArray<NSString *> *)arguments {
+    return [self startPythonLauncherWithArguments:arguments menuClaim:nil];
+}
+
+// CLAIM, when set, asks the launcher to draw the menu-bar item (S13).
+- (NSTask *)startPythonLauncherWithArguments:(NSArray<NSString *> *)arguments menuClaim:(NSString *)claim {
     NSString *python = [self pythonIn:self.versionDir];
     NSString *appDir = [self.versionDir stringByAppendingPathComponent:@"app"];
     NSString *launcher = [appDir stringByAppendingPathComponent:@"launcher.py"];
@@ -1013,7 +1163,11 @@ static NSString *RowBotInstallCopy(NSString *source, NSString *folder, NSString 
     task.executableURL = [NSURL fileURLWithPath:python];
     task.currentDirectoryURL = [NSURL fileURLWithPath:appDir];
     task.arguments = [@[launcher] arrayByAddingObjectsFromArray:arguments];
-    task.environment = [self launcherEnvironment];
+    NSMutableDictionary *environment = [self launcherEnvironment];
+    if (claim) {
+        [environment setObject:claim forKey:RowBotMenuClaimEnv];
+    }
+    task.environment = environment;
     if ([task.environment[@"PLAYWRIGHT_BROWSERS_PATH"] hasPrefix:self.dataDir]) {
         RowBotEnsureDirectory(task.environment[@"PLAYWRIGHT_BROWSERS_PATH"]);
     }
@@ -1043,8 +1197,11 @@ static NSString *RowBotInstallCopy(NSString *source, NSString *folder, NSString 
         arguments = [arguments arrayByAddingObjectsFromArray:@[@"--open-link", self.pendingLink]];
         self.pendingLink = nil;
     }
-    NSTask *task = [self startPythonLauncherWithArguments:arguments];
+    NSString *claim = [self menuClaimForLaunch];
+    NSTask *task = [self startPythonLauncherWithArguments:arguments menuClaim:claim];
     if (!task) {
+        [self forgetMenuClaim];
+        [self takeMenuBecause:@"launch_failed"];
         return;
     }
     self.pythonTask = task;
@@ -1055,6 +1212,10 @@ static NSString *RowBotInstallCopy(NSString *source, NSString *folder, NSString 
             [weakSelf launcherExited:finished version:version];
         });
     };
+    if (claim) {
+        RowBotLog(self.dataDir, @"menu_bar ask version=%@ pid=%d", version, task.processIdentifier);
+        [self watchMenuClaimOf:task];
+    }
 }
 
 - (void)launcherExited:(NSTask *)task version:(NSString *)version {
@@ -1064,6 +1225,8 @@ static NSString *RowBotInstallCopy(NSString *source, NSString *folder, NSString 
     if (task != self.pythonTask || self.quitting) {
         return;
     }
+    BOOL hadMenu = [self launcherHasMenu];
+    [self forgetMenuClaim];
     if (self.restartForUpdate) {
         self.restartForUpdate = NO;
         RowBotLog(self.dataDir, @"relaunching for update");
@@ -1072,6 +1235,7 @@ static NSString *RowBotInstallCopy(NSString *source, NSString *folder, NSString 
         return;
     }
     if (![self relaunchAfterExit:version code:code]) {
+        [self launcherEnded:code hadMenu:hadMenu];
         return;
     }
     if (code == RowBotRelaunchExitCode) {
@@ -1080,11 +1244,13 @@ static NSString *RowBotInstallCopy(NSString *source, NSString *folder, NSString 
         self.quickRelaunches = quick ? self.quickRelaunches + 1 : 0;
         if (self.quickRelaunches >= RowBotMaxQuickRelaunches) {
             RowBotLog(self.dataDir, @"relaunch asked for %ld times within seconds; stopping", (long)self.quickRelaunches);
+            [self launcherEnded:code hadMenu:hadMenu];
             return;
         }
     } else if (++self.errorRelaunches >= RowBotMaxErrorRelaunches) {
         // A safety net: the state rules alone stop after a rollback or two tries.
         RowBotLog(self.dataDir, @"stopped after %ld failed starts in a row", (long)self.errorRelaunches);
+        [self launcherEnded:code hadMenu:hadMenu];
         return;
     }
     RowBotLog(self.dataDir, @"relaunching");
