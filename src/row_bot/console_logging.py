@@ -36,6 +36,16 @@ def console_handlers(environ: Mapping[str, str] | None = None) -> list[logging.H
     return [protect(quiet), protect(loud)]
 
 
+def quiet_console_below_warning(target: logging.Logger | None = None) -> None:
+    """A terminal command whose output is for the person (``row-bot access invite``, ``row-bot plugins``): the
+    logger's (the root's by default) console shows warnings and errors only, so its own lines stand alone.
+    Log files and any other handler keep everything."""
+    logger = logging.getLogger() if target is None else target
+    for handler in logger.handlers:
+        if type(handler) is logging.StreamHandler and handler.stream in (sys.stdout, sys.stderr):
+            handler.setLevel(max(handler.level, logging.WARNING))
+
+
 def route_console_by_level(target: logging.Logger | None = None, environ: Mapping[str, str] | None = None) -> None:
     """``row-bot serve`` only: the logger's (the root's by default) console output becomes ``console_handlers()``.
 
@@ -54,4 +64,4 @@ def route_console_by_level(target: logging.Logger | None = None, environ: Mappin
         logger.addHandler(handler)
 
 
-__all__ = ["console_handlers", "route_console_by_level"]
+__all__ = ["console_handlers", "quiet_console_below_warning", "route_console_by_level"]

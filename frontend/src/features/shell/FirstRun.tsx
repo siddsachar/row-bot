@@ -1441,7 +1441,7 @@ export default function FirstRun({
     await verify(label);
   }
 
-  /** The quick test, then Home (or the import offer). */
+  /** The quick test, then the first chat (or the import offer). */
   async function verify(label: string, connected?: string) {
     setStep({ kind: 'testing', label, connected });
     let result: { ok: boolean; detail: string } | null;
@@ -1467,8 +1467,9 @@ export default function FirstRun({
     }
     void controller.refreshChoices().catch(() => undefined);
     if (importSources.current.length) setStep({ kind: 'import' });
-    else if (host && workspace?.newChat) {
-      // Straight into a chat with one suggested first message (U3).
+    else if (workspace?.newChat) {
+      // Straight into a chat with one suggested first message (U3; on the
+      // desktop too, First run P2-2): the "it works" moment.
       markFirstChat();
       workspace.newChat();
     } else navigate('/', { replace: true });
