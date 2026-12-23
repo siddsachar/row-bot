@@ -249,6 +249,59 @@ test('a test too small to tell says so, with every correction counted and what i
   await shoot(page, info, 'review-too-small');
 });
 
+test('a gain too small to tell waits under Testing, never Ready; a saved lesson says why it waits for you (X10)', async ({
+  page,
+}, info) => {
+  await turnOn(page);
+  await l3b(page, 'too_small_gain');
+  await open(page, 'changes');
+  await expect(page.getByRole('radio', { name: 'Testing' })).toBeChecked();
+  const testing = page.getByRole('list', { name: 'Changes being tested' });
+  await expect(testing.getByText('Too small a test to tell')).toBeVisible();
+  await shoot(page, info, 'changes-too-small-gain');
+  await testing
+    .getByRole('button', { name: 'Review Confirm the meeting room first' })
+    .click();
+  const gain = page.getByRole('dialog', {
+    name: 'Confirm the meeting room first',
+  });
+  await expect(
+    gain.getByText(
+      'Too small a test to tell: only 3 tasks like it that it hadn’t seen. Not used yet: it’s tested again as you do more work like it. Testing used 90K tokens.',
+    ),
+  ).toBeVisible();
+  await expect(gain.getByRole('button', { name: 'Test now' })).toBeVisible();
+  await expect(
+    gain.getByRole('button', { name: 'Use this change' }),
+  ).toHaveCount(0);
+  await shoot(page, info, 'review-too-small-gain');
+  await gain.getByRole('button', { name: 'Close review' }).click();
+
+  await testing
+    .getByRole('button', { name: 'Review Browser: wait for the login form' })
+    .click();
+  const saved = page.getByRole('dialog', {
+    name: 'Browser: wait for the login form',
+  });
+  await expect(
+    saved.getByText(
+      'Row-Bot saved this lesson for itself during a chat. Nothing had tested it. It’s never used by itself: you decide.',
+    ),
+  ).toBeVisible();
+  await shoot(page, info, 'review-saved-lesson-why');
+  await saved
+    .getByRole('button', { name: 'More for Browser: wait for the login form' })
+    .click();
+  await page.getByRole('menuitem', { name: 'Experiment details' }).click();
+  await expect(
+    saved.getByText(
+      'Never by itself: Row-Bot saved it for itself, so you decide.',
+    ),
+  ).toBeVisible();
+  await expect(saved.getByText(/tool or web page/)).toHaveCount(0);
+  await shoot(page, info, 'review-saved-lesson-details');
+});
+
 test('Lessons: in use with how often it was used, a saved one to test; a reply says it used a lesson', async ({
   page,
 }, info) => {

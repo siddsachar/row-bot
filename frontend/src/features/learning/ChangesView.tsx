@@ -78,6 +78,9 @@ function statusOf(change: LearningChangeView): {
       tone: 'neutral',
       label: NOT_USED_WORDS[change.not_used ?? 'not_better'],
     };
+  // Tested, but on too few chats to tell (X10): it waits for more work like it, not for a first test.
+  if (change.state === 'waiting_to_test' && change.test?.verdict === 'too_few')
+    return { tone: 'neutral', label: 'Too small a test to tell' };
   return { tone: 'neutral', label: CHANGE_STATE_WORDS[change.state] };
 }
 

@@ -8958,6 +8958,29 @@ def _l3b_too_small() -> None:
                      "failures": 0, "imported": 0})
 
 
+def _l3b_too_small_gain() -> None:
+    """X10: a way of working that did better on 3 tasks from 3 chats, too few to tell a gain from chance, so it
+    waits under Testing (never Ready); and a lesson Row-Bot saved for itself, queued to test, never used by itself
+    because Row-Bot saved it."""
+
+    from row_bot import knowledge_graph
+    from row_bot.learning import changes
+
+    test = _l3b_test("Tool workflows it hadn’t seen", 3, 0, 3, verdict="too_few", difference=1.0)
+    test["rows"] = test["rows"][:1]
+    test["too_small"] = True
+    test["own"]["clusters"] = 3
+    test["note"] = "Testing used 90K tokens · Small test, so expect some variation."
+    _l3b_change("behaviour", "Confirm the meeting room first", "tool_workflows",
+                "Before booking a meeting, check the room is free and say which room you booked.",
+                state="waiting_to_test", slot="tool_guidance", test=test,
+                why={"chats": 3, "corrections": 3, "held_back": 3, "stops": 0, "retries": 0, "denials": 0,
+                     "failures": 0, "imported": 0})
+    memory = knowledge_graph.save_entity("self_knowledge", "Browser: wait for the login form",
+                                         "Wait for the login form to finish loading before typing.")
+    changes.draft_saved_lesson(str(memory["id"]))
+
+
 # L-c: two of the person's skills, each with a skill edit Learning drafted against what it says.
 _LC_SKILLS = {
     "rota_lookup": ("Rota lookup", "Find who is on shift.", "1. Open the rota file.\n2. Say who is on shift."),
@@ -9067,6 +9090,8 @@ def l3b_learning(action: str, x_fixture_token: str = Header(default="")) -> dict
         _l3b_saved_lesson()
     elif action == "too_small":
         _l3b_too_small()
+    elif action == "too_small_gain":
+        _l3b_too_small_gain()
     elif action == "restore":
         _l3b_restore()
     else:

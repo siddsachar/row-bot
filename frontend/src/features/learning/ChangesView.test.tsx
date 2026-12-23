@@ -400,6 +400,11 @@ it('a gain on a test too small to tell waits under Testing with its table, never
   show(io, 'changes');
 
   expect(screen.getByRole('radio', { name: 'Testing' })).toBeChecked();
+  expect(
+    within(
+      screen.getByRole('list', { name: 'Changes being tested' }),
+    ).getByText('Too small a test to tell'),
+  ).toBeVisible();
   fireEvent.click(
     screen.getByRole('button', { name: 'Review Use the status card format' }),
   );
