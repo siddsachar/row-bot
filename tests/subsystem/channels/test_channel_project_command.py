@@ -66,17 +66,47 @@ def test_project_says_what_it_could_not_do_and_changes_nothing(chat):
     assert "could not identify" in chat.commands.dispatch("telegram", "/project Writing")
 
 
-def test_a_shared_chat_never_lists_the_persons_projects(chat):
-    chat.projects.create_project("Writing")
+def test_a_shared_chat_can_show_or_leave_its_project_but_never_move_in(chat):
+    writing = chat.projects.create_project("Writing")
     chat.projects.create_project("Health")
     chat.threads.create_thread("Group", thread_id="tg-group", seed_default_skills=False)
     chat.tasks.record_thread_channel_ref("tg-group", channel="telegram", target="-5",
                                          external_conversation_id="-5", shared=True)
     say = lambda text: chat.commands.dispatch("telegram", text, thread_id="tg-group")  # noqa: E731
+    refused = "Move a shared chat into a project in the Row-Bot app."
 
-    assert say("/project") == "This chat isn't in a project. Move it into one with `/project <name>`."
-    assert say("/project Taxes") == 'No project is called "Taxes".'
-    assert "Health" not in say("/project Writing") + say("/project")
+    # Anyone in the group could guess a name: moving in is the app's, and no reply confirms a project.
+    assert say("/project") == f"This chat isn't in a project. {refused}"
+    for guess in ("/project Writing", "/project wri", "/project Taxes"):
+        assert say(guess) == refused
+    assert chat.projects.project_of("tg-group") == ""
+
+    chat.projects.move_conversations(["tg-group"], writing["id"])  # Moved in from the app.
+    assert say("/project") == "This chat is in the **Writing** project. `/project none` takes it out."
+    assert say("/project Health") == refused
+    assert chat.projects.project_of("tg-group") == writing["id"]
+    assert say("/project none") == "This chat is out of **Writing** now. Its instructions no longer apply here."
+    assert chat.projects.project_of("tg-group") == ""
+
+
+def test_a_chat_whose_channel_is_unknown_counts_as_shared(chat):
+    chat.projects.create_project("Writing")
+    chat.threads.create_thread("Somewhere", thread_id="no-ref", seed_default_skills=False)
+
+    assert chat.commands.dispatch("telegram", "/project Writing", thread_id="no-ref") == (
+        "Move a shared chat into a project in the Row-Bot app.")
+    assert chat.projects.project_of("no-ref") == ""
+
+
+def test_a_failure_is_told_plainly_without_its_details(chat, monkeypatch):
+    chat.projects.create_project("Writing")
+
+    def broken(*_args, **_kwargs):
+        raise RuntimeError("database is locked at D:/private/threads.db")
+
+    monkeypatch.setattr(chat.projects, "move_conversations", broken)
+    assert chat.commands.dispatch("telegram", "/project Writing", thread_id="tg-1") == (
+        "Couldn't change this chat's project; try again in the Row-Bot app.")
 
 
 def test_with_no_projects_it_says_where_to_make_one(chat):

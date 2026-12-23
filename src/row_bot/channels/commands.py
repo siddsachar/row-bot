@@ -297,16 +297,19 @@ def cmd_incognito(channel_name: str, arg: str = "", *, thread_id: str | None = N
 
 _PROJECT_OUT_WORDS = {"none", "off", "out", "clear", "remove"}
 _PROJECT_NAMES_SHOWN = 10
+_SHARED_MOVE_IN = "Move a shared chat into a project in the Row-Bot app."
 
 
 def _shared_chat(thread_id: str) -> bool:
-    """Other people share this channel chat (a group or a channel thread)."""
+    """Other people share this channel chat (a group or a channel thread), or it can't be told: every channel
+    message records its chat's ref, so a chat without one is treated as shared."""
     try:
         from row_bot.tasks import get_thread_channel_ref
 
-        return bool((get_thread_channel_ref(thread_id) or {}).get("shared"))
+        ref = get_thread_channel_ref(thread_id)
     except Exception:
-        return True  # Unknown: say no more than a shared chat would.
+        return True
+    return ref is None or bool(ref.get("shared"))
 
 
 def _project_names(projects: list[dict]) -> str:
@@ -330,7 +333,9 @@ def cmd_project(channel_name: str, arg: str = "", *, thread_id: str | None = Non
 
     ``/project`` says which project the chat is in; ``/project Writing`` moves it into one (its instructions
     apply from the next message); ``/project none`` moves it out. ``/new`` keeps the project. Projects are made
-    in the Row-Bot app; a shared chat never lists the person's projects.
+    in the Row-Bot app. A shared chat (a group or a channel thread) may only show its project or leave it:
+    moving one in would put the project's instructions and files into answers everyone there sees, so that is
+    done in the app, and it never lists, confirms or guesses the person's projects.
     """
     if not thread_id:
         return f"{channel_name} could not identify the current conversation thread."
@@ -342,19 +347,19 @@ def cmd_project(channel_name: str, arg: str = "", *, thread_id: str | None = Non
         wanted = " ".join(str(arg or "").split()).strip("\"'“”")
         open_projects = chat_projects.list_projects()
         others = [project for project in open_projects if project["id"] != current]
-        listed = not _shared_chat(thread_id)
+        shared = _shared_chat(thread_id)
 
         if not wanted:
             if here:
                 lines = [f"This chat is in the **{here['name']}** project. `/project none` takes it out."]
-                if listed and others:
+                if not shared and others:
                     lines.append(f"Or move it with `/project <name>`: {_project_names(others)}.")
                 return "\n".join(lines)
+            if shared:
+                return f"This chat isn't in a project. {_SHARED_MOVE_IN}"
             if not open_projects:
                 return "This chat isn't in a project. Make one in the Row-Bot app, then use `/project <name>` here."
-            if listed:
-                return f"This chat isn't in a project. Move it into one with `/project <name>`: {_project_names(others)}."
-            return "This chat isn't in a project. Move it into one with `/project <name>`."
+            return f"This chat isn't in a project. Move it into one with `/project <name>`: {_project_names(others)}."
 
         if wanted.casefold() in _PROJECT_OUT_WORDS:
             if not here:
@@ -362,6 +367,8 @@ def cmd_project(channel_name: str, arg: str = "", *, thread_id: str | None = Non
             chat_projects.move_conversations([thread_id], "")
             return f"This chat is out of **{here['name']}** now. Its instructions no longer apply here."
 
+        if shared:
+            return _SHARED_MOVE_IN
         found = _find_project(open_projects, wanted)
         if not found:
             archived = _find_project([project for project in chat_projects.list_projects(include_archived=True)
@@ -369,19 +376,18 @@ def cmd_project(channel_name: str, arg: str = "", *, thread_id: str | None = Non
             if len(archived) == 1:
                 return (f"**{archived[0]['name']}** is archived. Unarchive it in the Row-Bot app "
                         "to move chats into it.")
-            names = f" Your projects: {_project_names(open_projects)}." if listed and open_projects else ""
+            names = f" Your projects: {_project_names(open_projects)}." if open_projects else ""
             return f'No project is called "{wanted}".{names}'
         if len(found) > 1:
-            names = f": {_project_names(found)}" if listed else ""
-            return f'More than one project matches "{wanted}"{names}. Use its full name.'
+            return f'More than one project matches "{wanted}": {_project_names(found)}. Use its full name.'
         project = found[0]
         if project["id"] == current:
             return f"This chat is already in **{project['name']}**."
         chat_projects.move_conversations([thread_id], project["id"])
         return f"This chat is in **{project['name']}** now: its instructions apply from your next message."
-    except Exception as exc:
-        log.warning("/project failed: %s", exc)
-        return f"Could not change this chat's project: {exc}"
+    except Exception:
+        log.warning("/project failed", exc_info=True)
+        return "Couldn't change this chat's project; try again in the Row-Bot app."
 
 
 def cmd_reasoning(channel_name: str, arg: str = "", *, thread_id: str | None = None) -> str:
