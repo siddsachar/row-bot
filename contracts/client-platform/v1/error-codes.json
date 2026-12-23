@@ -360,6 +360,7 @@
     "kokoro_model_missing": 409,
     "learning_change_busy": 409,
     "learning_change_changed": 409,
+    "learning_change_needs_more_work": 409,
     "learning_change_refused": 409,
     "learning_chat_not_used": 409,
     "learning_compare_unavailable": 409,

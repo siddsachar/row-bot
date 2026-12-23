@@ -423,6 +423,62 @@ it('a gain on a test too small to tell waits under Testing with its table, never
   expect(io.run).toHaveBeenCalledWith('test_change', { change_id: 'p_gain' });
 });
 
+it.each([
+  [0, 'Needs more chats like this to test again.', true],
+  [1, 'Tests again with 1 new chat like it.', false],
+  [2, 'Tests again with 2 new chats like it.', false],
+])(
+  'with %i new chats like it since a test too small to tell, Test now says so',
+  (fresh, reason, disabled) => {
+    const io = fakeIO(
+      on({
+        changes: [
+          testedChange({
+            id: 'p_gain',
+            title: 'Use the status card format',
+            state: 'waiting_to_test',
+            new_chats: fresh,
+            test: {
+              verdict: 'too_few',
+              rows: [
+                {
+                  label: 'Other it hadn’t seen',
+                  total: 3,
+                  without: 0,
+                  with_change: 3,
+                },
+              ],
+              note: '',
+              small: true,
+              too_small: true,
+            },
+          }),
+        ],
+      }),
+    );
+    show(io, 'changes');
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Review Use the status card format' }),
+    );
+    const sheet = screen.getByRole('dialog', {
+      name: 'Use the status card format',
+    });
+
+    const test = within(sheet).getByRole('button', { name: 'Test now' });
+    expect(within(sheet).getByText(reason)).toBeVisible();
+    expect(test).toHaveAccessibleDescription(reason);
+    fireEvent.click(test);
+    if (disabled) {
+      expect(test).toBeDisabled();
+      expect(io.run).not.toHaveBeenCalled();
+    } else {
+      expect(io.run).toHaveBeenCalledWith('test_change', {
+        change_id: 'p_gain',
+      });
+    }
+  },
+);
+
 it('a lesson Row-Bot saved for itself says it waits for you, not that it drew on a tool or web page', () => {
   show(
     fakeIO(

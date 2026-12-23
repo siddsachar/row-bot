@@ -2851,6 +2851,7 @@ export type LearningChangeView = {
   "id": string;
   "kind": "document_lookups" | "structured_transforms" | "small_coding" | "tool_workflows" | "other";
   "never_automatic": boolean;
+  "new_chats"?: number | null;
   "not_used"?: "not_better" | "turned_down" | "undone" | null;
   "setting"?: string;
   "skill"?: string;
@@ -15850,6 +15851,7 @@ const wireDefs: Record<string, any> = {
 "id": {"maxLength":128,"title":"Id","type":"string"},
 "kind": {"enum":["document_lookups","other","small_coding","structured_transforms","tool_workflows"],"title":"Kind","type":"string"},
 "never_automatic": {"title":"Never Automatic","type":"boolean"},
+"new_chats": {"anyOf":[{"minimum":0,"type":"integer"},{"type":"null"}],"default":null,"title":"New Chats"},
 "not_used": {"anyOf":[{"enum":["not_better","turned_down","undone"],"type":"string"},{"type":"null"}],"default":null,"title":"Not Used"},
 "setting": {"default":"","maxLength":120,"title":"Setting","type":"string"},
 "skill": {"default":"","maxLength":200,"title":"Skill","type":"string"},

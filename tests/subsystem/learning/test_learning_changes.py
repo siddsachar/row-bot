@@ -10,12 +10,12 @@ import json
 import pytest
 
 from row_bot import evolution
-from row_bot.learning import behaviour, changes, diagnosis, spending
+from row_bot.learning import behaviour, changes, diagnosis, evaluation, spending
 from row_bot.learning.contracts import Attempt, LessonRecord
 from row_bot.learning.packs import visible_tasks
 from row_bot.learning.spending import TokenMeter
 from row_bot.learning.store import LearningStore
-from tests.fixtures.learning import save_learning_settings
+from tests.fixtures.learning import CapturedWork, save_learning_settings
 from tests.fixtures.learning_eval import ScriptedClient, guidance_of, oracle
 from tests.fixtures.memory_stack import fresh_memory_stack
 
@@ -178,6 +178,38 @@ def test_a_gain_on_too_few_chats_recorded_ready_before_x10_is_tested_again_never
     applied = evolution.apply_proposal(change, require_approval=False, approved_by_user=True)
     assert not applied["ok"] and applied["message"] == "Learning hasn't tested this change yet."
     assert [item["id"] for item in changes.due()] == [change]
+
+
+def test_a_test_too_small_to_tell_runs_again_only_once_new_chats_like_it_are_kept_back(
+        learning_on, memories, writer, chats, clock):
+    # A retest with nothing new of its kind would run the same tasks and give the same answer: neither the night
+    # nor Test now runs it until new work like it is kept back to test it on.
+    store = LearningStore(learning_on, clock=clock)
+    store.create()
+    change = _draft()
+    tester = _tester(store, _helps_on({"document_lookups"}), plan=SMALL, clock=clock)
+    assert tester.test(change).verdict == "too_few"
+    ran = len(tester.client.calls)
+
+    assert changes.block(changes.get(change))["new_chats"] == 0
+    assert not changes.retest_worth_it(tester, changes.get(change))
+    night = changes.test_waiting(tester, night="2026-10-23")
+    assert (night.state, night.tested, len(tester.client.calls)) == ("nothing", 0, ran)
+
+    work = CapturedWork(writer, chats, clock)
+    for index in range(8):  # every 4th decision nobody corrected is kept back: two new chats like it
+        work.turn(f"lookup-{index}", f"According to the rota policy, how many on shift {index}?", f"Answer {index}.",
+                  tool=False, person_message=True)
+        clock.advance(60)
+    clock.advance(3600)
+    evaluation.refresh_audit(store=store, asked_by="nightly")
+
+    assert changes.retest_worth_it(tester, changes.get(change))
+    assert changes.block(changes.get(change))["new_chats"] == 2
+    again = changes.test_waiting(tester, night="2026-10-24")
+    assert again.unclear == 1 and len(tester.client.calls) > ran
+    # Tested again on what there is now: it waits for more once more.
+    assert changes.block(changes.get(change))["new_chats"] == 0
 
 
 def test_the_monthly_limit_stops_a_test_and_the_draft_waits(store, monkeypatch):

@@ -8898,7 +8898,8 @@ _L3B_CHAT = "l3b-policies"
 
 
 def _l3b_change(kind: str, title: str, work: str, text: str, *, state: str, test: dict | None = None,
-                status: str = "draft", slot: str = "", why: dict | None = None, never: bool = False) -> str:
+                status: str = "draft", slot: str = "", why: dict | None = None, never: bool = False,
+                new_chats: int | None = None) -> str:
     from row_bot import evolution
 
     learning = {"issue": f"{work}:l3b-{title[:12]}", "attempt_id": None, "kind_of_work": work, "state": state,
@@ -8907,6 +8908,8 @@ def _l3b_change(kind: str, title: str, work: str, text: str, *, state: str, test
                                "imported": 0}}
     if test is not None:
         learning["test"] = test
+    if new_chats is not None:
+        learning["new_chats"] = new_chats
     payload = {"text": text, "kind_of_work": work, "learning": learning, **({"slot": slot} if slot else {})}
     return str(evolution.create_proposal(insight_ids=[], proposal_type=kind, title=title, rationale="Fixture.",
                                          status=status, payload=payload, dedupe=False)["id"])
@@ -9011,22 +9014,31 @@ def _l3b_too_small() -> None:
 
 def _l3b_too_small_gain() -> None:
     """X10: a way of working that did better on 3 tasks from 3 chats, too few to tell a gain from chance, so it
-    waits under Testing (never Ready); and a lesson Row-Bot saved for itself, queued to test, never used by itself
-    because Row-Bot saved it."""
+    waits under Testing (never Ready) until new chats like it come (Test now waits for them too); one that has 2 new
+    chats like it since, so Test now runs it on them; and a lesson Row-Bot saved for itself, queued to test, never
+    used by itself because Row-Bot saved it."""
 
     from row_bot import knowledge_graph
     from row_bot.learning import changes
 
-    test = _l3b_test("Tool workflows it hadn’t seen", 3, 0, 3, verdict="too_few", difference=1.0)
-    test["rows"] = test["rows"][:1]
-    test["too_small"] = True
-    test["own"]["clusters"] = 3
-    test["note"] = "Testing used 90K tokens · Small test, so expect some variation."
+    def too_small(label: str) -> dict:
+        test = _l3b_test(label, 3, 0, 3, verdict="too_few", difference=1.0)
+        test["rows"] = test["rows"][:1]
+        test["too_small"] = True
+        test["own"]["clusters"] = 3
+        test["own_chats"] = 0
+        test["note"] = "Testing used 90K tokens · Small test, so expect some variation."
+        return test
+
+    why = {"chats": 3, "corrections": 3, "held_back": 3, "stops": 0, "retries": 0, "denials": 0, "failures": 0,
+           "imported": 0}
     _l3b_change("behaviour", "Confirm the meeting room first", "tool_workflows",
                 "Before booking a meeting, check the room is free and say which room you booked.",
-                state="waiting_to_test", slot="tool_guidance", test=test,
-                why={"chats": 3, "corrections": 3, "held_back": 3, "stops": 0, "retries": 0, "denials": 0,
-                     "failures": 0, "imported": 0})
+                state="waiting_to_test", slot="tool_guidance", test=too_small("Tool workflows it hadn’t seen"),
+                why=why, new_chats=0)
+    _l3b_change("lesson", "Name the rota version", "document_lookups",
+                "When answering from the rota, say which version of it you used.", state="waiting_to_test",
+                test=too_small("Document lookups it hadn’t seen"), why=why, new_chats=2)
     memory = knowledge_graph.save_entity("self_knowledge", "Browser: wait for the login form",
                                          "Wait for the login form to finish loading before typing.")
     changes.draft_saved_lesson(str(memory["id"]))

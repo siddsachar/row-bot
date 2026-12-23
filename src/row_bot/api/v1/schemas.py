@@ -6052,6 +6052,8 @@ class LearningChangeView(WireModel):
     not_used: Literal["not_better", "turned_down", "undone"] | None = None
     # Ready, and the person said Not now: it isn't asked about in Needs you.
     snoozed: bool = False
+    # Its test was too small to tell: how many new chats like it were kept back since (0: Test now waits for more).
+    new_chats: int | None = Field(default=None, ge=0)
     # A lesson Row-Bot saved for itself during a chat, being tested.
     agent_saved: bool = False
     # A skill edit: the skill it changes, by the name Skills shows.
