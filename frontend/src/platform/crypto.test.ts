@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { webcrypto } from 'node:crypto';
+import { createHash, webcrypto } from 'node:crypto';
 import { provideRandomUUID, sha256Hex } from './crypto';
 
 const UUID_V4 =
@@ -15,11 +15,9 @@ function plainHttpPage() {
   return page;
 }
 
-async function nativeHex(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
-  return Array.from(
-    new Uint8Array(await webcrypto.subtle.digest('SHA-256', bytes)),
-    (byte) => byte.toString(16).padStart(2, '0'),
-  ).join('');
+/** The platform's SHA-256, computed in place: no thread-pool round trip per length, which a busy machine stretches past the timeout. */
+function nativeHex(bytes: Uint8Array<ArrayBuffer>): string {
+  return createHash('sha256').update(bytes).digest('hex');
 }
 
 afterEach(() => vi.unstubAllGlobals());
@@ -59,7 +57,7 @@ describe('sha256Hex', () => {
     ).toBe('248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1');
   });
 
-  it('agrees with crypto.subtle across block boundaries and buffer views', async () => {
+  it('agrees with the platform’s SHA-256 across block boundaries and buffer views', async () => {
     const source = Uint8Array.from(
       { length: 1_000_004 },
       (_, index) => (index * 2654435761) >>> 24,
@@ -71,8 +69,8 @@ describe('sha256Hex', () => {
     for (const length of lengths) {
       // Offset views check that only the viewed bytes are hashed.
       const view = source.subarray(1, 1 + length);
-      expect(await sha256Hex(view)).toBe(await nativeHex(view));
-      expect(await sha256Hex(view.slice().buffer)).toBe(await nativeHex(view));
+      expect(await sha256Hex(view)).toBe(nativeHex(view));
+      expect(await sha256Hex(view.slice().buffer)).toBe(nativeHex(view));
     }
   });
 

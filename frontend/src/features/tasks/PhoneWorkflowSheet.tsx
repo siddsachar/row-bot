@@ -55,7 +55,14 @@ export default function PhoneWorkflowSheet({
         task
           ? task.notify_only
             ? `${phoneSchedule(task)} · Reminder`
-            : `${phoneSchedule(task)} · ${approvalTag(task.approval_mode)}`
+            : // Where its runs land, so the person knows which project's chats hold them (P7).
+              [
+                phoneSchedule(task),
+                approvalTag(task.approval_mode),
+                task.project_name,
+              ]
+                .filter(Boolean)
+                .join(' · ')
           : ''
       }
     >

@@ -46,7 +46,7 @@ def test_a_check_in_a_code_folder_runs_in_its_docker_sandbox(owners, tmp_path, m
     thread = threads.create_thread("Docs", developer_workspace_id=folder.id, approval_mode="approve")
 
     place = goal_checks.place_for(thread)
-    assert place.runs_in == "Fixture Workspace (Docker sandbox, network off)"
+    assert place.runs_in == "Fixture Workspace (container, network off)"
     assert goal_checks.suggestions(place) == ["npm test"]
     with pytest.raises(goal_checks.CheckRefused, match="network"):
         goal_checks.review_check(thread, "curl https://example.com")

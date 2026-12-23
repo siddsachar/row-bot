@@ -135,12 +135,12 @@ def test_nothing_to_install_is_none(tmp_path):
 
 
 @pytest.mark.parametrize("output, words", [
-    ("/usr/local/bin/python: No module named pytest", "pytest isn't installed in the sandbox"),
-    ("sh: 1: pytest: not found", "pytest isn't installed in the sandbox"),
+    ("/usr/local/bin/python: No module named pytest", "pytest isn't installed in the container"),
+    ("sh: 1: pytest: not found", "pytest isn't installed in the container"),
     ("E   ModuleNotFoundError: No module named 'httpx'",
-     "the project's packages aren't installed in the sandbox (no module named 'httpx')"),
-    ("sh: 1: vitest: not found", "the project's packages aren't installed in the sandbox (vitest isn't there)"),
-    ("Error: Cannot find module 'react'", "the project's packages aren't installed in the sandbox (no module 'react')"),
+     "the project's packages aren't installed in the container (no module named 'httpx')"),
+    ("sh: 1: vitest: not found", "the project's packages aren't installed in the container (vitest isn't there)"),
+    ("Error: Cannot find module 'react'", "the project's packages aren't installed in the container (no module 'react')"),
     ("1 failed, 3 passed", ""),
 ])
 def test_a_test_run_that_lacked_its_tools_is_recognised(output, words):
@@ -480,8 +480,8 @@ def test_ask_asks_first_and_a_no_installs_nothing(sandbox):
     env.answer["approve"] = False
     result = env.tool._prepare_sandbox()
     (asked,) = env.approvals
-    assert asked["question"] == "Prepare the sandbox for tests?"
-    assert "Turns the sandbox network on for the install only" in asked["description"]
+    assert asked["question"] == "Prepare the container for tests?"
+    assert "Turns the container network on for the install only" in asked["description"]
     assert asked["args"]["installs"] == "python -m pip install --user -e . pytest"
     assert "nothing was installed" in result and env.docker.runs == []
 
@@ -491,7 +491,7 @@ def test_ask_approved_prepares_and_says_the_network_is_off_again(sandbox):
     env.mode("approve")
     result = env.tool._prepare_sandbox()
     assert len(env.approvals) == 1
-    assert result.startswith("Sandbox job prep-") and "prepared: installed pytest" in result
+    assert result.startswith("Container job prep-") and "prepared: installed pytest" in result
     assert "is off again" in result
     assert len(env.docker.runs) == 1
 
@@ -535,24 +535,45 @@ def test_a_test_run_that_lacked_pytest_offers_prepare(sandbox, monkeypatch):
                            stderr="/usr/local/bin/python: No module named pytest",
                            decision=ApprovalDecision("allow", ""), execution_mode="docker")
     text = env.tool._command_text(result, tool_name="developer_run_detected_test")
-    assert "Sandbox not ready for tests: pytest isn't installed in the sandbox." in text
+    assert "Container not ready for tests: pytest isn't installed in the container." in text
     assert "developer_prepare_sandbox" in text
     local = CommandResult(command="python -m pytest", cwd=".", returncode=1, stdout="",
                           stderr="No module named pytest", decision=ApprovalDecision("allow", ""))
-    assert "Sandbox not ready" not in env.tool._command_text(local, tool_name="developer_run_detected_test")
+    assert "not ready for tests" not in env.tool._command_text(local, tool_name="developer_run_detected_test")
 
 
-def test_the_chat_shows_the_offer_and_the_job_card():
+# Results say "Container" since X9; a conversation saved before then says "Sandbox", and still shows its cards.
+@pytest.mark.parametrize("word", ["Container", "Sandbox"])
+def test_the_chat_shows_the_offer_and_the_job_card(word):
     from row_bot.application.conversation_traces import specialize_tool_result
 
+    place = word.lower()
     offer = specialize_tool_result({"name": "developer_run_detected_test", "content": (
-        "$ python -m pytest\nexit code 1 · docker\nSandbox not ready for tests: pytest isn't installed in the "
-        "sandbox. Offer to prepare it: …")})
+        f"$ python -m pytest\nexit code 1 · docker\n{word} not ready for tests: pytest isn't installed in the "
+        f"{place}. Offer to prepare it: …")})
     assert offer.kind == "sandbox_unprepared" and offer.error_code == "pytest_missing"
     packages = specialize_tool_result({"name": "developer_run_command", "content": (
-        "$ npm test\nSandbox not ready for tests: the project's packages aren't installed in the sandbox.")})
+        f"$ npm test\n{word} not ready for tests: the project's packages aren't installed in the {place}.")})
     assert packages.error_code == "packages_missing"
     job = specialize_tool_result({"name": "developer_prepare_sandbox", "content": (
-        "Approval: approved by you\nSandbox job prep-0a1b2c3d: prepared: installed pytest.")})
+        f"Approval: approved by you\n{word} job prep-0a1b2c3d: prepared: installed pytest.")})
     assert job.kind == "sandbox_job" and job.job_id == "prep-0a1b2c3d"
-    assert specialize_tool_result({"name": "developer_prepare_sandbox", "content": "Sandbox job prep-x: no"}) is None
+    assert specialize_tool_result({"name": "developer_prepare_sandbox", "content": f"{word} job prep-x: no"}) is None
+
+
+def test_the_chat_shows_the_cards_for_what_prepare_and_a_test_run_now_say(sandbox):
+    """The words the tools write today are the words the chat's cards follow."""
+    from row_bot.application.conversation_traces import specialize_tool_result
+    from row_bot.developer.runtime import CommandResult
+    from row_bot.developer.sandbox import ApprovalDecision
+
+    env = sandbox
+    env.mode("full")
+    result = env.tool._prepare_sandbox()
+    job = specialize_tool_result({"name": "developer_prepare_sandbox", "content": result})
+    assert job is not None and job.kind == "sandbox_job" and result.startswith(f"Container job {job.job_id}: ")
+    run = CommandResult(command="npm test", cwd="/workspace", returncode=1, stdout="",
+                        stderr="sh: jest: not found", decision=ApprovalDecision("allow", ""), execution_mode="docker")
+    text = env.tool._command_text(run, tool_name="developer_run_command")
+    offer = specialize_tool_result({"name": "developer_run_command", "content": text})
+    assert offer is not None and offer.error_code == "packages_missing"

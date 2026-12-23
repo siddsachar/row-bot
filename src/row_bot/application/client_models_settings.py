@@ -125,6 +125,7 @@ def read_models_settings(*, validate: Callable[[], None] = lambda: None) -> dict
         "video": _picker("video", video_ref, rows, enabled=registry.is_enabled("video_gen") if video_tool else False,
                          media_options=get_available_video_models(), visibility=shown),
         "camera_index": max(0, min(64, int(vision.camera_index))),
+        "video_watch": _video_watch(),
         "context": {"policy_kind": "local" if main_local else "provider", "selected_cap": cap,
                     "native_max": policy.native_max, "effective_cap": policy.effective_context or None,
                     "warning": policy.warning[:512]},
@@ -135,8 +136,17 @@ def read_models_settings(*, validate: Callable[[], None] = lambda: None) -> dict
     return result
 
 
+def _video_watch() -> dict:
+    """"Watch videos with" (5.6 W4): Row-Bot's frames or a native route; no choices while none is offered."""
+    from row_bot import video_watch_routes
+
+    options = video_watch_routes.settings_options()
+    route = video_watch_routes.chosen()
+    return {"route": route.id if route is not None and options else video_watch_routes.FRAMES, "options": options}
+
+
 def update_model_surface(surface: str, action: str, *, selection_ref: str | None = None,
-                         enabled: bool | None = None, camera_index: int | None = None,
+                         enabled: bool | None = None, camera_index: int | None = None, route: str | None = None,
                          validate: Callable[[], None]) -> dict:
     """Write through the Vision and tool owners."""
     validate()
@@ -183,6 +193,12 @@ def update_model_surface(surface: str, action: str, *, selection_ref: str | None
             registry.set_enabled("image_gen" if surface == "image" else "video_gen", enabled)
     elif action == "camera" and surface == "vision" and type(camera_index) is int and 0 <= camera_index <= 64:
         get_vision_service().camera_index = camera_index
+    elif action == "watch_route" and surface == "vision":
+        from row_bot import video_watch_routes
+
+        if not any(item["value"] == route and item["available"] for item in video_watch_routes.settings_options()):
+            raise ValueError("model_configuration_unavailable")
+        get_vision_service().watch_route = route
     else:
         raise ValueError("invalid_model_surface_action")
     validate()

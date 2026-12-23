@@ -77,7 +77,7 @@ class Change:
 
     setting: str
     label: str
-    where: str  # "Settings › Preferences › Dream Cycle" ("" when it has no row).
+    where: str  # "Settings › Memory › Dream Cycle" ("" when it has no row).
     href: str  # The row in the app ("" when it has no row).
     before: Value | None  # None for an action (run the Dream Cycle now).
     after: Value
@@ -349,6 +349,46 @@ def _prepare_vision_model(setting: Setting, value: str) -> Change:
     before = _vision_now()
     return _change(setting, before, after, apply,
                    description=f"{setting.label}: {before.words} → {after.words}" + _ref_cost_words(model))
+
+
+def _watch_route_now() -> Value:
+    from row_bot import video_watch_routes
+
+    route = video_watch_routes.chosen()
+    return (Value(route.id, f"{route.label} ({route.key})") if route is not None
+            else Value(video_watch_routes.FRAMES, f"{video_watch_routes.FRAMES_LABEL} (on this computer)"))
+
+
+def _prepare_watch_route(setting: Setting, value: str) -> Change:
+    """Row-Bot's frames, or a native route that is offered and whose key is connected (5.6 W4, D4): turned on in
+    chat only after the person said yes to what it sends and costs, which the change's card repeats."""
+    from row_bot import video_watch_routes
+
+    routes = {route.id: route for route in video_watch_routes.available()}
+    options = {video_watch_routes.FRAMES: video_watch_routes.FRAMES_LABEL,
+               **{route.id: route.label for route in routes.values()}}
+    key = _pick(value, options)
+    if key is None:
+        waiting = _pick(value, {route.id: route.label for route in video_watch_routes.offered()})
+        if waiting:
+            route = video_watch_routes.ROUTES[waiting]
+            raise SettingRefused(f"{route.label} needs {route.key} first, which only the person adds: "
+                                 f"[Models](/settings/models?provider={route.provider}). Row-Bot never asks for "
+                                 "keys in a chat.")
+        raise SettingRefused(f"'{value}' isn't one of the choices. Use one of: {', '.join(options)}.")
+    route = routes.get(key)
+    after = (Value(route.id, f"{route.label} ({route.key})") if route is not None
+             else Value(key, f"{video_watch_routes.FRAMES_LABEL} (on this computer)"))
+
+    def apply() -> str:
+        from row_bot.vision_runtime import get_vision_service
+
+        get_vision_service().watch_route = key
+        return f"Videos are now watched with {after.words}."
+
+    before = _watch_route_now()
+    cost = f". {route.hint} Each watch shows its cost." if route is not None else ". Nothing is sent."
+    return _change(setting, before, after, apply, description=f"{setting.label}: {before.words} → {after.words}{cost}")
 
 
 def _media_options(setting_id: str) -> dict[str, str]:
@@ -1531,6 +1571,9 @@ SETTINGS: tuple[Setting, ...] = (
             _prepare_default_model, _main_model_now),
     Setting("vision_model", "Vision model", "models", "Models", "vision-model", "preference",
             "a Vision model's ref or label, or 'same as chat'", _prepare_vision_model, _vision_now),
+    Setting("video_watch_route", "Watch videos with", "models", "Models", "video-watch", "preference",
+            "'frames' (Row-Bot's, on this computer) or a route a watch_video result offers, only after the person "
+            "says yes to what it sends and costs", _prepare_watch_route, _watch_route_now),
     Setting("image_gen_model", "Image model", "models", "Models", "image-model", "preference",
             "an image model's provider/model-id or exact label", _prepare_media_model,
             lambda: _media_now("image_gen_model")),
@@ -1612,6 +1655,12 @@ SETTINGS: tuple[Setting, ...] = (
             _switch_setting("preferences", "desktop_notifications", ("desktop_notifications",),
                             lambda on: f"Desktop notifications are {'on' if on else 'off'}."),
             _switch_now("preferences", "desktop_notifications")),
+    Setting("keep_awake", "Keep the computer awake", "preferences", "Preferences", "keep_awake", "preference",
+            "'on' or 'off' (while Row-Bot keeps going and the computer is plugged in; the screen still turns off)",
+            _switch_setting("preferences", "keep_awake", ("keep_awake",),
+                            lambda on: ("The computer stays awake while Row-Bot keeps going and it's plugged in."
+                                        if on else "The computer sleeps as usual while Row-Bot keeps going.")),
+            _switch_now("preferences", "keep_awake")),
     # Downloads the person asks for: only the person approves them, under every level.
     Setting("voice_setup", "Talk", "voice", "Voice", "talk", "download",
             "'now' downloads what Talk, Dictate and spoken replies still need (row_bot_status 'voice' lists it)",

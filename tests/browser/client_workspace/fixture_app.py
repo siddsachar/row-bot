@@ -2526,7 +2526,7 @@ def _s6_fake_git() -> None:
 
 
 class _S6Docker:
-    """Docker as Prepare sandbox sees it, with an install that takes a while."""
+    """Docker as Prepare container sees it, with an install that takes a while."""
 
     def __init__(self, image_present: bool) -> None:
         import threading
@@ -2648,7 +2648,7 @@ def s6_link_out(x_fixture_token: str = Header(default="")) -> dict:
 
 @app.post("/__s6_fixture/sandbox")
 def s6_sandbox(body: dict, x_fixture_token: str = Header(default="")) -> dict:
-    """The conversation's code folder becomes a Python project in the Docker sandbox, with a fake Docker."""
+    """The conversation's code folder becomes a Python project run in a container, with a fake Docker."""
     predecessor._authorize(x_fixture_token)
     from row_bot.developer import sandbox_prepare, storage
 
@@ -2739,7 +2739,7 @@ def s6_reset(x_fixture_token: str = Header(default="")) -> dict:
 
 
 def _s6_stream(text: str, config: dict):
-    """A sandbox test run that couldn't start: pytest isn't installed there (F18)."""
+    """A container test run that couldn't start: pytest isn't installed there (F18)."""
     from row_bot.developer.runtime import CommandResult
     from row_bot.developer.sandbox import ApprovalDecision
     from row_bot.tools.developer_tool import _command_text
@@ -2751,23 +2751,34 @@ def _s6_stream(text: str, config: dict):
         result = CommandResult(command="python -m pytest", cwd="/workspace", returncode=1, stdout="",
                                stderr="/usr/local/bin/python: No module named pytest",
                                decision=ApprovalDecision("allow", "The project's detected commands run in the "
-                                                         "sandbox without asking."),
+                                                         "container without asking."),
                                execution_mode="docker", sandbox_backend="docker")
         content = _command_text(result, tool_name="developer_run_detected_test")
         steps = [("developer_run_detected_test", {"command": "pytest"}, lambda: (content, []))]
         yield from _s3_steps(thread, identity, steps)
         yield from _natural_final(call, thread, (
-            "The tests couldn't run: pytest isn't installed in the sandbox, and its network is off. "
-            "Prepare the sandbox to install the project's test tools, then I'll run them again."), "s6")
+            "The tests couldn't run: pytest isn't installed in the container, and its network is off. "
+            "Prepare the container to install the project's test tools, then I'll run them again."), "s6")
     finally:
         call["quiesced"] = True
 
 
 def _goal_verifier(goal, _context):
-    """A goal's second step completes it; the first asks for one more."""
-    if int(goal.get("turns_used") or 0) >= 2:
-        return {"verdict": "complete", "reason": "Fixture goal: both steps are done."}
-    return {"verdict": "continue", "reason": "Fixture goal: one more step."}
+    """Asked only when a step says the goal is done (5.6 K2): it agrees."""
+    return {"verdict": "complete", "reason": "Fixture goal: both steps are done."}
+
+
+def _goal_step_reports(thread_id: str) -> None:
+    """What a goal step says with goal_update: the first a step forward, the second that it's done."""
+    from row_bot import goals as goal_owner
+
+    current = goal_owner.get_current_goal(thread_id)
+    if not current or current.get("status") != "active":
+        return
+    if int(current.get("turns_used") or 0) >= 1:
+        goal_owner.update_goal_progress(thread_id=thread_id, status="completed", progress="Both steps are done.")
+    else:
+        goal_owner.update_goal_progress(thread_id=thread_id, progress="Fixture goal: the first step is done.")
 
 
 # ── N7: Several X accounts, named on every post ────────────────────────────
@@ -4469,9 +4480,10 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
         yield from _s2_stream(text, config)
         return
     if (text.startswith("[Goal mode started]") or text.startswith("[Goal continuation]")) and "approval" not in text:
-        # One goal step finishes at once; the real goal owner counts it and
-        # the scripted verifier (_goal_verifier) decides what happens next.
+        # One goal step finishes at once, saying what it did; the real goal owner counts it, and the
+        # scripted verifier (_goal_verifier) judges the step that says it's done.
         call = predecessor._record("submit", config, "goal-step")
+        _goal_step_reports(call["conversation_id"])
         try:
             yield from _natural_final(call, call["conversation_id"], "Goal step done.", "goal")
         finally:

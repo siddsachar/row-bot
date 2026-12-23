@@ -115,7 +115,7 @@ BROWSER = ("default", "browser")
 TASKS: tuple[Task, ...] = (
     # Offered on demand (tool search or by name).
     _task("weather", "What's the weather forecast for Lisbon for the next three days?",
-          reaches("get_weather_forecast", "get_current_weather")),
+          reaches("weather", "get_weather_forecast", "get_current_weather")),
     _task("wikipedia", "Look up the Treaty of Westphalia on Wikipedia: which year was it signed?",
           reaches("wikipedia")),
     _task("arxiv", "Find the newest arXiv papers on speculative decoding and give me three titles.",

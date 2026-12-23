@@ -3651,6 +3651,18 @@ export class ClientController {
     this.query(() => this.transport.applyMigration?.(command, signal));
   migrationReceipt = (commandId: string, signal?: AbortSignal) =>
     this.query(() => this.transport.migrationReceipt?.(commandId, signal));
+  restoreMigrationKey = (
+    commandId: string,
+    itemId: string,
+    signal?: AbortSignal,
+  ) =>
+    this.query(() =>
+      this.transport.restoreMigrationKey?.(
+        commandId,
+        { item_id: itemId },
+        signal,
+      ),
+    );
   githubAccess = (signal?: AbortSignal) =>
     this.query(() => this.transport.githubAccess?.(signal));
   githubAccessCommand = (command: GitHubAccessCommand, signal?: AbortSignal) =>

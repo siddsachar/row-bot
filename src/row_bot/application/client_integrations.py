@@ -476,6 +476,7 @@ def _about(row: dict, validate: Callable[[], None], plan: dict | None, cfg: dict
              "access": plans.current_access(row), "package": "", "files": [], "profiles": [], "ways": _ways(row),
              "actions": [intent for intent in ("turn_off", "update", "remove") if plans.changeable(row, intent)],
              "settings": plans.settings(row, cfg or {}), "views": None}
+    about["plain_http"] = plans.plain_http(cfg or {}, about["settings"])
     if row["kind"] == "mcp" and row["lifecycle"] != "available":
         from row_bot.integrations import views
         about["views"] = views.about(row)

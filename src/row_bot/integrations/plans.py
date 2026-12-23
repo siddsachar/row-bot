@@ -25,6 +25,7 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 import copy
 import hashlib
+import ipaddress
 import json
 import logging
 import re
@@ -171,7 +172,8 @@ def _mcp_steps(row: dict, cfg: dict, intent: str) -> tuple[list[dict], dict, dic
     if intent == "settings":
         # Every declared setting, optional ones too; a saved key is kept unless a new one is typed. Then the
         # connection is checked again, new tools wait for acceptance, and it reconnects only if it was on.
-        steps = [steps[0], _step("inputs", title="Change settings", inputs=fields), _step("test", title="Check the connection"),
+        steps = [steps[0], _step("inputs", title="Change settings", inputs=fields, plain_http=plain_http(cfg, fields)),
+                 _step("test", title="Check the connection"),
                  _step("access", title=f"Choose what {name} can do", access={"preset": presets.current(cfg.get("tools") or {}),
                                                                             "tools": [], "tools_digest": "", "note": ""}),
                  _step("enable", title="Save settings")]
@@ -180,7 +182,8 @@ def _mcp_steps(row: dict, cfg: dict, intent: str) -> tuple[list[dict], dict, dic
     if fields:
         done = not (setup["auth_mode"] == "api_key" and not signed_in) and not setup["inputs_missing"]
         steps.append(_step("inputs", "done" if done else "pending",
-                           "Add your key" if all(f["secret"] for f in fields) else "Add your settings", inputs=fields))
+                           "Add your key" if all(f["secret"] for f in fields) else "Add your settings", inputs=fields,
+                           plain_http=plain_http(cfg, fields)))
     steps += _local_app_step(app or apps.catalog()[0].get((row["app"] or {}).get("id", "")))
     method = "oauth_client" if (cfg.get("source") or {}).get("oauth_client") == "required" else "oauth_dcr"
     if setup["auth_mode"] == "oauth":
@@ -296,6 +299,24 @@ def settings(row: dict, cfg: dict) -> list[dict]:
     if row["kind"] != "mcp" or row["lifecycle"] == "available" or not cfg:
         return []
     return _fields(cfg, facts.mcp_setup({"requirements": []}, cfg), apps.match(facts._mcp_refs(cfg)))
+
+
+def plain_http(cfg: dict, fields: list[dict]) -> bool:
+    """Whether a key among FIELDS would go unencrypted across the network: a connection to a plain http:// address
+    that isn't this computer or its network, which anyone on the way (a proxy too) could read."""
+    if cfg.get("transport", "stdio") == "stdio" or not any(field_["secret"] for field_ in fields):
+        return False
+    try:
+        parts = urlsplit(_address(cfg))
+        host = parts.hostname or ""
+    except (ValueError, inputs.InputError):
+        return False
+    if parts.scheme != "http" or not host or host == "localhost" or host.endswith((".local", ".localhost")):
+        return False
+    try:
+        return safe._global(ipaddress.ip_address(host))
+    except ValueError:
+        return True  # A name: the public internet, as far as Row-Bot can tell.
 
 
 def _hub_record(row: dict):

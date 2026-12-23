@@ -15,6 +15,7 @@ Supported commands
 ``/tools``  — list enabled tools
 ``/goal``   — start or control Goal Mode
 ``/incognito`` — keep this chat out of memory, or let memory read it again
+``/project`` — show this chat's project, move it into one, or out
 ``/stop``   — stop the current generation (if supported)
 """
 
@@ -52,6 +53,7 @@ COMMANDS: list[ChannelCommand] = [
     ChannelCommand("/keepgoing", "Keep going until it's done",   "cmd_goal"),
     ChannelCommand("/goal", "Same as /keepgoing",                "cmd_goal"),
     ChannelCommand("/incognito", "Keep this chat out of memory (on or off)", "cmd_incognito"),
+    ChannelCommand("/project", "Show or change this chat's project", "cmd_project"),
     ChannelCommand("/skill",  "Use a skill in this conversation", "cmd_skill"),
     ChannelCommand("/skills", "Show this conversation's skills", "cmd_skill"),
     ChannelCommand("/skill-reset", "Reset skills in this conversation", "cmd_skill"),
@@ -77,6 +79,7 @@ AGENT_COMMAND_TOKENS = {"/agent", "/subagent"}
 GOAL_COMMAND_TOKENS = {"/keepgoing", "/goal"}
 REASONING_COMMAND_TOKENS = {"/reasoning"}
 INCOGNITO_COMMAND_TOKENS = {"/incognito"}
+PROJECT_COMMAND_TOKENS = {"/project"}
 
 
 def command_token(text: str) -> str:
@@ -99,6 +102,7 @@ def is_thread_scoped_command(text: str) -> bool:
         | GOAL_COMMAND_TOKENS
         | REASONING_COMMAND_TOKENS
         | INCOGNITO_COMMAND_TOKENS
+        | PROJECT_COMMAND_TOKENS
     )
 
 
@@ -291,6 +295,101 @@ def cmd_incognito(channel_name: str, arg: str = "", *, thread_id: str | None = N
     return INCOGNITO_ON if state.incognito else INCOGNITO_OFF
 
 
+_PROJECT_OUT_WORDS = {"none", "off", "out", "clear", "remove"}
+_PROJECT_NAMES_SHOWN = 10
+_SHARED_MOVE_IN = "Move a shared chat into a project in the Row-Bot app."
+
+
+def _shared_chat(thread_id: str) -> bool:
+    """Other people share this channel chat (a group or a channel thread), or it can't be told: every channel
+    message records its chat's ref, so a chat without one is treated as shared."""
+    try:
+        from row_bot.tasks import get_thread_channel_ref
+
+        ref = get_thread_channel_ref(thread_id)
+    except Exception:
+        return True
+    return ref is None or bool(ref.get("shared"))
+
+
+def _project_names(projects: list[dict]) -> str:
+    names = [f"**{project['name']}**" for project in projects[:_PROJECT_NAMES_SHOWN]]
+    more = len(projects) - len(names)
+    return ", ".join(names) + (f" and {more} more" if more > 0 else "")
+
+
+def _find_project(projects: list[dict], wanted: str) -> list[dict]:
+    """The projects *wanted* names: one called exactly that, else those starting with it, else containing it."""
+    key = wanted.casefold()
+    for test in (lambda name: name == key, lambda name: name.startswith(key), lambda name: key in name):
+        found = [project for project in projects if test(str(project["name"]).casefold())]
+        if found:
+            return found
+    return []
+
+
+def cmd_project(channel_name: str, arg: str = "", *, thread_id: str | None = None) -> str:
+    """Handle ``/project [name|none]`` for one channel conversation (5.6 P7).
+
+    ``/project`` says which project the chat is in; ``/project Writing`` moves it into one (its instructions
+    apply from the next message); ``/project none`` moves it out. ``/new`` keeps the project. Projects are made
+    in the Row-Bot app. A shared chat (a group or a channel thread) may only show its project or leave it:
+    moving one in would put the project's instructions and files into answers everyone there sees, so that is
+    done in the app, and it never lists, confirms or guesses the person's projects.
+    """
+    if not thread_id:
+        return f"{channel_name} could not identify the current conversation thread."
+    try:
+        from row_bot import chat_projects
+
+        current = chat_projects.project_of(thread_id)
+        here = chat_projects.get_project(current) if current else None
+        wanted = " ".join(str(arg or "").split()).strip("\"'“”")
+        open_projects = chat_projects.list_projects()
+        others = [project for project in open_projects if project["id"] != current]
+        shared = _shared_chat(thread_id)
+
+        if not wanted:
+            if here:
+                lines = [f"This chat is in the **{here['name']}** project. `/project none` takes it out."]
+                if not shared and others:
+                    lines.append(f"Or move it with `/project <name>`: {_project_names(others)}.")
+                return "\n".join(lines)
+            if shared:
+                return f"This chat isn't in a project. {_SHARED_MOVE_IN}"
+            if not open_projects:
+                return "This chat isn't in a project. Make one in the Row-Bot app, then use `/project <name>` here."
+            return f"This chat isn't in a project. Move it into one with `/project <name>`: {_project_names(others)}."
+
+        if wanted.casefold() in _PROJECT_OUT_WORDS:
+            if not here:
+                return "This chat isn't in a project."
+            chat_projects.move_conversations([thread_id], "")
+            return f"This chat is out of **{here['name']}** now. Its instructions no longer apply here."
+
+        if shared:
+            return _SHARED_MOVE_IN
+        found = _find_project(open_projects, wanted)
+        if not found:
+            archived = _find_project([project for project in chat_projects.list_projects(include_archived=True)
+                                      if project["archived"]], wanted)
+            if len(archived) == 1:
+                return (f"**{archived[0]['name']}** is archived. Unarchive it in the Row-Bot app "
+                        "to move chats into it.")
+            names = f" Your projects: {_project_names(open_projects)}." if open_projects else ""
+            return f'No project is called "{wanted}".{names}'
+        if len(found) > 1:
+            return f'More than one project matches "{wanted}": {_project_names(found)}. Use its full name.'
+        project = found[0]
+        if project["id"] == current:
+            return f"This chat is already in **{project['name']}**."
+        chat_projects.move_conversations([thread_id], project["id"])
+        return f"This chat is in **{project['name']}** now: its instructions apply from your next message."
+    except Exception:
+        log.warning("/project failed", exc_info=True)
+        return "Couldn't change this chat's project; try again in the Row-Bot app."
+
+
 def cmd_reasoning(channel_name: str, arg: str = "", *, thread_id: str | None = None) -> str:
     """Handle exact per-thread, per-model reasoning controls."""
     if not thread_id:
@@ -397,14 +496,6 @@ def cmd_goal(channel_name: str, arg: str = "", *, thread_id: str | None = None) 
 
 
 def cmd_help(channel_name: str) -> str:
-    """Handle ``/help`` — list available commands."""
-    lines = ["**Available Commands:**"]
-    for cmd in COMMANDS:
-        lines.append(f"• `{cmd.name}` — {cmd.description}")
-    return "\n".join(lines)
-
-
-def _cmd_help_legacy(channel_name: str) -> str:
     """Handle ``/help`` by listing channel-safe commands."""
     lines = ["**Available Commands:**"]
     for cmd in COMMANDS:
@@ -418,8 +509,6 @@ def _cmd_help_legacy(channel_name: str) -> str:
     lines.append("- `/skillreset` also works where hyphenated bot commands are not supported")
     return "\n".join(lines)
 
-
-cmd_help = _cmd_help_legacy
 
 
 def cmd_tools(channel_name: str) -> str:
@@ -556,6 +645,9 @@ def dispatch(
 
     if cmd in INCOGNITO_COMMAND_TOKENS:
         return cmd_incognito(channel_name, arg, thread_id=thread_id)
+
+    if cmd in PROJECT_COMMAND_TOKENS:
+        return cmd_project(channel_name, arg, thread_id=thread_id)
 
     handler = _HANDLER_MAP.get(cmd)
     if handler is None:

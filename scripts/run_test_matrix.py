@@ -258,9 +258,10 @@ def _specs(*names: str) -> tuple[str, ...]:
 
 def _browser(name: str, *playwright_args: str, engine: str = "chromium") -> CommandSpec:
     # Needs a local browser: Playwright's own (CI) or, for Chromium, an installed
-    # channel named by ROW_BOT_BROWSER_CHANNEL (msedge on the maintainer's machine).
+    # channel named by ROW_BOT_BROWSER_CHANNEL (msedge on the maintainer's machine). A CI step sets
+    # ROW_BOT_BROWSER_TIMEOUT inside its own time limit, so the run stops itself and says what was running.
     return _cmd(name, "uv", "run", "python", "tests/browser/client_workspace/run_browser.py", "--engine", engine,
-                "--timeout", "7200", "--", *playwright_args, env=TEST_ENV)
+                "--timeout", os.environ.get("ROW_BOT_BROWSER_TIMEOUT", "7200"), "--", *playwright_args, env=TEST_ENV)
 
 
 def _browser_smoke(specs: tuple[str, ...]) -> CommandSpec:
@@ -326,8 +327,11 @@ COMMANDS: dict[str, CommandSpec] = {
     "client-foundation": _cmd("client-foundation", "python", "scripts/run_client_checks.py", env=TEST_ENV),
     # The PR pass: every deterministic app test once, coverage recorded but not
     # gated. CI splits it by file with ROW_BOT_TEST_SHARD=k/N (tests/conftest.py).
+    # Each test's time is kept beside the coverage (and the slowest named in the log), so a shard creeping
+    # towards its job's limit shows which tests grew.
     "python": _pytest(
         "python", *APP_LANES, *PARALLEL, "--cov=src/row_bot", "--cov-report=xml:.tmp/coverage/python.xml",
+        "--junitxml=.tmp/coverage/python-tests.xml", "--durations=25",
         marker=f"not slow and {DETERMINISTIC}", env=COVERAGE_ENV,
     ),
     # The nightly pass: the same lanes with the slow tests, split the same way.
