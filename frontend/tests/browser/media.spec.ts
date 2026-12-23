@@ -64,8 +64,13 @@ for (const width of [1280, 390])
     await expect(
       page.getByText('Synthetic tools and media are ready.', { exact: true }),
     ).toBeVisible();
-    await releaseProducer(page, (await fixtureState(page)).calls.at(-1)!);
     const log = page.getByRole('log', { name: 'Conversation', exact: true });
+    // The streamed answer's message, marked: once saved it must be the same
+    // element, or the video in it would start again (Option A, live_row_id).
+    const streamed = log.locator('article[data-row-id^="assistant:live:"]');
+    await expect(streamed).toHaveCount(1);
+    await streamed.evaluate((each) => each.setAttribute('data-streamed', ''));
+    await releaseProducer(page, (await fixtureState(page)).calls.at(-1)!);
     const grid = log.locator('.message-media-grid');
     await expect(
       grid.getByText('Loading generated result…', { exact: true }),
@@ -85,6 +90,12 @@ for (const width of [1280, 390])
       grid.getByRole('img', { name: 'Generated result', exact: true }),
     ).toBeVisible();
     expect(Math.abs((await height()) - waiting)).toBeLessThan(1);
+    const saved = log.locator('article[data-streamed]');
+    await expect(saved).toHaveAttribute(
+      'data-row-id',
+      /^assistant:checkpoint:/,
+    );
+    await expect(saved).toContainText('Synthetic tools and media are ready.');
   });
 
 for (const width of [1280, 390])

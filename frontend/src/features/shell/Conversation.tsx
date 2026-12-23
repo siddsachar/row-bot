@@ -190,6 +190,7 @@ import {
   keepUnchanged,
   liveMedia,
   liveTurn,
+  messageKeys,
   settleFinishedSteps,
   withoutSavedAbove,
   turnBegins,
@@ -3670,6 +3671,7 @@ export default function Conversation({
   // Which part a message stands in goes by its place, not its own ID: one
   // whose ID changes (a live one once saved) keeps its place in the chat.
   const earlierEnd = lastOf(shown.items, earlierIds);
+  const keys = useMemo(() => messageKeys(shown.items), [shown.items]);
   const olderEnd = Math.max(earlierEnd, lastOf(shown.items, olderIds));
   const earlierMessages = useMemo(
     () =>
@@ -3677,7 +3679,7 @@ export default function Conversation({
       shown.items.map((item, index) =>
         index <= earlierEnd ? (
           <TranscriptMessage
-            key={`${id}:${item.row.id}`}
+            key={`${id}:${keys[index]}`}
             row={item.row}
             conversationId={id}
             traces={item.traces}
@@ -3703,6 +3705,7 @@ export default function Conversation({
       editAndResend,
       forkFromHere,
       id,
+      keys,
       phone,
       recoverTurn,
       shown,
@@ -3717,7 +3720,7 @@ export default function Conversation({
       shown.items.map((item, index) =>
         index <= earlierEnd || index <= olderEnd !== older ? null : (
           <TranscriptMessage
-            key={`${id}:${item.row.id}`}
+            key={`${id}:${keys[index]}`}
             row={item.row}
             conversationId={id}
             traces={item.traces}
@@ -3767,6 +3770,7 @@ export default function Conversation({
     forkFromHere,
     heldTurn,
     id,
+    keys,
     lastAssistant,
     lastOwn,
     olderEnd,
