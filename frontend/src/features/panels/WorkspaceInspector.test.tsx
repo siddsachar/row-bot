@@ -411,7 +411,8 @@ describe('Developer inspector', () => {
       screen.getByRole('button', { name: 'Branch fixture. Open Git' }),
     ).toBeInTheDocument();
     expect(strip).toHaveTextContent('1003 changed');
-    expect(strip).toHaveTextContent('Local');
+    // Where commands run, in the place word its popover uses.
+    expect(strip).toHaveTextContent('This computer');
     expect(screen.getByRole('tab', { name: /^Changes/ })).toHaveAttribute(
       'aria-selected',
       'true',
@@ -512,7 +513,7 @@ describe('Developer inspector', () => {
     const strip = await screen.findByRole('group', {
       name: 'Repository status',
     });
-    expect(strip).toHaveTextContent('Local');
+    expect(strip).toHaveTextContent('This computer');
     await user.click(screen.getByRole('tab', { name: /^Changes/ }));
     expect(screen.queryByText('Saved container changes block')).toBeNull();
     await user.click(screen.getByRole('button', { name: 'Safety boundaries' }));

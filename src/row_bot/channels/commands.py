@@ -496,14 +496,6 @@ def cmd_goal(channel_name: str, arg: str = "", *, thread_id: str | None = None) 
 
 
 def cmd_help(channel_name: str) -> str:
-    """Handle ``/help`` — list available commands."""
-    lines = ["**Available Commands:**"]
-    for cmd in COMMANDS:
-        lines.append(f"• `{cmd.name}` — {cmd.description}")
-    return "\n".join(lines)
-
-
-def _cmd_help_legacy(channel_name: str) -> str:
     """Handle ``/help`` by listing channel-safe commands."""
     lines = ["**Available Commands:**"]
     for cmd in COMMANDS:
@@ -517,8 +509,6 @@ def _cmd_help_legacy(channel_name: str) -> str:
     lines.append("- `/skillreset` also works where hyphenated bot commands are not supported")
     return "\n".join(lines)
 
-
-cmd_help = _cmd_help_legacy
 
 
 def cmd_tools(channel_name: str) -> str:

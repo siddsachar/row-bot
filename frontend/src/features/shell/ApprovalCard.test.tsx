@@ -1107,8 +1107,8 @@ it('keeps the details read-only on a wide layout, where the card stays in view',
 
 const change = {
   label: 'Dream Cycle',
-  where: 'Settings › Preferences › Dream Cycle',
-  href: '/settings/preferences#dream-cycle',
+  where: 'Settings › Memory › Dream Cycle',
+  href: '/settings/knowledge#dream-cycle',
   before: '1:00–5:00',
   after: '2:00–6:00',
 };
@@ -1129,7 +1129,7 @@ it('asks about a setting change in words: what it is, what it becomes, and where
   expect(card).toHaveTextContent('1:00–5:00 → 2:00–6:00');
   expect(
     within(card).getByRole('link', { name: 'Show in Settings' }),
-  ).toHaveAttribute('href', '/app-v2/settings/preferences#dream-cycle');
+  ).toHaveAttribute('href', '/app-v2/settings/knowledge#dream-cycle');
   await waitFor(() =>
     expect(within(card).getByRole('button', { name: 'Change' })).toBeEnabled(),
   );

@@ -1777,10 +1777,10 @@ export function WorkspaceInspector(props: WorkspaceInspectorProps) {
           title={
             inContainer
               ? `Network in the container: ${humanizeToken(policy.sandbox_network)}${networkNote ? ', off for now' : ''}`
-              : 'Commands run on this computer'
+              : `Commands run ${place.on}`
           }
         >
-          {policy.execution_mode === 'docker' ? 'Container' : 'Local'}
+          {policy.execution_mode === 'docker' ? 'Container' : place.label}
           {policy.execution_mode === 'docker'
             ? ` · network ${sandboxNetwork}`
             : ''}
