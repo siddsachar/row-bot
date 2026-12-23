@@ -27,6 +27,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
 from row_bot.data_paths import get_row_bot_data_dir
+from row_bot import project_memory
 from row_bot.prompts import EXTRACTION_PROMPT
 
 logger = logging.getLogger(__name__)
@@ -652,7 +653,10 @@ def _entry_properties(entry: dict, source: str, source_context: dict | None) -> 
     else:
         nested_context.setdefault("kind", "thread")
     if source_context:
-        nested_context.update({k: v for k, v in source_context.items() if v is not None})
+        nested_context.update({k: v for k, v in source_context.items()
+                               if v is not None and k != project_memory.KEY})
+        if source_context.get(project_memory.KEY):
+            project_memory.tag(props, source_context[project_memory.KEY], entry.get("subject", ""))
         if source_context.get("thread_id"):
             props.setdefault("source_thread_id", source_context["thread_id"])
         if source_context.get("thread_name"):
@@ -1476,6 +1480,8 @@ def _read_conversations(
                             source_context={
                                 "thread_id": tid,
                                 "thread_name": name,
+                                # A project's chat: what is learned there is that project's (P5).
+                                "chat_project_id": project_memory.chat_project(tid) or None,
                             },
                             dated=dated,
                         )
