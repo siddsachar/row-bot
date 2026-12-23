@@ -154,6 +154,95 @@ test('Phase 4 workflow create and edit retain saved fields without starting a ru
   await screenshot(page, info, 'workflow-saved');
 });
 
+test('Say to run: a phrase set in the workflow editor is listed in Settings › Voice with a pencil back', async ({
+  page,
+}, info) => {
+  // Desktop and tablet: a phone gives a phrase from the workflow's sheet.
+  test.skip(
+    info.project.use.viewport!.width < 768,
+    'The editor is the computer’s',
+  );
+  await seed(page, 'tasks', 'empty');
+  await page.goto('/app-v2/?tab=workflows');
+  await page.getByRole('button', { name: 'New workflow', exact: true }).click();
+  const editor = page.getByRole('form', { name: 'Create task', exact: true });
+  const name = 'Daily standup';
+  await editor.getByRole('textbox', { name: 'Name', exact: true }).fill(name);
+  await editor
+    .getByRole('textbox', { name: 'Message 1', exact: true })
+    .fill('Summarize synthetic sample only');
+  const field = editor.getByRole('textbox', {
+    name: 'Say to run',
+    exact: true,
+  });
+  // A phrase Talk keeps for itself is refused on save (422), and the words stay.
+  // Its reason phrase depends on the server's Python ("Unprocessable Content" from 3.13).
+  for (const phrase of ['Unprocessable Content', 'Unprocessable Entity'])
+    test.info().annotations.push({
+      type: 'expected-console-error',
+      description: JSON.stringify({
+        owner: 'say-to-run',
+        fixture: 'a Say to run phrase Talk keeps for End voice',
+        signature: `Failed to load resource: the server responded with a status of 422 (${phrase})`,
+        count: 1,
+        upTo: true,
+      }),
+    });
+  await field.fill('end voice');
+  await editor
+    .getByRole('button', { name: 'Save workflow', exact: true })
+    .click();
+  await expect(editor.getByRole('alert')).toContainText(
+    'Talk keeps that phrase for End voice.',
+  );
+  await field.fill('daily standup, standup');
+  await field.scrollIntoViewIfNeeded();
+  for (const appearance of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: appearance });
+    await assertNoOverflow(page);
+    await screenshot(page, info, `say-to-run-editor-${appearance}`);
+    await accessibility(page, info, `say-to-run-editor-${appearance}`);
+  }
+  await editor
+    .getByRole('button', { name: 'Save workflow', exact: true })
+    .click();
+  await expect(
+    page.getByRole('heading', { name: 'Workflows', exact: true }),
+  ).toBeVisible();
+
+  await page.goto('/app-v2/settings/voice');
+  const group = page.getByRole('region', { name: 'Say to run', exact: true });
+  await expect(group).toContainText('“daily standup”');
+  await expect(group).toContainText('“standup”');
+  await expect(group).toContainText('Starts Daily standup');
+  await expect(group).toContainText('Talk only');
+  await group.scrollIntoViewIfNeeded();
+  for (const appearance of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: appearance });
+    await assertNoOverflow(page);
+    await screenshot(page, info, `say-to-run-voice-list-${appearance}`);
+    await accessibility(page, info, `say-to-run-voice-list-${appearance}`);
+  }
+  // The pencil opens the workflow's editor, where its phrases are.
+  await group
+    .getByRole('button', { name: `Edit ${name}`, exact: true })
+    .first()
+    .click();
+  const edit = page.getByRole('form', { name: 'Edit task', exact: true });
+  await expect(
+    edit.getByRole('textbox', { name: 'Say to run', exact: true }),
+  ).toHaveValue('daily standup, standup');
+  await edit.getByRole('button', { name: 'Cancel', exact: true }).click();
+  // Leave nothing behind for the specs after this one.
+  await searchWorkflows(page, name);
+  await chooseWorkflowAction(page, name, 'Delete workflow');
+  await page
+    .getByRole('alertdialog')
+    .getByRole('button', { name: 'Delete workflow', exact: true })
+    .click();
+  await expect(workflowCards(page).filter({ hasText: name })).toHaveCount(0);
+});
+
 test('Phase 4 workflow settings save in one reviewed step and preserve saved configuration', async ({
   page,
 }, info) => {

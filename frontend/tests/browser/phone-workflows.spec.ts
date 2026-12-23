@@ -166,6 +166,52 @@ for (const phone of PHONES)
       await expect(composer(page)).toBeVisible();
     });
 
+    test('gives a workflow a Say to run phrase from its sheet', async ({
+      page,
+    }, info) => {
+      await openHome(page);
+      await tapPath(page, [
+        workflowsTab(page),
+        rowButton(page, 'Morning Brief'),
+      ]);
+      const opened = sheet(page, 'Morning Brief');
+      const field = opened.getByRole('textbox', {
+        name: 'Say to run',
+        exact: true,
+      });
+      await field.fill('morning brief');
+      const save = opened.getByRole('button', {
+        name: 'Save Say to run',
+        exact: true,
+      });
+      await save.tap();
+      await expect(save).toHaveCount(0);
+      await expect(field).toHaveValue('morning brief');
+      await field.scrollIntoViewIfNeeded();
+      for (const appearance of ['light', 'dark'] as const) {
+        await page.emulateMedia({ colorScheme: appearance });
+        await assertNoOverflow(page);
+        await screenshot(page, info, `phone-say-to-run-${width}-${appearance}`);
+        await accessibility(
+          page,
+          info,
+          `phone-say-to-run-${width}-${appearance}`,
+        );
+      }
+      // Saved on the server: the sheet reads it back when opened again.
+      await openHome(page);
+      await tapPath(page, [
+        workflowsTab(page),
+        rowButton(page, 'Morning Brief'),
+      ]);
+      await expect(
+        sheet(page, 'Morning Brief').getByRole('textbox', {
+          name: 'Say to run',
+          exact: true,
+        }),
+      ).toHaveValue('morning brief');
+    });
+
     test('runs a workflow now in three taps, through its review', async ({
       page,
     }) => {
@@ -202,7 +248,7 @@ for (const phone of PHONES)
       expect(await tapPath(page, [off])).toBe(1);
       await expect(off).toBeChecked();
       await expect(sheet(page, 'Weekly Tidy-up')).toHaveCount(0);
-      await page.reload();
+      await openHome(page);
       await expect(
         row(page, 'Weekly Tidy-up').getByRole('switch'),
       ).toBeChecked();
