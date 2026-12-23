@@ -188,6 +188,9 @@ class FakeDesktop:
     installed: dict[str, str] = field(default_factory=dict)
     # The Start menu's shortcuts: (the name it shows, the path the shortcut starts).
     start_menu: list[tuple[str, str]] = field(default_factory=list)
+    # The program files that exist (None: every .exe path does), and each process's program file.
+    programs: set[str] | None = None
+    process_paths: dict[int, str] = field(default_factory=dict)
     permission_denied: bool = False
     # Windows keeps another window in front (a locked screen): no window comes forward, no input is sent.
     foreground_refused: bool = False
@@ -470,6 +473,12 @@ class FakeDesktop:
 
     def start_menu_apps(self) -> list[tuple[str, str]]:
         return list(self.start_menu)
+
+    def program_exists(self, path: str) -> bool:
+        return path.casefold().endswith(".exe") if self.programs is None else path in self.programs
+
+    def process_path(self, pid: int) -> str:
+        return self.process_paths.get(pid, "")
 
     def default_browser(self) -> str:
         return self.browser

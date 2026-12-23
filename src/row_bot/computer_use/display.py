@@ -974,6 +974,42 @@ _LNK_HEADER = b"\x4c\x00\x00\x00\x01\x14\x02\x00\x00\x00\x00\x00\xc0\x00\x00\x00
 _ENVIRONMENT_BLOCK = 0xA0000001
 
 
+def program_exists(path: str) -> bool:
+    """Whether *path* is a program file (.exe) on this computer. Never raises."""
+
+    try:
+        return str(path).casefold().endswith(".exe") and Path(path).is_file()
+    except (OSError, ValueError):
+        return False
+
+
+def process_path(pid: int) -> str:
+    """The full path of process *pid*'s program file; "" when it can't be told (and off Windows). Never raises."""
+
+    if sys.platform != "win32" or pid <= 0:
+        return ""
+    import ctypes
+    from ctypes import wintypes
+
+    try:
+        kernel32 = ctypes.WinDLL("kernel32")
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        kernel32.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR,
+                                                        ctypes.POINTER(wintypes.DWORD)]
+        process = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not process:
+            return ""
+        path, length = ctypes.create_unicode_buffer(1024), wintypes.DWORD(1024)
+        try:
+            return path.value if kernel32.QueryFullProcessImageNameW(process, 0, path, ctypes.byref(length)) else ""
+        finally:
+            kernel32.CloseHandle(process)
+    except (AttributeError, OSError, ValueError):
+        return ""
+
+
 def start_menu_apps() -> list[tuple[str, str]]:
     """Windows: the Start menu's shortcuts, everyone's and the person's own, as (the name it shows, the path its
     shortcut starts); [] off Windows. A shortcut that can't be read is left out; this never raises."""

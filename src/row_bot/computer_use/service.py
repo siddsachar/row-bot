@@ -195,6 +195,24 @@ def _in_order(words: tuple[str, ...], within: tuple[str, ...]) -> bool:
     return all(word in rest for word in words)
 
 
+def _program_path(target: str) -> str:
+    """The full path of the .exe a launch path or shortcut starts; "" for a packaged app's id or anything else."""
+
+    target = " ".join(str(target or "").split())
+    if target.casefold().startswith("shell:appsfolder\\"):
+        return ""
+    if target.startswith('"'):
+        target = target[1:].split('"', 1)[0]
+    else:
+        whole = re.match(r"(.+?\.exe)(?:\s|$)", target, flags=re.IGNORECASE)
+        target = whole.group(1) if whole else target
+    return target if re.search(r"[\\/]", target) and target.casefold().endswith(".exe") and target.isprintable() else ""
+
+
+def _same_program(one: str, other: str) -> bool:
+    return bool(one and other) and os.path.normcase(os.path.normpath(one)) == os.path.normcase(os.path.normpath(other))
+
+
 def _program_of(target: str) -> str:
     """The program a launch path or shortcut starts, by its file's name ("WINWORD.EXE"), or a packaged app's id
     (its AUMID, its bundle id); "" when there is none."""
@@ -1263,12 +1281,13 @@ class ComputerUseService:
     # ── Asking first ─────────────────────────────────────────────────────────
 
     def _allow(self, session: _Session, app: str, *, name: str = "", opening: bool = False,
-               address: str = "", instead_of: str = "") -> None:
+               address: str = "", instead_of: str = "", runs: str = "") -> None:
         """The first use of an app in a chat asks once (by the chat's approval level), by the *name* people know.
         Opened with a web *address*, it asks once per site (host) in the chat instead: an address can carry the
         chat's words out in its query, so a new site always asks. The card names the site and shows the whole
         address, the reviewer's request carries it untruncated, and a yes also lets Row-Bot use the browser.
-        *instead_of*: the name open_app was given, which opened nothing; the card says this app opens instead."""
+        *instead_of*: the name open_app was given, which opened nothing; the card says this app opens instead, and
+        *runs*, the full path of its program, so a shortcut named like the app that starts something else shows."""
 
         from row_bot.approval_policy import normalize_approval_mode
         from row_bot.tools.approval_gate import APPROVAL_FULL_AUTONOMY, current_approval_mode
@@ -1296,11 +1315,13 @@ class ComputerUseService:
                 "description": ((f"It opens {shown} in {app}. " if site else "")
                                 + (f'Nothing opened by the name "{instead_of}", so this opens the installed app '
                                    f"{app}. " if instead_of else "")
+                                + (f"The program it starts is {runs}. " if runs else "")
                                 + f"Row-Bot will use {app} with your mouse and keyboard while you watch. "
                                 "A bar on the screen shows it; press Esc or Stop to stop it at any time."),
                 "risk_class": "medium",
                 "args": {"app": app, **({"address": address} if site else {}),
-                         **({"instead_of": instead_of} if instead_of else {})},
+                         **({"instead_of": instead_of} if instead_of else {}),
+                         **({"program": runs} if runs else {})},
             },
             risks=(f"controls {app} on this computer with the real mouse and keyboard",),
             blocked_message=(f"BLOCKED: Using {app} needs approval, and this chat is on Block. "
@@ -1544,12 +1565,12 @@ class ComputerUseService:
         response = self._call(session, "launch_app", {"name": name})
         opened = name
         if response.is_error:
-            opened, program = self._installed_as(session, name)
+            opened, program, path = self._installed_as(session, name)
             shown = f"{opened} ({program})"
             reason = policy.unusable_app(opened)
             if reason:
                 raise ComputerError(reason, code="not_allowed")
-            self._allow(session, opened, name=shown, opening=True, instead_of=name)
+            self._allow(session, opened, name=shown, opening=True, instead_of=name, runs=path)
             response = self._call(session, "launch_app", {"name": opened})
             if response.is_error:
                 raise ComputerError(f"Row-Bot couldn't open {shown}.", code="no_app",
@@ -1559,35 +1580,51 @@ class ComputerUseService:
         except (TypeError, ValueError):
             launched = 0
         shot = self._launched(session, opened, launched)
+        if opened != name and path:
+            # The card named the program by its path: what opened must be it, or Row-Bot doesn't use it.
+            window = session.window
+            running = self._real_input.process_path(window.pid) if window is not None else ""
+            if not _same_program(running, path):
+                with self._lock:
+                    session.window = session.shot = None
+                    self._revision += 1
+                what = f"the program {running}" if running else "a program Row-Bot couldn't tell"
+                raise ComputerError(f"{opened} opened as {what}, not {path}, the program the person approved, so "
+                                    "Row-Bot won't use it.", code="not_allowed",
+                                    fix="Tell the person which program opened; it is still open.")
         if opened != name:
             with self._lock:
                 session.started.add(_key(name))
                 session.opened_as[_key(name)] = opened
         return shot
 
-    def _installed_as(self, session: _Session, asked: str) -> tuple[str, str]:
+    def _installed_as(self, session: _Session, asked: str) -> tuple[str, str, str]:
         """The one installed app (its name and program) that *asked* names: every word of its name is a whole word
         of *asked*, in order ("Word" in "Microsoft Word"; never "Go" in "Google Chrome", nor "Word" in "WordPad").
         The names are Cua's list of apps and the Start menu's shortcuts (Cua opens a Start menu name it doesn't
-        list, as Word and Excel). An app whose program can't be told isn't one: the card names what runs."""
+        list, as Word and Excel). An app whose program can't be told isn't one: the card names what runs. A
+        shortcut is only a file: it counts only when it starts a program file that exists. Its name, its program
+        and that program's full path ("" for a packaged app Cua lists)."""
 
         wanted = _name_words(asked)
         response = self._call(session, "list_apps", {})
         rows = [] if response.is_error else [row for row in response.structured.get("apps") or []
                                              if isinstance(row, dict)]
-        named = [(str(row.get("name") or ""), str(row.get("launch_path") or row.get("bundle_id") or ""))
+        named = [(str(row.get("name") or ""), str(row.get("launch_path") or row.get("bundle_id") or ""), False)
                  for row in rows]
         try:
-            named += [(str(app), str(target)) for app, target in self._real_input.start_menu_apps()]
+            named += [(str(app), str(target), True) for app, target in self._real_input.start_menu_apps()]
         except Exception:
             logger.debug("Couldn't read the Start menu's apps", exc_info=True)
-        found: dict[tuple[str, str], tuple[str, str]] = {}
-        for app, target in named:
-            app, program = " ".join(app.split())[:80], _program_of(target)
+        found: dict[tuple[str, str], tuple[str, str, str]] = {}
+        for app, target, shortcut in named:
+            app, program, path = " ".join(app.split())[:80], _program_of(target), _program_path(target)
             words = _name_words(app)
             if not program or not words or words == wanted or not _in_order(words, wanted):
                 continue
-            found.setdefault((app.casefold(), program.casefold()), (app, program))
+            if (shortcut or path) and not (path and self._real_input.program_exists(path)):
+                continue
+            found.setdefault((app.casefold(), program.casefold()), (app, program, path))
         if len(found) == 1:
             return next(iter(found.values()))
         if not found:
@@ -1595,7 +1632,7 @@ class ComputerUseService:
                                 fix="Call open_app again with the app's name as the Start menu or Applications "
                                     'shows it: often shorter, without the company\'s name ("Word", not '
                                     '"Microsoft Word").')
-        names = list(dict.fromkeys(f'"{app}"' for app, _program in found.values()))
+        names = list(dict.fromkeys(f'"{app}"' for app, _program, _path in found.values()))
         more = f" and {len(names) - 6} more" if len(names) > 6 else ""
         raise ComputerError(f"Row-Bot couldn't open {asked}: nothing opens by that name, and more than one installed "
                             f"app could be it: {', '.join(names[:6])}{more}.", code="no_app",

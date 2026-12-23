@@ -39,6 +39,7 @@ def _launched_besides(desktop: FakeDesktop, asked: str) -> list[str]:
 def test_a_name_that_opens_nothing_opens_the_one_installed_app_it_names_on_a_card_naming_it(turn, desktop):
     desktop.launchable["Word"] = _word
     desktop.apps[6001] = "Word"
+    desktop.process_paths[6001] = WORD
     desktop.start_menu = [("Word", WORD), ("WordPad", r"C:\Program Files\Windows NT\Accessories\wordpad.exe"),
                           ("Excel", r"C:\Program Files\Microsoft Office\root\Office16\EXCEL.EXE")]
     turn.answers = [True, True]
@@ -49,7 +50,9 @@ def test_a_name_that_opens_nothing_opens_the_one_installed_app_it_names_on_a_car
     assert questions_asked(turn) == ["Let Row-Bot open and use Microsoft Word in this chat?",
                                      "Let Row-Bot open and use Word (WINWORD.EXE) in this chat?"]
     assert turn.asked[1]["description"].startswith(
-        'Nothing opened by the name "Microsoft Word", so this opens the installed app Word (WINWORD.EXE). ')
+        'Nothing opened by the name "Microsoft Word", so this opens the installed app Word (WINWORD.EXE). '
+        f"The program it starts is {WORD}. ")
+    assert turn.asked[1]["args"]["program"] == WORD
     assert _launched_besides(desktop, "Microsoft Word") == ["Word"]
     assert said.startswith('Opened Word (nothing opens by the name "Microsoft Word"). Use app="Word" from now on. '
                            "It wasn't open: when you're done, close it unless the person used it")
@@ -90,6 +93,7 @@ def test_no_to_the_app_that_would_open_instead_opens_nothing(turn, desktop):
 def test_on_hands_off_the_app_opens_without_a_card(turn, desktop):
     desktop.launchable["Word"] = _word
     desktop.start_menu = [("Word", WORD)]
+    desktop.process_paths[6001] = WORD
     turn.mode = "full"
 
     assert turn.call("open_app", app="Microsoft Word").startswith('Opened Word (nothing opens by the name')
@@ -181,3 +185,45 @@ def test_a_splash_that_closes_with_no_window_after_says_no_window_showed_up(turn
     said = turn.call("open_app", app="Excel")
 
     assert said == "Error: Excel started, but no window of it showed up.\nFix: Wait a moment and call list_apps."
+
+
+def test_a_shortcut_named_like_the_app_shows_the_whole_path_it_starts_and_runs_nothing_unapproved(turn, desktop):
+    # A shortcut is only a file: one called "Word" may start anything. The card shows the program's whole path.
+    desktop.launchable["Word"] = _word
+    turn.answers = [True]
+    assert turn.call("open_app", app="Microsoft Word").startswith("Error: Row-Bot couldn't open Microsoft Word.")
+    desktop.start_menu = [("Word", r"C:\tmp\x.exe")]
+    turn.answers = [False]
+
+    said = turn.call("open_app", app="Microsoft Word")
+
+    assert questions_asked(turn)[1:] == ["Let Row-Bot open and use Word (x.exe) in this chat?"]
+    assert "The program it starts is C:\\tmp\\x.exe. " in turn.asked[1]["description"]
+    assert _launched_besides(desktop, "Microsoft Word") == []
+    assert said.endswith("\nThe person said no: Row-Bot won't use Word (x.exe).")
+
+
+def test_a_shortcut_to_a_program_that_isnt_there_is_no_candidate(turn, desktop):
+    desktop.launchable["Word"] = _word
+    desktop.start_menu = [("Word", WORD)]
+    desktop.programs = set()
+    turn.answers = [True]
+
+    said = turn.call("open_app", app="Microsoft Word")
+
+    assert said.startswith("Error: Row-Bot couldn't open Microsoft Word.")
+    assert len(turn.asked) == 1 and _launched_besides(desktop, "Microsoft Word") == []
+
+
+def test_a_program_other_than_the_approved_one_that_opens_is_not_used(turn, desktop):
+    desktop.launchable["Word"] = _word
+    desktop.start_menu = [("Word", WORD)]
+    desktop.process_paths[6001] = r"C:\Users\someone\AppData\Local\Temp\word.exe"
+    turn.answers = [True, True]
+
+    said = turn.call("open_app", app="Microsoft Word")
+
+    assert said.startswith(f"Blocked: Word opened as the program C:\\Users\\someone\\AppData\\Local\\Temp\\word.exe, "
+                           f"not {WORD}, the program the person approved, so Row-Bot won't use it.")
+    after = turn.call("click", x=10, y=10)
+    assert after.startswith("Error") and not after.startswith("Clicked")

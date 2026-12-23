@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import sys
 import threading
 
@@ -234,3 +235,17 @@ def test_the_start_menu_apps_are_everyones_and_the_persons_shortcuts_and_none_of
 
     monkeypatch.setattr(display.sys, "platform", "linux")
     assert display.start_menu_apps() == []
+
+
+def test_a_programs_path_and_whether_a_program_file_exists(tmp_path):
+    not_a_program = tmp_path / "notes.txt"
+    not_a_program.write_text("x", encoding="utf-8")
+    assert display.program_exists(str(not_a_program)) is False
+    assert display.program_exists(str(tmp_path / "missing.exe")) is False
+    assert display.process_path(0) == "" and display.process_path(-5) == ""
+    if sys.platform == "win32":
+        assert display.program_exists(sys.executable) is True
+        own = display.process_path(os.getpid())  # A venv's python.exe may hand over to the base interpreter.
+        assert own.casefold().endswith("python.exe") and display.program_exists(own)
+    else:
+        assert display.process_path(os.getpid()) == ""
