@@ -596,11 +596,13 @@ def _breadcrumb(elements: list[Any]) -> str:
         buttons.append((label, float(x), float(y) + float(height) / 2))
     current = next((found["name"] for label, *_ in buttons if (found := _REFRESH_CRUMB.match(label))), "")
     up = next((found["name"] for label, *_ in buttons if (found := _UP_CRUMB.match(label))), "")
-    drive = next(((found["drive"].upper(), x, y) for label, x, y in buttons
-                  if (found := _DRIVE_CRUMB.search(label))), None)
-    if not current or drive is None:
+    drives = [(found["drive"].upper(), x, y) for label, x, y in buttons if (found := _DRIVE_CRUMB.search(label))]
+    if not current or len(drives) != 1:  # No drive button, or more than one: ambiguous, so unread.
         return ""
+    drive = drives[0]
     row = sorted((x, label) for label, x, y in buttons if abs(y - drive[2]) <= 6 and x > drive[1])
+    if sum(label.casefold() == current.casefold() for _x, label in row) != 1:
+        return ""  # The folder's name more than once in the row (D:\\folder\\folder): which one is it in? Unread.
     crumbs: list[str] = []
     for _x, label in row:
         crumbs.append(label)

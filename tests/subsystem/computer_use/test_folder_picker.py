@@ -316,6 +316,11 @@ _REAL_CRUMBS = [_crumb("Up to 'cu-suite' (Alt + Up Arrow)", 80), _crumb("All loc
     # The row doesn't end at the folder its Refresh button names, or Up to names another: never guessed.
     ([c for c in _REAL_CRUMBS if "folder" not in c.label.casefold() or "Select" in c.label], "", "", "which folder"),
     ([_crumb("Up to 'Pictures' (Alt + Up Arrow)", 80), *_REAL_CRUMBS[1:]], "", "", "which folder"),
+    # Ambiguous breadcrumbs: no drive button, two of them, or the folder's name twice in the row.
+    ([c for c in _REAL_CRUMBS if "(D:)" not in c.label], "", "", "which folder"),
+    ([*_REAL_CRUMBS, _crumb("Backup (E:)", 440)], "", "", "which folder"),
+    ([_crumb("Up to 'folder' (Alt + Up Arrow)", 80), _crumb("DATA (D:)", 210), _crumb("\u200efolder", 280),
+      _crumb("\u200efolder", 350), _crumb("Refresh 'folder' (F5)", 760)], "", "", "which folder"),
 ])
 def test_the_folder_is_read_from_the_pickers_breadcrumb_buttons(crumbs, field, folder, unread):
     from types import SimpleNamespace
