@@ -992,6 +992,19 @@ export class HttpTransport implements ClientTransport {
   applyMigration(command: wire.MigrationApplyCommand, signal?: AbortSignal) {
     return wire.applyMigration(this.base, this.session(), command, signal);
   }
+  restoreMigrationKey(
+    commandId: string,
+    request: wire.MigrationKeyRestoreRequest,
+    signal?: AbortSignal,
+  ) {
+    return wire.restoreMigrationKey(
+      this.base,
+      this.session(),
+      commandId,
+      request,
+      signal,
+    );
+  }
   migrationReceipt(commandId: string, signal?: AbortSignal) {
     return wire.getMigrationReceipt(
       this.base,
