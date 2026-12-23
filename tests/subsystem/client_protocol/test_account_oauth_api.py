@@ -1026,7 +1026,8 @@ def test_with_several_google_accounts_a_sign_in_is_for_one_named_account_and_nev
 
     def grant(request):
         subject, address = who["now"]
-        answer = _google_grant(request).json()
+        who["n"] = who.get("n", 0) + 1
+        answer = {**_google_grant(request).json(), "access_token": f"grant-{who['n']}"}  # Each sign-in its own.
         answer["id_token"] = _id_token(sub=subject, email=address, email_verified=True)
         return httpx.Response(200, json=answer)
 
@@ -1046,14 +1047,14 @@ def test_with_several_google_accounts_a_sign_in_is_for_one_named_account_and_nev
     assert (page["login_hint"], page["prompt"]) == ("work@company.com", "consent")
     assert "drive" in page["scope"]
     assert (turned_on["phase"], turned_on["message"]) == ("completed", "Signed in as work@company.com.")
-    assert account_tokens.read("google:222")["token"] == "fixture-access"
-
     for refused, want in ((wrong, "work@company.com"), (swapped, "me@gmail.com")):
         assert refused["phase"] == "failed"
         assert refused["message"].startswith(f"You signed in as {'club@example.org' if refused is wrong else 'work@company.com'}, not {want}, so nothing changed.")
     assert default_page["login_hint"] == "me@gmail.com"  # Naming no account means the default while there are several.
     assert [item.address for item in google_accounts.listed()] == ["me@gmail.com", "work@company.com"]
+    # Both refusals kept every sign-in as it was: the default's, and work@'s from its own sign-in (the first).
     assert account_tokens.read("google")["token"] == "access-111"
+    assert account_tokens.read("google:222")["token"] == "grant-1"
     assert account_tokens.read("google:333") is None
 
 
