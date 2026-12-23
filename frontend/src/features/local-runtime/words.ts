@@ -82,6 +82,12 @@ export function factLine(
   return `${modelLabel(model)} · ${where}${reads} · ${size}`;
 }
 
+function shortEnough(fits: number | null | undefined): string {
+  return fits != null
+    ? ` with a path of ${fits} characters or fewer`
+    : ' with a shorter path';
+}
+
 /** The plain fix line for a refused or failed download. */
 export function failureWords(view: LocalModelRuntimeView): string | null {
   const failure = view.failure;
@@ -103,6 +109,10 @@ export function failureWords(view: LocalModelRuntimeView): string | null {
       return 'This computer can’t run a model here. Use a provider instead.';
     case 'busy':
       return 'Another download is running. Wait for it, or stop it first.';
+    case 'path_too_long_models':
+      return `Windows can’t start this program from your models folder: its path is too long. Choose a models folder${shortEnough(failure.fits_characters)}, such as C:\\RowBot, in Settings › Storage.`;
+    case 'path_too_long_data':
+      return `Windows can’t start this program from Row-Bot’s data folder: its path is too long. Move the data folder${shortEnough(failure.fits_characters)}, such as C:\\RowBot (set ROW_BOT_DATA_DIR to it).`;
     default:
       return 'The download didn’t finish. Press Download to try again.';
   }

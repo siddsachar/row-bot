@@ -212,3 +212,21 @@ def test_a_downloaded_model_is_checked_after_row_bots_own_ollama_model_leaves_th
     monkeypatch.setattr(server, "_chat_running", lambda: True)
     client_local_runtime._ready(models.CATALOG[0])
     assert order == ["started", "loaded", "checked"], "a chat being answered keeps its model"
+
+
+def test_a_models_folder_too_deep_for_windows_is_said_before_anything_downloads(computer, tmp_path, monkeypatch):
+    """Windows refuses a program path over 259 characters; the card says how short the folder must be."""
+    from row_bot import windows_start_paths
+
+    monkeypatch.setattr(windows_start_paths, "_WINDOWS", True)
+    monkeypatch.setenv("ROW_BOT_DOWNLOADS_DIR", str(tmp_path / ("m" * (230 - len(str(tmp_path)) - 1))))
+    model = models.get("qwen3.8-27b-q2")
+    build = builds.select_build(builds.WINDOWS_X64, builds.CUDA_13)
+
+    client_local_runtime.install_model(model.id, build.size + model.size + model.projector_size)
+    client_local_runtime.installer().wait(30)
+
+    view = client_local_runtime.snapshot()
+    assert view["state"] == "failed" and computer["asked"] == []
+    over = len(str(install.runtime_dir() / f".s-{build.id}" / "b" / build.executable)) - 259
+    assert view["failure"] == {"reason": "path_too_long_models", "fits_characters": 230 - over}

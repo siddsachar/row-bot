@@ -367,6 +367,19 @@ it('says plainly why a download did not start', () => {
   );
 });
 
+it('says how short a folder must be when Windows could not start the program from it', () => {
+  show(
+    localView({
+      state: 'failed',
+      failure: { reason: 'path_too_long_models', fits_characters: 172 },
+    }),
+  );
+
+  expect(screen.getByRole('alert')).toHaveTextContent(
+    'Windows can’t start this program from your models folder: its path is too long. Choose a models folder with a path of 172 characters or fewer, such as C:\\RowBot, in Settings › Storage.',
+  );
+});
+
 it('from a phone, never offers the download', () => {
   show(localView({ on_this_computer: false }));
 

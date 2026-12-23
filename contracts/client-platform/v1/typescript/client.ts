@@ -3502,6 +3502,7 @@ export type LocalModelDownload = {
 };
 export type LocalModelFailure = {
   "download_bytes"?: number | null;
+  "fits_characters"?: number | null;
   "free_bytes"?: number | null;
   "needed_bytes"?: number | null;
   "reason": string;
@@ -16907,6 +16908,7 @@ const wireDefs: Record<string, any> = {
 "additionalProperties": false,
 "properties": {
 "download_bytes": {"anyOf":[{"minimum":0,"type":"integer"},{"type":"null"}],"default":null,"title":"Download Bytes"},
+"fits_characters": {"anyOf":[{"maximum":32767,"minimum":0,"type":"integer"},{"type":"null"}],"default":null,"title":"Fits Characters"},
 "free_bytes": {"anyOf":[{"minimum":0,"type":"integer"},{"type":"null"}],"default":null,"title":"Free Bytes"},
 "needed_bytes": {"anyOf":[{"minimum":0,"type":"integer"},{"type":"null"}],"default":null,"title":"Needed Bytes"},
 "reason": {"maxLength":64,"title":"Reason","type":"string"},

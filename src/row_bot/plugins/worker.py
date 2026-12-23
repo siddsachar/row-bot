@@ -20,6 +20,7 @@ from uuid import uuid4
 from row_bot.plugins.api import PluginAPI, PluginTool
 from row_bot.plugins.worker_protocol import Peer, ProtocolError, unpack
 from row_bot.plugins.worker_ownership import WindowsJob as _WindowsJob
+from row_bot import windows_start_paths
 
 MAX_FRAME = 4 * 1024 * 1024
 CALL_TIMEOUT = 600.0  # A plugin may do real work (an export, a render); Stop still ends it (5.3.1 A5).
@@ -110,12 +111,12 @@ def _run_directory() -> Path:
 # Windows won't start a program whose path is longer than 259 characters (WinError 206), or in a working folder
 # longer than 258 (WinError 267), even with long paths turned on.
 _WINDOWS = os.name == "nt"
-_PROGRAM_LIMIT = 259
-_FOLDER_LIMIT = 258
-_RUN_NAME_LENGTH = 12
+_PROGRAM_LIMIT = windows_start_paths.PROGRAM_LIMIT
+_FOLDER_LIMIT = windows_start_paths.FOLDER_LIMIT
+_RUN_NAME_LENGTH = windows_start_paths.SHORT_NAME_LENGTH
 
 
-class WorkerPathTooLong(WorkerError):
+class WorkerPathTooLong(WorkerError, windows_start_paths.StartPathTooLong):
     """Windows can't start the worker from where it is. The words name lengths, never the paths."""
 
 
