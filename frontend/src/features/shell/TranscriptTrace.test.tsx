@@ -1404,3 +1404,46 @@ it('a saved step that still waits says what it waits for, as the live line does'
   );
   expect(screen.queryByText('Waiting for your approval')).toBeNull();
 });
+
+it('names who watched a video on your key and about what it cost, on the step itself (W4, D5)', () => {
+  const watched = (call_id: string, safe_summary: string) =>
+    command({
+      call_id,
+      canonical_name: 'Watch Video',
+      safe_input: '{"video": "clip.mp4", "question": "What is pressed?"}',
+      safe_summary,
+    })[0].items[0];
+  render(
+    <TranscriptTrace
+      conversation="conversation-w4"
+      groups={[
+        {
+          ...command({})[0],
+          counts: { succeeded: 2 },
+          items: [
+            watched(
+              'call-astra',
+              'Astra watched clip.mp4 (2:14, 1920×1080, with sound): 3 reads, about $0.11, sent to OpenAI.\nAstra watched 0:10–0:40 (frames at 1 fps and sound) · about $0.06\nWhat it saw and heard: A blue button.',
+            ),
+            {
+              ...watched(
+                'call-frames',
+                'Watched clip.mp4 (2:14, 1920×1080, with sound) from 0:12 to 0:16 at 1 fps: 4 frames, shown next.',
+              ),
+              item_id: 'item-2',
+              call_order: 1,
+            },
+          ],
+        },
+      ]}
+    />,
+  );
+  openRow();
+
+  const [astra, frames] = screen
+    .getAllByText('Watched a video')
+    .map((verb) => verb.closest('li')!);
+  expect(within(astra).getByText('Astra · about $0.11')).toBeVisible();
+  // Row-Bot's own frames cost nothing and send nothing: no price on their row.
+  expect(frames.querySelector('summary')).not.toHaveTextContent(/\$/);
+});

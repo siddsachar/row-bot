@@ -474,6 +474,8 @@ class VisionService:
         self._model: str = str(saved.get("model") or "")
         self._camera_index: int = saved.get("camera_index", 0)
         self._enabled: bool = saved.get("enabled", True)
+        # How watch_video watches (5.6 W4): "frames" (Row-Bot's, on this computer) or a native route's id.
+        self._watch_route: str = str(saved.get("watch_route") or "frames")
         self._lock = threading.Lock()
         from row_bot.tool_outputs import ConversationSlots
 
@@ -512,11 +514,21 @@ class VisionService:
         self._enabled = value
         self._persist()
 
+    @property
+    def watch_route(self) -> str:
+        return self._watch_route
+
+    @watch_route.setter
+    def watch_route(self, value: str):
+        self._watch_route = str(value or "frames")
+        self._persist()
+
     def _persist(self):
         _save_settings({
             "model": self._model,
             "camera_index": self._camera_index,
             "enabled": self._enabled,
+            "watch_route": self._watch_route,
         })
 
     # ── Core methods ─────────────────────────────────────────────────────

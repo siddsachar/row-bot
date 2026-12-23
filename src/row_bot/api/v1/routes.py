@@ -10312,6 +10312,7 @@ def create_router(
                 selection_ref=body.selection_ref,
                 enabled=body.enabled,
                 camera_index=body.camera_index,
+                route=body.route,
                 validate=dispatch_validation(request, current),
             )
         except ValueError as exc:
