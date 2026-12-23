@@ -38,8 +38,11 @@ on:
 permissions:
   contents: read
 
+# One group per caller and build set: the nightly's Linux-package and weekly-installers calls (and a run started
+# by hand) never share one, where a third queued run would cancel the pending one. In a call, github.workflow is
+# the caller's name.
 concurrency:
-  group: installer-verify-${{ github.ref }}
+  group: installer-verify-${{ github.workflow }}-${{ github.ref }}-${{ inputs.windows }}-${{ inputs.linux }}-${{ inputs.macos }}
   cancel-in-progress: false
 
 env:
