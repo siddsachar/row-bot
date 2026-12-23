@@ -10,7 +10,9 @@ export default class StartedReporter implements Reporter {
   onTestBegin(test: TestCase) {
     const [, project, , ...titles] = test.titlePath();
     const where = `${path.relative(process.cwd(), test.location.file)}:${test.location.line}`;
-    process.stdout.write(`  start [${project}] › ${where} › ${titles.join(' › ')}\n`);
+    process.stdout.write(
+      `  start [${project}] › ${where} › ${titles.join(' › ')}\n`,
+    );
   }
 
   printsToStdio() {
