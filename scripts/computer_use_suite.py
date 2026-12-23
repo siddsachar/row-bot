@@ -60,6 +60,12 @@ def _parser() -> argparse.ArgumentParser:
                                                       "chrome,web,uac,wifi,browser. browser: the browser here is "
                                                       "a scratch one, not the person's own; without it the "
                                                       "browser tasks are skipped and no task may open a browser")
+    go.add_argument("--browser-exe", type=Path, default=None,
+                    help="A scratch browser (Playwright's own Chromium) the runner starts for each browser task, "
+                         "never the person's own; implies browser in --have")
+    go.add_argument("--browser-profile", type=Path, default=None,
+                    help="The scratch browser's own profile folder: new and empty, never signed in")
+    go.add_argument("--browser-name", default="Chromium", help="The scratch browser's name, as its windows say it")
     go.add_argument("--whatsapp-last", default="", help="T15: the words of the Suite test chat's last message")
     go.add_argument("--port", type=int, default=8231)
     owner = go.add_mutually_exclusive_group(required=True)
@@ -107,11 +113,17 @@ def main(argv: list[str] | None = None) -> int:
         if not args.model:
             raise SystemExit("--model is required")
         have = {part.strip() for part in args.have.split(",") if part.strip()}
+        if args.browser_exe is not None:
+            if args.browser_profile is None:
+                raise SystemExit("--browser-exe needs --browser-profile, a new folder of its own")
+            have.add("browser")
         plan = runner.Plan(build=runner.Build.at(args.build), data_dir=args.data_dir, suite=args.suite.resolve(),
                            out=args.out.resolve(), model=args.model, reasoning_effort=args.reasoning_effort,
                            base_url=args.base_url,
                            runs=args.runs, have=have, port=args.port, whatsapp_last=args.whatsapp_last,
-                           browser="Google Chrome" if "chrome" in have else "Microsoft Edge")
+                           browser=(args.browser_name if args.browser_exe is not None
+                                    else "Google Chrome" if "chrome" in have else "Microsoft Edge"),
+                           browser_exe=args.browser_exe, browser_profile=args.browser_profile)
         runner.run(plan, tasks.select(args.tasks), progress=lambda line: print(line, flush=True))
         print((plan.out / "table.md").read_text(encoding="utf-8"))
         return 0

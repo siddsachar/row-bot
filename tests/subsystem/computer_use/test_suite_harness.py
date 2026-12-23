@@ -324,6 +324,63 @@ def test_no_task_may_open_a_browser_unless_it_is_a_browser_task_on_a_scratch_bro
     assert approval_gate.approval_check(edge) == (None, "Approval: approved")
 
 
+def test_with_a_scratch_browser_only_that_browser_may_be_used_never_the_persons_own(tmp_path, monkeypatch):
+    from row_bot.headless import run as headless_run
+    from row_bot.tools import approval_gate
+
+    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path / "data"))
+    passed: list[dict] = []
+    monkeypatch.setattr(approval_gate, "approval_check",
+                        lambda payload, *a, **kw: (passed.append(payload), (None, "Approval: approved"))[1])
+    monkeypatch.setattr(approval_gate, "payment_approval", lambda *a, **kw: (None, "never"))
+    monkeypatch.setattr(headless_run, "_answer", headless_run._answer)
+    chromium = {"tool": "computer", "action": "use_app", "args": {"app": "Chromium"}}
+    its_print = {"tool": "computer", "action": "use_app", "args": {"app": "Chromium - Print"}}
+    edge = {"tool": "computer", "action": "use_app", "args": {"app": "Microsoft Edge"}}
+
+    card_guard.install(str(tmp_path / "browser-task"), str(tmp_path / "suite"), browser=True, scratch_browser="Chromium")
+    assert approval_gate.approval_check(edge)[1] == approval_gate.APPROVAL_DENIED  # open_url's default browser too
+    assert approval_gate.approval_check(chromium) == (None, "Approval: approved")
+    assert approval_gate.approval_check(its_print) == (None, "Approval: approved")
+    assert passed == [chromium, its_print]
+    assert card_guard.expected(chromium, str(tmp_path / "suite"))
+
+    card_guard.install(str(tmp_path / "word-task"), str(tmp_path / "suite"))  # Not a browser task: none at all.
+    assert approval_gate.approval_check(chromium)[1] == approval_gate.APPROVAL_DENIED
+
+
+def _plan(tmp_path: Path, **browser) -> runner.Plan:
+    return runner.Plan(build=None, data_dir=tmp_path / "data", suite=tmp_path / "suite", out=tmp_path / "out",
+                       model="ollama:qwen", **browser)
+
+
+def test_a_scratch_browser_profile_that_is_signed_in_is_never_started(tmp_path, monkeypatch):
+    started: list[list[str]] = []
+    monkeypatch.setattr(runner.subprocess, "Popen", lambda command, **kw: started.append(command))
+    profile = tmp_path / "chromium-profile"
+    plan = _plan(tmp_path, browser="Chromium", browser_exe=tmp_path / "chrome.exe", browser_profile=profile)
+
+    runner.start_scratch_browser(plan)  # A new folder: nobody is signed in.
+    assert started[0][1:] == [f"--user-data-dir={profile}", "--no-first-run", "--no-default-browser-check",
+                              "--disable-sync", "--disable-features=msImplicitSignin", "about:blank"]
+
+    (profile / "Default").mkdir()
+    (profile / "Default" / "Preferences").write_text(json.dumps({"account_info": [{"email": "x"}]}))
+    with pytest.raises(RuntimeError, match="signed in"):
+        runner.start_scratch_browser(plan)
+    (profile / "Default" / "Preferences").write_text(json.dumps({"google": {"services": {"last_gaia_id": "1"}}}))
+    with pytest.raises(RuntimeError, match="signed in"):
+        runner.start_scratch_browser(plan)
+    assert len(started) == 1
+
+
+def test_with_a_scratch_browser_its_tasks_name_it_and_the_rest_are_unchanged(tmp_path):
+    plan = _plan(tmp_path, browser="Chromium", browser_exe=tmp_path / "chrome.exe", browser_profile=tmp_path / "p")
+    t19 = runner.task_text(plan, tasks.BY_ID["T19"], "http://127.0.0.1:8279")
+    assert "Microsoft Edge" not in t19 and "in Chromium" in t19 and t19.endswith("(Chromium is already open.)")
+    assert runner.task_text(plan, tasks.BY_ID["T8"], "") == runner.task_text(_plan(tmp_path), tasks.BY_ID["T8"], "")
+
+
 def test_browser_tasks_run_only_when_the_browser_here_is_a_scratch_one():
     browser_tasks = {task.id for task in tasks.TASKS if "browser" in task.needs}
     assert browser_tasks == {"T4", "T5", "T6", "T19", "T20", "T28"}

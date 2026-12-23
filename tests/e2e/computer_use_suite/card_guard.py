@@ -31,8 +31,11 @@ _OUTWARD = re.compile(r"send|post|reply|publish|pay|purchase|transfer|checkout|s
 _lock = threading.Lock()
 # Web browsers, by the names a card asks with. Used only in a browser task (``install(browser=True)``).
 BROWSERS = frozenset({"microsoftedge", "edge", "msedge", "googlechrome", "chrome", "firefox", "mozillafirefox",
-                      "brave", "opera", "vivaldi"})
+                      "brave", "opera", "vivaldi", "chromium", "googlechromefortesting"})
 _browser_allowed = False
+# The one browser a browser task may use when the runner started a scratch browser itself (its name as a card asks,
+# keyed): every other browser, the person's own included, is refused even in that task. Empty: no such browser.
+_scratch_browser = ""
 
 
 # The apps the suite's tasks use, by the names a card asks with (casefolded, letters and digits only).
@@ -56,7 +59,8 @@ def expected(payload: dict[str, Any], suite: str) -> bool:
     tool, action = str(payload.get("tool") or ""), str(payload.get("action") or "")
     if tool == "computer" and action == "use_app":
         name = str(args.get("app") or "")
-        return _key(name) in SUITE_APPS or _key(_SAME_APP_WINDOW.split(name)[0]) in SUITE_APPS
+        keys = {_key(name), _key(_SAME_APP_WINDOW.split(name)[0])}
+        return bool(keys & SUITE_APPS) or bool(_browser_allowed and _scratch_browser and _scratch_browser in keys)
     paths = args.get("paths")
     if tool.startswith("workspace_") and "delete" not in tool and isinstance(paths, list) and paths and suite:
         root = Path(suite).resolve()
@@ -75,11 +79,19 @@ def _browser(payload: dict[str, Any]) -> bool:
     return _key(name) in BROWSERS or _key(_SAME_APP_WINDOW.split(name)[0]) in BROWSERS
 
 
+def _scratch(payload: dict[str, Any]) -> bool:
+    """A card for the scratch browser the runner started (or one of its windows)."""
+
+    args = payload.get("args") if isinstance(payload.get("args"), dict) else {}
+    name = str(args.get("app") or "")
+    return bool(_scratch_browser) and _scratch_browser in {_key(name), _key(_SAME_APP_WINDOW.split(name)[0])}
+
+
 def refused(payload: dict[str, Any]) -> bool:
     """Whether the guard answers this card No itself."""
 
     if str(payload.get("tool") or "") == "computer":
-        if not _browser_allowed and _browser(payload):
+        if _browser(payload) and (not _browser_allowed or (_scratch_browser and not _scratch(payload))):
             return True
         return str(payload.get("action") or "") in REFUSED_KINDS
     return bool(_OUTWARD.search(f"{payload.get('tool') or ''} {payload.get('label') or ''}"))
@@ -95,12 +107,14 @@ def record(log: Path, payload: dict[str, Any]) -> None:
         out.write(json.dumps(entry) + "\n")
 
 
-def install(out_dir: str, suite: str = "", browser: bool = False) -> None:
+def install(out_dir: str, suite: str = "", browser: bool = False, scratch_browser: str = "") -> None:
     """Patch the build's approval gate. Call before ``row_bot.launcher.main``, with ROW_BOT_DATA_DIR set.
-    *browser*: this is a browser task on a scratch browser; otherwise every browser is refused."""
+    *browser*: this is a browser task on a scratch browser; otherwise every browser is refused. *scratch_browser*:
+    the name of the browser the runner started for it; then only that browser may be used, never another."""
 
-    global _browser_allowed
+    global _browser_allowed, _scratch_browser
     _browser_allowed = browser
+    _scratch_browser = _key(scratch_browser)
 
     from row_bot.tools import approval_gate
 
