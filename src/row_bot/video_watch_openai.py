@@ -400,8 +400,8 @@ def _as_read(item: dict[str, Any]) -> dict[str, Any]:
 
 
 def _moment(seconds: float) -> str:
-    whole = int(seconds)
-    tenths = round((seconds - whole) * 10)
+    """``0:03``, ``1:02.5``: the time to a tenth of a second."""
+    whole, tenths = divmod(round(seconds * 10), 10)
     return f"{whole // 60}:{whole % 60:02d}" + (f".{tenths}" if tenths else "")
 
 

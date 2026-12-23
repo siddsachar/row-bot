@@ -262,3 +262,13 @@ def test_the_plan_is_offered_to_watch_all_of_a_long_video_but_never_for_its_soun
         "pictures of the stretches it watches to OpenAI, uses your ChatGPT plan. Sound isn't used on the ChatGPT "
         "plan. If the question needs that, offer it in one sentence with that cost; set video_watch_route to "
         "astra_plan only after the person says yes.")
+
+
+def test_each_picture_is_labelled_with_its_time_rounded_to_a_tenth(plan):
+    read = {**READ, "arguments": json.dumps({"start_seconds": 2.96, "end_seconds": 4.5, "fps": 1})}
+    plan["openai"].answers = [_sse(REASONING, read), _sse(_said("Done."))]
+
+    watch_video_tool.watch_video("clip.mp4", question="What happens?")
+
+    pictures = plan["openai"].requests[1].body["input"][-1]
+    assert [part["text"] for part in pictures["content"] if part["type"] == "input_text"] == ["At 0:03:", "At 0:04:"]
