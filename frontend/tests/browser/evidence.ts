@@ -294,8 +294,7 @@ export const test = base.extend<{
                   event.text(),
                 )
               : null;
-          if (unopened && unopened[1] === origin.replace(/^http/, 'ws'))
-            return;
+          if (unopened && unopened[1] === origin.replace(/^http/, 'ws')) return;
           // WebKit logs a picture still loading when its page is left, without a
           // reason; a failed request says why after a colon.
           if (
