@@ -4164,8 +4164,9 @@ def _prepare_task_thread(task: dict) -> str:
 def _on_task_fire(task_id: str, late_for: str = "") -> None:
     """Callback invoked by APScheduler when a task's trigger fires.
 
-    A recurring run never starts while the workflow's last run still waits
-    for an approval: it is recorded as skipped instead, so runs don't pile up.
+    A run never starts while the workflow's last run is still going: it is
+    recorded as skipped instead, so runs don't pile up. A last run still
+    waiting on its approval card is replaced instead (``run_task_background``).
     *late_for*: the scheduled time this run missed while Row-Bot was closed (N9).
     """
     from row_bot.tools import registry as tool_registry
