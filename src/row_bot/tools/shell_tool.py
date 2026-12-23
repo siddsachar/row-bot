@@ -10,7 +10,8 @@ Safety
 * **Blocked commands** — patterns that match catastrophic/irreversible
   operations (e.g. ``rm -rf /``, ``format C:``) are refused outright.
 * **Safe commands** — read-only / informational commands (``ls``, ``pwd``,
-  ``git status``, …) execute automatically without user approval.
+  ``git status``, …) execute automatically without user approval, unless they
+  reach outside the workspace and the folder the shell is in (5.6 run_cmd).
 * **Everything else** — triggers a LangGraph ``interrupt()`` so the user
   can approve or deny before execution.
 
@@ -45,6 +46,7 @@ from row_bot.data_paths import (
     get_row_bot_data_dir,
     own_workspaces,
     private_data_dirs,
+    sandbox_files,
     shared_data_folder,
     workspace_folder,
 )
@@ -53,7 +55,7 @@ from row_bot.secret_store import SERVER_SECRETS_DIR_ENV
 from row_bot.tools.base import BaseTool
 from row_bot.tools import registry
 from row_bot.tools import approval_gate
-from row_bot.tools.command_paths import CommandPaths, Reach
+from row_bot.tools.command_paths import CommandPaths, Reach, command_words
 from row_bot.tools.workspace_delete import (UNREAD_DELETE_REFUSAL, UNREAD_DELETE_RISK, delete_check,
                                             workspace_delete_refusal)
 from row_bot.tools.approval_gate import (
@@ -567,6 +569,37 @@ def _private_place(path: str, folders: list[str], data_dir: str, owns: list[str]
             continue
         return True
     return False
+
+
+# Safe commands that read no file, whatever words they are given.
+_READS_NO_FILES = frozenset({
+    "pwd", "get-location", "echo", "write-output", "write-host", "whoami", "uname", "which", "where", "get-command",
+    "systeminfo", "ver", "lsb_release", "ps", "tasklist", "get-process", "ping", "nslookup", "dig", "traceroute",
+    "tracert", "hostname", "date",
+})
+
+
+def outside_workspace_reach(command: str, cwd: str | os.PathLike[str], *inside: str | os.PathLike[str]) -> bool:
+    """Whether *command*, run in *cwd*, reads or names a place outside the folders *inside*: a path that leads out
+    ("..", "~", another folder or drive), a pattern or search that may, or a *cwd* outside them. A read-only command
+    that does asks, as the file tools do outside the workspace (5.6 run_cmd). *inside* is the workspace and the
+    folder the shell is in, which is the workspace or one the person approved a "cd" to. A sandbox's workspace and
+    media count as inside, as they do for the file tools (SB6)."""
+    names = {words[0].replace("\\", "/").rsplit("/", 1)[-1].lower().removesuffix(".exe")
+             for _before, words in command_words(command, powershell=_IS_WINDOWS) if words}
+    if names and names <= _READS_NO_FILES:
+        return False  # "echo /usr is a folder" names a path and reads nothing.
+    try:
+        here = str(Path(cwd).expanduser().resolve())
+        roots = {_slashes(str(Path(folder).expanduser().resolve())).rstrip("/") for folder in inside}
+    except OSError:
+        return True
+
+    def outside(path: str) -> bool:
+        place = _slashes(path).rstrip("/")
+        return not any(place == root or place.startswith(root + "/") for root in roots) and not sandbox_files(path)
+
+    return outside(here) or CommandPaths([], outside, powershell=_IS_WINDOWS).reach(command, here) is not Reach.NO
 
 
 def _reaches_private_data(command: str, cwd: str | os.PathLike[str]) -> bool:
@@ -1408,6 +1441,10 @@ class ShellTool(BaseTool):
                 return blocked, approval
         return None, approval
 
+    def _workspace_root_for(self, runtime_config: RunnableConfig | None) -> str:
+        """The workspace this conversation's shell belongs to: what a read-only command may read without asking."""
+        return self._get_workspace_root(*self._get_shell_context_ids(runtime_config))
+
     def _session_for(self, runtime_config: RunnableConfig | None) -> tuple[str, str, ShellSession]:
         """This conversation's id, its shell session's key and the session (the folder ``cd`` left it in)."""
         thread_id, developer_workspace_id = self._get_shell_context_ids(runtime_config)
@@ -1457,8 +1494,14 @@ class ShellTool(BaseTool):
                 classification = "private_data"
             elif reach is Reach.UNSURE:
                 classification = "needs_approval"
+        # A read-only command that reaches outside the workspace asks, as the file tools do (5.6 run_cmd).
+        outside = classification == "safe" and outside_workspace_reach(
+            command, session.cwd, session.cwd, self._workspace_root_for(runtime_config))
+        if outside:
+            classification = "needs_approval"
 
-        risks: tuple[str, ...] = (COMMAND_RISK, *((UNREAD_DELETE_RISK,) if unread_delete else ()))
+        risks: tuple[str, ...] = (COMMAND_RISK, *((UNREAD_DELETE_RISK,) if unread_delete else ()),
+                                  *((OUTSIDE_WORKSPACE_RISK,) if outside else ()))
         if background:
             risks += (_BACKGROUND_RISK,)
         if _sets_git_identity(command):
@@ -1593,6 +1636,11 @@ class ShellTool(BaseTool):
             )
         if classification != "blocked" and is_private_data_path(where):
             classification = "private_data"
+        # The folder it starts in is the model's choice: only the workspace and the shell's own folder are inside.
+        outside = classification == "safe" and outside_workspace_reach(
+            whole, where, session.cwd, self._workspace_root_for(runtime_config))
+        if outside:
+            classification = "needs_approval"
         label = " ".join(str(name or "").split())[: processes.MAX_NAME_CHARS]
         unread_delete = delete_check(whole, where)[1]
         unread_refusal = _unread_delete_refusal(unread_delete)
@@ -1608,6 +1656,7 @@ class ShellTool(BaseTool):
             risks=(
                 COMMAND_RISK,
                 *((UNREAD_DELETE_RISK,) if unread_delete else ()),
+                *((OUTSIDE_WORKSPACE_RISK,) if outside else ()),
                 _BACKGROUND_RISK,
                 *((approval_gate.GIT_IDENTITY_RISK,) if _sets_git_identity(command) else ()),
             ),
@@ -1826,6 +1875,7 @@ class ShellTool(BaseTool):
 # BACKGROUND PROCESS TEXT
 # ═════════════════════════════════════════════════════════════════════════════
 
+OUTSIDE_WORKSPACE_RISK = "reaches files outside the workspace"
 _BACKGROUND_RISK = "keeps running in the background after this reply, until it ends, is stopped or Row-Bot quits"
 # start_process watches a new process this long for an early failure or its local address.
 START_WATCH_SECONDS = 5.0

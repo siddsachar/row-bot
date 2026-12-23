@@ -372,10 +372,10 @@ def test_architecture_contact_and_not_found_progressive_contracts() -> None:
     contact = (ROOT / "docs" / "contact.html").read_text(encoding="utf-8")
     not_found = (ROOT / "docs" / "404.html").read_text(encoding="utf-8")
 
-    assert architecture.count("data-lightbox-open") == 10
-    assert architecture.count("data-lightbox role=\"dialog\"") == 10
-    assert architecture.count("data-lightbox-close") == 10
-    assert architecture.count('loading="lazy" decoding="async"') == 20
+    assert architecture.count("data-lightbox-open") == 17
+    assert architecture.count("data-lightbox role=\"dialog\"") == 17
+    assert architecture.count("data-lightbox-close") == 17
+    assert architecture.count('loading="lazy" decoding="async"') == 34
     assert ".architecture-page .diagram-card img { display: block; width: 100%; height: auto;" in CSS
     assert "event.key === 'Escape'" in JS
     assert "lightboxBackground.forEach" in JS

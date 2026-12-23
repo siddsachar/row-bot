@@ -1558,8 +1558,8 @@ export const getMessageText = (base: string, proof: SessionProof, conversation: 
   jsonRequest(base, `/conversations/${id(conversation)}/text/${id(message)}` + query({cursor}), 'LazyContent', proof, 'GET', undefined, undefined, signal);
 export const getChoices = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<Choices> =>
   jsonRequest(base, '/choices', 'Choices', proof, 'GET', undefined, undefined, signal);
-export const searchLibrary = (base: string, proof: SessionProof, text: string, conversation_id?: string, cursor?: string, signal?: AbortSignal): Promise<SearchPage> =>
-  jsonRequest(base, '/search' + query({query:text,conversation_id,cursor}), 'SearchPage', proof, 'GET', undefined, undefined, signal);
+export const searchLibrary = (base: string, proof: SessionProof, text: string, conversation_id?: string, cursor?: string, project?: string, signal?: AbortSignal): Promise<SearchPage> =>
+  jsonRequest(base, '/search' + query({query:text,conversation_id,cursor,project}), 'SearchPage', proof, 'GET', undefined, undefined, signal);
 export const getHistory = (base: string, proof: SessionProof, conversation: string, message_id?: string, cursor?: string, signal?: AbortSignal): Promise<TranscriptPage> =>
   jsonRequest(base, `/conversations/${id(conversation)}/history` + query({message_id,cursor}), 'TranscriptPage', proof, 'GET', undefined, undefined, signal);
 export const getWorkspace = (base: string, proof: SessionProof, conversation: string, signal?: AbortSignal): Promise<ConversationWorkspace> =>

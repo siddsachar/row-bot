@@ -62,13 +62,16 @@ async function syntheticDevices(page: Page) {
     media.getUserMedia = async (constraints: MediaStreamConstraints) => {
       state.asked.push(JSON.parse(JSON.stringify(constraints)));
       const audio = (constraints.audio ?? {}) as {
-        deviceId?: { ideal?: string };
+        deviceId?: { ideal?: string; exact?: string };
       };
       const inputs = state.rows.filter(
         (row) => row.kind === 'audioinput' && row.deviceId !== 'default',
       );
       if (!inputs.length) throw new DOMException('none', 'NotFoundError');
-      const wanted = audio.deviceId?.ideal;
+      const exact = audio.deviceId?.exact;
+      if (exact && !inputs.some((row) => row.deviceId === exact))
+        throw new DOMException('gone', 'OverconstrainedError');
+      const wanted = exact ?? audio.deviceId?.ideal;
       const id = inputs.some((row) => row.deviceId === wanted)
         ? wanted!
         : 'laptop';
@@ -225,7 +228,7 @@ for (const viewport of VIEWPORTS)
       );
       // The headset's microphone (the first of its two rows).
       await headset.first().click();
-      await expect.poll(() => lastAsked(page)).toContain('"ideal":"headset"');
+      await expect.poll(() => lastAsked(page)).toContain('"exact":"headset"');
       await menu.click();
       await page
         .getByRole('menuitem', { name: 'Headset (WH-1000XM5)' })
@@ -235,7 +238,7 @@ for (const viewport of VIEWPORTS)
       // The headset is switched off mid-sentence: the laptop's microphone takes over at once.
       await unplug(page, 'headset');
       await expect(bar).toContainText(
-        'Your chosen microphone isn’t connected, so Row-Bot is listening with the default one.',
+        'Your chosen microphone isn’t available, so Row-Bot is listening with the default one.',
       );
       // The menu's button keeps focus (and its tooltip) after choosing: let it go.
       await page.evaluate(() =>
@@ -252,7 +255,7 @@ for (const viewport of VIEWPORTS)
         kind: 'audioinput',
         label: 'Headset (WH-1000XM5)',
       });
-      await expect(bar).not.toContainText('isn’t connected');
+      await expect(bar).not.toContainText('isn’t available');
       await accessibility(
         page,
         info,
