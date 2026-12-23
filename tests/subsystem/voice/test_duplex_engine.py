@@ -91,6 +91,32 @@ def test_a_spoken_turn_reaches_the_agent_and_its_answer_is_spoken_sentence_by_se
     run(scenario())
 
 
+@pytest.mark.parametrize("said", ["End voice.", "Okay, stop listening please.", "Thanks, goodbye Row-Bot!",
+                                  "Hang up."])
+def test_saying_end_voice_alone_ends_it_and_reaches_no_agent(said):
+    async def scenario():
+        rig = Rig(said)
+        await rig.session.start()
+        await rig.say()
+        assert rig.host.turns == []
+        assert rig.link.of("end") == [{"type": "end"}]
+        await rig.session.close()
+    run(scenario())
+
+
+@pytest.mark.parametrize("said", ["How do I end voice?", "Stop", "Say goodbye to my sister for me.",
+                                  "End the voice note with a question."])
+def test_end_voice_inside_a_sentence_or_a_bare_stop_goes_on_as_the_persons_words(said):
+    async def scenario():
+        rig = Rig(said)
+        await rig.session.start()
+        await rig.say()
+        assert rig.host.turns == [said]
+        assert rig.link.of("end") == []
+        await rig.session.close()
+    run(scenario())
+
+
 def test_a_long_answer_is_spoken_in_full_with_no_cap_or_app_pointer():
     async def scenario():
         rig = Rig("Tell me a story")

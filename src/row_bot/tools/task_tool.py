@@ -118,6 +118,30 @@ def _local_run_at(value: str) -> str:
     return moment.isoformat(timespec="minutes")
 
 
+def _project_here() -> str:
+    """The project of the chat making a workflow, which the workflow joins (5.6 P7); "" outside an open one."""
+    from row_bot.chat_projects import ChatProjectError, project_of, require_open_project
+    from row_bot.linked_conversations import LinkError, origin
+
+    try:
+        project_id = project_of(origin().conversation_id)
+        if project_id:
+            require_open_project(project_id)
+        return project_id
+    except (LinkError, ChatProjectError):
+        return ""
+
+
+def _project_name(task: dict) -> str:
+    """The name of the project a workflow's runs land in, or ""."""
+    project_id = tasks_db.workflow_project(task)
+    if not project_id:
+        return ""
+    from row_bot.chat_projects import get_project
+
+    return str((get_project(project_id) or {}).get("name") or "")
+
+
 def _task_create(
     name: str,
     prompts: list[str] | None = None,
@@ -165,6 +189,7 @@ def _task_create(
             apply_default_skills=False,
             # A schedule keeps the person's own time: their device's zone unless they named one (M10).
             timezone=timezone or (_device_zone() if schedule else "") or None,
+            chat_project_id=_project_here(),
         )
 
         task = tasks_db.get_task(task_id)
@@ -188,6 +213,8 @@ def _task_create(
             parts.append(f"  Approval: {approval_label(task['safety_mode'])}")
         if task.get("delivery_channel"):
             parts.append(f"  Delivery: {task['delivery_channel']} → {task.get('delivery_target', 'default')}")
+        if project := _project_name(task):
+            parts.append(f"  Project: {project} (its runs follow the project's instructions)")
 
         return "\n".join(parts)
     except ValueError as exc:
@@ -275,6 +302,7 @@ def _task_detail(task_id: str) -> str:
         "delivery": (f"{t['delivery_channel']} → {t.get('delivery_target', 'default')}"
                      if t.get("delivery_channel") else "in Row-Bot only"),
         "model": t.get("model_override") or "the Brain model",
+        **({"project": project} if (project := _project_name(t)) else {}),
         # Its conversation: send to it by this workflow's name or id (it's made when first needed).
         "conversation": (f"⚡ {t['name']}" if conversation and _thread_exists(conversation)
                          else "not yet: made by its first run or the first message sent to it"),

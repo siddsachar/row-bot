@@ -37,7 +37,7 @@ Voice runs in a bar above the composer. Its round button shows the state (**List
 - **Type instead** mutes and shows the composer; press it again to go back to talking.
 - **Show details**: how quickly Row-Bot replied and the language it last heard.
 - **Full screen**, on a phone.
-- **End voice**.
+- **End voice**. Saying "End voice", "Stop listening" or "Goodbye" by itself ends it too.
 
 The bar also says which resources spoken requests can change, what to do when an action needs your OK, and when a key, a device or a language is missing.
 
@@ -63,6 +63,14 @@ Turn on **Hey Row-Bot** in Settings › Voice, under **Wake word**, to start tal
 
 While it listens, the navigation shows **Listening for "Hey Row-Bot"**. Click it to stop listening in that window, and click again to start again. While voice is on, the wake word waits and its microphone is closed. Closing the window stops it. If your computer stops the microphone while the window is hidden, the mark says so and listening resumes when the window is back. "Hey robot" sounds the same, so Row-Bot wakes to that too.
 
+## Say To Run
+
+Give a workflow or a skill a phrase in its editor, under **Say to run** (up to three, separated by commas), and say the phrase on its own in Row-Bot Voice to use it. A workflow's phrase starts it as **Run now** does: Row-Bot says "Starting Morning brief.", and the results go where the workflow's results always go. If the run stops for your OK, Row-Bot says so once ("Morning brief is waiting for your OK.") and you can answer it by voice as any approval, or on its card. A phrase never skips an approval. A skill's phrase uses that skill for the request, as `/skill` does when you type. Said inside a longer sentence, or while Row-Bot is speaking, a phrase is just part of what you said.
+
+Two or three distinct words work best. Row-Bot matches the words exactly, except that a plural on the last word still counts ("morning briefs" runs "morning brief"). With Whisper as Talk's speech engine, your phrases are also given to Whisper on this computer while Talk is on, so it writes them down right; they go nowhere else.
+
+Settings › Voice › **Say to run** lists every phrase, what it runs, and why one does nothing: two items share it, the skill is off, or Talk keeps the words for End voice, yes or no, or Stop and Status. Phrases are for Row-Bot Voice only: Live voice answers before Row-Bot hears you. Only you set phrases; Row-Bot's own tools and a skill's files cannot.
+
 ## Choosing A Mode
 
 Use Dictate when accuracy and review matter. Use Talk when you want a conversation. Use local voice when privacy and offline-style behavior matter. Whisper remains the default local transcription engine; a faster speech model makes Talk quicker. SenseVoice is an optional alternative on Windows, Linux, and Apple Silicon macOS; Intel macOS continues to use Whisper. A cloud speech service (**Listen with**) or a cloud voice (**Speak with**) in Settings › Voice keeps Row-Bot Voice but uses that company, with your key. Use Live voice for the most natural conversation when you accept that audio goes to the provider you choose, at its price.
@@ -79,7 +87,7 @@ On Telegram and WhatsApp, a voice note you send is transcribed on the computer r
 
 When you talk with Row-Bot Voice and it uses a tool, it says a short line such as "Checking your calendar…" so you know it is working, and "Still working on it…" if nothing has been said for a couple of seconds. These lines are spoken only: they are not saved in the chat and the model never sees them. They never play over you or in the middle of an answer.
 
-You can keep talking while it works. Ask "how's it going?" and it tells you what it is doing without stopping. Anything else you say goes to the work in progress, and Row-Bot says "Got it, I'll do that next." When helpers finish after the turn has ended, their answer is spoken at the next pause, as long as voice is still on. Pictures and videos appear in the chat as they are made; in the phone's full-screen voice view, the newest one shows under the captions and opens with one tap.
+You can keep talking while it works. Ask "how's it going?" and it tells you what it is doing without stopping. Anything else you say goes to the work in progress, and Row-Bot says "Got it, I'll do that next." When helpers finish after the turn has ended, their answer is spoken at the next pause, as long as voice is still on; in Live voice, the provider's voice says it as Row-Bot's answer. Pictures and videos appear in the chat as they are made; in the phone's full-screen voice view, the newest one shows under the captions and opens with one tap.
 
 When something needs your OK, Row-Bot says what it is and the approval card appears. For an action that can be undone, such as moving a file or adding a calendar event with no guests, you can say "yes" or "no" once it has finished asking ("Say yes or no, or tap the card"). Anything that deletes, sends, posts, pays, publishes, runs a command or uses an app's tool needs a tap on the card, and Row-Bot says "This one needs a tap on the screen." A "yes" said over Row-Bot's own voice, a mixed answer such as "yes, but…", or silence never approves anything.
 

@@ -26,7 +26,7 @@ from row_bot.media_sources import Media
 from row_bot.tools import approval_gate, watch_video_tool
 from row_bot.video_editing import VideoInfo
 
-pytestmark = pytest.mark.subsystem
+pytestmark = [pytest.mark.subsystem, pytest.mark.platform]
 
 LINK = "https://youtu.be/dQw4w9WgXcQ"
 UPLOADED = "files/w5-watch"

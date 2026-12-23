@@ -2526,7 +2526,7 @@ def _s6_fake_git() -> None:
 
 
 class _S6Docker:
-    """Docker as Prepare sandbox sees it, with an install that takes a while."""
+    """Docker as Prepare container sees it, with an install that takes a while."""
 
     def __init__(self, image_present: bool) -> None:
         import threading
@@ -2648,7 +2648,7 @@ def s6_link_out(x_fixture_token: str = Header(default="")) -> dict:
 
 @app.post("/__s6_fixture/sandbox")
 def s6_sandbox(body: dict, x_fixture_token: str = Header(default="")) -> dict:
-    """The conversation's code folder becomes a Python project in the Docker sandbox, with a fake Docker."""
+    """The conversation's code folder becomes a Python project run in a container, with a fake Docker."""
     predecessor._authorize(x_fixture_token)
     from row_bot.developer import sandbox_prepare, storage
 
@@ -2739,7 +2739,7 @@ def s6_reset(x_fixture_token: str = Header(default="")) -> dict:
 
 
 def _s6_stream(text: str, config: dict):
-    """A sandbox test run that couldn't start: pytest isn't installed there (F18)."""
+    """A container test run that couldn't start: pytest isn't installed there (F18)."""
     from row_bot.developer.runtime import CommandResult
     from row_bot.developer.sandbox import ApprovalDecision
     from row_bot.tools.developer_tool import _command_text
@@ -2751,23 +2751,34 @@ def _s6_stream(text: str, config: dict):
         result = CommandResult(command="python -m pytest", cwd="/workspace", returncode=1, stdout="",
                                stderr="/usr/local/bin/python: No module named pytest",
                                decision=ApprovalDecision("allow", "The project's detected commands run in the "
-                                                         "sandbox without asking."),
+                                                         "container without asking."),
                                execution_mode="docker", sandbox_backend="docker")
         content = _command_text(result, tool_name="developer_run_detected_test")
         steps = [("developer_run_detected_test", {"command": "pytest"}, lambda: (content, []))]
         yield from _s3_steps(thread, identity, steps)
         yield from _natural_final(call, thread, (
-            "The tests couldn't run: pytest isn't installed in the sandbox, and its network is off. "
-            "Prepare the sandbox to install the project's test tools, then I'll run them again."), "s6")
+            "The tests couldn't run: pytest isn't installed in the container, and its network is off. "
+            "Prepare the container to install the project's test tools, then I'll run them again."), "s6")
     finally:
         call["quiesced"] = True
 
 
 def _goal_verifier(goal, _context):
-    """A goal's second step completes it; the first asks for one more."""
-    if int(goal.get("turns_used") or 0) >= 2:
-        return {"verdict": "complete", "reason": "Fixture goal: both steps are done."}
-    return {"verdict": "continue", "reason": "Fixture goal: one more step."}
+    """Asked only when a step says the goal is done (5.6 K2): it agrees."""
+    return {"verdict": "complete", "reason": "Fixture goal: both steps are done."}
+
+
+def _goal_step_reports(thread_id: str) -> None:
+    """What a goal step says with goal_update: the first a step forward, the second that it's done."""
+    from row_bot import goals as goal_owner
+
+    current = goal_owner.get_current_goal(thread_id)
+    if not current or current.get("status") != "active":
+        return
+    if int(current.get("turns_used") or 0) >= 1:
+        goal_owner.update_goal_progress(thread_id=thread_id, status="completed", progress="Both steps are done.")
+    else:
+        goal_owner.update_goal_progress(thread_id=thread_id, progress="Fixture goal: the first step is done.")
 
 
 # ── N7: Several X accounts, named on every post ────────────────────────────
@@ -4469,9 +4480,10 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
         yield from _s2_stream(text, config)
         return
     if (text.startswith("[Goal mode started]") or text.startswith("[Goal continuation]")) and "approval" not in text:
-        # One goal step finishes at once; the real goal owner counts it and
-        # the scripted verifier (_goal_verifier) decides what happens next.
+        # One goal step finishes at once, saying what it did; the real goal owner counts it, and the
+        # scripted verifier (_goal_verifier) judges the step that says it's done.
         call = predecessor._record("submit", config, "goal-step")
+        _goal_step_reports(call["conversation_id"])
         try:
             yield from _natural_final(call, call["conversation_id"], "Goal step done.", "goal")
         finally:
@@ -7195,10 +7207,11 @@ def _e1_save_endpoint() -> None:
 
 
 @app.post("/__e1_fixture/local-runtime/{state}")
-def e1_local_runtime(state: str, done: float = 0.0, failure: str = "", found: str = "",
+def e1_local_runtime(state: str, done: float = 0.0, failure: str = "", found: str = "", fits: int | None = None,
                      x_fixture_token: str = Header(default="")) -> dict:
     """fresh: nothing downloaded; downloading (done GB); installed: Qwen3.8 27B 2-bit ready; found: only
-    ``found``; restore: unavailable and nothing found. ``found=lmstudio`` lists LM Studio as running."""
+    ``found``; restore: unavailable and nothing found. ``found=lmstudio`` lists LM Studio as running.
+    failed: ``failure`` is the reason, ``fits`` its fits_characters (a folder path too long for Windows)."""
     predecessor._authorize(x_fixture_token)
     from row_bot.providers import custom
 
@@ -7212,7 +7225,8 @@ def e1_local_runtime(state: str, done: float = 0.0, failure: str = "", found: st
         _e1_state.update(state="installed", installed=[_E1_PICK], failure=None)
         _e1_save_endpoint()
     elif state == "failed":
-        _e1_state.update(state="failed", failure={"reason": failure or "network"})
+        _e1_state.update(state="failed", failure={"reason": failure or "network",
+                                                  **({"fits_characters": fits} if fits is not None else {})})
     elif state == "restore":
         _e1_state.update(state="unavailable", done=0, installed=[], failure=None, found=[])
         if custom.get_custom_endpoint("llamacpp") is not None:
@@ -8884,7 +8898,8 @@ _L3B_CHAT = "l3b-policies"
 
 
 def _l3b_change(kind: str, title: str, work: str, text: str, *, state: str, test: dict | None = None,
-                status: str = "draft", slot: str = "", why: dict | None = None, never: bool = False) -> str:
+                status: str = "draft", slot: str = "", why: dict | None = None, never: bool = False,
+                new_chats: int | None = None) -> str:
     from row_bot import evolution
 
     learning = {"issue": f"{work}:l3b-{title[:12]}", "attempt_id": None, "kind_of_work": work, "state": state,
@@ -8893,6 +8908,8 @@ def _l3b_change(kind: str, title: str, work: str, text: str, *, state: str, test
                                "imported": 0}}
     if test is not None:
         learning["test"] = test
+    if new_chats is not None:
+        learning["new_chats"] = new_chats
     payload = {"text": text, "kind_of_work": work, "learning": learning, **({"slot": slot} if slot else {})}
     return str(evolution.create_proposal(insight_ids=[], proposal_type=kind, title=title, rationale="Fixture.",
                                          status=status, payload=payload, dedupe=False)["id"])
@@ -8993,6 +9010,38 @@ def _l3b_too_small() -> None:
                 state="not_better", status="rejected", slot="guidance", test=test,
                 why={"chats": 8, "corrections": 8, "held_back": 4, "stops": 0, "retries": 0, "denials": 0,
                      "failures": 0, "imported": 0})
+
+
+def _l3b_too_small_gain() -> None:
+    """X10: a way of working that did better on 3 tasks from 3 chats, too few to tell a gain from chance, so it
+    waits under Testing (never Ready) until new chats like it come (Test now waits for them too); one that has 2 new
+    chats like it since, so Test now runs it on them; and a lesson Row-Bot saved for itself, queued to test, never
+    used by itself because Row-Bot saved it."""
+
+    from row_bot import knowledge_graph
+    from row_bot.learning import changes
+
+    def too_small(label: str) -> dict:
+        test = _l3b_test(label, 3, 0, 3, verdict="too_few", difference=1.0)
+        test["rows"] = test["rows"][:1]
+        test["too_small"] = True
+        test["own"]["clusters"] = 3
+        test["own_chats"] = 0
+        test["note"] = "Testing used 90K tokens · Small test, so expect some variation."
+        return test
+
+    why = {"chats": 3, "corrections": 3, "held_back": 3, "stops": 0, "retries": 0, "denials": 0, "failures": 0,
+           "imported": 0}
+    _l3b_change("behaviour", "Confirm the meeting room first", "tool_workflows",
+                "Before booking a meeting, check the room is free and say which room you booked.",
+                state="waiting_to_test", slot="tool_guidance", test=too_small("Tool workflows it hadn’t seen"),
+                why=why, new_chats=0)
+    _l3b_change("lesson", "Name the rota version", "document_lookups",
+                "When answering from the rota, say which version of it you used.", state="waiting_to_test",
+                test=too_small("Document lookups it hadn’t seen"), why=why, new_chats=2)
+    memory = knowledge_graph.save_entity("self_knowledge", "Browser: wait for the login form",
+                                         "Wait for the login form to finish loading before typing.")
+    changes.draft_saved_lesson(str(memory["id"]))
 
 
 # L-c: two of the person's skills, each with a skill edit Learning drafted against what it says.
@@ -9104,6 +9153,8 @@ def l3b_learning(action: str, x_fixture_token: str = Header(default="")) -> dict
         _l3b_saved_lesson()
     elif action == "too_small":
         _l3b_too_small()
+    elif action == "too_small_gain":
+        _l3b_too_small_gain()
     elif action == "restore":
         _l3b_restore()
     else:

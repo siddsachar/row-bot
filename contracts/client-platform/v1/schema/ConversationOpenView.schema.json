@@ -926,6 +926,46 @@
       "title": "ConversationControls",
       "type": "object"
     },
+    "ConversationKeepGoing": {
+      "additionalProperties": false,
+      "description": "A conversation's Keep going run that hasn't ended, as lists and the project board show it (5.6 K4).",
+      "properties": {
+        "resting": {
+          "default": false,
+          "title": "Resting",
+          "type": "boolean"
+        },
+        "started_at": {
+          "default": "",
+          "maxLength": 64,
+          "title": "Started At",
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "active",
+            "paused",
+            "waiting_approval",
+            "blocked",
+            "completed",
+            "cleared"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "tokens_used": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Tokens Used",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "status"
+      ],
+      "title": "ConversationKeepGoing",
+      "type": "object"
+    },
     "ConversationModelStatus": {
       "additionalProperties": false,
       "description": "What the composer's model pill says about the conversation's model.",
@@ -1130,6 +1170,17 @@
           "default": false,
           "title": "Incognito",
           "type": "boolean"
+        },
+        "keep_going": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConversationKeepGoing"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "parent_conversation_id": {
           "anyOf": [
@@ -1494,6 +1545,29 @@
         "title"
       ],
       "title": "ForkOrigin",
+      "type": "object"
+    },
+    "FromEditor": {
+      "additionalProperties": false,
+      "description": "The editor the person typed a message in (``row-bot mcp``, E4).",
+      "properties": {
+        "id": {
+          "pattern": "^[a-z][a-z0-9-]{0,31}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ],
+      "title": "FromEditor",
       "type": "object"
     },
     "GenerationState": {
@@ -3165,6 +3239,17 @@
           "default": false,
           "title": "Cut Short",
           "type": "boolean"
+        },
+        "from_editor": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FromEditor"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "held": {
           "items": {

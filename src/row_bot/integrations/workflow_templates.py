@@ -1,7 +1,7 @@
 """Workflow templates: a starting point, created switched off.
 
-Each creates a scheduled workflow (it checks on its schedule; nothing outside can start it) at the Ask
-approval level: reading runs, anything that changes asks. Its one message runs as a chat turn in the
+Each creates a scheduled workflow (it checks on its schedule; nothing outside can start it) at the level
+new chats start at: the last one the person chose, Auto until they choose. Its one message runs as a chat turn in the
 workflow's own conversation, with every tool a chat has (F31). A template that uses an app needs that app
 connected first; one without apps uses Row-Bot's own tools (web search, your past chats), so it works
 with nothing connected. No template sets a webhook or changes how Row-Bot can be reached. A template

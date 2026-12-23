@@ -1,0 +1,27 @@
+{
+  "additionalProperties": false,
+  "description": "A key of the person's the import replaced; its old value is kept as a backup it can be put back from.",
+  "properties": {
+    "id": {
+      "maxLength": 128,
+      "title": "Id",
+      "type": "string"
+    },
+    "name": {
+      "maxLength": 128,
+      "title": "Name",
+      "type": "string"
+    },
+    "restored": {
+      "default": false,
+      "title": "Restored",
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "id",
+    "name"
+  ],
+  "title": "MigrationReplacedKey",
+  "type": "object"
+}

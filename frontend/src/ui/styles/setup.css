@@ -1013,6 +1013,23 @@
 .local-model [role='alert'] {
   color: var(--status-danger-text);
 }
+/* A folder too deep for Windows: a setting to change, in the warning tone (as a key for an http:// address). */
+.local-model .local-model-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--status-warning-border);
+  border-radius: var(--radius-control);
+  background: var(--status-warning-background);
+  color: var(--status-warning-text);
+  font-size: var(--text-13);
+}
+.local-model .local-model-warning svg {
+  flex: none;
+  margin-top: 2px;
+}
 .local-model .actions {
   display: flex;
   flex-wrap: wrap;

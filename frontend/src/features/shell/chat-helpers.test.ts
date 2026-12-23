@@ -78,6 +78,15 @@ describe('tool activity', () => {
     expect(stepVerb('watch_video', 'pending')).toBe('Watching a video');
     expect(stepVerb('watch_video', 'succeeded')).toBe('Watched a video');
     expect(stepVerb('row_bot_docs', 'succeeded')).toBe('Read the guides');
+    expect(stepVerb('row_bot_reject_proposal', 'succeeded')).toBe(
+      'Turned down a proposed change',
+    );
+    expect(stepVerb('row_bot_verify_proposal', 'pending')).toBe(
+      'Confirming a change worked',
+    );
+    expect(stepVerb('developer_preview_patch', 'succeeded')).toBe(
+      'Checked a patch',
+    );
     expect(stepVerb('wikipedia', 'pending')).toBe('Searching Wikipedia');
     // Failed or denied steps never read as done.
     expect(stepVerb('read_file', 'failed')).toBe("Couldn't read a file");
@@ -157,7 +166,7 @@ describe('tool activity', () => {
       'Open a pull request?',
     );
     expect(approvalQuestion('developer_import_sandbox_changes')).toBe(
-      'Apply the sandbox changes?',
+      'Apply the container changes?',
     );
     // F10: never "Allow Row bot apply proposal?".
     expect(approvalQuestion('row_bot_apply_proposal')).toBe(

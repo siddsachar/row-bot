@@ -31,6 +31,7 @@ from row_bot.application.live_updates import publish as _publish_live
 from row_bot.cancellation import current_cancellation_scope
 from row_bot.mcp_client import config as mcp_config
 from row_bot.mcp_client.logging import log_event, redact
+from row_bot.windows_start_paths import check_start
 from row_bot.mcp_client.requirements import apply_managed_runtime_env, missing_command_message, resolve_command
 from row_bot.mcp_client.results import normalize_call_result
 from row_bot.integrations.presets import locked as recorded_locked
@@ -234,6 +235,7 @@ class PrivateMcpSession:
             raise RuntimeError(sdk_problem() or "Python package 'mcp' with stdio support is not installed")
         if self._session is not None:
             return
+        check_start("this MCP server", program=self.command, folder=self.cwd)
         stack = AsyncExitStack()
         try:
             params = StdioServerParameters(
@@ -683,13 +685,21 @@ def _schema_to_model(tool_info: McpToolInfo) -> type[BaseModel]:
 
 def _own_folder(server_name: str) -> str:
     """Where a server that names no folder starts: one of its own in the data folder, made when first needed. Never
-    the install, where what it writes would land, nor the home folder, which a server given "." would then serve."""
+    the install, where what it writes would land, nor the home folder, which a server given "." would then serve.
+
+    Its name is 12 digits, short so that Windows can start the server from a deep data folder. A server that had a
+    folder named after it (5.5 and earlier) keeps it, with whatever it wrote there."""
     from row_bot.data_paths import get_row_bot_data_dir
     from row_bot.mcp_client.safety import sanitize_name_component
+    from row_bot.windows_start_paths import short_name
 
+    root = get_row_bot_data_dir() / "mcp_servers"
     # Two names can read the same once simplified; the digest keeps their folders apart.
     digest = hashlib.sha256(server_name.encode()).hexdigest()[:8]
-    folder = get_row_bot_data_dir() / "mcp_servers" / f"{sanitize_name_component(server_name)[:40]}-{digest}"
+    earlier = root / f"{sanitize_name_component(server_name)[:40]}-{digest}"
+    if earlier.is_dir():
+        return str(earlier)
+    folder = root / short_name("mcp-server", server_name)
     folder.mkdir(parents=True, exist_ok=True)
     return str(folder)
 
@@ -869,11 +879,14 @@ class McpServerRuntime:
                 secret_env = {item["name"] for item in self.cfg.get("auth", {}).get("bindings", [])
                     if item.get("kind") == "env"}
                 env.update({str(k): str(v) for k, v in launch_cfg.get("env", {}).items() if k in secret_env})
+            cwd = self.cfg.get("cwd") or _own_folder(self.name)
+            # Windows refuses a long program or folder path with its own words; these say what to do.
+            check_start("this MCP server", program=command, folder=cwd)
             params = StdioServerParameters(
                 command=command,
                 args=args,
                 env=env,
-                cwd=self.cfg.get("cwd") or _own_folder(self.name),
+                cwd=cwd,
             )
             spawning = _spawning.set(self)  # The program the SDK starts now is this connection's.
             self._stderr = _StderrTail()
@@ -1905,12 +1918,17 @@ def get_destructive_tool_names(
         }
 
 
+def info_moves_money(info: McpToolInfo) -> bool:
+    """Whether this app tool moves money (PAY0): the one rule for the agent's tools and an app view's calls."""
+    return moves_money(info.name, info.destructive)
+
+
 def get_money_tool_names() -> set[str]:
     """App tools that move money (PAY0): only the person approves them, at every level, Hands-off too."""
     _sync_catalog_from_config()
     with _runtime_lock:
         return {info.prefixed_name for tools in _catalog.values() for info in tools.values()
-                if moves_money(info.name, info.destructive)}
+                if info_moves_money(info)}
 
 
 def get_plugin_destructive_tool_names(

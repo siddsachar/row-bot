@@ -3082,6 +3082,21 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+/* Say to run: the field, with its tick to save beside it once changed. */
+.settings-skill-phrases {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  max-width: 560px;
+}
+.settings-skill-phrases > .say-to-run-field {
+  flex: 1;
+  min-width: 0;
+}
+.settings-skill-phrases > .icon-action {
+  flex: none;
+  margin-bottom: 26px;
+}
 .settings-skills-page .settings-skill-duplicate {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -3451,6 +3466,16 @@ a.settings-row-open:hover {
   margin: 0;
   padding: 12px 16px 12px 62px;
   background: color-mix(in srgb, var(--surface-raised) 55%, var(--surface));
+}
+/* A key the import replaced: what happened, and Restore my old key. */
+.migration-replaced-key {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+}
+.migration-replaced-key p {
+  margin: 0;
+  overflow-wrap: anywhere;
 }
 .data-backup-review p,
 .data-backup-pending p,

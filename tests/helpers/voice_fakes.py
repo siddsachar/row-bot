@@ -213,6 +213,9 @@ class FakeHost:
         self.approval_result = "answered"
         self.approvals: list[tuple[str, bool]] = []
         self.sees = sees
+        # Say to run: phrase -> what saying it alone starts (a TurnOutcome), and the phrases run so far.
+        self.phrases: dict[str, Any] = {}
+        self.ran: list[str] = []
 
     def take_turn(self, text: str, utterance_id: str, still: Any = None) -> Any:
         from row_bot.voice.engine.session import TurnOutcome
@@ -237,6 +240,15 @@ class FakeHost:
     def answer_approval(self, approval_id: str, approve: bool, utterance_id: str) -> str:
         self.approvals.append((approval_id, approve))
         return self.approval_result
+
+    def run_phrase(self, text: str, utterance_id: str, still: Any = None) -> Any:
+        from row_bot.voice.phrases import words
+
+        for phrase, outcome in self.phrases.items():
+            if words(text) == words(phrase):
+                self.ran.append(phrase)
+                return outcome
+        return None
 
 
 def fake_engine_parts(clock: FakeClock, stt: FakeSpeechToText, tts: FakeSentenceSpeech | None = None,

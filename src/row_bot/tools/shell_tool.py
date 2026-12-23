@@ -484,6 +484,13 @@ def _slashes(text: str) -> str:
     return re.sub(r"/+", "/", text.lower().replace("\\", "/"))
 
 
+def _folded(path: str) -> str:
+    """*path* as this computer tells folders apart: case is folded only where the file system ignores it (Windows),
+    so on Linux a sibling "row-bot" is never taken for the workspace "Row-Bot". (`_slashes` folds case everywhere:
+    right for the private-data guard, which may only ever match more.)"""
+    return re.sub(r"/+", "/", os.path.normcase(path).replace("\\", "/"))
+
+
 def private_data_reach(command: str, cwd: str | os.PathLike[str] | None = None) -> Reach:
     """``YES`` when a command names a private part of Row-Bot's data folder or the server secrets folder: a
     path in any common spelling, or its variable; with *cwd*, the folder the command runs in, a relative path
@@ -591,12 +598,12 @@ def outside_workspace_reach(command: str, cwd: str | os.PathLike[str], *inside: 
         return False  # "echo /usr is a folder" names a path and reads nothing.
     try:
         here = str(Path(cwd).expanduser().resolve())
-        roots = {_slashes(str(Path(folder).expanduser().resolve())).rstrip("/") for folder in inside}
+        roots = {_folded(str(Path(folder).expanduser().resolve())).rstrip("/") for folder in inside}
     except OSError:
         return True
 
     def outside(path: str) -> bool:
-        place = _slashes(path).rstrip("/")
+        place = _folded(path).rstrip("/")
         return not any(place == root or place.startswith(root + "/") for root in roots) and not sandbox_files(path)
 
     return outside(here) or CommandPaths([], outside, powershell=_IS_WINDOWS).reach(command, here) is not Reach.NO

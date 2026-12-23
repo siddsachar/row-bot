@@ -66,6 +66,16 @@ def test_generic_new_moves_a_chat_only_through_its_adapters_hook() -> None:
     assert "`/keepgoing`" in commands.cmd_help("Fake Channel")
 
 
+def test_every_channel_has_project_for_the_chat_it_came_from() -> None:
+    """``/project`` (5.6 P7) is listed in /help and works only on the chat a command came from."""
+    from row_bot.channels import commands
+
+    assert "`/project`" in commands.cmd_help("Fake Channel")
+    assert commands.is_thread_scoped_command("/project Writing")
+    assert commands.dispatch("Fake Channel", "/project none") == (
+        "Fake Channel could not identify the current conversation thread.")
+
+
 def test_channel_base_thread_id_contract() -> None:
     channel = FakeChannel(name="slack")
 

@@ -202,7 +202,7 @@ def test_public_guide_documents_all_three_developer_execution_cases() -> None:
     for phrase in (
         "Row-Bot installed on a host",
         "The official Row-Bot application container",
-        "Developer Docker Sandbox is unavailable and fails closed",
+        "Developer Studio's container mode is unavailable and fails closed",
         "must not mount the host Docker socket",
         "An approved Custom Tool inside the application container",
         "deliberately uses Local mode inside that same container",

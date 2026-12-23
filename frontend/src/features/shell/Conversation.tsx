@@ -4263,6 +4263,8 @@ export default function Conversation({
             aria-label="Conversation"
             aria-live="polite"
             aria-relevant="additions"
+            // Busy while the messages above the newest are still to be drawn.
+            aria-busy={olderWaiting || undefined}
             className="transcript"
             ref={transcriptRef}
             tabIndex={0}
@@ -4796,6 +4798,9 @@ export default function Conversation({
               ready={contextReady && shellSettled}
               onStopTurn={() => void action('conversation.stop')}
               onLive={setKeepGoingLive}
+              resting={waits.waits.some(
+                (wait) => wait.conversation_id === id && wait.kind !== 'watch',
+              )}
               io={{
                 load: (conversation, signal) =>
                   controller.goals(conversation, '', undefined, signal),

@@ -315,10 +315,11 @@ async def _repair_orchestration_recovery_batch(after_id: str = "") -> None:
 
 
 async def _continue_goals_after_restart() -> None:
-    """After a restart Row-Bot caused, goals left working go on once it is ready.
+    """Keep going runs left working carry on once Row-Bot is ready, after any restart (5.6 K3), and the
+    computer is kept awake while one is going."""
+    from row_bot import keep_awake
 
-    After a normal launch they stay paused (decision D4): start-up paused them.
-    """
+    keep_awake.start()
 
     from row_bot.application.client_platform import client_platform_service
     from row_bot.application.conversation_followups import continue_goals_after_restart
@@ -492,6 +493,24 @@ async def _prewarm_apps_background() -> None:
     with _startup_phase("apps_prewarm", background=True):
         from row_bot.integrations import builtin
         await asyncio.to_thread(builtin.rows)
+
+
+def _warm_voice() -> bool:
+    from row_bot import tts
+
+    return tts.warm_at_start()
+
+
+async def _prewarm_voice_background() -> None:
+    """Kokoro loads in its own process once Talk is set up, so a first Talk starts warm (``tts_worker``).
+    The check, the start and the load all run off the event loop."""
+    with _startup_phase("voice_prewarm", background=True):
+        try:
+            warmed = await asyncio.to_thread(_warm_voice)
+        except Exception:
+            logger.warning("Warming Row-Bot's voice failed", exc_info=True)
+            return
+        logger.info("startup.voice_prewarm %s", "loaded" if warmed else "skipped=talk_not_set_up_with_kokoro")
 
 
 def _schedule_local_embedding_prewarm():
@@ -1289,6 +1308,7 @@ async def _run_startup_sequence():
     )
     _schedule_agent_graph_prewarm()
     _schedule_local_embedding_prewarm()
+    _schedule_background_task(_prewarm_voice_background(), name="row-bot-voice-prewarm")
     _schedule_auto_start_channels(auto_start_channels)
     _app_boot_event("startup_sequence_complete")
     logger.info("%s startup complete", APP_DISPLAY_NAME)
@@ -1443,6 +1463,13 @@ async def _cleanup_runtime(reason: str = "shutdown") -> bool:
         _shutdown_cleanup_started = False
         return False
     stop_performance_monitor()
+    # Kokoro's process, only if it ran (``tts_worker``).
+    _tts = sys.modules.get("row_bot.tts")
+    if _tts is not None:
+        try:
+            await asyncio.to_thread(_tts.stop_worker)
+        except Exception:
+            logger.debug("Stopping Kokoro's process failed", exc_info=True)
     # Run on this computer's model server (E1), only if it ran: it ends with the models it loaded.
     _local_server = sys.modules.get("row_bot.local_runtime.server")
     if _local_server is not None:
@@ -1714,6 +1741,10 @@ client_platform_service.bind_voice(_voice_coordinator,
 
 install_client_platform(app, client_platform_service, instance_id=client_platform_service.instance_id,
                         folder_selections=FolderSelections(picker=select_existing_workspace_folder))
+from row_bot.editors.routes import register_editor_routes
+
+# Editors (row-bot mcp, E4): Settings' connect/revoke and the bridge's loopback call.
+register_editor_routes(app, client_platform_service)
 
 from row_bot.client_assets import install_client_assets
 

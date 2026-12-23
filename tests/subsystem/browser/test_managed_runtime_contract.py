@@ -9,6 +9,8 @@ import pytest
 
 from row_bot.browser import runtime
 
+pytestmark = pytest.mark.platform
+
 
 CONTRACT = runtime.PlaywrightContract("1.62.0", "1234", "151.0.7922.34")
 
@@ -67,6 +69,10 @@ def test_install_action_puts_chromium_in_the_data_folder_never_a_version_folder(
     monkeypatch.setattr(runtime, "installed_playwright_contract", lambda: CONTRACT)
     monkeypatch.setattr(runtime, "_default_runner", _successful_runner(commands))  # the faked download
     monkeypatch.setattr(runtime, "_default_smoke", lambda executable, browsers: None)
+    from row_bot import windows_start_paths
+
+    # Where it goes, not Windows' limit on the path (test_browser_runtime_short_paths): a checkout this deep has both.
+    monkeypatch.setattr(windows_start_paths, "_WINDOWS", False)
     assert runtime.check_managed_browser_runtime().code == "missing"
 
     result = requirements.install_managed_runtime("playwright-chrome")

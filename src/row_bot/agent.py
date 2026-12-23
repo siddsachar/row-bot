@@ -6567,14 +6567,18 @@ RARELY_USED_TOOL_GROUPS = frozenset({
 })
 RARELY_USED_TOOLS = frozenset({
     "agent_profiles", "agent_profile_save", "agent_promote", "agent_retry", "board_show",
-    "row_bot_create_skill", "row_bot_patch_skill", "row_bot_send_feedback", "row_bot_apply_proposal",
-    "row_bot_reject_proposal", "row_bot_verify_proposal", "row_bot_review_skill_library", "row_bot_fix",
+    "row_bot_create_skill", "row_bot_patch_skill", "row_bot_send_feedback", "row_bot_proposal",
+    "row_bot_review_skill_library", "row_bot_fix",
     "browser_record", "browser_viewport", "browser_upload", "browser_download", "browser_select", "browser_mouse",
     "row_bot_update_setting", "agent_message", "agent_stop", "read_terminal",
     "link_memories", "explore_connections", "list_memories", "task_run_now", "task_delete", "export_to_pdf",
-    "list_conversations",
     "page_update", "page_read", "check_process", "stop_process", "waits", "wait_stop",
     "workspace_copy_file", "workspace_move_file", "agent_status", "agent_wait",
+    # A code folder's Git and sandbox steps, used when the person asks; Developer's context names them (WP7).
+    "developer_create_branch", "developer_switch_branch", "developer_fast_forward_merge",
+    "developer_push_current_branch", "developer_create_pull_request", "developer_prepare_sandbox",
+    "developer_import_sandbox_changes", "developer_import_media", "developer_list_agent_changes",
+    "developer_revert_agent_changes",
 })
 # M7: a chat that makes media keeps its media tools bound for the rest of it. Deferred, one video chat
 # reached them through 552 tool_invoke calls, and the delivery step was the one forgotten.
@@ -6660,6 +6664,11 @@ HELPER_TOOLS = frozenset({"agent_stop", "agent_status", "agent_wait"})
 PAGE_TOOLS = frozenset({"page_update", "page_read"})
 PROCESS_TOOLS = frozenset({"check_process", "stop_process"})
 WAIT_TOOLS = frozenset({"waits", "wait_stop"})
+# Keep going's steps record what they did with goal_update (5.6 K2): bound while the chat has a run going, not
+# reached through tool_search at every first step.
+GOAL_TOOLS = frozenset({"goal_update", "goal_status"})
+# A project's coordinator starts and lists its chats without searching for the tools (5.6 K2).
+COORDINATOR_TOOLS = frozenset({"conversation_start", "conversation_links"})
 
 
 def _helper_running_here() -> bool:
@@ -6675,11 +6684,11 @@ def _helper_running_here() -> bool:
 
 def _state_tools_here() -> frozenset[str]:
     """The follow-ups this chat binds because their state exists: a helper running (J6), a page, a process, a
-    wait."""
+    wait, a Keep going run."""
     thread_id = _current_thread_id_var.get("")
     if not thread_id:
         return frozenset()
-    from row_bot import background_processes, pages, waits
+    from row_bot import background_processes, goals, pages, waits
 
     bound = set(HELPER_TOOLS) if _helper_running_here() else set()
     if pages.list_pages(thread_id):
@@ -6688,6 +6697,8 @@ def _state_tools_here() -> frozenset[str]:
         bound |= PROCESS_TOOLS
     if waits.waiting(thread_id):
         bound |= WAIT_TOOLS
+    if goals.get_current_goal(thread_id):
+        bound |= GOAL_TOOLS
     return frozenset(bound)
 
 
@@ -7194,7 +7205,10 @@ def get_agent_graph(enabled_tool_names: list[str] | None = None,
     # A chat whose project instructions the prompt cut reads the rest with project_info (5.6 Projects P3).
     from row_bot.chat_project_prompt import block_for as _project_block_for
 
-    project_info_bound = _project_block_for(get_current_thread_id(), context_window=effective_context).cut
+    project_block = _project_block_for(get_current_thread_id(), context_window=effective_context)
+    project_info_bound = project_block.cut
+    if defer_rarely_used and project_block.coordinator:
+        kept_bound = StickyMedia(groups=kept_bound.groups, tools=kept_bound.tools | COORDINATOR_TOOLS)
     if not has_code_folder and "developer" in enabled_tool_names:
         # Developer tools work only on a code folder (F34); one bound mid-turn is used by the turn after,
         # a configuration change like any other (one new tool list).
@@ -7499,13 +7513,14 @@ def get_agent_graph(enabled_tool_names: list[str] | None = None,
                     ]
                     bridges = list(build_tool_discovery_tools(
                         bridge_records,
-                        # A media tool bound once the chat makes media still runs through tool_invoke: a
-                        # call made before it was bound (an approval's resume) or out of habit (M7).
+                        # Every tool bound this turn also runs through tool_invoke, the same wrapped tool with the
+                        # same gates: a call made out of habit, after finding it, or before a media tool was bound
+                        # (an approval's resume, M7).
                         invokable=[
                             ExternalToolRecord.from_tool(entry["tool"], source=entry["source"],
                                                          parent=entry["parent"])
-                            for entry in eager_core_entries
-                            if kept_bound.binds(str(entry["parent"]), str(getattr(entry["tool"], "name", "")))
+                            for entry in eager_core_entries + (
+                                external_entries if effective_loading_mode != "auto" else [])
                         ],
                         context_tokens=effective_context,
                         in_turn=lambda record: _turn_scope_refusal(

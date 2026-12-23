@@ -147,6 +147,36 @@ it('a dropped connection reconnects once with a fresh ticket, then ends clearly'
   expect(deps.ticket).toHaveBeenCalledTimes(1);
 });
 
+it('voice that can’t start says why in plain words, not “Voice disconnected.”', async () => {
+  const { session, sockets, deps } = setup();
+  await session.start();
+  sockets[0].open();
+  sockets[0].emit({ type: 'state', state: 'connecting', muted: false });
+  sockets[0].emit({ type: 'error', code: 'speech_model_missing' });
+  sockets[0].drop(); // The host closes after it said why.
+  expect(session.getSnapshot()).toMatchObject({
+    orb: 'ended',
+    error:
+      'Voice can’t start: the speech model isn’t downloaded. Download it in Settings › Voice, or choose Whisper.',
+  });
+  expect(sockets).toHaveLength(1); // No quiet retry: it would fail the same way.
+  expect(deps.stop).toHaveBeenCalled();
+});
+
+it('a closed speech engine ends voice with its reason, and the next Talk starts afresh', async () => {
+  const { session, sockets, deps } = setup();
+  await session.start();
+  sockets[0].open();
+  sockets[0].emit({ type: 'ready', output_sample_rate: 24000 });
+  sockets[0].emit({ type: 'state', state: 'listening', muted: false });
+  sockets[0].emit({ type: 'error', code: 'speech_engine_closed' });
+  expect(session.getSnapshot()).toMatchObject({
+    orb: 'ended',
+    error: 'Voice stopped: the speech engine closed. Start Talk again.',
+  });
+  expect(deps.stop).toHaveBeenCalled();
+});
+
 it('ending sends end, stops the lease and releases the devices', async () => {
   const { session, sockets, deps, audio } = setup();
   await session.start();
@@ -157,6 +187,43 @@ it('ending sends end, stops the lease and releases the devices', async () => {
   expect(audio.close).toHaveBeenCalled();
   expect(session.getSnapshot().orb).toBe('ended');
   expect(buddyListening()).toBe(false);
+});
+
+it('a spoken End voice ends it as the button does', async () => {
+  const { session, sockets, deps, audio } = setup();
+  await session.start();
+  sockets[0].open();
+  sockets[0].emit({ type: 'state', state: 'thinking', muted: false });
+  sockets[0].emit({ type: 'end' });
+  await vi.waitFor(() => expect(deps.stop).toHaveBeenCalled());
+  expect(sockets[0].json().at(-1)).toEqual({ type: 'end' });
+  expect(audio.close).toHaveBeenCalled();
+  expect(session.getSnapshot()).toMatchObject({ orb: 'ended', error: '' });
+  expect(buddyListening()).toBe(false);
+});
+
+it('a card of a phrase-started workflow carries its name', async () => {
+  const { session, sockets } = setup();
+  await session.start();
+  sockets[0].open();
+  sockets[0].emit({
+    type: 'approval',
+    approval_id: 'wf-card',
+    voice: true,
+    card: { action_label: '', question: 'Move a file?' },
+    workflow: 'Morning brief',
+  });
+  expect(session.getSnapshot().approval).toEqual({
+    id: 'wf-card',
+    title: 'Move a file?',
+    voice: true,
+    workflow: 'Morning brief',
+  });
+  expect(sockets[0].json().at(-1)).toEqual({
+    type: 'approval_title',
+    approval_id: 'wf-card',
+    title: 'Move a file?',
+  });
 });
 
 it('a refused microphone ends the session with a plain reason', async () => {
@@ -308,6 +375,7 @@ it('a fault’s words go once that service works again, and only its own', async
   const { session, sockets } = setup();
   await session.start();
   sockets[0].open();
+  sockets[0].emit({ type: 'ready', output_sample_rate: 24000 });
   sockets[0].emit({ type: 'error', code: 'cloud_speech_failed' });
   sockets[0].emit({ type: 'error_over', code: 'cloud_voice_failed' });
   expect(session.getSnapshot().error).toMatch(/speech service didn’t answer/);

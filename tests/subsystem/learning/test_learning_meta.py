@@ -51,9 +51,10 @@ def model(messages, tools, model_ref):
     return AIMessage(content="I don't know.")
 
 
-def add_work(work, store, clock, *, corrected: int = 0, plain: int = 0, start: int = 0) -> None:
+def add_work(work, store, clock, *, corrected: int = 0, plain: int = 0, start: int = 0, chats: int = 0) -> None:
     """Rota questions the person corrected (the evidence) and ``plain`` ones nobody did (every 4th goes to the
-    vault, its captured answer the reference); then the vault's refresh."""
+    vault, its captured answer the reference), each in its own chat or, with ``chats``, spread over that many;
+    then the vault's refresh."""
 
     for index in range(start, start + corrected):
         thread = f"taught-{index}"
@@ -63,14 +64,14 @@ def add_work(work, store, clock, *, corrected: int = 0, plain: int = 0, start: i
                          category="wrong_answer"))
         clock.advance(60)
     for index in range(start, start + plain):
-        work.turn(f"plain-{index}", f"According to the rota policy, how many on shift {1000 + index}?",
+        work.turn(f"plain-{index % chats if chats else index}", f"According to the rota policy, how many on shift {1000 + index}?",
                   f"Answer {1000 + index}.", tool=False, person_message=True)
         clock.advance(60)
     clock.advance(HOUR)
     evaluation.refresh_audit(store=store, asked_by="test")
 
 
-def _template(folder: Path, *, plain: int) -> float:
+def _template(folder: Path, *, plain: int, chats: int = 0) -> float:
     """A data folder with three corrected rota questions and ``plain`` uncorrected ones, captured once."""
 
     from row_bot.learning.capture import Capture
@@ -78,11 +79,11 @@ def _template(folder: Path, *, plain: int) -> float:
     with pytest.MonkeyPatch.context() as patch:
         patch.setenv("ROW_BOT_DATA_DIR", str(folder))
         save_learning_settings(folder, enabled=True, monthly_token_limit=1_000_000_000)
-        clock, chats = FakeClock(), FakeThreads()
-        writer = Capture(clock=clock, start_thread=False, lookup=chats)
+        clock, threads = FakeClock(), FakeThreads()
+        writer = Capture(clock=clock, start_thread=False, lookup=threads)
         try:
-            add_work(CapturedWork(writer, chats, clock), LearningStore(folder, clock=clock), clock, corrected=3,
-                     plain=plain)
+            add_work(CapturedWork(writer, threads, clock), LearningStore(folder, clock=clock), clock, corrected=3,
+                     plain=plain, chats=chats)
         finally:
             writer.shutdown()
             learning.invalidate()
@@ -91,13 +92,14 @@ def _template(folder: Path, *, plain: int) -> float:
 
 @pytest.fixture(scope="module")
 def templates(tmp_path_factory):
-    """Two captured worlds, made once: 160 uncorrected questions (40 hidden problems: a trial draws the newest 30
-    and its arms test their own drafts on the 10 older ones) and 116 (29 hidden problems)."""
+    """Three captured worlds, made once: 160 uncorrected questions (40 hidden problems: a trial draws the newest 30
+    and its arms test their own drafts on the 10 older ones), 116 (29 hidden problems), and the 160 asked in 5
+    chats only (too few to tell a gain from chance)."""
 
     found = {}
-    for name, plain in (("forty", 160), ("twenty_nine", 116)):
+    for name, plain, chats in (("forty", 160, 0), ("twenty_nine", 116, 0), ("five_chats", 160, 5)):
         folder = tmp_path_factory.mktemp(f"meta-{name}")
-        found[name] = (folder, _template(folder, plain=plain))
+        found[name] = (folder, _template(folder, plain=plain, chats=chats))
     return found
 
 
@@ -305,6 +307,66 @@ def test_the_winner_switches_by_itself_with_undo_and_a_morning_line(world, store
     assert back.version == 1 and archive.current(store).version == 1
     assert archive.get(store, now.id).release.status == "not_used"
     assert meta.undo(store) is None  # only a trial's switch can be undone
+
+
+@pytest.mark.parametrize("world", ["five_chats"], indirect=True)
+def test_a_gain_judged_on_too_few_chats_to_tell_never_switches_the_method(world, store, clock, monkeypatch):
+    # The same challenger that wins on 30 chats (above) judged on 30 problems from 5 chats: too few to tell a gain from
+    # chance, so it isn't better, and the trial ends as a tie does. Its change is tested but not accepted: the test
+    # itself already says too few to tell (X10), before the trial's own judging.
+    assert evaluation.MIN_CLUSTERS_TO_TELL > 5
+    challenger_says(monkeypatch)
+    quiet_first(store)
+
+    report = trial(store, ScriptedClient(model), clock)
+
+    [summary] = archive.trials(store)
+    by_role = {arm["role"]: arm for arm in summary["arms"]}
+    assert summary["problems"] == 30
+    assert by_role["challenger"]["tested"] == 1 and by_role["challenger"]["accepted"] == 0
+    assert by_role["challenger"]["better"] == 0 and by_role["challenger"]["yield"] == 0.0
+    assert not summary["switched"] and report.switched is None and archive.current(store).version == 1
+    challenger = archive.get(store, by_role["challenger"]["release"])
+    assert challenger.release.status == "not_used"
+    assert store.find("attempt", subkind="strategy")[0].outcome == "not_better"
+
+
+@pytest.mark.parametrize(("clusters", "difference", "expected"), [
+    (evaluation.MIN_CLUSTERS_TO_TELL - 1, 20.0, "too_few"),  # a gain on too few chats isn't better
+    (evaluation.MIN_CLUSTERS_TO_TELL, 20.0, "better"),  # the same gain on enough chats is
+    (evaluation.MIN_CLUSTERS_TO_TELL - 1, -20.0, "worse"),  # a loss stays a loss, however few the chats
+])
+def test_the_trials_own_judging_never_calls_a_gain_on_too_few_chats_better(learning_on, monkeypatch, clusters,
+                                                                         difference, expected):
+    # The trial's own judging is the last guard: even a change its test accepted is judged again, and a gain there
+    # on fewer chats than can tell it from chance is too few, so no switch rests on it.
+    seen: dict[str, object] = {}
+
+    def judge_trial(trial_id, baseline, arms, **kwargs):
+        seen["arms"] = [arm.name for _key, arm in arms]
+        part = {"problems": 30, "difference": difference, "clusters": clusters}
+        return {"problems": 30, "changes": {"change_1": {"by_kind": {"other": part}}}, "tokens": 120,
+                "local_tokens": 0, "stopped": ""}
+
+    class Tester:
+        plan = type("Plan", (), {"task_tokens": 1000})()
+
+        def _main(self):
+            return ""
+
+        def arms(self, proposal, main_ref):
+            return evaluation.Arm("without"), evaluation.Arm("with", guidance=(proposal,))
+
+    monkeypatch.setattr(changes, "context_in_use", lambda **_: ((), ()))
+    monkeypatch.setattr(evaluation, "judge_trial", judge_trial)
+    run = meta.ArmRun(role="challenger", release="rel_1", version=2,
+                      accepted=[{"key": "change_1", "proposal": "Name the rota's version.", "kind_of_work": ""}])
+
+    judged = meta.judge(None, "trial_1", [run], tester=Tester(), meter=None, client=ScriptedClient(model))
+
+    assert seen["arms"] == ["challenger-1"]
+    assert judged["verdicts"] == {"change_1": expected}
+    assert judged["problems"] == 30 and judged["tokens"] == 120 and judged["stopped"] == ""
 
 
 def test_a_tie_keeps_the_method_in_use(world, store, clock, monkeypatch):
