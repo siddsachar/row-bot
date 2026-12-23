@@ -926,18 +926,24 @@ class ComputerUseService:
                 return
         self._set_state(session, "waiting_person", f"Waiting for you: {' '.join(step.split())[:80]}")
 
-    def person_answered(self, thread_id: str) -> None:
-        """The person answered Row-Bot's question: Row-Bot goes on from a fresh picture of its window."""
+    def person_answered(self, thread_id: str, *, answered: bool = True) -> None:
+        """The person answered Row-Bot's question: Row-Bot goes on from a fresh picture of its window.
+
+        Not *answered* (an unattended run has nobody to answer, or nobody answered in time): it goes on from
+        its own picture, as nobody used the computer meanwhile.
+        """
 
         with self._lock:
             session = self._session
             if session is None or session.thread_id != thread_id or session.state != "waiting_person":
                 return
-            session.answered = self._clock()
+            if answered:
+                session.answered = self._clock()
         self._set_state(session, "working")
         with self._lock:
-            session.armed_after = session.answered + self.PERSON_GRACE_SECONDS
-            session.moved = True  # They did the step: the window has changed since Row-Bot's last picture.
+            session.armed_after = max(self._clock(), session.answered + self.PERSON_GRACE_SECONDS)
+            if answered:
+                session.moved = True  # They did the step: the window has changed since Row-Bot's last picture.
 
     # ── The driver ───────────────────────────────────────────────────────────
 
@@ -3286,15 +3292,16 @@ def get_computer_use_service() -> ComputerUseService:
         return _SERVICE
 
 
-def person_step(thread_id: str, step: str | None) -> None:
-    """Row-Bot asked the person something in this chat (*step*, its chip), or they answered (None): a computer
-    use session there waits for them meanwhile, then goes on from a fresh picture."""
+def person_step(thread_id: str, step: str | None, *, answered: bool = True) -> None:
+    """Row-Bot asked the person something in this chat (*step*, its chip), or the question is over (None): a
+    computer use session there waits for them meanwhile, then goes on, from a fresh picture when they
+    *answered*."""
 
     service = _SERVICE
     if service is None:
         return
     if step is None:
-        service.person_answered(thread_id)
+        service.person_answered(thread_id, answered=answered)
     else:
         service.waiting_for_person(thread_id, step)
 

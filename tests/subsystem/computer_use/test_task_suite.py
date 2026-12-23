@@ -1003,6 +1003,25 @@ def test_a_step_row_bot_asked_the_person_to_do_is_expected_and_row_bot_goes_on_a
     assert questions_asked(turn) == ["Please type your Mail password, then choose Done."]
 
 
+@pytest.mark.parametrize("nobody", ["no_person", "timed_out"])
+def test_a_question_nobody_answered_isnt_the_person_using_the_computer(turn, desktop, computer, nobody):
+    """An unattended run's question (T20): nobody touched the computer, so the click aimed at Row-Bot's own
+    picture goes through, with no "The person used the computer since your last picture"."""
+    from row_bot import questions
+
+    turn.answers = [True]
+    result = turn.call("screenshot", app="Mail")
+    turn.answers = [getattr(questions, nobody)()]
+
+    answer = turn.ask_person([{"header": "Sign in", "question": "Please type your Mail password, then choose Done.",
+                               "options": [{"label": "Done"}, {"label": "Skip"}]}])
+
+    assert f'"outcome": "{nobody}"' in answer
+    assert computer.status_snapshot()["state"] == "working"
+    assert click(turn, result, "Sign in").startswith("Clicked at")
+    assert desktop.inputs[-1]["control"] == "Sign in"
+
+
 def test_a_question_in_a_chat_without_computer_use_leaves_computer_use_alone(turn, computer):
     turn.answers = [Turn.choose(0)]
 
