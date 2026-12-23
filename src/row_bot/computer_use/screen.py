@@ -79,6 +79,8 @@ class Window:
     program: str = ""
     # False: on another desktop of a Mac (an app in full screen has its own), or minimized.
     on_screen: bool = True
+    # The process that shows it, as Cua names it ("PickerHost.exe"): the system's own windows go by it.
+    process: str = ""
 
     @property
     def shown(self) -> str:

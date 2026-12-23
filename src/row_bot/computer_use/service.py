@@ -84,6 +84,9 @@ _SHELL_PROCESSES = frozenset({
 # Processes that host other apps' windows (Store apps, Python apps): their windows go by their titles.
 _PYTHON_HOSTS = frozenset({"python", "pythonw"})
 _FRAME_HOSTS = frozenset({"applicationframehost"}) | _PYTHON_HOSTS
+# Windows' own file picker, which a Store app's Open or Save shows in a process of its own (Media Player's "Open
+# file(s)", T23): a dialog of the app it belongs to, not another app.
+_PICKER_HOSTS = frozenset({"pickerhost"})
 _DONE = {"click": "Clicked", "double_click": "Double-clicked", "right_click": "Right-clicked"}
 # The stage says what comes next before the input ("Clicking "D14""), then what was done.
 _AHEAD = {"click": "Clicking", "double_click": "Double-clicking", "right_click": "Right-clicking",
@@ -211,6 +214,8 @@ class _Session:
     seen: frozenset[int] = frozenset()
     # The window the chosen one belongs to (a dialog's), or 0.
     owner: int = 0
+    # The app's window, while the chosen one is a dialog of it that another process shows (its file picker).
+    dialog_of: Window | None = None
     live: tuple[bytes, float] | None = None
     state: str = "working"  # working | waiting_approval | waiting_person | paused | aside
     doing: str = ""
@@ -1061,7 +1066,7 @@ class ComputerUseService:
             else:
                 name, program = ("", "") if hosted else self._known_name(pid, app, process)
             found.append(Window(pid, window_id, app[:80], title, box, minimized, front, hosted, name[:80], program,
-                                row.get("is_on_screen") is not False))
+                                row.get("is_on_screen") is not False, process[:60]))
         found.sort(key=lambda window: (window.minimized, -window.front))
         return found
 
@@ -1302,7 +1307,13 @@ class ComputerUseService:
         reason = policy.unusable_app(window.app, window.title, ours=window.pid not in self._other_instances())
         if reason:
             raise ComputerError(reason, code="not_allowed")
-        self._allow(session, window.allowed_as, name=window.asked_as)
+        # A dialog of the app's that another process shows (its file picker) is the app's: the app is what's asked.
+        current, asked = session.window, window
+        if current is not None and self._dialog_of(window, current):
+            asked = current
+        elif current is not None and current.window_id == window.window_id and session.dialog_of is not None:
+            asked = session.dialog_of
+        self._allow(session, asked.allowed_as, name=asked.asked_as)
         return self._select(session, window)
 
     def aim_in(self, app: str) -> None:
@@ -1318,6 +1329,8 @@ class ComputerUseService:
         if _named(_key(app), _words_of(app), current) >= 3:
             return
         window = self.find(app, session)
+        if session.dialog_of is not None and session.dialog_of.window_id == window.window_id:
+            return  # A dialog of the app's that another process shows (its file picker): the app's name means it.
         if (window.pid, window.window_id) != (current.pid, current.window_id):
             self.use(app, found=window)
 
@@ -1714,6 +1727,10 @@ class ComputerUseService:
         owner = self._real_input.owner_of(current.window_id) if controls and keep else 0
         with self._lock:
             if controls and keep:
+                if session.window is None or session.window.window_id != current.window_id:
+                    session.dialog_of = None
+                elif not owner:
+                    owner = session.owner  # The same window again: what it belonged to still holds (a file picker).
                 session.window, session.shot, session.found = current, shot, None
                 session.seen = frozenset(item.window_id for item in listed)
                 session.owner = owner
@@ -2002,9 +2019,11 @@ class ComputerUseService:
 
         if (dialog := self._waiting_dialog(session, window)) is not None:
             # It opened after the last picture: Windows drops input to the window behind it, or gives it out later.
+            pictured = self._capture(session, window=dialog)
+            with self._lock:
+                session.owner, session.dialog_of = window.window_id, window
             return (f'Nothing was done for this call: {window.shown}\'s "{_title_of(dialog)[:60]}" window is open and '
-                    "waits for an answer. The picture is of it, and your next actions go to it."), self._capture(
-                        session, window=dialog)
+                    "waits for an answer. The picture is of it, and your next actions go to it."), pictured
 
         items = _menu_items(menu) if action == "menu" else ()
         aim = self._aim(session, shot, action, element, ids_from) if element is not None else None
@@ -2700,6 +2719,13 @@ class ComputerUseService:
         # The Stop bar moves off the point by itself (``avoid``).
         if window_id == window.window_id or pid in {window.pid, getattr(bar, "pid", 0)}:
             return None
+        front = self._real_input.foreground()
+        if self._session is not None and (self._owned_by(window_id, window.window_id)
+                                          or (front is not None and front[0] == window_id)):
+            # Maybe a dialog of the app's own that another process shows (its file picker): the app's, as in _after.
+            item = next((item for item in self.windows(self._session) if item.window_id == window_id), None)
+            if item is not None and self._dialog_of(item, window):
+                return None
         return found
 
     def _app_of(self, session: _Session, pid: int) -> str:
@@ -2747,16 +2773,43 @@ class ComputerUseService:
             self._pause(0.1, "stop_bar")
 
     def _dialog_of(self, item: Window, window: Window) -> bool:
-        """Whether *item* is a dialog of *window* that another process of the same app shows: Edge and Chrome show
-        the file dialogs that way. Never another app's: that one the person hasn't allowed."""
+        """Whether *item* is a dialog of *window* that another process shows: Edge and Chrome show the file dialogs
+        that way, and a Store app shows Windows' own file picker (PickerHost) so, when the picker belongs to the
+        app's window or took the front from it with Row-Bot's last action. Never another app's: that one the person
+        hasn't allowed."""
 
-        return (item.pid != window.pid and not item.minimized and not item.hosted and item.app == window.app
-                and self._real_input.owner_of(item.window_id) == window.window_id)
+        if item.pid == window.pid or item.minimized or item.hosted:
+            return False
+        if item.app == window.app:
+            return self._real_input.owner_of(item.window_id) == window.window_id
+        if _key(item.process) not in _PICKER_HOSTS:
+            return False
+        if self._owned_by(item.window_id, window.window_id):
+            return True
+        if self._real_input.owner_of(item.window_id):
+            return False  # Another window's picker.
+        session, front = self._session, self._real_input.foreground()
+        return (session is not None and session.window is not None and session.window.window_id == window.window_id
+                and item.window_id not in session.seen and front is not None and front[0] == item.window_id)
+
+    def _owned_by(self, window_id: int, owner: int) -> bool:
+        """Windows: whether *owner* is the window *window_id* belongs to, through a short chain of owners."""
+
+        for _hop in range(4):
+            window_id = self._real_input.owner_of(window_id)
+            if not window_id:
+                return False
+            if window_id == owner:
+                return True
+        return False
 
     def _waiting_dialog(self, session: _Session, window: Window) -> Window | None:
-        """The dialog that keeps *window* from taking input, when another process shows it."""
+        """The dialog that keeps *window* from taking input, or took the front from it, when another process shows
+        it."""
 
-        if self._real_input.takes_input(window.window_id):
+        front = self._real_input.foreground()
+        if self._real_input.takes_input(window.window_id) and (
+                front is None or front[1] in {0, window.pid} or not self._owned_by(front[0], window.window_id)):
             return None
         found = next((item for item in self.windows(session) if self._dialog_of(item, window)), None)
         if found is None or policy.unusable_app(found.app, found.title, ours=found.pid not in self._other_instances()):
@@ -2786,15 +2839,21 @@ class ComputerUseService:
                     self._revision += 1
                 raise ComputerError(reason, code="not_allowed")
             shot = self._capture(session, window=target, listed=listed)
+            dialog = target.pid != window.pid  # A dialog of the app's that another process shows.
+            if dialog:
+                with self._lock:
+                    session.owner, session.dialog_of = window.window_id, window  # What is left once it closes.
             # Also when it is a tooltip (Paint's "Edit colours" shows one): its window isn't read in its place. Paint froze
             # for good both times that was done, 1.3 s and 5.5 s after the click (18 Dec).
-            return (f' A new {target.shown} window opened: "{_title_of(target)[:60]}". The picture is of it, and your '
-                    "next actions go to it."), shot
+            return (f' A new {(window if dialog else target).shown} window opened: "{_title_of(target)[:60]}". The '
+                    "picture is of it, and your next actions go to it."), shot
         if any(item.window_id == window.window_id for item in listed):
             return "", self._capture(session, window=window, listed=listed)
         closed = f' The "{_title_of(window)[:60]}" window closed'
-        # A file dialog of Edge's has a process of its own: what's left is the window it belonged to.
-        same = same or [item for item in listed if item.window_id == session.owner and item.app == window.app]
+        # A file dialog of Edge's, or Windows' file picker, has a process of its own: what's left is the window it
+        # belonged to.
+        same = same or [item for item in listed if item.window_id == session.owner
+                        and (item.app == window.app or _key(window.process) in _PICKER_HOSTS)]
         if same:
             shot = self._capture(session, window=same[0], listed=listed)
             return f'{closed}; this is "{_title_of(same[0])[:60]}" now.', shot
