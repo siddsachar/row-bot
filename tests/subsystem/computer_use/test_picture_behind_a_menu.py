@@ -135,7 +135,8 @@ def test_paints_own_dialog_in_front_is_pictured_and_escape_is_never_suggested(tu
     result = turn.call("screenshot")
 
     assert result.startswith("Took a screenshot.\nPaint · \"Save as\"") and "File name:" in controls(result)
-    assert "Paint has a window open in front of its window" in result and "Escape" not in result
+    assert "Paint's \"Save as\" window is open and waits for an answer, so this picture is of it" in result
+    assert "Escape" not in result
 
 
 # ── Paint's menu itself can't be pictured (Cua 0.64.4, T22, 23 Dec) ─────────────────────────────────────────────────

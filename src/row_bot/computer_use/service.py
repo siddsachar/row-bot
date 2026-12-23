@@ -1550,7 +1550,8 @@ class ComputerUseService:
         with self._acting:
             self._front(session, window, strict=False)
             listed = self._brought_back(session, window) if window.minimized else None
-            shot = self._capture(session, listed=listed, past_tooltip=True)
+            shot = ((None if window.minimized else self._waiting_shot(session, window))
+                    or self._capture(session, listed=listed, past_tooltip=True))
         self._arm(session)
         return shot
 
@@ -2088,9 +2089,23 @@ class ComputerUseService:
         listed = self.windows(session)
         current = next((item for item in listed if item.window_id == window.window_id), None)
         # Minimized since the last picture: shown again, as when it is chosen by name.
-        shot = (self._select(session, current) if current is not None and current.minimized
-                else self._capture(session, listed=listed))
+        if current is not None and current.minimized:
+            shot = self._select(session, current)
+        else:
+            shot = self._waiting_shot(session, window) or self._capture(session, listed=listed)
         self._think(session, True)
+        return shot
+
+    def _waiting_shot(self, session: _Session, window: Window) -> Shot | None:
+        """A picture of the dialog *window* waits for, saying so, when one keeps it from taking input (else None):
+        the picture, its controls and the next actions are all the dialog's (T21)."""
+
+        waiting = self._to_waiting_dialog(session, window)
+        if waiting is None:
+            return None
+        dialog, shot = waiting
+        shot.note = (f'{window.shown}\'s "{_title_of(dialog)[:60]}" window is open and waits for an answer, so this '
+                     "picture is of it, and your next actions go to it.")
         return shot
 
     def latest(self) -> Shot | None:
@@ -2155,11 +2170,9 @@ class ComputerUseService:
             return (f"Nothing was done for this call: the picture was of a tooltip of {window.shown}, not of its "
                     "window. This is its window now: take your step from it."), self._capture(session, window=behind)
 
-        if (dialog := self._waiting_dialog(session, window)) is not None:
+        if (waiting := self._to_waiting_dialog(session, window)) is not None:
             # It opened after the last picture: Windows drops input to the window behind it, or gives it out later.
-            pictured = self._capture(session, window=dialog)
-            with self._lock:
-                session.owner, session.dialog_of = window.window_id, window
+            dialog, pictured = waiting
             return (f'Nothing was done for this call: {window.shown}\'s "{_title_of(dialog)[:60]}" window is open and '
                     "waits for an answer. The picture is of it, and your next actions go to it."), pictured
 
@@ -2211,6 +2224,7 @@ class ComputerUseService:
                 raise ComputerError(policy.SECRET_REFUSAL[secret], code="secret")
             if terminal and not approved:
                 self._check_command(session, window, text)
+        self._check_takes_input(session, window, shot, aim, point, action)
 
         consequence = policy.classify(
             "click" if items else action, app=window.app,
@@ -2325,11 +2339,8 @@ class ComputerUseService:
                 self._no_input_while_asking(session)
                 if pressed is not None and shot.scaling is not None:
                     self._check_window_at(session, window, shot.to_screen(*pressed), bar)
-                if parsed_keys is not None and _closes_a_window(*parsed_keys) and not self._closes_only(window):
-                    raise ComputerError(
-                        f"{policy.key_words(*parsed_keys)} closes the window in front, and that isn't {window.shown} "
-                        "or a window of its own, so nothing was done.", code="foreground",
-                        fix=f"Take a screenshot of {window.shown} and try again.")
+                if parsed_keys is not None and _closes_a_window(*parsed_keys):
+                    self._check_closes_only(session, window, parsed_keys)
                 if not by_token and not behind and self._sends_itself(action, shot, window, terminal, point):
                     self._send_itself(session, window, shot, action, point, end, text, bar, parsed_keys,
                                       (arguments["direction"], arguments["amount"]) if action == "scroll" else None)
@@ -2807,12 +2818,41 @@ class ComputerUseService:
     def _closes_only(self, window: Window) -> bool:
         """Windows: whether a key that closes the window in front would close *window* or a window of its own (its
         dialog), checked just before the key: never the person's other app, nor Row-Bot. Off Windows the app was
-        just brought to the front, which Cua checks."""
+        just brought to the front, which Cua checks.
+
+        The app's window that *window* belongs to, in front, is its own too: Word's floating "Apply Styles" pane (a
+        popup Word's window owns, in Word's process) is never the window in front, Word's window is, and Alt+F4 was
+        refused (T8). Never just any window of the same process: that may be the person's other Word document."""
 
         front = self._real_input.foreground()
         if front is None:
             return platform.system() != "Windows"
-        return front[0] == window.window_id or bool(self._own_popup(window, front))
+        if front[0] == window.window_id or self._own_popup(window, front):
+            return True
+        return front[1] == window.pid and self._owned_by(window.window_id, front[0])
+
+    def _check_closes_only(self, session: _Session, window: Window, keys: tuple[tuple[str, ...], str]) -> None:
+        """Just before a key that closes the window in front: when that isn't the app's (the person clicked
+        elsewhere, or Windows kept the app behind), the app is brought to the front once more the usual way
+        (Row-Bot's own window may let Cua's raise through; while the person types, after their pause), never
+        forced. Still not the app's: nothing is sent, and the window that is in front is named."""
+
+        if self._closes_only(window):
+            return
+        try:
+            self._front(session, window)
+        except _KeptBehind:
+            self._raise_after_a_pause(session, window)  # Says what is in front when it can't.
+        if self._closes_only(window):
+            logger.info("Computer use: brought %s back to the front before a key that closes it", window.shown)
+            return
+        front = self._in_front_now(session)
+        logger.info("Computer use: a key that closes a window, with %s in front of %s; nothing was sent",
+                    front or "another window", window.shown)
+        raise ComputerError(
+            f"{policy.key_words(*keys)} closes the window in front, and that isn't {window.shown} or a window of its "
+            "own, so nothing was done." + (f" {front} is in front." if front else ""), code="foreground",
+            fix=f"Take a screenshot of {window.shown} and try again.")
 
     def _in_front(self, window: Window) -> bool:
         front = self._real_input.foreground()
@@ -3038,17 +3078,72 @@ class ComputerUseService:
         return False
 
     def _waiting_dialog(self, session: _Session, window: Window) -> Window | None:
-        """The dialog that keeps *window* from taking input, or took the front from it, when another process shows
-        it."""
+        """The dialog that keeps *window* from taking input, or took the front from it when another process shows
+        it. Also one of the app's own process: Photos' "Select folder" (T21) is a window of Photos itself, which
+        opened after the click's picture; Photos' window took no input meanwhile, and 30 clicks on it did nothing."""
 
         front = self._real_input.foreground()
-        if self._real_input.takes_input(window.window_id) and (
-                front is None or front[1] in {0, window.pid} or not self._owned_by(front[0], window.window_id)):
+        takes = self._real_input.takes_input(window.window_id)
+        if takes and (front is None or front[1] in {0, window.pid} or not self._owned_by(front[0], window.window_id)):
             return None
-        found = next((item for item in self.windows(session) if self._dialog_of(item, window)), None)
+        listed = self.windows(session)
+        found = next((item for item in listed if self._dialog_of(item, window)), None)
+        if found is None and not takes and platform.system() != "Darwin":  # A Mac's sheet is part of its window.
+            found = self._own_dialog(window, listed, front)
         if found is None or policy.unusable_app(found.app, found.title, ours=found.pid not in self._other_instances()):
             return None
         return found
+
+    def _check_takes_input(self, session: _Session, window: Window, shot: Shot, aim: "_Aim | None",
+                           point: tuple[float, float] | None, action: str) -> None:
+        """Windows: a window that takes no input (a dialog of its own waits, and Row-Bot couldn't find that dialog
+        among the open windows) gets nothing: a click on it does nothing, and was said to be done 30 times (T21).
+        Input still goes where it lands in another window of the app's own (the dialog, over the point), and to a
+        control of a dialog read inside the window, by its id."""
+
+        if platform.system() == "Darwin" or self._real_input.takes_input(window.window_id):
+            return
+        if aim is not None and aim.token and (point is None or action == "type") and getattr(
+                aim.element, "in_dialog", False):
+            return
+        if point is not None and shot.scaling is not None:
+            at = self._real_input.window_at(*shot.to_screen(*point))
+            if at is not None and at[0] != window.window_id and at[1] == window.pid:
+                return
+        logger.info("Computer use: %s takes no input while a window of its own waits; nothing was sent", window.app)
+        raise ComputerError(f"{window.shown} is waiting for another of its windows (a dialog) to be answered, so it "
+                            f"takes no clicks or keys now and nothing was done in {window.shown}.",
+                            code="foreground",
+                            fix=f"Act in that window: use its controls by their ids if the list shows them. If it "
+                                f"doesn't, ask the person to answer or close {window.shown}'s open dialog, then take "
+                                "a screenshot.")
+
+    def _own_dialog(self, window: Window, listed: list[Window], front: tuple[int, int, int] | None) -> Window | None:
+        """A window of *window*'s own process that keeps it from taking input: one it owns (the last of a chain,
+        a dialog's own prompt, takes input where the others don't), else the app's other window in front."""
+
+        mine = [item for item in listed if item.pid == window.pid and item.window_id != window.window_id
+                and not item.minimized]
+        owned = [item for item in mine if self._owned_by(item.window_id, window.window_id)]
+        if owned:
+            return next((item for item in owned if self._real_input.takes_input(item.window_id)), owned[0])
+        if window.hosted or front is None or front[1] != window.pid:
+            return None  # A Store app's process shows other apps' windows too: only one that belongs to it.
+        return next((item for item in mine if item.window_id == front[0]), None)
+
+    def _to_waiting_dialog(self, session: _Session, window: Window) -> tuple[Window, Shot] | None:
+        """When a dialog keeps *window* from taking input: that dialog and its picture, and Row-Bot's actions go to
+        it from now on (what the picture and its controls are of is where input goes). None otherwise."""
+
+        dialog = self._waiting_dialog(session, window)
+        if dialog is None:
+            return None
+        pictured = self._capture(session, window=dialog)
+        with self._lock:
+            session.owner, session.dialog_of = window.window_id, window
+        logger.info("Computer use: %s waits for its dialog; the picture and the next actions are the dialog's",
+                    window.shown)
+        return dialog, pictured
 
     def _behind_tooltip(self, session: _Session, window: Window, shot: Shot) -> Window | None:
         """Windows: the app's own window when the one Row-Bot works in is a tooltip of it (a popup whose picture has
