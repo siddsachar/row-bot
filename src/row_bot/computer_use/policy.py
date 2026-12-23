@@ -1,7 +1,8 @@
 """What computer use asks before doing (D19), what it never does, and what it can't use.
 
-Paying, buying, booking with a charge, sending, posting, deleting files and
-changing system settings ask first: under Ask the person decides; under Auto
+Paying, buying, booking with a charge, sending, posting, deleting files,
+giving an app a folder (confirming a folder picker) and changing system
+settings ask first: under Ask the person decides; under Auto
 the reviewer may approve what clearly matches the person's request; Hands-off
 runs it. Everything else just runs, as the person's own click would.
 
@@ -26,7 +27,7 @@ from typing import Any, Iterable, Literal
 
 from row_bot.browser.policy import PageFacts, classify as classify_control
 
-Kind = Literal["pay", "book", "send", "delete", "account", "settings", "unknown"]
+Kind = Literal["pay", "book", "send", "delete", "folder", "account", "settings", "unknown"]
 
 
 def _words(value: object) -> str:
@@ -408,6 +409,7 @@ _QUESTIONS: dict[str, str] = {
     "book": "Book in {app}?",
     "send": "Send from {app}?",
     "delete": "Delete in {app}?",
+    "folder": "Give {app} the folder {folder}?",
     "account": "Change your account in {app}?",
     "settings": "Change a setting in {app}?",
     "unknown": "Go ahead in {app}?",
@@ -417,6 +419,8 @@ _LABELS: dict[str, str] = {
     "book": "Book in an app",
     "send": "Send or post from an app",
     "delete": "Delete in an app",
+    # "Share" keeps it off "Allow in this chat": each folder is asked about on its own, as each send is.
+    "folder": "Share a folder with an app",
     "account": "Change account settings in an app",
     "settings": "Change a setting on this computer",
     "unknown": "Act in an app whose controls Row-Bot can't read",
@@ -426,6 +430,7 @@ _WHAT: dict[str, str] = {
     "book": "This books it, and the window shows a charge.",
     "send": "This sends it from your account.",
     "delete": "This may not be undoable.",
+    "folder": "This gives the app the folder: it may add it to its library, or sync, watch or change what's in it.",
     "account": "This changes your account.",
     "settings": "This changes how this computer works.",
     "unknown": "Row-Bot can't read this window's controls, so it can't tell whether this sends, pays or deletes "
@@ -436,6 +441,8 @@ RISKS: dict[str, str] = {
     "book": "books something in an app on this computer that shows a charge",
     "send": "sends or posts something from the person's account in an app on this computer",
     "delete": "deletes something in an app on this computer, which may not be undoable",
+    "folder": ("gives an app on this computer one of the person's folders, which it may add to its library, sync, "
+               "watch or change"),
     "account": "changes the person's account settings in an app on this computer",
     "settings": "changes a system setting on this computer",
     "unknown": ("acts in an app window whose controls Row-Bot can't read, so it may send, pay or delete something "
@@ -463,13 +470,16 @@ class Consequence:
     subject: str = ""
     message: str = ""
     unread: str = ""
+    # A folder an app is given: the path the picker shows (or its name in quotes), empty when it can't be read.
+    folder: str = ""
 
     def question(self) -> str:
-        return _QUESTIONS[self.kind].format(app=self.app)
+        return _QUESTIONS[self.kind].format(app=self.app, folder=self.folder or "this picker shows")
 
     def description(self) -> str:
         where = f'{self.app} ("{self.window[:80]}")' if self.window else self.app
-        sent = "".join([f" To: {self.to}." if self.to else "",
+        sent = "".join([f" Folder: {self.folder}." if self.folder else "",
+                        f" To: {self.to}." if self.to else "",
                         f' Subject: "{self.subject}".' if self.subject else "",
                         f' It says: "{self.message}".' if self.message else "",
                         f" Row-Bot couldn't read {self.unread}: check the window." if self.unread else ""])
@@ -492,15 +502,110 @@ class WindowFacts:
     title: str = ""
     shows_price: bool = False
     card_fields: bool = False
+    # A folder picker's confirm buttons (plain, casefolded labels; maybe none read); None when it isn't one.
+    folder_confirms: frozenset[str] | None = None
 
 
-def window_facts(title: str, labels: Iterable[str]) -> WindowFacts:
+def window_facts(title: str, labels: Iterable[str], *, folder_confirms: frozenset[str] | None = None) -> WindowFacts:
     text = list(labels)
     return WindowFacts(
         title=title,
         shows_price=any(_PRICE.search(label) for label in [title, *text]),
         card_fields=any(_CARD.search(label) for label in text),
+        folder_confirms=folder_confirms,
     )
+
+
+# ── Giving an app a folder (5.6, T21) ────────────────────────────────────────
+
+# A folder picker's own confirm button: Windows' folder picker says "Select Folder", and apps relabel it. "Add a
+# folder" and "Add folder" aren't: they are what opens the picker in Photos and other apps.
+_FOLDER_CONFIRM = re.compile(r"^(?:(?:select|choose|pick|use|include)(?: this| the)? folder|add this folder)$",
+                             re.IGNORECASE)
+# A title that says the window picks a folder: Windows' "Select Folder", the older "Browse For Folder", an app's own.
+_FOLDER_TITLE = re.compile(r"^(?:select|choose|pick|browse for)(?: an?| the| this)? (?:folder|directory)\b",
+                           re.IGNORECASE)
+# In a window whose title says so, these confirm it too (the older picker's OK, an app's relabelled button).
+_TITLED_CONFIRM = re.compile(r"^(?:ok|open|select|choose|add)$", re.IGNORECASE)
+_CANCEL = re.compile(r"^cancel$", re.IGNORECASE)
+_FOLDER_FIELD = re.compile(r"^folder(?: name)?:?$", re.IGNORECASE)
+# The picker's breadcrumb ("Address: D:\Pictures"), or its address box in edit mode ("Address", the path its value).
+_ADDRESS_LABEL = re.compile(r"^address(?::\s*(?P<path>.+))?$", re.IGNORECASE)
+_FILE_PATH = re.compile(r"^(?:[a-z]:(?:[\\/]|$)|\\\\|/|~[\\/])", re.IGNORECASE)
+_SHOWN_FOLDER_CHARS = 120
+
+
+def _plain_label(value: object) -> str:
+    """A button's words as people read them: no access-key marker ("&Open") or trailing dots ("Select…")."""
+
+    return _words(str(value or "").replace("&", "")).rstrip(".\u2026").strip()
+
+
+def folder_picker(title: str, elements: Iterable[Any]) -> frozenset[str] | None:
+    """A folder picker's confirm buttons (plain, casefolded labels), or None when the window isn't one (5.6, T21).
+
+    Confirming a folder picker gives the app that folder: Photos adds it to its library, a sync or backup app copies
+    it, a media app watches it. The person decides that, as they decide a send. A window is a folder picker when
+
+    - its title says it picks a folder ("Select Folder", "Browse For Folder", "Choose a folder"); or
+    - it has a button labelled as a folder picker's confirm ("Select Folder", "Choose folder", "Use this folder",
+      "Add this folder", "Include folder") and a dialog's parts with it, a Cancel button or a "Folder:" field: a main
+      window's "Select folder" that only opens the picker isn't one.
+
+    Its confirm buttons are those folder buttons, and in a window whose title says it picks a folder also OK, Open,
+    Select, Choose and Add. A file Open or Save dialog ("Open", "Save As", with Open and Save buttons) is none of
+    this and stays as it was. A Mac's open panel, untitled and confirming with "Open" or "Choose", counts only by
+    such a folder button. *elements* have ``role`` and ``label``.
+    """
+
+    listed = [(role_of(element.role), _plain_label(element.label)) for element in elements]
+    buttons = [label.casefold() for role, label in listed if label and _CLICK_ROLES.get(role) == "button"]
+    folder_buttons = [label for label in buttons if _FOLDER_CONFIRM.match(label)]
+    if _FOLDER_TITLE.match(_plain_label(title)):
+        return frozenset(folder_buttons + [label for label in buttons if _TITLED_CONFIRM.match(label)])
+    dialog = any(_CANCEL.match(label) for label in buttons) or any(
+        role in _EDIT_ROLES and role and _FOLDER_FIELD.match(label) for role, label in listed)
+    return frozenset(folder_buttons) if folder_buttons and dialog else None
+
+
+def _shown_path(path: str) -> str:
+    if len(path) <= _SHOWN_FOLDER_CHARS:
+        return path
+    head = _SHOWN_FOLDER_CHARS // 4
+    return path[:head] + "\u2026" + path[-(_SHOWN_FOLDER_CHARS - head - 1):]
+
+
+def folder_chosen(elements: Iterable[Any]) -> dict[str, str]:
+    """The folder a folder picker gives, as it shows it, for a :class:`Consequence`: ``folder`` and ``unread``.
+
+    The "Folder:" field holds the folder chosen (a name, or a path typed in it) and the breadcrumb or address box the
+    folder the picker is in: a name there is that folder inside it, and an empty field gives the folder the picker is
+    in. Only a name, with no path to put it in: the name in quotes, and where it is is unread. Neither: the folder is
+    unread, never guessed. *elements* have ``role``, ``label`` and ``value``.
+    """
+
+    name = address = ""
+    for element in elements:
+        role, label = role_of(element.role), _plain_label(element.label)
+        if secret_field(element.role, element.label):
+            continue
+        if not name and role and role in _EDIT_ROLES and _FOLDER_FIELD.match(label):
+            name = _words(element.value)
+        found = _ADDRESS_LABEL.match(_words(element.label))
+        if not address and found:
+            address = _words(found.group("path") or (element.value if role in _EDIT_ROLES else ""))
+    if name and _FILE_PATH.match(name):
+        return {"folder": _shown_path(name), "unread": ""}
+    if address and _FILE_PATH.match(address):
+        base = address.rstrip("\\/")
+        last = re.split(r"[\\/]", base)[-1]
+        if not name or last.casefold() == name.casefold():
+            return {"folder": _shown_path(address), "unread": ""}
+        separator = "/" if address.startswith(("/", "~")) else "\\"
+        return {"folder": _shown_path(f"{base}{separator}{name}"), "unread": ""}
+    if name:
+        return {"folder": f'"{_cut(name, 80)}"', "unread": "where it is"}
+    return {"folder": "", "unread": "which folder"}
 
 
 def key_words(modifiers: Iterable[str], key: str) -> str:
@@ -555,6 +660,9 @@ def _classify(
 
     app_key = _key(app)
     title = window.title
+    found_folder = _confirms_folder(action, window, control=control, keys=keys, text=text)
+    if found_folder:
+        return Consequence("folder", app, title, found_folder)
     if action in {"click", "double_click"} and control is not None:
         role = _CLICK_ROLES.get(role_of(control.role), "")
         if not role:
@@ -597,6 +705,40 @@ def _classify(
         if app_key in _SETTINGS_APPS and not _SEARCH_FIELD.search(field):
             return Consequence("settings", app, title, f'type into "{field}"' if field else "type there")
     return None
+
+
+def _confirms_folder(
+    action: str,
+    window: WindowFacts,
+    *,
+    control: Control | None,
+    keys: tuple[tuple[str, ...], str] | None,
+    text: str,
+) -> str:
+    """What Row-Bot would do that confirms the folder picker *window* is, in words ("" for nothing that does).
+
+    A click on one of its confirm buttons; Enter or Space (the default or focused button: Enter in its address box
+    only moves to a folder, but Row-Bot can't tell where the focus is, so it asks); Alt and a confirm button's first
+    letter (its access key); typed words ending with Enter.
+    """
+
+    confirms = window.folder_confirms
+    if confirms is None:
+        return ""
+    if action in {"click", "double_click"} and control is not None:
+        name = _plain_label(control.label)
+        if _CLICK_ROLES.get(role_of(control.role)) == "button" and name.casefold() in confirms:
+            return f'click "{name[:160]}"'
+        return ""
+    if action == "key" and keys is not None:
+        modifiers, key = keys
+        if (not modifiers and key in {"return", "space"}) or (
+                set(modifiers) == {"alt"} and len(key) == 1 and any(label[:1] == key for label in confirms)):
+            return f"press {key_words(modifiers, key)}"
+        return ""
+    if action == "type" and "\n" in text:
+        return "type words ending with Enter"
+    return ""
 
 
 def _cut(text: str, most: int) -> str:
@@ -658,6 +800,7 @@ def approval_request(consequence: Consequence) -> dict[str, Any]:
         "description": consequence.description(),
         "risk_class": "high" if consequence.kind in {"pay", "delete", "settings", "unknown"} else "medium",
         "args": {"app": consequence.app, "window": consequence.window[:160], "action": consequence.doing[:200],
-                 **{name: value for name, value in (("to", consequence.to), ("subject", consequence.subject),
+                 **{name: value for name, value in (("folder", consequence.folder), ("to", consequence.to),
+                                                    ("subject", consequence.subject),
                                                     ("message", consequence.message)) if value}},
     }

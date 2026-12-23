@@ -2372,8 +2372,11 @@ class ComputerUseService:
         # Where real mouse input goes down: a drag's start, and any click Cua doesn't invoke through UI Automation.
         pressed = point if action in {"drag", "double_click", "right_click"} or (
             action == "click" and (control is None or policy.role_of(control.role) not in _INVOKED_ROLES)) else None
+        # The window a click is judged in: a dialog of the app's own over the point is read for it (T21).
+        judged_in: tuple[str, tuple[CuaElement, ...]] = (_title_of(window), shot.elements)
         if action in _DONE and aim is None and point is not None:
-            control = self._judge_click(session, window, shot, point)
+            control, over = self._judge_click(session, window, shot, point)
+            judged_in = over or judged_in
         parsed_keys: tuple[tuple[str, ...], str] | None = None
         if action == "key":
             parsed_keys = policy.parse_keys(keys)
@@ -2407,7 +2410,8 @@ class ComputerUseService:
 
         consequence = policy.classify(
             "click" if items else action, app=window.app,
-            window=policy.window_facts(_title_of(window), shot.labels()),
+            window=policy.window_facts(_title_of(window), shot.labels(),
+                                       folder_confirms=policy.folder_picker(*judged_in)),
             control=control if action != "type" else field, keys=parsed_keys, text=text,
             # No controls read at all: an unknown click asks, as a Send does. A terminal's commands have their own check.
             unread=not shot.elements and not terminal,
@@ -2417,6 +2421,9 @@ class ComputerUseService:
             if consequence.kind == "send":  # The card says who it goes to and what it says (S18).
                 consequence = replace(consequence, **policy.what_is_sent(
                     window.app, shot.elements, typed=text if action == "type" else "", field=field))
+            elif consequence.kind == "folder":  # The card names the app that gets the folder, and the folder (T21).
+                consequence = replace(consequence, app=self._picker_app(session, window),
+                                      **policy.folder_chosen(judged_in[1]))
             if not approved:  # *approved*: the type this one stands in for was asked about already.
                 self._ask_first(session, consequence, point)
         if aim is not None and action == "type" and (not aim.token or "\n" in text):
@@ -2801,8 +2808,9 @@ class ComputerUseService:
         return self._in_front(window)
 
     def _judge_click(self, session: _Session, window: Window, shot: Shot, point: tuple[float, float]
-                     ) -> policy.Control | None:
-        """The control a click at *point* is judged by before any input (T3): never a click Row-Bot can't tell.
+                     ) -> tuple[policy.Control | None, tuple[str, tuple[CuaElement, ...]] | None]:
+        """The control a click at *point* is judged by before any input (T3): never a click Row-Bot can't tell; and
+        when it is in another window of the app's own over the point, that window's title and controls.
 
         The control under the point; else the nearest one within ``_HIT_SLOP``, which the click may well press (a
         card when it deletes, sends or pays); else, outside a menu, whatever is under the point (a canvas, a
@@ -2811,8 +2819,9 @@ class ComputerUseService:
         A window whose read gave no controls at all is left to the card that asks first (``unread``)."""
 
         if not shot.elements:
-            return shot.control_at(*point)
+            return shot.control_at(*point), None
         elements, menu, dropdown = None, False, False
+        over: tuple[str, tuple[CuaElement, ...]] | None = None
         if shot.scaling is not None:
             menu = self._real_input.is_popup(window.window_id) and _reads_as_menu(shot.elements)
             at = self._real_input.window_at(*shot.to_screen(*point))
@@ -2832,16 +2841,18 @@ class ComputerUseService:
                         "couldn't read what's there, so nothing was clicked.", code="input",
                         fix="Take a screenshot and aim again. To close a menu press Escape.")
                 menu = dropdown or (self._real_input.is_popup(at[0]) and _reads_as_menu(elements))
+                if not dropdown:
+                    over = (self._real_input.window_title(at[0]), elements)
         hit = shot.hit(*point, _HIT_SLOP, elements)
         if hit.on is not None or hit.near is not None:
-            return hit.on or hit.near
+            return hit.on or hit.near, over
         if hit.under is not None and not menu:
-            return hit.under
+            return hit.under, over
         if not menu and not any(policy.role_of(element.role) in _OPEN_MENU_ROLES
                                 for element in (shot.elements if elements is None else elements)):
             # The window's own client area with nothing Cua read there and no control within the slop (a canvas
             # Cua reports nothing for, a page's blank space, a game): the click runs, as no menu is open to take it.
-            return None
+            return None, over
         x, y = round(point[0]), round(point[1])
         nearest = ""
         if hit.nearest is not None:
@@ -2863,6 +2874,15 @@ class ComputerUseService:
                                     "app's own window.")
         raise ComputerError(f"Nothing clickable is at {x},{y}{nearest}, so nothing was clicked.", code="input",
                             shot=fresh, fix="Aim at a control from the list, by its x,y or id.")
+
+    def _picker_app(self, session: _Session, window: Window) -> str:
+        """The app a folder picker gives the folder to, by the name the person knows: Windows' own picker
+        (PickerHost) shows it for the app whose window it belongs to."""
+
+        owner = session.dialog_of
+        if owner is not None and owner.pid != window.pid and _key(window.process) in _PICKER_HOSTS:
+            return owner.asked_as
+        return window.asked_as
 
     def _controls_of(self, session: _Session, at: tuple[int, int]) -> tuple[CuaElement, ...]:
         """The controls of another window (a menu or flyout of the app's), none when they can't be read."""
