@@ -221,6 +221,8 @@ def computer(tmp_path, monkeypatch, desktop: FakeDesktop, stopped_turns: list[st
     monkeypatch.setattr("row_bot.computer_use.readiness.readiness",
                         lambda **_kw: CuaReadiness(ReadinessCode.READY, "ready", executable="cua-driver"))
     FakeBar.instances.clear()
+    # The fake desktop is the driver: its process is the one Windows may let bring a window forward.
+    monkeypatch.setattr(CuaClient, "process_id", lambda client: desktop.driver_pid if client.started else 0)
     service = ComputerUseService(
         client_factory=lambda: CuaClient("cua-driver", transport_factory=lambda *_args: desktop),
         bar_factory=FakeBar,

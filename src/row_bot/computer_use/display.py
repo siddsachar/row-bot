@@ -416,6 +416,35 @@ def foreground() -> tuple[int, int, int] | None:
     return int(root), int(pid.value), focus
 
 
+def window_title(window_id: int) -> str:
+    """Windows: a window's title; "" when it has none, and off Windows."""
+
+    if sys.platform != "win32":
+        return ""
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        user32 = ctypes.WinDLL("user32")
+        user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+        text = ctypes.create_unicode_buffer(256)
+        user32.GetWindowTextW(window_id, text, len(text))
+        return text.value
+    except (AttributeError, OSError):
+        return ""
+
+
+def process_name(pid: int) -> str:
+    """A process's program ("pythonw.exe"); "" when it can't be told."""
+
+    try:
+        import psutil
+
+        return str(psutil.Process(pid).name())
+    except Exception:
+        return ""
+
+
 def idle_seconds() -> float | None:
     """Windows: seconds since the last mouse or keyboard input on this desktop (``GetLastInputInfo``), anyone's;
     None off Windows, or when Windows doesn't say."""

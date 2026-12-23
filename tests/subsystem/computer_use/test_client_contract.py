@@ -184,3 +184,38 @@ def test_a_lost_driver_is_reported_not_retried(desktop) -> None:
     desktop.call_raw = disconnected
     with pytest.raises(ConnectionError):
         client.call("click", {"pid": 3001, "window_id": 701, "x": 1, "y": 1})
+
+
+def test_the_drivers_process_is_the_one_this_client_started(desktop, tmp_path, monkeypatch) -> None:
+    """The process Row-Bot's window may let bring an app forward (Windows): this client's own Cua Driver, not the
+    screen recording's (the same program, another session) nor any other program the server started."""
+
+    import psutil
+
+    executable = tmp_path / "cua-driver.exe"
+
+    class _Child:
+        def __init__(self, pid: int, exe: str, session: str | None) -> None:
+            self.pid, self._exe, self._session = pid, exe, session
+
+        def exe(self) -> str:
+            if self._session is None:
+                raise psutil.AccessDenied(self.pid)
+            return self._exe
+
+        def environ(self) -> dict[str, str]:
+            return {"ROW_BOT_CUA_SESSION_ID": self._session or ""}
+
+    children = [_Child(6001, str(tmp_path / "python.exe"), "row-bot-test-session"),
+                _Child(6002, str(executable), "row-bot-recording-session"),
+                _Child(6003, str(executable), None),
+                _Child(6004, str(executable), "row-bot-test-session")]
+    monkeypatch.setattr(psutil, "Process", lambda *_args: type("_Server", (), {
+        "children": lambda self, recursive=False: children})())
+    client = CuaClient(str(executable), session_id="row-bot-test-session", transport_factory=lambda *_args: desktop)
+
+    assert client.process_id() == 0  # Not started: no process of its own.
+    client.start()
+    assert client.process_id() == 6004
+    client.close()
+    assert client.process_id() == 0

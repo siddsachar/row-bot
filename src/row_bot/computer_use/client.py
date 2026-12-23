@@ -423,6 +423,7 @@ class CuaClient:
         self.launch_profile = cua_launch_profile()
         self.contract_version = str(contract_version)
         self._transport: CuaTransport | None = None
+        self._pid = 0
         # A folder to put first on Cua's PATH (the screen recording's ffmpeg); empty for every other client.
         self.path_prefix = ""
 
@@ -448,9 +449,35 @@ class CuaClient:
             self.close()
             raise
 
+    def process_id(self) -> int:
+        """The Cua Driver process this client started (Windows lets it bring a window forward when Row-Bot's own
+        window allows it): a process this one started, running this executable with this client's session in its
+        environment; 0 when there is none, or it can't be told."""
+
+        if self._transport is None:
+            return 0
+        if self._pid:
+            return self._pid
+        try:
+            import psutil
+
+            executable = os.path.normcase(os.path.realpath(self.executable))
+            for child in psutil.Process().children(recursive=True):
+                try:
+                    if (os.path.normcase(os.path.realpath(child.exe())) == executable
+                            and child.environ().get("ROW_BOT_CUA_SESSION_ID") == self.session_id):
+                        self._pid = int(child.pid)
+                        break
+                except psutil.Error:
+                    continue
+        except Exception as exc:
+            logger.debug("Couldn't find Cua Driver's process (%s)", type(exc).__name__)
+        return self._pid
+
     def close(self, *, graceful: bool = True) -> None:
         transport = self._transport
         self._transport = None
+        self._pid = 0
         if transport is None:
             return
         if graceful:

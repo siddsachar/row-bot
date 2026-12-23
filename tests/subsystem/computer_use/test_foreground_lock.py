@@ -179,3 +179,91 @@ def test_on_a_mac_nothing_goes_behind_and_nothing_waits(turn, desktop, clock, no
 
     assert result.startswith("Error: Row-Bot couldn't bring Notepad to the front, so nothing was done.")
     assert desktop.inputs == [] and clock.now == started
+
+
+# ── 4. Row-Bot's own window in front: it lets Cua Driver bring the app forward ──
+#
+# The person just pressed Send in Row-Bot, so Row-Bot's window is the process in front, and Windows' lock refuses
+# Cua's raise. Microsoft's rule: the process in front may let another one set the foreground window
+# (AllowSetForegroundWindow). Row-Bot's launcher has its window do that for Cua Driver's process, then Cua raises.
+
+ROW_BOT, ROW_BOT_PID = 901, 4001
+
+
+@pytest.fixture
+def launcher(desktop: FakeDesktop, monkeypatch):
+    """Row-Bot's launcher, on its real authenticated control channel; its window asks Windows (the fake desktop)
+    from Row-Bot's own process. The pids it was asked for."""
+
+    from row_bot.access import launcher_control
+
+    asked: list[int] = []
+
+    def allow(pid: int) -> bool:
+        asked.append(pid)
+        return desktop.allow_set_foreground(ROW_BOT_PID, pid)
+
+    server = launcher_control.LauncherControlServer(lambda: None, allow_foreground=allow)
+    port = server.start()
+    monkeypatch.setattr(launcher_control, "_launch_secret", server.secret)
+    monkeypatch.setenv(launcher_control.LAUNCHER_CONTROL_PORT_ENV, str(port))
+    yield asked
+    server.stop()
+
+
+@pytest.fixture
+def asked_in_row_bot(turn: Turn, desktop: FakeDesktop, monkeypatch) -> None:
+    """Row-Bot works in Notepad; the person has just typed their request in Row-Bot's own window."""
+
+    monkeypatch.setattr(platform, "system", lambda: "Windows")
+    turn.mode = "full"
+    assert turn.call("screenshot", app="Notepad").startswith("Took a screenshot.")
+    desktop.front, desktop.foreground_lock = ROW_BOT, math.inf
+    desktop.background_refused = True  # Only the raise gets the click there.
+
+
+def test_with_row_bots_window_in_front_the_launcher_lets_the_driver_raise_the_app(
+        turn, desktop, launcher, asked_in_row_bot):
+    result = turn.call("click", **POINT)
+
+    assert not result.startswith("Error"), result
+    assert launcher == [desktop.driver_pid]
+    names = [name for name, _args in desktop.calls]
+    allowed = names.index("allow_set_foreground")
+    assert desktop.calls[allowed][1] == {"caller": ROW_BOT_PID, "pid": desktop.driver_pid}
+    assert names[allowed + 1] == "bring_to_front"  # Allowed first, then raised.
+    assert desktop.front == NOTEPAD
+    assert [(item["window_id"], item["delivery"]) for item in desktop.inputs] == [(NOTEPAD, "foreground")]
+
+
+def test_with_another_app_in_front_the_launcher_is_never_asked(turn, desktop, launcher, notepad_behind):
+    result = turn.call("click", **POINT)
+
+    assert not result.startswith("Error"), result
+    assert launcher == []
+    assert [(item["window_id"], item["delivery"]) for item in desktop.inputs] == [(NOTEPAD, "background")]
+    assert desktop.front == CALCULATOR
+
+
+def test_without_a_launcher_nothing_is_sent_and_nothing_changes(turn, desktop, asked_in_row_bot, monkeypatch):
+    import urllib.request
+
+    from row_bot.access import launcher_control
+
+    monkeypatch.setattr(launcher_control, "_launch_secret", "")  # Browser or server mode: no launcher.
+    sent: list[object] = []
+    monkeypatch.setattr(urllib.request, "urlopen", lambda request, *args, **kwargs: sent.append(request))
+
+    assert turn.call("click", **POINT) == REFUSED
+    assert sent == [] and desktop.inputs == []
+    assert "allow_set_foreground" not in [name for name, _args in desktop.calls]
+    assert desktop.front == ROW_BOT
+
+
+def test_while_row_bot_waits_for_the_persons_own_step_the_launcher_is_never_asked(
+        turn, computer, desktop, launcher, asked_in_row_bot):
+    computer.waiting_for_person("chat-1", "Sign in to your account")
+
+    assert turn.call("drag", x=20, y=100, to_x=200, to_y=200) == REFUSED
+    assert launcher == [] and desktop.inputs == []
+    assert desktop.front == ROW_BOT

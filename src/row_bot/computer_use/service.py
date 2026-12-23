@@ -338,6 +338,15 @@ def _other_instance_pids() -> set[int]:
         return set()
 
 
+def _launcher_allows_foreground(pid: int) -> bool:
+    """Ask Row-Bot's launcher to have its app window, while in front, let process *pid* set the foreground window.
+    With no launcher (browser or server mode) nothing is sent."""
+
+    from row_bot.access.launcher_control import request_allow_foreground
+
+    return request_allow_foreground(pid).accepted
+
+
 def _unchanged(before: Shot, after: Shot | None) -> bool:
     """The same window, its picture and controls just as before an input: the app may not have answered yet."""
 
@@ -406,6 +415,7 @@ class ComputerUseService:
         spawn: Callable[[Callable[[], None]], None] | None = None,
         other_instances: Callable[[], set[int]] | None = None,
         presence_bus: presence.PresenceBus | None = None,
+        allow_foreground: Callable[[int], bool] | None = None,
     ) -> None:
         from row_bot.computer_use.client import default_client
 
@@ -426,6 +436,9 @@ class ComputerUseService:
         self._wait = wait or self._cancel.wait
         self._spawn = spawn or _spawn
         self._other_instances = other_instances or _other_instance_pids
+        # Windows: Row-Bot's launcher has its app window, while in front, let Cua Driver's process bring an app
+        # forward (False: it didn't, or there is no launcher).
+        self._allow_foreground = allow_foreground or _launcher_allows_foreground
         self._presence = presence_bus
         self._session: _Session | None = None
         # Teach mode's marks and their window, kept after the run for "Show again" only.
@@ -1390,6 +1403,7 @@ class ComputerUseService:
                 return
             if self._real_input.is_popup(window.window_id):
                 raised = self._real_input.owner_of(window.window_id) or raised
+            self._let_driver_raise(session, front)
         response = self._call(session, "bring_to_front", {"pid": window.pid, "window_id": raised})
         if response.is_error and _refused_foreground(response):
             if strict:
@@ -1403,6 +1417,28 @@ class ComputerUseService:
             response = self._call(session, "bring_to_front", {"pid": window.pid, "window_id": window.window_id})
             if response.is_error and not self._in_front_on_mac(session, response):
                 self._window_gone(session, window)
+
+    def _let_driver_raise(self, session: _Session, front: tuple[int, int, int] | None) -> None:
+        """Windows: Row-Bot's own window is in front (the person just asked there), and Windows' foreground lock
+        would keep it there, refusing Cua's raise. Microsoft's rule lets the process in front allow another one to
+        set the foreground window (``AllowSetForegroundWindow``): Row-Bot's launcher has its window allow Cua
+        Driver's process, once. Not while a card or the person's own step waits; nothing is raised or pressed
+        here, and with any other window in front, or no launcher, nothing is asked."""
+
+        client = session.client
+        if front is None or client is None or not self._row_bot_in_front(front) or not self._may_raise(session):
+            return
+        pid = client.process_id()
+        if pid and self._allow_foreground(pid):
+            logger.info("Computer use: Row-Bot's window let Cua Driver bring the app forward")
+
+    def _row_bot_in_front(self, front: tuple[int, int, int]) -> bool:
+        """Windows: whether the window in front is this Row-Bot's own (by the rule its window list leaves it out by);
+        another Row-Bot's (a demo copy) is an ordinary app."""
+
+        process = self._real_input.process_name(front[1])
+        return (policy.own_window(process, self._real_input.window_title(front[0]))
+                and front[1] not in self._other_instances())
 
     def _front_for_input(self, session: _Session, window: Window, may_go_behind: Callable[[], bool]) -> bool:
         """Bring the window to the front for input; whether the input goes to it behind the window in front instead.

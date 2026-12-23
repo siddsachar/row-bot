@@ -20,6 +20,7 @@ import io
 import json
 import logging
 import os
+import secrets
 import signal
 import shutil
 import subprocess
@@ -81,6 +82,7 @@ from row_bot.data_paths import (
 from row_bot import install_layout, start_folder
 from row_bot.console_logging import route_console_by_level
 from row_bot.runtime_paths import app_icon_path, app_root, static_dir
+from row_bot.window_foreground import TOKEN_HEADER as _WINDOW_TOKEN_HEADER
 
 if TYPE_CHECKING:
     from PIL import Image as _PILImage
@@ -2109,6 +2111,10 @@ def _show_splash(port: int = _PORT, timeout: float = 60.0) -> subprocess.Popen |
 
 # ── Native window (pywebview subprocess) ─────────────────────────────────────
 
+# The app window's own key for what only this launcher may ask of it (``/main/allow-foreground``); piped to the
+# window with its script, never on a command line.
+_WINDOW_TOKEN = secrets.token_urlsafe(32)
+
 _WINDOW_SCRIPT = r'''
 import sys
 import time
@@ -2172,6 +2178,7 @@ from row_bot.buddy.native_host import (
 )
 from row_bot.buddy.pet_native import pet_native
 from row_bot.buddy.stage_host import StageHost, stage_callback
+from row_bot.window_foreground import TOKEN_HEADER as _WINDOW_TOKEN_HEADER, grant_foreground
 from row_bot.buddy.overlay import (
     apply_placement_state,
     enable_windows_per_monitor_dpi,
@@ -2382,6 +2389,12 @@ def _start_control_server(control_port):
             elif parsed.path == "/main/add-app":
                 # Checked again by the host: only an install link's page (EC-M1).
                 self._send(_BUDDY.show_main(None, None, str((qs.get("page") or [""])[0])))
+            elif parsed.path == "/main/allow-foreground":
+                # Computer use (Windows): this window, while in front, lets Cua Driver's process bring the app
+                # forward. Only with the token the launcher piped to this window; nothing is raised here.
+                self._send(grant_foreground(str((qs.get("pid") or [""])[0]),
+                                            str(self.headers.get(_WINDOW_TOKEN_HEADER) or ""),
+                                            str(globals().get("WINDOW_TOKEN") or "")))
             elif parsed.path.startswith("/stage/show"):
                 self._send(_STAGE.show())
             elif parsed.path.startswith("/stage/hide"):
@@ -2887,7 +2900,7 @@ def _open_window(
         _end_with_this_launcher(proc)
         if proc.stdin is None:
             raise RuntimeError("Native window script pipe is unavailable")
-        proc.stdin.write(f"SIGN_IN = {sign_in!r}\n" + _WINDOW_SCRIPT)
+        proc.stdin.write(f"SIGN_IN = {sign_in!r}\nWINDOW_TOKEN = {_WINDOW_TOKEN!r}\n" + _WINDOW_SCRIPT)
         proc.stdin.close()
         failure = _wait_for_window_ready(proc, ready_file)
         if failure:
@@ -3046,6 +3059,8 @@ class RowBotTray:
             quit_launcher=_quit_from_control,
             stage=lambda show: self._is_window_alive()
             and self._send_window_command("stage-show" if show else "stage-hide"),
+            allow_foreground=lambda pid: self._is_window_alive()
+            and _let_window_allow_foreground(pid, self._server._proc, self._window_control_port),
         )
         control.start()
         self._launcher_control = control
@@ -3647,17 +3662,39 @@ def _stop_signals_stop_the_server():
                 signal.signal(signal_value, handler)
 
 
-def _ask_window(control_port: int | None, path: str, *, timeout: float = 1.5) -> bool:
+def _ask_window(control_port: int | None, path: str, *, timeout: float = 1.5,
+                headers: dict[str, str] | None = None) -> bool:
     """Ask the app window, through its control port, to do *path* (``/main/show``, ``/buddy/show``)."""
     if not control_port:
         return False
     url = f"http://127.0.0.1:{int(control_port)}{path}"
     try:
-        with urllib.request.urlopen(url, timeout=timeout) as response:
+        with urllib.request.urlopen(urllib.request.Request(url, headers=headers or {}), timeout=timeout) as response:
             body = response.read(64).decode("utf-8", errors="replace").lower()
             return getattr(response, "status", 200) == 200 and "true" in body
     except (OSError, urllib.error.URLError, TimeoutError):
         return False
+
+
+def _started_by(pid: int, ancestor: int) -> bool:
+    """Whether process *pid* was started by process *ancestor*, itself or through the processes it started."""
+    try:
+        import psutil
+
+        return pid != ancestor and any(parent.pid == ancestor for parent in psutil.Process(pid).parents())
+    except Exception:
+        return False
+
+
+def _let_window_allow_foreground(pid: int, server_proc: subprocess.Popen | None, control_port: int | None) -> bool:
+    """Computer use is about to bring an app forward while Row-Bot's window may be in front (Windows): the window,
+    then the process in front, lets *pid* (Cua Driver's) set the foreground window, Microsoft's own rule for it.
+    Only a process this launcher's own server started; the window says no unless it is the one in front."""
+    if server_proc is None or server_proc.poll() is not None or not _started_by(pid, server_proc.pid):
+        logger.info("Refused to let a process this Row-Bot's server didn't start bring a window forward")
+        return False
+    return _ask_window(control_port, f"/main/allow-foreground?pid={int(pid)}", timeout=1.0,
+                       headers={_WINDOW_TOKEN_HEADER: _WINDOW_TOKEN})
 
 
 def _native_host_pid() -> int | None:
@@ -3853,6 +3890,8 @@ def _run_direct(args: argparse.Namespace) -> None:
         quit_launcher=_quit_from_control,
         stage=lambda show: native_window and window_proc is not None and window_proc.poll() is None
         and _ask_window(window_control_port, "/stage/show" if show else "/stage/hide"),
+        allow_foreground=lambda pid: native_window and window_proc is not None and window_proc.poll() is None
+        and _let_window_allow_foreground(pid, server._proc, window_control_port),
     )
     launcher_control.start()
     _set_process_launch_environment(server, launcher_control.child_environment())

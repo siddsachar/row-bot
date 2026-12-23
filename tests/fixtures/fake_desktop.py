@@ -180,6 +180,8 @@ class FakeDesktop:
     idle: Callable[[], float] = lambda: 600.0
     # Cua's background delivery: this window drops input sent behind (Chromium, a canvas), so nothing is sent.
     background_refused: bool = False
+    # Cua Driver's own process: the one the window in front may let set the foreground window, past the lock.
+    driver_pid: int = 5100
     # The click goes through, then Cua says another window is in front than it wanted (a Close button that closed its
     # window, a menu item that opened a submenu).
     refused_after_input: bool = False
@@ -224,6 +226,9 @@ class FakeDesktop:
         self.pointer_drift: tuple[int, int] = (0, 0)
         self.opened = False
         self.closed = False
+        # The process the window in front allowed to set the foreground window (AllowSetForegroundWindow), until
+        # it next does.
+        self.allowed = 0
         self.front = self.windows[0].window_id if self.windows else 0
         # As Cua 0.64 has it: every read of a window is a new snapshot, whose tokens name its controls until the
         # next read; the tree's revision moves only when a read sees the window changed.
@@ -310,6 +315,21 @@ class FakeDesktop:
 
     def app_name(self, pid: int) -> str:
         return self.file_names.get(pid, "")
+
+    def window_title(self, window_id: int) -> str:
+        return next((window.title for window in self.windows if window.window_id == window_id), "")
+
+    def process_name(self, pid: int) -> str:
+        return next((window.process for window in self.windows if window.pid == pid), "")
+
+    def allow_set_foreground(self, caller: int, pid: int) -> bool:
+        """Process *caller* asks Windows to let *pid* set the foreground window: only the process in front may."""
+
+        self.calls.append(("allow_set_foreground", {"caller": caller, "pid": pid}))
+        if self.foreground() is None or self.foreground()[1] != caller:
+            return False
+        self.allowed = pid
+        return True
 
     def window_in_view(self, window_id: int, pid: int, places: list[tuple[float, float]]) -> InView:
         window = next((window for window in self.windows if window.window_id == window_id), None)
@@ -504,7 +524,10 @@ class FakeDesktop:
         if self.foreground_refused and name in {"bring_to_front", "click", "double_click", "right_click", "drag",
                                                 "type_text", "press_key", "hotkey", "scroll"}:
             return self._error("foreground_unavailable", f"{name}: Windows kept foreground on another window")
-        if self.idle() < self.foreground_lock and args.get("window_id") != self.front and (
+        allowed = name == "bring_to_front" and self.allowed == self.driver_pid
+        if name == "bring_to_front":
+            self.allowed = 0  # Allowed once.
+        if self.idle() < self.foreground_lock and args.get("window_id") != self.front and not allowed and (
                 name == "bring_to_front" or args.get("delivery_mode") == "foreground"):
             return self._error("foreground_unavailable", f"{name}: Windows did not activate exact target HWND")
         if self.background_refused and args.get("delivery_mode") == "background":
