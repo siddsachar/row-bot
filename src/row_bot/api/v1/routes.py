@@ -55,6 +55,9 @@ HEADERS = {
     "X-Content-Type-Options": "nosniff",
 }
 logger = logging.getLogger(__name__)
+# Why an event stream ended when its window deleted the subscription: it does so to
+# follow something new (each turn, each model choice) and as it closes (S10).
+RELEASED = "the window released it, to follow something new or as it closed"
 _APPLICATION_CAPABILITIES = (
     "client:conversations",
     "client:resources",
@@ -214,6 +217,8 @@ _STATUS.update(
         "migration_apply_busy": 429,
         "migration_confirmation_required": 409,
         "migration_receipt_missing": 404,
+        "migration_key_backup_missing": 409,
+        "migration_key_restore_failed": 503,
     }
 )
 _STATUS.update(
@@ -1093,6 +1098,7 @@ _STATUS.update(
         "cloud_key_missing": 409,
         "cloud_voice_failed": 503,
         "cloud_speech_failed": 503,
+        "speech_engine_closed": 503,
         "voice_provider_unavailable": 409,
         "audio_decode_unavailable": 503,
         "unsupported_audio_type": 415,
@@ -2596,8 +2602,12 @@ def create_router(
             await websocket.close(code=1008)
             return
         await websocket.accept()
+        # The hello is waited for while a ticket it could carry still lives (30 s at most), not just a fixed
+        # few seconds: a server busy for a moment (a model loading) closed sockets whose hello was on its way.
+        # Never less than 5 s: a window may open the socket before it asks for its ticket.
+        tickets = [store for store in (transport, getattr(service, "wake", None)) if store is not None]
         try:
-            async with asyncio.timeout(5):
+            async with asyncio.timeout(max(5.0, *(store.ticket_seconds_left() for store in tickets))):
                 hello = await websocket.receive_text()
             message = json.loads(hello) if len(hello) <= 1024 else None
             if not isinstance(message, dict) or message.get("type") != "hello":
@@ -7626,6 +7636,17 @@ def create_router(
             selected_ids=body.selected_ids,
             overwrite=body.overwrite,
             confirmed=body.confirmed,
+        )
+        return await respond(request, dto.MigrationApplyReceipt, result)
+
+    @router.post("/system/migration/apply/{command_id}/restore-key")
+    async def migration_restore_key(command_id: UUID, request: Request) -> JSONResponse:
+        current = await session(request, lane="mutation")
+        body = await _body(request, dto.MigrationKeyRestoreRequest, 4096)
+        from row_bot.application.client_migration import restore_migration_key
+
+        result = await call(
+            restore_migration_key, owner_id=current.id, command_id=str(command_id), item_id=body.item_id
         )
         return await respond(request, dto.MigrationApplyReceipt, result)
 
@@ -13136,7 +13157,7 @@ def create_router(
                         heartbeat = security.clock()
                     await asyncio.sleep(0.25)
                 if not sub.streaming:
-                    ended = "the window unsubscribed"
+                    ended = RELEASED
             except ProtocolError as error:
                 ended = f"refused ({error.code})"
                 return
@@ -13145,6 +13166,10 @@ def create_router(
                 ended = f"failed ({type(error).__name__})"
                 raise
             finally:
+                if sub.released:
+                    # A window that follows something new releases its stream at the
+                    # same moment it drops the request: not a lost window (S10).
+                    ended = RELEASED
                 security.leave_stream(sub)
                 logger.info("Event stream ended after %.0f s: %s (session %s)",
                             security.clock() - started, ended, current.id[:8])

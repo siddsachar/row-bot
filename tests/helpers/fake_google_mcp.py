@@ -64,7 +64,7 @@ class FakeGoogleWorkspace:
         self._tokens = {account.slot: TOKEN if account.default else f"{TOKEN}-{index}"
                         for index, account in enumerate(listed)}
         monkeypatch.setattr(google_mcp, "_client",
-                            lambda: httpx.Client(transport=httpx.MockTransport(self.handle), trust_env=False))
+                            lambda host: httpx.Client(transport=httpx.MockTransport(self.handle), trust_env=False))
         monkeypatch.setattr(account_tokens, "google_credentials",
                             lambda slot="google": SimpleNamespace(token=self._tokens[slot]))
         monkeypatch.setattr(account_tokens, "google_granted",

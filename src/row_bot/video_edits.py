@@ -671,10 +671,11 @@ def measure_file(ffmpeg: Any, path: Path, folder: Path, *, narrated: bool = Fals
 
 
 def check_file(ffmpeg: Any, path: Path, folder: Path, *, conversation_id: str, name: str,
-               label: str = "") -> tuple[Any, str]:
-    """The finished check of any video (edit_video's check): one read for its sound and stretches, and one look at
-    a review sheet of frames across it, saved to the chat as *name*, a working file made from the video (*label*).
-    The checks, and the sheet's name ("" none)."""
+               label: str = "", key: str = "") -> tuple[Any, str]:
+    """The finished check of any video (edit_video's check): one read for its sound and stretches, one look at a
+    review sheet of frames across it, saved to the chat as *name*, a working file made from the video (*label*), and
+    one look at the stretches the read flagged, moving. *key*: the video's frame-cache key (``video_watch.video_key``),
+    so a later watch_video of it reuses the frames. The checks, and the sheet's name ("" none)."""
     from row_bot import video_check
     from row_bot.application.attachments import AttachmentError, register_attachment
     from row_bot.contact_sheet import SheetError, make_sheet
@@ -697,6 +698,7 @@ def check_file(ffmpeg: Any, path: Path, folder: Path, *, conversation_id: str, n
         found = video_check.look(sheet)
     except (EditError, OSError, SheetError, AttachmentError, subprocess.SubprocessError):
         logger.info("A checked video's review sheet couldn't be made", exc_info=True)
+    found += video_check.motion(ffmpeg, path, None, measures, info.duration, key=key, folder=folder)
     return video_check.checks(info, measures, found), saved
 
 
@@ -704,8 +706,8 @@ def _check_video(edit: VideoEdit, ffmpeg: Any, folder: Path, plan: Any, request:
                  originals: tuple[list[Any], Any]) -> None:
     """The finished check of a made video (``video_check``): one read by ffmpeg, what its render knows (each
     scene's sharpness, words over the action or faces, safe areas, drift between shots), what its plan does that a
-    good video doesn't (``Plan.review``), and, for a project's video, one look at its review sheet by the person's
-    vision model."""
+    good video doesn't (``Plan.review``), and, for a project's video, one look at its review sheet and one at a few
+    stretches of it moving, by the person's vision model."""
     from row_bot import video_check
 
     _check(edit)
@@ -720,6 +722,8 @@ def _check_video(edit: VideoEdit, ffmpeg: Any, folder: Path, plan: Any, request:
             _check(edit)
             found += video_check.look(sheet, [scene.line or scene.card for scene in step.scenes]
                                       if step is not None and step.op == "scenes" else [])
+        _check(edit)
+        found += video_check.motion(ffmpeg, Path("output.mp4"), render, measures, info.duration, folder=folder)
     checks = video_check.checks(info, measures, found, narrated=plan.narrated, review=plan.review,
                                 target=request.loudness if plan.mix is not None else None, silent=request.silent)
     _set(edit, checks=checks.lines, checks_passed=checks.passed, detail="")

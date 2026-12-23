@@ -830,3 +830,21 @@ a.app-way:hover {
     display: none;
   }
 }
+
+/* A key for a plain http:// address: the warning tone of a payment approval's warning. */
+.app-key-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--status-warning-border);
+  border-radius: var(--radius-control);
+  background: var(--status-warning-background);
+  color: var(--status-warning-text);
+  font-size: var(--text-13);
+}
+.app-key-warning svg {
+  flex: none;
+  margin-top: 2px;
+}

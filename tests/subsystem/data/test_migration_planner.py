@@ -56,6 +56,8 @@ class MigrationPlannerTests(unittest.TestCase):
         self.assertTrue(all(item.requires_confirmation for item in secret_items))
         self.assertTrue(any(item.id.startswith("api_keys:openai") for item in secret_items))
         self.assertTrue(any(item in plan.apply_candidates for item in secret_items))
+        # The switch is on, so nothing asks the person to turn it on.
+        self.assertFalse(any("Include API keys and tokens" in warning for warning in plan.warnings))
 
     def test_builds_openclaw_preview_plan_from_legacy_fixture(self) -> None:
         from row_bot.migration import MigrationCategory, MigrationStatus, build_openclaw_plan

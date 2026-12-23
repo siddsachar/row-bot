@@ -71,7 +71,7 @@ What a fork does not do:
 - **Approvals** sets how actions are reviewed in this conversation, and its menu says what each level does:
   - **Ask** asks before anything that makes changes;
   - **Auto**: a reviewer approves what you asked for, and the rest asks;
-  - **Hands-off**: only payments ask, and every action runs and is recorded. You confirm it once for a chat;
+  - **Hands-off**: only payments and downloads of software or models ask; every other action runs and is recorded. The first time you choose it on this computer, a dialog lists what it skips; after that, choosing it in a chat turns it on with no further warning. New chats start at the level you last chose (Hands-off counts as **Auto**), and at **Auto** until you choose one;
   - **Block**: nothing that makes changes runs.
 
   See [Approvals](/docs/chat/tools-approvals-and-terminal).
@@ -289,7 +289,7 @@ In the native Windows and macOS apps, drag Buddy from the sidebar onto the deskt
 
 In the library, **Search titles and messages** as you type: every matching title comes first, then messages, newest first, with plain-text excerpts; **Continue search** looks further back. Filter by type (All, Chats, Designs, Code, Workflows), and select conversations. The selection bar at the top pins or unpins them, exports them as Markdown or PDF, or deletes them; **Clear selection** (Esc) starts again. Exported files go to Row-Bot's Exports folder; **Show in folder** opens it.
 
-Deleting a conversation stops its running work, then removes its messages, drafts, attachments, media, tool sessions, workflow state and agent state after you confirm. Bound designs and code folders remain. Developer worktrees with changes and sandboxes with unimported work are kept and reported, so deletion does not discard source work. Deleting one conversation from the sidebar or the details card offers **Undo** for a few seconds; deleting a selection in the library asks first ("Delete 3 conversations?") and cannot be undone, so export anything you need before confirming.
+Deleting a conversation stops its running work, then removes its messages, drafts, attachments, media, tool sessions, workflow state and agent state after you confirm. Bound designs and code folders remain. Developer worktrees with changes and containers with unimported work are kept and reported, so deletion does not discard source work. Deleting one conversation from the sidebar or the details card offers **Undo** for a few seconds; deleting a selection in the library asks first ("Delete 3 conversations?") and cannot be undone, so export anything you need before confirming.
 
 ## What Is Saved
 

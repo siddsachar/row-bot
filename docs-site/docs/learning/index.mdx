@@ -27,7 +27,7 @@ Learning is on from the start, for learning from your corrections. Reading your 
 - It never changes how Row-Bot works without a test. With the default **Ask me first**, it never changes anything without you.
 - It can't change approvals, tools, permissions, spending or who can reach Row-Bot, whatever you choose. A change may never add addresses, links, passwords or permissions.
 - **Teach** changes nothing right away. What you teach is evidence for Learning's next look.
-- It never records chats with other people, incognito chats, or work Row-Bot does on its own, such as briefs and drafts.
+- It never records chats with other people, incognito chats, or work Row-Bot does on its own, such as briefs and drafts, and nothing of a chat once a payment is asked about or a Google tool returns something in it.
 - It sends nothing where you didn't choose. Its own model calls go to your default model's provider, the same one your chats use. Downloads ask first. It trains on this computer, or on Hugging Face only if you choose that. See [Privacy And Safety](/docs/privacy-safety/#learning).
 - It shows no score and no "getting smarter" meter. Results are counts out of a total, such as "21 of 24 passed", and "nothing new" is a normal result.
 - A new personal-model version always asks before it's used, whatever you choose for changes.
@@ -112,7 +112,9 @@ It never records:
 - **incognito chats**: a chat that is incognito, or ever was. What Learning recorded before a chat turned incognito stays; to delete it, delete the chat, or turn incognito off and choose **Don't learn from this chat**;
 - **work Row-Bot does on its own**, such as briefs and drafts it prepares;
 - **secrets**: keys, tokens, passwords and the secrets saved in Row-Bot are removed before anything is stored, and credentials passed to a tool are dropped;
-- **a chat you switched off** with **Don't learn from this chat**.
+- **a chat you switched off** with **Don't learn from this chat**;
+- **payments**: nothing of a chat from the moment a payment is asked about in it, so totals, shops, cards and order numbers stay out;
+- **Google data**: nothing of a chat from the moment a Google tool (Gmail, Calendar, Drive and the others) returns something in it, and no past chat that holds a Google tool's result. Google's terms don't allow training on it.
 
 Learning also keeps pictures from browser and computer use, up to 10 GB; the oldest go first.
 

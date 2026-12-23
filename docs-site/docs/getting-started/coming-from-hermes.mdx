@@ -5,7 +5,7 @@ description: "Bring your Hermes Agent memories, persona, skills, MCP servers and
 
 # Coming From Hermes?
 
-If you use [Hermes Agent](https://github.com/NousResearch/hermes-agent), Nous Research's open-source agent, Row-Bot can bring over what it knows about you and how you set it up. The import reads Hermes's folder and never changes it, and nothing leaves your computer. This page describes Hermes Agent v0.23 (November 2026).
+If you use [Hermes Agent](https://github.com/NousResearch/hermes-agent), Nous Research's open-source agent, Row-Bot can bring over what it knows about you and how you set it up. The import reads Hermes's folder and never changes it, and it uses no network. Your chat model is used later, when you review what came over: before memories are saved, Row-Bot asks it how each one fits with what you already have, and, only if you turn it on, to look for memories in your past Hermes chats. With a cloud chat model, those memories (and the close ones you already have) and your messages from those chats go to that model's provider (see [Memories From Your Past Chats](#memories-from-your-past-chats)). This page describes Hermes Agent v0.23 (November 2026).
 
 ## In One Minute
 
@@ -27,9 +27,9 @@ If your Hermes home is somewhere else, enter that folder as **Source folder** in
 - **MCP servers** (`mcp_servers` in `config.yaml`) come over when you tick them in the list. They arrive in **Settings › Apps** turned off, without their `env` or header values: fill those in, check the server, then turn it on.
 - **Main model** (`model` in `config.yaml`) becomes the main model in **Settings › Models** when its provider is one Row-Bot has, such as OpenAI, Anthropic, OpenRouter, Google, xAI or Ollama.
 - **Your own model servers** (custom providers) become **Custom endpoints** in **Settings › Models**. Row-Bot contacts one only when you use it.
-- **API keys** (`.env`) come over only if you turn on **Include API keys and tokens** before you scan, into the system keychain.
+- **API keys** (`.env`) come over only if you turn on **Include API keys and tokens** before you scan, into the system keychain. A key you already have in Row-Bot stays yours.
 
-What you already have stays as it is: an item that would replace your personality, main model or a skill is shown as a conflict, and comes over only if you turn on **Replace what you already have**, which keeps a backup first. An app or custom endpoint with the same name as one of yours is left alone.
+What you already have stays as it is: an item that would replace your personality, main model, a skill or an API key you already have is shown as a conflict, and comes over only if you turn on **Replace what you already have**, which keeps a backup first. An app or custom endpoint with the same name as one of yours is left alone.
 
 ### Memories From Your Past Chats
 
@@ -76,5 +76,5 @@ Row-Bot signs in to ChatGPT and Grok plans directly. A Claude Pro or Max plan wo
 
 - **Can I keep using Hermes?** Yes. The import only reads Hermes's folder, and Row-Bot keeps its own data in its own folder, so both can run.
 - **Can I import again?** Yes. Items you already have are skipped, or shown as conflicts.
-- **How do I undo it?** Anything the import replaced is backed up first, in the `migration-backups` folder of Row-Bot's data. Imported memories have **Undo import** in **Import memories** for 7 days. Remove a skill or an app in its Settings page.
+- **How do I undo it?** Anything the import replaced is backed up first, in the `migration-backups` folder of Row-Bot's data. A replaced API key is kept in the keychain instead, never in a file, under its name with `_BEFORE_IMPORT_` and the time added (the import's report names it). **Restore my old key** in the import's result in Settings › Data puts it back; the backup stays too. Imported memories have **Undo import** in **Import memories** for 7 days. Remove a skill or an app in its Settings page.
 - **I also use OpenClaw.** The same import brings OpenClaw over: choose it as **Source app** in **Settings › Data**. See [Import From Another Assistant](/docs/operations/#import-from-another-assistant).

@@ -1217,8 +1217,8 @@ export default function Workspace() {
         ? [
             {
               id: 'toggle-context',
-              label: 'Toggle Context',
-              keywords: 'context panel inspector resources agents',
+              label: 'Conversation details',
+              keywords: 'context panel inspector resources agents toggle',
               icon: <PanelRight size={16} />,
               shortcut: 'Mod+.',
               run: () => {

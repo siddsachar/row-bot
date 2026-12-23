@@ -6027,19 +6027,41 @@ describe('a long chat', () => {
     vi
       .spyOn(HTMLElement.prototype, 'scrollHeight', 'get')
       .mockReturnValue(pixels);
+  /**
+   * The next frame and the half-second limit, held for the test to run: a
+   * slow first render would otherwise pass the limit and draw them all.
+   */
+  function heldUntil() {
+    const frames: FrameRequestCallback[] = [];
+    const limits: Array<() => void> = [];
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((next) =>
+      frames.push(next),
+    );
+    const timeout = window.setTimeout.bind(window);
+    vi.spyOn(window, 'setTimeout').mockImplementation(((
+      next: () => void,
+      ms?: number,
+      ...rest: unknown[]
+    ) =>
+      // A negative id: clearing it clears no real timer.
+      ms === 500
+        ? -limits.push(next)
+        : timeout(next, ms, ...rest)) as typeof window.setTimeout);
+    return {
+      frame: () => act(async () => frames.splice(0).forEach((next) => next(0))),
+      limit: () => act(async () => limits.splice(0).forEach((next) => next())),
+    };
+  }
 
   it('opens with its newest messages, then draws the ones above without announcing them', async () => {
     longChat();
     height(5000);
-    const frames: FrameRequestCallback[] = [];
-    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((next) =>
-      frames.push(next),
-    );
+    const held = heldUntil();
     await act(async () => conversation());
     expect(drawn()).toBe(16);
     expect(screen.getByText('Message 99')).toBeInTheDocument();
 
-    await act(async () => frames.splice(0).forEach((next) => next(0)));
+    await held.frame();
     expect(drawn()).toBe(100);
     // In order, and apart from what a screen reader reads out as new.
     expect(
@@ -6130,6 +6152,17 @@ describe('a long chat', () => {
     expect(
       screen.queryByRole('button', { name: 'Latest messages' }),
     ).toBeNull();
+  });
+
+  it('draws the ones above within half a second though no frame comes (a reply being written)', async () => {
+    longChat();
+    height(5000);
+    const held = heldUntil();
+    await act(async () => conversation());
+    expect(drawn()).toBe(16);
+
+    await held.limit();
+    expect(drawn()).toBe(100);
   });
 
   it('draws every message at once when the newest don’t fill the window', async () => {

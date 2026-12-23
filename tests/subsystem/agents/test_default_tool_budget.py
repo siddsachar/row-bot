@@ -46,8 +46,16 @@ pytestmark = pytest.mark.subsystem
 # create_code_folder and use_code_folder (bound) and clone_repository (on demand).
 # Raised to 34,750 (23 Dec 2026, tools audit WP3d b), +110: read_url reads a YouTube link as its transcript (a
 # language argument and one sentence) while YouTube is on, and youtube_transcript (on demand) is gone.
-BUDGET = 34_750
+# Lowered to 34,621 (23 Dec 2026, tools audit WP3d a), -129: weather, row_bot_proposal and search_conversations with no
+# query replaced six tools (on demand, so tool_search's catalog names four fewer).
+BUDGET = 34_621
 SNAPSHOT = Path(__file__).resolve().parents[2] / "snapshots" / "tools" / "plain_chat_tool_set.txt"
+# The same chat with a code folder (23 Dec 2026, 5.6, tools audit WP7): its Git and sandbox steps are on demand,
+# and developer_preview_patch and developer_git_status became developer_apply_patch's dry run and
+# developer_workspace_info: 45,584 -> 41,056. Then 41,211 (+155) on top of WP3d: read_url's YouTube transcript
+# (+139), and search_conversations listing with no query and tool_search's shorter catalog (+16).
+CODE_FOLDER_BUDGET = 41_211
+CODE_FOLDER_SNAPSHOT = SNAPSHOT.with_name("code_folder_tool_set.txt")
 OPTIONAL_DEFAULT_MODULES = ("row_bot.tools.developer_tool", "row_bot.tools.chart_tool", "row_bot.tools.browser_tool")
 MODEL = "anthropic:claude-test"
 
@@ -127,16 +135,28 @@ def plain_chat(tmp_path, monkeypatch, reload_for_data_dir):
     agent.clear_agent_cache()
 
 
-def test_a_plain_chats_tool_set_is_on_record_and_within_the_budget(plain_chat):
-    bound, on_demand = plain_chat.graph()
+def _on_record(bound: dict, on_demand: dict, snapshot: Path) -> int:
+    """Record a chat's bound tools with their sizes, and what it offers on demand; return the bound total."""
     sizes = {name: _chars(tool) for name, tool in sorted(bound.items())}
     total = sum(sizes.values())
     lines = [f"{name}: {chars}" for name, chars in sizes.items()]
     lines.append(f"TOTAL ({len(sizes)} tools): {total}")
     lines.append(f"ON DEMAND ({len(on_demand)} tools): {', '.join(sorted(on_demand))}")
+    assert_matches_snapshot(snapshot, "\n".join(lines) + "\n")
+    return total
 
-    assert_matches_snapshot(SNAPSHOT, "\n".join(lines) + "\n")
+
+def test_a_plain_chats_tool_set_is_on_record_and_within_the_budget(plain_chat):
+    total = _on_record(*plain_chat.graph(), SNAPSHOT)
+
     assert total <= BUDGET, f"The plain-chat tool block is {total} characters, over its {BUDGET} budget."
+
+
+def test_a_code_folder_chats_tool_set_is_on_record_and_within_its_budget(plain_chat, monkeypatch):
+    monkeypatch.setattr(plain_chat.agent, "_has_code_folder", lambda: True)
+    total = _on_record(*plain_chat.graph(), CODE_FOLDER_SNAPSHOT)
+
+    assert total <= CODE_FOLDER_BUDGET, f"A code folder's tool block is {total} characters, over {CODE_FOLDER_BUDGET}."
 
 
 def test_every_tool_offered_on_demand_is_named_once_in_tool_searchs_catalog(plain_chat):
@@ -213,6 +233,38 @@ def test_a_destructive_tool_found_by_search_asks_on_the_same_card(plain_chat, mo
 
     assert plain_chat.asked == ["task_delete"]  # the card came before the tool ran
     assert "not found" in str(result)
+
+
+def test_tool_invoke_runs_a_bound_tool_through_its_own_gates(plain_chat):
+    """A K2 qwen run lost calls to tool_invoke naming a tool it already had: it runs that tool, the same wrapped
+    tool as a direct call, so a gated one still asks first."""
+    def invoke_bound(graph, on_demand):
+        bound = graph.tools.tools_by_name
+        assert {"calculate", "delete_memory"} <= set(bound) and not {"calculate", "delete_memory"} & set(on_demand)
+        invoke = bound["tool_invoke"]
+        return (invoke.invoke({"name": "calculate", "arguments": {"expression": "6 * 7"}}),
+                invoke.invoke({"name": "delete_memory", "arguments": {"memory_id": "missing"}}))
+
+    worked, deleted = plain_chat.run(invoke_bound)
+
+    assert "42" in str(worked)
+    assert plain_chat.asked == ["delete_memory"]  # the card came before the tool ran
+    assert "unknown_tool" not in str(deleted)
+
+
+def test_tool_invoke_of_a_name_that_does_not_exist_says_so_and_names_the_nearest(plain_chat):
+    def invoke_unknown(graph, on_demand):
+        invoke = graph.tools.tools_by_name["tool_invoke"]
+        return [json.loads(invoke.invoke({"name": name, "arguments": {}})) for name in ("shell_exec", "frobnicate")]
+
+    near, unknown = plain_chat.run(invoke_unknown)
+
+    assert near["error"] == {"code": "unknown_tool", "message": near["error"]["message"]}
+    assert near["error"]["message"].startswith("There is no tool named shell_exec, and nothing ran. Did you mean "
+                                               "run_command(")
+    assert unknown["error"]["message"] == ("There is no tool named frobnicate, and nothing ran. Use one of your "
+                                           "tools, or tool_search to find one.")
+    assert plain_chat.asked == []
 
 
 @pytest.mark.parametrize("low_latency", ["0", "1"])

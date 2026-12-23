@@ -32,6 +32,22 @@ def test_shards_split_the_test_files_without_dropping_any() -> None:
         shard_files(files, "4/3")
 
 
+def test_shards_take_the_heavy_files_apart_so_they_finish_together() -> None:
+    from tests.conftest import shard_files
+
+    weights = {"tests/a/test_big.py": 300.0, "tests/a/test_big2.py": 290.0, "tests/b/test_mid.py": 150.0}
+    weights |= {f"tests/c/test_{number}.py": 10.0 for number in range(30)}
+    files = set(weights) | {"tests/d/test_new.py"}
+
+    shards = [shard_files(files, f"{index}/3", weights) for index in (1, 2, 3)]
+    loads = [sum(weights.get(path, 10.0) for path in shard) for shard in shards]
+
+    assert set().union(*shards) == files
+    assert sum(len(shard) for shard in shards) == len(files)
+    assert all(len({"tests/a/test_big.py", "tests/a/test_big2.py"} & shard) <= 1 for shard in shards)
+    assert max(loads) - min(loads) <= 10.0
+
+
 def test_browser_smoke_shards_run_every_spec_once(monkeypatch) -> None:
     def shard_specs(shard: str) -> list[str]:
         monkeypatch.setenv("ROW_BOT_TEST_SHARD", shard)

@@ -477,13 +477,20 @@ static NSString *RowBotInstallCopy(NSString *source, NSString *folder, NSString 
     self.launcherStatePath = [self.dataDir stringByAppendingPathComponent:RowBotLauncherStateFileName];
     self.lastWindowPid = 0;
 
-    // Arguments after "--" replace the default ones (smoke tests start a server this way).
+    // Arguments after "--" replace the default ones (smoke tests start a server this way). They keep --no-tray
+    // unless they choose the tray or the server themselves: this app draws the menu-bar item, and a launcher in tray
+    // mode beside it drew a second one (S13).
     NSArray<NSString *> *argv = [[NSProcessInfo processInfo] arguments];
     NSUInteger separator = [argv indexOfObject:@"--"];
     self.argumentsGiven = separator != NSNotFound;
-    self.launchArguments = self.argumentsGiven
+    NSArray<NSString *> *given = self.argumentsGiven
         ? [argv subarrayWithRange:NSMakeRange(separator + 1, argv.count - separator - 1)]
-        : @[@"--no-tray", @"--native"];
+        : nil;
+    BOOL choosesMode = [given containsObject:@"--tray"] || [given containsObject:@"--no-tray"] ||
+                       [given containsObject:@"--server"];
+    self.launchArguments = !self.argumentsGiven ? @[@"--no-tray", @"--native"]
+        : choosesMode ? given
+        : [@[@"--no-tray"] arrayByAddingObjectsFromArray:given];
     return self;
 }
 
@@ -1217,7 +1224,7 @@ static BOOL RowBotIsOneOf(const char *word, const char *const *words) {
 }
 
 // The launcher's own commands for a terminal. Only these first words: macOS may add arguments of its own.
-static const char *const RowBotLauncherCommands[] = {"run", "access", "plugins", "--help", "-h", "--compact-chats",
+static const char *const RowBotLauncherCommands[] = {"run", "access", "plugins", "mcp", "--help", "-h", "--compact-chats",
                                                      "--restore-data", NULL};
 // What the Mac app doesn't offer: it says so instead of opening the app.
 static const char *const RowBotNotOnMac[] = {"--reset-db", "--reset-tasks-db", NULL};
