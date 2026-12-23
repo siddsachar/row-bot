@@ -106,6 +106,24 @@ _INVOKED_ROLES = frozenset({"button", "splitbutton", "menubutton", "hyperlink", 
 _HIT_SLOP = 8
 # Controls that hold typed words, whose value Cua reads back after a type.
 _HOLDS_WORDS = frozenset({"edit", "textfield", "textbox", "textarea", "searchfield", "combobox", "document"})
+# Plain words, nothing to press: what a tooltip holds.
+_WORD_ROLES = frozenset({"text", "statictext", "tooltip"})
+# A popup smaller than this each way that lists nothing is a tooltip (Paint's "Black" is 84×62); a menu an app draws
+# itself lists nothing either, but is larger.
+_TOOLTIP_SIDE = 160
+
+
+def _only_words(shot: Shot) -> bool:
+    """Whether a popup's read has nothing to act on: no control the controls list names, only words, or nothing at
+    all in a tiny window. A tooltip, which a WinUI app shows in a "Pop-upHost" window of its own (Paint's "Edit
+    colours", 23 Dec): followed, the model's next actions went to it."""
+
+    if shot.controls(4096):
+        return False
+    _x, _y, width, height = shot.window.bounds
+    words = bool(shot.says) or any(element.label and policy.role_of(element.role) in _WORD_ROLES
+                                   for element in shot.elements)
+    return words or max(width, height) < _TOOLTIP_SIDE
 
 
 def _busy(shot: Shot | None, window: Window) -> list[tuple[float, float, float, float]]:
@@ -1701,11 +1719,12 @@ class ComputerUseService:
 
     def _capture(self, session: _Session, *, controls: bool = True, window: Window | None = None,
                  listed: list[Window] | None = None, keep: bool = True, past_tooltip: bool = False,
-                 passed: frozenset[int] = frozenset(), recover: bool = True) -> Shot:
+                 passed: frozenset[int] = frozenset(), recover: bool = True, popup: bool = False) -> Shot:
         """A picture of the session's window (or *window*), from *listed* when the windows were just listed. Not
         *keep*: for a look of Row-Bot's own; the model's points stay in the picture it saw. *past_tooltip*: the app
         was chosen by name, and a window that holds only a tooltip isn't it. Not *recover*: no second try when
-        Cua gives no picture (``_no_picture``)."""
+        Cua gives no picture (``_no_picture``). *popup*: a popup of the app's own, kept only when its read has
+        something to act on (``_only_words``)."""
 
         started = self._clock()
         window = window or self._require_window(session)
@@ -1732,14 +1751,15 @@ class ComputerUseService:
             return self._no_picture(session, current, listed, response, started=started, own=controls and keep,
                                     recover=recover and controls and keep, past_tooltip=past_tooltip, passed=passed)
         return self._keep(session, current, listed, response, started, controls=controls, keep=keep,
-                          past_tooltip=past_tooltip, passed=passed)
+                          past_tooltip=past_tooltip, passed=passed, popup=popup)
 
     def _keep(self, session: _Session, current: Window, listed: list[Window], response: CuaResponse, started: float,
               *, controls: bool = True, keep: bool = True, past_tooltip: bool = False,
-              passed: frozenset[int] = frozenset(), made: tuple[bytes, tuple[int, int]] | None = None) -> Shot:
+              passed: frozenset[int] = frozenset(), made: tuple[bytes, tuple[int, int]] | None = None,
+              popup: bool = False) -> Shot:
         """The picture of *current* from Cua's read of it, kept as the session's (``_capture``). *made*: a picture
         Row-Bot made of the window's frame itself, Cua's way (one pixel inside it, the screen's pixels 1:1), beside
-        Cua's read of its controls."""
+        Cua's read of its controls. *popup*: as in ``_capture``."""
 
         session.frozen.pop(current.pid, None)
         if snapshot := str(response.structured.get("snapshot_id") or ""):
@@ -1774,9 +1794,10 @@ class ComputerUseService:
                         says=response.says if controls else "", revision=_revision_of(response.structured))
         if controls:
             timing.controls(len(response.elements))
-        owner = self._real_input.owner_of(current.window_id) if controls and keep else 0
+        keep = keep and controls and not (popup and _only_words(shot))
+        owner = self._real_input.owner_of(current.window_id) if keep else 0
         with self._lock:
-            if controls and keep:
+            if keep:
                 if session.window is None or session.window.window_id != current.window_id:
                     session.dialog_of = None
                 elif not owner:
@@ -2070,6 +2091,11 @@ class ComputerUseService:
             note, after = self._after(session, window)
             self._think(session, True)
             return f"Waited {waited:g} seconds.{note}", after
+
+        if (behind := self._behind_tooltip(session, window, shot)) is not None:
+            # The picture is of a tooltip, which holds nothing to act on: the next action is for the app's window.
+            return (f"Nothing was done for this call: the picture was of a tooltip of {window.shown}, not of its "
+                    "window. This is its window now: take your step from it."), self._capture(session, window=behind)
 
         if (dialog := self._waiting_dialog(session, window)) is not None:
             # It opened after the last picture: Windows drops input to the window behind it, or gives it out later.
@@ -2874,6 +2900,23 @@ class ComputerUseService:
             return None
         return found
 
+    def _behind_tooltip(self, session: _Session, window: Window, shot: Shot) -> Window | None:
+        """Windows: the app's own window when the one Row-Bot works in is a tooltip of it (a popup whose picture has
+        nothing to act on, or a tiny one that has closed since), else None."""
+
+        if platform.system() == "Darwin" or shot.window.window_id != window.window_id:
+            return None
+        popup = self._real_input.is_popup(window.window_id)  # False once it has closed.
+        if not (popup or max(window.bounds[2:]) < _TOOLTIP_SIDE) or not _only_words(shot):
+            return None
+        listed = self.windows(session)
+        if not popup and any(item.window_id == window.window_id for item in listed):
+            return None
+        owner = self._real_input.owner_of(window.window_id) or session.owner
+        left = [item for item in listed if item.pid == window.pid and item.window_id != window.window_id
+                and not item.minimized and not self._real_input.is_popup(item.window_id)]
+        return next((item for item in left if item.window_id == owner), left[0] if left else None)
+
     def _after(self, session: _Session, window: Window) -> tuple[str, Shot | None]:
         """After an action: what changed among the app's windows, and the picture of the one to use next.
 
@@ -2889,23 +2932,34 @@ class ComputerUseService:
         same = [item for item in listed if item.pid == window.pid and not item.minimized
                 and (not window.hosted or item.window_id == window.window_id) or self._dialog_of(item, window)]
         new = [item for item in same if item.window_id not in session.seen]
-        if new:
-            target = new[0]
+        tooltips: list[int] = []
+        for target in new:
             reason = policy.unusable_app(target.app, target.title, ours=target.pid not in self._other_instances())
             if reason:
                 with self._lock:
                     session.window = session.shot = None
                     self._revision += 1
                 raise ComputerError(reason, code="not_allowed")
-            shot = self._capture(session, window=target, listed=listed)
+            popup = target.pid == window.pid and self._real_input.is_popup(target.window_id)
+            shot = self._capture(session, window=target, listed=listed, popup=popup)
+            if popup and _only_words(shot):
+                # A tooltip (Paint's "Edit colours" shows one): never the window the next actions go to.
+                logger.info("Computer use: a popup with nothing to act on opened in %s; not followed", window.shown)
+                with self._lock:
+                    session.seen |= {target.window_id}
+                tooltips.append(target.window_id)
+                continue
             dialog = target.pid != window.pid  # A dialog of the app's that another process shows.
             if dialog:
                 with self._lock:
                     session.owner, session.dialog_of = window.window_id, window  # What is left once it closes.
-            # Also when it is a tooltip (Paint's "Edit colours" shows one): its window isn't read in its place. Paint froze
-            # for good both times that was done, 1.3 s and 5.5 s after the click (18 Dec).
             return (f' A new {(window if dialog else target).shown} window opened: "{_title_of(target)[:60]}". The '
                     "picture is of it, and your next actions go to it." + others), shot
+        if tooltips and any(item.window_id == window.window_id for item in listed):
+            # Its window isn't read right after a tooltip: Paint froze for good both times that was done, 1.3 s and
+            # 5.5 s after the click (18 Dec). The model looks when it needs to.
+            return (f" Take a screenshot to see what that did in {window.shown}; your next actions still go to it."
+                    + others), None
         if any(item.window_id == window.window_id for item in listed):
             return others, self._capture(session, window=window, listed=listed)
         closed = f' The "{_title_of(window)[:60]}" window closed'
@@ -2913,9 +2967,11 @@ class ComputerUseService:
         # belonged to.
         same = same or [item for item in listed if item.window_id == session.owner
                         and (item.app == window.app or _key(window.process) in _PICKER_HOSTS)]
-        if same:
-            shot = self._capture(session, window=same[0], listed=listed)
-            return f'{closed}; this is "{_title_of(same[0])[:60]}" now.{others}', shot
+        for left in (item for item in same if item.window_id not in tooltips):
+            popup = self._real_input.is_popup(left.window_id)
+            shot = self._capture(session, window=left, listed=listed, popup=popup)
+            if not (popup and _only_words(shot)):  # Never a tooltip that is all that's left in front of the app.
+                return f'{closed}; this is "{_title_of(left)[:60]}" now.{others}', shot
         with self._lock:
             session.window = session.shot = None
             self._revision += 1
