@@ -41,6 +41,8 @@ MAX_FRAMES_A_READ = 240
 SOUND_BYTES_A_SECOND = 32_000  # 16 kHz mono 16-bit.
 MAX_SOUND_BYTES = 60 * 1024 * 1024  # Under OpenAI's 64 MiB of decoded sound.
 MAX_INLINE_BYTES = 480 * 1024 * 1024  # Under its 512 MiB of inline data a request, replays included.
+# What a request's words cost when OpenAI reports no usage: the prompt sent and the words (or reasoning) back.
+PROMPT_TOKENS, ANSWER_TOKENS = 300, 200
 
 Transport = Callable[[dict[str, Any]], dict[str, Any]]
 
@@ -54,6 +56,22 @@ def request_cost(input_tokens: int, output_tokens: int) -> float:
 
 def frame_tokens(width: int, height: int) -> int:
     return max(1, math.ceil(width * height * FRAME_TOKENS / FRAME_PIXELS))
+
+
+def estimate(info: Any) -> float:
+    """What watching all of *info*'s video once costs, as a watch OpenAI reports no usage for is counted: Astra reads
+    it at 1 fps, 768 wide, with its sound, at most ``MAX_FRAMES_A_READ`` seconds a read, each request replaying the
+    reads before it, then answers."""
+    wide, high = max(1, info.width), max(1, info.height)
+    shown = min(DEFAULT_WIDTH, wide)
+    sent, cost, start = PROMPT_TOKENS, 0.0, 0.0
+    while start < info.duration:
+        cost += request_cost(sent, ANSWER_TOKENS)
+        end = min(info.duration, start + MAX_FRAMES_A_READ)
+        sent += math.ceil((end - start) - 1e-9) * frame_tokens(shown, round(high * shown / wide))
+        sent += math.ceil((end - start) * SOUND_TOKENS_A_SECOND) if info.has_audio else 0
+        start = end
+    return cost + request_cost(sent, ANSWER_TOKENS)
 
 
 def _post(body: dict[str, Any]) -> dict[str, Any]:
@@ -202,7 +220,7 @@ class _Loop:
         from row_bot.cancellation import current_cancellation_scope
 
         prompt = _prompt(self.watching)
-        self.sent_tokens = len(prompt) // 4 + 200
+        self.sent_tokens = PROMPT_TOKENS
         sent: list[dict[str, Any]] = [{"role": "user", "content": [
             {"type": "input_text", "text": prompt},
             {"type": "input_video_reference", "execution": "client", "video_id": VIDEO_ID}]}]
@@ -251,10 +269,8 @@ class _Loop:
         used_in, used_out = usage.get("input_tokens"), usage.get("output_tokens")
         if isinstance(used_in, int) and isinstance(used_out, int):
             self.cost += request_cost(used_in, used_out)
-        else:  # No usage: what was sent, replays included, and the words that came back.
-            words = sum(len(part) for part in _text([item for item in response.get("output") or []
-                                                      if isinstance(item, dict)]))
-            self.cost += request_cost(self.sent_tokens, words // 4)
+        else:  # No usage: what was sent, replays included, and a short answer, as ``estimate`` counts it.
+            self.cost += request_cost(self.sent_tokens, ANSWER_TOKENS)
 
 
 def watch(watching: Watching, transport: Transport | None = None) -> Watched:

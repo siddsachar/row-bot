@@ -67,13 +67,19 @@ def watch_video(video: str, start: float = 0, end: float = 0, fps: float = 0, qu
     from row_bot.vision_runtime import get_vision_service
 
     service = get_vision_service()
-    native, note = video_watch_routes.for_this_watch()
+    native, why = video_watch_routes.for_this_watch()
+    note = f"{why}: Row-Bot's frames were used." if why else ""
     # A native route sees for itself: only Vision switched off stops it. Otherwise said before anything is gathered.
     problem = service.cannot_see() if native is None or not service.enabled else ""
     if problem:
         return f"Couldn't watch the video: {problem}"
     chat_route = native is None and _chat_model_sees()
     if video_watch_routes.is_youtube(str(video)):
+        if native is not None and native.links:  # Watched by the route as a link (D7): nothing is downloaded.
+            return _native_link(native, str(video).strip(), start, end, fps, question)
+        chosen = video_watch_routes.chosen()
+        if why and chosen is not None and chosen.links:
+            return f"{why}. A YouTube link isn't downloaded, so it wasn't watched."
         offer = _offer(link=True)
         return "watch_video needs a video file; a YouTube link isn't downloaded." + (f"\n{offer}" if offer else "")
     try:
@@ -116,7 +122,7 @@ def watch_video(video: str, start: float = 0, end: float = 0, fps: float = 0, qu
     return with_approval(line, result) if line else result
 
 
-def _offer(**why: bool) -> str:
+def _offer(**why: Any) -> str:
     """The suggestion line for a native route that would help, once a chat (D4); "" when none would."""
     from row_bot import video_watch_routes
     from row_bot.tool_outputs import current_thread_id
@@ -130,15 +136,36 @@ def _offer(**why: bool) -> str:
 
 
 def _native(route: Any, ffmpeg: Any, path: str, folder: Path, key: str, media: Any, info: Any, start: float,
-            end: float, question: str) -> str:
+            end: float, fps: float, question: str) -> str:
     from row_bot import video_watch_routes
     from row_bot.video_editing import clock
 
     watched = route.watch(video_watch_routes.Watching(ffmpeg, path, folder, key, media.label, info, start, end,
-                                                      question))
+                                                      question, fps=fps))
+    return _watched(route, watched, f"{media.label} ({clock(info.duration)}, {info.width}×{info.height}, "
+                                    f"{'with sound' if info.has_audio else 'no sound'})")
+
+
+def _native_link(route: Any, link: str, start: float, end: float, fps: float, question: str) -> str:
+    """A public YouTube link watched by the route itself (D7): Row-Bot downloads nothing, so nothing else can watch
+    it when the route can't."""
+    from row_bot import video_watch_routes
+
+    try:
+        watched = route.watch(video_watch_routes.Watching(None, link, Path(), "", link, None, start, end, question,
+                                                          fps=fps, link=link))
+    except video_watch_routes.NativeError as exc:
+        spent = f" ({video_watch_routes.dollars(exc.cost)} was used)" if exc.cost else ""
+        return (f"{route.label} couldn't watch the link: {exc}{spent}. A YouTube link isn't downloaded, so it "
+                "wasn't watched.")
+    return _watched(route, watched, "the YouTube link")  # No URL: the activity row's summary drops links.
+
+
+def _watched(route: Any, watched: Any, what: str) -> str:
+    from row_bot import video_watch_routes
+
     count = len(watched.reads)
-    lines = [f"{route.short} watched {media.label} ({clock(info.duration)}, {info.width}×{info.height}, "
-             f"{'with sound' if info.has_audio else 'no sound'}): {count} read{'s' if count != 1 else ''}, "
+    lines = [f"{route.short} watched {what}: {count} read{'s' if count != 1 else ''}, "
              f"{video_watch_routes.dollars(watched.cost)}, sent to {route.company}.",
              *(f"{route.short} {read[0].lower()}{read[1:]}" for read in watched.reads)]
     if watched.note:
@@ -169,7 +196,7 @@ def _watch(ffmpeg: Any, media: Any, folder: Path, start: float, end: float, fps:
         raise SourceError(f"{media.label} has no length ffmpeg can read.")
     key = video_watch.video_key(media)
     if native is not None:
-        return _native(native, ffmpeg, path, folder, key, media, info, start, end, question)
+        return _native(native, ffmpeg, path, folder, key, media, info, start, end, fps, question)
     window = _chat_window() if chat_route else VISION_ROUTE_WINDOW
     watch = video_watch.plan(info.duration, start, end, fps, window)
     taken = video_watch.frames(ffmpeg, path, key, watch, label=media.label, folder=folder)
@@ -182,7 +209,7 @@ def _watch(ffmpeg: Any, media: Any, folder: Path, start: float, end: float, fps:
             f"{'with sound' if info.has_audio else 'no sound'}) from {clock(watch.start)} to {clock(watch.end)} "
             f"at {rate}: {shown}")
     said = _said(lines, note, info.has_audio)
-    offer = _offer(sound=info.has_audio, long=info.duration >= video_watch_routes.LONG_SECONDS)
+    offer = _offer(sound=info.has_audio, long=info.duration >= video_watch_routes.LONG_SECONDS, info=info)
     said += f"\n{offer}" if offer else ""
     if chat_route:
         return (f"{head}, shown next; they aren't kept, so note what you need.\n{said}", pictures)

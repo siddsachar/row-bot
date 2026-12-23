@@ -2311,6 +2311,18 @@ def sound_arguments(source: str, start: float, seconds: float, output: str) -> l
             "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", file_argument(output)]
 
 
+def watch_clip_arguments(source: str, start: float, seconds: float, output: str, *, encoder: str,
+                         sound: bool) -> list[str]:
+    """One ffmpeg run that cuts *seconds* from *start* into a small MP4 (at most 720 high, H.264 and AAC) for a model
+    that watches it: only the stretch asked about leaves the computer."""
+    picture = (["-c:v", "libx264", "-preset", "veryfast", "-crf", "28"] if encoder == "libx264"
+               else ["-c:v", encoder, "-b:v", "2M"])
+    audio = ["-map", "0:a:0", "-c:a", "aac", "-b:a", "96k"] if sound else ["-an"]
+    return ["-hide_banner", "-nostdin", "-y", *input_arguments(source, (max(0.0, start), seconds)),
+            "-map", "0:v:0", *audio, "-vf", "scale=-2:'min(720,ih)'", "-pix_fmt", "yuv420p", *picture,
+            "-movflags", "+faststart", file_argument(output)]
+
+
 # ── Progress ────────────────────────────────────────────────────────────────
 
 _PROGRESS = re.compile(r"out_time_(?:us|ms)=(\d+)")

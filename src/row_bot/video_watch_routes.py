@@ -51,6 +51,8 @@ class Watching:
     start: float  # The stretch the chat model asked about (0, 0: the whole video).
     end: float
     question: str
+    fps: float = 0.0  # The rate the chat model asked for (0: the route's own).
+    link: str = ""  # A public YouTube link, watched as a link (W5): then there is no file, ffmpeg or info.
 
 
 @dataclass
@@ -76,6 +78,10 @@ class Route:
     hears: bool  # Hears all of the sound, not only speech.
     connected: Callable[[], bool]
     watch: Callable[[Watching], Watched]
+    # Dollars to watch all of a video (``VideoInfo``) once, counted as the route counts a watch: the suggestion's
+    # price, so it matches the watch's own row.
+    estimate: Callable[[Any], float] | None = None
+    terms: str = ""  # Said after the price wherever the person decides (the free tier's use of what is sent).
     links: bool = False  # Takes a public YouTube link (Row-Bot downloads nothing).
     offered_by_default: bool = False  # Set once the route's gate passes (W7).
 
@@ -93,7 +99,7 @@ class Route:
 
     @property
     def hint(self) -> str:
-        return f"Sends {self.sends} to {self.company}, {self.price}."
+        return f"Sends {self.sends} to {self.company}, {self.price}." + (f" {self.terms}" if self.terms else "")
 
 
 def _astra_connected() -> bool:
@@ -108,11 +114,41 @@ def _astra_watch(watching: Watching) -> Watched:
     return video_watch_openai.watch(watching)
 
 
+def _astra_estimate(info: Any) -> float:
+    from row_bot import video_watch_openai
+
+    return video_watch_openai.estimate(info)
+
+
+def _gemini_connected() -> bool:
+    from row_bot.providers.media import media_api_key
+
+    return bool(media_api_key("google"))
+
+
+def _gemini_watch(watching: Watching) -> Watched:
+    from row_bot import video_watch_gemini
+
+    return video_watch_gemini.watch(watching)
+
+
+def _gemini_estimate(info: Any) -> float:
+    from row_bot import video_watch_gemini
+
+    return video_watch_gemini.estimate(info)
+
+
 ROUTES: dict[str, Route] = {
     "astra": Route(
         id="astra", label="GPT-6.3 Astra", short="Astra", company="OpenAI", key="your OpenAI key", provider="openai",
         sends="the stretches it watches, picture and sound,", price="about $0.20 a minute with sound", hears=True,
-        connected=_astra_connected, watch=_astra_watch),
+        connected=_astra_connected, watch=_astra_watch, estimate=_astra_estimate),
+    "gemini": Route(
+        id="gemini", label="Gemini 3.8 Flash", short="Gemini", company="Google", key="your Google key",
+        provider="google", sends="the stretch it watches, picture and sound, or a YouTube link,",
+        price="about $0.01 a minute with sound", hears=True, connected=_gemini_connected, watch=_gemini_watch,
+        estimate=_gemini_estimate, links=True,
+        terms="On a free-tier key it's free, but Google may use what's sent to improve its products."),
 }
 
 
@@ -142,17 +178,17 @@ def chosen() -> Route | None:
 
 
 def for_this_watch() -> tuple[Route | None, str]:
-    """(route, note): the chosen route when it can watch now, else None with why Row-Bot's frames are used."""
+    """(route, why): the chosen route when it can watch now, else None with why it can't ("" while none is chosen)."""
     from row_bot.tools import approval_gate
 
     route = chosen()
     if route is None:
         return None, ""
     if not route.connected():
-        return None, f"{route.label} needs {route.key}, which isn't connected, so Row-Bot's frames were used."
+        return None, f"{route.label} needs {route.key}, which isn't connected"
     if approval_gate.current_approval_mode() == "block":
         # Sending a file off the computer: Block refuses it, and nothing is asked (D4).
-        return None, f"This chat is on Block, so nothing was sent to {route.company}: Row-Bot's frames were used."
+        return None, f"This chat is on Block, so nothing was sent to {route.company}"
     return route, ""
 
 
@@ -176,9 +212,12 @@ def is_youtube(value: str) -> bool:
     return bool(_YOUTUBE.match(str(value or "").strip()))
 
 
-def suggestion(*, sound: bool = False, long: bool = False, link: bool = False) -> str:
+def suggestion(*, sound: bool = False, long: bool = False, link: bool = False, info: Any = None) -> str:
     """One line for the model to pass on, naming a connected route that would help, what it sends and its price,
-    or "" when none would. Only connected routes are named, never the frames route."""
+    or "" when none would. Only connected routes are named, never the frames route; of several, the cheapest for
+    this video. With the video's *info* the price is the route's own estimate for all of it (the same sum and
+    rounding as its watch's row), so the two can't disagree; for a link, the price a minute."""
+    found = []
     for route in available():
         reasons = []
         if link and route.links:
@@ -189,10 +228,23 @@ def suggestion(*, sound: bool = False, long: bool = False, link: bool = False) -
             reasons.append("watch the whole of it")
         if not reasons or (link and not route.links):
             continue
-        return (f"{route.label} ({route.key}) could {' and '.join(reasons)}: it sends {route.sends} to "
-                f"{route.company}, {route.price}. If the question needs that, offer it in one sentence with that "
-                f"cost; set video_watch_route to {route.id} only after the person says yes.")
-    return ""
+        cost = route.estimate(info) if info is not None and route.estimate is not None else None
+        found.append((cost, route, reasons))
+    if not found:
+        return ""
+    cost, route, reasons = min(found, key=lambda item: item[0] if item[0] is not None else float("inf"))
+    if cost is not None:
+        from row_bot.video_editing import clock
+
+        price = f"{dollars(cost)} to watch all {clock(info.duration)} of it"
+    else:
+        price = route.price
+    terms = f" {route.terms}" if route.terms else ""
+    # Nothing else here watches a link, so for one the offer is the way to watch it at all.
+    when = "To watch it, offer this" if link else "If the question needs that, offer it"
+    return (f"{route.label} ({route.key}) could {' and '.join(reasons)}: it sends {route.sends} to "
+            f"{route.company}, {price}.{terms} {when} in one sentence with that cost; set video_watch_route to "
+            f"{route.id} only after the person says yes.")
 
 
 def dollars(amount: float) -> str:

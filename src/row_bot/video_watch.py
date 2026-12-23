@@ -179,10 +179,10 @@ def _take(ffmpeg: Any, source: str, times: list[float], width: int, shelf: Path,
         shutil.rmtree(work, ignore_errors=True)
 
 
-def _run(ffmpeg: Any, args: list[str], folder: Path) -> None:
+def _run(ffmpeg: Any, args: list[str], folder: Path, timeout: int = FRAMES_SECONDS) -> None:
     try:
         subprocess.run(  # noqa: S603 - the resolved ffmpeg, arguments built by video_editing
-            ffmpeg.command(*args), cwd=folder, capture_output=True, timeout=FRAMES_SECONDS,
+            ffmpeg.command(*args), cwd=folder, capture_output=True, timeout=timeout,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except subprocess.TimeoutExpired:
         raise WatchError("Taking the frames took too long.") from None

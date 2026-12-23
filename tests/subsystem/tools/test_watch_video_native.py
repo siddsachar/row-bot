@@ -273,7 +273,7 @@ def test_a_chosen_route_whose_key_was_removed_uses_row_bots_frames_and_says_so(w
         said = watch_video_tool.watch_video("clip.mp4", start=12, end=14, fps=1)
 
     assert watching["openai"].bodies == []
-    assert said.splitlines()[0] == ("GPT-6.3 Astra needs your OpenAI key, which isn't connected, so Row-Bot's frames "
+    assert said.splitlines()[0] == ("GPT-6.3 Astra needs your OpenAI key, which isn't connected: Row-Bot's frames "
                                     "were used.")
 
 
@@ -291,8 +291,8 @@ def test_a_route_not_offered_yet_is_never_used_even_when_chosen(watching, monkey
 
 
 SUGGESTED = ("GPT-6.3 Astra (your OpenAI key) could {why}: it sends the stretches it watches, picture and sound, to "
-             "OpenAI, about $0.20 a minute with sound. If the question needs that, offer it in one sentence with "
-             "that cost; set video_watch_route to astra only after the person says yes.")
+             "OpenAI, {price}. If the question needs that, offer it in one sentence with that cost; set "
+             "video_watch_route to astra only after the person says yes.")
 
 
 def _frames_watch(watching, **kwargs) -> str:
@@ -305,7 +305,9 @@ def test_a_video_with_sound_suggests_the_route_that_hears_it_once_a_chat(watchin
     first = _frames_watch(watching, start=12, end=14)
     again = _frames_watch(watching, start=20, end=22)
 
-    assert first.splitlines()[-1] == SUGGESTED.format(why="hear all of its sound, not only speech")
+    # 2:14 at 1 fps with sound, 56,816 tokens in one read, then the answer: $0.0104 + $0.4649.
+    assert first.splitlines()[-1] == SUGGESTED.format(why="hear all of its sound, not only speech",
+                                                      price="about $0.48 to watch all 2:14 of it")
     assert "video_watch_route" not in again
     watching["chat"] = "chat-2"
     assert "video_watch_route" in _frames_watch(watching, start=12, end=14)
@@ -316,7 +318,9 @@ def test_a_long_silent_video_suggests_watching_all_of_it(watching):
 
     said = _frames_watch(watching)
 
-    assert said.splitlines()[-1] == SUGGESTED.format(why="watch the whole of it")
+    # 7:00 silent: two reads of 240 s and 180 s at 404 tokens a frame, each request replaying the reads before it.
+    assert said.splitlines()[-1] == SUGGESTED.format(why="watch the whole of it",
+                                                     price="about $2.16 to watch all 7:00 of it")
 
 
 def test_a_short_silent_video_suggests_nothing(watching):
