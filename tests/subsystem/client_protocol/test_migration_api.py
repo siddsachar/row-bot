@@ -14,7 +14,7 @@ from row_bot.application import client_migration
 from row_bot.migration.fixtures import create_realistic_hermes_home
 from tests.subsystem.client_protocol.test_protocol_security import bootstrap, client_app
 
-pytestmark = pytest.mark.subsystem
+pytestmark = [pytest.mark.subsystem, pytest.mark.platform]
 
 
 def test_migration_scan_is_read_only_redacted_and_scoped_to_disposable_paths(tmp_path):
