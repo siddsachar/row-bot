@@ -38,7 +38,7 @@ def _interrupted_receipt(command_id: str) -> dict[str, Any]:
     return {
         "schema_version": 1, "command_id": command_id, "status": "interrupted",
         "summary": dict.fromkeys(("total", "selected", "ready", "migrated", "conflicts", "sensitive", "archive_only", "skipped", "blocked", "errors"), 0),
-        "report": "", "warnings": ["The migration was interrupted. Inspect the target and backups, then scan again."],
+        "report": "", "warnings": ["The import was interrupted. Inspect the target and backups, then scan again."],
         "failed_items": [], "memory_review": None, "replaced_keys": [],
     }
 
@@ -374,7 +374,7 @@ def apply_selected_migration(
             try:
                 report = str(result.report_dir.resolve().relative_to(report_root))[:256]
             except ValueError:
-                report = "Migration report"
+                report = "Import report"
         receipt = {
             "schema_version": 1,
             "command_id": command_id,

@@ -18,13 +18,7 @@ import type {
 } from '../../api/types';
 import { clientError } from '../../api/errors';
 import { useRuntime } from '../../runtime';
-import {
-  Button,
-  CompactAction,
-  Input,
-  Select,
-  Toggle,
-} from '../../ui/primitives';
+import { Button, Input, Select, Toggle } from '../../ui/primitives';
 import { humanizeToken } from '../../ui/format';
 import MemoryImportDialog from '../knowledge/MemoryImportDialog';
 import { SettingsItem } from './anatomy';
@@ -176,7 +170,7 @@ export function MigrationControls({
             clientError(cause).code === 'migration_receipt_missing',
           );
           setError(
-            `${clientError(cause).message} Check the original migration before starting another.`,
+            `${clientError(cause).message} Check the first import before starting another.`,
           );
         }
       },
@@ -323,7 +317,7 @@ export function MigrationControls({
     try {
       const result = await owner.apply(command);
       if (result.command_id !== command.command_id)
-        throw new Error('Migration receipt did not match this action');
+        throw new Error("The import's receipt didn't match this import");
       sessionStorage.removeItem(pendingKey);
       setPending(null);
       setReceipt(result);
@@ -344,7 +338,7 @@ export function MigrationControls({
         setPending(null);
       }
       setError(
-        `${issue.message} Check the original migration before starting another.`,
+        `${issue.message} Check the first import before starting another.`,
       );
     } finally {
       active.current = false;
@@ -388,7 +382,7 @@ export function MigrationControls({
   }
 
   return (
-    <div className="migration-controls" aria-label="Migration controls">
+    <div className="migration-controls" aria-label="Import controls">
       {/* Card rows; a folder path gets the row's whole width, as three side
           by side cut their placeholders off. */}
       <SettingsItem
@@ -508,12 +502,11 @@ export function MigrationControls({
       {pending && (
         <div role="status" className="stack settings-divided migration-block">
           <p>
-            Migration may be running. Check the original command before starting
-            another.
+            An import may still be running. Check it before starting another.
           </p>
           <div className="actions">
             <Button disabled={busy} onClick={() => void checkPending()}>
-              Check original migration
+              Check the import
             </Button>
             {missingReceipt && (
               <Button
@@ -534,7 +527,7 @@ export function MigrationControls({
       {preview && (
         <div
           className="stack settings-divided migration-block"
-          aria-label="Migration preview"
+          aria-label="Import preview"
         >
           <p role="status">
             {preview.summary.total} items found; {selected.length} selected.
@@ -594,10 +587,20 @@ export function MigrationControls({
                 />
                 <span>
                   <strong>{item.label}</strong>
-                  <small>
-                    {humanizeToken(item.category)} ·{' '}
-                    {humanizeToken(item.status).toLowerCase()}
-                    {item.target ? ` · ${item.target}` : ''}
+                  <small
+                    title={
+                      item.category === 'api_keys'
+                        ? item.target || undefined
+                        : undefined
+                    }
+                  >
+                    {item.category === 'api_keys'
+                      ? 'API key'
+                      : humanizeToken(item.category)}{' '}
+                    · {humanizeToken(item.status).toLowerCase()}
+                    {item.target && item.category !== 'api_keys'
+                      ? ` · ${item.target}`
+                      : ''}
                     {item.reason ? ` · ${item.reason}` : ''}
                   </small>
                 </span>
@@ -617,10 +620,10 @@ export function MigrationControls({
       {review && (
         <div
           role="alertdialog"
-          aria-label="Confirm migration"
+          aria-label="Confirm import"
           className="stack settings-divided migration-block"
         >
-          <h4>Confirm migration</h4>
+          <h4>Confirm import</h4>
           <p>
             {review.selected - archived} selected items will be imported.{' '}
             {review.conflicts - keysReplaced} conflicting files will be
@@ -656,13 +659,13 @@ export function MigrationControls({
         <div role="status" className="stack settings-divided migration-block">
           <h4>
             {receipt.status === 'completed'
-              ? 'Migration complete'
-              : 'Migration needs attention'}
+              ? 'Import complete'
+              : 'Import needs attention'}
           </h4>
           {receipt.status === 'interrupted' ? (
             <p>
-              The migration was interrupted. Inspect the target folder and
-              backups before scanning again.
+              The import was interrupted. Inspect the target folder and backups
+              before scanning again.
             </p>
           ) : (
             <p>
@@ -703,9 +706,9 @@ export function MigrationControls({
                 <ListChecks size={16} aria-hidden /> Review memories
               </Button>
             )}
-            <CompactAction label="Scan again" onClick={() => void scan()}>
-              <RotateCcw size={16} aria-hidden />
-            </CompactAction>
+            <Button variant="ghost" onClick={() => void scan()}>
+              <RotateCcw size={16} aria-hidden /> Scan again
+            </Button>
           </div>
         </div>
       )}

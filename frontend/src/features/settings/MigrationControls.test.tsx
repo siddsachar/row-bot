@@ -123,7 +123,7 @@ it('scans only on click and applies only the exact confirmed selection', async (
   expect(screen.getByLabelText(/Old sessions/)).not.toBeChecked();
   fireEvent.click(screen.getByRole('button', { name: 'Apply selected items' }));
   expect(
-    await screen.findByRole('alertdialog', { name: 'Confirm migration' }),
+    await screen.findByRole('alertdialog', { name: 'Confirm import' }),
   ).toBeVisible();
   expect(owner.review).toHaveBeenCalledWith({
     plan_id: preview.plan_id,
@@ -133,7 +133,11 @@ it('scans only on click and applies only the exact confirmed selection', async (
   });
   expect(owner.apply).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button', { name: 'Confirm import' }));
-  expect(await screen.findByText('Migration complete')).toBeVisible();
+  expect(await screen.findByText('Import complete')).toBeVisible();
+  // Scanning again is a labelled button, not an icon to guess at.
+  expect(screen.getByRole('button', { name: 'Scan again' })).toHaveTextContent(
+    'Scan again',
+  );
   expect(owner.apply).toHaveBeenCalledWith(
     expect.objectContaining({
       selected_ids: ['identity'],
@@ -174,7 +178,7 @@ it('recovers an original interrupted command without replaying apply', async () 
     }),
   );
   render(<MigrationControls owner={owner} />);
-  expect(await screen.findByText('Migration needs attention')).toBeVisible();
+  expect(await screen.findByText('Import needs attention')).toBeVisible();
   expect(owner.receipt).toHaveBeenCalledWith(
     '33333333-3333-4333-8333-333333333333',
   );
@@ -485,14 +489,19 @@ it('says plainly that a key you already have is kept unless you replace it, and 
   const key = await screen.findByLabelText(/API key: OPENAI_API_KEY/);
   expect(key).toBeDisabled();
   expect(key).not.toBeChecked();
-  expect(screen.getByText(/Row-Bot keeps yours/)).toBeVisible();
+  const meta = screen.getByText(/Row-Bot keeps yours/);
+  expect(meta).toBeVisible();
+  // Its kind in plain words; where Row-Bot keeps it is a tooltip, not row text.
+  expect(meta).toHaveTextContent(/^API key · conflict · You already have/);
+  expect(meta).not.toHaveTextContent('api_keys.json');
+  expect(meta).toHaveAttribute('title', 'api_keys.json#OPENAI_API_KEY');
   fireEvent.click(
     screen.getByRole('switch', { name: 'Replace what you already have' }),
   );
   fireEvent.click(key);
   fireEvent.click(screen.getByRole('button', { name: 'Apply selected items' }));
   const confirm = await screen.findByRole('alertdialog', {
-    name: 'Confirm migration',
+    name: 'Confirm import',
   });
   expect(confirm).toHaveTextContent('0 conflicting files will be replaced');
   expect(confirm).toHaveTextContent(
@@ -541,7 +550,7 @@ it('offers Restore my old key only on a key the import replaced, and says when i
   fireEvent.click(
     await screen.findByRole('button', { name: 'Confirm import' }),
   );
-  expect(await screen.findByText('Migration complete')).toBeVisible();
+  expect(await screen.findByText('Import complete')).toBeVisible();
   expect(screen.getByText(/replaced by the imported key/)).toHaveTextContent(
     'OPENAI_API_KEY',
   );
@@ -571,7 +580,7 @@ it('shows no Restore my old key after an import that replaced no key', async () 
   fireEvent.click(
     await screen.findByRole('button', { name: 'Confirm import' }),
   );
-  expect(await screen.findByText('Migration complete')).toBeVisible();
+  expect(await screen.findByText('Import complete')).toBeVisible();
   expect(
     screen.queryByRole('button', { name: 'Restore my old key' }),
   ).toBeNull();
@@ -619,7 +628,7 @@ it('an archive row ticked is sent to be copied into the report, and the confirm 
   expect(screen.getByText(/2 selected/)).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'Apply selected items' }));
   const confirm = await screen.findByRole('alertdialog', {
-    name: 'Confirm migration',
+    name: 'Confirm import',
   });
   expect(owner.review).toHaveBeenCalledWith(
     expect.objectContaining({ selected_ids: ['identity', 'history'] }),
@@ -629,7 +638,7 @@ it('an archive row ticked is sent to be copied into the report, and the confirm 
     "1 archive item will be copied into the import's report for you to look at, not imported. Keys and tokens in it are hidden.",
   );
   fireEvent.click(screen.getByRole('button', { name: 'Confirm import' }));
-  expect(await screen.findByText('Migration complete')).toBeVisible();
+  expect(await screen.findByText('Import complete')).toBeVisible();
   expect(owner.apply).toHaveBeenCalledWith(
     expect.objectContaining({ selected_ids: ['identity', 'history'] }),
   );

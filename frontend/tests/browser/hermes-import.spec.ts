@@ -60,7 +60,7 @@ for (const appearance of ['light', 'dark'] as const) {
     await page.getByLabel('Source folder').fill(source);
     await page.getByRole('button', { name: 'Scan folders' }).click();
 
-    const preview = page.getByLabel('Migration preview');
+    const preview = page.getByLabel('Import preview');
     await expect(preview.getByText('Personality from SOUL.md')).toBeVisible();
     await expect(
       preview.getByText(/Becomes Row-Bot's personality: “Calm, direct/),
@@ -106,7 +106,7 @@ for (const appearance of ['light', 'dark'] as const) {
     await expect(preview.getByText(/4 selected/)).toBeVisible();
     await preview.getByRole('button', { name: 'Apply selected items' }).click();
     const confirm = page.getByRole('alertdialog', {
-      name: 'Confirm migration',
+      name: 'Confirm import',
     });
     await expect(confirm).toContainText(
       "1 archive item will be copied into the import's report for you to look at, not imported.",
