@@ -318,13 +318,18 @@ it('closes a phone menu sheet on Back, and a dialog chosen from it takes its ent
     expect(entry()).toBe(page);
 
     await user.click(screen.getByRole('button', { name: 'Chat actions' }));
+    await waitFor(() => expect(entry()).not.toBe(page));
+    const depth = window.history.length;
     await user.click(screen.getByRole('menuitem', { name: 'Rename' }));
     await landed();
     expect(screen.getByRole('dialog')).toHaveAccessibleName('Rename chat');
-    expect(go).not.toHaveBeenCalled();
+    // The dialog took the menu's entry: no entry left under it to step back over.
+    expect(window.history.length).toBe(depth);
+    expect(entry()).not.toBe(page);
     await pressBack();
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(entry()).toBe(page);
+    expect(go).not.toHaveBeenCalled();
   } finally {
     go.mockRestore();
   }

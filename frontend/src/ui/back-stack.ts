@@ -78,6 +78,15 @@ function write(method: 'pushState' | 'replaceState', id: string) {
 /** Gives back the entries of closed layers on top and pushes the waiting ones. */
 function settle() {
   if (traversing > 0 || hidden) return;
+  // A layer held in the task the one under it closed takes over that one's entry: a phone menu's
+  // choice opens a dialog, and the menu sheet lets go just after the dialog holds on.
+  const waiting = layers.findIndex((layer) => layer.entry === 'queued');
+  const below = layers[waiting - 1];
+  if (waiting > 0 && below.entry === 'released' && current() === below.id) {
+    layers.splice(waiting - 1, 1);
+    write('replaceState', layers[waiting - 1].id);
+    layers[waiting - 1].entry = 'pushed';
+  }
   let closed = 0;
   while (
     closed < layers.length &&
@@ -117,7 +126,10 @@ function settleSoon() {
   });
 }
 
-/** A layer still open once its navigation has settled gets a new entry. */
+/**
+ * At the end of this task: a layer still open once its navigation has settled
+ * gets a new entry, and a new layer gets its first.
+ */
 function restoreSoon() {
   if (timer !== undefined) return;
   timer = setTimeout(() => {
@@ -217,11 +229,12 @@ export function holdBack(onBack: () => boolean | void): () => void {
     layers.pop();
     write('replaceState', layer.id);
     layer.entry = 'pushed';
-  } else if (traversing === 0) {
-    write('pushState', layer.id);
-    layer.entry = 'pushed';
   }
   layers.push(layer);
+  // Its entry comes at the end of this task, once this task's closes have arrived: one closing
+  // just under it (a phone menu whose choice opened it) hands its entry on instead of staying
+  // in the history to be stepped back over.
+  if (layer.entry === 'queued' && traversing === 0) restoreSoon();
   return () => {
     if (!layers.includes(layer)) return;
     if (layer.entry === 'pushed') {
