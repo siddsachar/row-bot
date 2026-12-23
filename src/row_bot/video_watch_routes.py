@@ -79,7 +79,7 @@ class Route:
     key: str  # What it runs on, in the person's words: "your OpenAI key".
     provider: str  # Settings › Models' provider id, where the person adds that key.
     sends: str  # What leaves the computer.
-    price: str  # "about $0.01 a minute with sound".
+    price: str  # "about $0.01 a minute".
     hears: bool  # Hears all of the sound, not only speech.
     connected: Callable[[], bool]
     watch: Callable[[Watching], Watched]
@@ -191,7 +191,7 @@ ROUTES: dict[str, Route] = {
     "gemini": Route(
         id="gemini", label="Gemini 3.8 Flash", short="Gemini", company="Google", key="your Google key",
         provider="google", sends="the stretch it watches, picture and sound, or a YouTube link,",
-        price="about $0.01 a minute with sound", hears=True, connected=_gemini_connected, watch=_gemini_watch,
+        price="about $0.01 a minute", hears=True, connected=_gemini_connected, watch=_gemini_watch,
         estimate=_gemini_estimate, links=True,
         terms=GEMINI_FREE_TIER, summary=GEMINI_FREE_TIER),
 }

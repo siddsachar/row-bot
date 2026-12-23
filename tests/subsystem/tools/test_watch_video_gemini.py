@@ -347,8 +347,8 @@ def test_with_row_bots_frames_chosen_a_link_suggests_gemini_with_its_price_and_f
     assert said.splitlines() == [
         "watch_video needs a video file; a YouTube link isn't downloaded.",
         "Gemini 3.8 Flash (your Google key) could watch this link itself: it sends the stretch it watches, picture "
-        "and sound, or a YouTube link, to Google, about $0.01 a minute with sound. Free tier: Google may use what "
-        "you send to improve its products. To watch it, offer this in one sentence with that "
+        "and sound, or a YouTube link, to Google, about $0.01 a minute. Free tier: Google may use what you send to "
+        "improve its products. To watch it, offer this in one sentence with that "
         "cost; set video_watch_route to gemini only after the person says yes.",
     ]
 
@@ -424,8 +424,8 @@ def test_settings_offers_three_choices_and_a_yes_turns_gemini_on_with_its_terms_
 
     assert [(option["value"], option["label"], option["available"]) for option in options] == [
         ("frames", "Row-Bot's frames", True), ("astra", "GPT-6.3 Astra", True), ("gemini", "Gemini 3.8 Flash", True)]
-    hint = ("Sends the stretch it watches, picture and sound, or a YouTube link, to Google, about $0.01 a minute with "
-            "sound. Free tier: Google may use what you send to improve its products.")
+    hint = ("Sends the stretch it watches, picture and sound, or a YouTube link, to Google, about $0.01 a minute. "
+            "Free tier: Google may use what you send to improve its products.")
     assert options[2]["hint"] == hint
     # The Settings row keeps to what the person must know; Details holds the rest (W8).
     assert options[2]["summary"] == "Free tier: Google may use what you send to improve its products."

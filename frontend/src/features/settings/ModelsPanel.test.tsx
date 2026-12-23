@@ -1326,7 +1326,7 @@ it('says the free tier once, with Details open or not (W8)', async () => {
           {
             value: 'gemini',
             label: 'Gemini 3.8 Flash',
-            hint: `Sends the stretch it watches, picture and sound, or a YouTube link, to Google, about $0.01 a minute with sound. ${freeTier}`,
+            hint: `Sends the stretch it watches, picture and sound, or a YouTube link, to Google, about $0.01 a minute. ${freeTier}`,
             summary: freeTier,
             available: true,
             provider: 'google',
@@ -1345,7 +1345,7 @@ it('says the free tier once, with Details open or not (W8)', async () => {
   const open = screen
     .getByRole('button', { name: 'Less' })
     .closest('.settings-row')!;
-  expect(open).toHaveTextContent('about $0.01 a minute with sound');
+  expect(open).toHaveTextContent('about $0.01 a minute.');
   expect(open.textContent!.split('Free tier:')).toHaveLength(2);
 });
 
