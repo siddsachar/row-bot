@@ -8,6 +8,8 @@ import json
 import re
 import os
 import shutil
+import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -809,3 +811,35 @@ def test_a_card_is_recorded_with_what_it_asked_so_a_no_can_be_read_with_its_reas
     first, second = (json.loads(line) for line in log.read_text(encoding="utf-8").splitlines())
     assert first["question"] == "Change your account in Edge?" and first["doing"] == 'click "Save as"'
     assert "question" not in second
+
+
+def test_the_runner_sees_the_persons_own_computer_use_in_the_last_15_minutes_and_nothing_else(tmp_path):
+    """A run never shares the screen with the person's own Row-Bot (23 Dec): only the last step's time is read."""
+    log = tmp_path / "row_bot.log"
+    now = time.mktime(time.strptime("2026-12-23 14:00:00", "%Y-%m-%d %H:%M:%S"))
+    log.write_text("2026-12-23 13:40:01,100 INFO row_bot.computer_use.service: computer step 9: click ok in 300 ms\n"
+                   "2026-12-23 13:50:02,200 INFO row_bot.agent: a chat line\n"
+                   "2026-12-23 13:50:05,300 INFO row_bot.computer_use.service: computer step 10: type ok in 90 ms\n"
+                   "2026-12-23 13:58:00,000 INFO row_bot.agent: another line\n", encoding="utf-8")
+
+    assert runner.other_computer_use(log, now=now) == "2026-12-23 13:50:05"
+    assert runner.other_computer_use(log, now=now + 16 * 60) == ""
+    assert runner.other_computer_use(tmp_path / "none.log", now=now) == ""
+
+
+def test_a_run_stops_before_a_task_while_the_persons_own_row_bot_uses_the_screen(tmp_path, monkeypatch):
+    plan = runner.Plan(build=runner.Build(checkout=tmp_path, python=Path(sys.executable), label="x"),
+                       data_dir=tmp_path / "data", suite=tmp_path / "suite", out=tmp_path / "out",
+                       model="ollama:qwen3.8:27b")
+    monkeypatch.setattr(runner, "safe_data_dir", lambda path: path)
+    monkeypatch.setattr(runner.fixtures, "build", lambda suite: None)
+    monkeypatch.setattr(runner, "other_computer_use", lambda: "2026-12-23 13:50:05")
+    ran: list[str] = []
+    monkeypatch.setattr(runner, "run_task", lambda *args: ran.append("task"))
+    said: list[str] = []
+
+    rows = runner.run(plan, [tasks.TASKS[0]], progress=said.append)
+
+    assert rows == [] and ran == []
+    assert said[-1].startswith(f"PAUSED before {tasks.TASKS[0].id}: the person's own Row-Bot used computer use at "
+                               "2026-12-23 13:50:05")

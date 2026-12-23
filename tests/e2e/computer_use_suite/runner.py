@@ -17,6 +17,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import re
 import shutil
 import statistics
 import subprocess
@@ -658,6 +659,37 @@ def _lines(path: Path) -> list[str]:
     return [line for line in path.read_text(encoding="utf-8").splitlines() if line.strip()] if path.exists() else []
 
 
+# The person's own Row-Bot (its default data folder) on this desktop: before each task the runner reads, read only, the
+# time of the last "computer step" line of its log, and nothing else. A run never shares the screen with it (23 Dec:
+# both sent input to one desktop).
+OTHER_ROW_BOT_LOG = Path.home() / ".row-bot" / "logs" / "row_bot.log"
+OTHER_USE_MINUTES = 15
+_LOG_TAIL = 2_000_000
+_STEP_TIME = re.compile(rb"^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}),\d+ [^\n]*computer step ", re.M)
+
+
+def other_computer_use(log: Path | None = None, *, now: float | None = None) -> str:
+    """When the person's own Row-Bot last used computer use, if within ``OTHER_USE_MINUTES`` ("2026-12-23 13:44:02");
+    "" otherwise or when it has no log. Only the log's end is read, and only that time is kept."""
+
+    log = OTHER_ROW_BOT_LOG if log is None else log
+    try:
+        with log.open("rb") as handle:
+            handle.seek(0, os.SEEK_END)
+            handle.seek(max(0, handle.tell() - _LOG_TAIL))
+            tail = handle.read()
+    except OSError:
+        return ""
+    found = None
+    for found in _STEP_TIME.finditer(tail):
+        pass
+    if found is None:
+        return ""
+    stamp = found.group(1).decode()
+    when = time.mktime(time.strptime(stamp, "%Y-%m-%d %H:%M:%S"))
+    return stamp if (time.time() if now is None else now) - when < OTHER_USE_MINUTES * 60 else ""
+
+
 def run(plan: Plan, chosen: list[tasks.Task], *, progress: Any = print) -> list[measure.Row]:
     plan.data_dir = safe_data_dir(plan.data_dir)
     plan.out.mkdir(parents=True, exist_ok=True)
@@ -673,6 +705,12 @@ def run(plan: Plan, chosen: list[tasks.Task], *, progress: Any = print) -> list[
     with pages if pages is not None else _Nothing():
         for task in chosen:
             for number in range(1, plan.runs + 1):
+                busy = other_computer_use()
+                if busy:
+                    progress(f"PAUSED before {task.id}: the person's own Row-Bot used computer use at {busy}, under "
+                             f"{OTHER_USE_MINUTES} minutes ago; the run stops here")
+                    write_table(plan.out)
+                    return rows
                 progress(f"{task.id} run {number}: started {time.strftime('%H:%M:%S')}")
                 with restoring(task):
                     result = run_task(plan, task, number, pages)
