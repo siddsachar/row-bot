@@ -2880,7 +2880,9 @@ class ComputerUseService:
         (PickerHost) shows it for the app whose window it belongs to."""
 
         owner = session.dialog_of
-        if owner is not None and owner.pid != window.pid and _key(window.process) in _PICKER_HOSTS:
+        if owner is not None and owner.window_id != window.window_id and (
+                owner.pid == window.pid or _key(window.process) in _PICKER_HOSTS):
+            # The window the picker waits over: its app's name, not the picker's own title ("Select Folder").
             return owner.asked_as
         return window.asked_as
 

@@ -292,3 +292,63 @@ def test_what_counts_as_a_folder_picker(title, elements, confirms):
 ])
 def test_the_folder_a_picker_gives_is_read_from_its_folder_field_and_address(elements, folder, unread):
     assert policy.folder_chosen(elements) == {"folder": folder, "unread": unread}
+
+
+# ── Windows' picker as the real screen gives it (23 Dec, no-model check on a scratch app) ─────────────────────────
+
+def _crumb(label: str, x: float, y: float = 40) -> object:
+    from types import SimpleNamespace
+
+    return SimpleNamespace(role="Button", label=label, value="", bounds=(x, y, 60, 20))
+
+
+# Cua gives the breadcrumb as buttons, with invisible direction marks, beside "Up to …" and "Refresh …".
+_REAL_CRUMBS = [_crumb("Up to 'cu-suite' (Alt + Up Arrow)", 80), _crumb("All locations", 120),
+                _crumb("This PC", 160), _crumb("DATA (D:)", 210), _crumb("\u200eRowBotScratch", 280),
+                _crumb("\u200ecu-suite", 350), _crumb("\u200efolder", 400), _crumb("Previous Locations", 730),
+                _crumb("Refresh 'folder' (F5)", 760), _crumb("Select Folder", 820, 550), _crumb("Cancel", 910, 550)]
+
+
+@pytest.mark.parametrize(("crumbs", "field", "folder", "unread"), [
+    (_REAL_CRUMBS, "", "D:\\RowBotScratch\\cu-suite\\folder", ""),
+    (_REAL_CRUMBS, "folder", "D:\\RowBotScratch\\cu-suite\\folder", ""),
+    (_REAL_CRUMBS, "Trip", "D:\\RowBotScratch\\cu-suite\\folder\\Trip", ""),
+    # The row doesn't end at the folder its Refresh button names, or Up to names another: never guessed.
+    ([c for c in _REAL_CRUMBS if "folder" not in c.label.casefold() or "Select" in c.label], "", "", "which folder"),
+    ([_crumb("Up to 'Pictures' (Alt + Up Arrow)", 80), *_REAL_CRUMBS[1:]], "", "", "which folder"),
+])
+def test_the_folder_is_read_from_the_pickers_breadcrumb_buttons(crumbs, field, folder, unread):
+    from types import SimpleNamespace
+
+    elements = [*crumbs, SimpleNamespace(role="Edit", label="Folder:", value=field, bounds=(500, 520, 300, 24))]
+
+    assert policy.folder_chosen(elements) == {"folder": folder, "unread": unread}
+
+
+def test_a_picker_the_apps_window_waits_for_is_named_by_that_app_not_by_its_own_title(turn, desktop):
+    # A scratch app's own folder picker: same process, owned by its window, which takes no input while it waits.
+    app_pid, app_window, picker_window = 9301, 9311, 9312
+    crumbs = [FakeControl("Button", "DATA (D:)", (60, 20, 70, 20)),
+              FakeControl("Button", "\u200eScratch", (140, 20, 70, 20)),
+              FakeControl("Button", "Refresh 'Scratch' (F5)", (600, 20, 40, 20))]
+    picker = FakeWindow(pid=app_pid, window_id=picker_window, process="pythonw.exe", title="Select Folder",
+                        bounds=(150, 150, 760, 480), owner=app_window, controls=[
+                            *crumbs, FakeControl("Edit", "Folder:", (100, 370, 450, 28), value=""),
+                            FakeControl("Button", "Select Folder", (450, 420, 130, 30)),
+                            FakeControl("Button", "Cancel", (600, 420, 100, 30))])
+    desktop.apps[app_pid] = "Folder Test"
+    desktop.open_window(FakeWindow(pid=app_pid, window_id=app_window, process="pythonw.exe", title="Folder Test",
+                                   bounds=(100, 100, 420, 160),
+                                   controls=[FakeControl("Button", "Choose a folder", (100, 50, 200, 40))]))
+    turn.mode = "full"
+    looked = turn.call("screenshot", app="Folder Test")
+    desktop.open_window(picker)  # It opened after the look: the app's window now waits for it.
+    waited = turn.call("screenshot")
+    assert "window is open and waits for an answer" in waited, waited
+    turn.mode = "approve"
+    turn.answers = [False]
+
+    said = click(turn, waited, "Select Folder")
+
+    assert questions_asked(turn) == ["Give Folder Test (pythonw.exe) the folder D:\\Scratch?"], (questions_asked(turn), looked)
+    assert "didn't click \"Select Folder\"" in said and _sent(desktop) == []

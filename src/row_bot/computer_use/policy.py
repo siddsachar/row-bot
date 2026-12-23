@@ -575,6 +575,46 @@ def _shown_path(path: str) -> str:
     return path[:head] + "\u2026" + path[-(_SHOWN_FOLDER_CHARS - head - 1):]
 
 
+_DRIVE_CRUMB = re.compile(r"\((?P<drive>[a-z]):\)$", re.IGNORECASE)
+_REFRESH_CRUMB = re.compile(r"^refresh '(?P<name>[^']+)'", re.IGNORECASE)
+_UP_CRUMB = re.compile(r"^up to '(?P<name>[^']+)'", re.IGNORECASE)
+_MARKS = dict.fromkeys(map(ord, "\u200e\u200f\u202a\u202b\u202c\u202d\u202e"))
+
+
+def _breadcrumb(elements: list[Any]) -> str:
+    """The folder Windows' picker is in, from its breadcrumb when Cua gives it as buttons ("DATA (D:)",
+    "RowBotScratch", "cu-suite", "folder") rather than an "Address: …" label: the buttons after the drive's, in a row,
+    up to the one its "Refresh '…'" button names, with its "Up to '…'" button naming the one before. Anything else
+    gives "" (unread, never guessed)."""
+
+    buttons = []
+    for element in elements:
+        if _CLICK_ROLES.get(role_of(element.role)) != "button":
+            continue
+        label = _plain_label(element.label).translate(_MARKS).strip()
+        x, y, width, height = (tuple(element.bounds) + (0, 0, 0, 0))[:4]
+        buttons.append((label, float(x), float(y) + float(height) / 2))
+    current = next((found["name"] for label, *_ in buttons if (found := _REFRESH_CRUMB.match(label))), "")
+    up = next((found["name"] for label, *_ in buttons if (found := _UP_CRUMB.match(label))), "")
+    drive = next(((found["drive"].upper(), x, y) for label, x, y in buttons
+                  if (found := _DRIVE_CRUMB.search(label))), None)
+    if not current or drive is None:
+        return ""
+    row = sorted((x, label) for label, x, y in buttons if abs(y - drive[2]) <= 6 and x > drive[1])
+    crumbs: list[str] = []
+    for _x, label in row:
+        crumbs.append(label)
+        if label.casefold() == current.casefold():
+            break
+    else:
+        return ""
+    if up and len(crumbs) >= 2 and crumbs[-2].casefold() != up.casefold():
+        return ""
+    if any(not crumb or any(char in crumb for char in '\\/:*?"<>|') for crumb in crumbs):
+        return ""
+    return f"{drive[0]}:\\" + "\\".join(crumbs)
+
+
 def folder_chosen(elements: Iterable[Any]) -> dict[str, str]:
     """The folder a folder picker gives, as it shows it, for a :class:`Consequence`: ``folder`` and ``unread``.
 
@@ -584,6 +624,7 @@ def folder_chosen(elements: Iterable[Any]) -> dict[str, str]:
     unread, never guessed. *elements* have ``role``, ``label`` and ``value``.
     """
 
+    elements = list(elements)
     name = address = ""
     for element in elements:
         role, label = role_of(element.role), _plain_label(element.label)
@@ -594,6 +635,8 @@ def folder_chosen(elements: Iterable[Any]) -> dict[str, str]:
         found = _ADDRESS_LABEL.match(_words(element.label))
         if not address and found:
             address = _words(found.group("path") or (element.value if role in _EDIT_ROLES else ""))
+    if not address:
+        address = _breadcrumb(elements)
     if name and _FILE_PATH.match(name):
         return {"folder": _shown_path(name), "unread": ""}
     if address and _FILE_PATH.match(address):
