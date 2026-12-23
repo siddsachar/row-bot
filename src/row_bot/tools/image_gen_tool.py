@@ -34,7 +34,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, Field
@@ -1217,74 +1217,34 @@ def _edit_image_tool(prompt: str, image_source: str = "last", size: str = "auto"
 
 # ── Pydantic input schemas ───────────────────────────────────────────────
 
-_SIZES = ("'1024x1024' (square), '1536x1024' (landscape), '1024x1536' (portrait), '1536x864' (16:9), "
-          "'864x1536' (9:16), '1024x1280' (4:5).")
-_REFERENCES = ("Up to 3 pictures to hold to (a character, a product, a style): names of pictures in this chat's "
-               "files, 'last' or files in the workspace.")
-_CHARACTER = "A character saved in Library › Media (pictures tagged 'character: <name>'), by name."
-_STYLE = "A style saved in Library › Media (a still tagged 'style: <name>'), by name."
+# The sizes the tools take (closed sets: any other value is refused with the list, tools audit WP6).
+ImageSize = Literal["auto", "1024x1024", "1536x1024", "1024x1536", "1536x864", "864x1536", "1024x1280"]
+ImageQuality = Literal["auto", "low", "medium", "high"]
+_REFERENCES = "Pictures to keep a subject or look from: 'last', names in this chat, or workspace files."
 # A title only names the saved picture (agent._media_label): the tools take it and leave it.
-_TITLE = ("A short name for the picture, as your reply calls it (e.g. {example}): its file's name and its title in "
-          "the chat. Empty: named from the prompt.")
+_TITLE = "The picture's short name, as your reply calls it. Empty: from the prompt."
 
 
 class _GenerateImageInput(BaseModel):
-    prompt: str = Field(
-        description=(
-            "A detailed description of the image to generate. Be specific "
-            "about style, composition, colors, and subject matter. "
-            "Example: 'A watercolor painting of a sunset over mountains "
-            "with warm orange and purple tones'"
-        )
-    )
-    size: str = Field(
-        default="auto",
-        description=f"Image dimensions. Options: 'auto' (default 1024x1024), {_SIZES}",
-    )
-    quality: str = Field(
-        default="auto",
-        description=(
-            "Image quality. Options: 'auto' (default), 'low' (fastest), "
-            "'medium', 'high' (best quality, slower)."
-        ),
-    )
+    prompt: str = Field(description="What to draw: subject, style, composition, colours.")
+    size: ImageSize = Field(default="auto", description="Width x height; auto: 1024x1024.")
+    quality: ImageQuality = "auto"
     references: list[str] = Field(default_factory=list, description=_REFERENCES)
-    character: str = Field(default="", description=_CHARACTER)
-    style: str = Field(default="", description=_STYLE)
-    title: str = Field(default="", description=_TITLE.format(example="'Red Lighthouse at Sunset'"))
+    character: str = ""
+    style: str = ""
+    title: str = Field(default="", description=_TITLE)
 
 
 class _EditImageInput(BaseModel):
-    prompt: str = Field(
-        description=(
-            "What to change in the image. Be specific about the edit. "
-            "Example: 'Add a red hat to the cat', 'Remove the background', "
-            "'Make it look more realistic'"
-        )
-    )
-    image_source: str = Field(
-        default="last",
-        description=(
-            "Where to get the image to edit. Use 'last' for the last "
-            "generated image (default). Use the filename for an attached/"
-            "pasted image (e.g. 'photo.jpg'). Or use a file in the workspace."
-        ),
-    )
-    size: str = Field(
-        default="auto",
-        description=f"Output image dimensions. Options: 'auto' (same as original), {_SIZES}",
-    )
-    quality: str = Field(
-        default="auto",
-        description=(
-            "Image quality. Options: 'auto' (default), 'low' (fastest), "
-            "'medium', 'high' (best quality, slower)."
-        ),
-    )
+    prompt: str = Field(description="The change, e.g. 'add a red hat to the cat'.")
+    image_source: str = Field(default="last", description="'last' (the newest picture), a picture's name in this "
+                                                          "chat, or a workspace file.")
+    size: ImageSize = Field(default="auto", description="Width x height; auto keeps the original's.")
+    quality: ImageQuality = "auto"
     references: list[str] = Field(default_factory=list, description=_REFERENCES)
-    character: str = Field(default="", description=_CHARACTER)
-    style: str = Field(default="", description=_STYLE)
-    title: str = Field(default="", description=_TITLE.format(example="'Red Lighthouse at Night'"))
+    character: str = ""
+    style: str = ""
+    title: str = Field(default="", description=_TITLE)
 
 
 # ── Tool registration ───────────────────────────────────────────────────
@@ -1325,12 +1285,8 @@ class ImageGenTool(BaseTool):
                 func=_generate_image_tool,
                 name="generate_image",
                 description=(
-                    "Generate an image from a text description. Use this "
-                    "when the user asks you to create, draw, design, or "
-                    "generate any kind of image, illustration, artwork, "
-                    "diagram, logo, or visual content. Provide a detailed "
-                    "prompt describing the desired image. Give references, a "
-                    "character or a style to keep a subject or look the same "
+                    "Create an image (illustration, artwork, logo, diagram, photo) from a prompt. references, a "
+                    "character or a style (saved in Library › Media, by name) keep a subject or look the same "
                     "across pictures; the result says if the model doesn't take them."
                 ),
                 args_schema=_GenerateImageInput,
@@ -1338,13 +1294,8 @@ class ImageGenTool(BaseTool):
             StructuredTool.from_function(
                 func=_edit_image_tool,
                 name="edit_image",
-                description=(
-                    "Edit or modify an existing image using a text prompt. "
-                    "Use 'last' to edit the most recently generated image, "
-                    "or specify a filename for a pasted/attached image, or "
-                    "a file in the workspace. Use this when the user wants to change, "
-                    "modify, adjust, or transform an existing image."
-                ),
+                description=("Change an existing picture with a prompt: the newest, one in this chat, or a workspace "
+                             "file. references, character and style work as in generate_image."),
                 args_schema=_EditImageInput,
             ),
         ]
