@@ -6,9 +6,10 @@ asks for to that model's company, on the person's own key, and answers the quest
 ``video_watch_route`` setting read only this table, so another route is one more row and its own ``watch``.
 
 No route is offered until its gate passes (W7): a route is offered when its switch is on (``ROW_BOT_<ID>_VIDEO=1``,
-or the route's own ``switch_env``) or ``offered_by_default`` is set. A route on the person's plan (W8, ``astra_plan``
-on the ChatGPT sign-in) costs no money: its words say "uses your ChatGPT plan" wherever another route gives dollars. Turning a route on, in Settings or by a yes in chat, is the consent (D4); a watch
-asks nothing more. There is no cost cap (D5): the approximate cost shows where the person decides and on each watch.
+or the route's own ``switch_env``) or ``offered_by_default`` is set. Turning a route on, in Settings or by a yes in
+chat, is the consent (D4); a watch asks nothing more. There is no cost cap (D5): the approximate cost shows where the
+person decides and on each watch. A route on the person's plan (W8: ``astra_plan``, on the ChatGPT sign-in) costs no
+money, so its words say "uses your ChatGPT plan" wherever another route gives dollars.
 """
 
 from __future__ import annotations
