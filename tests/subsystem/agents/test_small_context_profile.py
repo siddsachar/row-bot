@@ -178,7 +178,7 @@ def test_a_small_window_binds_core_tools_and_offers_the_rest_through_tool_search
     graph, on_demand = local_model.graph()
     bound = graph.tools.tools_by_name
 
-    core = {"workspace_read_file", "run_command", "read_url", "duckduckgo", "save_memory", "search_memory",
+    core = {"workspace_read_file", "run_command", "read_url", "web_search", "save_memory", "search_memory",
             "task_create", "task_list"}
     bridges = {"tool_search", "tool_invoke", "skill_search", "skill_load", "read_tool_output"}
     assert core | bridges <= set(bound)

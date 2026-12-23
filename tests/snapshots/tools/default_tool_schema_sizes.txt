@@ -138,5 +138,5 @@ workspace_move_file: 397
 workspace_read_file: 630
 workspace_write_file: 680
 youtube_search: 660
-youtube_transcript: 725
-TOTAL (141 tools): 100081
+youtube_transcript: 720
+TOTAL (141 tools): 100076
