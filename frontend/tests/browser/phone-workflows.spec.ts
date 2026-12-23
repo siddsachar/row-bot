@@ -248,7 +248,7 @@ for (const phone of PHONES)
       expect(await tapPath(page, [off])).toBe(1);
       await expect(off).toBeChecked();
       await expect(sheet(page, 'Weekly Tidy-up')).toHaveCount(0);
-      await openHome(page);
+      await page.reload();
       await expect(
         row(page, 'Weekly Tidy-up').getByRole('switch'),
       ).toBeChecked();
