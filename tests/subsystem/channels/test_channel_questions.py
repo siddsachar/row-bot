@@ -221,7 +221,9 @@ def test_discord_answers_a_workflows_question_with_its_buttons(discord_bot, monk
 
     discord_bot.channel.edits.append((77, {"view": asyncio.run(card())}))
     discord_bot.tap("☐ Docs")
-    assert _buttons(discord_bot.channel.edits[-1][1]["view"])[:3] == ["☐ Plans", "☐ Ledger", "☑ Docs"]
+    view = discord_bot.channel.edits[-1][1]["view"]
+    assert _buttons(view)[:3] == ["☐ Plans", "☐ Ledger", "☑ Docs"]
+    assert [item.label for item in view.children if item.style is discord.ButtonStyle.primary] == ["Done"]
     discord_bot.tap("Done")
 
     assert answered == [("token-1", True, questions.answer(_asked(_PAGES), [{"choices": [2], "other": ""}]))]
@@ -323,6 +325,8 @@ def test_slack_shows_a_button_per_option_and_the_turn_goes_on_with_the_taps(slac
 
     slack_chat.tap("Beta.1 now (recommended)")
     assert _labels(slack_chat.updates[-1]) == ["☐ Plans", "☐ Ledger", "☐ Docs", "Done", "Skip"]
+    styles = [button.get("style") for button in slack_chat.updates[-1]["blocks"][1]["elements"]]
+    assert styles == [None, None, None, "primary", None]  # Done stands out from the options.
     slack_chat.tap("Done")  # Nothing picked yet: nothing happens.
     slack_chat.tap("☐ Ledger")
     slack_chat.tap("☐ Docs")

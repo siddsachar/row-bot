@@ -924,7 +924,8 @@ async def _show_slack_working(client, channel_id: str, thread_ts: str | None, st
 
 def _slack_question_blocks(item: dict, progress: dict) -> list[dict[str, Any]]:
     """Row-Bot's question (S19) as Block Kit: the question, then a button per option (toggles for several), Done
-    and Skip, each ``rowbot_q_<n>`` carrying ``<token>:<step>:<choice>``."""
+    and Skip, each ``rowbot_q_<n>`` carrying ``<token>:<step>:<choice>``. Done is the primary button, so the
+    finish step stands out from the options."""
     from row_bot.channels import approval as approval_helpers
 
     text = _md_to_mrkdwn(approval_helpers.question_card_text(item, progress["step"]))
@@ -933,7 +934,7 @@ def _slack_question_blocks(item: dict, progress: dict) -> list[dict[str, Any]]:
         {"type": "section", "text": {"type": "mrkdwn", "text": text[:2900]}},
         {"type": "actions", "elements": [
             {"type": "button", "text": {"type": "plain_text", "text": label[:75]},
-             "action_id": f"rowbot_q_{index}", "value": prefix + choice}
+             "action_id": f"rowbot_q_{index}", "value": prefix + choice, **({"style": "primary"} if choice == "d" else {})}
             for index, (label, choice) in enumerate(approval_helpers.question_buttons(item, progress))
         ]},
     ]
