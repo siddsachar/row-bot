@@ -7207,10 +7207,11 @@ def _e1_save_endpoint() -> None:
 
 
 @app.post("/__e1_fixture/local-runtime/{state}")
-def e1_local_runtime(state: str, done: float = 0.0, failure: str = "", found: str = "",
+def e1_local_runtime(state: str, done: float = 0.0, failure: str = "", found: str = "", fits: int | None = None,
                      x_fixture_token: str = Header(default="")) -> dict:
     """fresh: nothing downloaded; downloading (done GB); installed: Qwen3.8 27B 2-bit ready; found: only
-    ``found``; restore: unavailable and nothing found. ``found=lmstudio`` lists LM Studio as running."""
+    ``found``; restore: unavailable and nothing found. ``found=lmstudio`` lists LM Studio as running.
+    failed: ``failure`` is the reason, ``fits`` its fits_characters (a folder path too long for Windows)."""
     predecessor._authorize(x_fixture_token)
     from row_bot.providers import custom
 
@@ -7224,7 +7225,8 @@ def e1_local_runtime(state: str, done: float = 0.0, failure: str = "", found: st
         _e1_state.update(state="installed", installed=[_E1_PICK], failure=None)
         _e1_save_endpoint()
     elif state == "failed":
-        _e1_state.update(state="failed", failure={"reason": failure or "network"})
+        _e1_state.update(state="failed", failure={"reason": failure or "network",
+                                                  **({"fits_characters": fits} if fits is not None else {})})
     elif state == "restore":
         _e1_state.update(state="unavailable", done=0, installed=[], failure=None, found=[])
         if custom.get_custom_endpoint("llamacpp") is not None:

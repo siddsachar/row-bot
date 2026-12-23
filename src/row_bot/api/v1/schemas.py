@@ -2969,6 +2969,8 @@ class LocalModelFailure(WireModel):
     needed_bytes: int | None = Field(default=None, ge=0)
     free_bytes: int | None = Field(default=None, ge=0)
     download_bytes: int | None = Field(default=None, ge=0)
+    # path_too_long_data / path_too_long_models: how long that folder's path may be for Windows to start the program.
+    fits_characters: int | None = Field(default=None, ge=0, le=32767)
 
 
 class LocalModelRuntimeView(WireModel):

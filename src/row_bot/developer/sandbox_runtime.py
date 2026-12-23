@@ -64,6 +64,7 @@ def validate_client_pending() -> None:
 def prepared_shadow_workspace(workspace: DeveloperWorkspace) -> pathlib.Path:
     from row_bot.developer.review import scoped_workspace_path
     shadow = sandbox_shadow_path(workspace.id)
+    _check_shadow_start(shadow)
     try:
         scoped_workspace_path(SANDBOX_ROOT, shadow.relative_to(SANDBOX_ROOT).as_posix())
         if not shadow.is_dir():
@@ -293,8 +294,18 @@ def detect_container_runtime() -> SandboxProbe:
 
 
 def sandbox_shadow_path(workspace_id: str) -> pathlib.Path:
+    """The sandbox's copy of a workspace: ``<workspace id>/w``, short so that Windows can start Docker and Git in
+    it from a deep data folder. A copy made by 5.5 or earlier, one folder deeper, is kept and used where it is."""
     digest = hashlib.sha1(workspace_id.encode("utf-8")).hexdigest()[:12]
-    return SANDBOX_ROOT / workspace_id / digest / "workspace"
+    earlier = SANDBOX_ROOT / workspace_id / digest / "workspace"
+    return earlier if earlier.is_dir() else SANDBOX_ROOT / workspace_id / "w"
+
+
+def _check_shadow_start(shadow: pathlib.Path) -> None:
+    """Docker and Git start in the copy: Windows refuses a working folder past its limit, in words of its own."""
+    from row_bot.windows_start_paths import check_start
+
+    check_start("this workspace's sandbox", folder=shadow.absolute())
 
 
 def sandbox_container_name(workspace_id: str) -> str:
@@ -1173,6 +1184,7 @@ def _ensure_shadow_workspace(workspace: DeveloperWorkspace) -> tuple[str, pathli
     if not host_root.is_dir():
         raise ValueError(f"Workspace folder does not exist: {workspace.path}")
     shadow = sandbox_shadow_path(workspace.id)
+    _check_shadow_start(shadow)
     if not shadow.exists():
         _prepare_shadow_workspace(workspace.id, host_root)
     return sandbox_container_name(workspace.id), shadow
