@@ -7933,6 +7933,7 @@ def create_router(
             "knowledge.archive",
             "knowledge.restore",
             "knowledge.resolve",
+            "knowledge.make_general",
         }
         if body.type not in kinds or str(body.client_session_id) != current.id:
             raise ProtocolError("invalid_command", 422)

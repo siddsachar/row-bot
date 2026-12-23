@@ -15,6 +15,7 @@ import {
   ArrowRight,
   BrushCleaning,
   FileText,
+  FolderOutput,
   GitMerge,
   History,
   Import,
@@ -113,6 +114,9 @@ const STATUSES: KnowledgeStatus[] = [
 ];
 /** Most memories bulk actions take at once (the reviewed command's limit). */
 const BULK_LIMIT = 100;
+/** The project filter's value for memories learned outside any project. */
+const GENERAL = 'general';
+const NO_NAMES: Readonly<Record<string, string>> = {};
 
 export type KnowledgeGraphNode = {
   id: string;
@@ -129,6 +133,8 @@ export type KnowledgeGraphNode = {
   tier: KnowledgeTier;
   /** The app an imported memory came from ("ChatGPT"). */
   source_label?: string;
+  /** The project whose chats taught it; empty for general memory. */
+  project_id?: string;
 };
 
 export type KnowledgeGraphEdge = {
@@ -182,6 +188,8 @@ export type KnowledgeNodeDetail = {
   source_context?: string[];
   source_bucket?: string;
   source_label?: string;
+  /** The project whose chats taught it; empty for general memory. */
+  project_id?: string;
   created_at?: string;
   last_user_modified_at?: string;
   last_evolved_at?: string;
@@ -208,6 +216,10 @@ export type KnowledgeDreamState = {
 
 export type KnowledgeHomeProps = {
   snapshot: KnowledgeGraphSnapshot | null;
+  /** Project names by id: a memory learned in a project's chats shows and filters by it. */
+  projectNames?: Readonly<Record<string, string>>;
+  /** Open filtered to one project's memories (a project page's link). */
+  initialProject?: string;
   loading: boolean;
   error: string;
   reload: () => void;
@@ -535,6 +547,8 @@ function KnowledgeSearch({
 
 export default function KnowledgeHome({
   snapshot,
+  projectNames = NO_NAMES,
+  initialProject = '',
   loading,
   error,
   reload,
@@ -569,6 +583,9 @@ export default function KnowledgeHome({
   const [source, setSource] = useState<SourceFilter>('');
   const [status, setStatus] = useState<'' | KnowledgeStatus>('');
   const [tier, setTier] = useState<'' | KnowledgeTier>('');
+  // '' every memory, GENERAL general memory only, or one project's id.
+  const [project, setProject] = useState(initialProject);
+  useEffect(() => setProject(initialProject), [initialProject]);
   const [showUserHub, setShowUserHub] = useState(true);
   const [hideOrphans, setHideOrphans] = useState(false);
   const [checked, setChecked] = useState<ReadonlySet<string>>(() => new Set());
@@ -656,6 +673,28 @@ export default function KnowledgeHome({
     }
     return { statuses, tiers };
   }, [allNodes]);
+  // The projects that taught a loaded memory, by name; a deleted project's
+  // memories are general once its Undo ends, so every id here has a name
+  // unless the list is still loading.
+  const memoryProjects = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const node of allNodes)
+      if (node.project_id)
+        counts.set(node.project_id, (counts.get(node.project_id) ?? 0) + 1);
+    return [...counts]
+      .map(([id, count]) => ({
+        id,
+        count,
+        name: projectNames[id] ?? 'A project',
+      }))
+      .sort((left, right) => left.name.localeCompare(right.name));
+  }, [allNodes, projectNames]);
+  const inProject = useCallback(
+    (node: KnowledgeGraphNode) =>
+      !project ||
+      (node.project_id ?? '') === (project === GENERAL ? '' : project),
+    [project],
+  );
   const visibleNodes = useMemo(
     () =>
       allNodes.filter((node) => {
@@ -665,9 +704,19 @@ export default function KnowledgeHome({
         if (source && node.source !== source) return false;
         if (status && node.status !== status) return false;
         if (tier && node.tier !== tier) return false;
+        if (!inProject(node)) return false;
         return true;
       }),
-    [allNodes, hiddenTypes, hideOrphans, showUserHub, source, status, tier],
+    [
+      allNodes,
+      hiddenTypes,
+      hideOrphans,
+      inProject,
+      showUserHub,
+      source,
+      status,
+      tier,
+    ],
   );
   const visibleIds = useMemo(
     () => new Set(visibleNodes.map((node) => node.id)),
@@ -683,7 +732,7 @@ export default function KnowledgeHome({
   );
   const filtered =
     hiddenTypes.size > 0 ||
-    Boolean(source || status || tier) ||
+    Boolean(source || status || tier || project) ||
     !showUserHub ||
     hideOrphans;
   const selectedNode: KnowledgeGraphNode | null =
@@ -751,6 +800,7 @@ export default function KnowledgeHome({
     setSource('');
     setStatus('');
     setTier('');
+    setProject('');
     setShowUserHub(true);
     setHideOrphans(false);
     setAnnouncement('All memories and connections are shown.');
@@ -878,10 +928,26 @@ export default function KnowledgeHome({
             <Button onClick={reload}>Try again</Button>
           </div>
         )}
+        {snapshot?.availability === 'available' && project && (
+          <p className="phone-memory-scope">
+            <span>
+              {project === GENERAL
+                ? 'General memory'
+                : `Learned in ${projectNames[project] ?? 'this project'}`}
+            </span>
+            <Button className="small ghost" onClick={() => setProject('')}>
+              Show all
+            </Button>
+          </p>
+        )}
         {snapshot?.availability === 'available' && (
           <PhoneMemoryList
-            nodes={allNodes}
-            total={snapshot.total_entities}
+            nodes={project ? allNodes.filter(inProject) : allNodes}
+            total={
+              project
+                ? allNodes.filter(inProject).length
+                : snapshot.total_entities
+            }
             sources={snapshot.sources}
             onOpen={onEdit}
             onAdd={onAdd}
@@ -1110,6 +1176,35 @@ export default function KnowledgeHome({
                           ))}
                         </Select>
                       </label>
+                      {(memoryProjects.length > 0 || project) && (
+                        <label className="knowledge-filter-row">
+                          <span>Project</span>
+                          <Select
+                            aria-label="Project"
+                            value={project}
+                            onChange={(event) =>
+                              setProject(event.currentTarget.value)
+                            }
+                          >
+                            <option value="">All memories</option>
+                            <option value={GENERAL}>General memory</option>
+                            {memoryProjects.map((item) => (
+                              <option key={item.id} value={item.id}>
+                                {`${item.name} · ${item.count.toLocaleString()}`}
+                              </option>
+                            ))}
+                            {project &&
+                              project !== GENERAL &&
+                              !memoryProjects.some(
+                                (item) => item.id === project,
+                              ) && (
+                                <option value={project}>
+                                  {projectNames[project] ?? 'This project'}
+                                </option>
+                              )}
+                          </Select>
+                        </label>
+                      )}
                       <label className="knowledge-filter-row">
                         <span>Status</span>
                         <Select
@@ -1576,6 +1671,29 @@ export default function KnowledgeHome({
                       )}
                     </dd>
                   </div>
+                  {selectedValue?.project_id && (
+                    <div>
+                      <dt>Learned in</dt>
+                      <dd className="knowledge-detail-project">
+                        <span>
+                          {projectNames[selectedValue.project_id] ??
+                            'A project'}
+                        </span>
+                        {onLifecycle && (
+                          <IconButton
+                            size="sm"
+                            label="Move to general memory"
+                            disabled={changing}
+                            onClick={() =>
+                              void changeLifecycle('knowledge.make_general')
+                            }
+                          >
+                            <FolderOutput size={14} aria-hidden />
+                          </IconButton>
+                        )}
+                      </dd>
+                    </div>
+                  )}
                   {selectedDetail?.value?.tier && (
                     <div>
                       <dt>Memory type</dt>
