@@ -2599,8 +2599,11 @@ def create_router(
             await websocket.close(code=1008)
             return
         await websocket.accept()
+        # The hello is waited for while a ticket it could carry still lives (30 s at most), not a fixed
+        # few seconds: a server busy for a moment (a model loading) closed sockets whose hello was on its way.
+        tickets = [store for store in (transport, getattr(service, "wake", None)) if store is not None]
         try:
-            async with asyncio.timeout(5):
+            async with asyncio.timeout(max(store.ticket_seconds_left() for store in tickets)):
                 hello = await websocket.receive_text()
             message = json.loads(hello) if len(hello) <= 1024 else None
             if not isinstance(message, dict) or message.get("type") != "hello":

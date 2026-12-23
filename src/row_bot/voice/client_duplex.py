@@ -158,6 +158,9 @@ class DuplexTalkTransport:
             self._lease(owner, handle)
         return self._tickets.issue(owner, handle, csrf)
 
+    def ticket_seconds_left(self) -> float:
+        return self._tickets.seconds_left()
+
     def redeem(self, ticket: str) -> RedeemedTicket:
         """The ticket's session, once: a second use, an expired or unknown ticket is refused."""
         item = self._tickets.redeem(ticket)
