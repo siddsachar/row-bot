@@ -2556,7 +2556,7 @@ it('updates the Accounts header after Check without reloading the page (B263)', 
       </MemoryRouter>
     </RuntimeContext.Provider>,
   );
-  expect(screen.getByText('0 connected')).toBeVisible();
+  expect(screen.getByText('0 signed in')).toBeVisible();
   const googleRow = screen
     .getByText('Google', { selector: '.settings-row-label' })
     .closest('.settings-row') as HTMLElement;
@@ -2565,8 +2565,8 @@ it('updates the Accounts header after Check without reloading the page (B263)', 
     await within(googleRow).findByRole('button', { name: 'Check Google' }),
   );
   // Gmail and Calendar are one Google account in the count.
-  expect(await screen.findByText('1 connected')).toBeVisible();
-  expect(within(googleRow).getByText('Connected')).toBeVisible();
+  expect(await screen.findByText('1 signed in')).toBeVisible();
+  expect(within(googleRow).getByText('Signed in')).toBeVisible();
   expect(refreshSnapshot).toHaveBeenCalledTimes(1);
 });
 

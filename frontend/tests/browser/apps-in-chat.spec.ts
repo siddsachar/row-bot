@@ -198,15 +198,13 @@ test('accounts, channels and key tools are apps, set up in their own scoped sett
     await expect(
       page.getByRole('heading', { name: heading, exact: true, level: 3 }),
     ).toBeVisible();
-    const ways = page.getByRole('region', { name: 'Ways to connect' });
     if (app === 'tavily') {
-      // Tavily's hosted server is a way too; the page leads with the recommended one, its built-in
-      // web search tool, and links to the others.
-      await expect(ways.getByRole('listitem').first()).toContainText(
-        /Tavily web search.*Built in.*Recommended.*This one/,
-      );
+      // Tavily's hosted server is a way too: the page is the built-in web search tool, and the
+      // others are folded under "Other ways to connect" (GH1).
+      const others = page.locator('details.app-other-ways');
+      await others.getByText('Other ways to connect', { exact: true }).click();
       await expect(
-        ways.getByRole('link', { name: /Tavily MCP Hosted/ }),
+        others.getByRole('link', { name: /Tavily MCP Hosted/ }),
       ).toBeVisible();
       await screenshot(page, testInfo, `app-${app}`);
     }

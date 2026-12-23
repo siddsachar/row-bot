@@ -5046,11 +5046,12 @@ function accountState(states: AccountItem['authentication_state'][]) {
   if (states.every((state) => state === 'unavailable')) return 'unavailable';
   return 'not_connected';
 }
+/** The same words as each account's app page: signed in or not, and a sign-in that stopped working. */
 const ACCOUNT_STATES: Record<AccountState, { tone: Tone; label: string }> = {
-  connected: { tone: 'success', label: 'Connected' },
-  reconnect: { tone: 'warning', label: 'Needs reconnecting' },
+  connected: { tone: 'success', label: 'Signed in' },
+  reconnect: { tone: 'warning', label: 'Sign-in expired' },
   unchecked: { tone: 'info', label: 'Not checked yet' },
-  not_connected: { tone: 'neutral', label: 'Not connected' },
+  not_connected: { tone: 'neutral', label: 'Not signed in' },
   unavailable: { tone: 'neutral', label: 'Status unavailable' },
 };
 /** A sign-in exists (checked or not), so its setup guide is folded away. */
@@ -5068,7 +5069,7 @@ function AccountActions({
   locked,
   onCheck,
   onReconnect,
-  reconnectLabel = 'Reconnect',
+  reconnectLabel = 'Sign in again',
   onDisconnect,
   nextInGuide = false,
 }: {
@@ -5331,9 +5332,8 @@ function GitHubAccount({
   const login = auth?.snapshot?.address ?? '';
   const how =
     source === 'github_sign_in'
-      ? login
-        ? `Signed in as ${login}`
-        : 'Signed in with GitHub'
+      ? // The row already says "Signed in": who, like Google's address.
+        login || 'With your GitHub sign-in'
       : source === 'github_cli'
         ? `Through the GitHub CLI on ${place.name}`
         : account.credential?.source === 'environment' ||
@@ -5473,9 +5473,8 @@ function GitHubAccount({
                   ? () => access.send('cli_refresh')
                   : undefined
             }
-            reconnectLabel={
-              signedInHere && withCode ? 'Sign in again' : undefined
-            }
+            // The GitHub CLI's refresh isn't a sign-in.
+            reconnectLabel={signedInHere && withCode ? undefined : 'Reconnect'}
             onDisconnect={signedInHere && auth ? auth.disconnect : undefined}
           />
         )
@@ -5686,10 +5685,11 @@ function GoogleAccount({
   const endsOn = ends ? absoluteTime(ends) : '';
   const testing =
     'Google ends sign-ins from a client in Testing after 7 days. A Personal mode client (step 1) doesn’t need that.';
-  // Who is signed in ("you@gmail.com"); a sign-in from before 5.6 didn't ask Google for it.
+  // Who is signed in ("you@gmail.com"); a sign-in from before 5.6 didn't ask Google for it, and
+  // the row already says "Signed in".
   const who = several
     ? `${googleAccounts.length} Google accounts`
-    : auth?.snapshot?.address || 'Signed in';
+    : auth?.snapshot?.address || 'Your Google account';
   // Signing in again for one more product keeps those allowed now: with
   // several accounts, those the chosen account allows, signed in as it.
   const allow = (product: GoogleProduct, row?: GoogleAccountSummary) =>
@@ -6525,7 +6525,7 @@ function OutlookAccount({
           ? `${address || 'Outlook'} · sign in again to keep using it`
           : state === 'unchecked'
             ? withHandsOff(
-                `${address || 'Signed in'} · Check confirms it works`,
+                `${address || 'Mail and calendar'} · Check confirms it works`,
               )
             : signedIn(state)
               ? withHandsOff(address || 'Mail and calendar')
@@ -6541,7 +6541,6 @@ function OutlookAccount({
             locked={auth.locked}
             onCheck={auth.check}
             onReconnect={configured && auth.canSignIn ? auth.start : undefined}
-            reconnectLabel="Sign in again"
             onDisconnect={auth.disconnect}
           />
         )
@@ -6632,16 +6631,14 @@ export function AccountsSnapshotPanel({
         <SettingsStatus
           tone={count('connected') ? 'success' : 'neutral'}
           more={[
-            count('reconnect')
-              ? `${count('reconnect')} needs reconnecting`
-              : '',
+            count('reconnect') ? `${count('reconnect')} expired` : '',
             count('unchecked') ? `${count('unchecked')} not checked yet` : '',
             count('not_connected')
-              ? `${count('not_connected')} not connected`
+              ? `${count('not_connected')} not signed in`
               : '',
           ]}
         >
-          {count('connected')} connected
+          {count('connected')} signed in
         </SettingsStatus>
       )}
       <SettingsGroup label="Accounts" className="settings-accounts">

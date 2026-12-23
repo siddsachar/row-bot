@@ -518,7 +518,10 @@ function Detail({
               ? `Signed in as ${entry.account_label}`
               : 'Signed in',
           ]
-        : listed;
+        : // A sign-in that stopped working: the same words as the account's own settings.
+          entry.readiness === 'needs_sign_in'
+          ? ['warning', 'Sign-in expired']
+          : listed;
   const action = entry.next_action;
   const recovering = entry.blockers.some((b) => RECOVERING.includes(b.code));
   // What Fix fixes, in words: never a lone Fix button (B349).

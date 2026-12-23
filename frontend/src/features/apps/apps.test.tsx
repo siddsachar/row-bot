@@ -2132,6 +2132,50 @@ it('opens a built-in account as its app, signed in, with no Built in chip', asyn
   expect(screen.queryByRole('button', { name: 'Try it' })).toBeNull();
 });
 
+it.each([
+  [false, 'ready', 'Not signed in'],
+  [true, 'ready', 'Signed in'],
+  [true, 'needs_sign_in', 'Sign-in expired'],
+] as const)(
+  'an account’s page uses its settings’ words: installed %s, %s reads %s',
+  async (installed, readiness, words) => {
+    const google = entry({
+      id: 'builtin:account:google',
+      kind: 'builtin',
+      name: 'Google account',
+      description: 'Gmail, Calendar, Drive, Docs, Sheets and Tasks.',
+      app: {
+        id: 'google',
+        name: 'Google',
+        publisher: 'Google',
+        category: 'productivity',
+        icon: 'si:google',
+        verified: true,
+        featured_rank: 1,
+      },
+      source: 'builtin',
+      method: 'built_in',
+      publisher: 'Row-Bot',
+      installed,
+      enabled: installed,
+      lifecycle: installed ? 'installed' : 'available',
+      readiness,
+      next_action: { kind: 'none', label: '' },
+    });
+    show('/settings/apps/item?id=builtin%3Aaccount%3Agoogle', {
+      integrationDetail: vi.fn(async () =>
+        detail({ entry: google, plan: null }),
+      ),
+    });
+    expect(
+      await screen.findByRole('heading', { name: 'Google' }),
+    ).toBeVisible();
+    expect(screen.getByText(words, { exact: true })).toBeVisible();
+    expect(screen.queryByText('Sign in needed')).toBeNull();
+    expect(screen.queryByText('Ready')).toBeNull();
+  },
+);
+
 it('says an Outlook account works through Row-Bot’s Microsoft app or the person’s own, never a key (U8, O1)', async () => {
   const outlook = entry({
     id: 'builtin:account:microsoft',

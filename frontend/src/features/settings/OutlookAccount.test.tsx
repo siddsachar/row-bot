@@ -183,7 +183,7 @@ beforeEach(() => sessionStorage.clear());
 it('guides the one-time app registration and saves the app’s client ID', async () => {
   const { controller } = mount('not_configured', 'this_computer');
   const guide = screen.getByRole('region', { name: 'Connect Outlook' });
-  expect(within(outlookRow()).getByText('Not connected')).toBeVisible();
+  expect(within(outlookRow()).getByText('Not signed in')).toBeVisible();
   expect(guide).toHaveTextContent('Name it Row-Bot');
   expect(guide).toHaveTextContent(
     'any organizational directory and personal Microsoft accounts',
@@ -274,7 +274,7 @@ it('signs in from another device with Microsoft’s code', async () => {
 
 it('shows who is signed in, and a sign-in that stopped working asks to sign in again', async () => {
   mount('connected', 'this_computer');
-  expect(within(outlookRow()).getByText('Connected')).toBeVisible();
+  expect(within(outlookRow()).getByText('Signed in')).toBeVisible();
   // Who is signed in, then what Hands-off changes, said once for every row below.
   expect(
     within(outlookRow()).getByText(
@@ -289,9 +289,9 @@ it('shows who is signed in, and a sign-in that stopped working asks to sign in a
   expect(screen.getByRole('switch', { name: 'Outlook mail' })).toBeChecked();
 });
 
-it('a revoked sign-in reads Needs reconnecting with Sign in again', async () => {
+it('a revoked sign-in reads Sign-in expired with Sign in again', async () => {
   const { controller } = mount('invalid', 'this_computer');
-  expect(within(outlookRow()).getByText('Needs reconnecting')).toBeVisible();
+  expect(within(outlookRow()).getByText('Sign-in expired')).toBeVisible();
   expect(outlookRow()).toHaveTextContent(
     `${ADDRESS} · sign in again to keep using it`,
   );

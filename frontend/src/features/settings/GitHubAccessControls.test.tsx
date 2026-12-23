@@ -217,7 +217,7 @@ it('checks a saved token on one click and reloads the page', async () => {
 
 it('starts the GitHub CLI sign-in from the guide only on click', async () => {
   const { controller } = page({});
-  expect(within(githubRow()).getByText('Not connected')).toBeVisible();
+  expect(within(githubRow()).getByText('Not signed in')).toBeVisible();
   fireEvent.click(
     await screen.findByRole('button', { name: 'Sign in with the GitHub CLI' }),
   );
@@ -225,7 +225,7 @@ it('starts the GitHub CLI sign-in from the guide only on click', async () => {
   expect(controller.githubAccessCommand).toHaveBeenCalledWith(
     expect.objectContaining({ action: 'cli_login' }),
   );
-  expect(within(githubRow()).getByText('Not connected')).toBeVisible();
+  expect(within(githubRow()).getByText('Not signed in')).toBeVisible();
 });
 
 it('keeps the token field in the folded guide when connected through the CLI', async () => {
@@ -252,7 +252,7 @@ it('reconnects a GitHub CLI sign-in that stopped working', async () => {
     { configured: true, authentication_state: 'invalid' },
     { credential_source: 'github_cli', state: 'invalid_token' },
   );
-  expect(within(githubRow()).getByText('Needs reconnecting')).toBeVisible();
+  expect(within(githubRow()).getByText('Sign-in expired')).toBeVisible();
   fireEvent.click(
     await within(githubRow()).findByRole('button', {
       name: 'Reconnect GitHub',
@@ -286,7 +286,7 @@ it('another device checks GitHub and uses a token, not the CLI sign-in', async (
     undefined,
     false,
   );
-  expect(within(githubRow()).getByText('Needs reconnecting')).toBeVisible();
+  expect(within(githubRow()).getByText('Sign-in expired')).toBeVisible();
   fireEvent.click(
     await within(githubRow()).findByRole('button', { name: 'Check GitHub' }),
   );
@@ -380,9 +380,9 @@ it('says who signed in with GitHub and removes only that sign-in', async () => {
     },
     withSignIn({ state: 'connected', address: 'octocat' }),
   );
-  expect(
-    await within(githubRow()).findByText('Signed in as octocat'),
-  ).toBeVisible();
+  // One "Signed in", then who: the login, as Google's row shows its address.
+  expect(await within(githubRow()).findByText('octocat')).toBeVisible();
+  expect(within(githubRow()).getByText('Signed in')).toBeVisible();
   fireEvent.click(
     within(githubRow()).getByRole('button', { name: 'Disconnect GitHub' }),
   );
