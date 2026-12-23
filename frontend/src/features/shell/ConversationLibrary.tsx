@@ -10,6 +10,7 @@ import {
   FileDown,
   FileText,
   FolderInput,
+  FolderMinus,
   Layers,
   MessageSquare,
   MoreHorizontal,
@@ -38,7 +39,6 @@ import {
   ListSkeleton,
   Menu,
   Segmented,
-  Select,
   Toolbar,
   ToolbarSeparator,
   type MenuAction,
@@ -389,6 +389,13 @@ export default function ConversationLibrary({
   const project = params.get('project') ?? '';
   const projects = useProjects();
   const scope = project === 'none' ? undefined : projects.byId(project);
+  const scopeName = scope
+    ? scope.name
+    : project === 'none'
+      ? 'No project'
+      : project
+        ? 'A project'
+        : 'All projects';
   const [query, setQuery] = useState(() => params.get('q') ?? '');
   // Words a project's page searched for start the search once, then leave the address.
   useEffect(() => {
@@ -1175,20 +1182,44 @@ export default function ConversationLibrary({
         {!phone &&
           (project ||
             projects.projects.length + projects.archived.length > 0) && (
-            <Select
+            <Menu
+              label={`Project: ${scopeName}`}
               className="library-project"
-              aria-label="Project"
-              value={project}
-              onChange={(event) => chooseProject(event.target.value)}
+              actions={[
+                {
+                  label: 'All projects',
+                  icon: <Layers size={16} />,
+                  selected: !project,
+                  onSelect: () => chooseProject(''),
+                },
+                {
+                  label: 'No project',
+                  icon: <FolderMinus size={16} />,
+                  selected: project === 'none',
+                  onSelect: () => chooseProject('none'),
+                },
+                ...[...projects.projects, ...projects.archived].map(
+                  (item, index) => ({
+                    label: item.archived
+                      ? `${item.name} (archived)`
+                      : item.name,
+                    icon: <ProjectDot colour={item.colour} />,
+                    selected: project === item.id,
+                    separatorBefore: index === 0,
+                    onSelect: () => chooseProject(item.id),
+                  }),
+                ),
+              ]}
             >
-              <option value="">All projects</option>
-              <option value="none">No project</option>
-              {[...projects.projects, ...projects.archived].map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.archived ? `${item.name} (archived)` : item.name}
-                </option>
-              ))}
-            </Select>
+              {scope ? (
+                <ProjectDot colour={scope.colour} />
+              ) : project === 'none' ? (
+                <FolderMinus size={15} aria-hidden />
+              ) : (
+                <Layers size={15} aria-hidden />
+              )}
+              <span className="library-project-name">{scopeName}</span>
+            </Menu>
           )}
         {!phone && (
           <IconButton
@@ -1203,13 +1234,7 @@ export default function ConversationLibrary({
       {phone && project && (
         <p className="library-scope">
           {scope && <ProjectMark project={scope} />}
-          <span>
-            {scope
-              ? `In ${scope.name}`
-              : project === 'none'
-                ? 'No project'
-                : 'In a project'}
-          </span>
+          <span>{scope ? `In ${scope.name}` : scopeName}</span>
           <IconButton
             size="sm"
             label="Show every chat"

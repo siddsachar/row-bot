@@ -2282,14 +2282,22 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.library-toolbar > .select.library-project {
-  flex: 0 1 auto;
-  width: auto;
+/* The project filter: a menu button showing the chosen project's dot and name. */
+.library-toolbar > .button.library-project {
+  flex: 0 0 auto;
   min-width: 0;
-  max-width: 200px;
-  min-height: 32px;
-  padding-block: 4px;
-  font-size: var(--text-13);
+  max-width: 220px;
+  gap: 6px;
+}
+.library-toolbar > .button.library-project .project-dot {
+  width: 8px;
+  height: 8px;
+}
+.library-project-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .library-pages {
   display: flex;

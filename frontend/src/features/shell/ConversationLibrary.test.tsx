@@ -437,14 +437,27 @@ it('keeps to one project: lists its chats, names the project of the others, and 
       .map((box) => box.getAttribute('aria-label'));
   await screen.findByRole('checkbox', { name: `Select ${first.title}` });
   expect(rows()).toEqual([`Select ${first.title}`]);
-  const picker = screen.getByRole('combobox', { name: 'Project' });
-  expect(picker).toHaveValue('p-garden');
+  // The filter is a menu button that names the chosen project.
+  const choose = async (name: string) => {
+    await user.click(screen.getByRole('button', { name: /^Project: / }));
+    await user.click(await screen.findByRole('menuitem', { name }));
+  };
+  expect(screen.getByRole('button', { name: 'Project: Garden' })).toBeVisible();
   // In Garden's own list its chats need no label saying so.
   expect(
     screen.getByRole('link', { name: new RegExp(`^${first.title}`) }),
   ).not.toHaveAccessibleName(/in Garden/);
 
-  await user.selectOptions(picker, '');
+  await user.click(screen.getByRole('button', { name: 'Project: Garden' }));
+  // The current choice is marked, and every project is offered.
+  expect(screen.getByRole('menuitem', { name: 'Garden' })).toHaveAttribute(
+    'aria-current',
+    'true',
+  );
+  await user.click(screen.getByRole('menuitem', { name: 'All projects' }));
+  expect(
+    screen.getByRole('button', { name: 'Project: All projects' }),
+  ).toBeVisible();
   await waitFor(() => expect(rows()).toHaveLength(3));
   expect(
     screen.getByRole('link', { name: new RegExp(`^${second.title}`) }),
@@ -453,10 +466,10 @@ it('keeps to one project: lists its chats, names the project of the others, and 
     screen.getByRole('link', { name: new RegExp(`^${third.title}`) }),
   ).not.toHaveAccessibleName(/, in /);
 
-  await user.selectOptions(picker, 'none');
+  await choose('No project');
   await waitFor(() => expect(rows()).toEqual([`Select ${third.title}`]));
 
-  await user.selectOptions(picker, 'p-writing');
+  await choose('Writing');
   await user.type(
     screen.getByRole('searchbox', { name: 'Search Writing' }),
     'needle',
@@ -471,7 +484,7 @@ it('keeps to one project: lists its chats, names the project of the others, and 
     ),
   );
   // Another project searches again for the same words.
-  await user.selectOptions(picker, 'p-garden');
+  await choose('Garden');
   await waitFor(() =>
     expect(search).toHaveBeenLastCalledWith(
       'needle',
