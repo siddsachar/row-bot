@@ -127,7 +127,9 @@ test('a sign-in Microsoft turned down needs you, and Outlook offers Sign in agai
 
   await page.goto(OUTLOOK);
   await expect(
-    page.getByText('Signed out', { exact: true }).filter({ visible: true }),
+    page
+      .getByText('Sign-in expired', { exact: true })
+      .filter({ visible: true }),
   ).toBeVisible();
   await expect(
     page.getByRole('button', { name: 'Sign in again to Outlook' }),

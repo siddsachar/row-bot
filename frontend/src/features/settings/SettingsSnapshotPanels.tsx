@@ -5049,7 +5049,7 @@ function accountState(states: AccountItem['authentication_state'][]) {
 /** The same words as each account's app page: signed in or not, and a sign-in that stopped working. */
 const ACCOUNT_STATES: Record<AccountState, { tone: Tone; label: string }> = {
   connected: { tone: 'success', label: 'Signed in' },
-  reconnect: { tone: 'warning', label: 'Signed out' },
+  reconnect: { tone: 'warning', label: 'Sign-in expired' },
   unchecked: { tone: 'info', label: 'Not checked yet' },
   not_connected: { tone: 'neutral', label: 'Not signed in' },
   unavailable: { tone: 'neutral', label: 'Status unavailable' },
@@ -6631,7 +6631,7 @@ export function AccountsSnapshotPanel({
         <SettingsStatus
           tone={count('connected') ? 'success' : 'neutral'}
           more={[
-            count('reconnect') ? `${count('reconnect')} signed out` : '',
+            count('reconnect') ? `${count('reconnect')} expired` : '',
             count('unchecked') ? `${count('unchecked')} not checked yet` : '',
             count('not_connected')
               ? `${count('not_connected')} not signed in`

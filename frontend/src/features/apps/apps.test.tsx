@@ -2135,7 +2135,7 @@ it('opens a built-in account as its app, signed in, with no Built in chip', asyn
 it.each([
   [false, 'ready', 'Not signed in'],
   [true, 'ready', 'Signed in'],
-  [true, 'needs_sign_in', 'Signed out'],
+  [true, 'needs_sign_in', 'Sign-in expired'],
 ] as const)(
   'an account’s page uses its settings’ words: installed %s, %s reads %s',
   async (installed, readiness, words) => {

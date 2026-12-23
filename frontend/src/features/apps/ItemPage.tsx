@@ -520,7 +520,7 @@ function Detail({
           ]
         : // A sign-in that stopped working: the same words as the account's own settings.
           entry.readiness === 'needs_sign_in'
-          ? ['warning', 'Signed out']
+          ? ['warning', 'Sign-in expired']
           : listed;
   const action = entry.next_action;
   const recovering = entry.blockers.some((b) => RECOVERING.includes(b.code));

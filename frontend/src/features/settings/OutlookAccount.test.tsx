@@ -289,9 +289,9 @@ it('shows who is signed in, and a sign-in that stopped working asks to sign in a
   expect(screen.getByRole('switch', { name: 'Outlook mail' })).toBeChecked();
 });
 
-it('a revoked sign-in reads Signed out with Sign in again', async () => {
+it('a revoked sign-in reads Sign-in expired with Sign in again', async () => {
   const { controller } = mount('invalid', 'this_computer');
-  expect(within(outlookRow()).getByText('Signed out')).toBeVisible();
+  expect(within(outlookRow()).getByText('Sign-in expired')).toBeVisible();
   expect(outlookRow()).toHaveTextContent(
     `${ADDRESS} · sign in again to keep using it`,
   );

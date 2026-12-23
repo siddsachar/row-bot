@@ -252,7 +252,7 @@ it('reconnects a GitHub CLI sign-in that stopped working', async () => {
     { configured: true, authentication_state: 'invalid' },
     { credential_source: 'github_cli', state: 'invalid_token' },
   );
-  expect(within(githubRow()).getByText('Signed out')).toBeVisible();
+  expect(within(githubRow()).getByText('Sign-in expired')).toBeVisible();
   fireEvent.click(
     await within(githubRow()).findByRole('button', {
       name: 'Reconnect GitHub',
@@ -286,7 +286,7 @@ it('another device checks GitHub and uses a token, not the CLI sign-in', async (
     undefined,
     false,
   );
-  expect(within(githubRow()).getByText('Signed out')).toBeVisible();
+  expect(within(githubRow()).getByText('Sign-in expired')).toBeVisible();
   fireEvent.click(
     await within(githubRow()).findByRole('button', { name: 'Check GitHub' }),
   );

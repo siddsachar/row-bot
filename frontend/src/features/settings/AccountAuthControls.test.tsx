@@ -275,12 +275,12 @@ beforeEach(() => sessionStorage.clear());
 
 it('shows each account as one row with one status and labelled actions', async () => {
   const { controller } = page();
-  // Google counts once, and is signed out because Gmail's sign-in expired.
+  // Google counts once, and its sign-in expired because Gmail's did.
   expect(screen.getByText('1 signed in')).toBeVisible();
-  expect(screen.getByText('1 signed out')).toBeVisible();
+  expect(screen.getByText('1 expired')).toBeVisible();
   expect(screen.getByText('2 not signed in')).toBeVisible(); // X and Outlook.
   expect(within(row('GitHub')).getByText('Signed in')).toBeVisible();
-  expect(within(row('Google')).getByText('Signed out')).toBeVisible();
+  expect(within(row('Google')).getByText('Sign-in expired')).toBeVisible();
   expect(within(row('X')).getByText('Not signed in')).toBeVisible();
   expect(
     await within(row('GitHub')).findByRole('button', { name: 'Check GitHub' }),
@@ -646,7 +646,7 @@ it('lists each X account with its handle, name and ID, adds another and removes 
   ]);
   expect(within(items[0]).getByText('ID 111')).toBeVisible();
   expect(within(items[0]).getByText('Signed in')).toBeVisible();
-  expect(within(items[1]).getByText('Signed out')).toBeVisible();
+  expect(within(items[1]).getByText('Sign-in expired')).toBeVisible();
   // No row-wide Disconnect: an account is removed on its own.
   expect(screen.queryByRole('button', { name: 'Disconnect X' })).toBeNull();
 
@@ -977,7 +977,7 @@ it('lists several Google accounts, makes one the default and removes one, keepin
   expect(within(list).getAllByText('Gmail, Calendar')).toHaveLength(2);
   // The header says Connected; a row says its state only when it needs something.
   expect(within(list).queryByText('Signed in')).toBeNull();
-  expect(within(list).getAllByText('Signed out')).toHaveLength(1);
+  expect(within(list).getAllByText('Sign-in expired')).toHaveLength(1);
   // Each account is removed from its own row: no Disconnect for all of Google.
   expect(
     screen.queryByRole('button', { name: 'Disconnect Google' }),
@@ -1176,7 +1176,7 @@ it('offers no Composio once Google is signed in, and opens it at once when it is
     }),
   );
   // Google's sign-in expired: signed in, so no offer under its guide.
-  await screen.findByText('1 signed out');
+  await screen.findByText('1 expired');
   expect(screen.queryByText(/Or connect Gmail through Composio/)).toBeNull();
   // Outlook needs its own Microsoft app here: offered, and already on, so it just opens.
   fireEvent.click(
