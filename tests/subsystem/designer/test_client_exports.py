@@ -13,6 +13,7 @@ import pytest
 
 from row_bot.designer import client_exports as client, client_service, export, fonts, storage
 from row_bot.designer.state import DESIGNER_MODES, DesignerPage
+from tests.fixtures.pdfs import text_pdf
 from tests.subsystem.designer.test_client_artifact import isolated as _isolated
 
 isolated = _isolated
@@ -34,15 +35,11 @@ def project(isolated, monkeypatch):
 @pytest.fixture
 def renderer(monkeypatch):
     from PIL import Image
-    from pypdf import PdfWriter
     import playwright.sync_api
 
     output = io.BytesIO()
     Image.new('RGB', (3, 3), 'white').save(output, format='PNG')
     png = output.getvalue()
-    writer, buffer = PdfWriter(), io.BytesIO()
-    writer.add_blank_page(width=100, height=100)
-    writer.write(buffer)
     calls = {'contexts': [], 'html': [], 'routes': [], 'launches': 0, 'screenshots': []}
 
     class Page:
@@ -50,7 +47,7 @@ def renderer(monkeypatch):
             calls['html'].append(html)
 
         def pdf(self, **_kwargs):
-            return buffer.getvalue()
+            return text_pdf(f'Rendered page {len(calls["html"])}')
 
         def screenshot(self, **kwargs):
             calls['screenshots'].append(kwargs)
@@ -131,7 +128,8 @@ def test_all_modes_use_real_export_owners_with_fake_offline_browser(project, ren
         assert b"connect-src 'none'" in payload or b'connect-src &#x27;none&#x27;' in payload
     elif format == 'pdf':
         from pypdf import PdfReader
-        assert len(PdfReader(io.BytesIO(payload)).pages) == 2
+        merged = PdfReader(io.BytesIO(payload)).pages
+        assert [page.extract_text() for page in merged] == ['Rendered page 1', 'Rendered page 2']
     elif format == 'png':
         with zipfile.ZipFile(io.BytesIO(payload)) as bundle:
             assert len(bundle.namelist()) == 2

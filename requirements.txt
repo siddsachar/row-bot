@@ -193,7 +193,7 @@ pyobjc-framework-security==12.2.1 ; sys_platform == 'darwin'
 pyobjc-framework-uniformtypeidentifiers==12.2.1 ; sys_platform == 'darwin'
 pyobjc-framework-webkit==12.2.1 ; sys_platform == 'darwin'
 pyparsing==3.3.2
-pypdf==6.21.4
+pypdf==7.4.2
 pystray==0.19.5
 python-dateutil==2.9.0.post0
 python-docx==1.2.0
