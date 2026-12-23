@@ -2327,7 +2327,12 @@ describe('event order, atomic reset and commands', () => {
     expect(send).toHaveBeenCalledTimes(2);
   });
   it('retires settled command claims without blocking a long-lived session', async () => {
-    vi.stubGlobal('crypto', webcrypto);
+    // Hashed in-process, as on a plain-HTTP page: 260 crypto.subtle round trips
+    // through the thread pool outlast the timeout on a busy machine.
+    vi.stubGlobal('crypto', {
+      getRandomValues: (array: Uint8Array<ArrayBuffer>) =>
+        webcrypto.getRandomValues(array),
+    });
     const transport = new FixtureTransport();
     const value = client(transport);
     await value.start();
