@@ -1104,3 +1104,46 @@ it('leaves a scheduled workflow someone switched off off when its time changes',
   });
   expect(screen.getByLabelText('Enabled')).not.toBeChecked();
 });
+
+it('saves Say to run phrases typed with commas, beside the schedule', async () => {
+  const callbacks = props({ taskId: 'task-a' });
+  render(<TaskEditor {...callbacks} />);
+  await screen.findByDisplayValue('Saved workflow');
+  const rail = screen.getByRole('complementary', {
+    name: 'Schedule, delivery and policy',
+  });
+  fireEvent.change(within(rail).getByLabelText('Say to run'), {
+    target: { value: 'morning brief,  daily   brief, ' },
+  });
+  expect(within(rail).getByLabelText('Say to run')).toHaveValue(
+    'morning brief,  daily   brief, ',
+  );
+  await act(async () =>
+    fireEvent.click(screen.getByRole('button', { name: 'Save workflow' })),
+  );
+  expect(callbacks.save).toHaveBeenCalledWith(
+    'task-a',
+    'a'.repeat(64),
+    expect.objectContaining({ say_to_run: ['morning brief', 'daily brief'] }),
+  );
+});
+
+it('says plainly why a phrase was refused and keeps the words to change', async () => {
+  const callbacks = props({
+    taskId: 'task-a',
+    save: vi.fn().mockRejectedValue({ code: 'say_to_run_end_voice' }),
+  });
+  render(<TaskEditor {...callbacks} />);
+  await screen.findByDisplayValue('Saved workflow');
+  fireEvent.change(screen.getByLabelText('Say to run'), {
+    target: { value: 'end voice' },
+  });
+  await act(async () =>
+    fireEvent.click(screen.getByRole('button', { name: 'Save workflow' })),
+  );
+  expect(screen.getByRole('alert')).toHaveTextContent(
+    'Talk keeps that phrase for End voice. Choose other words.',
+  );
+  expect(screen.getByLabelText('Say to run')).toHaveValue('end voice');
+  expect(screen.getByRole('button', { name: 'Save workflow' })).toBeEnabled();
+});

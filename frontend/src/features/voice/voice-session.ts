@@ -45,8 +45,14 @@ export type VoiceCaption = {
   language?: string;
 };
 
-/** The run's waiting approval: its card's title, and `voice` when a spoken yes or no may answer it. */
-export type VoiceApproval = { id: string; title: string; voice: boolean };
+/** The run's waiting approval: its card's title, and `voice` when a spoken yes or no may answer it.
+ * `workflow`: the workflow a Say to run phrase started, when the card is in its run's chat, not this one. */
+export type VoiceApproval = {
+  id: string;
+  title: string;
+  voice: boolean;
+  workflow?: string;
+};
 
 /** The title the approval card shows ("Move a file?"), from the same fields and the same wording. */
 export function cardTitle(card: unknown): string {
@@ -153,6 +159,8 @@ const ERRORS: Record<string, string> = {
     'This chat changed. End voice and start it again to keep talking.',
   generation_active: 'Row-Bot is still working on something here.',
   voice_admission_failed: 'Row-Bot could not take that. Try saying it again.',
+  voice_phrase_gone:
+    'That workflow is no longer there, so its phrase did nothing.',
   microphone: 'Row-Bot can’t use the microphone. Check its permission.',
   no_microphone: 'No microphone was found.',
   microphone_failed: 'The microphone couldn’t start. Try again.',
@@ -465,7 +473,10 @@ export class VoiceSession {
         }
         const id = String(event.approval_id);
         const title = cardTitle(event.card);
-        this.set({ approval: { id, title, voice: event.voice === true } });
+        const workflow = event.workflow ? String(event.workflow) : undefined;
+        this.set({
+          approval: { id, title, voice: event.voice === true, workflow },
+        });
         // Row-Bot says the title the card shows, in the same words.
         this.send({ type: 'approval_title', approval_id: id, title });
         break;

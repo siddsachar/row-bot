@@ -288,6 +288,26 @@ it('a waiting approval says how it may be answered and points at its card', () =
   expect(screen.queryByText('Send an email?')).toBeNull();
 });
 
+it('a card of a workflow a phrase started names it and has no card here to show', () => {
+  const { session, update } = fakeSession({ orb: 'listening' });
+  bar(session, { onShowApproval: vi.fn() });
+  update({
+    approval: {
+      id: 'wf-card',
+      title: 'Send an email?',
+      voice: false,
+      workflow: 'Morning brief',
+    },
+  });
+  expect(screen.getByText('Morning brief: Send an email?')).toBeInTheDocument();
+  expect(
+    screen.getByText('Needs a tap on Approve in its chat'),
+  ).toBeInTheDocument();
+  expect(
+    screen.queryByRole('button', { name: 'Show the approval' }),
+  ).toBeNull();
+});
+
 it('the phone focus shows the newest result, opened with one tap, and leaves focus to show an approval', () => {
   const { session, update } = fakeSession();
   const open = vi.fn();

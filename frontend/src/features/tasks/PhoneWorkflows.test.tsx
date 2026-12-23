@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { expect, it, vi } from 'vitest';
 import type {
+  TaskEditorSnapshot,
   TaskRunPage,
   TaskRunReview,
   TaskSummary,
@@ -12,6 +13,7 @@ import type {
 import { OverlayProvider } from '../../ui/overlays';
 import { WorkspaceActionsContext } from '../shell/workspace-actions';
 import PhoneWorkflows, { NEW_WORKFLOW_DRAFT } from './PhoneWorkflows';
+import type { WorkflowRunIo } from './PhoneWorkflowSheet';
 
 const HOUR = 3_600_000;
 const at = (offset: number) => new Date(Date.now() + offset).toISOString();
@@ -82,7 +84,11 @@ function page(items: TaskSummary[]): TaskSummaryPage {
   };
 }
 
-function setup(items = WORKFLOWS, openAt: string | null = null) {
+function setup(
+  items = WORKFLOWS,
+  openAt: string | null = null,
+  phrases?: WorkflowRunIo['phrases'],
+) {
   // The saved workflows: a switch saves, and the next read says so.
   const saved = items.map((item) => ({ ...item }));
   const load = vi.fn(async () => page(saved));
@@ -129,6 +135,7 @@ function setup(items = WORKFLOWS, openAt: string | null = null) {
     })),
     stop: vi.fn(),
     openConversation: vi.fn(),
+    phrases,
   };
   function Page() {
     const [slot, setSlot] = useState<HTMLElement | null>(null);
@@ -277,4 +284,61 @@ it('offers + when there are no workflows yet', async () => {
       screen.getAllByRole('radio').map((chip) => chip.textContent),
     ).toEqual(['All 0', 'Running 0', 'Failed 0', 'Off 0']),
   );
+});
+
+it('gives a workflow a Say to run phrase from its sheet, saved with the tick', async () => {
+  const editor: TaskEditorSnapshot = {
+    id: 'brief',
+    revision: 'f'.repeat(64),
+    fields: {
+      name: 'Morning Brief',
+      description: '',
+      icon: '',
+      prompts: ['Brief me.'],
+      enabled: true,
+      schedule: 'daily:08:00',
+      at: null,
+      notify_only: false,
+      notify_label: '',
+      channels: null,
+      say_to_run: [],
+    },
+    agent_profile_id: '',
+    approval_mode: 'approve',
+    conversation_id: 'chat-brief',
+    legacy_delivery: false,
+  };
+  const save = vi
+    .fn()
+    .mockRejectedValueOnce({ code: 'say_to_run_taken' })
+    .mockImplementation(async (_id, _revision, fields) => ({
+      task: { ...editor, fields },
+      created: false,
+      replayed: false,
+    }));
+  setup(WORKFLOWS, 'brief', { load: vi.fn(async () => editor), save });
+  const field = await screen.findByLabelText('Say to run');
+  expect(
+    screen.queryByRole('button', { name: 'Save Say to run' }),
+  ).not.toBeInTheDocument();
+  await userEvent.type(field, 'morning brief');
+  await userEvent.click(
+    screen.getByRole('button', { name: 'Save Say to run' }),
+  );
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'Another workflow or skill already has that phrase.',
+  );
+  await userEvent.click(
+    screen.getByRole('button', { name: 'Save Say to run' }),
+  );
+  expect(save).toHaveBeenLastCalledWith('brief', 'f'.repeat(64), {
+    ...editor.fields,
+    say_to_run: ['morning brief'],
+  });
+  await waitFor(() =>
+    expect(
+      screen.queryByRole('button', { name: 'Save Say to run' }),
+    ).not.toBeInTheDocument(),
+  );
+  expect(screen.getByLabelText('Say to run')).toHaveValue('morning brief');
 });

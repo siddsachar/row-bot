@@ -172,6 +172,30 @@ it('a spoken End voice ends it as the button does', async () => {
   expect(buddyListening()).toBe(false);
 });
 
+it('a card of a phrase-started workflow carries its name', async () => {
+  const { session, sockets } = setup();
+  await session.start();
+  sockets[0].open();
+  sockets[0].emit({
+    type: 'approval',
+    approval_id: 'wf-card',
+    voice: true,
+    card: { action_label: '', question: 'Move a file?' },
+    workflow: 'Morning brief',
+  });
+  expect(session.getSnapshot().approval).toEqual({
+    id: 'wf-card',
+    title: 'Move a file?',
+    voice: true,
+    workflow: 'Morning brief',
+  });
+  expect(sockets[0].json().at(-1)).toEqual({
+    type: 'approval_title',
+    approval_id: 'wf-card',
+    title: 'Move a file?',
+  });
+});
+
 it('a refused microphone ends the session with a plain reason', async () => {
   const { session, sockets, audio } = setup();
   audio.startCapture.mockRejectedValueOnce(new Error('NotAllowedError'));

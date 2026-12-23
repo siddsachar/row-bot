@@ -79,6 +79,7 @@ import { webPage } from '../shell/hosted-links';
 import { RuntimeContext } from '../../runtime';
 import SpeechModels, { useSpeechModels } from '../voice/SpeechModels';
 import { DeviceSettings, HotkeySetting } from '../voice/VoiceDevices';
+import SayToRunList from '../voice/SayToRunList';
 import { appPwaClient } from '../../pwa/client';
 import type { ClientPlatform } from '../../platform';
 import { writeClipboardText } from '../../platform/clipboard';
@@ -2648,6 +2649,7 @@ export function VoiceSnapshotPanel({
           />
         </SettingsGroup>
       )}
+      <SayToRunList phrases={snapshot.say_to_run ?? []} />
       <SettingsGroup
         title="Microphone and speaker"
         anchor="devices"

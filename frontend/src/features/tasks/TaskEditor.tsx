@@ -39,6 +39,7 @@ import PromptTextarea from './PromptTextarea';
 import ScheduleBuilder, { onceAt } from './ScheduleBuilder';
 import { defaultZone } from './schedule-zones';
 import { approvalLevel } from '../shell/approval-levels';
+import SayToRunField from '../voice/SayToRunField';
 
 export interface TaskEditorProps {
   session?: TaskEditSession;
@@ -75,6 +76,7 @@ const emptyFields = (): TaskEditableFields => ({
   notify_only: false,
   notify_label: '',
   channels: null,
+  say_to_run: [],
 });
 
 function profileLabel(id: string) {
@@ -539,6 +541,11 @@ export default function TaskEditor({
                 onChange={(event) => change('enabled', event.target.checked)}
               />
             </div>
+            <SayToRunField
+              kind="workflow"
+              value={fields.say_to_run ?? []}
+              onChange={(phrases) => change('say_to_run', phrases)}
+            />
           </section>
           <section className="task-rail-section">
             <h3>Delivery</h3>

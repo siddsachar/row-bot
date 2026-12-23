@@ -1,8 +1,16 @@
-import { Laptop } from 'lucide-react';
-import type { TaskSummary } from '../../api/types';
+import { useEffect, useState } from 'react';
+import { Check, Laptop } from 'lucide-react';
+import type {
+  TaskEditableFields,
+  TaskEditorSnapshot,
+  TaskSaveResult,
+  TaskSummary,
+} from '../../api/types';
+import { clientError } from '../../api/errors';
 import { ModalTask } from '../../ui/overlays';
-import { Toggle } from '../../ui/primitives';
+import { IconButton, Toggle } from '../../ui/primitives';
 import { approvalTag } from '../shell/approval-levels';
+import SayToRunField from '../voice/SayToRunField';
 import TaskRun, { type TaskRunProps } from './TaskRun';
 import { WorkflowLine, phoneSchedule, ranOnce } from './workflow-status';
 import '../../ui/styles/phone-workflows.css';
@@ -11,7 +19,96 @@ import '../../ui/styles/phone-workflows.css';
 export type WorkflowRunIo = Pick<
   TaskRunProps,
   'loadReview' | 'run' | 'loadHistory' | 'stop' | 'loadRun' | 'openConversation'
->;
+> & {
+  /** Its Say to run phrases: read and saved with the editor's own reads and commands. */
+  phrases?: {
+    load: (taskId: string, signal?: AbortSignal) => Promise<TaskEditorSnapshot>;
+    save: (
+      taskId: string,
+      revision: string,
+      fields: TaskEditableFields,
+    ) => Promise<TaskSaveResult>;
+  };
+};
+
+/** Say to run on a phone: the one thing edited here, saved on its own with a tick. */
+function PhoneSayToRun({
+  taskId,
+  io,
+}: {
+  taskId: string;
+  io: NonNullable<WorkflowRunIo['phrases']>;
+}) {
+  const [saved, setSaved] = useState<TaskEditorSnapshot | null>(null);
+  const [draft, setDraft] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const load = io.load;
+  useEffect(() => {
+    const abort = new AbortController();
+    load(taskId, abort.signal).then(
+      (snapshot) => {
+        setSaved(snapshot);
+        setDraft(snapshot.fields.say_to_run ?? []);
+      },
+      (reason: unknown) => {
+        if (!abort.signal.aborted) setError(clientError(reason).message);
+      },
+    );
+    return () => abort.abort();
+  }, [load, taskId]);
+  if (!saved) return error ? <p role="alert">{error}</p> : null;
+  const current = saved.fields.say_to_run ?? [];
+  const changed =
+    draft.length !== current.length ||
+    draft.some((phrase, index) => phrase !== current[index]);
+  const save = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      const result = await io.save(taskId, saved.revision, {
+        ...saved.fields,
+        say_to_run: draft,
+      });
+      setSaved(result.task);
+      setDraft(result.task.fields.say_to_run ?? []);
+    } catch (reason) {
+      setError(clientError(reason).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="phone-workflow-phrases">
+      <div className="phone-workflow-phrases-row">
+        <SayToRunField
+          kind="workflow"
+          value={draft}
+          disabled={busy}
+          onChange={(phrases) => {
+            setDraft(phrases);
+            setError('');
+          }}
+        />
+        {changed && (
+          <IconButton
+            label="Save Say to run"
+            variant="primary"
+            disabled={busy}
+            onClick={() => void save()}
+          >
+            <Check size={18} aria-hidden />
+          </IconButton>
+        )}
+      </div>
+      {error && (
+        <p className="task-builder-alert" role="alert">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
 
 /**
  * One workflow on a phone (C2, D11 A): its state and switch, Run now and
@@ -89,6 +186,9 @@ export default function PhoneWorkflowSheet({
             openConversation={io.openConversation}
             onFinished={onFinished}
           />
+          {io.phrases && task && (
+            <PhoneSayToRun key={taskId} taskId={taskId} io={io.phrases} />
+          )}
           <p className="phone-workflow-note">
             <Laptop size={16} aria-hidden />
             Change its messages or schedule on your computer, or ask in its
