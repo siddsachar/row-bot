@@ -8683,6 +8683,8 @@ class TaskEditableFields(WireModel):
     channels: list[OpaqueId] | None = Field(max_length=32)
     # The IANA zone the schedule keeps its times in; None means the computer's.
     timezone: str | None = Field(default=None, max_length=64)
+    # The project its runs land in (5.6 P7); "" for none.
+    chat_project_id: str = Field(default="", max_length=128)
 
     @model_validator(mode="after")
     def prompt_budget(self) -> TaskEditableFields:

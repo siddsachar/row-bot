@@ -97,6 +97,7 @@ BOT_COMMANDS = [
     BotCommand("approval", "Switch approval mode"),
     BotCommand("reasoning", "Show or set model reasoning"),
     BotCommand("incognito", "Keep this chat out of memory (on or off)"),
+    BotCommand("project", "Show or change this chat's project"),
     BotCommand("tools", "List enabled tools"),
     BotCommand("profiles", "List agents"),
     BotCommand("profile", "Show or set Agent Profile"),
@@ -303,8 +304,8 @@ def _get_or_create_thread(chat_id: int) -> dict:
     return {"configurable": {"thread_id": thread_id}}
 
 
-def _new_thread(chat_id: int) -> dict:
-    """Force-create a brand-new thread for the given chat."""
+def _new_thread(chat_id: int, earlier: str = "") -> dict:
+    """Force-create a brand-new thread for the given chat; it stays in *earlier*'s project (5.6 P7)."""
     import uuid
     suffix = uuid.uuid4().hex[:6]
     thread_id = f"tg_{chat_id}_{suffix}"
@@ -327,7 +328,21 @@ def _new_thread(chat_id: int) -> dict:
         )
     except Exception:
         log.debug("Telegram thread channel ref skipped", exc_info=True)
+    if earlier:
+        from row_bot.channels.conversations import keep_project
+
+        keep_project(earlier, thread_id)
     return {"configurable": {"thread_id": thread_id}}
+
+
+def _earlier_thread(chat_id: int, context: ContextTypes.DEFAULT_TYPE) -> str:
+    """The chat's conversation before ``/new``, if it has one (never starts one)."""
+    config = context.chat_data.get("thread_config") or {}
+    thread_id = str((config.get("configurable") or {}).get("thread_id") or "")
+    if thread_id:
+        return thread_id
+    prefix = f"tg_{chat_id}"
+    return next((tid for tid, *_rest in _list_threads() if tid == prefix or tid.startswith(prefix + "_")), "")
 
 
 # ──────────────────────────────────────────────────────────────────────
@@ -1045,7 +1060,7 @@ async def _cmd_newthread(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     if not _is_authorised(update):
         return
     chat_id = update.effective_chat.id
-    config = _new_thread(chat_id)
+    config = _new_thread(chat_id, _earlier_thread(chat_id, context))
     # Store the new thread config so subsequent messages use it
     context.chat_data["thread_config"] = config
     # Clear any pending interrupts
@@ -1174,6 +1189,17 @@ async def _cmd_incognito(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     args = (update.message.text or "").split(maxsplit=1)
     arg = args[1] if len(args) > 1 else ""
     response = ch_commands.cmd_incognito("telegram", arg, thread_id=thread_id)
+    await update.message.reply_text(response)
+
+
+async def _cmd_project(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Handle /project for this Telegram conversation (5.6 P7)."""
+    if not _is_authorised(update):
+        return
+    thread_id = _thread_id_for_command(update, context)
+    args = (update.message.text or "").split(maxsplit=1)
+    arg = args[1] if len(args) > 1 else ""
+    response = ch_commands.cmd_project("telegram", arg, thread_id=thread_id)
     await update.message.reply_text(response)
 
 
@@ -1859,7 +1885,7 @@ async def _run_agent_for_message(
                 )
             except Exception as retry_exc:
                 log.error("Retry after repair failed: %s", retry_exc)
-                config = _new_thread(chat_id)
+                config = _new_thread(chat_id, str((config.get("configurable") or {}).get("thread_id") or ""))
                 context.chat_data["thread_config"] = config
                 await _react(msg, "💔")
                 await msg.reply_text(
@@ -2202,7 +2228,7 @@ async def _continue_after_interrupt(update: Update, context: ContextTypes.DEFAUL
     except Exception as exc:
         log.error("Agent resume error: %s", exc)
         if _is_corrupt_thread_error(exc):
-            new_config = _new_thread(chat_id)
+            new_config = _new_thread(chat_id, str((config.get("configurable") or {}).get("thread_id") or ""))
             context.chat_data["thread_config"] = new_config
             await update.effective_chat.send_message(
                 "⚠️ The conversation had a stuck tool call.\n"
@@ -2631,6 +2657,7 @@ async def start_bot() -> bool:
     _app.add_handler(CommandHandler("approval", _cmd_approval))
     _app.add_handler(CommandHandler("reasoning", _cmd_reasoning))
     _app.add_handler(CommandHandler("incognito", _cmd_incognito))
+    _app.add_handler(CommandHandler("project", _cmd_project))
     _app.add_handler(CommandHandler("tools", _cmd_tools))
     _app.add_handler(CommandHandler("profiles", _cmd_profiles))
     _app.add_handler(CommandHandler("profile", _cmd_profile))
