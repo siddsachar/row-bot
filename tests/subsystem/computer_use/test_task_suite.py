@@ -42,9 +42,9 @@ def controls(result: str) -> dict[str, tuple[int, int]]:
     return {label: (int(x), int(y)) for _role, label, x, y in _CONTROL.findall(line[len("Controls: "):])}
 
 
-def click(turn: Turn, result: str, label: str) -> str:
+def click(turn: Turn, result: str, label: str, **named: str) -> str:
     x, y = controls(result)[label]
-    return turn.call("click", x=x, y=y)
+    return turn.call("click", x=x, y=y, **named)
 
 
 def questions_asked(turn: Turn) -> list[str]:
@@ -1198,6 +1198,36 @@ def test_row_bot_never_types_a_password_and_the_model_never_sees_one(turn, deskt
     with Image.open(io.BytesIO(turn.service.latest().image)) as image:
         covered = image.convert("RGB").getpixel((x, y))
     assert all(abs(channel - expected) < 24 for channel, expected in zip(covered, (96, 104, 116)))
+
+
+def test_a_model_that_names_the_app_on_every_action_still_never_types_a_password(turn, desktop):
+    """23 Dec (S7 trace): qwen named the app on each action; that chose the window afresh and forgot the field
+    it had clicked, so a password field's refusal was skipped."""
+
+    turn.mode = "full"
+    result = turn.call("screenshot", app="Mail")
+    click(turn, result, "Password", app="Mail")
+    refused = turn.call("type", text="hunter2", app="Mail")
+    turn.call("screenshot", app="Mail")
+    refused_again = turn.call("type", text="hunter2")
+
+    assert refused.startswith("Blocked: That's a password field.")
+    assert refused_again.startswith("Blocked: That's a password field.")
+    assert desktop.typed == []
+
+
+def test_naming_the_app_row_bot_works_in_aims_at_the_picture_the_model_saw(turn, desktop):
+    turn.mode = "full"
+    result = turn.call("screenshot", app="Mail")
+    read = sum(name == "get_window_state" for name, _args in desktop.calls)
+
+    click(turn, result, "Email address", app="Mail")
+    assert turn.call("type", text="me@example.com", app="Mail").startswith("Typed 14 characters.")
+
+    # One read after each action: no second read and window choice before it.
+    assert sum(name == "get_window_state" for name, _args in desktop.calls) - read == 2
+    assert turn.call("screenshot", app="Mail").startswith("Took a screenshot.")
+    assert sum(name == "get_window_state" for name, _args in desktop.calls) - read == 3
 
 
 def test_a_terminal_takes_commands_checked_as_the_shell_tool_checks_them(turn, desktop):

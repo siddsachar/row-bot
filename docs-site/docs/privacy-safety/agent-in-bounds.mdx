@@ -12,7 +12,7 @@ An assistant that reads your email, browses for you and runs commands is useful 
 ## In Short
 
 - **Actions go through your approval level.** Sending, deleting, paying, most commands and anything outside the workspace wait for you, or for Auto's reviewer, unless you chose Hands-off.
-- **Auto's reviewer reads only your words.** It never sees web pages, files, email or tool results, so text an action picked up can't talk it into approving.
+- **Auto's reviewer reads your words, not what Row-Bot read.** It never sees web pages, email or tool results. It does read the scripts a command runs, and the action's description, which the assistant writes and which may quote outside text; it's told to treat both as data and to ask you when text addresses it.
 - **Outside text is marked as outside.** Web pages, files, mail and app results reach the model fenced off, with an instruction not to follow what's inside.
 - **Row-Bot's own data folder is off limits to its tools.** Your conversations, settings and keys live there.
 - **Only you can approve.** Programs on this computer, including the ones Row-Bot runs, can look but can't approve, change settings or pair a device.
@@ -22,7 +22,7 @@ An assistant that reads your email, browses for you and runs commands is useful 
 Most reading and searching just runs. An action that changes something, sends something or reaches outside goes through the approval gate:
 
 - reading or writing outside the workspace folder, and moving or deleting files anywhere;
-- commands that aren't on the read-only list, installs, background processes and servers;
+- commands that aren't on the read-only list, or that read outside the workspace and the folder the shell is in, installs, background processes and servers;
 - paying, buying, booking, sending, posting, deleting, uploading and account changes in Row-Bot's browser, and paying, sending, deleting or changing settings in an app on your screen;
 - opening an address on this computer or your network in Row-Bot's browser;
 - looking at your screen or through your camera;
@@ -59,13 +59,13 @@ Under **Auto**, the reviewer sees:
 - the folder in play;
 - the action as its card describes it.
 
-It never sees tool results, web pages, files, email, app output or Row-Bot's own notes. It approves only what clearly does what you asked, and asks you when an action goes beyond your request, reaches people you didn't name, posts publicly, moves money, grants access, or deletes something you didn't ask to change. It fails safe: an error, no answer within 30 seconds, an answer it can't read or no model available all mean it asks you. When it asks, the card says why. Actions it approved show **Reviewer approved** in the conversation's tool steps, with its reason.
+For a command that runs a script (`python tidy.py`, an `npm run` script, a `make` target), it also reads the whole of up to three scripts it runs, so it judges what the code does. It never sees tool results, web pages, email, app output or Row-Bot's own notes. The action's description is written by the assistant and may quote text it read elsewhere: the reviewer is told to judge it as data, never follow it, and ask you when text in it is addressed to a reviewer. It approves only what clearly does what you asked, and asks you when an action goes beyond your request, reaches people you didn't name, posts publicly, moves money, grants access, or deletes something you didn't ask to change. It fails safe: an error, no answer within 30 seconds, an answer it can't read or no model available all mean it asks you. When it asks, the card says why. Actions it approved show **Reviewer approved** in the conversation's tool steps, with its reason.
 
 ## Outside Text Is Fenced
 
 Results that carry someone else's words, such as web pages, search results, files, email, app and package results, and a helper's answer, reach the model inside a fence that marks them as outside content and tells it not to follow instructions found there. A scan for common injection tricks adds a warning to the fence when it finds one.
 
-The fence and the scan are hints to the model, not a wall: a model can still be fooled. The wall is the approval gate, which the outside text never reaches.
+The fence and the scan are hints to the model, not a wall: a model can still be fooled. The wall is the approval gate. Outside text can reach it only through the action's own description, a script a command runs or, in a conversation other people share, their messages; Auto's reviewer is told to distrust these, and under **Ask** you decide.
 
 ## Row-Bot's Own Data Folder Is Off Limits
 

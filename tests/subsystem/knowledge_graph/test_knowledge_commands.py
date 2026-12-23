@@ -489,3 +489,25 @@ def test_legacy_user_alias_selection_preserves_priority_and_merge_behavior(clien
         merged = kg.save_entity('fact', ' USER ', 'New detail', aliases='ignored', source='ignored')
     assert merged['id'] == person['id'] and merged['description'] == 'Personal detail. New detail'
     assert merged['aliases'] == person['aliases'] and merged['tags'] == 'keep' and merged['source'] == 'test'
+
+
+def test_a_projects_memory_can_be_made_general_and_shows_where_it_was_learned(client):
+    """Knowledge shows which project taught a memory; making it general keeps everything else (5.6 P5)."""
+    api, kg, _ = client
+    learned = saved(client, properties={'chat_project_id': 'writing', 'private': 'keep'})
+    general = saved(client, 'General subject')
+
+    assert api.knowledge_views.read_saved_entity_detail(learned['id']).project_id == 'writing'
+    graph = {node.id: node.project_id for node in api.knowledge_views.read_knowledge_graph().nodes}
+    assert graph == {learned['id']: 'writing', general['id']: ''}
+
+    result = execute(client, reviewed(client, 'knowledge.make_general', learned))
+
+    entity = kg.get_entity(result['entity_id'])
+    props = json.loads(entity['properties'])
+    assert 'chat_project_id' not in props and props['private'] == 'keep'
+    assert entity['description'] == 'Original body'
+    assert api.knowledge_views.read_saved_entity_detail(learned['id']).project_id == ''
+    # A memory that is already general has nothing to move.
+    with pytest.raises(ValueError, match='knowledge_changed'):
+        reviewed(client, 'knowledge.make_general', kg.get_entity(general['id']))

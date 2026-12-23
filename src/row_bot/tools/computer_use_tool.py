@@ -237,7 +237,7 @@ def computer(
                 result = lead + (_result(said, now, thread_id) if now is not None else said)
             else:
                 if app:
-                    service.use(str(app))
+                    service.aim_in(str(app))
                 capture = _screen_capture(thread_id)
                 try:
                     done, shot = service.act(action, x=x, y=y, to_x=to_x, to_y=to_y, text=str(text or ""),

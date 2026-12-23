@@ -114,6 +114,7 @@ class EntityDetail:
     can_restore: bool
     can_resolve: bool
     source_label: str  # The app an imported memory came from ("ChatGPT"); empty for any other source.
+    project_id: str = ""  # The project whose chats taught it; empty for general memory (5.6 P5).
 
 
 @dataclass(frozen=True)
@@ -185,6 +186,7 @@ class KnowledgeGraphNode:
     status: Literal["active", "needs_review", "superseded", "archived"]
     tier: Literal["core", "semantic", "episodic", "resource"]
     source_label: str  # The app an imported memory came from ("ChatGPT"); empty for any other source.
+    project_id: str = ""  # The project whose chats taught it; empty for general memory (5.6 P5).
 
 
 @dataclass(frozen=True)
@@ -772,6 +774,11 @@ def _source_bucket(source: str, props: dict[str, Any]) -> str:
     return "other"
 
 
+def _project_id(props: dict) -> str:
+    value = props.get("chat_project_id")
+    return value if isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,128}", value) else ""
+
+
 def _source_label(source: str, bucket: str) -> str:
     """The app an imported memory came from, as the import names it: "ChatGPT" for ``import:chatgpt``."""
     if bucket != "import":
@@ -1045,6 +1052,7 @@ def read_saved_entity_detail(entity_id: str) -> EntityDetail:
         status == "archived",
         status == "needs_review",
         _source_label(entity["source"], bucket),
+        _project_id(props),
     )
 
 
@@ -1530,6 +1538,7 @@ def read_knowledge_graph(*, limit: int = 250) -> KnowledgeGraphSnapshot:
                     status,
                     tier,
                     _source_label(raw["source"], source),
+                    _project_id(props),
                 )
                 nodes.append(node)
                 node_ids.append(identifier)

@@ -212,6 +212,32 @@ def test_external_assets_are_blocked_with_explicit_warning(project):
     assert b'example.invalid' not in payload
 
 
+def test_a_design_whose_pictures_are_its_own_never_warns_about_web_pictures(project):
+    """R19: a poster whose only picture was its chart, saved in the design, said web pictures were left out."""
+    from row_bot.designer.state import DesignerAsset
+
+    chart = DesignerAsset(kind='chart', label='Weekday chart', mime_type='image/png', filename='weekday-chart.png')
+    chart.stored_name = storage.save_asset_bytes(project.id, chart.id, chart.filename, b'\x89PNG\r\n\x1a\nchart')
+    project.assets.append(chart)
+    project.pages[0].html = (f'<h1>This week</h1><img src="asset://{chart.id}" alt="chart">'
+                             f'<img src="{chart.filename}" srcset="{chart.filename} 1x, weekday@2x.png 2x">'
+                             '<div style="background:url(/static/paper.png)">Notes</div>')
+    storage.save_project(project)
+
+    assert create(project).warnings == ()
+
+
+@pytest.mark.parametrize('web', ['<img src="//cdn.example.invalid/a.png">',
+                                 '<img src="x.png" srcset="x.png 1x, https://cdn.example.invalid/a.png 2x">',
+                                 '<div style="background:url(\'HTTPS://cdn.example.invalid/a.png\')">Web</div>',
+                                 '<link rel="stylesheet" href="https://cdn.example.invalid/a.css">'])
+def test_a_picture_or_style_from_the_web_still_warns(project, web):
+    project.brand = None
+    with export.strict_export(lambda: None) as context:
+        export._offline_export_html(f'<html><body>{web}<h1>Saved</h1></body></html>', project)
+    assert context.warnings == {'external_assets_unavailable'}
+
+
 def test_embedded_local_asset_is_preserved_without_external_warning(project):
     project.brand = None
     html = '<html><body><img src="data:image/png;base64,AAAA"><div style="background:url(\'data:image/png;base64,AAAA\')">Local</div></body></html>'

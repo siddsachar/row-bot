@@ -15,6 +15,7 @@ it is shown nowhere and its chats show no project; when Undo ends the row goes a
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 import uuid
 from collections.abc import Iterable
@@ -23,6 +24,8 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from row_bot.application.live_updates import publishes as _publishes_live
+
+logger = logging.getLogger(__name__)
 
 NAME_MAX = 80
 DESCRIPTION_MAX = 200
@@ -321,6 +324,20 @@ def move_conversations(conversation_ids: Iterable[str], project_id: str) -> int:
     return moved
 
 
+def join_project_of(conversation_id: str, source_id: str) -> str:
+    """Put a new chat in the project *source_id* is in (a channel's ``/new``, 5.6 P7); returns that project, or
+    ``""`` when there is none or it is archived (the chat starts outside it)."""
+    project_id = project_of(source_id) if source_id else ""
+    if not project_id:
+        return ""
+    try:
+        move_conversations([conversation_id], project_id)
+    except ChatProjectError:
+        logger.info("%s starts outside the archived project %s", conversation_id, project_id)
+        return ""
+    return project_id
+
+
 @_publishes_live("projects", "conversations")
 def hold_deletion(project_id: str) -> list[str]:
     """Delete a project with Undo on offer; returns its chats' ids, for a caller that deletes them too."""
@@ -383,4 +400,12 @@ def finish_held_deletions(*, now: datetime | None = None) -> int:
             conn.execute("UPDATE thread_meta SET chat_project_id = '' WHERE chat_project_id = ?", (project_id,))
             conn.execute("DELETE FROM chat_project_documents WHERE project_id = ?", (project_id,))
             conn.execute("DELETE FROM chat_projects WHERE id = ?", (project_id,))
+    if gone:
+        # What its chats taught Row-Bot stays, as general memory (P5).
+        from row_bot import project_memory
+
+        try:
+            project_memory.release(gone)
+        except Exception:
+            logger.warning("Could not make a deleted project's memories general", exc_info=True)
     return len(gone)

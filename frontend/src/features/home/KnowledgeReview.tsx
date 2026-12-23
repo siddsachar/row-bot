@@ -8,7 +8,10 @@ import { typeSlot } from './knowledge-palette';
 import { When, plural } from './home-format';
 
 export type KnowledgeLifecycleAction =
-  'knowledge.archive' | 'knowledge.restore' | 'knowledge.resolve';
+  | 'knowledge.archive'
+  | 'knowledge.restore'
+  | 'knowledge.resolve'
+  | 'knowledge.make_general';
 
 /**
  * Memories Row-Bot was unsure about, from the whole saved library (not only

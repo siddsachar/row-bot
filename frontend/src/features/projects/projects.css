@@ -303,6 +303,7 @@
   color: var(--text-link);
   font: inherit;
   font-size: var(--type-size-metadata);
+  text-decoration: none;
   cursor: pointer;
 }
 .project-text-action:hover {
@@ -605,4 +606,30 @@
 }
 .projects-index .library-header > .button:last-child {
   margin-inline-start: auto;
+}
+
+/* A workflow's project (5.6 P7): a menu that reads like the field beside it. */
+.project-picker-trigger.button {
+  justify-content: flex-start;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+.project-picker-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* A project's dot as a menu row's icon: in the same 16px slot as the glyphs. */
+.menu-item-icon:has(> .project-dot) {
+  width: 16px;
+  align-items: center;
+  justify-content: center;
+}
+.menu-item-icon > .project-dot {
+  width: 8px;
+  height: 8px;
 }

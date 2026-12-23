@@ -752,6 +752,8 @@ class KnowledgeEntityDetail(WireModel):
     can_resolve: bool
     # The app an imported memory came from ("ChatGPT"); empty for any other source.
     source_label: str = Field(max_length=128)
+    # The project whose chats taught it; empty for general memory.
+    project_id: str = Field(default="", pattern=r"^[A-Za-z0-9_-]{0,128}$")
 
 
 class KnowledgeRecallCandidate(WireModel):
@@ -2366,6 +2368,8 @@ class KnowledgeGraphNode(WireModel):
     tier: Literal["core", "semantic", "episodic", "resource"]
     # The app an imported memory came from ("ChatGPT"); empty for any other source.
     source_label: str = Field(max_length=128)
+    # The project whose chats taught it; empty for general memory.
+    project_id: str = Field(default="", pattern=r"^[A-Za-z0-9_-]{0,128}$")
 
 
 class KnowledgeGraphEdge(WireModel):
@@ -3310,6 +3314,7 @@ KnowledgeAction = Literal[
     "knowledge.archive",
     "knowledge.restore",
     "knowledge.resolve",
+    "knowledge.make_general",
 ]
 
 
@@ -8678,6 +8683,8 @@ class TaskEditableFields(WireModel):
     channels: list[OpaqueId] | None = Field(max_length=32)
     # The IANA zone the schedule keeps its times in; None means the computer's.
     timezone: str | None = Field(default=None, max_length=64)
+    # The project its runs land in (5.6 P7); "" for none.
+    chat_project_id: str = Field(default="", max_length=128)
 
     @model_validator(mode="after")
     def prompt_budget(self) -> TaskEditableFields:
@@ -9798,6 +9805,7 @@ class Command(WireModel):
         "knowledge.archive",
         "knowledge.restore",
         "knowledge.resolve",
+        "knowledge.make_general",
         "knowledge.relation.add",
         "knowledge.relation.remove",
         "knowledge.supersede",
@@ -9986,6 +9994,7 @@ COMMAND_PAYLOADS = {
     "knowledge.archive": KnowledgeLifecyclePayload,
     "knowledge.restore": KnowledgeLifecyclePayload,
     "knowledge.resolve": KnowledgeLifecyclePayload,
+    "knowledge.make_general": KnowledgeLifecyclePayload,
     "knowledge.relation.add": KnowledgeRelationAddPayload,
     "knowledge.relation.remove": KnowledgeRelationRemovePayload,
     "knowledge.supersede": KnowledgeSupersedePayload,

@@ -2080,3 +2080,108 @@ describe('on a phone', () => {
     expect(onShowAll).toHaveBeenCalledOnce();
   });
 });
+
+describe('memories learned in a project (5.6 P5)', () => {
+  const inWriting: KnowledgeGraphSnapshot = {
+    ...populated,
+    nodes: populated.nodes.map((node) =>
+      node.id === 'alpha' ? { ...node, project_id: 'p-writing' } : node,
+    ),
+  };
+  const names = { 'p-writing': 'Writing' };
+
+  it('filters by the project that taught a memory, or by general memory', async () => {
+    const user = userEvent.setup();
+    render(
+      <KnowledgeHome
+        {...props({ snapshot: inWriting, projectNames: names })}
+      />,
+    );
+    const filters = await openFilters(user);
+    const project = within(filters).getByRole('combobox', { name: 'Project' });
+    expect(
+      within(project)
+        .getAllByRole('option')
+        .map((option) => option.textContent),
+    ).toEqual(['All memories', 'General memory', 'Writing · 1']);
+
+    await user.selectOptions(project, 'p-writing');
+    expect(listedMemories()).toEqual(['Alpha project']);
+    // The type legend counts what the filter shows, not every memory.
+    const legend = screen.getByRole('group', { name: 'Memory types' });
+    expect(
+      within(legend)
+        .getAllByRole('button')
+        .map((button) => button.getAttribute('aria-label')),
+    ).toEqual(['Fact, 1 memory']);
+    await user.selectOptions(project, 'general');
+    expect(listedMemories()).toEqual(['User', 'Quiet preference']);
+    await user.selectOptions(project, '');
+    expect(listedMemories()).toHaveLength(3);
+  });
+
+  it('has no Project filter while every memory is general', async () => {
+    const user = userEvent.setup();
+    render(<KnowledgeHome {...props({ projectNames: names })} />);
+    const filters = await openFilters(user);
+    expect(
+      within(filters).queryByRole('combobox', { name: 'Project' }),
+    ).toBeNull();
+  });
+
+  it("opens on one project's memories from its project page", () => {
+    render(
+      <KnowledgeHome
+        {...props({
+          snapshot: inWriting,
+          projectNames: names,
+          initialProject: 'p-writing',
+        })}
+      />,
+    );
+    expect(listedMemories()).toEqual(['Alpha project']);
+    expect(stats()).toHaveTextContent('showing 1 of 3, learned in Writing');
+    expect(screen.getByRole('button', { name: 'Filters' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+  });
+
+  it("a memory's page names the project it was learned in and moves it to general memory", async () => {
+    const user = userEvent.setup();
+    const onLifecycle = vi.fn(async () => true);
+    const loadDetail = vi.fn(async (id: string) => ({
+      ...detail(id),
+      revision: `${id}-revision`,
+      project_id: id === 'alpha' ? 'p-writing' : '',
+    }));
+    render(
+      <KnowledgeHome
+        {...props({
+          snapshot: inWriting,
+          projectNames: names,
+          loadDetail,
+          onLifecycle,
+        })}
+      />,
+    );
+    const inspector = await openMemory(user, 'Alpha project');
+    const learned = await within(inspector).findByText('Learned in');
+    const fact = learned.parentElement as HTMLElement;
+    expect(fact).toHaveTextContent('Writing');
+    await user.click(
+      within(fact).getByRole('button', { name: 'Move to general memory' }),
+    );
+    expect(onLifecycle).toHaveBeenCalledWith(
+      'alpha',
+      'alpha-revision',
+      'knowledge.make_general',
+      'Alpha project',
+    );
+
+    // General memory has no project line.
+    const quiet = await openMemory(user, 'Quiet preference');
+    await within(quiet).findByText('Updated');
+    expect(within(quiet).queryByText('Learned in')).toBeNull();
+  });
+});

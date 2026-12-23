@@ -231,6 +231,20 @@ def test_the_snapshot_says_when_the_default_model_runs_on_this_computer(api, no_
     assert _snapshot(client, headers)["spending"]["model_local"] is True
 
 
+def test_the_snapshot_names_row_bots_own_downloaded_model_as_setup_does(api, no_channels, monkeypatch):
+    # P2-3: Home's Learning card said "uses qwen3.8-27b-q4 (your default model)".
+    from row_bot.application import client_first_run
+
+    client, headers, _, _ = api
+    _turn_on(client, headers)
+    monkeypatch.setattr(client_first_run, "saved_default_model", lambda: "model:custom_openai_llamacpp:qwen3.8-27b-q4")
+    assert _snapshot(client, headers)["spending"]["model_name"] == "Qwen3.8 27B · 4-bit"
+
+    # Another server's model keeps the name it was given.
+    monkeypatch.setattr(client_first_run, "saved_default_model", lambda: "model:ollama:qwen3.8:27b")
+    assert _snapshot(client, headers)["spending"]["model_name"] == "qwen3.8:27b"
+
+
 def test_turning_on_with_no_limit_saves_it_and_a_setup_without_a_limit_is_refused(api, no_channels):
     client, headers, data, _ = api
     without = {key: value for key, value in SETUP.items() if key != "monthly_token_limit"}

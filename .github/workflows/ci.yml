@@ -126,7 +126,9 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: coverage-python-${{ strategy.job-index }}
-          path: .tmp/coverage/python.xml
+          path: |
+            .tmp/coverage/python.xml
+            .tmp/coverage/python-tests.xml
           if-no-files-found: ignore
           retention-days: 14
 
@@ -222,7 +224,8 @@ jobs:
       # Fixture data only: a throwaway backend with fake providers; the runner
       # replaces its control token and local paths in the logs.
       - name: Upload browser evidence
-        if: failure()
+        # Also when the job is cancelled at its time limit: that run's per-spec log is the only record.
+        if: failure() || cancelled()
         uses: actions/upload-artifact@v7
         with:
           name: browser-smoke-evidence-${{ strategy.job-index }}

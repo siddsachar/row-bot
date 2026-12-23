@@ -4126,3 +4126,18 @@
   border-radius: var(--radius-panel);
   background: var(--surface);
 }
+.knowledge-detail-facts dd.knowledge-detail-project {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.knowledge-detail-project > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.knowledge-detail-project .icon-button {
+  flex: none;
+  margin-block: -4px;
+}

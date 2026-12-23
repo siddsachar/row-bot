@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useClientState, useRuntime } from '../../runtime';
 import { useOverlay } from '../../ui/overlays';
@@ -10,14 +10,45 @@ type Hit = NonNullable<
 >['items'][number];
 
 /**
+ * The text with every case-insensitive occurrence of `words` marked, as the
+ * search matched it (the whole phrase, ignoring case).
+ */
+export function MarkedText({ text, words }: { text: string; words: string }) {
+  const needle = words.toLocaleLowerCase();
+  const lower = text.toLocaleLowerCase();
+  // A letter whose lower case changes length would shift every offset after it.
+  if (!needle.trim() || lower.length !== text.length) return <>{text}</>;
+  const parts: ReactNode[] = [];
+  let from = 0;
+  for (
+    let at = lower.indexOf(needle);
+    at >= 0;
+    at = lower.indexOf(needle, from)
+  ) {
+    if (at > from) parts.push(text.slice(from, at));
+    parts.push(
+      <mark key={at} className="search-hit-mark">
+        {text.slice(at, at + needle.length)}
+      </mark>,
+    );
+    from = at + needle.length;
+  }
+  parts.push(text.slice(from));
+  return <>{parts}</>;
+}
+
+/**
  * The hits of the current search, grouped by conversation (its title once,
  * then each matching message). A hit opens its conversation at the message.
  * Shared by Find in conversation and the Library's search (B270).
  */
 export function SearchResults({
   onContinue,
+  words,
 }: {
   onContinue: (cursor: string) => void;
+  /** The words these results were found for: marked in each hit. */
+  words: string;
 }) {
   const { controller } = useRuntime();
   const state = useClientState('search', 'searching');
@@ -88,7 +119,7 @@ export function SearchResults({
                         onClick={() => open(hit)}
                       >
                         <span className="search-result-copy">
-                          {hit.excerpt}
+                          <MarkedText text={hit.excerpt} words={words} />
                         </span>
                       </Button>
                     </li>
@@ -127,11 +158,14 @@ export default function SearchConversations({
   const { controller } = useRuntime();
   const state = useClientState('searching');
   const [query, setQuery] = useState('');
+  const [searched, setSearched] = useState('');
   const [error, setError] = useState('');
   async function search(cursor?: string) {
     setError('');
+    const text = cursor ? searched : query;
+    setSearched(text);
     try {
-      await controller.searchLibrary(query, conversationId, cursor);
+      await controller.searchLibrary(text, conversationId, cursor);
     } catch (cause) {
       setError(clientError(cause).message);
     }
@@ -166,7 +200,10 @@ export default function SearchConversations({
       <Button type="submit" disabled={!query.trim() || state.searching}>
         Search
       </Button>
-      <SearchResults onContinue={(cursor) => void search(cursor)} />
+      <SearchResults
+        words={searched}
+        onContinue={(cursor) => void search(cursor)}
+      />
       {error && <p role="alert">{error}</p>}
     </form>
   );

@@ -398,3 +398,61 @@ test('a phone shows projects as chips on Chats, a project page with Back, and Mo
   await page.getByRole('button', { name: 'Back', exact: true }).click();
   await expect(page).toHaveURL(/\/app-v2\/library$/);
 });
+
+test('a workflow is put in a project from its editor’s Project menu, and stays there (P7)', async ({
+  page,
+}, info) => {
+  await resize(page, DESKTOP);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/app-v2/');
+  const nav = await showNavigation(page);
+  const dialog = await newProject(page, nav, 'Garden notes');
+  await dialog
+    .getByRole('button', { name: 'Create project', exact: true })
+    .click();
+  await expect(
+    page.getByRole('heading', { level: 1, name: 'Garden notes', exact: true }),
+  ).toBeVisible();
+
+  await page.goto('/app-v2/?tab=workflows');
+  await page.getByRole('button', { name: 'New workflow', exact: true }).click();
+  const editor = page.getByRole('form', { name: 'Create task', exact: true });
+  await editor
+    .getByRole('textbox', { name: 'Name', exact: true })
+    .fill('Weekly garden plan');
+  await editor
+    .getByRole('textbox', { name: 'Message 1', exact: true })
+    .fill('Plan this week in the garden.');
+  await editor
+    .getByRole('button', { name: 'Project: No project', exact: true })
+    .click();
+  const menu = page.getByRole('menu');
+  // Other specs' projects share this server: ours is offered, No project last.
+  await expect(
+    menu.getByRole('menuitem', { name: 'Garden notes', exact: true }),
+  ).toBeVisible();
+  await expect(menu.getByRole('menuitem').last()).toHaveText('No project');
+  await views(page, info, 'workflow-project-menu');
+  await menu.getByRole('menuitem', { name: 'Garden notes' }).click();
+  const chosen = editor.getByRole('button', {
+    name: 'Project: Garden notes',
+    exact: true,
+  });
+  await expect(chosen).toBeVisible();
+  await views(page, info, 'workflow-project-chosen');
+  await editor
+    .getByRole('button', { name: 'Save workflow', exact: true })
+    .click();
+  await expect(
+    page.getByRole('heading', { name: 'Workflows', exact: true }),
+  ).toBeVisible();
+
+  await page
+    .getByRole('button', { name: 'Edit workflow: Weekly garden plan' })
+    .click();
+  await expect(
+    page
+      .getByRole('form', { name: 'Edit task', exact: true })
+      .getByRole('button', { name: 'Project: Garden notes', exact: true }),
+  ).toBeVisible();
+});

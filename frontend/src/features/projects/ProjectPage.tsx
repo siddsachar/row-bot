@@ -19,6 +19,7 @@ import {
   Network,
   Pencil,
   Play,
+  Search,
   Trash2,
 } from 'lucide-react';
 import type { ConversationView, ProjectView } from '../../api/types';
@@ -184,9 +185,35 @@ function Project({ project }: { project: ProjectView }) {
         <aside className="project-cards" aria-label="About this project">
           <Instructions project={project} />
           <ProjectDefaults project={project} />
+          <ProjectMemory project={project} />
         </aside>
       </div>
     </div>
+  );
+}
+
+/**
+ * Memory: what this project's chats teach Row-Bot stays with the project
+ * (P5), and the way to see it, filtered, in Knowledge.
+ */
+function ProjectMemory({ project }: { project: ProjectView }) {
+  const headingId = useId();
+  return (
+    <section className="project-card" aria-labelledby={headingId}>
+      <div className="project-section-head">
+        <h2 id={headingId}>Memory</h2>
+      </div>
+      <p className="project-empty">
+        What Row-Bot learns in this project&rsquo;s chats stays with this
+        project. Chats outside projects can still recall it.
+      </p>
+      <Link
+        className="project-text-action"
+        to={`/?tab=knowledge&project=${encodeURIComponent(project.id)}`}
+      >
+        See what it learned here
+      </Link>
+    </section>
   );
 }
 
@@ -256,9 +283,16 @@ function ProjectChats({
   const workspace = useWorkspaceActions();
   const { controller } = useRuntime();
   const { notify } = useOverlay();
+  const navigate = useNavigate();
   const headingId = useId();
   const [filter, setFilter] = useState('');
   const coordinator = project.coordinator_id ?? '';
+  // Titles filter here; messages are searched in the Library, kept to this project (5.6 P6).
+  const searchMessages = (words: string) =>
+    navigate(
+      `/library?project=${encodeURIComponent(project.id)}` +
+        (words ? `&q=${encodeURIComponent(words)}` : ''),
+    );
   const shown = useMemo(() => {
     const words = filter.trim().toLowerCase();
     return chats.rows
@@ -289,13 +323,32 @@ function ProjectChats({
     <section className="project-chats" aria-labelledby={headingId}>
       <div className="project-section-head">
         <h2 id={headingId}>Chats</h2>
-        {chats.rows.length > 8 && (
-          <Input
-            aria-label={`Find a chat in ${project.name}`}
-            placeholder="Find a chat"
-            value={filter}
-            onChange={(event) => setFilter(event.target.value)}
-          />
+        {chats.rows.length > 8 ? (
+          <form
+            role="search"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (filter.trim()) searchMessages(filter.trim());
+            }}
+          >
+            <Input
+              type="search"
+              aria-label={`Find a chat in ${project.name}`}
+              placeholder="Find a chat"
+              value={filter}
+              onChange={(event) => setFilter(event.target.value)}
+            />
+          </form>
+        ) : (
+          chats.rows.length > 0 && (
+            <IconButton
+              size="sm"
+              label={`Search ${project.name}'s chats and messages`}
+              onClick={() => searchMessages('')}
+            >
+              <Search size={16} aria-hidden />
+            </IconButton>
+          )
         )}
       </div>
       {/* With two chats or more, one quiet way in to running them together (P9). */}
@@ -408,6 +461,16 @@ function ProjectChats({
             );
           })}
         </ul>
+      )}
+      {filter.trim() && (
+        <button
+          type="button"
+          className="project-text-action"
+          onClick={() => searchMessages(filter.trim())}
+        >
+          Search messages for &ldquo;{filter.trim()}&rdquo;
+          <ChevronRight size={14} aria-hidden />
+        </button>
       )}
       {chats.hasMore && (
         <Button variant="ghost" disabled={chats.loading} onClick={chats.more}>

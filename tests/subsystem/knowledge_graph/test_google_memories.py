@@ -203,3 +203,28 @@ def test_googles_ids_and_metadata_are_kept_thirty_days_at_most(chat):
 
     assert tool_outputs.saved_output_source(old) is None and tool_outputs.saved_output_source(new) is not None
     assert _tools_logged() == ["search_events", "web_search"]  # the newer Google row, and the web's own 90 days
+
+
+def test_a_memory_from_google_in_a_projects_chat_keeps_the_project_and_goes_when_its_account_is_removed(chat):
+    """EC-G4 with 5.6 P5: the account is in the memory's source and the project in its properties; neither undoes
+    the other, also when another chat of the project updates it."""
+    import json
+
+    from row_bot import chat_projects, google_content, knowledge_graph, memory_reconcile, project_memory, threads
+
+    _stack, save = chat
+    client = chat_projects.create_project("Client work")["id"]
+    other = chat_projects.create_project("Writing")["id"]
+    threads.create_thread("Mail", thread_id="mail", seed_default_skills=False, chat_project_id=client)
+    threads.mark_google_content("mail", account="222")
+    from_mail = save("Offsite", "The offsite is in March.", chat_id="mail")
+    told = memory_reconcile.NewMemory("fact", "Offsite", "The offsite is in March, in Lisbon.", source="google:111")
+    memory_reconcile.apply([("update", told, knowledge_graph.get_entity(from_mail), told.content)], actor="manual")
+
+    memory = knowledge_graph.get_entity(from_mail)
+    assert memory["source"] == "google:111,222"
+    assert json.loads(memory["properties"])["chat_project_id"] == client
+    assert not project_memory.left_out(memory, client) and project_memory.left_out(memory, other)
+
+    assert google_content.forget_google_data(account="222")["memories"] == 1
+    assert _source(from_mail) is None

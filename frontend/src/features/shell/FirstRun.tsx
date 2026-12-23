@@ -1401,7 +1401,9 @@ export default function FirstRun({
     (card) => card.group === 'custom' && card.configured,
   );
   // Ollama running with models says so; then a model Row-Bot downloaded or is
-  // downloading. With no Ollama here, the model Row-Bot can download itself.
+  // downloading. With no Ollama here, the model Row-Bot can download itself,
+  // and Ollama is named only where it is installed: Row-Bot runs models itself
+  // (E1), so "Ollama isn't installed" would read as something missing.
   const inDocker = useInDocker();
   const ownStatus = inDocker ? undefined : downloadWords(local.view);
   const localStatus =
@@ -1411,7 +1413,11 @@ export default function FirstRun({
           (downloadProgressWords(local.view) ||
             runtime?.state === 'not_installed')
         ? ownStatus
-        : ollamaWords(runtime, inDocker);
+        : inDocker ||
+            runtime?.state === 'running' ||
+            runtime?.state === 'installed'
+          ? ollamaWords(runtime, inDocker)
+          : undefined;
 
   /** A refusal, not the model: a window that isn't signed in can only look. */
   function refused(label: string, cause: unknown) {
@@ -1675,7 +1681,7 @@ export default function FirstRun({
         <ChoiceCard
           icon={Sparkles}
           title="Try it free"
-          detail="No plan or key. Free models through OpenRouter."
+          detail="Free models with a free OpenRouter account."
           pressed={path === 'free'}
           onClick={() => setPath('free')}
         />
