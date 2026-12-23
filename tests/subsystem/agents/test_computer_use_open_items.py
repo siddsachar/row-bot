@@ -16,7 +16,7 @@ from tests.subsystem.agents.test_interactive_progress_contract import _fresh_age
 LIST = "Please do these in Paint:\n1. Open Paint\n2. Draw a circle\n3. Save it as circle.png\n4. Close Paint"
 
 
-def _run(agent, request: str, replies: list, results: list[str] | None = None,
+def _run(agent, request: str, replies: list, results: list[str] | dict[str, str] | None = None,
          tool: str = "computer") -> tuple[list, list]:
     """A real agent graph (Row-Bot's hooks) on scripted replies, with a fake tool named *tool*."""
     from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
@@ -27,7 +27,9 @@ def _run(agent, request: str, replies: list, results: list[str] | None = None,
     from row_bot.agent_budget import RowBotAgentState
 
     sent: list[list] = []
-    answers = list(results or [])
+    # A dict answers by action: a parallel batch's calls run on threads in no fixed order.
+    by_action = results if isinstance(results, dict) else None
+    answers = [] if by_action is not None else list(results or [])
 
     class Recording(FakeMessagesListChatModel):
         def bind_tools(self, tools, **kwargs):
@@ -38,6 +40,8 @@ def _run(agent, request: str, replies: list, results: list[str] | None = None,
             return super()._generate(messages, stop=stop, run_manager=run_manager, **kwargs)
 
     def act(action: str, app: str = "", text: str = "") -> str:
+        if by_action is not None:
+            return by_action.get(action, f"Done: {action}.")
         return answers.pop(0) if answers else f"Done: {action}."
 
     fake = StructuredTool.from_function(func=act, name=tool, description="Use an app.")
@@ -146,7 +150,7 @@ def test_a_refusal_anywhere_in_a_parallel_batch_ends_the_turn(tmp_path, monkeypa
         {"id": "c0", "name": "computer", "args": {"action": "open_app", "app": "Paint"}, "type": "tool_call"},
         {"id": "c1", "name": "computer", "args": {"action": "screenshot"}, "type": "tool_call"}])
     stored, sent = _run(agent, LIST, [batch, AIMessage(content="Paint wasn't opened."), AIMessage(content="unused")],
-                        results=[approval_gate.APPROVAL_DENIED, "Done: screenshot."])
+                        results={"open_app": approval_gate.APPROVAL_DENIED, "screenshot": "Done: screenshot."})
     assert [message.content for message in stored if message.type == "tool"][-1] == "Done: screenshot."
     assert len(sent) == 2 and stored[-1].content == "Paint wasn't opened."
 
