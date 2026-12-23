@@ -26,7 +26,7 @@ _CLOSE_ENOUGH = 0.5
 RENAMED = {"workspace_file_delete": "workspace_delete_file",
            "duckduckgo": "web_search", "wikipedia": "web_search", "arxiv": "web_search", "youtube_search": "web_search",
            "row_bot_docs": "row_bot_status", "create_code_folder": "code_folder", "use_code_folder": "code_folder",
-           "clone_repository": "code_folder"}
+           "clone_repository": "code_folder", "youtube_transcript": "read_url"}
 PRESET = {"duckduckgo": {"source": "web"}, "wikipedia": {"source": "wikipedia"}, "arxiv": {"source": "arxiv"},
           "youtube_search": {"source": "youtube"}, "row_bot_docs": {"category": "docs"},
           "create_code_folder": {"action": "create"}, "use_code_folder": {"action": "use"},

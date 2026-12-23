@@ -164,6 +164,42 @@ def test_live_capability_revocation_stops_owned_process(domain):
     assert d.runs.list_agent_write_locks() == []
 
 
+class _NotAnException(BaseException):
+    """What an ``except Exception`` misses (pytest.fail is one): it once killed the process watcher."""
+
+
+def test_a_guard_failing_with_any_error_revokes_the_process_and_ends_its_record(domain):
+    d = domain
+    revoked = threading.Event()
+    def validate():
+        if revoked.is_set():
+            raise _NotAnException("capability check interrupted")
+    started = d.start("import threading; threading.Event().wait()", validate=validate)
+    state = d.state(started.process_id)
+    revoked.set()
+    assert state.done.wait(30) and state.quiesced and state.code == "process_revoked"
+    assert d.runs.list_agent_write_locks() == []
+
+
+def test_a_watcher_that_fails_still_stops_the_process_and_ends_its_record(domain, monkeypatch):
+    """A watcher that died left the process "running" for the person for good, and a Stop waiting for ever."""
+    d = domain
+    real_close = d.runtime._close_process_containment
+    failed = []
+    def close(state):
+        if threading.current_thread().name == "row-bot-developer-lifetime" and not failed:
+            failed.append(True)
+            raise _NotAnException("the watcher failed")
+        return real_close(state)
+    monkeypatch.setattr(d.runtime, "_close_process_containment", close)
+    started = d.start("import threading; threading.Event().wait()")
+    state = d.state(started.process_id)
+    d.service.stop_workspace_process(d.workspace.id, "chat", started.process_id)
+    assert state.done.wait(30) and failed
+    assert state.state == "cleanup_incomplete" and state.code == "process_cleanup_incomplete"
+    assert state.process.poll() is not None  # stopped, not left running
+
+
 def test_detach_readd_cannot_revive_stale_start_and_does_not_release_other_writer(domain):
     d = domain
     before = d.snapshot()

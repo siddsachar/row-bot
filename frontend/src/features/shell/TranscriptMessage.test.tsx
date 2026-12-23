@@ -28,6 +28,8 @@ vi.mock('../../runtime', () => ({
     controller: runtime.controller ?? mock,
     platform: { writeClipboard: mock.writeClipboard },
   }),
+  // A drawn reply's pin (HomeBoard) reads the runtime when there is one.
+  useOptionalRuntime: () => null,
 }));
 
 function encode(text: string) {
@@ -860,4 +862,64 @@ it('shows the person’s message from an editor as theirs, saying which editor (
   expect(message).toHaveTextContent('From Claude Code');
   expect(message).toHaveTextContent('Where are the tests?');
   expect(screen.queryByRole('note')).toBeNull();
+});
+
+it('toggles a drawn reply to its JSON with a quiet button, and back (F22)', async () => {
+  const tree = {
+    surfaceId: 'note',
+    title: 'Packing',
+    catalogId: 'https://row-bot.ai/a2ui/catalogs/rowbot/v1',
+    components: [{ id: 'root', component: 'Text', text: 'Pack the charger' }],
+  };
+  const row = {
+    id: 'row-drawn',
+    message_id: 'message-drawn',
+    role: 'assistant',
+    blocks: [
+      {
+        id: 'block:surface-note',
+        type: 'surface',
+        surface_id: 'note',
+        title: 'Packing',
+        surface_json: JSON.stringify(tree),
+        text: 'Packing',
+        state_key: 'state-note',
+      },
+    ],
+  } as unknown as TranscriptRow;
+  const { container } = render(
+    <MemoryRouter>
+      <TranscriptMessage row={row} conversationId="conversation-a" />
+    </MemoryRouter>,
+  );
+  expect(await screen.findByText('Pack the charger')).toBeVisible();
+
+  const show = screen.getByRole('button', { name: 'Show the JSON' });
+  expect(show).toHaveAttribute('aria-pressed', 'false');
+  fireEvent.click(show);
+  const code = container.querySelector('.message-text pre')!;
+  expect(code.textContent).toContain('"surfaceId": "note"');
+  expect(screen.queryByText('Pack the charger')).toBeNull();
+
+  const back = screen.getByRole('button', { name: 'Show the drawing' });
+  expect(back).toHaveAttribute('aria-pressed', 'true');
+  fireEvent.click(back);
+  expect(await screen.findByText('Pack the charger')).toBeVisible();
+  expect(container.querySelector('.message-text pre')).toBeNull();
+});
+
+it('offers no JSON button on a reply with nothing drawn', () => {
+  const row = {
+    id: 'row-words',
+    message_id: 'message-words',
+    role: 'assistant',
+    blocks: [{ id: 'b', type: 'markdown', text: 'Just words.' }],
+  } as unknown as TranscriptRow;
+  render(
+    <MemoryRouter>
+      <TranscriptMessage row={row} conversationId="conversation-a" />
+    </MemoryRouter>,
+  );
+  expect(screen.getByRole('button', { name: 'Copy message' })).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Show the JSON' })).toBeNull();
 });

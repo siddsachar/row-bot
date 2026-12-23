@@ -7214,6 +7214,12 @@ def get_agent_graph(enabled_tool_names: list[str] | None = None,
     # an app) is checked when it is called (tools audit WP3).
     eager_core_entries = merge_web_search(eager_core_entries, left_out=lambda parent: _turn_scope_refusal(
         "web_search", source="core", parent=parent))
+    from row_bot.tools.read_url_family import merge as merge_read_url
+
+    # With YouTube on, read_url reads a YouTube link as its transcript; YouTube left out of a turn, the link is read
+    # as a page (tools audit WP3d).
+    eager_core_entries = merge_read_url(eager_core_entries, left_out=lambda parent: _turn_scope_refusal(
+        "youtube_transcript", source="core", parent=parent))
     # App tools their app's access says to ask about (a routine change unless the app has Full access or that
     # tool may run without asking; high-impact and unknown ones always): the reviewer is told so under Auto.
     # Standalone connections ("mcp") and those a plugin brings ("plugin:<id>:mcp:<server>") alike.
@@ -7502,6 +7508,7 @@ def get_agent_graph(enabled_tool_names: list[str] | None = None,
                         context_tokens=effective_context,
                         in_turn=lambda record: _turn_scope_refusal(
                             record.name, source=record.source, parent=record.parent) is None,
+                        moved=_moved_to_bound_tools(eager_core_entries),
                     ))
                     bridges = _apply_provider_tool_schema_compatibility(
                         bridges,
@@ -8366,6 +8373,26 @@ def _activity_tool_call(request: Any, decisions: list, *, result: Any = None,
         ))
     except Exception as exc:
         logger.debug("The activity log could not note a tool call (%s)", type(exc).__name__)
+
+
+def _moved_to_bound_tools(entries: list[dict]) -> dict[str, Any]:
+    """Each old tool name whose new tool is bound here, with that tool's search record: a search for the old
+    name finds it, though bound tools are not in the catalog (tools audit WP3d)."""
+    from row_bot.tools import read_url_family, web_search_family
+    from row_bot.tools.discovery import ExternalToolRecord
+    from row_bot.tools.tool_names import RENAMED
+
+    def carries(tool: Any, old: str) -> bool:
+        # A merged tool (web_search, read_url) carries only the tools this chat had: with YouTube off, read_url
+        # is the plain page reader, not the tool youtube_transcript became.
+        absorbed = (getattr(tool, "metadata", None) or {}).get("absorbed")
+        if absorbed is not None:
+            return old in absorbed
+        return old not in web_search_family.MERGED | read_url_family.MERGED
+
+    bound = {str(getattr(entry["tool"], "name", "") or ""): entry for entry in entries if entry.get("source") == "core"}
+    return {old: ExternalToolRecord.from_tool(bound[new]["tool"], source="core", parent=bound[new]["parent"])
+            for old, new in RENAMED.items() if new in bound and old not in bound and carries(bound[new]["tool"], old)}
 
 
 def _renamed_tool_targets(bound: list, on_demand: dict) -> dict[str, Any]:

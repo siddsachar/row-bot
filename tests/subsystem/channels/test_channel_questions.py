@@ -1,7 +1,8 @@
 """Row-Bot's questions in chat apps (N4).
 
-Telegram shows a button per option (toggles plus Done when several may be
-picked); Discord, Slack and WhatsApp number the options and read the reply.
+Telegram, Slack and Discord show a button per option (toggles plus Done when
+several may be picked, S19); WhatsApp and SMS number the options and read the
+reply.
 Replying with words is the person's own answer, "skip" skips, and several
 questions are asked one at a time. The turn goes on with the answer for the
 question alone; an approval waiting in the same chat is never answered by it.
@@ -133,10 +134,17 @@ def discord_bot(tmp_path, reload_for_data_dir, monkeypatch):
 
         def __init__(self) -> None:
             self.sent: list[tuple[Any, dict]] = []
+            self.edits: list[tuple[int, dict]] = []
 
         async def send(self, content: Any = None, **kwargs: Any):
             self.sent.append((content, kwargs))
             return SimpleNamespace(id=len(self.sent) + 9000)
+
+        def get_partial_message(self, message_id: int):
+            async def edit(**kwargs: Any) -> None:
+                self.edits.append((message_id, kwargs))
+
+            return SimpleNamespace(id=message_id, edit=edit)
 
         async def trigger_typing(self) -> None:
             return None
@@ -153,63 +161,112 @@ def discord_bot(tmp_path, reload_for_data_dir, monkeypatch):
         message.add_reaction = message.remove_reaction = noop
         asyncio.run(discord_channel._on_discord_message(SimpleNamespace(user=SimpleNamespace(id=777)), message))
 
-    return SimpleNamespace(module=discord_channel, channel=channel, say=say, resumed=resumed)
+    def tap(label: str, *, user: int = PERSON) -> None:
+        view = next((kwargs["view"] for _id, kwargs in reversed(channel.edits) if kwargs.get("view")), None)
+        card_id = channel.edits[-1][0] if channel.edits else len(channel.sent) + 9000
+        view = view or channel.sent[-1][1]["view"]
+        value = next(item.custom_id for item in view.children if item.label == label).removeprefix("rowbot_q:")
+        asyncio.run(discord_channel._handle_discord_question_button(channel, SimpleNamespace(id=card_id), value,
+                                                                    user_id=user))
+
+    return SimpleNamespace(module=discord_channel, channel=channel, say=say, tap=tap, resumed=resumed)
 
 
-def test_discord_numbers_the_options_and_goes_on_with_the_reply(discord_bot) -> None:
+def _buttons(view) -> list[str]:
+    return [item.label for item in view.children]
+
+
+def test_discord_shows_a_button_per_option_and_the_turn_goes_on_with_the_tap(discord_bot) -> None:
     discord_bot.say("plan the beta")
     question, kwargs = discord_bot.channel.sent[-1]
-    assert "1. Beta.1 now (recommended)" in question
-    assert "view" not in kwargs  # answered by reply, never with Approve / Deny
+    assert "**Row-Bot has a question** · Beta timing" in question
+    assert _buttons(kwargs["view"]) == ["Beta.1 now (recommended)", "After the fixes", "Skip"]
 
-    discord_bot.say("2")
+    discord_bot.tap("After the fixes")
 
     assert discord_bot.resumed == [{"q-1": questions.answer(_asked(_BETA), [{"choices": [1], "other": ""}])}]
-    assert "You chose: After the fixes" in [content for content, _ in discord_bot.channel.sent]
+    assert discord_bot.channel.edits[-1][1] == {"content": "You chose: After the fixes", "view": None}
 
 
-def test_discord_answers_a_workflows_question_by_reply(discord_bot, monkeypatch) -> None:
+def test_discord_question_buttons_answer_only_for_the_paired_person(discord_bot) -> None:
+    discord_bot.say("plan the beta")
+    discord_bot.tap("After the fixes", user=1)
+
+    assert discord_bot.channel.edits == [] and discord_bot.resumed == []
+
+
+def test_discord_a_reply_is_the_persons_own_answer_and_closes_the_card(discord_bot) -> None:
+    discord_bot.say("plan the beta")
+    discord_bot.say("after Friday's demo")
+
+    own = questions.answer(_asked(_BETA), [{"choices": [], "other": "after Friday's demo"}])
+    assert discord_bot.resumed == [{"q-1": own}]
+    assert discord_bot.channel.edits[-1][1] == {"content": helpers.answered_text(_asked(_BETA), own), "view": None}
+
+
+def test_discord_answers_a_workflows_question_with_its_buttons(discord_bot, monkeypatch) -> None:
     from row_bot import tasks
 
     answered: list[tuple] = []
     monkeypatch.setattr(tasks, "respond_to_approval",
                         lambda token, approved, **kwargs: answered.append((token, approved, kwargs["answer"])) or True)
-    discord_bot.module._pending_task_approvals[77] = {"resume_token": "token-1", "task_name": "Daily plan",
-                                                     "data": _asked(_BETA)}
+    entry = {"resume_token": "token-1", "task_name": "Daily plan", "dm_channel_id": discord_bot.channel.id,
+             "data": _asked(_PAGES)}
+    progress = helpers.start_question(entry)
+    discord_bot.module._pending_task_approvals[77] = entry
     discord_bot.module._task_approval_by_channel[discord_bot.channel.id] = 77
 
-    discord_bot.say("ship the docs too")
+    async def card():
+        return discord_bot.module._make_discord_question_view(entry["data"], progress)
 
-    assert answered == [("token-1", True, questions.answer(_asked(_BETA), [{"choices": [], "other": "ship the docs too"}]))]
+    discord_bot.channel.edits.append((77, {"view": asyncio.run(card())}))
+    discord_bot.tap("☐ Docs")
+    view = discord_bot.channel.edits[-1][1]["view"]
+    assert _buttons(view)[:3] == ["☐ Plans", "☐ Ledger", "☑ Docs"]
+    assert [item.label for item in view.children if item.style is discord.ButtonStyle.primary] == ["Done"]
+    discord_bot.tap("Done")
+
+    assert answered == [("token-1", True, questions.answer(_asked(_PAGES), [{"choices": [2], "other": ""}]))]
+    assert discord_bot.channel.edits[-1][1] == {"content": "You chose: Docs", "view": None}
     assert discord_bot.resumed == []
 
 
 # ── Slack ────────────────────────────────────────────────────────────────────
 
 
-def test_slack_asks_in_the_thread_and_reads_the_numbered_reply(tmp_path, reload_for_data_dir, monkeypatch) -> None:
+@pytest.fixture
+def slack_chat(tmp_path, reload_for_data_dir, monkeypatch):
     reload_for_data_dir(tmp_path / "data", "row_bot.tasks", "row_bot.threads")
     from row_bot.channels import slack
     from row_bot.channels.streaming import ChannelDeliveryResult
 
     delivered = ChannelDeliveryResult(delivered=True, streamed=True, finalized=True, fallback_sent=False,
                                       transport="slack:edit", final_text="answer")
-    resumed: list[dict] = []
-    said: list[str] = []
-    posts: list[dict] = []
+    chat = SimpleNamespace(module=slack, resumed=[], said=[], posts=[], updates=[], statuses=[],
+                           asked=[_asked(_BETA, _PAGES)], refuse_status=False)
 
     async def streamed_turn(_client, channel_id, text, config, *, thread_ts=None):
-        return "", [_asked(_BETA, _PAGES)], [], [], delivered
+        return "", chat.asked, [], [], delivered
 
     async def resumed_turn(_client, channel_id, config, approved, *, interrupt_ids=None, resume_values=None,
                            thread_ts=None):
-        resumed.append(resume_values)
+        chat.resumed.append(resume_values)
         return "Going with that.", None, [], [], delivered
 
     class Client:
         async def chat_postMessage(self, **kwargs: Any) -> dict:
-            posts.append(kwargs)
+            chat.posts.append(kwargs)
             return {"channel": kwargs["channel"], "ts": "9.1"}
+
+        async def chat_update(self, **kwargs: Any) -> dict:
+            chat.updates.append(kwargs)
+            return {"ok": True}
+
+        async def assistant_threads_setStatus(self, **kwargs: Any) -> dict:
+            if chat.refuse_status:
+                raise RuntimeError("method_not_supported_for_channel_type")
+            chat.statuses.append(kwargs)
+            return {"ok": True}
 
         async def reactions_add(self, **_kwargs: Any) -> None:
             return None
@@ -218,7 +275,10 @@ def test_slack_asks_in_the_thread_and_reads_the_numbered_reply(tmp_path, reload_
             return None
 
     async def say(text: str, **_kwargs: Any) -> None:
-        said.append(text)
+        chat.said.append(text)
+
+    async def no_buttons(*_args: Any, **_kwargs: Any) -> None:
+        return None
 
     from row_bot.channels import base
 
@@ -227,6 +287,8 @@ def test_slack_asks_in_the_thread_and_reads_the_numbered_reply(tmp_path, reload_
     monkeypatch.setattr(slack, "_is_authorised", lambda user_id: user_id == "UPERSON")
     monkeypatch.setattr(slack, "_stream_agent_turn_to_slack", streamed_turn)
     monkeypatch.setattr(slack, "_stream_agent_resume_to_slack", resumed_turn)
+    monkeypatch.setattr(slack, "_send_slack_surface_buttons", no_buttons)
+    monkeypatch.setattr(slack, "_thread_status_refused", False)
     for name in ("_pending_interrupts", "_interrupt_by_message", "_interrupt_by_channel",
                  "_pending_task_approvals", "_approval_by_channel"):
         monkeypatch.setattr(slack, name, {})
@@ -235,16 +297,105 @@ def test_slack_asks_in_the_thread_and_reads_the_numbered_reply(tmp_path, reload_
         event = {"user": "UPERSON", "channel": "D1", "channel_type": "im", "text": text, "ts": ts}
         asyncio.run(slack._route_message_event(event, say, Client()))
 
-    message("plan the beta", "100.1")
-    assert "blocks" not in posts[-1] and "1. Beta.1 now (recommended)" in posts[-1]["text"]
-    message("1", "100.2")
-    assert "(2 of 2): Pages" in said[-1]
-    message("9", "100.3")
-    assert said[-1].startswith("Reply with numbers from 1 to 3")
-    message("2 3", "100.4")
+    def mention(text: str, ts: str, thread_ts: str) -> None:
+        event = {"user": "UPERSON", "channel": "C1", "channel_type": "channel", "text": f"<@UBOT> {text}", "ts": ts,
+                 "thread_ts": thread_ts}
+        asyncio.run(slack._handle_mention(event, say, Client()))
+
+    def tap(label: str, *, user: str = "UPERSON") -> None:
+        card = chat.updates[-1] if chat.updates and chat.updates[-1]["blocks"] else chat.posts[-1]
+        value = next(button["value"] for button in card["blocks"][1]["elements"] if button["text"]["text"] == label)
+        body = {"user": {"id": user}, "channel": {"id": "D1"}, "message": {"ts": "9.1"},
+                "actions": [{"action_id": "rowbot_q_0", "value": value}]}
+        asyncio.run(slack._handle_question_button(body, Client()))
+
+    chat.message, chat.mention, chat.tap = message, mention, tap
+    return chat
+
+
+def _labels(card: dict) -> list[str]:
+    return [button["text"]["text"] for button in card["blocks"][1]["elements"]]
+
+
+def test_slack_shows_a_button_per_option_and_the_turn_goes_on_with_the_taps(slack_chat) -> None:
+    slack_chat.message("plan the beta", "100.1")
+    card = slack_chat.posts[-1]
+    assert _labels(card) == ["Beta.1 now (recommended)", "After the fixes", "Skip"]
+    assert "Row-Bot has a question* (1 of 2)" in card["blocks"][0]["text"]["text"]
+
+    slack_chat.tap("Beta.1 now (recommended)")
+    assert _labels(slack_chat.updates[-1]) == ["☐ Plans", "☐ Ledger", "☐ Docs", "Done", "Skip"]
+    styles = [button.get("style") for button in slack_chat.updates[-1]["blocks"][1]["elements"]]
+    assert styles == [None, None, None, "primary", None]  # Done stands out from the options.
+    slack_chat.tap("Done")  # Nothing picked yet: nothing happens.
+    slack_chat.tap("☐ Ledger")
+    slack_chat.tap("☐ Docs")
+    assert _labels(slack_chat.updates[-1])[:3] == ["☐ Plans", "☑ Ledger", "☑ Docs"]
+    slack_chat.tap("Done")
 
     expected = questions.answer(_asked(_BETA, _PAGES), [{"choices": [0], "other": ""}, {"choices": [1, 2], "other": ""}])
-    assert resumed == [{"q-1": expected}]
+    assert slack_chat.resumed == [{"q-1": expected}]
+    closed = [update for update in slack_chat.updates if update["blocks"] == []]
+    assert closed[0]["text"].startswith("You chose: ")
+
+
+def test_slack_a_reply_answers_the_card_in_place_and_skip_skips_it(slack_chat) -> None:
+    slack_chat.message("plan the beta", "100.1")
+    slack_chat.message("after Friday's demo", "100.2")  # The person's own words answer the first question.
+    assert _labels(slack_chat.updates[-1])[-2:] == ["Done", "Skip"] and slack_chat.said == []
+
+    slack_chat.message("skip", "100.3")
+
+    assert slack_chat.resumed == [{"q-1": questions.skipped()}]
+    assert slack_chat.updates[-1] == {"channel": "D1", "ts": "9.1", "blocks": [],
+                                      "text": "Skipped. Row-Bot goes on with its recommendation."}
+
+
+def test_slack_question_buttons_answer_only_for_the_paired_person(slack_chat) -> None:
+    slack_chat.message("plan the beta", "100.1")
+    slack_chat.tap("After the fixes", user="USOMEONE")
+
+    assert slack_chat.updates == [] and slack_chat.resumed == []
+
+
+def test_slack_answers_a_workflows_question_with_its_buttons(slack_chat, monkeypatch) -> None:
+    from row_bot import tasks
+
+    answered: list[tuple] = []
+    monkeypatch.setattr(tasks, "respond_to_approval",
+                        lambda token, approved, **kwargs: answered.append((token, approved, kwargs["answer"])) or True)
+    entry = {"resume_token": "token-1", "task_name": "Daily plan", "dm_channel_id": "D1", "lookup_key": "D1",
+             "data": _asked(_BETA)}
+    progress = helpers.start_question(entry)
+    slack_chat.module._pending_task_approvals["9.1"] = entry
+    slack_chat.module._approval_by_channel["D1"] = "9.1"
+    slack_chat.posts.append({"blocks": slack_chat.module._slack_question_blocks(entry["data"], progress)})
+
+    slack_chat.tap("After the fixes")
+
+    assert answered == [("token-1", True, questions.answer(_asked(_BETA), [{"choices": [1], "other": ""}]))]
+    assert slack_chat.updates[-1]["text"] == "You chose: After the fixes" and slack_chat.resumed == []
+
+
+def test_slack_shows_its_working_status_in_a_channel_thread_and_clears_it(slack_chat) -> None:
+    slack_chat.asked = None
+    slack_chat.mention("what's new?", "200.2", "200.1")
+
+    assert slack_chat.statuses == [{"channel_id": "C1", "thread_ts": "200.1", "status": "is working…"},
+                                   {"channel_id": "C1", "thread_ts": "200.1", "status": ""}]
+
+
+def test_slack_shows_no_working_status_in_a_dm_or_once_slack_refuses_it(slack_chat) -> None:
+    slack_chat.asked = None
+    slack_chat.message("what's new?", "100.1")
+    assert slack_chat.statuses == []  # A DM's reply isn't in a thread: the 👀 shows Row-Bot is working.
+
+    slack_chat.refuse_status = True
+    slack_chat.mention("what's new?", "200.2", "200.1")
+    slack_chat.refuse_status = False
+    slack_chat.mention("and now?", "200.3", "200.1")
+
+    assert slack_chat.statuses == []
 
 
 # ── Telegram ─────────────────────────────────────────────────────────────────

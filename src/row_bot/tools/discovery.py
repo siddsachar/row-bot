@@ -289,6 +289,15 @@ def _json_result(value: Mapping[str, Any]) -> str:
     return json.dumps(value, ensure_ascii=False, sort_keys=True, default=str)
 
 
+def _names_old_name(query: str, old: str) -> bool:
+    """Whether *query* names the tool *old*: each of its words, a long one even inside another ("youtube
+    transcripts" names youtube_transcript), a short one as a word of its own."""
+    text = query.lower()
+    words = set(re.findall(r"[a-z0-9]+", text))
+    joined = re.sub(r"[^a-z0-9]", "", text)
+    return all(part in joined if len(part) >= 4 else part in words for part in old.lower().split("_") if part)
+
+
 def _call_next(found: Sequence[ExternalToolRecord], *, again: bool) -> str:
     """How to call what a search found: Row-Bot's own tools run by name, an app's through tool_invoke."""
     first = found[0]
@@ -427,6 +436,7 @@ def build_tool_discovery_tools(
     in_turn: Callable[[ExternalToolRecord], bool] | None = None,
     invokable: Sequence[ExternalToolRecord] = (),
     in_a_turn: bool = True,
+    moved: Mapping[str, ExternalToolRecord] | None = None,
 ) -> tuple[StructuredTool, StructuredTool]:
     """Build native bridges over one immutable authorized external snapshot.
 
@@ -436,6 +446,8 @@ def build_tool_discovery_tools(
     *invokable*: bound tools tool_invoke also runs (not in the catalog), as one moved from on demand.
     *in_a_turn*: searches belong to a chat's turns (the repeat guard, a repeated search's short reply); False
     for a search answered offline, as Learning's serving shape renders one, the same whatever came before.
+    *moved*: an old tool name -> the bound tool it became (not in the catalog): a search naming the old name
+    finds that tool first ("youtube transcripts" finds read_url, which reads a YouTube link, tools audit WP3d).
     """
 
     frozen_records = tuple(records)
@@ -469,6 +481,10 @@ def build_tool_discovery_tools(
             searchable = tuple(document for document in documents if in_turn(records_by_id[document.canonical_id]))
         found = [records_by_id[document.canonical_id]
                  for document in search_capabilities(searchable, query_text, limit=limit)]
+        became = list({record.name: record for old, record in (moved or {}).items()
+                       if _names_old_name(query_text, old)}.values())
+        found = [*became, *(record for record in found if record.name not in {item.name for item in became})][
+            :max(int(limit or 3), len(became))]
         again = False
         if in_a_turn:  # An offline search (in_a_turn False) keeps no state.
             turn = current_execution_budget_id()

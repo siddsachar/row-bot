@@ -47,7 +47,7 @@ def test_a_plain_chat_has_one_web_search_over_every_source_and_no_old_names(plai
 
     assert "web_search" in bound and not OLD & (set(bound) | set(on_demand))
     assert _schema(bound["web_search"])["source"]["enum"] == ["web", "wikipedia", "arxiv", "youtube"]
-    assert "youtube_transcript" in on_demand  # reading a video stays where it was
+    assert "youtube_transcript" not in on_demand  # read_url reads a video link (WP3d)
 
 
 @pytest.mark.parametrize("source", ["web", "wikipedia", "arxiv", "youtube"])
@@ -175,3 +175,19 @@ def test_web_search_results_stay_untrusted_with_tavily_off():
     import row_bot.agent as agent
 
     assert "web_search" in agent._untrusted_tool_names()
+
+
+def test_a_search_for_a_sources_old_name_finds_web_search_only_while_the_source_is_on(plain_chat, searched):  # noqa: F811
+    """web_search is bound, so not in tool search's catalog: searching "wikipedia" finds it while Wikipedia is one
+    of its sources (tools audit WP3d), and not once Wikipedia is switched off."""
+    import json
+
+    def first(query):
+        def search(graph, _on_demand):
+            return json.loads(graph.tools.tools_by_name["tool_search"].invoke({"query": query}))["results"]
+        found = plain_chat.run(search)
+        return found[0]["name"] if found else None
+
+    assert first("wikipedia") == "web_search"
+    plain_chat.enabled.remove("wikipedia")
+    assert first("wikipedia") != "web_search"
