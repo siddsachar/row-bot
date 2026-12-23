@@ -61,7 +61,7 @@ developer_workspace_info: 251
 developer_write_file: 795
 documents: 325
 duckduckgo: 275
-edit_video: 3706
+edit_video: 2780
 explore_connections: 474
 export_to_pdf: 687
 get_system_info: 506
@@ -110,7 +110,7 @@ tracker_log: 1539
 tracker_query: 597
 transcribe: 432
 update_memory: 921
-video: 13140
+video: 9092
 wait_for: 1743
 wait_stop: 252
 waits: 160
@@ -128,4 +128,4 @@ workspace_read_file: 630
 workspace_write_file: 680
 youtube_search: 665
 youtube_transcript: 720
-TOTAL (130 tools): 96187
+TOTAL (130 tools): 91213
