@@ -453,6 +453,27 @@ def test_a_stop_while_row_bot_runs_stops_it_in_order(mac, beside) -> None:
     assert cleaned_up == [True] and beside.ended == []
 
 
+def test_a_failed_menu_bar_loop_gives_the_item_back_and_row_bot_runs_on(mac, beside) -> None:
+    menu_bar = _draw(mac)
+    actions, _done, _calls = _actions()
+    seen = []
+
+    def fail_once_ready():
+        _wait_until(lambda: menu_bar.ready)
+        raise RuntimeError("AppKit's loop broke")
+
+    def start():
+        menu_bar.set_actions(actions)
+        # Running on: the host gets the item back, and nothing asked Row-Bot to stop.
+        _wait_until(lambda: not mac.claim.exists())
+        seen.append(launcher._EXIT_REQUESTED.is_set())
+
+    mac.app.during_run = fail_once_ready
+    launcher._run_beside_menu_bar(menu_bar, start)
+
+    assert seen == [False] and beside.ended == []
+
+
 def test_a_stop_while_row_bot_starts_ends_it_at_once(mac, beside) -> None:
     """As without the item: a stop then ends Python (the server stops at exit), and the host sent it."""
     menu_bar = _draw(mac)

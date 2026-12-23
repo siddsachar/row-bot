@@ -4070,6 +4070,9 @@ def _run_beside_menu_bar(menu_bar: _HostMenuBar, start: Callable[[], None]) -> N
     except Exception:
         logger.warning("The menu-bar item's loop failed; the %s app draws its own", APP_DISPLAY_NAME, exc_info=True)
         menu_bar.give_back()
+        # The item failing never stops Row-Bot: it runs on as without one, and a stop signal still ends it.
+        while not finished.wait(0.5):
+            pass
     if not finished.is_set():
         if not menu_bar.ready:
             # Stopped (a stop signal, or Quit) while Row-Bot still starts: it ends now, as a stop at this point
