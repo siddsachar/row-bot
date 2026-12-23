@@ -379,6 +379,28 @@ def _read_bootstrap_errors(state: TrackedProcess) -> None:
 
 
 def _watch_tracked_process(state: TrackedProcess) -> None:
+    """Follow the process to its end and end its record. The record always ends: a watcher that failed would leave
+    the process "running" for the person for good, and a Stop waiting on it for ever."""
+    try:
+        _follow_tracked_process(state)
+    except BaseException:  # noqa: BLE001 -- the record must end, whatever stopped the watcher
+        logger.exception("The Developer process watcher failed; the process is stopped and its record ended")
+        if state.quiesced:  # Only its history was left to write.
+            with state.lock:
+                state.code = "process_history_incomplete"
+        else:
+            try:
+                _close_process_containment(state)
+            except BaseException:  # noqa: BLE001
+                logger.exception("The Developer process could not be stopped after its watcher failed")
+            with state.lock:
+                state.state, state.code = "cleanup_incomplete", "process_cleanup_incomplete"
+    finally:
+        state.ready.set()
+        state.done.set()
+
+
+def _follow_tracked_process(state: TrackedProcess) -> None:
     while True:
         try:
             state.process.wait(timeout=0.25)
@@ -387,7 +409,7 @@ def _watch_tracked_process(state: TrackedProcess) -> None:
             if state.guard and not state.stop_requested:
                 try:
                     state.guard()
-                except Exception:
+                except BaseException:  # noqa: BLE001 -- any guard failure revokes, never kills the watcher
                     with state.lock:
                         state.code = "process_revoked"
                     stop_tracked_process(state)
@@ -425,7 +447,6 @@ def _watch_tracked_process(state: TrackedProcess) -> None:
             with state.lock:
                 state.code = "process_history_incomplete"
             logger.exception("Developer process history finalization failed")
-    state.done.set()
 
 
 def _worker_interpreter() -> str:
