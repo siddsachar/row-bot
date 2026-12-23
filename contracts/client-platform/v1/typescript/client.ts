@@ -6695,6 +6695,17 @@ export type VideoVersionView = {
   "note": string;
   "number": number;
 };
+export type VideoWatchRouteOption = {
+  "available": boolean;
+  "hint"?: string;
+  "label": string;
+  "provider"?: string | null;
+  "value": string;
+};
+export type VideoWatchState = {
+  "options"?: Array<VideoWatchRouteOption>;
+  "route"?: string;
+};
 export type VisualBlock = {
   "id": string;
   "source": string;
@@ -9184,9 +9195,10 @@ export type ModelContextMutation = {
   "cap"?: number | null;
 };
 export type ModelSurfaceMutation = {
-  "action": "default" | "enabled" | "camera";
+  "action": "default" | "enabled" | "camera" | "watch_route";
   "camera_index"?: number | null;
   "enabled"?: boolean | null;
+  "route"?: string | null;
   "selection_ref"?: string | null;
   "surface": "vision" | "image" | "video" | "backup";
 };
@@ -9215,6 +9227,7 @@ export type ModelsSettingsState = {
   "refresh_running": boolean;
   "schema_version"?: 1;
   "video": ModelPickerSurface;
+  "video_watch"?: VideoWatchState;
   "vision": ModelPickerSurface;
 };
 export type MonitorSnapshot = {
@@ -22581,6 +22594,30 @@ const wireDefs: Record<string, any> = {
 "title": "VideoVersionView",
 "type": "object",
 },
+"VideoWatchRouteOption": {
+"additionalProperties": false,
+"description": "One \"Watch videos with\" choice: what it sends and its approximate price, or the key it still needs.",
+"properties": {
+"available": {"title":"Available","type":"boolean"},
+"hint": {"default":"","maxLength":256,"title":"Hint","type":"string"},
+"label": {"maxLength":80,"title":"Label","type":"string"},
+"provider": {"anyOf":[{"maxLength":64,"type":"string"},{"type":"null"}],"default":null,"title":"Provider"},
+"value": {"maxLength":32,"title":"Value","type":"string"},
+},
+"required": ["available","label","value"],
+"title": "VideoWatchRouteOption",
+"type": "object",
+},
+"VideoWatchState": {
+"additionalProperties": false,
+"description": "How watch_video watches (5.6 W4): ``frames`` or a native route; no options while none is offered.",
+"properties": {
+"options": {"items":{"$ref":"#/$defs/VideoWatchRouteOption"},"maxItems":8,"title":"Options","type":"array"},
+"route": {"default":"frames","maxLength":32,"title":"Route","type":"string"},
+},
+"title": "VideoWatchState",
+"type": "object",
+},
 "VisualBlock": {
 "additionalProperties": false,
 "description": "A rowbot-visual (F3): HTML/SVG the client draws only in a sandboxed frame with no network.",
@@ -27443,9 +27480,10 @@ const wireSchemas: Record<string, any> = {
 "ModelSurfaceMutation": {
 "additionalProperties": false,
 "properties": {
-"action": {"enum":["camera","default","enabled"],"title":"Action","type":"string"},
+"action": {"enum":["camera","default","enabled","watch_route"],"title":"Action","type":"string"},
 "camera_index": {"anyOf":[{"maximum":64,"minimum":0,"type":"integer"},{"type":"null"}],"default":null,"title":"Camera Index"},
 "enabled": {"anyOf":[{"type":"boolean"},{"type":"null"}],"default":null,"title":"Enabled"},
+"route": {"anyOf":[{"maxLength":32,"type":"string"},{"type":"null"}],"default":null,"title":"Route"},
 "selection_ref": {"anyOf":[{"maxLength":647,"type":"string"},{"type":"null"}],"default":null,"title":"Selection Ref"},
 "surface": {"enum":["backup","image","video","vision"],"title":"Surface","type":"string"},
 },
@@ -27500,6 +27538,7 @@ const wireSchemas: Record<string, any> = {
 "refresh_running": {"title":"Refresh Running","type":"boolean"},
 "schema_version": {"const":1,"default":1,"title":"Schema Version","type":"integer"},
 "video": {"$ref":"#/$defs/ModelPickerSurface"},
+"video_watch": {"$ref":"#/$defs/VideoWatchState"},
 "vision": {"$ref":"#/$defs/ModelPickerSurface"},
 },
 "required": ["backup","brain","camera_index","context","freshness","image","refresh_running","video","vision"],

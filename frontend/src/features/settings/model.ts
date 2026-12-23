@@ -449,6 +449,12 @@ export const settingsRows: SettingsRow[] = [
   },
   {
     leaf: 'models',
+    anchor: 'video-watch',
+    label: 'Watch videos with',
+    keywords: 'video watch astra native sound',
+  },
+  {
+    leaf: 'models',
     anchor: 'image-model',
     label: 'Image model',
     keywords: 'generation pictures',

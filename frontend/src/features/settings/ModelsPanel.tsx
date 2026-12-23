@@ -62,6 +62,7 @@ import {
 const LISTED_NOTE =
   'Your models come first. Star more in a provider or the Catalog below.';
 import DefaultModelPicker from './DefaultModelPicker';
+import VideoWatchRow from './VideoWatchRow';
 import { modelRefName, splitModelLabel } from '../shell/model-choices';
 
 type Surface = 'chat' | 'vision' | 'image' | 'video' | 'voice';
@@ -432,7 +433,7 @@ export default function ModelsPanel({
   }
   async function saveMedia(
     surface: Saved,
-    action: 'default' | 'enabled' | 'camera',
+    action: 'default' | 'enabled' | 'camera' | 'watch_route',
     value: string | boolean | number,
   ) {
     const previous = state;
@@ -455,6 +456,10 @@ export default function ModelsPanel({
         },
         camera_index:
           action === 'camera' ? (value as number) : previous.camera_index,
+        video_watch:
+          action === 'watch_route' && previous.video_watch
+            ? { ...previous.video_watch, route: value as string }
+            : previous.video_watch,
       });
     }
     try {
@@ -465,7 +470,9 @@ export default function ModelsPanel({
           ? { selection_ref: value as string }
           : action === 'enabled'
             ? { enabled: value as boolean }
-            : { camera_index: value as number }),
+            : action === 'watch_route'
+              ? { route: value as string }
+              : { camera_index: value as number }),
       };
       const saved = await controller.updateModelSurface(body);
       setState(saved);
@@ -474,9 +481,15 @@ export default function ModelsPanel({
           ? `${label} turned ${value ? 'on' : 'off'}`
           : action === 'camera'
             ? 'Camera saved'
-            : value
-              ? `${label} is now ${optionName(saved[surface].options, value as string)}`
-              : `${label} now follows the main model`,
+            : action === 'watch_route'
+              ? `Videos are watched with ${
+                  saved.video_watch?.options?.find(
+                    (option) => option.value === value,
+                  )?.label ?? 'Row-Bot’s frames'
+                }`
+              : value
+                ? `${label} is now ${optionName(saved[surface].options, value as string)}`
+                : `${label} now follows the main model`,
       );
     } catch (cause) {
       setError(clientError(cause).message);
@@ -856,6 +869,16 @@ export default function ModelsPanel({
                       ))}
                     </Select>
                   )
+                }
+              />
+            ),
+            surface === 'vision' && on && (
+              <VideoWatchRow
+                key="video-watch"
+                watch={state.video_watch}
+                disabled={!!busy}
+                onChoose={(route) =>
+                  void saveMedia('vision', 'watch_route', route)
                 }
               />
             ),
