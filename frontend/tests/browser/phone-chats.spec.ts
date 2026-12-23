@@ -103,6 +103,19 @@ for (const phone of PHONES)
         .getByRole('list', { name: 'Conversation search results' })
         .getByRole('button', { name: new RegExp(`^${title}`) })
         .first();
+      // A hit reads as a list row: its text starts under its chat's title,
+      // not centred in the row like an empty state.
+      await expect(hit).toBeVisible();
+      const results = page.getByRole('list', {
+        name: 'Conversation search results',
+      });
+      const titleBox = await results
+        .locator('.search-result-title')
+        .first()
+        .boundingBox();
+      const copyBox = await hit.locator('.search-result-copy').boundingBox();
+      expect(copyBox!.x - titleBox!.x).toBeLessThan(16);
+      await screenshot(page, info, `phone-chats-search-${width}`);
       expect(await tapPath(page, [hit])).toBe(1);
       await expect(page).toHaveURL(/\/app-v2\/conversations\/[^/?]+$/);
     });
