@@ -704,13 +704,13 @@ it('says whether connections are checked hourly, and links to Privacy to change 
   expect(
     await screen.findByRole('group', { name: 'Hourly connection checks' }),
   ).toHaveAccessibleDescription(
-    'On: they contact your providers, accounts and the internet every hour. Turn them off in Settings › Privacy.',
+    'On: they contact your providers, accounts and the internet every hour. Turn them off in Settings › System › Privacy.',
   );
   expect(
     screen.queryByRole('switch', { name: 'Check connections every hour' }),
   ).toBeNull();
   expect(
-    screen.getByRole('link', { name: 'Open Settings › Privacy' }),
+    screen.getByRole('link', { name: 'Open Settings › System › Privacy' }),
   ).toHaveAttribute('href', '/settings/system#connection-checks');
 });
 

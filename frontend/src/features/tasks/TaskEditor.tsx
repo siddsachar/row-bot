@@ -89,7 +89,7 @@ function approvalLabel(mode: string) {
   return {
     approve: 'Ask before actions',
     block: 'Block actions',
-    auto: 'Auto, reviewed within the profile',
+    auto: 'Auto, reviewed',
     full: 'Hands-off',
   }[approvalLevel(mode)];
 }

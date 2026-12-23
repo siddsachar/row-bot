@@ -1395,15 +1395,15 @@ export default function MonitorHome({
           label="Hourly connection checks"
           description={
             health.hourly_network_checks
-              ? 'On: they contact your providers, accounts and the internet every hour. Turn them off in Settings › Privacy.'
-              : 'Off: they run only when you choose Run diagnosis. Turn them on in Settings › Privacy.'
+              ? 'On: they contact your providers, accounts and the internet every hour. Turn them off in Settings › System › Privacy.'
+              : 'Off: they run only when you choose Run diagnosis. Turn them on in Settings › System › Privacy.'
           }
           control={
-            <Hint label="Open Settings › Privacy">
+            <Hint label="Open Settings › System › Privacy">
               <Link
                 className="button ghost icon-button icon-action icon-action-md"
                 to="/settings/system#connection-checks"
-                aria-label="Open Settings › Privacy"
+                aria-label="Open Settings › System › Privacy"
               >
                 <ChevronRight size={16} aria-hidden />
               </Link>
