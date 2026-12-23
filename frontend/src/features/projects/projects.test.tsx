@@ -155,6 +155,41 @@ it("while its list reads, the sidebar's Projects holds the rows it showed last, 
   expect(section.querySelectorAll('.nav-row.nav-project')).toHaveLength(5);
 });
 
+it('the sidebar offers All projects with only a few, and an archived one is found and restored there', async () => {
+  const user = userEvent.setup();
+  const { transport, nav } = await setup(
+    (fixture) => {
+      fixture.projectsData.push(
+        project('p-garden', 'Garden'),
+        project('p-home', 'Home'),
+        project('p-work', 'Work'),
+        { ...project('p-trip', 'Trip'), archived: true },
+      );
+    },
+    { page: <ProjectsIndex /> },
+  );
+  expect(
+    await within(nav).findByRole('link', { name: 'Garden' }),
+  ).toBeVisible();
+  expect(within(nav).queryByRole('link', { name: 'Trip' })).toBeNull();
+
+  await user.click(within(nav).getByRole('link', { name: 'All projects' }));
+  expect(screen.getByLabelText('Current route')).toHaveTextContent('/projects');
+  await user.click(await screen.findByText('Archived'));
+  const archived = await screen.findByRole('list', {
+    name: 'Archived projects',
+  });
+  await user.click(
+    within(archived).getByRole('button', { name: 'Actions for Trip' }),
+  );
+  await user.click(await screen.findByRole('menuitem', { name: 'Restore' }));
+
+  expect(await within(nav).findByRole('link', { name: 'Trip' })).toBeVisible();
+  expect(
+    transport.projectsData.find((item) => item.id === 'p-trip')?.archived,
+  ).toBe(false);
+});
+
 it('makes the first project from the sidebar and opens its page', async () => {
   const user = userEvent.setup();
   const { transport, nav } = await setup();

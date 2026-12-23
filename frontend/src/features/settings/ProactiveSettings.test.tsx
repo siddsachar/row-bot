@@ -128,6 +128,12 @@ describe('Settings › Proactive', () => {
       screen.getByRole('switch', { name: 'End-of-day wrap' }),
     );
     expect(io.changeSettings).toHaveBeenCalledWith({ wrap: true });
+    // The wrap's time is the end of the day, chosen beside it.
+    await userEvent.selectOptions(
+      screen.getByRole('combobox', { name: 'End of your day' }),
+      '19:30',
+    );
+    expect(io.changeSettings).toHaveBeenCalledWith({ day_end: '19:30' });
   });
 
   it('turns a source off, and brings a quieted kind back', async () => {

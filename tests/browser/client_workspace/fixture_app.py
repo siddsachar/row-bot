@@ -2526,7 +2526,7 @@ def _s6_fake_git() -> None:
 
 
 class _S6Docker:
-    """Docker as Prepare sandbox sees it, with an install that takes a while."""
+    """Docker as Prepare container sees it, with an install that takes a while."""
 
     def __init__(self, image_present: bool) -> None:
         import threading
@@ -2648,7 +2648,7 @@ def s6_link_out(x_fixture_token: str = Header(default="")) -> dict:
 
 @app.post("/__s6_fixture/sandbox")
 def s6_sandbox(body: dict, x_fixture_token: str = Header(default="")) -> dict:
-    """The conversation's code folder becomes a Python project in the Docker sandbox, with a fake Docker."""
+    """The conversation's code folder becomes a Python project run in a container, with a fake Docker."""
     predecessor._authorize(x_fixture_token)
     from row_bot.developer import sandbox_prepare, storage
 
@@ -2739,7 +2739,7 @@ def s6_reset(x_fixture_token: str = Header(default="")) -> dict:
 
 
 def _s6_stream(text: str, config: dict):
-    """A sandbox test run that couldn't start: pytest isn't installed there (F18)."""
+    """A container test run that couldn't start: pytest isn't installed there (F18)."""
     from row_bot.developer.runtime import CommandResult
     from row_bot.developer.sandbox import ApprovalDecision
     from row_bot.tools.developer_tool import _command_text
@@ -2751,14 +2751,14 @@ def _s6_stream(text: str, config: dict):
         result = CommandResult(command="python -m pytest", cwd="/workspace", returncode=1, stdout="",
                                stderr="/usr/local/bin/python: No module named pytest",
                                decision=ApprovalDecision("allow", "The project's detected commands run in the "
-                                                         "sandbox without asking."),
+                                                         "container without asking."),
                                execution_mode="docker", sandbox_backend="docker")
         content = _command_text(result, tool_name="developer_run_detected_test")
         steps = [("developer_run_detected_test", {"command": "pytest"}, lambda: (content, []))]
         yield from _s3_steps(thread, identity, steps)
         yield from _natural_final(call, thread, (
-            "The tests couldn't run: pytest isn't installed in the sandbox, and its network is off. "
-            "Prepare the sandbox to install the project's test tools, then I'll run them again."), "s6")
+            "The tests couldn't run: pytest isn't installed in the container, and its network is off. "
+            "Prepare the container to install the project's test tools, then I'll run them again."), "s6")
     finally:
         call["quiesced"] = True
 

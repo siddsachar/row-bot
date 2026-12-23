@@ -87,7 +87,7 @@ export const settingsKeywords: Record<SettingsLeafId, string> = {
   activity:
     'actions audit log history approvals approved denied blocked reviewer hands-off who allowed export csv clear always allow rules standing',
   access:
-    'access remote tunnel invitations sessions tailscale mobile phone qr pair wifi public',
+    'access remote tunnel invitations sessions tailscale mobile phone qr pair wifi public editor mcp claude code cursor codex zed',
   updates: 'version upgrade release channel beta',
   storage:
     'disk space free up size drive folder models runtimes downloads move location',
@@ -904,7 +904,7 @@ export type SettingsLink = { to: string; label: string };
 
 /**
  * Where a link Row-Bot wrote goes in Settings, with the row's own name
- * ("Preferences › Dream Cycle"), never the words the model wrote. Accepts
+ * ("Memory › Dream Cycle"), never the words the model wrote. Accepts
  * `/settings/…` and `/app-v2/settings/…`. Null when the page or row isn't
  * there, so a stale link reads as plain text instead of landing nowhere.
  */

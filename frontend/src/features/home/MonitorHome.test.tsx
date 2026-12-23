@@ -28,6 +28,7 @@ import MonitorHome, {
   type MonitorSnapshot,
 } from './MonitorHome';
 import { RuntimeContext } from '../../runtime';
+import { settingsLeaves, settingsRows } from '../settings/model';
 import { createFakePlatform } from '../../platform/fake';
 
 const NOW = new Date('2026-09-20T12:00:00Z');
@@ -110,13 +111,25 @@ const snapshot: MonitorSnapshot = {
   },
 };
 
+// The server links a check to its page when it knows no row (client_diagnosis.settings_href).
+const PAGES: Record<string, string> = {
+  Models: 'models',
+  Memory: 'knowledge',
+  Tools: 'tools',
+  Apps: 'apps',
+  System: 'system',
+  'Devices & remote access': 'access',
+};
+
 function check(
   name: string,
   status: SystemDiagnosisCheck['status'],
   detail: string,
   settings_tab: string,
   checked_at = NOW_SECONDS,
-  kept: Partial<Pick<SystemDiagnosisCheck, 'network' | 'stale'>> = {},
+  kept: Partial<
+    Pick<SystemDiagnosisCheck, 'network' | 'stale' | 'settings_href'>
+  > = {},
 ): SystemDiagnosisCheck {
   return {
     id: name.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
@@ -125,6 +138,9 @@ function check(
     detail,
     checked_at,
     settings_tab,
+    settings_href: PAGES[settings_tab]
+      ? `/settings/${PAGES[settings_tab]}`
+      : null,
     network: false,
     stale: false,
     ...kept,
@@ -383,6 +399,24 @@ it('shows the kept results after leaving the tab, without running anything', asy
   ).toHaveAttribute('href', '/settings/models');
   // Checks from other areas stay in their own tile.
   expect(checks).not.toHaveTextContent('Disk');
+});
+
+it("opens a check's own row in Settings when the server names one", async () => {
+  const kept = diagnosis(
+    check('Dream Cycle', 'inactive', 'Disabled', 'Memory', NOW_SECONDS, {
+      settings_href: '/settings/knowledge#dream-cycle',
+    }),
+  );
+  renderMonitor({ loadHealth: vi.fn(async () => kept) });
+
+  await waitFor(() =>
+    expect(healthTile('Scheduler')).toHaveTextContent('Not in use'),
+  );
+  fireEvent.click(healthTile('Scheduler'));
+  const drawer = screen.getByRole('dialog', { name: 'Scheduler' });
+  expect(
+    within(drawer).getByRole('link', { name: 'Open Memory settings' }),
+  ).toHaveAttribute('href', '/settings/knowledge#dream-cycle');
 });
 
 it('says "Checking…" until the first checks are kept, then shows them', async () => {
@@ -671,14 +705,25 @@ it('says whether connections are checked hourly, and links to Privacy to change 
   expect(
     await screen.findByRole('group', { name: 'Hourly connection checks' }),
   ).toHaveAccessibleDescription(
-    'On: they contact your providers, accounts and the internet every hour. Turn them off in Settings › Privacy.',
+    'On: they contact your providers, accounts and the internet every hour. Turn them off in Settings › System › Privacy.',
   );
   expect(
     screen.queryByRole('switch', { name: 'Check connections every hour' }),
   ).toBeNull();
+  const link = screen.getByRole('link', {
+    name: 'Open Settings › System › Privacy',
+  });
+  expect(link).toHaveAttribute('href', '/settings/system#connection-checks');
+  // The place it names is the one it opens: a row on the page called System.
+  const [page, anchor] = link
+    .getAttribute('href')!
+    .replace('/settings/', '')
+    .split('#');
+  expect(settingsLeaves.find((leaf) => leaf.id === page)?.label).toBe('System');
   expect(
-    screen.getByRole('link', { name: 'Open Settings › Privacy' }),
-  ).toHaveAttribute('href', '/settings/system#connection-checks');
+    settingsRows.find((row) => row.leaf === page && row.anchor === anchor)
+      ?.label,
+  ).toBe('Check connections every hour');
 });
 
 it('announces loading and only reads what it shows on mount', async () => {
@@ -788,7 +833,7 @@ it('shows extraction never-run and Dream Cycle disabled states independently', (
   });
 
   expect(maintenanceCaption()).toHaveTextContent(
-    'Extraction has not run yet; it starts automatically. · Dream Cycle is off (Settings › Preferences).',
+    'Extraction has not run yet; it starts automatically. · Dream Cycle is off (Settings › Memory).',
   );
 
   rerenderWith({

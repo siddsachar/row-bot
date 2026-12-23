@@ -73,7 +73,7 @@ def test_docker_network_policy_blocks_install_and_allows_safe_actions(tmp_path) 
     safe = runtime._apply_docker_network_policy(workspace, "run_safe_command", allowed)
 
     assert blocked.allowed is False
-    assert "Docker Sandbox network is Off" in blocked.reason
+    assert "The container network is Off" in blocked.reason
     assert safe is allowed
 
 
