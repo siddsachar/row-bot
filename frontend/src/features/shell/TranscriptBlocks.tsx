@@ -298,9 +298,12 @@ export function TranscriptBlocks({
   copyText,
   conversationId,
   messageId,
+  surfacesAsJson = false,
 }: {
   blocks: TranscriptRow['blocks'];
   copyText?: (value: string) => Promise<boolean>;
+  /** The reply's "Show the JSON" is on: each drawn interface shows as its JSON (F22). */
+  surfacesAsJson?: boolean;
   /** Where a reply button's words are sent: this conversation's composer. */
   conversationId?: string;
   /** The reply these blocks belong to: a reply button's tap names it. */
@@ -371,7 +374,14 @@ export function TranscriptBlocks({
               />
             );
           case 'surface':
-            return (
+            return surfacesAsJson ? (
+              <CodeBlock
+                language="json"
+                text={prettyJson(block.surface_json)}
+                copyText={copyText}
+                key={key}
+              />
+            ) : (
               <SurfaceView
                 json={block.surface_json}
                 blockId={block.id}
@@ -388,6 +398,15 @@ export function TranscriptBlocks({
       })}
     </>
   );
+}
+
+/** A drawn interface's JSON, indented to read; as sent when it isn't JSON. */
+function prettyJson(source: string): string {
+  try {
+    return JSON.stringify(JSON.parse(source), null, 2);
+  } catch {
+    return source;
+  }
 }
 
 export { CodeBlock };
