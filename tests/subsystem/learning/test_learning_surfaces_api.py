@@ -689,6 +689,34 @@ def test_a_gain_too_small_to_tell_is_shown_waiting_with_its_test_and_can_t_be_us
     assert refused.status_code == 409
 
 
+def test_test_now_on_a_test_too_small_to_tell_with_no_new_chats_like_it_is_refused_with_its_reason(
+        api, no_channels, chats):
+    # It would run the same tasks and give the same answer: the change shows no new chats and Test now is refused,
+    # plainly, before anything starts.
+    from row_bot import evolution
+    from row_bot.learning import changes
+
+    client, headers, data, _ = api
+    _turn_on(client, headers)
+    block = {"issue": "tool_workflows:calendar", "attempt_id": None, "kind_of_work": "tool_workflows",
+             "state": "waiting_to_test", "never_automatic": False, "why": {"chats": 3, "corrections": 3},
+             "new_chats": 0, "test": {
+                 "verdict": "too_few", "too_small": True, "small": True, "tested_at": 1.0, "note": "", "own_chats": 0,
+                 "rows": [{"label": "Tool workflows it hadn’t seen", "total": 3, "without": 0, "with": 3}],
+                 "own": {"problems": 3, "clusters": 3, "difference": 1.0}}}
+    change = evolution.create_proposal(insight_ids=[], proposal_type="behaviour", title="Check the calendar first",
+                                       rationale="r", status="draft", dedupe=False,
+                                       payload={"text": "Check the calendar first.", "slot": "tool_guidance",
+                                                "kind_of_work": "tool_workflows", "learning": block})["id"]
+
+    [shown] = [view for view in _snapshot(client, headers)["changes"] if view["id"] == change]
+    assert (shown["state"], shown["new_chats"]) == ("waiting_to_test", 0)
+    refused = _command(client, headers, "test_change", change_id=change)
+
+    assert refused.status_code == 409 and refused.json()["code"] == "learning_change_needs_more_work"
+    assert not changes.testing().running() and changes.view_state(changes.get(change)) == "waiting_to_test"
+
+
 def test_a_skill_edit_over_later_changes_to_its_skill_is_refused_and_shown_through_the_api(
         api, no_channels, reload_for_data_dir):
     # L-c: Use of a skill edit whose skill may have changed since its test is refused and the change waits for Test

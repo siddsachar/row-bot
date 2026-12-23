@@ -6279,3 +6279,32 @@ describe('composer keys', () => {
     }
   });
 });
+
+it('says whose plan pays only while the chat uses the official ChatGPT sign-in (C1)', async () => {
+  idleConversation();
+  mock.state.workspace!.controls!.model_selection = {
+    provider_id: 'chatgpt_siwc',
+    model_ref: 'model:chatgpt_siwc:gpt-5.5',
+  };
+  let rendered!: ReturnType<typeof conversation>;
+  await act(async () => {
+    rendered = conversation();
+  });
+  expect(screen.getByText('Using ChatGPT plan')).toBeVisible();
+  expect(screen.getByRole('link', { name: 'Manage usage' })).toHaveAttribute(
+    'href',
+    'https://chatgpt.com/settings/usage',
+  );
+  rendered.unmount();
+  // The Codex sign-in uses the plan too, but OpenAI's line is the official programme's.
+  idleConversation();
+  mock.state.workspace!.controls!.model_selection = {
+    provider_id: 'codex',
+    model_ref: 'model:codex:gpt-5.5',
+  };
+  await act(async () => {
+    conversation();
+  });
+  expect(screen.queryByText('Using ChatGPT plan')).toBeNull();
+  expect(screen.queryByRole('link', { name: 'Manage usage' })).toBeNull();
+});

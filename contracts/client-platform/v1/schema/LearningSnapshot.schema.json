@@ -320,6 +320,19 @@
           "title": "Never Automatic",
           "type": "boolean"
         },
+        "new_chats": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "New Chats"
+        },
         "not_used": {
           "anyOf": [
             {

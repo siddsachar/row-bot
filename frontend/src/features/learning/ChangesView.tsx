@@ -251,7 +251,9 @@ export function ChangeReview({
   const standard =
     (change.state === 'ready' || change.state === 'edited') && Boolean(test);
   let results: ReactNode | undefined;
-  let primary: { label: string; onSelect: () => void } | undefined;
+  let primary:
+    | { label: string; onSelect: () => void; disabled?: boolean; note?: string }
+    | undefined;
   if (!standard) {
     results = test ? (
       <>
@@ -271,7 +273,13 @@ export function ChangeReview({
     if (change.state === 'in_use' && !change.skill_changed)
       primary = { label: 'Undo', onSelect: act('undo_change') };
     else if (change.state === 'waiting_to_test' || change.state === 'edited')
-      primary = { label: 'Test now', onSelect: act('test_change') };
+      primary = {
+        label: 'Test now',
+        onSelect: act('test_change'),
+        // Too small a test to tell: it tests again only on new work like it (the server's own count).
+        disabled: change.new_chats === 0,
+        note: retestWords(change.new_chats),
+      };
   }
   return (
     <>
@@ -309,6 +317,12 @@ export function ChangeReview({
 
 /** Why a change is never used by itself: a lesson Row-Bot saved for itself (the Why already says so) always waits
  * for the person; any other such change draws only on what a tool or web page returned. */
+function retestWords(fresh: number | null | undefined): string | undefined {
+  if (fresh === 0) return 'Needs more chats like this to test again.';
+  if (!fresh) return undefined;
+  return `Tests again with ${fresh} new ${fresh === 1 ? 'chat' : 'chats'} like it.`;
+}
+
 function neverAutomaticWhy(change: LearningChangeView): string {
   return change.agent_saved
     ? 'It’s never used by itself: you decide.'

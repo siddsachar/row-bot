@@ -7033,6 +7033,43 @@
       "title": "ProviderEndpointSaveCommand",
       "type": "object"
     },
+    "ProviderSubscriptionAcknowledgeCommand": {
+      "additionalProperties": false,
+      "properties": {
+        "client_session_id": {
+          "format": "uuid",
+          "title": "Client Session Id",
+          "type": "string"
+        },
+        "command_id": {
+          "format": "uuid",
+          "title": "Command Id",
+          "type": "string"
+        },
+        "expected_revision": {
+          "pattern": "^(0|[1-9][0-9]{0,19})$",
+          "title": "Expected Revision",
+          "type": "string"
+        },
+        "payload": {
+          "$ref": "#/$defs/SubscriptionActionPayload"
+        },
+        "type": {
+          "const": "provider.subscription.acknowledge",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "command_id",
+        "client_session_id",
+        "expected_revision",
+        "type",
+        "payload"
+      ],
+      "title": "ProviderSubscriptionAcknowledgeCommand",
+      "type": "object"
+    },
     "ProviderSubscriptionCancelCommand": {
       "additionalProperties": false,
       "properties": {
@@ -9077,6 +9114,7 @@
         "provider_id": {
           "enum": [
             "codex",
+            "chatgpt_siwc",
             "xai_oauth"
           ],
           "title": "Provider Id",
@@ -9135,6 +9173,7 @@
         "provider_id": {
           "enum": [
             "codex",
+            "chatgpt_siwc",
             "xai_oauth"
           ],
           "title": "Provider Id",
@@ -9200,6 +9239,7 @@
         "provider_id": {
           "enum": [
             "codex",
+            "chatgpt_siwc",
             "xai_oauth"
           ],
           "title": "Provider Id",
@@ -11223,6 +11263,7 @@
       "provider.endpoint.probe": "#/$defs/ProviderEndpointProbeCommand",
       "provider.endpoint.refresh": "#/$defs/ProviderEndpointRefreshCommand",
       "provider.endpoint.save": "#/$defs/ProviderEndpointSaveCommand",
+      "provider.subscription.acknowledge": "#/$defs/ProviderSubscriptionAcknowledgeCommand",
       "provider.subscription.cancel": "#/$defs/ProviderSubscriptionCancelCommand",
       "provider.subscription.check": "#/$defs/ProviderSubscriptionCheckCommand",
       "provider.subscription.client_id.reset": "#/$defs/ProviderSubscriptionClientIdResetCommand",
@@ -11646,6 +11687,9 @@
     },
     {
       "$ref": "#/$defs/ProviderSubscriptionRestoreCommand"
+    },
+    {
+      "$ref": "#/$defs/ProviderSubscriptionAcknowledgeCommand"
     },
     {
       "$ref": "#/$defs/ProviderSubscriptionImportTokenCommand"

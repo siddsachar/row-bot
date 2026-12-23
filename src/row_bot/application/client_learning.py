@@ -51,6 +51,7 @@ _CHANGE_ERRORS = {
     "unknown_slot": "invalid_learning_command", "slot_full": "learning_change_refused",
     "apply_failed": "learning_change_changed", "running": "learning_change_busy",
     "skill_changed": "learning_skill_changed", "skill_changed_since_use": "learning_skill_changed_in_use",
+    "needs_more_work": "learning_change_needs_more_work",
 }
 # Using the personal model (L2c2): its comparison, trial, keep and undo, Export…, Delete version,
 # Advanced and Retrain without it. Every one of them is the person's own choice (D24).
@@ -503,6 +504,9 @@ def _changes() -> list[dict[str, Any]]:
             "agent_saved": meta.get("origin") == "agent_saved",
             "skill": _text(changes.skill_of(proposal), 200),
             "skill_changed": skill_changed,
+            # Too small a test to tell: the new chats like it kept back since (0: Test now would run the same tasks).
+            "new_chats": max(0, int(meta["new_chats"])) if state == "waiting_to_test" and isinstance(
+                meta.get("new_chats"), int) and (meta.get("test") or {}).get("verdict") == "too_few" else None,
         })
     return found[:50]
 
@@ -2457,6 +2461,8 @@ def _change_action(action: str, wire: dict[str, Any]) -> str:
         if action == "test_change":
             if changes.testing().running():
                 raise changes.ChangeError("running")
+            if not changes.retest_worth_it(changes.Tester(), changes.get(change_id)):
+                raise changes.ChangeError("needs_more_work")  # too small to tell, and nothing new like it since
             changes.test_again(change_id)
             changes.testing().start(change_id)
             return "Testing it now. It stops while you use Row-Bot and carries on later."

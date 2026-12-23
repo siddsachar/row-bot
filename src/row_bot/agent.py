@@ -1136,6 +1136,8 @@ def _friendly_api_error(exc_str: str, model_name: str | None = None) -> str:
         return f"⚠️ {exc_str}"
     if "grok's usage limit is reached" in s:
         return f"⚠️ {exc_str}"  # So does Grok's, with where to see when it resets.
+    if "your chatgpt plan" in s or "official chatgpt sign-in" in s or "use its plan in other apps" in s:
+        return f"⚠️ {exc_str}"  # And ChatGPT's official route (C1), with where to manage usage or what to use.
     from row_bot.providers.transports.local_silence import is_local_silence
 
     if is_local_silence(exc_str):

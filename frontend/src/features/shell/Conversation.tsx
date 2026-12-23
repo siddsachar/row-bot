@@ -135,6 +135,7 @@ import {
   profileChoices,
 } from './agent-profiles';
 import type { ProfileSummary } from '../settings/GoalProfileSettings';
+import { ChatGptPlanLine } from '../settings/ChatGptRoutes';
 import {
   ComposerAttachments,
   useAttachmentUploads,
@@ -5303,6 +5304,10 @@ export default function Conversation({
                 </div>
               </div>
             </div>
+            {/* OpenAI's official sign-in says, while a chat uses it, whose plan pays (C1). */}
+            {chatProvider === 'chatgpt_siwc' && (
+              <ChatGptPlanLine io={controller} />
+            )}
             <p id="message-composer-keys" className="visually-hidden">
               {touchFirst
                 ? 'Return adds a line; use Send to send.'

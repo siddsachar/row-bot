@@ -657,6 +657,7 @@ _PROVIDER_ICON_LABELS: dict[str, str] = {
     "local": "Local",
     "ollama": "Local",
     "openai": "OpenAI",
+    "chatgpt_siwc": "ChatGPT (official)",
     "claude_subscription": "Claude plan",
     "openrouter": "OpenRouter",
     "anthropic": "Anthropic",

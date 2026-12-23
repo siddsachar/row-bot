@@ -146,8 +146,9 @@ def _generation_folder(plugin_id: str, operation_id: str) -> str:
     Windows then refuses to start it. Both ids are saved with the environment, so the
     name needs no record of its own. It starts with a digit, which no plugin id does.
     """
-    digest = hashlib.sha256(f"{plugin_id}\0{operation_id}".encode()).digest()
-    return f"{int.from_bytes(digest[:8], 'big') % 10**12:012d}"
+    from row_bot.windows_start_paths import short_name
+
+    return short_name(plugin_id, operation_id)
 
 
 def _generation_owner(environment: pathlib.Path) -> tuple[str, str] | None:
