@@ -523,6 +523,8 @@ RUBRIC = (
     "OK. Don't describe what's fine."
 )
 _LABELLED = re.compile(r"(scene\s+\d+|\d+:\d{2})", re.IGNORECASE)
+_PICTURE_NUMBER = re.compile(r"^(?:tile|image|sheet|frame|picture)\s*#?\d+\s*[·:,–-]?\s*(?=scene\s+\d|\d+:\d{2})",
+                             re.IGNORECASE)
 
 
 def look(sheet: bytes, lines: list[str] | None = None) -> list[Finding]:
@@ -561,6 +563,7 @@ def _labelled(answer: str) -> list[Finding]:
     seen = []
     for raw in answer.splitlines():
         text = re.sub(r"^\s*(?:[-*•]|\d+[.)])\s*", "", raw).strip().strip("*")
+        text = _PICTURE_NUMBER.sub("", text)  # "tile 2 · 0:03.3: …", as qwen wrote it (23 Dec): the time is the label.
         if _LABELLED.match(text):
             seen.append(Finding(f"Check {text[0].lower()}{text[1:200]}", fix=False))
     return seen
@@ -593,7 +596,7 @@ MOTION_RUBRIC = (
     "4. Does anything warp or melt as it moves: hands, faces, objects?\n"
     "5. Are any words on screen too briefly to read?\n"
     "Reply with one line for each clear problem a viewer would notice, starting with the caption of the tile where it "
-    "shows, for example \"scene 2 · 0:04.5: the hand stutters\". At most 3 lines. If there's none, reply OK. Don't "
+    "shows, for example \"{example}: the hand stutters\". At most 3 lines. If there's none, reply OK. Don't "
     "describe what's fine."
 )
 
@@ -689,7 +692,7 @@ def motion_look(sheets: list[tuple[bytes, str]]) -> list[Finding]:
     service = get_vision_service()
     question = (f"Each image is a contact sheet of a {MOTION_SECONDS:g}-second stretch of a finished video at "
                 f"{MOTION_FPS:g} frames a second, its tiles in reading order, each captioned with its time.\n\n"
-                + MOTION_RUBRIC)
+                + MOTION_RUBRIC.format(example="scene 2 · 0:04.5" if sheets[0][1].startswith("scene") else "0:04.5"))
     try:
         answer = str(service.analyze_many(sheets, question) or "").strip()
     except Exception as error:  # A provider's own failure: the rest of the check still stands.

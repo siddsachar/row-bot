@@ -389,6 +389,15 @@ def test_what_the_vision_model_sees_moving_badly_is_worth_a_look_and_never_holds
         ("Check 0:00.6: the title shows too briefly to read", False)]
     assert video_check.checks(WIDE, FINE, found).passed
 
+    assert 'for example "scene 2 · 0:04.5: the hand stutters"' in question
+
+    # A video with no scenes: its tiles say only their time, and qwen numbered the tile first (23 Dec).
+    vision.moving = "tile 2 · 0:03.3: the grey square jumps from small to full size"
+    plain = [(b"sheet", "0:02–0:04, around a jump in the picture")]
+    assert [item.line for item in video_check.motion_look(plain)] == [
+        "Check 0:03.3: the grey square jumps from small to full size"]
+    assert 'for example "0:04.5: the hand stutters"' in vision.watched[-1][1]
+
     vision.moving = "OK."
     assert [item.line for item in video_check.motion_look(SHEETS)] == [
         "Motion: watched scene 1 · 0:00–0:02, scene 2 · 0:01.5–0:03 at 4 frames a second; nothing moved badly."]
