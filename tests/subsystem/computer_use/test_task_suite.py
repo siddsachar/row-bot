@@ -1425,9 +1425,12 @@ def test_a_closed_window_a_point_off_the_picture_and_another_chat_say_what_to_do
 
 
 @pytest.mark.parametrize(("system", "said"), [
-    ("Windows", "Windows didn't let Row-Bot bring Notepad to the front"),
-    ("Darwin", "Row-Bot couldn't bring Notepad to the front"),  # Never "Windows" on a Mac.
-    ("Linux", "Row-Bot couldn't bring Notepad to the front"),
+    # The window in front is named where Windows says which it is.
+    ("Windows", "Windows didn't let Row-Bot bring Notepad to the front, so nothing was done. Microsoft Edge "
+                '"HomeServe – Your cover" is in front.'),
+    ("Darwin", "Row-Bot couldn't bring Notepad to the front, so nothing was done."),  # Never "Windows" on a Mac.
+    ("Linux", "Row-Bot couldn't bring Notepad to the front, so nothing was done. Microsoft Edge \"HomeServe – Your "
+              'cover" is in front.'),
 ])
 def test_when_the_system_keeps_another_window_in_front_nothing_is_typed_or_clicked_and_it_says_why(
         turn, desktop, monkeypatch, system, said):
@@ -1437,7 +1440,7 @@ def test_when_the_system_keeps_another_window_in_front_nothing_is_typed_or_click
 
     assert turn.call("screenshot", app="Notepad").startswith("Took a screenshot.")  # The window's own picture.
     assert turn.call("click", x=20, y=100) == (
-        f"Error: {said}, so nothing was done.\n"
+        f"Error: {said}\n"
         "Fix: Row-Bot needs Notepad in front: ask the person to click its window once, or to leave the keyboard for a "
         "moment, then try again. If the screen is locked, unlock it.")
     assert desktop.inputs == [] and desktop.typed == []

@@ -1,0 +1,106 @@
+"""Windows of other apps that Row-Bot's own action opened, and the window Windows keeps in front (5.6, T3).
+
+A double click on budget-2027.xlsx, with no app set to open .xlsx, opened Windows' "Pick an app" (OpenWith.exe).
+Row-Bot said only that the file was still selected: it reported new windows of File Explorer's own process. Every
+raise of File Explorer was then refused (Pick an app was in front), the input went in behind it, and nothing said
+which window was in front. The new window is named now, so the model can choose it, and so is the window in front.
+"""
+
+from __future__ import annotations
+
+import math
+import platform
+
+import pytest
+
+from tests.fixtures.fake_desktop import FakeControl, FakeDesktop, FakeWindow
+from tests.subsystem.computer_use.conftest import Turn
+from tests.subsystem.computer_use.test_new_windows import controls
+
+pytestmark = [pytest.mark.subsystem]
+
+EXPLORER, PICK = 7101, 7202
+
+
+def pick_an_app(minimized: bool = False) -> FakeWindow:
+    return FakeWindow(pid=7201, window_id=PICK, process="OpenWith.exe", title="Pick an app",
+                      bounds=(600, 200, 500, 600), minimized=minimized,
+                      controls=[FakeControl("Button", "Excel", (20, 80, 300, 40)),
+                                FakeControl("Button", "Just once", (20, 520, 200, 40))])
+
+
+def explorer(opens: FakeWindow | None) -> FakeWindow:
+    def open_file(desk: FakeDesktop, _window: FakeWindow) -> None:
+        if opens is not None:
+            desk.open_window(opens)
+            if opens.minimized:  # Windows didn't let it come forward: it waits on the taskbar.
+                desk.front = EXPLORER
+            desk.foreground_lock = math.inf  # From now on Windows keeps the window in front where it is.
+
+    return FakeWindow(pid=7001, window_id=EXPLORER, process="explorer.exe", title="folder - File Explorer",
+                      bounds=(100, 100, 1000, 800),
+                      controls=[FakeControl("ListItem", "budget-2027.xlsx", (300, 180, 200, 24), on_click=open_file),
+                                FakeControl("ListItem", "notes.txt", (300, 210, 200, 24))])
+
+
+@pytest.fixture
+def in_explorer(turn: Turn, desktop: FakeDesktop, monkeypatch):
+    def start(opens: FakeWindow | None) -> str:
+        monkeypatch.setattr(platform, "system", lambda: "Windows")
+        desktop.apps.update({7001: "File Explorer", 7201: "Pick an app"})
+        desktop.windows.insert(0, explorer(opens))  # Over the other windows, in front.
+        desktop.front = EXPLORER
+        turn.mode = "full"
+        return turn.call("screenshot", app="File Explorer")
+
+    return start
+
+
+def test_a_window_of_another_app_the_action_opened_in_front_is_named_and_can_be_chosen(turn, desktop, in_explorer):
+    x, y = controls(in_explorer(pick_an_app()))["budget-2027.xlsx"]
+
+    opened = turn.call("double_click", x=x, y=y)
+
+    assert ('Double-clicked at 400,192 (budget-2027.xlsx). A new window opened in front: "Pick an app" (OpenWith). '
+            'Your next actions still go to File Explorer; to use it, call screenshot with app="Pick an app".') in opened
+    assert "budget-2027.xlsx" in controls(opened)  # The picture is still File Explorer's: the person allowed that.
+    assert "A new window" not in turn.call("screenshot")  # Said once.
+    chosen = turn.call("screenshot", app="Pick an app")
+    assert chosen.startswith("Took a screenshot.") and "Excel" in controls(chosen)
+
+
+def test_input_that_goes_in_behind_the_window_in_front_says_which_window_that_is(turn, desktop, in_explorer):
+    x, y = controls(in_explorer(pick_an_app()))["notes.txt"]
+    turn.call("double_click", **dict(zip("xy", controls(turn.call("screenshot"))["budget-2027.xlsx"])))
+
+    clicked = turn.call("click", x=x, y=y)
+
+    assert ('Clicked at 400,222 (notes.txt). "Pick an app" (OpenWith) is in front, so this went to File Explorer '
+            "behind it.") in clicked, clicked
+    assert desktop.inputs[-1]["delivery"] == "background" and desktop.front == PICK
+
+
+def test_a_refused_raise_names_the_window_in_front(turn, desktop, in_explorer):
+    x, y = controls(in_explorer(pick_an_app()))["notes.txt"]
+    turn.call("double_click", **dict(zip("xy", controls(turn.call("screenshot"))["budget-2027.xlsx"])))
+    sent = len(desktop.inputs)
+
+    dragged = turn.call("drag", x=x, y=y, to_x=x, to_y=y + 200)  # A drag never goes in behind.
+
+    assert dragged.startswith("Error: Windows didn't let Row-Bot bring File Explorer to the front, so nothing was "
+                              'done. "Pick an app" (OpenWith) is in front.\n'), dragged
+    assert len(desktop.inputs) == sent
+
+
+def test_a_window_of_another_app_that_opened_minimized_is_named_so(turn, desktop, in_explorer):
+    x, y = controls(in_explorer(pick_an_app(minimized=True)))["budget-2027.xlsx"]
+
+    opened = turn.call("double_click", x=x, y=y)
+
+    assert 'A new window opened minimized: "Pick an app" (OpenWith).' in opened, opened
+
+
+def test_nothing_is_said_when_no_window_of_another_app_opened(turn, desktop, in_explorer):
+    x, y = controls(in_explorer(None))["budget-2027.xlsx"]
+
+    assert turn.call("double_click", x=x, y=y).startswith("Double-clicked at 400,192 (budget-2027.xlsx).\nFile Explorer")

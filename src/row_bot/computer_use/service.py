@@ -1559,8 +1559,9 @@ class ComputerUseService:
                     return
                 except _KeptBehind:
                     pass
-        logger.info("Computer use: Windows kept the window behind another; nothing was done")
-        raise _no_foreground(window)
+        front = self._in_front_now(session)
+        logger.info("Computer use: Windows kept %s behind %s; nothing was done", window.shown, front or "another window")
+        raise _no_foreground(window, front)
 
     def _may_raise(self, session: _Session) -> bool:
         with self._lock:  # Not while a card or the person's own step waits: their hand is expected then.
@@ -2158,6 +2159,7 @@ class ComputerUseService:
         else:
             raise ComputerError(f'"{action}" isn\'t an action.', code="input", fix=f"Use one of: {', '.join(ACTIONS)}.")
 
+        done_behind = ""
         with self._acting:
             behind = False
             if not by_token:  # UI Automation needs no window in front, and raising one closes its open flyout.
@@ -2165,8 +2167,11 @@ class ComputerUseService:
                     session, window, shot, action, point, parsed_keys))
                 if behind:
                     arguments["delivery_mode"] = "background"
-                    logger.info("Computer use: Windows kept %s behind; the input goes in Cua's background "
-                                "delivery", window.shown)
+                    front = self._in_front_now(session)
+                    logger.info("Computer use: Windows kept %s behind %s; the input goes in Cua's background "
+                                "delivery", window.shown, front or "another window")
+                    if front:  # Its pictures never show the window in front.
+                        done_behind = f" {front} is in front, so this went to {window.shown} behind it."
             self._check_stop_shows(session)
             bar = self._bar(session)
             if point is not None:
@@ -2197,7 +2202,7 @@ class ComputerUseService:
                     if behind and response.is_error and _background_refused(response):
                         # Cua knows this window drops input sent behind (Chromium, a canvas); nothing was sent.
                         self._raise_after_a_pause(session, window)
-                        arguments["delivery_mode"] = "foreground"
+                        arguments["delivery_mode"], done_behind = "foreground", ""
                         response = self._call(session, tool, arguments)
                     if (parsed_keys is not None and not terminal and shot.scaling is not None and response.is_error
                             and _NO_SHORTCUT in response.text.casefold() and self._in_front(window)
@@ -2222,7 +2227,7 @@ class ComputerUseService:
                 went = _clicked_anyway(response)
                 refused = response.is_error and _refused_foreground(response) and not went
                 if refused and any(item.window_id == window.window_id for item in self.windows(session)):
-                    raise _no_foreground(window)
+                    raise _no_foreground(window, self._in_front_now(session))
                 if response.is_error and response.error_code == "screenshot_context_missing":
                     # Cua had no picture to map the point by and refused before any input. Its words name its own
                     # tools, which the model doesn't have.
@@ -2262,7 +2267,7 @@ class ComputerUseService:
         if action == "type" and after is not None and after.window.window_id == window.window_id:
             read, after = self._read_back(session, shot, after, text)
             done += read
-        return done + note, after
+        return done + done_behind + note, after
 
     def ids_now(self) -> "_Ids":
         """Where the model's ids come from now: the latest picture, and the find after it (a batch's steps keep it)."""
@@ -2823,10 +2828,11 @@ class ComputerUseService:
         picture is of it and later actions go to it. A window that closed after the action (Save, Close) is
         what the action did, not an error: Row-Bot goes on with the app's front window, or says none is open.
         A Store or Python app's windows share one process with other apps, so there only the window itself
-        counts.
+        counts. A window of another app that opened meanwhile is named, never pictured in its place (F2).
         """
 
         listed = self.windows(session)
+        others = self._others_opened(session, window, listed)
         same = [item for item in listed if item.pid == window.pid and not item.minimized
                 and (not window.hosted or item.window_id == window.window_id) or self._dialog_of(item, window)]
         new = [item for item in same if item.window_id not in session.seen]
@@ -2846,9 +2852,9 @@ class ComputerUseService:
             # Also when it is a tooltip (Paint's "Edit colours" shows one): its window isn't read in its place. Paint froze
             # for good both times that was done, 1.3 s and 5.5 s after the click (18 Dec).
             return (f' A new {(window if dialog else target).shown} window opened: "{_title_of(target)[:60]}". The '
-                    "picture is of it, and your next actions go to it."), shot
+                    "picture is of it, and your next actions go to it." + others), shot
         if any(item.window_id == window.window_id for item in listed):
-            return "", self._capture(session, window=window, listed=listed)
+            return others, self._capture(session, window=window, listed=listed)
         closed = f' The "{_title_of(window)[:60]}" window closed'
         # A file dialog of Edge's, or Windows' file picker, has a process of its own: what's left is the window it
         # belonged to.
@@ -2856,11 +2862,42 @@ class ComputerUseService:
                         and (item.app == window.app or _key(window.process) in _PICKER_HOSTS)]
         if same:
             shot = self._capture(session, window=same[0], listed=listed)
-            return f'{closed}; this is "{_title_of(same[0])[:60]}" now.', shot
+            return f'{closed}; this is "{_title_of(same[0])[:60]}" now.{others}', shot
         with self._lock:
             session.window = session.shot = None
             self._revision += 1
-        return f"{closed}; no {window.shown} window is open now.", None
+        return f"{closed}; no {window.shown} window is open now.{others}", None
+
+    def _others_opened(self, session: _Session, window: Window, listed: list[Window]) -> str:
+        """Windows: a window of another app that opened since the last picture, in words ("" for none). Windows'
+        "Pick an app" opens so after a double click on a file no app is set to open (T3): the model never knew,
+        and its input went in behind it. Named, so the model can choose it; it isn't pictured in the app's place."""
+
+        if platform.system() == "Darwin":
+            return ""
+        front = self._real_input.foreground()
+        for item in listed:
+            if (item.window_id in session.seen or item.pid == window.pid or self._dialog_of(item, window)
+                    or policy.unusable_app(item.app, item.title, ours=item.pid not in self._other_instances())):
+                continue
+            where = (" in front" if front is not None and front[0] == item.window_id
+                     else " minimized" if item.minimized else "")
+            logger.info("Computer use: a %s window opened%s after the action in %s", item.shown, where, window.shown)
+            return (f" A new window opened{where}: {_named_window(item)}. Your next actions still go to "
+                    f'{window.shown}; to use it, call screenshot with app="{item.shown}".')
+        return ""
+
+    def _in_front_now(self, session: _Session) -> str:
+        """The window in front, as the model knows it ("Pick an app", 'File Explorer "folder"'), or "" when it
+        isn't one Row-Bot lists."""
+
+        front = self._real_input.foreground() if platform.system() != "Darwin" else None
+        if front is None:
+            return ""
+        if front[1] == os.getpid():
+            return "Row-Bot"
+        item = next((item for item in self.windows(session) if item.window_id == front[0]), None)
+        return _named_window(item) if item is not None else ""
 
     def show(self, shape: str, *, x: float | None = None, y: float | None = None, to_x: float | None = None,
              to_y: float | None = None, text: str = "") -> tuple[str, Shot | None]:
@@ -3120,6 +3157,18 @@ def _title_of(window: Window) -> str:
     return window.title
 
 
+def _named_window(window: Window) -> str:
+    """A window as the model knows it: 'File Explorer "folder"', or '"Pick an app" (OpenWith)' when its title is
+    the app's name, with the program that shows it."""
+
+    title = _title_of(window)[:60]
+    if title and _key(title) != _key(window.shown):
+        return f'{window.shown} "{title}"'
+    program = re.sub(r"\.(?:exe|app)$", "", window.process, flags=re.IGNORECASE)
+    shown = f'"{window.shown}"'
+    return f"{shown} ({program})" if program and not window.hosted and _key(program) != _key(window.shown) else shown
+
+
 class _KeptBehind(Exception):
     """Windows didn't let Cua bring the window to the front for input."""
 
@@ -3224,11 +3273,11 @@ def _clicked_anyway(response: CuaResponse) -> bool:
     return response.is_error and "after the click" in response.text and _refused_foreground(response)
 
 
-def _no_foreground(window: Window) -> ComputerError:
+def _no_foreground(window: Window, front: str = "") -> ComputerError:
     # Named only where it is that system's doing; never "Windows" on a Mac.
     said = (f"Windows didn't let Row-Bot bring {window.shown} to the front" if platform.system() == "Windows"
             else f"Row-Bot couldn't bring {window.shown} to the front")
-    return ComputerError(f"{said}, so nothing was done.",
+    return ComputerError(f"{said}, so nothing was done." + (f" {front} is in front." if front else ""),
                          code="foreground",
                          fix=f"Row-Bot needs {window.shown} in front: ask the person to click its window once, or "
                              "to leave the keyboard for a moment, then try again. If the screen is locked, unlock it.")

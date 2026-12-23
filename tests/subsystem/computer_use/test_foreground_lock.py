@@ -22,7 +22,8 @@ pytestmark = [pytest.mark.subsystem]
 
 NOTEPAD, CALCULATOR = 701, 801
 POINT = {"x": 20, "y": 100}  # Notepad's text, where no other window is.
-REFUSED = ("Error: Windows didn't let Row-Bot bring Notepad to the front, so nothing was done.\n"
+REFUSED = ("Error: Windows didn't let Row-Bot bring Notepad to the front, so nothing was done. \"Calculator\" is in "
+           "front.\n"
            "Fix: Row-Bot needs Notepad in front: ask the person to click its window once, or to leave the keyboard "
            "for a moment, then try again. If the screen is locked, unlock it.")
 
