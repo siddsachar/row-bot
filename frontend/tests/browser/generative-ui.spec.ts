@@ -304,6 +304,38 @@ test('a reply draws an interface the person edits and presses', async ({
   await expect(board).toHaveCount(0);
 });
 
+test('a drawing that looks like a payment approval says it is only the model’s (5.6)', async ({
+  page,
+}, info) => {
+  test.skip(
+    info.project.name !== 'chromium-desktop',
+    'One focused Chromium pass',
+  );
+  await newConversation(page);
+  await composer(page).fill('genui lookalike fixture');
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  const log = page.getByRole('log', { name: 'Conversation' });
+  const drawn = log.getByRole('region', { name: 'Approve payment' });
+  await expect(drawn.getByRole('button', { name: 'Approve' })).toBeVisible();
+  await settled(page);
+  await dismissNotices(page);
+  const note = drawn.getByRole('note');
+  await expect(note).toHaveText(
+    'Drawn by the model in its reply. Payments are approved only on Row-Bot’s own card.',
+  );
+  await screens(page, info, 'genui-not-approval', () => drawn);
+
+  // An ordinary drawing with prices and a button carries no such line.
+  await newConversation(page);
+  await composer(page).fill('genui trip fixture');
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  const trip = log.getByRole('region', { name: 'Lisbon trip' });
+  await expect(
+    trip.getByRole('heading', { name: 'Lisbon · 12–15 March' }),
+  ).toBeVisible();
+  await expect(trip.getByRole('note')).toHaveCount(0);
+});
+
 test('a drawn reply shows its JSON on a tap, and its drawing again (F22)', async ({
   page,
 }, info) => {
