@@ -399,6 +399,7 @@ def test_inspector_says_when_the_sandbox_network_is_off_for_now(domain, tmp_path
     note = "The sandbox's network is off for now. Docker didn't answer. Row-Bot tries again with the next command."
     monkeypatch.setattr(sandbox_runtime, "network_problem", lambda workspace_id: note)
     monkeypatch.setattr(inspector_snapshot, "get_snapshot", lambda *_: SimpleNamespace(
+        workspace_id=choice.resource_id, changes_seen=0,
         version=1, error="", git_summary={"is_git": False}, diff_stats=review.DiffStats(0, 0, 0),
         changed_files=[], todos=[], project_notes=(), command_specs=[]))
     monkeypatch.setattr(inspector_snapshot, "get_snapshot_refresh_error", lambda *_: "")
