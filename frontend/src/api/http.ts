@@ -2364,6 +2364,7 @@ export class HttpTransport implements ClientTransport {
     text: string,
     conversation?: string,
     cursor?: string,
+    project?: string,
     signal?: AbortSignal,
   ) {
     return wire.searchLibrary(
@@ -2372,6 +2373,7 @@ export class HttpTransport implements ClientTransport {
       text,
       conversation,
       cursor,
+      project || undefined,
       signal,
     );
   }

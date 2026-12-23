@@ -366,6 +366,7 @@ it('searches titles and messages from the one field and groups hits by conversat
     'needle',
     undefined,
     undefined,
+    '',
     expect.any(AbortSignal),
   );
   expect(within(results).getAllByText('Sample conversation 2')).toHaveLength(1);
@@ -381,6 +382,105 @@ it('searches titles and messages from the one field and groups hits by conversat
       name: 'Select Sample conversation 2',
     }),
   ).toBeVisible();
+});
+
+it('keeps to one project: lists its chats, names the project of the others, and searches only in it (5.6 P6)', async () => {
+  const user = userEvent.setup();
+  const transport = new FixtureTransport({ conversationCount: 3 });
+  const project = (id: string, name: string) => ({
+    id,
+    name,
+    icon: 'pen',
+    colour: 'green' as const,
+    description: '',
+    instructions: '',
+    defaults: {},
+    revision: '1',
+    created_at: '2026-12-01T09:00:00',
+    updated_at: '2026-12-01T09:00:00',
+    archived: false,
+    chat_count: 0,
+    last_used_at: '2026-12-01T09:00:00',
+  });
+  transport.projectsData.push(
+    project('p-garden', 'Garden'),
+    project('p-writing', 'Writing'),
+  );
+  const [first, second, third] = transport.conversations;
+  first.project_id = 'p-garden';
+  second.project_id = 'p-writing';
+  const search = vi.fn().mockResolvedValue({
+    items: [],
+    has_more: false,
+    next_cursor: null,
+    revision: 'library-1',
+    scanned_messages: 0,
+  });
+  Object.assign(transport, { search });
+  const controller = new ClientController(transport, () => 1);
+  clients.push(controller);
+  await controller.start();
+  render(
+    <MemoryRouter initialEntries={['/library?project=p-garden']}>
+      <RuntimeContext.Provider
+        value={{ controller, platform: createFakePlatform() }}
+      >
+        <OverlayProvider>
+          <ConversationLibrary />
+        </OverlayProvider>
+      </RuntimeContext.Provider>
+    </MemoryRouter>,
+  );
+  const rows = () =>
+    screen
+      .getAllByRole('checkbox', { name: /^Select (?!all)/ })
+      .map((box) => box.getAttribute('aria-label'));
+  await screen.findByRole('checkbox', { name: `Select ${first.title}` });
+  expect(rows()).toEqual([`Select ${first.title}`]);
+  const picker = screen.getByRole('combobox', { name: 'Project' });
+  expect(picker).toHaveValue('p-garden');
+  // In Garden's own list its chats need no label saying so.
+  expect(
+    screen.getByRole('link', { name: new RegExp(`^${first.title}`) }),
+  ).not.toHaveAccessibleName(/in Garden/);
+
+  await user.selectOptions(picker, '');
+  await waitFor(() => expect(rows()).toHaveLength(3));
+  expect(
+    screen.getByRole('link', { name: new RegExp(`^${second.title}`) }),
+  ).toHaveAccessibleName(new RegExp(`^${second.title}, in Writing`));
+  expect(
+    screen.getByRole('link', { name: new RegExp(`^${third.title}`) }),
+  ).not.toHaveAccessibleName(/, in /);
+
+  await user.selectOptions(picker, 'none');
+  await waitFor(() => expect(rows()).toEqual([`Select ${third.title}`]));
+
+  await user.selectOptions(picker, 'p-writing');
+  await user.type(
+    screen.getByRole('searchbox', { name: 'Search Writing' }),
+    'needle',
+  );
+  await waitFor(() =>
+    expect(search).toHaveBeenCalledWith(
+      'needle',
+      undefined,
+      undefined,
+      'p-writing',
+      expect.any(AbortSignal),
+    ),
+  );
+  // Another project searches again for the same words.
+  await user.selectOptions(picker, 'p-garden');
+  await waitFor(() =>
+    expect(search).toHaveBeenLastCalledWith(
+      'needle',
+      undefined,
+      undefined,
+      'p-garden',
+      expect.any(AbortSignal),
+    ),
+  );
 });
 
 it('opens an exact older deletion target on its library page for review', async () => {

@@ -845,6 +845,8 @@ export interface ClientTransport {
     query: string,
     conversation?: string,
     cursor?: string,
+    /** One project's chats; `none`: chats in no project (5.6 P6). */
+    project?: string,
     signal?: AbortSignal,
   ): Promise<Wire.SearchPage>;
   openConversation?(

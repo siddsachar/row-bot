@@ -2268,6 +2268,29 @@
   font-size: var(--text-12);
   font-variant-numeric: tabular-nums;
 }
+/* The project a chat is in (5.6 P6), left out while the list shows only that project. */
+.library-row-project {
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 6px;
+  max-width: 30%;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: var(--text-12);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.library-toolbar > .select.library-project {
+  flex: 0 1 auto;
+  width: auto;
+  min-width: 0;
+  max-width: 200px;
+  min-height: 32px;
+  padding-block: 4px;
+  font-size: var(--text-13);
+}
 .library-pages {
   display: flex;
   align-items: center;
