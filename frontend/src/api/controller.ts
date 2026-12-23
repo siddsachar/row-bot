@@ -2509,6 +2509,7 @@ export class ClientController {
     query: string,
     conversation?: string,
     cursor?: string,
+    project?: string,
   ): Promise<void> {
     const ticket = ++this.searchNumber,
       authentication = this.authenticationNumber;
@@ -2523,6 +2524,7 @@ export class ClientController {
           query,
           conversation,
           cursor,
+          project,
           this.lifetime.signal,
         ),
       );
@@ -2562,6 +2564,7 @@ export class ClientController {
             query,
             undefined,
             found.next_cursor!,
+            undefined,
             this.lifetime.signal,
           ),
         );

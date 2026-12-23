@@ -266,6 +266,17 @@ def test_a_silent_video_of_two_pictures_keeps_their_colours_and_passes_its_check
     from row_bot.application.attachments import read_attachment, register_attachment
 
     monkeypatch.setattr("row_bot.video_check.look", lambda *_args, **_options: [])
+    watched = []
+
+    class _Seeing:
+        def cannot_see(self, chat_model=None) -> str:
+            return ""
+
+        def analyze_many(self, images, question, **_options) -> str:
+            watched.append(images)
+            return "OK"
+
+    monkeypatch.setattr("row_bot.vision_runtime.get_vision_service", _Seeing)
     chat = threads.create_thread("Slides", seed_default_skills=False)
     colours = {"red.png": (180, 40, 40), "blue.png": (40, 60, 180)}
     for name, colour in colours.items():
@@ -289,3 +300,5 @@ def test_a_silent_video_of_two_pictures_keeps_their_colours_and_passes_its_check
         shown = picture.getpixel((picture.width // 2, picture.height // 2))
         assert all(abs(a - b) <= 6 for a, b in zip(shown, colour)), (shown, colour)
     assert edit.checks_passed and "Sound: none, as asked." in edit.checks, edit.checks
+    assert watched == [] and not any(line.startswith("Motion") for line in edit.checks), \
+        "two still pictures don't move: no stretch of them is watched moving"

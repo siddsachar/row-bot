@@ -1195,7 +1195,7 @@ def run_workspace_shell_command(
     """
     from row_bot.data_paths import is_private_data_path
     from row_bot.tools.command_paths import Reach
-    from row_bot.tools.shell_tool import private_data_reach, private_data_refusal
+    from row_bot.tools.shell_tool import outside_workspace_reach, private_data_reach, private_data_refusal
 
     root = pathlib.Path(workspace_path).expanduser().resolve()
     if not root.exists() or not root.is_dir():
@@ -1222,7 +1222,8 @@ def run_workspace_shell_command(
         if reach is Reach.YES and (refused := private_data_refusal()):
             return CommandResult(command=command, cwd=str(root), returncode=None, stderr=refused,
                                  decision=ApprovalDecision("block", refused))
-        if reach is not Reach.NO and action == "run_safe_command":
+        # A read outside the code folder asks, as the file tools do (5.6 run_cmd); in the container it can't reach.
+        if action == "run_safe_command" and (reach is not Reach.NO or outside_workspace_reach(command, root, root)):
             action = "run_command"
     decision = decide_action(approval_mode, action)  # type: ignore[arg-type]
     decision = _apply_docker_network_policy(workspace, action, decision)
