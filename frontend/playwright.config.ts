@@ -183,6 +183,7 @@ export default defineConfig({
   expect: { timeout: 10_000 },
   reporter: [
     ['list'],
+    ['./tests/browser/started-reporter.ts'],
     ['json', { outputFile: path.join(evidence, 'playwright-results.json') }],
   ],
   use: {

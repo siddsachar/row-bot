@@ -148,3 +148,17 @@ def test_browser_evidence_is_kept_when_a_run_fails_or_is_cancelled_at_its_limit(
 
     assert len(uploads) == 3
     assert all(step["if"] == "failure() || cancelled()" for step in uploads)
+
+
+def test_a_browser_smoke_shard_stops_itself_inside_its_steps_limits() -> None:
+    """A slow mirror took 16 minutes of a shard's 30, and the tests then ran silently into the job's limit: a
+    cancelled job says nothing. The run's own limit comes first, so it ends saying which tests were running."""
+    job = _load(Path(".github/workflows/ci.yml"))["jobs"]["browser-smoke"]
+    steps = {step.get("name"): step for step in job["steps"]}
+    install = steps["Install Chromium and its system libraries"]
+    smoke = steps["Browser smoke set (Chromium desktop, one shard)"]
+
+    minutes = {name: int(step["timeout-minutes"]) for name, step in (("install", install), ("smoke", smoke), ("job", job))}
+
+    assert int(smoke["env"]["ROW_BOT_BROWSER_TIMEOUT"]) < minutes["smoke"] * 60
+    assert minutes["install"] + minutes["smoke"] < minutes["job"]

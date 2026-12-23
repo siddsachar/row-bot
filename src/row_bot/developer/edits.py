@@ -638,7 +638,7 @@ def _apply_reviewed_patch(*, workspace_id, thread_id, patch, approval_mode, summ
             before_text=publication.before_text)
     validate()
     change = change_ledger.record_change_set(workspace_id=workspace_id, thread_id=thread_id,
-        summary=summary or "Import sandbox changes", files=[files[path] for path in captured], command_id=command_id,
+        summary=summary or "Import container changes", files=[files[path] for path in captured], command_id=command_id,
         guarded_import={"kind": "workspace.import.v1", "command_id": command_id,
             "files": progress["files"],
             "parents": {path: captured[path]["parent_identity"] for path in captured},

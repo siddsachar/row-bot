@@ -1743,6 +1743,8 @@ class TaskSummary(WireModel):
     next_run: str | None = Field(default=None, max_length=80)
     # "failures": Row-Bot switched it off after failed runs in a row (D5).
     disabled_reason: Literal["", "failures"] = ""
+    # The project its runs land in (5.6 P7), by name; "" for none.
+    project_name: str = Field(default="", max_length=256)
 
 
 class TaskSummaryPage(WireModel):
@@ -2521,6 +2523,8 @@ class SystemDiagnosisCheck(WireModel):
     stale: bool
     # A warning or an error carries its one fix (Phase 18).
     fix: ProblemFix | None = None
+    # Where its setting is in Settings: its row when known, else its page (None: it has none).
+    settings_href: str | None = Field(default=None, max_length=256)
 
 
 class SystemDiagnosis(WireModel):
@@ -10117,7 +10121,7 @@ class SettingChange(WireModel):
 
     label: str = Field(min_length=1, max_length=120)
     where: str = Field(default="", max_length=200)
-    # The row in the app ("/settings/preferences#dream-cycle"); "" when it has no row (a chat's own model).
+    # The row in the app ("/settings/knowledge#dream-cycle"); "" when it has no row (a chat's own model).
     href: str = Field(default="", max_length=200, pattern=r"^(/settings/[A-Za-z0-9/?=&#._:-]{0,189})?$")
     before: str = Field(default="", max_length=240)
     after: str = Field(min_length=1, max_length=240)
@@ -11310,6 +11314,13 @@ class LinkedFrom(WireModel):
     kind: Literal["message", "reply"] = "message"
 
 
+class FromEditor(WireModel):
+    """The editor the person typed a message in (``row-bot mcp``, E4)."""
+
+    id: str = Field(pattern=r"^[a-z][a-z0-9-]{0,31}$")
+    name: str = Field(min_length=1, max_length=64)
+
+
 class HeldMessage(WireModel):
     """A message another conversation left for a workflow's next run, shown under that run's line."""
 
@@ -11387,6 +11398,8 @@ class TranscriptRow(WireModel):
     mid_turn: bool = False
     # A message from another conversation (5.3.1 C, note "linked"): where it came from.
     linked_from: LinkedFrom | None = None
+    # The person's message typed in an editor (E4): which one ("From Claude Code").
+    from_editor: FromEditor | None = None
     # A workflow run's line (note "continuation"): the messages other conversations left for that run.
     held: list[HeldMessage] = Field(default_factory=list, max_length=10)
     # The person's message had a pasted key or sign-in code removed (V17): the chat says so under it.
@@ -12917,6 +12930,8 @@ class PlanStep(WireModel):
     review: PlanReview | None = None
     # A failed connection: what its program last wrote, secrets masked (F22).
     log: list[str] = Field(default_factory=list, max_length=40)
+    # A key typed here goes to a plain http:// address beyond this computer and its network, unencrypted.
+    plain_http: bool = False
 
 
 class PlanConsent(WireModel):
@@ -13002,6 +13017,8 @@ class IntegrationAbout(WireModel):
     ways: list[IntegrationWay] = Field(default_factory=list, max_length=24)
     # Its declared settings and keys as they are now (a key only as saved or not), changed through a `settings` plan.
     settings: list[PlanInput] = Field(default_factory=list, max_length=32)
+    # A key among its settings goes to a plain http:// address beyond this computer and its network, unencrypted.
+    plain_http: bool = False
     # An app that shows views in chat (MCP Apps): whether they show for it, and whether views are on at all.
     views: AppViewsAbout | None = None
 
