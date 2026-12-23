@@ -1337,8 +1337,6 @@ it('offers Astra on the ChatGPT plan with no price in dollars (W8)', async () =>
     name: 'Watch videos with',
   });
   expect(choice).toHaveTextContent('GPT-6.3 Astra (ChatGPT plan)');
-  expect(
-    screen.getByText('Uses your ChatGPT plan; no charge.'),
-  ).toBeVisible();
+  expect(screen.getByText('Uses your ChatGPT plan; no charge.')).toBeVisible();
   expect(choice.closest('.settings-row')).not.toHaveTextContent(/\$/);
 });

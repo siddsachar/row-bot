@@ -1489,6 +1489,8 @@ it('says a watch on the ChatGPT plan used the plan, and a link with no usage cos
   const [plan, link] = screen
     .getAllByText('Watched a video')
     .map((verb) => verb.closest('li')!);
-  expect(within(plan).getByText('Astra · uses your ChatGPT plan')).toBeVisible();
+  expect(
+    within(plan).getByText('Astra · uses your ChatGPT plan'),
+  ).toBeVisible();
   expect(within(link).getByText('Gemini · at least $0.001')).toBeVisible();
 });
