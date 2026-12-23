@@ -51,6 +51,12 @@ const pendingKey = 'row-bot:migration:pending:v1';
 // are still here when they come back to Settings › Data (until the next scan).
 const replacedKey = 'row-bot:migration:replaced:v1';
 
+// Where a key or an archive copy is kept is a path (api_keys.json#NAME,
+// migration-reports/...): the row's tooltip, not part of its words.
+function placeIsTooltip(category: string): boolean {
+  return category === 'api_keys' || category === 'archive';
+}
+
 function savedCommand(): MigrationApplyCommand | null {
   try {
     const raw = sessionStorage.getItem(pendingKey);
@@ -589,7 +595,7 @@ export function MigrationControls({
                   <strong>{item.label}</strong>
                   <small
                     title={
-                      item.category === 'api_keys'
+                      placeIsTooltip(item.category)
                         ? item.target || undefined
                         : undefined
                     }
@@ -601,7 +607,7 @@ export function MigrationControls({
                     {item.status === 'archive_only'
                       ? ''
                       : ` · ${humanizeToken(item.status).toLowerCase()}`}
-                    {item.target && item.category !== 'api_keys'
+                    {item.target && !placeIsTooltip(item.category)
                       ? ` · ${item.target}`
                       : ''}
                     {item.reason ? ` · ${item.reason}` : ''}

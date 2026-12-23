@@ -111,7 +111,9 @@ for (const appearance of ['light', 'dark'] as const) {
       preview
         .locator('.migration-item', { hasText: 'Archive: logs' })
         .locator('small'),
-    ).toHaveText(/^Archive · The import's report/);
+    ).toHaveText(
+      "Archive · Not imported. Tick this to copy it into the import's report, with keys and tokens hidden.",
+    );
     await shoot(page, info, 'a-preview-keys', appearance);
 
     await preview.getByRole('button', { name: 'Clear all' }).click();

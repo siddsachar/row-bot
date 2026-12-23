@@ -624,6 +624,10 @@ it('an archive row ticked is sent to be copied into the report, and the confirm 
   const archive = await screen.findByLabelText(/Old sessions/);
   expect(archive).toBeEnabled();
   expect(archive).not.toBeChecked();
+  // Where the copy goes is a path: the row's tooltip, not its words.
+  const meta = archive.closest('label')!.querySelector('small')!;
+  expect(meta).toHaveTextContent(/^Archive$/);
+  expect(meta).toHaveAttribute('title', 'migration-reports/sessions');
   fireEvent.click(archive);
   expect(screen.getByText(/2 selected/)).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'Apply selected items' }));
