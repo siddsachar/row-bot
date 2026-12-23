@@ -189,3 +189,18 @@ def test_deleting_a_project_makes_its_memories_general_once_undo_ends(world):
 
     assert "chat_project_id" not in _props(kg.get_entity(learned["id"]))
     assert kg.get_entity(learned["id"])["description"] == "Maya edits the novel."
+
+
+def test_moving_a_chat_changes_where_its_next_memories_go_not_its_earlier_ones(world, monkeypatch,
+                                                                               reload_for_data_dir):
+    (memory_tool,) = reload_for_data_dir(None, "row_bot.tools.memory_tool")
+    import row_bot.tool_outputs as tool_outputs
+
+    monkeypatch.setattr(tool_outputs, "current_thread_id", lambda: world["in_writing"])
+    memory_tool._save_memory("person", "Editor Maya", "Maya edits the novel.")
+    world["chat_projects"].move_conversations([world["in_writing"]], world["client"])
+    memory_tool._save_memory("person", "Client contact Raj", "Raj at Acme signs off every invoice.")
+
+    kg = world["kg"]
+    assert _props(kg.find_by_subject(None, "Editor Maya")).get("chat_project_id") == world["writing"]
+    assert _props(kg.find_by_subject(None, "Client contact Raj")).get("chat_project_id") == world["client"]
