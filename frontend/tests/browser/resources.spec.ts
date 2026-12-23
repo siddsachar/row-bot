@@ -227,8 +227,9 @@ for (const [mode, label] of [
       .fill(`phase4-${mode}-${conversation}`);
     await page.keyboard.press('Escape');
     await expect(setup).toHaveCount(0);
+    // Focus returns to the + that opened it.
     await expect(
-      page.getByRole('button', { name: 'Add resource', exact: true }),
+      page.getByRole('button', { name: 'Add files and more', exact: true }),
     ).toBeFocused();
     expect(
       (await conversationState(page, conversation)).conversation
