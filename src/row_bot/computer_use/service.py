@@ -1185,8 +1185,11 @@ class ComputerUseService:
             risks=(consequence.risk,),
             blocked_message=(f"BLOCKED: {consequence.question()[:-1]} needs approval, and this chat is on "
                              "Block. Ask the person to do it themselves, or to change the approval level."),
+            # The card's own question goes with the No: the model and the person reading the chat see what
+            # was asked, and a card that asked the wrong thing shows.
             cancelled_message=(SAID_NO_TO_PAYING if consequence.moves_money
-                               else f"The person said no; Row-Bot didn't {consequence.doing}."),
+                               else f'The person said no to "{consequence.question()}"; Row-Bot didn\'t '
+                                    f"{consequence.doing}."),
             mark=point,
             # Money is the person's own at every level, bound to exactly this click (PAY0).
             payment=call_binding("computer", {**payload["args"], "doing": consequence.doing})
