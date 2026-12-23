@@ -765,13 +765,15 @@ class ComputerUseService:
         self._show(session)
         return True
 
-    def settle(self, *, refresh: bool) -> tuple[float, Shot | None, bool]:
+    def settle(self, *, refresh: bool) -> tuple[float, Shot | None, bool, str]:
         """Before an action: wait while the person uses the computer, then go on by itself.
 
         Returns the seconds Row-Bot was paused since it last said so, a fresh picture of its window when the
         person used the computer since Row-Bot's last picture and *refresh* asks for one (an action aimed at the
-        old picture mustn't land on whatever is there now), and whether the person is still using it after
-        ``LONGEST_PAUSE_SECONDS``.
+        old picture mustn't land on whatever is there now), whether the person is still using it after
+        ``LONGEST_PAUSE_SECONDS``, and what changed among the app's windows meanwhile ("" for nothing): a menu
+        the person's click closed leaves its app's window, as after an action (T21: "The File Explorer window
+        ("PopupHost") closed", the pause and the picture lost).
         """
 
         session = self._current()
@@ -784,7 +786,7 @@ class ComputerUseService:
                     now = self._clock()
                     paused = session.paused_seconds + now - (session.paused_since or now)
                     session.paused_seconds, session.paused_since = 0.0, now
-                return paused, None, True
+                return paused, None, True, ""
             if self._wait(0.1):
                 raise concurrent.futures.CancelledError("Computer use stopped")
             self._check_cancelled()
@@ -792,13 +794,18 @@ class ComputerUseService:
             paused, session.paused_seconds = session.paused_seconds, 0.0
             moved = session.moved
         if not (refresh and moved and session.window is not None):
-            return paused, None, False
+            return paused, None, False, ""
         window = self._require_window(session)
         with self._acting:
-            self._front(session, window, strict=False)
-            shot = self._capture(session)
+            if platform.system() == "Darwin" or not self._real_input.is_popup(window.window_id):
+                try:  # Never a menu's owner just for a picture: raising it closes the menu.
+                    self._front(session, window, strict=False)
+                except ComputerError as error:
+                    if error.code != "no_window":
+                        raise  # Closed meanwhile: _after says what is left, after the pause.
+            note, shot = self._after(session, window)
         self._arm(session)
-        return paused, shot, False
+        return paused, shot, False, note.strip()
 
     def started(self, app: str) -> bool:
         """Row-Bot itself started *app* in this run (it wasn't open when open_app was called)."""

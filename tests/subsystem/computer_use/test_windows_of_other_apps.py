@@ -13,7 +13,7 @@ import platform
 
 import pytest
 
-from tests.fixtures.fake_desktop import FakeControl, FakeDesktop, FakeWindow
+from tests.fixtures.fake_desktop import FakeBar, FakeControl, FakeDesktop, FakeWindow
 from tests.subsystem.computer_use.conftest import Turn
 from tests.subsystem.computer_use.test_new_windows import controls
 
@@ -190,3 +190,41 @@ def test_a_menu_strip_named_by_its_title_is_chosen_and_kept_while_row_bot_works_
     assert "Delete" in controls(turn.call("screenshot", app="PopupHost"))
 
     assert "Delete" in controls(turn.call("screenshot", app="File Explorer"))  # Row-Bot works in it: it stays.
+
+
+# ── After the person's pause, a menu they closed leaves its app's window ─────
+
+
+@pytest.fixture
+def in_the_menu(turn: Turn, desktop: FakeDesktop, strip_over_explorer) -> str:
+    """Row-Bot works in File Explorer's right-click menu; then the person takes the mouse."""
+
+    menu = turn.call("screenshot", app="PopupHost")
+    assert "Delete" in controls(menu)
+    FakeBar.instances[0].person_moves_the_mouse()
+    return menu
+
+
+def test_a_menu_the_person_closed_during_a_pause_leaves_the_apps_window_and_the_pause_is_still_said(
+        turn, desktop, in_the_menu):
+    desktop.close_window(7103)  # Their click elsewhere closed it.
+    sent = len(desktop.inputs)
+
+    said = turn.call("click", **dict(zip("xy", controls(in_the_menu)["Cut"])))
+
+    assert said.startswith('Paused 2 s while the person used the computer. Nothing was done for this call. The '
+                           '"PopupHost" window closed; this is "folder" now. Take your next step from this picture, '
+                           "not from your last one.\nFile Explorer"), said
+    assert "budget-2027.xlsx" in controls(said) and len(desktop.inputs) == sent
+
+
+def test_a_menu_still_open_after_a_pause_is_pictured_without_raising_its_owner(turn, desktop, in_the_menu):
+    desktop.front = 701  # Notepad is in front now; File Explorer's menu is still listed (T21's step 12).
+    start = len(desktop.calls)
+
+    said = turn.call("click", **dict(zip("xy", controls(in_the_menu)["Cut"])))
+
+    assert said.startswith("Paused 2 s while the person used the computer. Nothing was done for this call; this is "
+                           "the window now"), said
+    assert "Delete" in controls(said)
+    assert [name for name, _args in desktop.calls[start:] if name == "bring_to_front"] == []

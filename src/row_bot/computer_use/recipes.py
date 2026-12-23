@@ -54,8 +54,8 @@ class _Steps:
     def do(self, action: str, **arguments: Any) -> Any:
         number = len(self.lines) + 1
         if number > 1:
-            paused, fresh, still = self.service.settle(refresh=True)
-            if still or fresh is not None or paused > 0:
+            paused, fresh, still, changed = self.service.settle(refresh=True)
+            if still or fresh is not None or paused > 0 or changed:
                 self.stop(f"Step {number} wasn't done: the person used the computer, so the recipe stopped there. "
                           "This is the window now: take your next step from it.",
                           fresh if fresh is not None else self.service.latest())

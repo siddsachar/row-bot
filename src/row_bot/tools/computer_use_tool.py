@@ -277,17 +277,23 @@ def computer(
             # A mark in the window it already works in sends no input: it waits for nobody, and finds its place itself.
             marks = action == "show" and (not app or service.working_in(str(app)))
             with timing.phase("person"):
-                paused, fresh, still = (0.0, None, False) if marks else service.settle(refresh=action in _AIMED)
+                paused, fresh, still, changed = ((0.0, None, False, "") if marks
+                                                 else service.settle(refresh=action in _AIMED))
             lead = _paused_words(paused)
             if still:
                 step.outcome = "person_busy"
                 service.refused(thread_id, generation_id, action, None)
                 return (f"{lead}They are still using it, so nothing was done for this call. Call computer again to go "
                         "on once they stop.")
-            if fresh is not None:
+            if fresh is not None or changed:
                 step.outcome = "refreshed"
                 service.refused(thread_id, generation_id, action, None)
                 said = lead or "The person used the computer since your last picture. "
+                if fresh is None:  # The app's last window closed meanwhile.
+                    return f"{said}Nothing was done for this call. {changed}"
+                if changed:  # A menu they closed, a window they opened.
+                    return _result(f"{said}Nothing was done for this call. {changed} Take your next step from this "
+                                   "picture, not from your last one.", fresh, thread_id)
                 return _result(said + "Nothing was done for this call; this is the window now: take your next step "
                                "from it, not from your last picture.", fresh, thread_id)
             if action == "list_apps":
@@ -444,10 +450,10 @@ def _run_steps(service: Any, plans: list[dict[str, Any]], thread_id: str) -> tup
     for number, arguments in enumerate(plans, 1):
         if number > 1:
             with timing.phase("person"):
-                paused, fresh, still = service.settle(refresh=True)
+                paused, fresh, still, changed = service.settle(refresh=True)
             # Also when Row-Bot's picture after the last step already shows what they did: the steps were planned
             # on the picture before it.
-            if still or fresh is not None or paused > 0:
+            if still or fresh is not None or paused > 0 or changed:
                 said.append(f"Step {number} wasn't done: the person used the computer, so the steps from it on "
                             "weren't done. This is the window now: take your next step from it.")
                 return "\n".join(said), fresh if fresh is not None else service.latest()
