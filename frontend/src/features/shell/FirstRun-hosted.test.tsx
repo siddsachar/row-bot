@@ -204,7 +204,7 @@ it('asks with two big buttons and other ways, and never looks for a local runtim
       .getAllByRole('button')
       .map((button) => button.textContent),
   ).toEqual([
-    'Sign in with ChatGPT',
+    'Use my ChatGPT plan',
     'Use my Claude plan',
     'No plan? Try it free',
   ]);
@@ -213,6 +213,8 @@ it('asks with two big buttons and other ways, and never looks for a local runtim
   const other = screen.getByRole('list', { name: 'Other ways' });
   expect(within(other).getByText('Use an API key')).toBeVisible();
   expect(within(other).getByText('Sign in with Grok')).toBeVisible();
+  // A managed host has no official ChatGPT sign-in (C1): only the Codex one above.
+  expect(screen.queryByText('Continue with ChatGPT')).toBeNull();
   // Your own model server opens the endpoint form with Ollama picked, and its guide.
   expect(
     within(other).getByRole('link', { name: /Use my own model server/ }),
@@ -241,7 +243,7 @@ it('asks with two big buttons and other ways, and never looks for a local runtim
 
 it('one click on ChatGPT starts the sign-in, copies the code and opens OpenAI’s page', async () => {
   show();
-  fireEvent.click(screen.getByRole('button', { name: 'Sign in with ChatGPT' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Use my ChatGPT plan' }));
   expect(await screen.findByText(CODE_COPIED)).toBeVisible();
   expect(copied).toEqual(['ABCD-EFGH']);
   expect(open).toHaveBeenCalledWith(
@@ -262,7 +264,7 @@ it('shows the code to copy by hand when the browser refuses the copy', async () 
     value: { writeText: vi.fn(async () => Promise.reject(new Error('no'))) },
   });
   show();
-  fireEvent.click(screen.getByRole('button', { name: 'Sign in with ChatGPT' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Use my ChatGPT plan' }));
   expect(await screen.findByText(CODE_NOT_COPIED)).toBeVisible();
   expect(screen.getByText('ABCD-EFGH')).toBeVisible();
   expect(
@@ -272,7 +274,7 @@ it('shows the code to copy by hand when the browser refuses the copy', async () 
 
 it('goes from a finished sign-in straight into a new chat on ChatGPT’s own pick', async () => {
   const { actions, newChat } = show();
-  fireEvent.click(screen.getByRole('button', { name: 'Sign in with ChatGPT' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Use my ChatGPT plan' }));
   await screen.findByText(CODE_COPIED);
   // The person approves on OpenAI's page; Row-Bot notices by itself.
   mock.controller.subscriptionFlow.mockResolvedValue({
@@ -307,7 +309,7 @@ it('lists the provider’s models when it has none ready to start on', async () 
     code: 'model_configuration_unavailable',
   });
   // Already connected before (a reload mid-sign-in): it carries straight on.
-  fireEvent.click(screen.getByRole('button', { name: 'Sign in with ChatGPT' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Use my ChatGPT plan' }));
   expect(
     await screen.findByText('No chat models are available from ChatGPT yet.'),
   ).toBeVisible();
@@ -325,7 +327,7 @@ it('says Connected while the first model is checked', async () => {
     new Promise((resolve) => (answer = resolve)),
   );
   show();
-  fireEvent.click(screen.getByRole('button', { name: 'Sign in with ChatGPT' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Use my ChatGPT plan' }));
   expect(
     await screen.findByRole('heading', { name: 'Checking the model' }),
   ).toBeVisible();

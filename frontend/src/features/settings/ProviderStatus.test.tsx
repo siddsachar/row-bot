@@ -6,7 +6,11 @@ import {
   within,
 } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import type { ProviderLiveCard, ProviderLiveSnapshot } from '../../api/types';
+import type {
+  ProviderLiveCard,
+  ProviderLiveSnapshot,
+  SubscriptionAccountsSnapshot,
+} from '../../api/types';
 import ProviderStatus from './ProviderStatus';
 import { setPlace } from '../../api/place';
 
@@ -639,43 +643,90 @@ it('never offers Codex’s own sign-in on this computer, which chats can’t use
   );
   const gallery = await openGallery('Subscription');
   expect(
-    within(gallery).getByText(/Sign in with your ChatGPT account · 4 models/),
+    within(gallery).getByText(/Use your ChatGPT account · 4 models/),
   ).toBeVisible();
-  fireEvent.click(
-    within(gallery).getByRole('button', { name: /ChatGPT \/ Codex/ }),
-  );
-  const sheet = await screen.findByRole('dialog', { name: 'ChatGPT / Codex' });
+  fireEvent.click(within(gallery).getByRole('button', { name: /ChatGPT/ }));
+  const sheet = await screen.findByRole('dialog', { name: 'ChatGPT' });
   expect(
-    within(sheet).getByRole('button', { name: 'Connect ChatGPT / Codex' }),
+    within(
+      within(sheet).getByRole('region', { name: 'ChatGPT (Codex)' }),
+    ).getByRole('button', { name: 'Connect' }),
   ).toBeVisible();
   expect(
     within(sheet).queryByRole('button', { name: /Codex sign-in/ }),
   ).toBeNull();
 });
 
+const codex = {
+  ...card,
+  provider_id: 'codex',
+  display_name: 'ChatGPT / Codex',
+  group: 'subscription' as const,
+  icon: 'C',
+  fingerprint: '',
+  model_count: 9,
+  model_count_source: 'fallback_catalog',
+} satisfies ProviderLiveCard;
+const official = {
+  ...codex,
+  provider_id: 'chatgpt_siwc',
+  display_name: 'ChatGPT (official)',
+  source: 'oauth_pkce',
+  model_count: 5,
+} satisfies ProviderLiveCard;
+const signedOut = { configured: false, runtime_enabled: false, source: '' };
+const revision = 'a'.repeat(64);
+const accounts = (
+  notice: SubscriptionAccountsSnapshot['accounts'][number]['notice'] = null,
+  official = true,
+): SubscriptionAccountsSnapshot => ({
+  schema_version: 1,
+  revision,
+  accounts: (official
+    ? ['codex', 'chatgpt_siwc', 'xai_oauth']
+    : ['codex', 'xai_oauth']
+  ).map((provider_id) => ({
+    provider_id,
+    revision,
+    saved_state:
+      provider_id === 'chatgpt_siwc' && notice ? 'saved' : 'disconnected',
+    credential_storage: 'unknown',
+    has_recovery: false,
+    expires_at: null,
+    runtime_state: 'unknown',
+    notice: provider_id === 'chatgpt_siwc' ? notice : null,
+  })) as SubscriptionAccountsSnapshot['accounts'],
+});
+function chatgptIO(snapshot = accounts()) {
+  return {
+    subscriptionAccounts: vi.fn(async () => snapshot),
+    reviewSubscriptionAction: vi.fn(async (body: unknown) => ({
+      ...(body as {
+        provider_id: 'chatgpt_siwc';
+        provider_revision: string;
+        operation: 'acknowledge';
+      }),
+      flow_id: null,
+      server_epoch: null,
+      action_digest: 'b'.repeat(64),
+      nonce: 'reviewed-nonce',
+    })),
+    applySubscriptionAction: vi.fn(
+      async (_intent: unknown, _review: unknown, command_id: string) => ({
+        command_id,
+        accounts: accounts(null),
+      }),
+    ),
+  };
+}
+
 it('asks for a ChatGPT sign-in, not a key, and names the plan as ChatGPT does (U8)', async () => {
   const onSubscription = vi.fn();
-  const codex = {
-    ...card,
-    provider_id: 'codex',
-    display_name: 'ChatGPT / Codex',
-    group: 'subscription' as const,
-    fingerprint: '',
-    model_count: 9,
-    model_count_source: 'fallback_catalog',
-  };
   const { unmount } = render(
     <ProviderStatus
       load={async () => ({
         schema_version: 1,
-        providers: [
-          {
-            ...codex,
-            configured: false,
-            runtime_enabled: false,
-            source: '',
-          },
-        ],
+        providers: [{ ...codex, ...signedOut }],
       })}
       refresh={vi.fn()}
       refreshState={vi.fn()}
@@ -683,17 +734,12 @@ it('asks for a ChatGPT sign-in, not a key, and names the plan as ChatGPT does (U
     />,
   );
   const gallery = await openGallery('Subscription');
-  fireEvent.click(
-    within(gallery).getByRole('button', { name: /ChatGPT \/ Codex/ }),
-  );
-  const sheet = await screen.findByRole('dialog', { name: 'ChatGPT / Codex' });
-  expect(sheet).toHaveAccessibleDescription(
-    'Not connected · Sign in with your ChatGPT account · 9 known models',
-  );
+  fireEvent.click(within(gallery).getByRole('button', { name: /ChatGPT/ }));
+  const sheet = await screen.findByRole('dialog', { name: 'ChatGPT' });
+  const row = within(sheet).getByRole('region', { name: 'ChatGPT (Codex)' });
+  expect(row).toHaveTextContent('Not connected');
   expect(within(sheet).queryByText(/API key/)).toBeNull();
-  fireEvent.click(
-    within(sheet).getByRole('button', { name: 'Connect ChatGPT / Codex' }),
-  );
+  fireEvent.click(within(row).getByRole('button', { name: 'Connect' }));
   // Its sign-in has its own dialog: the sheet steps aside.
   expect(onSubscription).toHaveBeenCalledWith('codex', 'connect', false, false);
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
@@ -708,9 +754,11 @@ it('asks for a ChatGPT sign-in, not a key, and names the plan as ChatGPT does (U
       refreshState={vi.fn()}
     />,
   );
-  expect(await openSheet('ChatGPT / Codex')).toHaveAccessibleDescription(
-    'Connected · Pro plan · 9 models',
-  );
+  const connected = within(await openSheet('ChatGPT')).getByRole('region', {
+    name: 'ChatGPT (Codex)',
+  });
+  expect(connected).toHaveTextContent('Connected');
+  expect(connected).toHaveTextContent('Pro plan · 9 models');
 });
 
 it('a ChatGPT sign-in that expired says Reconnect and offers it (B342)', async () => {
@@ -721,10 +769,7 @@ it('a ChatGPT sign-in that expired says Reconnect and offers it (B342)', async (
         schema_version: 1,
         providers: [
           {
-            ...card,
-            provider_id: 'codex',
-            display_name: 'ChatGPT',
-            group: 'subscription',
+            ...codex,
             configured: true,
             runtime_enabled: false,
             source: 'oauth_device',
@@ -741,9 +786,226 @@ it('a ChatGPT sign-in that expired says Reconnect and offers it (B342)', async (
   ).toHaveTextContent('Reconnect');
   const sheet = await openSheet('ChatGPT');
   fireEvent.click(
-    within(sheet).getByRole('button', { name: 'Reconnect ChatGPT' }),
+    within(
+      within(sheet).getByRole('region', { name: 'ChatGPT (Codex)' }),
+    ).getByRole('button', { name: 'Reconnect' }),
   );
   expect(onSubscription).toHaveBeenCalledWith('codex', 'connect', true, true);
+});
+
+it('ChatGPT is one card with two ways in: Codex first, then OpenAI’s official programme (C1)', async () => {
+  const onSubscription = vi.fn();
+  render(
+    <ProviderStatus
+      load={async () => ({
+        schema_version: 1,
+        providers: [
+          { ...official, ...signedOut },
+          { ...codex, ...signedOut },
+        ],
+      })}
+      refresh={vi.fn()}
+      refreshState={vi.fn()}
+      onSubscription={onSubscription}
+      chatgptAccounts={chatgptIO()}
+    />,
+  );
+  const gallery = await openGallery('Subscription');
+  // One ChatGPT entry, not two.
+  expect(
+    within(gallery).getAllByRole('button', { name: /ChatGPT/ }),
+  ).toHaveLength(1);
+  fireEvent.click(within(gallery).getByRole('button', { name: /ChatGPT/ }));
+  const sheet = await screen.findByRole('dialog', { name: 'ChatGPT' });
+  const rows = await within(sheet).findAllByRole('region');
+  expect(rows.map((row) => row.getAttribute('aria-label'))).toEqual([
+    'ChatGPT (Codex)',
+    'ChatGPT (official)',
+  ]);
+  const [codexRow, officialRow] = rows;
+  expect(codexRow).toHaveTextContent(
+    'Works on every plan, including Free · chat and pictures',
+  );
+  // OpenAI's branding stays on its own programme's row.
+  expect(codexRow).not.toHaveTextContent(
+    /Sign in with ChatGPT|Continue with ChatGPT|Manage usage/,
+  );
+  expect(officialRow).toHaveTextContent(
+    "OpenAI's official programme · chat · Go, Plus, Pro, Business",
+  );
+  fireEvent.click(
+    within(officialRow).getByRole('button', { name: 'Continue with ChatGPT' }),
+  );
+  expect(onSubscription).toHaveBeenCalledWith(
+    'chatgpt_siwc',
+    'connect',
+    false,
+    false,
+  );
+});
+
+it('both ways signed in: each has its own Sign out, and pictures stay on Codex (C1)', async () => {
+  const onSubscription = vi.fn();
+  render(
+    <ProviderStatus
+      load={async () => ({
+        schema_version: 1,
+        providers: [{ ...codex, source: 'oauth_device' }, official],
+      })}
+      refresh={vi.fn()}
+      refreshState={vi.fn()}
+      onSubscription={onSubscription}
+      chatgptAccounts={chatgptIO()}
+    />,
+  );
+  const sheet = await openSheet('ChatGPT');
+  const officialRow = await within(sheet).findByRole('region', {
+    name: 'ChatGPT (official)',
+  });
+  const codexRow = within(sheet).getByRole('region', {
+    name: 'ChatGPT (Codex)',
+  });
+  expect(officialRow).toHaveTextContent('Pictures use your Codex sign-in');
+  expect(codexRow).not.toHaveTextContent('Pictures use your Codex sign-in');
+  fireEvent.click(
+    within(officialRow).getByRole('button', { name: 'Sign out' }),
+  );
+  expect(onSubscription).toHaveBeenCalledWith(
+    'chatgpt_siwc',
+    'disconnect',
+    false,
+    true,
+  );
+});
+
+it('a link to the official sign-in opens ChatGPT’s card with that row in view (C1)', async () => {
+  const scrolled = vi.fn();
+  const original = Element.prototype.scrollIntoView;
+  Element.prototype.scrollIntoView = function (this: Element) {
+    scrolled(this.getAttribute('aria-label'));
+  };
+  try {
+    render(
+      <ProviderStatus
+        load={async () => ({
+          schema_version: 1,
+          providers: [
+            { ...codex, source: 'oauth_device' },
+            { ...official, ...signedOut },
+          ],
+        })}
+        refresh={vi.fn()}
+        refreshState={vi.fn()}
+        onSubscription={vi.fn()}
+        chatgptAccounts={chatgptIO()}
+        openProvider="chatgpt_siwc"
+      />,
+    );
+    const sheet = await screen.findByRole('dialog', { name: 'ChatGPT' });
+    expect(
+      await within(sheet).findByRole('region', { name: 'ChatGPT (official)' }),
+    ).toBeVisible();
+    await waitFor(() =>
+      expect(scrolled).toHaveBeenCalledWith('ChatGPT (official)'),
+    );
+  } finally {
+    Element.prototype.scrollIntoView = original;
+  }
+});
+
+it('a managed host has no official sign-in: the card shows only the Codex way in (C1)', async () => {
+  render(
+    <ProviderStatus
+      load={async () => ({
+        schema_version: 1,
+        providers: [
+          { ...codex, source: 'oauth_device' },
+          { ...official, ...signedOut },
+        ],
+      })}
+      refresh={vi.fn()}
+      refreshState={vi.fn()}
+      onSubscription={vi.fn()}
+      chatgptAccounts={chatgptIO(accounts(null, false))}
+    />,
+  );
+  const sheet = await openSheet('ChatGPT');
+  expect(
+    within(sheet).getByRole('region', { name: 'ChatGPT (Codex)' }),
+  ).toBeVisible();
+  expect(within(sheet).getAllByRole('region')).toHaveLength(1);
+  expect(sheet).not.toHaveTextContent(
+    /official|Continue with ChatGPT|Pictures use/,
+  );
+});
+
+it('the official sign-in’s plan notice shows once, and Got it tells Row-Bot (C1)', async () => {
+  const io = chatgptIO(accounts('plan_notice'));
+  render(
+    <ProviderStatus
+      load={async () => ({
+        schema_version: 1,
+        providers: [{ ...codex, ...signedOut }, official],
+      })}
+      refresh={vi.fn()}
+      refreshState={vi.fn()}
+      chatgptAccounts={io}
+    />,
+  );
+  const notice = await screen.findByRole('dialog', {
+    name: "You're using your ChatGPT plan",
+  });
+  expect(
+    within(notice).getByRole('link', { name: 'Manage usage' }),
+  ).toHaveAttribute('href', 'https://chatgpt.com/settings/usage');
+  fireEvent.click(within(notice).getByRole('button', { name: 'Got it' }));
+  await waitFor(() =>
+    expect(
+      screen.queryByRole('dialog', { name: "You're using your ChatGPT plan" }),
+    ).toBeNull(),
+  );
+  expect(io.reviewSubscriptionAction).toHaveBeenCalledWith({
+    provider_id: 'chatgpt_siwc',
+    provider_revision: revision,
+    operation: 'acknowledge',
+  });
+  const [intent, review, command] = io.applySubscriptionAction.mock.calls[0];
+  expect(intent).toEqual({
+    provider_id: 'chatgpt_siwc',
+    provider_revision: revision,
+    operation: 'acknowledge',
+  });
+  expect((review as { nonce: string }).nonce).toBe('reviewed-nonce');
+  expect(command).toEqual(expect.any(String));
+});
+
+it('a reached usage limit says so on the official row, with Manage usage (C1)', async () => {
+  render(
+    <ProviderStatus
+      load={async () => ({
+        schema_version: 1,
+        providers: [{ ...codex, ...signedOut }, official],
+      })}
+      refresh={vi.fn()}
+      refreshState={vi.fn()}
+      onSubscription={vi.fn()}
+      chatgptAccounts={chatgptIO(accounts('usage_limited'))}
+    />,
+  );
+  const sheet = await openSheet('ChatGPT');
+  const row = await within(sheet).findByRole('region', {
+    name: 'ChatGPT (official)',
+  });
+  await waitFor(() => expect(row).toHaveTextContent('Usage limit reached'));
+  expect(
+    within(row).getByRole('link', { name: 'Manage usage' }),
+  ).toHaveAttribute('href', 'https://chatgpt.com/settings/usage');
+  expect(
+    within(sheet).getByRole('region', { name: 'ChatGPT (Codex)' }),
+  ).not.toHaveTextContent(/Usage limit|Manage usage/);
+  expect(
+    screen.queryByRole('dialog', { name: "You're using your ChatGPT plan" }),
+  ).toBeNull();
 });
 
 const claude = (plan: Partial<NonNullable<ProviderLiveCard['claude_plan']>>) =>

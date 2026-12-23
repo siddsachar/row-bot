@@ -11,7 +11,13 @@ import {
   Search,
   Server,
 } from 'lucide-react';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import type {
   ProviderCatalogRefresh,
   ProviderLiveCard,
@@ -44,6 +50,19 @@ import ClaudePlanSetup, {
 import { localServers as usualLocalServers } from './local-servers';
 import { RECOMMENDED_KEY_PROVIDERS } from './provider-keys';
 import { shownInLocal } from '../local-runtime/local-cards';
+import {
+  CHATGPT_ROUTE_LINES,
+  CHATGPT_ROUTE_TITLES,
+  CHATGPT_ROUTES,
+  CONTINUE_WITH_CHATGPT,
+  ChatGptPlanNotice,
+  OfficialRouteNotice,
+  isChatGptRoute,
+  officialNotice,
+  useChatGptAccounts,
+  type ChatGptAccountsIO,
+  type ChatGptRoute,
+} from './ChatGptRoutes';
 
 const groups = {
   local: 'On this computer',
@@ -70,19 +89,16 @@ const sourceLabels: Record<string, string> = {
   secret_file: 'Using read-only server secret',
   session: 'Using session key',
   api_keys: 'Saved API key',
-  oauth_device: 'Signed in with ChatGPT',
+  oauth_device: 'Signed in to ChatGPT',
   oauth_pkce: 'Signed in through Row-Bot',
   no_auth: 'No API key required',
   not_running: 'Not running',
 };
-/** The account a subscription signs in with (no key involved). */
-const subscriptionAccounts: Record<string, string> = {
-  codex: 'ChatGPT',
-};
 function notConnectedDetail(card: ProviderLiveCard) {
   if (card.group !== 'subscription') return 'Needs an API key';
-  const account = subscriptionAccounts[card.provider_id] ?? card.display_name;
-  return `Sign in with your ${account} account`;
+  // ChatGPT's card has two ways in (C1); neither is named here.
+  if (isChatGptRoute(card.provider_id)) return 'Use your ChatGPT account';
+  return `Sign in with your ${card.display_name} account`;
 }
 // Another app's sign-in on this computer (Codex's) is never offered: Row-Bot's
 // chats can't use it, so ChatGPT is signed in to here (V3).
@@ -141,6 +157,10 @@ function canConnect(card: ProviderLiveCard) {
       card.oauth_client_id_configured &&
       (!card.configured || !card.runtime_enabled || !!card.reconnect_required)
     );
+  if (card.provider_id === 'chatgpt_siwc')
+    return (
+      !card.configured || !card.runtime_enabled || !!card.reconnect_required
+    );
   return false;
 }
 function canDisconnect(card: ProviderLiveCard) {
@@ -174,19 +194,23 @@ function cardDetail(
     card.configured && card.provider_id === 'codex' && !card.runtime_enabled
       ? 'Reconnect ChatGPT to use Codex models in chat'
       : card.configured &&
-          card.provider_id === 'xai_oauth' &&
+          card.provider_id === 'chatgpt_siwc' &&
           !card.runtime_enabled
-        ? 'Reconnect xAI Grok to use its models in chat'
-        : card.provider_id === 'xai_oauth' && !card.configured
-          ? card.oauth_client_id_configured
-            ? 'Ready to sign in with your xAI account'
-            : 'Needs an xAI client ID first: Set up xAI sign-in'
-          : sourceLabel(card, place) ||
-            (card.configured
-              ? 'Connected'
-              : inKeyTab
-                ? ''
-                : notConnectedDetail(card));
+        ? 'Sign in again to use it in chat'
+        : card.configured &&
+            card.provider_id === 'xai_oauth' &&
+            !card.runtime_enabled
+          ? 'Reconnect xAI Grok to use its models in chat'
+          : card.provider_id === 'xai_oauth' && !card.configured
+            ? card.oauth_client_id_configured
+              ? 'Ready to sign in with your xAI account'
+              : 'Needs an xAI client ID first: Set up xAI sign-in'
+            : sourceLabel(card, place) ||
+              (card.configured
+                ? 'Connected'
+                : inKeyTab
+                  ? ''
+                  : notConnectedDetail(card));
   const details = [source];
   if (card.plan_type) details.push(`${humanizeToken(card.plan_type)} plan`);
   if (card.model_count !== null)
@@ -269,6 +293,7 @@ export default function ProviderStatus({
   onSheetClosed,
   onAddServer,
   onDownload,
+  chatgptAccounts,
 }: {
   load: (
     signal?: AbortSignal,
@@ -308,6 +333,8 @@ export default function ProviderStatus({
   onAddServer?: (profile?: string) => void;
   /** Add a provider › Download with Row-Bot: Local's Add, with Row-Bot's download open. */
   onDownload?: () => void;
+  /** The ChatGPT accounts: the official sign-in's notices and its one-time plan notice (C1). */
+  chatgptAccounts?: ChatGptAccountsIO;
 }) {
   const place = usePlace();
   const [snapshot, setSnapshot] = useState<ProviderLiveSnapshot | null>(null);
@@ -411,10 +438,51 @@ export default function ProviderStatus({
       setTesting('');
     }
   }
-  const cards = (snapshot?.providers ?? []).filter(
+  const shown = (snapshot?.providers ?? []).filter(
     (card) =>
       !(card.group === 'custom' && hideCustom) &&
       !(card.group === 'local' && hideLocal && !card.configured),
+  );
+  const offersOfficial = shown.some(
+    (card) => card.provider_id === 'chatgpt_siwc',
+  );
+  const [accounts, setAccounts] = useChatGptAccounts(
+    chatgptAccounts,
+    offersOfficial,
+  );
+  // ChatGPT's two ways in are one card (C1), Codex first; it stands for the
+  // first one connected, or Codex. A managed host has no official sign-in:
+  // its accounts leave it out, and so does the card (it waits for them, so
+  // the row never shows and then goes).
+  const officialHere = chatgptAccounts
+    ? !!accounts?.accounts.some((item) => item.provider_id === 'chatgpt_siwc')
+    : true;
+  const routes = CHATGPT_ROUTES.filter(
+    (id) => id !== 'chatgpt_siwc' || officialHere,
+  ).flatMap((id) => shown.filter((card) => card.provider_id === id));
+  const chatgptCard: ProviderLiveCard | null = routes.length
+    ? {
+        ...(routes.find((card) => card.configured) ?? routes[0]),
+        display_name: 'ChatGPT',
+      }
+    : null;
+  const firstRoute = shown.find((card) => routes.includes(card));
+  const cards = shown.flatMap((card) =>
+    !isChatGptRoute(card.provider_id)
+      ? [card]
+      : card === firstRoute && chatgptCard
+        ? [chatgptCard]
+        : [],
+  );
+  const [modelsRoute, setModelsRoute] = useState('');
+  // A link to the official way in (an agent's connect card) opens ChatGPT's
+  // card with that row in view.
+  const officialInView = useCallback(
+    (row: HTMLElement | null) => {
+      if (row && open === 'chatgpt_siwc')
+        row.scrollIntoView?.({ block: 'nearest' });
+    },
+    [open],
   );
   const tiles = cards.filter(
     (card) =>
@@ -478,15 +546,29 @@ export default function ProviderStatus({
   const galleryTab = tabs.some((item) => item.id === tab)
     ? tab
     : (tabs[0]?.id ?? '');
-  const current = cards.find((card) => card.provider_id === open);
+  // A link to either way in (the chat's Reconnect) opens ChatGPT's card.
+  const current = isChatGptRoute(open)
+    ? chatgptCard
+    : cards.find((card) => card.provider_id === open);
   /** A subscription's sign-in steps open their own dialog, so the sheet closes first. */
   const handOff = (run: () => void) => () => {
     closeSheet();
     run();
   };
+  const merged = !!current && current === chatgptCard;
+  /** A sheet's Refresh: ChatGPT's refreshes each way in that has models. */
+  async function refreshSheet(card: ProviderLiveCard) {
+    if (card !== chatgptCard) return refreshProvider(card);
+    for (const route of routes.filter(hasModels)) await refreshProvider(route);
+  }
   const sheetActions = (card: ProviderLiveCard): SheetAction[] => {
     const actions: SheetAction[] = [];
-    if (card.group !== 'subscription' || card.claude_plan) return actions;
+    if (
+      card.group !== 'subscription' ||
+      card.claude_plan ||
+      card === chatgptCard
+    )
+      return actions;
     if (onSubscription && canConnect(card))
       actions.push({
         label: `${card.configured ? 'Reconnect' : 'Connect'} ${card.display_name}`,
@@ -534,6 +616,103 @@ export default function ProviderStatus({
       });
     return actions;
   };
+  /** One way into ChatGPT in its card: its state, what needs the person, and its own sign-in and Sign out. */
+  const chatgptRow = (card: ProviderLiveCard) => {
+    const route = card.provider_id as ChatGptRoute;
+    const official = route === 'chatgpt_siwc';
+    const state = cardState(card);
+    const notice = official ? officialNotice(accounts) : null;
+    const detail =
+      state.tone === 'warning'
+        ? cardDetail(card, place)
+        : card.configured
+          ? tileDetail(card, true)
+          : '';
+    const connect =
+      !!onSubscription &&
+      (canConnect(card) || (official && notice === 'plan_usage_off'));
+    const signOut = !!onSubscription && canDisconnect(card);
+    return (
+      <section
+        key={route}
+        ref={official ? officialInView : undefined}
+        className="settings-chatgpt-route"
+        aria-label={CHATGPT_ROUTE_TITLES[route]}
+      >
+        <div className="settings-chatgpt-route-head">
+          <span className="settings-provider-copy">
+            <strong>{CHATGPT_ROUTE_TITLES[route]}</strong>
+            <small>{CHATGPT_ROUTE_LINES[route]}</small>
+          </span>
+          <StatusDot
+            tone={stateTones[state.tone] ?? 'neutral'}
+            label={state.label}
+            showLabel
+          />
+        </div>
+        {detail && <p className="settings-chatgpt-route-detail">{detail}</p>}
+        {official && <OfficialRouteNotice notice={notice} />}
+        {official &&
+          card.configured &&
+          routes.length > 1 &&
+          routes.every((item) => item.configured) && (
+            <p className="settings-chatgpt-route-detail">
+              Pictures use your Codex sign-in
+            </p>
+          )}
+        {(connect || signOut) && (
+          <div className="settings-chatgpt-route-actions">
+            {connect && (
+              <Button
+                variant={official ? 'primary' : undefined}
+                className={official ? 'chatgpt-continue' : undefined}
+                onClick={handOff(() =>
+                  onSubscription?.(
+                    route,
+                    'connect',
+                    needsReconnect(card),
+                    card.configured,
+                  ),
+                )}
+              >
+                {official ? (
+                  CONTINUE_WITH_CHATGPT
+                ) : (
+                  <>
+                    <LogIn size={16} aria-hidden />
+                    {card.configured ? 'Reconnect' : 'Connect'}
+                  </>
+                )}
+              </Button>
+            )}
+            {signOut && (
+              <IconButton
+                size="sm"
+                label="Sign out"
+                onClick={handOff(() =>
+                  onSubscription?.(
+                    route,
+                    'disconnect',
+                    needsReconnect(card),
+                    card.configured,
+                  ),
+                )}
+              >
+                <Link2Off size={16} aria-hidden />
+              </IconButton>
+            )}
+          </div>
+        )}
+      </section>
+    );
+  };
+  // Both connected: one model list at a time, by the way in.
+  const routeModels = routes.filter(hasModels);
+  const shownModelsRoute = routeModels.some(
+    (card) => card.provider_id === modelsRoute,
+  )
+    ? modelsRoute
+    : (routeModels[0]?.provider_id ?? '');
   const mark = (card: ProviderLiveCard) => (
     <span className="settings-provider-mark" aria-hidden>
       {providerMark(card)}
@@ -642,25 +821,27 @@ export default function ProviderStatus({
           open
           modal
           title={current.display_name}
-          description={sheetSummary(current, place)}
+          description={
+            merged
+              ? 'Two ways to sign in. Use either, or both.'
+              : sheetSummary(current, place)
+          }
           className="settings-provider-sheet"
           onOpenChange={(value) => {
             if (!value) closeSheet();
           }}
           actions={
-            hasModels(current) ? (
+            (merged ? routeModels.length > 0 : hasModels(current)) ? (
               <IconButton
                 size="sm"
                 label={`Refresh ${current.display_name} model list`}
                 disabled={!!refreshing}
-                onClick={() => void refreshProvider(current)}
+                onClick={() => void refreshSheet(current)}
               >
                 <RefreshCw
                   size={16}
                   aria-hidden
-                  data-spinning={
-                    refreshing === current.provider_id || undefined
-                  }
+                  data-spinning={!!refreshing || undefined}
                 />
               </IconButton>
             ) : undefined
@@ -703,6 +884,7 @@ export default function ProviderStatus({
                 onDone={closeSheet}
               />
             )}
+            {merged && routes.map(chatgptRow)}
             {sheetActions(current).length > 0 && (
               <div className="settings-provider-sheet-actions">
                 {sheetActions(current).map((action) => (
@@ -718,10 +900,34 @@ export default function ProviderStatus({
                 ))}
               </div>
             )}
-            {models && hasModels(current) && models(current)}
+            {models &&
+              (merged ? (
+                routeModels.length > 1 ? (
+                  <Tabs
+                    label="Models from"
+                    value={shownModelsRoute}
+                    onChange={setModelsRoute}
+                    items={routeModels.map((card) => ({
+                      id: card.provider_id,
+                      label:
+                        card.provider_id === 'codex' ? 'Codex' : 'Official',
+                      content: models(card),
+                    }))}
+                  />
+                ) : (
+                  routeModels[0] && models(routeModels[0])
+                )
+              ) : (
+                hasModels(current) && models(current)
+              ))}
           </div>
         </Drawer>
       )}
+      <ChatGptPlanNotice
+        accounts={accounts}
+        io={chatgptAccounts}
+        onAccounts={setAccounts}
+      />
       {adding && (
         <ModalTask
           open

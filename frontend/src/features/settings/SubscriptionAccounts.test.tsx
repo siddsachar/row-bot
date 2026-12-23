@@ -20,7 +20,7 @@ const revision = 'a'.repeat(64);
 const snapshot: SubscriptionAccountsSnapshot = {
   schema_version: 1,
   revision,
-  accounts: ['codex', 'xai_oauth'].map((provider_id) => ({
+  accounts: ['codex', 'chatgpt_siwc', 'xai_oauth'].map((provider_id) => ({
     provider_id,
     revision,
     saved_state: 'disconnected',
@@ -864,4 +864,81 @@ it('says Back, not Close, where it returns to a list of choices (first run)', as
   expect(onClose).toHaveBeenCalledTimes(1);
   expect(screen.queryByRole('button', { name: 'Close' })).toBeNull();
   session.dispose();
+});
+
+it('the official ChatGPT sign-in says Continue with ChatGPT and what it sends OpenAI (C1)', async () => {
+  const p = props({
+    compact: true,
+    initialProvider: 'chatgpt_siwc',
+    initialAction: 'connect',
+  });
+  render(<SubscriptionAccounts {...p} />);
+  const button = await screen.findByRole('button', {
+    name: 'Continue with ChatGPT',
+  });
+  expect(
+    screen.getByText(
+      "Signing in sends OpenAI a random ID for this Row-Bot install, as their programme requires. It isn't your email and isn't Row-Bot telemetry.",
+    ),
+  ).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Connect' })).toBeNull();
+  fireEvent.click(button);
+  await waitFor(() => expect(p.apply).toHaveBeenCalledOnce());
+  expect(vi.mocked(p.apply).mock.calls[0][0]).toMatchObject({
+    provider_id: 'chatgpt_siwc',
+    operation: 'start',
+  });
+});
+
+it('the Codex sign-in carries none of the official programme’s words (C1)', async () => {
+  render(
+    <SubscriptionAccounts
+      {...props({
+        compact: true,
+        initialProvider: 'codex',
+        initialAction: 'connect',
+      })}
+    />,
+  );
+  expect(await screen.findByRole('button', { name: 'Connect' })).toBeVisible();
+  expect(
+    screen.queryByText(/Continue with ChatGPT|Sign in with ChatGPT|random ID/),
+  ).toBeNull();
+});
+
+it('on the person’s own server the official sign-in is pasted back, and says the easier way (C1)', async () => {
+  const official = {
+    ...flow,
+    provider_id: 'chatgpt_siwc',
+    method: 'loopback',
+    device_code: null,
+  } as SubscriptionFlowSnapshot;
+  const p = props({
+    compact: true,
+    remote: true,
+    initialProvider: 'chatgpt_siwc',
+    initialAction: 'connect',
+    apply: vi.fn<SubscriptionAccountsProps['apply']>(async (_i, _r, id) => ({
+      command_id: id,
+      status: 'completed',
+      accounts: snapshot,
+      flow: official,
+    })),
+  });
+  render(<SubscriptionAccounts {...p} />);
+  fireEvent.click(
+    await screen.findByRole('button', { name: 'Continue with ChatGPT' }),
+  );
+  expect(
+    await screen.findByText(
+      "Sign in on the page that opens. If the browser ends on a page that doesn't load, copy its address and paste it here.",
+    ),
+  ).toBeVisible();
+  expect(
+    screen.getByText('Signing in on the computer Row-Bot runs on is easier.'),
+  ).toBeVisible();
+  expect(
+    screen.getByLabelText('Address of the page that didn’t load'),
+  ).toBeVisible();
+  expect(screen.queryByText(/Row-Bot notices when you're done/)).toBeNull();
 });

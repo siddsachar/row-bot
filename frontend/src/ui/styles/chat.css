@@ -6127,3 +6127,18 @@ button.attachment-tile-face:hover {
 .kept-out-inline svg {
   flex: none;
 }
+
+/* While a chat uses ChatGPT's official sign-in: whose plan pays (C1). */
+.chatgpt-plan-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 0 8px;
+  color: var(--text-muted);
+  font-size: var(--text-12);
+}
+.chatgpt-plan-line .chatgpt-manage-usage {
+  color: var(--text-link);
+}

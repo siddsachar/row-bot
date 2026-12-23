@@ -16,6 +16,11 @@ import {
 } from './provider-settings-sessions';
 import { When } from '../../ui/When';
 import { humanizeToken } from '../../ui/format';
+import {
+  CHATGPT_ROUTE_TITLES,
+  CONTINUE_WITH_CHATGPT,
+  HOST_ID_LINE,
+} from './ChatGptRoutes';
 
 type Action = 'start' | 'check' | 'submit' | 'disconnect' | 'restore';
 type Intent = {
@@ -117,6 +122,7 @@ export type SubscriptionAccountsProps = {
 };
 const labels: Record<string, string> = {
   codex: 'ChatGPT / Codex',
+  chatgpt_siwc: CHATGPT_ROUTE_TITLES.chatgpt_siwc,
   xai_oauth: 'xAI Grok',
 };
 /** A sign-in state in words (never the raw state token). */
@@ -152,8 +158,8 @@ function settledRefusal(operation: Action, error: ClientError) {
       error.code === 'subscription_denied')
   );
 }
-/** ChatGPT / Codex and xAI sign-ins are checked while they wait. */
-const POLLED = new Set(['codex', 'xai_oauth']);
+/** Every sign-in here is checked while it waits. */
+const POLLED = new Set(['codex', 'chatgpt_siwc', 'xai_oauth']);
 const POLL_MS = 5000;
 function safeLogin(value: string | null) {
   try {
@@ -622,6 +628,12 @@ export default function SubscriptionAccounts(props: SubscriptionAccountsProps) {
     !!flow && (active || ['expired', 'uncertain'].includes(flow.state));
   const needsAttention =
     !!flow || !!code || !!reviewed || !!pending || !!error || !!notice;
+  // OpenAI's official sign-in (C1): its own button words and host-ID line.
+  const official = provider === 'chatgpt_siwc';
+  const startOffered =
+    !active &&
+    flow?.state !== 'connected' &&
+    (props.initialAction === 'connect' || expired);
   if (
     props.compact &&
     props.initialProvider &&
@@ -698,8 +710,8 @@ export default function SubscriptionAccounts(props: SubscriptionAccountsProps) {
                 POLLED.has(provider) &&
                 !error &&
                 !props.guide &&
-                // Grok's page can't come back to a browser elsewhere: it's pasted.
-                !(props.remote && provider === 'xai_oauth') && (
+                // A loopback page can't come back to a browser elsewhere: it's pasted.
+                !(props.remote && provider !== 'codex') && (
                   <span className="subscription-flow-auto">
                     {' '}
                     · Row-Bot notices when you're done
@@ -718,11 +730,19 @@ export default function SubscriptionAccounts(props: SubscriptionAccountsProps) {
               ))}
             {active && !flow.device_code && provider !== 'codex' && (
               <p className="settings-help">
-                {props.remote
-                  ? 'Sign in on the page that opens. It then sends you to a page that doesn’t load: copy that page’s address from the address bar and paste it below.'
-                  : pasting
-                    ? 'If the sign-in page ended on an error page, copy its address into the field below.'
-                    : 'Sign in on the page that opens.'}
+                {props.remote && provider === 'chatgpt_siwc'
+                  ? "Sign in on the page that opens. If the browser ends on a page that doesn't load, copy its address and paste it here."
+                  : props.remote
+                    ? 'Sign in on the page that opens. It then sends you to a page that doesn’t load: copy that page’s address from the address bar and paste it below.'
+                    : pasting
+                      ? 'If the sign-in page ended on an error page, copy its address into the field below.'
+                      : 'Sign in on the page that opens.'}
+              </p>
+            )}
+            {/* The person's own server: OpenAI's page returns to that computer, so signing in there is simpler. */}
+            {active && official && props.remote && (
+              <p className="settings-help">
+                Signing in on the computer Row-Bot runs on is easier.
               </p>
             )}
             {active && login && (
@@ -756,7 +776,9 @@ export default function SubscriptionAccounts(props: SubscriptionAccountsProps) {
                 className="settings-link subscription-flow-paste"
                 onClick={() => setPasting(true)}
               >
-                Didn’t work? Paste the code
+                {provider === 'chatgpt_siwc'
+                  ? 'Didn’t work? Paste the address'
+                  : 'Didn’t work? Paste the code'}
               </Button>
             )}
             {active && (
@@ -795,26 +817,33 @@ export default function SubscriptionAccounts(props: SubscriptionAccountsProps) {
             />
           </Field>
         )}
+        {/* OpenAI's programme sends it a random ID for this install: said before and while signing in. */}
+        {official && (startOffered || active) && (
+          <p className="settings-help subscription-host-id">{HOST_ID_LINE}</p>
+        )}
         <div className="actions">
           {/* Signed in here: nothing is left to press but Close. */}
-          {!active &&
-            flow?.state !== 'connected' &&
-            (props.initialAction === 'connect' || expired) && (
-              <Button
-                variant={flow?.state === 'expired' ? 'primary' : undefined}
-                disabled={locked}
-                onClick={() => {
-                  props.beforeStart?.();
-                  void performDirect('start');
-                }}
-              >
-                {flow?.state === 'expired' && provider === 'codex'
+          {startOffered && (
+            <Button
+              variant={
+                official || flow?.state === 'expired' ? 'primary' : undefined
+              }
+              className={official ? 'chatgpt-continue' : undefined}
+              disabled={locked}
+              onClick={() => {
+                props.beforeStart?.();
+                void performDirect('start');
+              }}
+            >
+              {official
+                ? CONTINUE_WITH_CHATGPT
+                : flow?.state === 'expired' && provider === 'codex'
                   ? 'Get a new code'
                   : account?.saved_state === 'saved'
                     ? 'Reconnect'
                     : 'Connect'}
-              </Button>
-            )}
+            </Button>
+          )}
           {active && provider !== 'codex' && pasteShown && (
             <Button
               disabled={locked || !code}
@@ -957,7 +986,7 @@ export default function SubscriptionAccounts(props: SubscriptionAccountsProps) {
             Cancel sign-in
           </Button>
         )}
-        {provider === 'xai_oauth' && active && (
+        {provider !== 'codex' && active && (
           <Field label="Authorization code or callback URL">
             <Input
               aria-label="Authorization code or callback URL"

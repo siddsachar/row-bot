@@ -1,5 +1,9 @@
 import { expect, it } from 'vitest';
-import { favouritesFirst, providerSheetPath } from './model-choices';
+import {
+  favouritesFirst,
+  groupModels,
+  providerSheetPath,
+} from './model-choices';
 
 it('lists your starred models first in their order, then the rest', () => {
   const models = [
@@ -30,4 +34,25 @@ it('Connect opens a provider sheet, and a server of your own at Custom endpoints
     '/settings/models#custom-endpoints',
   );
   expect(providerSheetPath()).toBe('/settings/models');
+});
+
+it('keeps the official ChatGPT sign-in’s models in their own group, beside Codex (C1)', () => {
+  const groups = groupModels([
+    {
+      provider_id: 'codex',
+      model_ref: 'model:codex:gpt-5.5',
+      label: 'GPT-5.5 - ChatGPT / Codex',
+      available: true,
+    },
+    {
+      provider_id: 'chatgpt_siwc',
+      model_ref: 'model:chatgpt_siwc:gpt-5.5',
+      label: 'GPT-5.5',
+      available: true,
+    },
+  ]);
+  expect(groups.map((group) => group.label)).toEqual([
+    'ChatGPT / Codex',
+    'ChatGPT (official)',
+  ]);
 });

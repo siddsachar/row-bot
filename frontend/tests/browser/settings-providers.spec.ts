@@ -235,10 +235,13 @@ test.describe('ChatGPT sign-in page', () => {
   }) => {
     await fixture(page, 'subscriptions');
     await page.goto('/app-v2/settings/models');
-    const sheet = await openProvider(page, 'ChatGPT / Codex');
-    await sheet
-      .getByRole('button', { name: 'Connect ChatGPT / Codex' })
-      .click();
+    // ChatGPT is one card with two ways in; the Codex one is first (C1).
+    const sheet = await openProvider(page, 'ChatGPT');
+    const codex = sheet.getByRole('region', {
+      name: 'ChatGPT (Codex)',
+      exact: true,
+    });
+    await codex.getByRole('button', { name: 'Connect', exact: true }).click();
     const dialog = page.getByRole('dialog', {
       name: 'ChatGPT / Codex',
     });
@@ -264,7 +267,7 @@ test.describe('ChatGPT sign-in page', () => {
     // Connected, the dialog closes by itself and the sheet no longer offers Connect (#1707).
     await expect(dialog).toBeHidden({ timeout: 15_000 });
     await expect(
-      sheet.getByRole('button', { name: 'Connect ChatGPT / Codex' }),
+      codex.getByRole('button', { name: 'Connect', exact: true }),
     ).toHaveCount(0);
   });
 });
@@ -287,9 +290,10 @@ test('A ChatGPT sign-in that can’t be read here says Not connected in Manage, 
   ] as const) {
     await page.setViewportSize(viewport);
     await page.goto('/app-v2/settings/models');
-    const sheet = await openProvider(page, 'ChatGPT / Codex');
+    const sheet = await openProvider(page, 'ChatGPT');
     await sheet
-      .getByRole('button', { name: /^(Re)?[Cc]onnect ChatGPT \/ Codex$/ })
+      .getByRole('region', { name: 'ChatGPT (Codex)', exact: true })
+      .getByRole('button', { name: /^(Re)?[Cc]onnect$/ })
       .click();
     const dialog = page.getByRole('dialog', {
       name: 'ChatGPT / Codex',
@@ -323,4 +327,103 @@ test('xAI OAuth client options save and reset from the provider sheet', async ({
   await expect(
     dialog.getByText('Using the default OAuth client ID.'),
   ).toBeVisible();
+});
+
+test('ChatGPT is one card with two ways in, Codex first, and the official plan notice shows once (C1)', async ({
+  page,
+}, info) => {
+  const token = process.env.ROW_BOT_BROWSER_CONTROL_TOKEN!;
+  const origin = new URL(process.env.ROW_BOT_BROWSER_BASE_URL!).origin;
+  expect(
+    (
+      await page.request.post('/__c1_fixture/chatgpt-both', {
+        headers: { 'X-Fixture-Token': token, Origin: origin },
+      })
+    ).ok(),
+  ).toBe(true);
+  await page.goto('/app-v2/settings/models?provider=chatgpt_siwc');
+  const notice = page.getByRole('dialog', {
+    name: "You're using your ChatGPT plan",
+  });
+  await expect(notice).toBeVisible();
+  await expect(
+    notice.getByRole('link', { name: /Manage usage/ }),
+  ).toHaveAttribute('href', 'https://chatgpt.com/settings/usage');
+  // Opened over ChatGPT's sheet, the notice is the top layer: nothing covers its Got it.
+  await expect(page.locator('.drawer-panel')).toBeVisible();
+  const gotIt = notice.getByRole('button', { name: 'Got it' });
+  const box = (await gotIt.boundingBox())!;
+  expect(
+    await page.evaluate(
+      ([x, y]) => {
+        // What is painted there: the modal leaves the layers behind it without pointer events.
+        const probe = document.createElement('style');
+        probe.textContent = '* { pointer-events: auto !important; }';
+        document.head.append(probe);
+        const top = document.elementFromPoint(x, y);
+        probe.remove();
+        return !!top?.closest('.dialog.chatgpt-plan-notice');
+      },
+      [box.x + box.width - 4, box.y + box.height / 2],
+    ),
+  ).toBe(true);
+  await screenshot(page, info, 'c1-plan-notice-light');
+  await notice.getByRole('button', { name: 'Got it' }).click();
+  await expect(notice).toBeHidden();
+
+  const sheet = page.getByRole('dialog', { name: 'ChatGPT' });
+  await expect(sheet).toBeVisible();
+  const rows = sheet.getByRole('region');
+  await expect(rows.first()).toHaveAccessibleName('ChatGPT (Codex)');
+  const codex = sheet.getByRole('region', { name: 'ChatGPT (Codex)' });
+  const official = sheet.getByRole('region', { name: 'ChatGPT (official)' });
+  await expect(codex).toContainText(
+    'Works on every plan, including Free · chat and pictures',
+  );
+  await expect(codex).not.toContainText(/Continue with ChatGPT|ChatGPT plan/);
+  await expect(official).toContainText(
+    "OpenAI's official programme · chat · Go, Plus, Pro, Business",
+  );
+  await expect(official).toContainText('Pictures use your Codex sign-in');
+  await assertNoOverflow(page);
+  await screenshot(page, info, 'c1-chatgpt-card-light');
+  await sheet.getByRole('tab', { name: 'Official' }).click();
+  await expect(sheet).toContainText('GPT-5.5');
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await screenshot(page, info, 'c1-chatgpt-card-dark');
+
+  // Read once: it doesn't come back.
+  await page.reload();
+  await expect(page.getByRole('dialog', { name: 'ChatGPT' })).toBeVisible();
+  await expect(notice).toHaveCount(0);
+});
+
+test('Signed in to Codex only, the official way in offers Continue with ChatGPT and says what it sends (C1)', async ({
+  page,
+}, info) => {
+  const token = process.env.ROW_BOT_BROWSER_CONTROL_TOKEN!;
+  const origin = new URL(process.env.ROW_BOT_BROWSER_BASE_URL!).origin;
+  expect(
+    (
+      await page.request.post('/__c1_fixture/chatgpt-both?official=0', {
+        headers: { 'X-Fixture-Token': token, Origin: origin },
+      })
+    ).ok(),
+  ).toBe(true);
+  await page.goto('/app-v2/settings/models?provider=chatgpt_siwc');
+  const sheet = page.getByRole('dialog', { name: 'ChatGPT' });
+  const official = sheet.getByRole('region', { name: 'ChatGPT (official)' });
+  const codex = sheet.getByRole('region', { name: 'ChatGPT (Codex)' });
+  await expect(codex).toContainText('Connected');
+  await expect(
+    codex.getByRole('button', { name: 'Continue with ChatGPT' }),
+  ).toHaveCount(0);
+  const proceed = official.getByRole('button', {
+    name: 'Continue with ChatGPT',
+  });
+  await expect(proceed).toBeVisible();
+  await assertNoOverflow(page);
+  await screenshot(page, info, 'c1-official-signed-out-light');
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await screenshot(page, info, 'c1-official-signed-out-dark');
 });
