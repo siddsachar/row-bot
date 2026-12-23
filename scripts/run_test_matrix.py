@@ -258,9 +258,10 @@ def _specs(*names: str) -> tuple[str, ...]:
 
 def _browser(name: str, *playwright_args: str, engine: str = "chromium") -> CommandSpec:
     # Needs a local browser: Playwright's own (CI) or, for Chromium, an installed
-    # channel named by ROW_BOT_BROWSER_CHANNEL (msedge on the maintainer's machine).
+    # channel named by ROW_BOT_BROWSER_CHANNEL (msedge on the maintainer's machine). A CI step sets
+    # ROW_BOT_BROWSER_TIMEOUT inside its own time limit, so the run stops itself and says what was running.
     return _cmd(name, "uv", "run", "python", "tests/browser/client_workspace/run_browser.py", "--engine", engine,
-                "--timeout", "7200", "--", *playwright_args, env=TEST_ENV)
+                "--timeout", os.environ.get("ROW_BOT_BROWSER_TIMEOUT", "7200"), "--", *playwright_args, env=TEST_ENV)
 
 
 def _browser_smoke(specs: tuple[str, ...]) -> CommandSpec:

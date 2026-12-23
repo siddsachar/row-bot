@@ -91,3 +91,20 @@ def test_a_run_that_died_without_a_summary_shows_its_last_lines() -> None:
     log = "\n".join(f"line {n}" for n in range(100))
 
     assert failure_summary(log) == [f"line {n}" for n in range(70, 100)]
+
+
+def test_playwrights_output_reaches_the_console_as_it_comes_with_the_runs_secrets_redacted() -> None:
+    """A run stopped at a CI job's limit still shows the tests it started, never its control token."""
+    import io
+
+    from tests.browser.client_foundation.run_browser import ROOT, relay
+
+    lines = ["  start [chromium-desktop] › tests/browser/a.spec.ts:5 › opens\n",
+             f"  GET http://127.0.0.1:9/x?token=secret-token from {ROOT}\\frontend\n"]
+    log, console = io.StringIO(), io.StringIO()
+
+    relay(io.StringIO("".join(lines)), log, console, "secret-token")
+
+    assert log.getvalue() == "".join(lines)
+    assert console.getvalue() == ("  start [chromium-desktop] › tests/browser/a.spec.ts:5 › opens\n"
+                                  "  GET http://127.0.0.1:9/x?token=<fixture-control> from <checkout>\\frontend\n")
