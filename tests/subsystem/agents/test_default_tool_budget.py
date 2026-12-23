@@ -44,7 +44,9 @@ pytestmark = pytest.mark.subsystem
 # wiki_rebuild and wiki_stats are gone (Settings › Knowledge, and the vault's numbers in 'memory').
 # Lowered to 34,640 (22 Dec 2026, tools audit WP3c), -110: code_folder(action=create|use|clone) replaced
 # create_code_folder and use_code_folder (bound) and clone_repository (on demand).
-BUDGET = 34_640
+# Raised to 34,750 (23 Dec 2026, tools audit WP3d b), +110: read_url reads a YouTube link as its transcript (a
+# language argument and one sentence) while YouTube is on, and youtube_transcript (on demand) is gone.
+BUDGET = 34_750
 SNAPSHOT = Path(__file__).resolve().parents[2] / "snapshots" / "tools" / "plain_chat_tool_set.txt"
 OPTIONAL_DEFAULT_MODULES = ("row_bot.tools.developer_tool", "row_bot.tools.chart_tool", "row_bot.tools.browser_tool")
 MODEL = "anthropic:claude-test"

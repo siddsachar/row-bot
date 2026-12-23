@@ -153,7 +153,7 @@ class YouTubeTool(BaseTool):
                     "Search YouTube for videos matching a query. Returns a list of "
                     "videos with title, URL, channel, duration, views, and publish time. "
                     "Use this when the user wants to find YouTube videos on a topic. "
-                    "To get the content of a specific video, use youtube_transcript."
+                    "To get the content of a specific video, read its link with read_url."
                 ),
                 args_schema=_YouTubeSearchInput,
             ),

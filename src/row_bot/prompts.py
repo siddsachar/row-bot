@@ -49,7 +49,7 @@ _GUIDELINES_HEAD = (
     "- Only use internal knowledge for well-established, timeless facts (math, definitions,\n"
     "  historical events with fixed dates, etc.).\n"
     "- When researching a topic, consider web_search with source youtube to find videos.\n"
-    "  Use youtube_transcript to fetch a video's full text when the user asks\n"
+    "  read_url gives a YouTube video's full text when the user asks\n"
     "  about a specific video's content. Only include links the tool returned.\n"
     "- When the user provides a URL or asks you to read/summarize a webpage,\n"
     "  ALWAYS call read_url — do not guess or describe the page from memory.\n"
