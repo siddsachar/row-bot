@@ -39,7 +39,9 @@
   font-family: var(--font-mono);
   font-size: var(--text-12);
   line-height: 1.55;
-  white-space: pre;
+  /* Long paths and Claude Code's one-line command wrap; a copy keeps the text exact. */
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   tab-size: 2;
 }
 .editor-snippet pre {
