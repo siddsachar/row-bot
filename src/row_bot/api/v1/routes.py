@@ -217,6 +217,8 @@ _STATUS.update(
         "migration_apply_busy": 429,
         "migration_confirmation_required": 409,
         "migration_receipt_missing": 404,
+        "migration_key_backup_missing": 409,
+        "migration_key_restore_failed": 503,
     }
 )
 _STATUS.update(
@@ -7634,6 +7636,17 @@ def create_router(
             selected_ids=body.selected_ids,
             overwrite=body.overwrite,
             confirmed=body.confirmed,
+        )
+        return await respond(request, dto.MigrationApplyReceipt, result)
+
+    @router.post("/system/migration/apply/{command_id}/restore-key")
+    async def migration_restore_key(command_id: UUID, request: Request) -> JSONResponse:
+        current = await session(request, lane="mutation")
+        body = await _body(request, dto.MigrationKeyRestoreRequest, 4096)
+        from row_bot.application.client_migration import restore_migration_key
+
+        result = await call(
+            restore_migration_key, owner_id=current.id, command_id=str(command_id), item_id=body.item_id
         )
         return await respond(request, dto.MigrationApplyReceipt, result)
 

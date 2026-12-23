@@ -29,7 +29,9 @@ from row_bot.migration.core import (
     make_item_id,
     normalize_provider,
 )
-from row_bot.migration.detection import MigrationScan, detect_hermes_source, detect_openclaw_source, detect_source
+from row_bot.migration.detection import (
+    SECRETS_NOTE, MigrationScan, detect_hermes_source, detect_openclaw_source, detect_source,
+)
 
 try:
     import yaml
@@ -45,6 +47,8 @@ _ELSEWHERE = "Leave Target folder empty to bring them into this Row-Bot."
 # Scheduled jobs (Hermes's cron folder, OpenClaw's cron store) have no converter.
 _CRON = frozenset({"cron", "cron-store.json"})
 CRON_NOTE = "Cron jobs aren't converted: make a workflow for each one in Workflows."
+KEY_KEPT_NOTE = ("You already have this key, so Row-Bot keeps yours. To use this one instead, turn on "
+                 "Replace what you already have: yours is then kept as a backup.")
 
 
 @dataclass(frozen=True)
@@ -201,6 +205,8 @@ def _plan_from_items(
     target_root: Path,
     include_secrets: bool,
 ) -> MigrationPlan:
+    if include_secrets:  # already on: the note telling the person to turn it on would only confuse
+        warnings = [warning for warning in warnings if warning != SECRETS_NOTE]
     if any(entry.relative_path in _CRON for entry in scan.entries):
         warnings.append(CRON_NOTE)
     if any(item.status == MigrationStatus.CONFLICT for item in items):
@@ -599,21 +605,31 @@ def _skill_items(source_dir: Path, target_dir: Path, provider: MigrationProvider
 
 def _secret_items(env_path: Path, target_root: Path, *, include_secrets: bool) -> list[MigrationItem]:
     env_keys = _env_keys(env_path)
+    if not env_keys:
+        return []
+    from row_bot.api_keys import saved_key_names_for_data_dir
+
+    saved = saved_key_names_for_data_dir(target_root)
     items: list[MigrationItem] = []
     for env_key in env_keys:
+        # A key the person already has is theirs: kept unless they choose to replace it.
+        status = (MigrationStatus.SKIPPED if not include_secrets
+                  else MigrationStatus.CONFLICT if env_key in saved else MigrationStatus.SENSITIVE)
         items.append(
             MigrationItem(
                 id=make_item_id(MigrationCategory.API_KEYS, env_key),
                 category=MigrationCategory.API_KEYS,
                 action=MigrationAction.UPDATE,
-                status=MigrationStatus.SENSITIVE if include_secrets else MigrationStatus.SKIPPED,
+                status=status,
                 source=env_path,
                 target=target_root / f"api_keys.json#{env_key}",
                 label=f"API key: {env_key}",
-                reason="secret import disabled by default" if not include_secrets else "requires explicit confirmation before apply",
+                reason="secret import disabled by default" if not include_secrets
+                else KEY_KEPT_NOTE if status == MigrationStatus.CONFLICT
+                else "requires explicit confirmation before apply",
                 details={"env_var": env_key},
                 sensitivity=MigrationSensitivity.SECRET,
-                selected=include_secrets,
+                selected=status == MigrationStatus.SENSITIVE,
                 requires_confirmation=True,
             )
         )

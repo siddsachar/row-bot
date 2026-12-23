@@ -1203,6 +1203,12 @@ export type ConversationIncognitoCommand = {
   "payload": IncognitoPayload;
   "type": "conversation.incognito";
 };
+export type ConversationKeepGoing = {
+  "resting"?: boolean;
+  "started_at"?: string;
+  "status": "active" | "paused" | "waiting_approval" | "blocked" | "completed" | "cleared";
+  "tokens_used"?: number;
+};
 export type ConversationLinkContinueCommand = {
   "client_session_id": string;
   "command_id": string;
@@ -1379,6 +1385,7 @@ export type ConversationView = {
   "generation_state"?: Array<GenerationState>;
   "id": string;
   "incognito"?: boolean;
+  "keep_going"?: ConversationKeepGoing | null;
   "parent_conversation_id"?: string | null;
   "pinned": boolean;
   "project_id"?: string | null;
@@ -4013,6 +4020,11 @@ export type MigrationPreviewSummary = {
   "skipped": number;
   "total": number;
 };
+export type MigrationReplacedKey = {
+  "id": string;
+  "name": string;
+  "restored"?: boolean;
+};
 export type MigrationSettingsSnapshot = {
   "available": boolean;
   "sources": Array<string>;
@@ -4510,6 +4522,7 @@ export type PreferenceSettingsSnapshot = {
   "desktop_notifications"?: boolean;
   "dream_cycle": DreamCycleSettingsSnapshot;
   "identity": IdentitySettingsSnapshot;
+  "keep_awake"?: boolean;
   "migration": MigrationSettingsSnapshot;
   "updates": UpdateSettingsSnapshot;
   "window_mode": "native" | "browser";
@@ -9120,6 +9133,7 @@ export type MigrationApplyReceipt = {
   "command_id": string;
   "failed_items": Array<MigrationFailedItem>;
   "memory_review"?: MigrationMemoryReview | null;
+  "replaced_keys"?: Array<MigrationReplacedKey>;
   "report": string;
   "schema_version": 1;
   "status": "completed" | "partial" | "interrupted";
@@ -9142,6 +9156,9 @@ export type MigrationApplyReviewRequest = {
   "plan_id": string;
   "revision": string;
   "selected_ids": Array<string>;
+};
+export type MigrationKeyRestoreRequest = {
+  "item_id": string;
 };
 export type MigrationPreview = {
   "items": Array<MigrationPreviewItem>;
@@ -12841,6 +12858,19 @@ const wireDefs: Record<string, any> = {
 "title": "ConversationIncognitoCommand",
 "type": "object",
 },
+"ConversationKeepGoing": {
+"additionalProperties": false,
+"description": "A conversation's Keep going run that hasn't ended, as lists and the project board show it (5.6 K4).",
+"properties": {
+"resting": {"default":false,"title":"Resting","type":"boolean"},
+"started_at": {"default":"","maxLength":64,"title":"Started At","type":"string"},
+"status": {"enum":["active","blocked","cleared","completed","paused","waiting_approval"],"title":"Status","type":"string"},
+"tokens_used": {"default":0,"minimum":0,"title":"Tokens Used","type":"integer"},
+},
+"required": ["status"],
+"title": "ConversationKeepGoing",
+"type": "object",
+},
 "ConversationLinkContinueCommand": {
 "additionalProperties": false,
 "properties": {
@@ -13166,6 +13196,7 @@ const wireDefs: Record<string, any> = {
 "generation_state": {"items":{"$ref":"#/$defs/GenerationState"},"maxItems":32,"title":"Generation State","type":"array"},
 "id": {"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","title":"Id","type":"string"},
 "incognito": {"default":false,"title":"Incognito","type":"boolean"},
+"keep_going": {"anyOf":[{"$ref":"#/$defs/ConversationKeepGoing"},{"type":"null"}],"default":null},
 "parent_conversation_id": {"anyOf":[{"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","type":"string"},{"type":"null"}],"default":null,"title":"Parent Conversation Id"},
 "pinned": {"title":"Pinned","type":"boolean"},
 "project_id": {"anyOf":[{"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","type":"string"},{"type":"null"}],"default":null,"title":"Project Id"},
@@ -17840,6 +17871,18 @@ const wireDefs: Record<string, any> = {
 "title": "MigrationPreviewSummary",
 "type": "object",
 },
+"MigrationReplacedKey": {
+"additionalProperties": false,
+"description": "A key of the person's the import replaced; its old value is kept as a backup it can be put back from.",
+"properties": {
+"id": {"maxLength":128,"title":"Id","type":"string"},
+"name": {"maxLength":128,"title":"Name","type":"string"},
+"restored": {"default":false,"title":"Restored","type":"boolean"},
+},
+"required": ["id","name"],
+"title": "MigrationReplacedKey",
+"type": "object",
+},
 "MigrationSettingsSnapshot": {
 "additionalProperties": false,
 "properties": {
@@ -18743,6 +18786,7 @@ const wireDefs: Record<string, any> = {
 "desktop_notifications": {"default":true,"title":"Desktop Notifications","type":"boolean"},
 "dream_cycle": {"$ref":"#/$defs/DreamCycleSettingsSnapshot"},
 "identity": {"$ref":"#/$defs/IdentitySettingsSnapshot"},
+"keep_awake": {"default":true,"title":"Keep Awake","type":"boolean"},
 "migration": {"$ref":"#/$defs/MigrationSettingsSnapshot"},
 "updates": {"$ref":"#/$defs/UpdateSettingsSnapshot"},
 "window_mode": {"enum":["browser","native"],"title":"Window Mode","type":"string"},
@@ -27299,6 +27343,7 @@ const wireSchemas: Record<string, any> = {
 "command_id": {"format":"uuid","title":"Command Id","type":"string"},
 "failed_items": {"items":{"$ref":"#/$defs/MigrationFailedItem"},"maxItems":4096,"title":"Failed Items","type":"array"},
 "memory_review": {"anyOf":[{"$ref":"#/$defs/MigrationMemoryReview"},{"type":"null"}],"default":null},
+"replaced_keys": {"items":{"$ref":"#/$defs/MigrationReplacedKey"},"maxItems":4096,"title":"Replaced Keys","type":"array"},
 "report": {"maxLength":256,"title":"Report","type":"string"},
 "schema_version": {"const":1,"title":"Schema Version","type":"integer"},
 "status": {"enum":["completed","interrupted","partial"],"title":"Status","type":"string"},
@@ -27341,6 +27386,15 @@ const wireSchemas: Record<string, any> = {
 "MigrationFailedItem": {
 "$ref": "#/$defs/MigrationFailedItem",
 },
+"MigrationKeyRestoreRequest": {
+"additionalProperties": false,
+"properties": {
+"item_id": {"maxLength":128,"minLength":1,"title":"Item Id","type":"string"},
+},
+"required": ["item_id"],
+"title": "MigrationKeyRestoreRequest",
+"type": "object",
+},
 "MigrationPreview": {
 "additionalProperties": false,
 "properties": {
@@ -27363,6 +27417,9 @@ const wireSchemas: Record<string, any> = {
 },
 "MigrationPreviewSummary": {
 "$ref": "#/$defs/MigrationPreviewSummary",
+},
+"MigrationReplacedKey": {
+"$ref": "#/$defs/MigrationReplacedKey",
 },
 "MigrationScanRequest": {
 "additionalProperties": false,
@@ -31297,6 +31354,8 @@ export const applyMigration = (base: string, proof: SessionProof, body: Migratio
   jsonRequest(base, '/system/migration/apply', 'MigrationApplyReceipt', proof, 'POST', validateWire('MigrationApplyCommand', body), body.command_id, signal);
 export const getMigrationReceipt = (base: string, proof: SessionProof, command: string, signal?: AbortSignal): Promise<MigrationApplyReceipt> =>
   jsonRequest(base, `/system/migration/apply/${id(command)}`, 'MigrationApplyReceipt', proof, 'GET', undefined, undefined, signal);
+export const restoreMigrationKey = (base: string, proof: SessionProof, command: string, body: MigrationKeyRestoreRequest, signal?: AbortSignal): Promise<MigrationApplyReceipt> =>
+  jsonRequest(base, `/system/migration/apply/${id(command)}/restore-key`, 'MigrationApplyReceipt', proof, 'POST', validateWire('MigrationKeyRestoreRequest', body), undefined, signal);
 export const getOnboarding = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<OnboardingSnapshot> =>
   jsonRequest(base, '/setup/onboarding', 'OnboardingSnapshot', proof, 'GET', undefined, undefined, signal);
 export const sendOnboardingCommand = (base: string, proof: SessionProof, command: OnboardingCommand, signal?: AbortSignal): Promise<OnboardingReceipt> =>

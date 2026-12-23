@@ -414,6 +414,8 @@
 /* Chat rows on a project's page, and project rows on All projects. */
 .project-chat-list {
   display: grid;
+  /* Rows never grow past a phone's width: a long title gives way first. */
+  grid-template-columns: minmax(0, 1fr);
   margin: 0;
   padding: 0;
   list-style: none;
