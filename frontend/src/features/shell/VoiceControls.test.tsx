@@ -129,7 +129,7 @@ it('does not acquire anything before an explicit gesture and finishes into the s
     expect.any(String),
     expect.any(AbortSignal),
   );
-  expect(media).toHaveBeenCalledWith({ audio: true });
+  expect(media).toHaveBeenCalledWith({ audio: {} });
   fireEvent.click(screen.getByRole('button', { name: 'Finish dictation' }));
   await screen.findByRole('button', { name: 'Dictate' });
   expect(p.transcribe).toHaveBeenCalledTimes(1);
@@ -419,7 +419,7 @@ it('starts dictating once in a chat opened from Home’s mic, the tap there bein
   view.rerender(<VoiceControls {...p} />);
   await screen.findByRole('button', { name: 'Finish dictation' });
   expect(p.start).toHaveBeenCalledTimes(1);
-  expect(media).toHaveBeenCalledWith({ audio: true });
+  expect(media).toHaveBeenCalledWith({ audio: {} });
   view.unmount();
 
   // Once: the chat opened again waits for its own Dictate.

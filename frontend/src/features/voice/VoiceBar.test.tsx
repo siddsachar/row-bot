@@ -517,7 +517,7 @@ it('says when the default microphone or speaker stands in for the chosen one', (
   bar(session);
   update({ device: 'input' });
   expect(screen.getByRole('status')).toHaveTextContent(
-    'Your chosen microphone isn’t connected, so Row-Bot is listening with the default one.',
+    'Your chosen microphone isn’t available, so Row-Bot is listening with the default one.',
   );
   update({ device: 'output' });
   expect(screen.getByRole('status')).toHaveTextContent(
