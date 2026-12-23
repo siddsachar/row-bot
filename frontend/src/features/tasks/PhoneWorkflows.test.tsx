@@ -43,6 +43,7 @@ const WORKFLOWS = [
     schedule: 'daily:08:00',
     next_run: at(20 * HOUR),
     conversation_id: 'chat-brief',
+    project_name: 'Writing',
   }),
   workflow({
     id: 'launch',
@@ -231,7 +232,8 @@ it('opens a workflow’s sheet from its row: Run now, Open chat and its runs’ 
   await screen.findByRole('list', { name: 'Workflows' });
   await userEvent.click(screen.getByRole('button', { name: /^Morning Brief/ }));
   const sheet = await screen.findByRole('dialog', { name: 'Morning Brief' });
-  expect(within(sheet).getByText(/Asks before actions/)).toBeVisible();
+  // Its line says where its runs land: the project its chats are in.
+  expect(sheet).toHaveAccessibleDescription(/Asks before actions · Writing$/);
   const runs = await within(sheet).findByRole('list', { name: 'Recent runs' });
   expect(within(runs).getByText('3 items for today')).toBeVisible();
   expect(

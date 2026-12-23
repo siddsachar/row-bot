@@ -1743,6 +1743,8 @@ class TaskSummary(WireModel):
     next_run: str | None = Field(default=None, max_length=80)
     # "failures": Row-Bot switched it off after failed runs in a row (D5).
     disabled_reason: Literal["", "failures"] = ""
+    # The project its runs land in (5.6 P7), by name; "" for none.
+    project_name: str = Field(default="", max_length=256)
 
 
 class TaskSummaryPage(WireModel):
@@ -2521,6 +2523,8 @@ class SystemDiagnosisCheck(WireModel):
     stale: bool
     # A warning or an error carries its one fix (Phase 18).
     fix: ProblemFix | None = None
+    # Where its setting is in Settings: its row when known, else its page (None: it has none).
+    settings_href: str | None = Field(default=None, max_length=256)
 
 
 class SystemDiagnosis(WireModel):
@@ -10130,7 +10134,7 @@ class SettingChange(WireModel):
 
     label: str = Field(min_length=1, max_length=120)
     where: str = Field(default="", max_length=200)
-    # The row in the app ("/settings/preferences#dream-cycle"); "" when it has no row (a chat's own model).
+    # The row in the app ("/settings/knowledge#dream-cycle"); "" when it has no row (a chat's own model).
     href: str = Field(default="", max_length=200, pattern=r"^(/settings/[A-Za-z0-9/?=&#._:-]{0,189})?$")
     before: str = Field(default="", max_length=240)
     after: str = Field(min_length=1, max_length=240)

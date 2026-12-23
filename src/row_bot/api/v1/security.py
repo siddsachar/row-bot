@@ -83,6 +83,8 @@ class Subscription:
     acknowledged: int = 0
     delivered: int = 0
     streaming: bool = False
+    # The window deleted it: to follow something new, or as it closed (S10).
+    released: bool = False
 
 
 class ClientSecurity:
@@ -455,6 +457,7 @@ class ClientSecurity:
     def unsubscribe(self, sub: Subscription) -> None:
         with self._lock:
             sub.streaming = False
+            sub.released = True
             self._subscriptions.pop(sub.id, None)
 
     def approval_nonce(self, session: ClientSession, approval_id: str, revision: str,

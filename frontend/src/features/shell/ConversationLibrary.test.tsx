@@ -672,7 +672,7 @@ it('shows retained Developer work and cleanup warnings in the deletion receipt',
     ...(await original(...args)),
     retained_developer_work: true,
     deletion_warnings: [
-      'A Developer sandbox with unimported changes was kept.',
+      'A Developer container with unimported changes was kept.',
     ],
   }));
   selectAllInFilter();
@@ -684,7 +684,7 @@ it('shows retained Developer work and cleanup warnings in the deletion receipt',
   );
   expect(
     await screen.findByText(
-      /A Developer sandbox with unimported changes was kept/,
+      /A Developer container with unimported changes was kept/,
     ),
   ).toBeVisible();
   expect(screen.getByText('Retained work and cleanup warnings:')).toBeVisible();
