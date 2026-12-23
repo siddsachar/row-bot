@@ -452,9 +452,29 @@ def test_after_a_task_only_what_it_opened_is_closed_a_left_open_with_dialog_too(
     monkeypatch.setattr(runner, "explorer_windows", lambda: set(folders))
     closed: list[set[int]] = []
     monkeypatch.setattr(runner, "close_windows", closed.append)
-    runner._close_opened(tasks.BY_ID["T7"], before={12: started - 60}, started=started, folders_before={101, 102})
+    monkeypatch.setattr(runner, "top_windows", lambda: {201: "title.pdf - Microsoft Edge", 202: "title.pdf - Paint",
+                                                       203: "notes.txt - Notepad"})
+    runner._close_opened(tasks.BY_ID["T7"], before={12: started - 60}, started=started, folders_before={101, 102},
+                         windows_before={201, 203}, files=("title.pdf",))
     assert sorted(killed) == [11, 13]
-    assert closed == [{103, 104}]  # By their own handles: explorer.exe is never stopped.
+    assert closed == [{103, 104}, {202}]  # By their own handles: explorer.exe is never stopped.
+
+
+def test_a_pdf_a_task_opened_in_a_new_window_is_closed_but_never_a_window_that_was_open_before():
+    """T8's PDF opened in the person's Edge (22 Dec). A new window showing only the suite's PDF is the suite's to
+    close; a tab in a window that was already open, or a window showing more pages, never is."""
+
+    windows = {
+        201: "title.pdf - Personal - Microsoft\u200b Edge",  # The person's window, open before, the PDF now its tab.
+        202: "title.pdf - Adobe Acrobat Reader (64-bit)",  # Opened during the task: closed.
+        203: "Title.PDF - Microsoft Edge",  # Opened during the task, a new window of its own: closed.
+        204: "title.pdf and 2 more pages - Microsoft Edge",  # New, but holds more pages than the PDF: kept.
+        205: "subtitle.pdf - Microsoft Edge",  # Not one of the suite's files: kept.
+        206: "Quarterly title.pdf notes - Notepad",  # Only mentions it: kept.
+    }
+
+    assert runner.file_windows(windows, before={201}, files=("title.pdf",)) == {202, 203}
+    assert runner.file_windows(windows, before={201}, files=()) == set()
 
 
 def test_a_setting_a_task_changes_is_put_back_however_the_task_ends(monkeypatch):
