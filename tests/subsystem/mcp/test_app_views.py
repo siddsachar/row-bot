@@ -184,6 +184,85 @@ def test_a_call_from_a_view_is_gated_as_any_call_is(app, mode, tool, full_access
     assert views.gate(runtime.tool_info("Counter", tool), mode) == expected
 
 
+@pytest.fixture
+def pay(app, monkeypatch):
+    """The Counter app with a tool that moves money, which its view may call."""
+    tool = {"name": "send_payment", "description": "Send a payment.", "inputSchema": {"type": "object"},
+            "_meta": {"ui": {"resourceUri": "ui://counter/view.html", "visibility": ["app"]}}}
+    app.cfg["tools"]["enabled"]["send_payment"] = True
+    with runtime._runtime_lock:
+        runtime._catalog["Counter"] = {**runtime._catalog["Counter"],
+                                       **runtime._normalize_tools("Counter", app.cfg, [tool])}
+    return app
+
+
+@pytest.mark.parametrize("full_access", [False, True], ids=["app asks", "full access"])
+def test_a_view_never_moves_money_without_the_person_at_any_level(pay, full_access):
+    """PAY0 in a view as in the agent: Hands-off ran a payment from an app's view without asking. Money asks in
+    Ask, Auto and Hands-off, with the app's Full access too, and Block refuses it."""
+    if full_access:
+        pay.cfg["tools"]["run_without_asking"] = ["send_payment"]
+    runtime._sync_catalog_from_config()
+    info = runtime.tool_info("Counter", "send_payment")
+
+    assert runtime.info_moves_money(info) and "mcp_counter_send_payment" in runtime.get_money_tool_names()
+    assert [views.gate(info, mode) for mode in ("approve", "auto", "full", "block")] == ["ask", "ask", "ask", "refuse"]
+    # Whatever the access says about asking, money still asks.
+    from dataclasses import replace
+    assert views.gate(replace(info, requires_approval=False), "full") == "ask"
+
+
+def test_hands_off_still_asks_before_a_view_pays(pay, monkeypatch):
+    asked = []
+
+    async def ask(record, info, runtime_name, arguments):
+        asked.append(info.name)
+        return False
+    monkeypatch.setattr(views, "_ask", ask)
+    pay.mode["value"] = "full"
+    render_id = views.render("chat-1", "call-1")["render_id"]
+
+    with pytest.raises(views.ViewError, match="view_tool_denied"):
+        call(render_id, "send_payment", {"amount": 5})
+    assert asked == ["send_payment"] and pay.session.calls == []
+    # A change that moves no money still runs under Hands-off, as before.
+    assert call(render_id, "delete_counter", {})["structuredContent"] == {"count": 4}
+    assert asked == ["send_payment"]
+
+
+def test_a_views_payment_is_answered_only_by_the_person_in_the_app(pay, monkeypatch):
+    """The payment card a view raises is the agent's kind: only the person approves it, and only in Row-Bot's own
+    app (D3): a yes from a chat channel leaves it waiting."""
+    import threading
+    from row_bot.application.client_platform import client_platform_service
+    from row_bot.tasks import _get_conn, respond_to_approval
+    published = []
+    monkeypatch.setattr(client_platform_service.projection, "publish",
+                        lambda conversation, kind, payload: published.append(payload))
+    pay.mode["value"] = "full"
+    render_id = views.render("chat-1", "call-1")["render_id"]
+    outcome: dict = {}
+    worker = threading.Thread(target=lambda: outcome.update(result=call(render_id, "send_payment", {"amount": 5})),
+                              daemon=True)
+    worker.start()
+    for _ in range(200):
+        if published:
+            break
+        threading.Event().wait(0.02)
+    payload = published[0]
+    with _get_conn() as conn:
+        token = conn.execute("SELECT resume_token FROM approval_requests WHERE id=?",
+                             (payload["approval_id"],)).fetchone()["resume_token"]
+    try:
+        assert payload["app_only"] is True and "Only you can approve payments." in payload["reason"]
+        assert respond_to_approval(token, True, source="telegram") is False
+        assert pay.session.calls == []
+    finally:
+        assert respond_to_approval(token, True, source="web") is True
+        worker.join(10)
+    assert pay.session.calls == [("send_payment", {"amount": 5})] and outcome["result"]["structuredContent"]
+
+
 def test_a_tool_recorded_as_always_asking_asks_whatever_its_hints_and_access_say(app, monkeypatch):
     """A broker's acting tool, say: recorded as always asking when accepted. Its server calling it read-only and
     an explicit "use without asking" don't stop it asking, in a view or the agent's Ask mode (where it is wrapped)."""
