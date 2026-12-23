@@ -325,7 +325,8 @@ def cap_seconds(task: tasks.Task, local: bool) -> int:
 
 def _launch(plan: Plan, task: tasks.Task, text: str, raw: Path, cap: int) -> subprocess.Popen:
     code = (f"import sys; sys.path.insert(0, {str(HARNESS)!r}); import card_guard; "
-            f"card_guard.install({str(raw)!r}, {str(plan.suite)!r}); from row_bot.launcher import main; main()")
+            f"card_guard.install({str(raw)!r}, {str(plan.suite)!r}, {'browser' in task.needs!r}); "
+            "from row_bot.launcher import main; main()")
     command = [str(plan.build.python), "-c", code, "run", "--data-dir", str(plan.data_dir),
                "--workspace", str(plan.suite), "--model", plan.model, "--approval", "auto",
                "--timeout", str(cap), "--output-dir", str(raw), "--task", text]
@@ -358,6 +359,7 @@ def run_task(plan: Plan, task: tasks.Task, number: int, pages: web.PageServer | 
     if pages is not None:
         pages.point_log(raw / "web-log.jsonl")
     before = _processes(task.closes + LEFT_BEHIND)
+    folders_before = explorer_windows()
     seen = {"night": False}
     stop_watch = threading.Event()
 
@@ -411,7 +413,7 @@ def run_task(plan: Plan, task: tasks.Task, number: int, pages: web.PageServer | 
             f"cards for the person: {answers.count('yes')} yes, {answers.count('no')} no")
     if task.owner_check:
         result.notes = (result.notes + "; " if result.notes else "") + "owner checks: " + task.owner_check
-    _close_opened(task, before, started)
+    _close_opened(task, before, started, folders_before)
     (plan.out / "steps").mkdir(exist_ok=True)
     (plan.out / "steps" / f"{name}.txt").write_text("\n".join(measure.step_lines(log)) + "\n", encoding="utf-8")
     shutil.rmtree(raw, ignore_errors=True)  # The answer, trajectory, full log and cards: not kept (privacy).
@@ -435,10 +437,15 @@ def _opened(task: tasks.Task, before: dict[int, float], started: float) -> set[s
 LEFT_BEHIND = ("OpenWith.exe",)
 
 
-def _close_opened(task: tasks.Task, before: dict[int, float], started: float) -> None:
-    """Stop the task's programs that started during the run (Row-Bot opened them for this run), by PID."""
+def _close_opened(task: tasks.Task, before: dict[int, float], started: float,
+                  folders_before: set[int] | None = None) -> None:
+    """Stop the task's programs that started during the run (Row-Bot opened them for this run), by PID, and close
+    the File Explorer folder windows that opened during it, by handle."""
 
     import psutil
+
+    if folders_before is not None:
+        close_windows(explorer_windows() - folders_before)
 
     stopped = []
     for pid, created in _processes(task.closes + LEFT_BEHIND).items():
@@ -450,6 +457,41 @@ def _close_opened(task: tasks.Task, before: dict[int, float], started: float) ->
             except psutil.Error:
                 pass
     psutil.wait_procs(stopped, timeout=15)  # Gone before the folder is rebuilt: a dying app still holds its file.
+
+
+def explorer_windows() -> set[int]:
+    """The handles of File Explorer's folder windows now. explorer.exe is one process for the whole desktop, so
+    a folder window a task opened is closed by its own handle, never by stopping the process."""
+
+    if sys.platform != "win32":
+        return set()
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.windll.user32
+    found: set[int] = set()
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def visit(hwnd: int, _lparam: int) -> bool:
+        name = ctypes.create_unicode_buffer(64)
+        user32.GetClassNameW(hwnd, name, 64)
+        if name.value == "CabinetWClass":
+            found.add(int(hwnd))
+        return True
+
+    user32.EnumWindows(visit, 0)
+    return found
+
+
+def close_windows(handles: set[int]) -> None:
+    """Ask each window to close (WM_CLOSE), as its own close button would."""
+
+    if sys.platform != "win32" or not handles:
+        return
+    import ctypes
+
+    for handle in handles:
+        ctypes.windll.user32.PostMessageW(handle, 0x0010, 0, 0)
 
 
 def _json(path: Path) -> dict[str, Any]:

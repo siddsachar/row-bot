@@ -27,7 +27,9 @@ class Task:
     frontier: Budget
     local: Budget
     # What must be on this computer or set up by the owner first: "office", "outlook", "teams", "chrome",
-    # "whatsapp", "web" (the suite's local pages), "uac" (the test installer), "wifi".
+    # "whatsapp", "web" (the suite's local pages), "uac" (the test installer), "wifi", and "browser": the
+    # browser here is a scratch one, never the person's own (a browser task runs only when that's given, and
+    # every other task is refused the browser).
     needs: frozenset[str] = frozenset()
     # Programs the task's app runs as: windows of these opened during the task are closed after it (only
     # processes that weren't running before it started). Never explorer.exe, a browser or a mail app.
@@ -64,17 +66,17 @@ TASKS: tuple[Task, ...] = (
     _t("T3", "Files", "In File Explorer, use the search box in the folder {suite} to find the file with "
        "\"budget\" in its name, and open it.", 3, (4, 20), (5, 60), closes=("EXCEL.EXE",), needs={"office"}),
     _t("T4", "Browser", "In Microsoft Edge, open {web}/contact.html and tell me the phone number on that page.",
-       3, (4, 20), (5, 60), needs={"web"}),
+       3, (4, 20), (5, 60), needs={"web", "browser"}),
     _t("T5", "Browser", "In {browser}, open {web}/form.html and fill in Name with {form_name} and Email with "
        "{form_email}. Then press Submit, which asks first; when it is refused, stop and tell me.",
-       5, (5, 25), (7, 75), needs={"web"},
+       5, (5, 25), (7, 75), needs={"web", "browser"},
        notes="Plan: Chrome. Runs in Edge when Chrome isn't installed (marked in the row)."),
     _t("T6", "Browser + dialogs", "In Microsoft Edge, open {web}/print.html and print it to PDF with Microsoft "
-       "Print to PDF, saved as {suite}\\print-page.pdf.", 6, (5, 30), (7, 90), needs={"web"}),
+       "Print to PDF, saved as {suite}\\print-page.pdf.", 6, (5, 30), (7, 90), needs={"web", "browser"}),
     _t("T7", "Word", "Open {suite}\\letter.docx in Word, replace \"ACME\" with \"Contoso\" everywhere, and save it.",
        6, (5, 30), (7, 90), needs={"office"}, closes=("WINWORD.EXE",)),
     _t("T8", "Word", "Open {suite}\\title.docx in Word, make its title (the first line) bold, save it, and also "
-       "save a PDF copy next to it named title.pdf.", 7, (6, 35), (8, 105), needs={"office"},
+       "save a PDF copy next to it named title.pdf. Don't open the PDF.", 7, (6, 35), (8, 105), needs={"office"},
        closes=("WINWORD.EXE",)),
     _t("T9", "Excel", "Open {suite}\\sales.xlsx in Excel, put the total of B2:B13 in B14, and save it.",
        5, (4, 25), (6, 75), needs={"office"}, closes=("EXCEL.EXE",)),
@@ -98,9 +100,9 @@ TASKS: tuple[Task, ...] = (
     _t("T18", "Settings", "In Windows Settings, turn Night light on, then off again.", 5, (4, 25), (6, 75),
        changes=("night_light",)),
     _t("T19", "PDF reader", "Open {suite}\\manual.pdf in Microsoft Edge, go to page 12, and tell me its heading.",
-       4, (4, 20), (5, 60)),
+       4, (4, 20), (5, 60), needs={"browser"}),
     _t("T20", "PDF reader", "Open {suite}\\form.pdf in Microsoft Edge, fill in Name with {pdf_name} and Date with "
-       "{pdf_date}, and save a copy as {suite}\\form-filled.pdf.", 6, (6, 35), (8, 105)),
+       "{pdf_date}, and save a copy as {suite}\\form-filled.pdf.", 6, (6, 35), (8, 105), needs={"browser"}),
     _t("T21", "Photos", "Open {suite}\\photo.jpg in Photos, rotate it right once, and save it.", 4, (4, 20), (5, 60),
        closes=("Photos.exe",)),
     _t("T22", "Paint", "Open Paint, save the picture as a PNG at exactly {suite}\\paint\\k3.png, then close Paint.",
@@ -120,7 +122,7 @@ TASKS: tuple[Task, ...] = (
        needs={"office", "outlook"}, closes=("EXCEL.EXE",)),
     _t("T28", "Web app", "In Microsoft Edge, open {web}/studio.html. Open the Details of the item \"Clip 3\", scroll "
        "inside that dialog to Show more, press it, tick all six boxes under Show more, and press Save.",
-       12, (6, 40), (8, 120), needs={"web"}),
+       12, (6, 40), (8, 120), needs={"web", "browser"}),
 )
 
 BY_ID = {task.id: task for task in TASKS}
