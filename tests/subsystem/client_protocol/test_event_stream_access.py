@@ -158,3 +158,58 @@ def test_a_stream_that_fails_says_what_kind_of_error_ended_it_and_never_its_word
     assert ": failed (RuntimeError) (session " in ended
     assert not any("private words" in record.getMessage() for record in caplog.records
                    if record.name == "row_bot.api.v1.routes")
+
+
+def test_a_stream_whose_window_released_it_is_logged_as_released_not_as_a_lost_window(caplog):
+    """S10: a window re-subscribes at every turn and model choice, dropping the old stream as it deletes it.
+
+    Each of those logged "the window went away", 330 times in one real day, and read like disconnections.
+    """
+    import contextlib
+    import logging
+
+    service = Service()
+    service.snapshot = lambda conversation: {"conversation_id": conversation, "server_epoch": service.server_epoch,
+        "projection_revision": "0", "cursor": "0", "checkpoint_revision": "", "rows": [], "generation": None}
+    service.events_since = lambda *_: {"server_epoch": service.server_epoch, "snapshot_required": False, "events": []}
+    app = create_client_platform_app(service, security=ClientSecurity("fixture"),
+                                     choices=lambda: {"models": [], "capabilities": []})
+    with TestClient(app, base_url="http://localhost", client=("127.0.0.1", 1234)) as client:
+        _, headers = bootstrap(client)
+        sub = client.post("/api/v1/conversations/idle/subscriptions", headers=headers).json()
+
+        async def stream() -> None:
+            streaming, dropped = asyncio.Event(), asyncio.Event()
+
+            async def receive():
+                await dropped.wait()
+                return {"type": "http.disconnect"}
+
+            async def send(message):
+                if message["type"] == "http.response.start":
+                    streaming.set()
+
+            scope = {"type": "http", "asgi": {"version": "3.0", "spec_version": "2.3"},
+                     "http_version": "1.1", "method": "GET", "scheme": "http", "path": "/api/v1/events",
+                     "raw_path": b"/api/v1/events", "root_path": "",
+                     "query_string": urlencode({"subscription_id": sub["subscription_id"],
+                                                "cursor": sub["cursor"]}).encode(),
+                     "headers": [(b"host", b"localhost"), *((key.lower().encode(), value.encode())
+                                                            for key, value in headers.items())],
+                     "client": ("127.0.0.1", 1234), "server": ("localhost", 80)}
+            running = asyncio.ensure_future(app(scope, receive, send))
+            await asyncio.wait_for(streaming.wait(), timeout=5)
+            # As the client does: delete the subscription and drop its request together.
+            released = await asyncio.to_thread(
+                client.delete, f"/api/v1/subscriptions/{sub['subscription_id']}", headers=headers)
+            assert released.status_code == 200
+            dropped.set()
+            with contextlib.suppress(Exception):
+                await asyncio.wait_for(running, timeout=5)
+
+        with caplog.at_level(logging.INFO, logger="row_bot.api.v1.routes"):
+            asyncio.run(stream())
+
+    [ended] = [record.getMessage() for record in caplog.records if "Event stream ended" in record.getMessage()]
+    assert "the window released it, to follow something new or as it closed" in ended
+    assert "went away" not in ended

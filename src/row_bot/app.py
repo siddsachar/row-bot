@@ -494,6 +494,24 @@ async def _prewarm_apps_background() -> None:
         await asyncio.to_thread(builtin.rows)
 
 
+def _warm_voice() -> bool:
+    from row_bot import tts
+
+    return tts.warm_at_start()
+
+
+async def _prewarm_voice_background() -> None:
+    """Kokoro loads in its own process once Talk is set up, so a first Talk starts warm (``tts_worker``).
+    The check, the start and the load all run off the event loop."""
+    with _startup_phase("voice_prewarm", background=True):
+        try:
+            warmed = await asyncio.to_thread(_warm_voice)
+        except Exception:
+            logger.warning("Warming Row-Bot's voice failed", exc_info=True)
+            return
+        logger.info("startup.voice_prewarm %s", "loaded" if warmed else "skipped=talk_not_set_up_with_kokoro")
+
+
 def _schedule_local_embedding_prewarm():
     return _schedule_background_task(
         _prewarm_local_embeddings_background(),
@@ -1289,6 +1307,7 @@ async def _run_startup_sequence():
     )
     _schedule_agent_graph_prewarm()
     _schedule_local_embedding_prewarm()
+    _schedule_background_task(_prewarm_voice_background(), name="row-bot-voice-prewarm")
     _schedule_auto_start_channels(auto_start_channels)
     _app_boot_event("startup_sequence_complete")
     logger.info("%s startup complete", APP_DISPLAY_NAME)
@@ -1443,6 +1462,13 @@ async def _cleanup_runtime(reason: str = "shutdown") -> bool:
         _shutdown_cleanup_started = False
         return False
     stop_performance_monitor()
+    # Kokoro's process, only if it ran (``tts_worker``).
+    _tts = sys.modules.get("row_bot.tts")
+    if _tts is not None:
+        try:
+            await asyncio.to_thread(_tts.stop_worker)
+        except Exception:
+            logger.debug("Stopping Kokoro's process failed", exc_info=True)
     # Run on this computer's model server (E1), only if it ran: it ends with the models it loaded.
     _local_server = sys.modules.get("row_bot.local_runtime.server")
     if _local_server is not None:

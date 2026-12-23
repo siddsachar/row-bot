@@ -69,6 +69,13 @@ class VoiceTickets:
             raise DictationError("action_denied")
         return RedeemedTicket(item.owner, item.handle, item.csrf)
 
+    def seconds_left(self) -> float:
+        """The longest a ticket issued here still lives (0 when none does): a socket's hello can't be
+        worth waiting for after that."""
+        now = self._clock()
+        with self._lock:
+            return max([0.0, *(item.expires - now for item in self._tickets.values())])
+
     def drop(self, handle: DictationHandle) -> None:
         with self._lock:
             for key, item in list(self._tickets.items()):
