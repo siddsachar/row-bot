@@ -95,7 +95,7 @@ row_bot_reject_proposal: 480
 row_bot_review_skill_library: 422
 row_bot_send_feedback: 743
 row_bot_status: 1011
-row_bot_update_setting: 1439
+row_bot_update_setting: 1460
 row_bot_verify_proposal: 444
 run_command: 636
 sandbox: 1886
@@ -134,4 +134,4 @@ workspace_read_file: 630
 workspace_write_file: 680
 youtube_search: 665
 youtube_transcript: 720
-TOTAL (136 tools): 97898
+TOTAL (136 tools): 97919
