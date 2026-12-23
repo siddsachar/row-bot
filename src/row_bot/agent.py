@@ -7497,13 +7497,14 @@ def get_agent_graph(enabled_tool_names: list[str] | None = None,
                     ]
                     bridges = list(build_tool_discovery_tools(
                         bridge_records,
-                        # A media tool bound once the chat makes media still runs through tool_invoke: a
-                        # call made before it was bound (an approval's resume) or out of habit (M7).
+                        # Every tool bound this turn also runs through tool_invoke, the same wrapped tool with the
+                        # same gates: a call made out of habit, after finding it, or before a media tool was bound
+                        # (an approval's resume, M7).
                         invokable=[
                             ExternalToolRecord.from_tool(entry["tool"], source=entry["source"],
                                                          parent=entry["parent"])
-                            for entry in eager_core_entries
-                            if kept_bound.binds(str(entry["parent"]), str(getattr(entry["tool"], "name", "")))
+                            for entry in eager_core_entries + (
+                                external_entries if effective_loading_mode != "auto" else [])
                         ],
                         context_tokens=effective_context,
                         in_turn=lambda record: _turn_scope_refusal(

@@ -443,7 +443,8 @@ def build_tool_discovery_tools(
     The catalog is the whole authorized snapshot, so it stays the same from turn to turn. *in_turn*
     says, when search runs, whether a record is part of this turn (an @mention or a media request
     can leave tools out of one turn); search leaves the others out, and the target refuses a call.
-    *invokable*: bound tools tool_invoke also runs (not in the catalog), as one moved from on demand.
+    *invokable*: this turn's bound tools, which tool_invoke also runs (not in the catalog): a model often calls a
+    tool it has through tool_invoke, out of habit or after finding it, and each runs through its own gates.
     *in_a_turn*: searches belong to a chat's turns (the repeat guard, a repeated search's short reply); False
     for a search answered offline, as Learning's serving shape renders one, the same whatever came before.
     *moved*: an old tool name -> the bound tool it became (not in the catalog): a search naming the old name
@@ -507,11 +508,15 @@ def build_tool_discovery_tools(
         return _json_result(reply)
 
     def _prepare(name: str, arguments: dict[str, Any]) -> tuple[ExternalToolRecord | None, dict[str, Any] | None, str | None]:
-        record = by_name.get(str(name or ""))
+        record = by_name.get(str(name or "").strip())
         if record is None:
+            from row_bot.tools.tool_names import unknown_tool_reply
+
+            asked = str(name or "").strip() or "(none)"
+            offered = {known: found.input_schema for known, found in by_name.items()}
             return None, None, _json_result({
                 "ok": False,
-                "error": {"code": "unknown_tool", "message": "target is no longer available in this invocation"},
+                "error": {"code": "unknown_tool", "message": unknown_tool_reply(asked, offered)},
             })
         validated, fields = _validation_arguments(record, arguments if isinstance(arguments, dict) else {})
         if validated is None:

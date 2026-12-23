@@ -215,6 +215,38 @@ def test_a_destructive_tool_found_by_search_asks_on_the_same_card(plain_chat, mo
     assert "not found" in str(result)
 
 
+def test_tool_invoke_runs_a_bound_tool_through_its_own_gates(plain_chat):
+    """A K2 qwen run lost calls to tool_invoke naming a tool it already had: it runs that tool, the same wrapped
+    tool as a direct call, so a gated one still asks first."""
+    def invoke_bound(graph, on_demand):
+        bound = graph.tools.tools_by_name
+        assert {"calculate", "delete_memory"} <= set(bound) and not {"calculate", "delete_memory"} & set(on_demand)
+        invoke = bound["tool_invoke"]
+        return (invoke.invoke({"name": "calculate", "arguments": {"expression": "6 * 7"}}),
+                invoke.invoke({"name": "delete_memory", "arguments": {"memory_id": "missing"}}))
+
+    worked, deleted = plain_chat.run(invoke_bound)
+
+    assert "42" in str(worked)
+    assert plain_chat.asked == ["delete_memory"]  # the card came before the tool ran
+    assert "unknown_tool" not in str(deleted)
+
+
+def test_tool_invoke_of_a_name_that_does_not_exist_says_so_and_names_the_nearest(plain_chat):
+    def invoke_unknown(graph, on_demand):
+        invoke = graph.tools.tools_by_name["tool_invoke"]
+        return [json.loads(invoke.invoke({"name": name, "arguments": {}})) for name in ("shell_exec", "frobnicate")]
+
+    near, unknown = plain_chat.run(invoke_unknown)
+
+    assert near["error"] == {"code": "unknown_tool", "message": near["error"]["message"]}
+    assert near["error"]["message"].startswith("There is no tool named shell_exec, and nothing ran. Did you mean "
+                                               "run_command(")
+    assert unknown["error"]["message"] == ("There is no tool named frobnicate, and nothing ran. Use one of your "
+                                           "tools, or tool_search to find one.")
+    assert plain_chat.asked == []
+
+
 @pytest.mark.parametrize("low_latency", ["0", "1"])
 def test_under_block_a_destructive_tool_offered_on_demand_is_refused(plain_chat, monkeypatch, low_latency):
     monkeypatch.setenv("ROW_BOT_LOW_LATENCY", low_latency)
