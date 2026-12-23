@@ -43,8 +43,8 @@ layer, desktop replay, or a VM backend.
 Row-Bot downloads only the exact selected asset after a separate explicit
 Install action, verifies SHA-256 before safe extraction, and keeps the runtime
 private. It never runs the upstream installer or updater. Cua update checks are
-disabled with `CUA_DRIVER_RS_UPDATE_CHECK=0`, and Cua telemetry is switched
-off (below).
+disabled with `CUA_DRIVER_RS_UPDATE_CHECK=0`, and Cua telemetry with
+`CUA_DRIVER_RS_TELEMETRY_ENABLED=false` and `DO_NOT_TRACK=1` (see Telemetry off).
 
 Ordinary Row-Bot sessions and diagnostics use the same private launch profile:
 Windows starts the executable with exactly `mcp`, while macOS starts it with
@@ -61,7 +61,8 @@ Cua's PostHog endpoint). Row-Bot switches it off: `build_cua_environment`
 copies only an allowlist of the person's environment (`PATH`, `HOME`, the
 Windows and desktop variables), then always sets
 `CUA_DRIVER_RS_TELEMETRY_ENABLED=false`, `DO_NOT_TRACK=1` and
-`CUA_DRIVER_RS_UPDATE_CHECK=0`. In 0.64.4 `DO_NOT_TRACK` wins over every other
+`CUA_DRIVER_RS_UPDATE_CHECK=0` (`CUA_TELEMETRY_OFF` in
+`src/row_bot/computer_use/client.py`). In 0.64.4 `DO_NOT_TRACK` wins over every other
 switch (`CUA_TELEMETRY_ENABLED`, `CUA_TELEMETRY`, `~/.cua/config.toml`), and
 those other variables are never copied, so nothing in the person's own
 environment turns telemetry back on through Row-Bot. With it off there is no
