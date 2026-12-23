@@ -34,6 +34,7 @@ import {
   Input,
   ListSkeleton,
   Menu,
+  StatusDot,
 } from '../../ui/primitives';
 import { ConversationGlyph } from '../shell/ConversationGlyph';
 import { shortTime } from '../shell/conversation-groups';
@@ -43,6 +44,11 @@ import {
   AgentStatus,
   type AgentState,
 } from '../shell/agent-status';
+import {
+  controlKeepGoing,
+  keepGoingState,
+  keepGoingUsage,
+} from '../shell/KeepGoing';
 import { useWorkspaceActions } from '../shell/workspace-actions';
 import { ProjectDefaults } from './ProjectDefaults';
 import { ProjectMark } from './ProjectMark';
@@ -296,16 +302,33 @@ function ProjectChats({
   const waiting = useWaitingResults(coordinator);
   // While a chat works, the board reads again every few seconds, so it shows
   // each one finishing even if no live update arrives (as the sidebar does).
-  const busy = chats.rows.some((row) => boardState(row) !== null);
+  const busy = chats.rows.some(
+    (row) =>
+      boardState(row) !== null ||
+      (row.keep_going?.status === 'active' && !row.keep_going.resting),
+  );
   const { reload } = chats;
   useEffect(() => {
     if (!busy) return;
     const timer = setInterval(reload, 5000);
     return () => clearInterval(timer);
   }, [busy, reload]);
+  // Stop on a chat that keeps going ends its run too, as the chat's own Stop does.
   const stop = async (row: ConversationView) => {
     try {
-      await controller.stopOther(row.id);
+      if (boardState(row) === 'working' || !keepsGoing(row))
+        await controller.stopOther(row.id);
+      if (keepsGoing(row)) {
+        const page = await controller.goals(row.id, '');
+        if (page?.current_goal_id)
+          await controlKeepGoing(
+            { review: controller.reviewGoal, execute: controller.executeGoal },
+            row.id,
+            page,
+            'clear',
+            { reason: 'Stopped by you.' },
+          );
+      }
       chats.reload();
     } catch (cause) {
       notify(clientError(cause).message, 'warning');
@@ -355,6 +378,28 @@ function ProjectChats({
           {shown.map((row) => {
             const now = boardState(row);
             const leads = row.id === coordinator;
+            // A chat that keeps going shows its run's state, time and tokens (5.6 K4).
+            const run = row.keep_going;
+            const runState = run
+              ? run.status === 'waiting_approval'
+                ? {
+                    tone: 'warning' as const,
+                    label: AGENT_STATE_WORDS.waiting,
+                    pulse: false,
+                  }
+                : keepGoingState(run, now === 'working', run.resting)
+              : null;
+            const usage = run
+              ? keepGoingUsage(
+                  {
+                    status: run.status,
+                    tokens_used: run.tokens_used ?? 0,
+                    started_at: run.started_at ?? '',
+                  },
+                  null,
+                  new Date(),
+                ).join(' · ')
+              : '';
             return (
               <li key={row.id} data-coordinator={leads || undefined}>
                 <Link
@@ -368,13 +413,25 @@ function ProjectChats({
                   )}
                   <span className="project-chat-title">
                     {row.title}
-                    {leads && (
+                    {leads ? (
                       <span className="project-chat-meta">
-                        {waiting.words || 'Runs the other chats'}
+                        {waiting.words || usage || 'Runs the other chats'}
                       </span>
+                    ) : (
+                      usage && (
+                        <span className="project-chat-meta">{usage}</span>
+                      )
                     )}
                   </span>
-                  {now ? (
+                  {runState ? (
+                    <StatusDot
+                      className="agent-status"
+                      tone={runState.tone}
+                      pulse={runState.pulse}
+                      label={runState.label}
+                      showLabel
+                    />
+                  ) : now ? (
                     <AgentStatus state={now} label={AGENT_STATE_WORDS[now]} />
                   ) : (
                     <time
@@ -395,7 +452,7 @@ function ProjectChats({
                     <Play size={14} aria-hidden />
                   </IconButton>
                 )}
-                {now && (
+                {(now || keepsGoing(row)) && (
                   <IconButton
                     size="sm"
                     className="project-chat-live"
@@ -442,6 +499,12 @@ function ProjectChats({
       )}
     </section>
   );
+}
+
+/** A chat whose Keep going run is going: working, resting, or waiting for an approval. */
+function keepsGoing(row: ConversationView) {
+  const status = row.keep_going?.status;
+  return status === 'active' || status === 'waiting_approval';
 }
 
 /** What a chat on the board is doing: working, waiting for the person, or nothing to show. */

@@ -619,6 +619,74 @@ it("a project's board shows a chat writing its reply as Working, and one asking 
   expect(within(row(asking.title)).getByText('Waiting for you')).toBeVisible();
 });
 
+it("a project's board shows each chat's Keep going run, and Stop ends a resting one (5.6 K4)", async () => {
+  const user = userEvent.setup();
+  const { transport, controller } = await setup(
+    (fixture) => {
+      fixture.projectsData.push(project('p-writing', 'Writing', 2));
+      const [, resting, handed] = fixture.conversations;
+      resting.project_id = 'p-writing';
+      handed.project_id = 'p-writing';
+      resting.keep_going = {
+        status: 'active',
+        resting: true,
+        started_at: new Date(Date.now() - 42.5 * 60_000).toISOString(),
+        tokens_used: 1200,
+      };
+      handed.keep_going = { status: 'paused', tokens_used: 0 };
+    },
+    { path: '/projects/p-writing' },
+  );
+  const [, resting, handed] = transport.conversations;
+  const stopOther = vi.spyOn(controller, 'stopOther');
+  vi.spyOn(controller, 'goals').mockResolvedValue({
+    current_goal_id: 'goal-1',
+    current_revision: '3',
+  } as never);
+  vi.spyOn(controller, 'reviewGoal').mockImplementation(
+    async (conversation, body) =>
+      ({
+        conversation_id: conversation,
+        operation: body.operation,
+        review_id: 'review-1',
+      }) as never,
+  );
+  const execute = vi
+    .spyOn(controller, 'executeGoal')
+    .mockResolvedValue({ status: 'completed' } as never);
+  const chats = await screen.findByRole('region', { name: 'Chats' });
+  const row = (title: string) =>
+    within(chats)
+      .getByRole('link', { name: new RegExp(`^${title}`) })
+      .closest('li')!;
+
+  await waitFor(() =>
+    expect(within(row(resting.title)).getByText('Resting')).toBeVisible(),
+  );
+  expect(row(resting.title)).toHaveTextContent('42 min · 1.2K tokens');
+  // A run handed back waits for the person in its chat: nothing to stop.
+  expect(within(row(handed.title)).getByText('Handed back')).toBeVisible();
+  expect(
+    within(row(handed.title)).queryByRole('button', { name: /^Stop / }),
+  ).toBeNull();
+
+  await user.click(
+    within(row(resting.title)).getByRole('button', {
+      name: `Stop ${resting.title}`,
+    }),
+  );
+  await waitFor(() => expect(execute).toHaveBeenCalledTimes(1));
+  expect(execute.mock.calls[0][0]).toBe(resting.id);
+  expect(execute.mock.calls[0][1].payload).toMatchObject({
+    operation: 'clear',
+    goal_id: 'goal-1',
+    revision: '3',
+    reason: 'Stopped by you.',
+  });
+  // No reply was being written: nothing else to stop.
+  expect(stopOther).not.toHaveBeenCalled();
+});
+
 it('deletes a project keeping its chats unless asked, and Undo brings it back', async () => {
   const user = userEvent.setup();
   const { transport, nav } = await setup(

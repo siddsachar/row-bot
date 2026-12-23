@@ -341,6 +341,41 @@ export function GoalCheckConfirm({
 /** Pages read per conversation, reused across remounts in a session. */
 const pages = new Map<string, GoalPage>();
 
+/**
+ * One reviewed goal command on a chat's run (resume, clear, edit), as the row
+ * and the project board send it. Resolves whether the server confirmed it.
+ */
+export async function controlKeepGoing(
+  io: Pick<KeepGoingIO, 'review' | 'execute'>,
+  conversationId: string,
+  page: Pick<GoalPage, 'current_goal_id' | 'current_revision'>,
+  operation: GoalCommandPayload['operation'],
+  extra: Partial<GoalCommandPayload> = {},
+) {
+  const payload: GoalCommandPayload = {
+    conversation_id: conversationId,
+    goal_id: page.current_goal_id,
+    revision: page.current_revision,
+    operation,
+    objective: null,
+    reason: operation === 'edit' ? null : '',
+    ...extra,
+  };
+  const review = await io.review(conversationId, payload);
+  if (
+    review.conversation_id !== conversationId ||
+    review.operation !== operation
+  )
+    throw { code: 'protocol_incompatible' };
+  const receipt = await io.execute(conversationId, {
+    command_id: crypto.randomUUID(),
+    type: 'goal.control',
+    payload: { ...payload, review_id: review.review_id },
+  });
+  pages.delete(conversationId);
+  return receipt.status === 'completed';
+}
+
 /** Forget a conversation's page: a command elsewhere (/keepgoing) changed it. */
 export function resetKeepGoing(conversationId: string) {
   pages.delete(conversationId);
@@ -470,34 +505,15 @@ export default function KeepGoingRow({
     extra: Partial<GoalCommandPayload> = {},
   ) {
     if (!page || busy) return false;
-    const payload: GoalCommandPayload = {
-      conversation_id: conversationId,
-      goal_id: page.current_goal_id,
-      revision: page.current_revision,
-      operation,
-      objective: null,
-      reason: operation === 'edit' ? null : '',
-      ...extra,
-    };
     setBusy(true);
     setMessage('');
     try {
-      const review = await io.review(conversationId, payload);
       if (
-        review.conversation_id !== conversationId ||
-        review.operation !== operation
-      )
-        throw { code: 'protocol_incompatible' };
-      const receipt = await io.execute(conversationId, {
-        command_id: crypto.randomUUID(),
-        type: 'goal.control',
-        payload: { ...payload, review_id: review.review_id },
-      });
-      if (receipt.status !== 'completed') {
+        !(await controlKeepGoing(io, conversationId, page, operation, extra))
+      ) {
         setMessage("That change wasn't confirmed. Try again.");
         return false;
       }
-      pages.delete(conversationId);
       await read();
       return true;
     } catch (cause) {

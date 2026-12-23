@@ -122,7 +122,9 @@ def test_status_is_written_for_the_person_without_ids_or_paths(service, monkeypa
     conversation = threads.create_thread("Status", seed_default_skills=False)
     # A goal waiting for an answer counts in the sidebar, so it counts here too (W3).
     heron = threads.create_thread("Blue heron notes", seed_default_skills=False)
-    monkeypatch.setattr(service, "_goals_waiting", lambda ids: {heron} & set(ids))
+    from row_bot import goals
+    goals.start_goal(heron, "Write up the heron notes")
+    goals.block_goal(heron, reason="Which lake were they at?")
     # A chat whose approval is the one waiting counts once, as that approval.
     asking = threads.create_thread("Calendar invite", seed_default_skills=False)
     monkeypatch.setattr(service, "_awaiting_approval", lambda ids: {asking} & set(ids))

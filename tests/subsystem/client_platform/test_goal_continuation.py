@@ -542,6 +542,33 @@ def test_a_goal_waiting_on_the_person_marks_its_conversation_as_needing_them(goa
     listed = next(item for item in platform.list_conversations()["items"] if item["id"] == CONVERSATION)
     assert (view["activity_state"], view["activity_phase"]) == ("attention", "goal_needs_you")
     assert (listed["activity_state"], listed["activity_phase"]) == ("attention", "goal_needs_you")
+    assert listed["keep_going"]["status"] == "blocked"
+
+
+def test_the_chat_list_shows_each_keep_going_run_until_it_ends(goal_setup):
+    """5.6 K4: the project board and the phone read a chat's run from the list: going, resting on a wait (a
+    watch doesn't rest it), its tokens and when it started; none once it is stopped."""
+    from datetime import datetime, timedelta
+
+    from row_bot import goals, waits
+    platform, _ = goal_setup
+    goal = goals.start_goal(CONVERSATION, "Ship when CI is green")
+    goals.record_goal_tokens(str(goal["id"]), 1200, "m1")
+
+    def row():
+        return next(item for item in platform.list_conversations()["items"] if item["id"] == CONVERSATION)
+
+    going = row()["keep_going"]
+    assert (going["status"], going["resting"], going["tokens_used"]) == ("active", False, 1200)
+    assert going["started_at"].endswith(("Z", "+00:00"))
+    waits.create(CONVERSATION, "watch", "the photos page", spec={"mode": "page", "url": "https://example.test/p"},
+                 every_minutes=5)
+    assert row()["keep_going"]["resting"] is False
+    waits.create(CONVERSATION, "time", "CI on PR 590 is green", spec={}, at=datetime.now() + timedelta(hours=1))
+    assert row()["keep_going"]["resting"] is True
+    assert platform.get_conversation(CONVERSATION)["keep_going"]["resting"] is True
+    goals.clear_goal(CONVERSATION)
+    assert row()["keep_going"] is None
 
 
 def test_a_goal_with_a_check_runs_it_after_the_turn_and_fixes_what_it_reported(goal_setup, monkeypatch):
