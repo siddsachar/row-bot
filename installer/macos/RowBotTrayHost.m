@@ -895,7 +895,8 @@ static NSString *RowBotInstallCopy(NSString *source, NSString *folder, NSString 
         [self takeMenuBecause:reason];
         return nil;
     }
-    NSString *name = [NSString stringWithFormat:@"menu-bar-%@.claim", [[NSUUID UUID] UUIDString]];
+    // A new name each launch; "launcher-*" keeps it out of backups and restores (profile_restore.LOCAL_NAMES).
+    NSString *name = [NSString stringWithFormat:@"launcher-menu-%@.claim", [[NSUUID UUID] UUIDString]];
     self.menuClaimPath = [self.dataDir stringByAppendingPathComponent:name];
     return self.menuClaimPath;
 }

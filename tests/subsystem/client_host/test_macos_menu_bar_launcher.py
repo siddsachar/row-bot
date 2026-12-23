@@ -183,7 +183,7 @@ def mac(tmp_path, monkeypatch):
     monkeypatch.setattr(launcher, "_MENU_BAR_TARGET_CLASS", None)
     monkeypatch.setattr(launcher, "_launch_event", lambda *_args, **_kwargs: None)
     status_bar, app = _StatusBar(), _App()
-    return SimpleNamespace(status_bar=status_bar, app=app, claim=tmp_path / "menu-bar-1.claim",
+    return SimpleNamespace(status_bar=status_bar, app=app, claim=tmp_path / "launcher-menu-1.claim",
                            modules=lambda: _modules(status_bar, app))
 
 
@@ -225,7 +225,7 @@ def _actions(**overrides) -> tuple[launcher._MenuBarActions, dict[str, threading
 
 
 def test_the_hosts_claim_file_is_read_once_and_no_child_inherits_it(tmp_path, monkeypatch) -> None:
-    claim = tmp_path / "menu-bar-1.claim"
+    claim = tmp_path / "launcher-menu-1.claim"
     monkeypatch.setenv(launcher._NATIVE_HOST_ENV, "1")
     monkeypatch.setenv(launcher._HOST_MENU_CLAIM_ENV, str(claim))
 
@@ -290,7 +290,7 @@ def test_the_launcher_draws_none_when_the_host_drew_its_own(mac) -> None:
 
 
 def test_only_one_side_ever_wins_the_claim(tmp_path) -> None:
-    claim = tmp_path / "menu-bar-1.claim"
+    claim = tmp_path / "launcher-menu-1.claim"
 
     assert launcher._claim_menu_bar(claim) is True
     assert launcher._claim_menu_bar(claim) is False
@@ -536,7 +536,7 @@ def test_with_the_hosts_claim_row_bot_runs_beside_the_item(start, monkeypatch, t
             stopped.set()
 
     menu_bar = MenuBar()
-    monkeypatch.setattr(launcher, "_take_host_menu_claim", lambda: tmp_path / "menu-bar-1.claim")
+    monkeypatch.setattr(launcher, "_take_host_menu_claim", lambda: tmp_path / "launcher-menu-1.claim")
     monkeypatch.setattr(launcher._HostMenuBar, "draw", lambda claim, modules=None: menu_bar)
     before = signal.getsignal(signal.SIGTERM)
 

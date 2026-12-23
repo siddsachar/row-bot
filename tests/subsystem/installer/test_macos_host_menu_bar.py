@@ -19,6 +19,7 @@ from pathlib import Path
 import pytest
 
 from row_bot import install_layout as layout
+from row_bot import profile_restore
 
 
 pytestmark = [
@@ -179,8 +180,9 @@ def test_a_launcher_that_answers_late_draws_no_second_item(app) -> None:
 
     assert mac.launchers()[1:] == ["lost"]  # the app won the claim: the launcher draws none
     assert mac.owners() == ["owner=host reason=no_answer"]
-    [claim] = mac.data.glob("menu-bar-*.claim")
+    [claim] = mac.data.glob("launcher-menu-*.claim")
     assert claim.read_text(encoding="ascii") == "host\n"
+    assert profile_restore.kept_in_place(claim.name)  # never in a backup, never touched by a restore
 
 
 def test_a_launcher_that_ends_gets_the_apps_item_at_once(app) -> None:
