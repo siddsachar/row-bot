@@ -28,6 +28,24 @@ it('resolves an explicit, selected, then recent conversation fallback', () => {
   ).toBe('private-id-1');
 });
 
+it('acts for the open chat even when it is older than the list read so far', () => {
+  // Others' new chats pushed it off the first page: Buddy, approvals and the
+  // rest still act for the chat the person came from, not the newest one.
+  const older: ConversationView = {
+    id: 'private-id-90',
+    revision: '1',
+    title: 'An older chat',
+    pinned: false,
+  };
+  expect(
+    resolveSettingsConversation(conversations, null, older.id, older),
+  ).toBe('private-id-90');
+  // A chat that isn't the open one is not taken on trust.
+  expect(
+    resolveSettingsConversation(conversations, null, 'private-id-91', older),
+  ).toBe('private-id-1');
+});
+
 it('shows a bounded title-only selector without changing global selection', () => {
   const onChange = vi.fn();
   render(

@@ -1,4 +1,5 @@
 import {
+  cleanup,
   fireEvent,
   render,
   screen,
@@ -28,6 +29,7 @@ const clients: ClientController[] = [];
 afterEach(() => {
   clients.splice(0).forEach((controller) => controller.dispose());
   localStorage.removeItem('row-bot.sidebar-projects.v1');
+  localStorage.removeItem('row-bot.sidebar-projects-rows.v1');
 });
 
 function project(id: string, name: string, chats = 0): ProjectView {
@@ -109,6 +111,48 @@ async function setup(
   const nav = screen.getByRole('navigation', { name: 'Workspace navigation' });
   return { transport, controller, nav };
 }
+
+it("while its list reads, the sidebar's Projects holds the rows it showed last, so the chats under it stay put", async () => {
+  const many = Array.from({ length: 6 }, (_, index) =>
+    project(`project-${index + 1}`, `Project ${index + 1}`),
+  );
+  const first = await setup((transport) => {
+    transport.projectsData = [...many];
+  });
+  expect(
+    await within(first.nav).findByRole('link', { name: 'All projects' }),
+  ).toBeVisible();
+  cleanup();
+
+  // The next window: its first screen is up before the list arrives.
+  let release: (() => void) | undefined;
+  const { nav } = await setup((transport) => {
+    transport.projectsData = [...many];
+    const list = transport.listProjects.bind(transport);
+    vi.spyOn(transport, 'listProjects').mockImplementation(
+      (...args) =>
+        new Promise((resolve) => {
+          release = () => resolve(list(...args));
+        }),
+    );
+  });
+  const section = within(nav)
+    .getByRole('button', { name: 'Projects' })
+    .closest('section')!;
+  expect(section).toHaveAttribute('aria-busy', 'true');
+  // Five project rows and All projects, as last time, and none to click.
+  expect(section.querySelectorAll('.nav-row.nav-project')).toHaveLength(5);
+  expect(section.querySelectorAll('.nav-all-projects')).toHaveLength(1);
+  expect(within(section).queryAllByRole('link')).toHaveLength(0);
+
+  await waitFor(() => expect(release).not.toBe(undefined));
+  release!();
+  expect(
+    await within(section).findByRole('link', { name: 'Project 1' }),
+  ).toBeVisible();
+  expect(section).not.toHaveAttribute('aria-busy');
+  expect(section.querySelectorAll('.nav-row.nav-project')).toHaveLength(5);
+});
 
 it('makes the first project from the sidebar and opens its page', async () => {
   const user = userEvent.setup();

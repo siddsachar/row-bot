@@ -189,9 +189,16 @@ for (const [mode, label] of [
     await savedDraft;
     await expect(composer(page)).toHaveValue(retainedDraft);
     await markWorkspaceIdentity(page);
-    await revealContextControl(page, 'Add resource');
+    // A new chat's details stay out of it (5.6 K1); the composer's + adds a
+    // resource without opening them.
+    await expect(
+      page.getByRole('complementary', { name: 'Conversation details' }),
+    ).toBeHidden();
     await page
-      .getByRole('button', { name: 'Add resource', exact: true })
+      .getByRole('button', { name: 'Add files and more', exact: true })
+      .click();
+    await page
+      .getByRole('menuitem', { name: 'Add resource…', exact: true })
       .click();
     const setup = page.getByRole('dialog', {
       name: 'Add resource',

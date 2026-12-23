@@ -1,4 +1,4 @@
-import { useId, useState, type DragEvent } from 'react';
+import { useEffect, useId, useState, type DragEvent } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { ChevronDown, ChevronRight, Plus } from 'lucide-react';
 import type { ConversationView, ProjectView } from '../../api/types';
@@ -9,6 +9,8 @@ import { useProjectActions, type MovableChat } from './project-actions';
 import { useProjects } from './projects-store';
 
 const OPEN_KEY = 'row-bot.sidebar-projects.v1';
+/** How many rows the section showed last, so it keeps its place while it reads. */
+const ROWS_KEY = 'row-bot.sidebar-projects-rows.v1';
 const SHOWN = 5;
 /** What a chat row carries when dragged onto a project. */
 const CHAT_DRAG = 'application/x-row-bot-chat';
@@ -19,6 +21,17 @@ function readOpen(): boolean {
   } catch {
     return true;
   }
+}
+
+/** Its rows and whether All projects showed; one row (New project) at first. */
+function readShape(): { rows: number; all: boolean } {
+  try {
+    const shape = /^([1-5])(\+?)$/.exec(localStorage.getItem(ROWS_KEY) ?? '');
+    if (shape) return { rows: Number(shape[1]), all: shape[2] === '+' };
+  } catch {
+    /* Then as a new window. */
+  }
+  return { rows: 1, all: false };
 }
 
 /** Lets a sidebar chat row be dragged onto a project. */
@@ -72,9 +85,66 @@ export default function NavProjects({
       /* It still folds for this session. */
     }
   };
-  if (!projects.loaded || projects.failed) return null;
   const shown = projects.projects.slice(0, SHOWN);
   const more = projects.projects.length + projects.archived.length > SHOWN;
+  const shape = `${Math.max(1, shown.length)}${more ? '+' : ''}`;
+  useEffect(() => {
+    if (!projects.loaded || projects.failed) return;
+    try {
+      localStorage.setItem(ROWS_KEY, shape);
+    } catch {
+      /* The next window starts from one row. */
+    }
+  }, [projects.loaded, projects.failed, shape]);
+  if (projects.failed) return null;
+  const heading = (
+    <Button
+      id={`${id}-heading`}
+      className="nav-heading"
+      variant="ghost"
+      aria-expanded={open}
+      aria-controls={id}
+      onClick={toggle}
+    >
+      {open ? (
+        <ChevronDown size={14} aria-hidden />
+      ) : (
+        <ChevronRight size={14} aria-hidden />
+      )}
+      Projects
+    </Button>
+  );
+  // The list reads after the first screen; until then the section holds the
+  // rows it showed last, so the chats under it never jump as a hand reaches
+  // for one.
+  if (!projects.loaded) {
+    const last = readShape();
+    return (
+      <section
+        className="nav-projects"
+        aria-labelledby={`${id}-heading`}
+        aria-busy="true"
+      >
+        <div className="nav-section-header">{heading}</div>
+        <div id={id} className="nav-projects-body" hidden={!open}>
+          {open && (
+            <div className="nav-projects-pending" aria-hidden>
+              {Array.from({ length: last.rows }, (_, row) => (
+                <span key={row} className="button ghost nav-row nav-project">
+                  <span className="skeleton skeleton-line" />
+                </span>
+              ))}
+              {last.all && (
+                <span className="button ghost nav-all-agents nav-all-projects">
+                  <span className="skeleton skeleton-line" />
+                </span>
+              )}
+            </div>
+          )}
+        </div>
+      </section>
+    );
+  }
   const dropProps = (project: ProjectView) => ({
     onDragOver: (event: DragEvent) => {
       if (!event.dataTransfer.types.includes(CHAT_DRAG)) return;
@@ -93,21 +163,7 @@ export default function NavProjects({
   return (
     <section className="nav-projects" aria-labelledby={`${id}-heading`}>
       <div className="nav-section-header">
-        <Button
-          id={`${id}-heading`}
-          className="nav-heading"
-          variant="ghost"
-          aria-expanded={open}
-          aria-controls={id}
-          onClick={toggle}
-        >
-          {open ? (
-            <ChevronDown size={14} aria-hidden />
-          ) : (
-            <ChevronRight size={14} aria-hidden />
-          )}
-          Projects
-        </Button>
+        {heading}
         {open && shown.length > 0 && (
           <IconButton
             size="sm"

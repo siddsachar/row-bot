@@ -151,6 +151,7 @@ export default function SettingRoute() {
   const state = useClientState(
     'handshake',
     'conversations',
+    'conversation',
     'selectedConversationId',
     'status',
   );
@@ -215,6 +216,7 @@ export default function SettingRoute() {
     state.conversations,
     requestedConversationId,
     state.selectedConversationId,
+    state.conversation,
   );
 
   useEffect(() => {
@@ -255,6 +257,7 @@ export default function SettingRoute() {
         state.conversations,
         requestedConversationId,
         state.selectedConversationId,
+        state.conversation,
       ) ?? '';
     return (
       <Navigate
