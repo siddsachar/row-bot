@@ -416,6 +416,29 @@ def foreground() -> tuple[int, int, int] | None:
     return int(root), int(pid.value), focus
 
 
+def idle_seconds() -> float | None:
+    """Windows: seconds since the last mouse or keyboard input on this desktop (``GetLastInputInfo``), anyone's;
+    None off Windows, or when Windows doesn't say."""
+
+    if sys.platform != "win32":
+        return None
+    import ctypes
+    from ctypes import wintypes
+
+    class _LastInput(ctypes.Structure):
+        _fields_ = [("cbSize", wintypes.UINT), ("dwTime", wintypes.DWORD)]
+
+    try:
+        user32, kernel32 = ctypes.WinDLL("user32"), ctypes.WinDLL("kernel32")
+        kernel32.GetTickCount.restype = wintypes.DWORD
+        info = _LastInput(cbSize=ctypes.sizeof(_LastInput))
+        if not user32.GetLastInputInfo(ctypes.byref(info)):
+            return None
+        return ((kernel32.GetTickCount() - info.dwTime) & 0xFFFFFFFF) / 1000  # Both wrap after 49.7 days.
+    except (AttributeError, OSError):
+        return None
+
+
 # SendInput: real input, as a hand on the mouse and keyboard gives it (the Stop bar knows it as injected).
 _MOVE, _LEFT_DOWN, _LEFT_UP, _ABSOLUTE, _VIRTUAL_DESK = 0x0001, 0x0002, 0x0004, 0x8000, 0x4000
 _KEY_UP, _UNICODE = 0x0002, 0x0004

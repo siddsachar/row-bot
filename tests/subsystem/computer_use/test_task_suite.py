@@ -1404,7 +1404,8 @@ def test_when_the_system_keeps_another_window_in_front_nothing_is_typed_or_click
     assert turn.call("screenshot", app="Notepad").startswith("Took a screenshot.")  # The window's own picture.
     assert turn.call("click", x=20, y=100) == (
         f"Error: {said}, so nothing was done.\n"
-        "Fix: If the screen is locked, unlock it. Otherwise click Notepad's window once, then try again.")
+        "Fix: Row-Bot needs Notepad in front: ask the person to click its window once, or to leave the keyboard for a "
+        "moment, then try again. If the screen is locked, unlock it.")
     assert desktop.inputs == [] and desktop.typed == []
 
 

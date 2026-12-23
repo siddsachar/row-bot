@@ -63,3 +63,11 @@ def test_a_window_answers_only_while_its_app_takes_messages():
 
 def test_where_nobody_can_say_an_app_answers():
     assert display.answers(0)
+
+
+def test_how_long_the_desktop_has_had_no_input_is_said_on_windows_only(monkeypatch):
+    if sys.platform == "win32":
+        idle = display.idle_seconds()
+        assert idle is not None and 0 <= idle < 49.8 * 24 * 3600  # GetLastInputInfo's tick count wraps after 49.7 days.
+    monkeypatch.setattr(display.sys, "platform", "darwin")
+    assert display.idle_seconds() is None

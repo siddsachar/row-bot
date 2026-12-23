@@ -163,6 +163,13 @@ class FakeDesktop:
     permission_denied: bool = False
     # Windows keeps another window in front (a locked screen): no window comes forward, no input is sent.
     foreground_refused: bool = False
+    # Windows' foreground lock: Cua's raise of a window that isn't in front, and its foreground input to one, are
+    # refused while the desktop's last input (``idle``) is younger than this many seconds (math.inf: always).
+    foreground_lock: float = 0.0
+    # Seconds since the last mouse or keyboard input on the desktop, anyone's (Windows' GetLastInputInfo).
+    idle: Callable[[], float] = lambda: 600.0
+    # Cua's background delivery: this window drops input sent behind (Chromium, a canvas), so nothing is sent.
+    background_refused: bool = False
     # The click goes through, then Cua says another window is in front than it wanted (a Close button that closed its
     # window, a menu item that opened a submenu).
     refused_after_input: bool = False
@@ -454,6 +461,9 @@ class FakeDesktop:
             window.elsewhere, self.front = False, window_id
         return True
 
+    def idle_seconds(self) -> float | None:
+        return self.idle()
+
     def activate_app(self, pid: int) -> bool:
         self.activated.append(pid)
         if self.switches_space:
@@ -486,6 +496,11 @@ class FakeDesktop:
         if self.foreground_refused and name in {"bring_to_front", "click", "double_click", "right_click", "drag",
                                                 "type_text", "press_key", "hotkey", "scroll"}:
             return self._error("foreground_unavailable", f"{name}: Windows kept foreground on another window")
+        if self.idle() < self.foreground_lock and args.get("window_id") != self.front and (
+                name == "bring_to_front" or args.get("delivery_mode") == "foreground"):
+            return self._error("foreground_unavailable", f"{name}: Windows did not activate exact target HWND")
+        if self.background_refused and args.get("delivery_mode") == "background":
+            return self._error("background_unavailable", f"{name}: posted input is dropped by this window")
         if (name == "bring_to_front" or args.get("delivery_mode") == "foreground") and self.is_popup(
                 int(args.get("window_id") or 0)):
             return self._error("foreground_unavailable", f"{name}: Windows did not activate exact target HWND")
@@ -699,7 +714,7 @@ class FakeDesktop:
         screen = (screen[0] + self.pointer_drift[0], screen[1] + self.pointer_drift[1])
         # Cua 0.64 puts the pointer back where it was once its input is done: it says where it clicked instead.
         self._activate(args)
-        target = self.front_window()
+        target = self.window(self._target(args))
         local = target.local_point(screen)
         hit = next((control for control in target.controls
                     if control.box[0] <= local[0] < control.box[0] + control.box[2]
@@ -714,6 +729,11 @@ class FakeDesktop:
                             text=f"Sent, effect not verified: Sent {kind.replace('_', ' ')} via SendInput to pid "
                                  f"{target.pid} at ({int(screen[0])},{int(screen[1])}) "
                                  f"(delivery_mode:{args.get('delivery_mode') or 'background'}).")
+
+    def _target(self, args: dict[str, Any]) -> int:
+        """Foreground input goes to the window in front; Cua's background delivery to the window it names."""
+
+        return int(args["window_id"]) if args.get("delivery_mode") == "background" else self.front
 
     def _activate(self, args: dict[str, Any]) -> None:
         """Cua's foreground input first makes its window the one in front (an open flyout of it closes)."""
@@ -738,16 +758,16 @@ class FakeDesktop:
         return self._result({"effect": "unverifiable"})
 
     def _type_text(self, args: dict[str, Any]) -> RawCallResult:
-        self.typed.append((self.front, str(args.get("text") or "")))
+        self.typed.append((self._target(args), str(args.get("text") or "")))
         if self.focused is not None:
             text = str(args.get("text") or "")
             self.focused.value += self.garble(text) if self.garble else text
-        self.inputs.append({"kind": "type", "window_id": self.front, "delivery": args.get("delivery_mode")})
+        self.inputs.append({"kind": "type", "window_id": self._target(args), "delivery": args.get("delivery_mode")})
         return self._result({"effect": "unverifiable"})
 
     def _press_key(self, args: dict[str, Any]) -> RawCallResult:
         self._activate(args)
-        self.inputs.append({"kind": "key", "keys": [args.get("key")], "window_id": self.front,
+        self.inputs.append({"kind": "key", "keys": [args.get("key")], "window_id": self._target(args),
                             "delivery": args.get("delivery_mode")})
         self._keys_did([args.get("key")])
         return self._result({"effect": "unverifiable"})
@@ -771,18 +791,18 @@ class FakeDesktop:
         if self.no_shortcut:
             return self._error("failed", "could not find a UIA AcceleratorKey matching " + "+".join(args.get("keys") or []))
         self._activate(args)
-        self.inputs.append({"kind": "key", "keys": list(args.get("keys") or []), "window_id": self.front,
+        self.inputs.append({"kind": "key", "keys": list(args.get("keys") or []), "window_id": self._target(args),
                             "delivery": args.get("delivery_mode")})
         self._keys_did(list(args.get("keys") or []))
         return self._result({"effect": "unverifiable"})
 
     def _scroll(self, args: dict[str, Any]) -> RawCallResult:
-        window = next((window for window in self.windows if window.window_id == self.front), None)
+        window = next((window for window in self.windows if window.window_id == self._target(args)), None)
         for area in window.scroll_areas if window else []:
             if area.page:  # The page, even where a dialog over it was aimed at (the Studio run, 21 Dec).
                 area.scroll(str(args.get("direction")), int(args.get("amount") or 1))
         self.inputs.append({"kind": "scroll", "direction": args.get("direction"), "amount": args.get("amount"),
-                            "window_id": self.front, "delivery": args.get("delivery_mode")})
+                            "window_id": self._target(args), "delivery": args.get("delivery_mode")})
         return self._result({"effect": "unverifiable"})
 
 

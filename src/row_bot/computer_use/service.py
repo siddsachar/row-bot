@@ -92,6 +92,8 @@ _AHEAD = {"click": "Clicking", "double_click": "Double-clicking", "right_click":
 _PRESENCE_STATES = {"working": "acting", "paused": "paused", "waiting_approval": "waiting", "waiting_person": "waiting"}
 # How far (physical pixels) the pointer may be from where a click aimed: Cua rounds to whole pixels.
 _POINTER_SLACK = 3
+# Input Cua can deliver to a window behind the one in front (its background delivery): never a drag or a menu.
+_BEHIND_ACTIONS = frozenset({"click", "double_click", "right_click", "type", "key", "scroll"})
 # A click on one of these is Cua's UI Automation invoke, not the mouse; any other click, a double or right click
 # and a drag are real mouse input, which lands in whatever window is at the point.
 _INVOKED_ROLES = frozenset({"button", "splitbutton", "menubutton", "hyperlink", "link", "menuitem", "menubaritem"})
@@ -370,6 +372,8 @@ class ComputerUseService:
     MARKS_KEPT_SECONDS = 40.0
     # An action waits this long at most for the person to stop, then says nothing was done.
     LONGEST_PAUSE_SECONDS = 60.0
+    # Windows kept the window behind the one the person is typing in: this long at most for a pause in their input.
+    RAISE_WAIT_SECONDS = 3.0
     # This long without a computer call, the person's own input sets the computer aside instead of pausing a
     # Row-Bot that isn't using it (the owner, 22 Dec: "paused" and "using" in turn while it rendered a video).
     ASIDE_SECONDS = 30.0
@@ -1378,7 +1382,7 @@ class ComputerUseService:
         response = self._call(session, "bring_to_front", {"pid": window.pid, "window_id": raised})
         if response.is_error and _refused_foreground(response):
             if strict:
-                raise _no_foreground(window)
+                raise _KeptBehind()
             return
         if not response.is_error or self._in_front_on_mac(session, response):
             return
@@ -1388,6 +1392,66 @@ class ComputerUseService:
             response = self._call(session, "bring_to_front", {"pid": window.pid, "window_id": window.window_id})
             if response.is_error and not self._in_front_on_mac(session, response):
                 self._window_gone(session, window)
+
+    def _front_for_input(self, session: _Session, window: Window, may_go_behind: Callable[[], bool]) -> bool:
+        """Bring the window to the front for input; whether the input goes to it behind the window in front instead.
+
+        Windows may refuse the raise: its foreground lock keeps another app in front while the person types or
+        clicks in it, so their next keys can't land in this one (Cua Driver 0.64 is refused where 0.20 wasn't).
+        Row-Bot never forces it. In order: the input goes in Cua's background delivery, which never takes the
+        person's keyboard or pointer, where the action can (*may_go_behind*); else, while the person is using the
+        computer, Row-Bot waits a moment for a pause and asks once more; else nothing is done, and the person is
+        asked to click the app once."""
+
+        try:
+            self._front(session, window)
+            return False
+        except _KeptBehind:
+            if may_go_behind():
+                return True
+        self._raise_after_a_pause(session, window)
+        return False
+
+    def _raise_after_a_pause(self, session: _Session, window: Window) -> None:
+        """Windows kept the window back and the input can't go behind it: while the person is typing or moving the
+        mouse (Windows' last input is recent), wait up to ``RAISE_WAIT_SECONDS`` for them to stop for
+        ``IDLE_SECONDS``, then ask Cua once more. Not while a card or the person's own step waits, and never on a
+        Mac. Refused again, or no pause, or no one at the keyboard: ``_no_foreground``, nothing done."""
+
+        idle = self._real_input.idle_seconds() if platform.system() != "Darwin" else None
+        if idle is not None and idle < self.IDLE_SECONDS and self._may_raise(session):
+            deadline = self._clock() + self.RAISE_WAIT_SECONDS
+            with timing.phase("raise_wait"):
+                while idle is not None and idle < self.IDLE_SECONDS and self._clock() < deadline:
+                    if self._wait(0.1):
+                        raise concurrent.futures.CancelledError("Computer use stopped")
+                    idle = self._real_input.idle_seconds()
+            if idle is not None and idle >= self.IDLE_SECONDS and self._may_raise(session):
+                try:
+                    self._front(session, window)
+                    return
+                except _KeptBehind:
+                    pass
+        logger.info("Computer use: Windows kept the window behind another; nothing was done")
+        raise _no_foreground(window)
+
+    def _may_raise(self, session: _Session) -> bool:
+        with self._lock:  # Not while a card or the person's own step waits: their hand is expected then.
+            return session.state in {"working", "paused"}
+
+    def _may_go_behind(self, session: _Session, window: Window, shot: Shot, action: str,
+                       point: tuple[float, float] | None, keys: tuple[tuple[str, ...], str] | None) -> bool:
+        """Windows: whether this input can go to the window behind the one in front, in Cua's background delivery
+        (UI Automation, or messages to the window itself). Not a drag or a menu, nor a key that closes a window;
+        and a click or scroll only where the window itself shows at the point, as Cua finds the control there."""
+
+        if platform.system() == "Darwin" or action not in _BEHIND_ACTIONS:
+            return False
+        if keys is not None and _closes_a_window(*keys):
+            return False
+        if point is None:
+            return True
+        return shot.scaling is not None and self._covering(window, shot.to_screen(*point), self._bar(session)) is None
 
     def _in_front_on_mac(self, session: _Session, response: CuaResponse) -> bool:
         """Cua says it couldn't raise a window that is in front already: in full screen, where a window of the
@@ -1780,8 +1844,12 @@ class ComputerUseService:
             raise ComputerError(f'"{action}" isn\'t an action.', code="input", fix=f"Use one of: {', '.join(ACTIONS)}.")
 
         with self._acting:
+            behind = False
             if not by_token:  # UI Automation needs no window in front, and raising one closes its open flyout.
-                self._front(session, window)
+                behind = self._front_for_input(session, window, lambda: self._may_go_behind(
+                    session, window, shot, action, point, parsed_keys))
+                if behind:
+                    arguments["delivery_mode"] = "background"
             self._check_stop_shows(session)
             bar = self._bar(session)
             if point is not None:
@@ -1803,12 +1871,17 @@ class ComputerUseService:
                         f"{policy.key_words(*parsed_keys)} closes the window in front, and that isn't {window.shown} "
                         "or a window of its own, so nothing was done.", code="foreground",
                         fix=f"Take a screenshot of {window.shown} and try again.")
-                if not by_token and self._sends_itself(action, shot, window, terminal, point):
+                if not by_token and not behind and self._sends_itself(action, shot, window, terminal, point):
                     self._send_itself(session, window, shot, action, point, end, text, bar, parsed_keys,
                                       (arguments["direction"], arguments["amount"]) if action == "scroll" else None)
                     response = None
                 else:
                     response = self._call(session, tool, arguments)
+                    if behind and response.is_error and _background_refused(response):
+                        # Cua knows this window drops input sent behind (Chromium, a canvas); nothing was sent.
+                        self._raise_after_a_pause(session, window)
+                        arguments["delivery_mode"] = "foreground"
+                        response = self._call(session, tool, arguments)
                     if (parsed_keys is not None and not terminal and shot.scaling is not None and response.is_error
                             and _NO_SHORTCUT in response.text.casefold() and self._in_front(window)
                             and self._real_input.press_keys(*parsed_keys)):
@@ -2589,6 +2662,10 @@ def _title_of(window: Window) -> str:
     return window.title
 
 
+class _KeptBehind(Exception):
+    """Windows didn't let Cua bring the window to the front for input."""
+
+
 class _NoValue(Exception):
     """Cua couldn't set the field's value: it takes only keys."""
 
@@ -2626,6 +2703,12 @@ def _revision_of(structured: dict[str, Any]) -> int | None:
         return int(structured["ui_tree_revision"])
     except (KeyError, TypeError, ValueError):
         return None
+
+
+def _background_refused(response: CuaResponse) -> bool:
+    """Cua can't deliver this input behind the window in front, and sent nothing."""
+
+    return response.error_code == "background_unavailable" or "background_unavailable" in response.text
 
 
 def _refused_foreground(response: CuaResponse) -> bool:
@@ -2671,8 +2754,8 @@ def _no_foreground(window: Window) -> ComputerError:
             else f"Row-Bot couldn't bring {window.shown} to the front")
     return ComputerError(f"{said}, so nothing was done.",
                          code="foreground",
-                         fix=f"If the screen is locked, unlock it. Otherwise click {window.shown}'s window once, "
-                             "then try again.")
+                         fix=f"Row-Bot needs {window.shown} in front: ask the person to click its window once, or "
+                             "to leave the keyboard for a moment, then try again. If the screen is locked, unlock it.")
 
 
 # Cua's words when a newer (XAML) app offers no such shortcut to press for it; nothing was sent then.
