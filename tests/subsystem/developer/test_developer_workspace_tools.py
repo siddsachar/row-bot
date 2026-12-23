@@ -359,7 +359,7 @@ def test_developer_write_file_uses_docker_shadow_when_enabled(tmp_path, monkeypa
 
     pending = sandbox_runtime.list_pending_changes(workspace_id=workspace.id, thread_id=thread_id)
 
-    assert "Docker Sandbox as pending change" in result
+    assert "in the container as pending change" in result
     assert pending and pending[0].files == ["sandbox_only.txt"]
     assert not (repo / "sandbox_only.txt").exists()
 
@@ -410,7 +410,7 @@ def test_developer_apply_patch_uses_docker_shadow_when_enabled(tmp_path, monkeyp
 
     pending = sandbox_runtime.list_pending_changes(workspace_id=workspace.id, thread_id=thread_id)
 
-    assert "Docker Sandbox as pending change" in result
+    assert "in the container as pending change" in result
     assert pending and pending[0].files == ["README.md"]
     assert (repo / "README.md").read_text(encoding="utf-8") == "before\n"
 
@@ -779,7 +779,7 @@ def test_docker_network_off_blocks_network_commands_before_docker(tmp_path, monk
     finally:
         tool_context.reset_context(tokens)
 
-    assert "Docker Sandbox network is Off" in result
+    assert "The container network is Off" in result
     assert "not run" in result.splitlines()[1]
 
 
@@ -803,7 +803,7 @@ def test_docker_network_off_blocks_package_installs_before_docker(tmp_path, monk
     finally:
         tool_context.reset_context(tokens)
 
-    assert "Docker Sandbox network is Off" in result
+    assert "The container network is Off" in result
     assert "package install" in result
     assert "not run" in result.splitlines()[1]
 
@@ -870,7 +870,7 @@ def test_developer_write_file_in_docker_mode_requires_verified_sandbox(tmp_path,
 
     pending = sandbox_runtime.list_pending_changes(workspace_id=workspace.id, thread_id=thread_id)
 
-    assert "Docker Sandbox is not available" in result
+    assert "The container is not available" in result
     assert not pending
     assert not (repo / "sandbox_only.txt").exists()
 
@@ -1011,7 +1011,7 @@ def test_import_sandbox_changes_applies_patch_to_host_workspace(tmp_path, monkey
     finally:
         tool_context.reset_context(tokens)
 
-    assert "Imported sandbox change" in result
+    assert "Imported container change" in result
     assert (repo / "README.md").read_text(encoding="utf-8") == "after\n"
     assert sandbox_runtime.get_pending_change(outcome.pending_change_id).imported is True
 
@@ -1085,7 +1085,7 @@ def test_one_approval_applies_every_pending_sandbox_change(tmp_path, monkeypatch
     assert [request["label"] for request in approvals] == ["Apply these changes"]
     assert approvals[0]["args"]["changes"] == 2
     assert (repo / "README.md").read_text(encoding="utf-8") == "after\nand more\n"
-    assert again == f"Sandbox change {second.pending_change_id} was already imported."
+    assert again == f"Container change {second.pending_change_id} was already imported."
 
 
 def test_an_agent_branch_switch_makes_the_workspace_card_read_the_folder_again(tmp_path, monkeypatch,
@@ -1229,7 +1229,7 @@ def test_a_later_sandbox_change_that_can_t_be_carried_over_is_set_aside_and_said
         aside = sandbox_runtime.get_pending_change(later.pending_change_id)
         assert not aside.imported and aside.set_aside
         assert sandbox_runtime.list_pending_changes(workspace_id=workspace.id, thread_id=thread_id) == []
-        assert f"Set aside, not imported: sandbox change {later.pending_change_id} (dates.txt)" in result
+        assert f"Set aside, not imported: container change {later.pending_change_id} (dates.txt)" in result
         assert "Make the change again" in result
         # The sandbox's copy matches the code folder again, so the change can be made afresh.
         assert shadow.read_text(encoding="utf-8") == fixed

@@ -271,12 +271,12 @@ def set_workspace_execution_settings(
         workspace.execution_mode = execution_mode  # type: ignore[assignment]
     if sandbox_network is not None:
         if sandbox_network not in {"off", "ask", "on"}:
-            raise ValueError(f"Unknown sandbox network policy: {sandbox_network}")
+            raise ValueError(f"Unknown container network policy: {sandbox_network}")
         workspace.sandbox_network = sandbox_network  # type: ignore[assignment]
     if sandbox_image is not None:
         image = str(sandbox_image or "").strip()
         if not image:
-            raise ValueError("Sandbox image cannot be empty.")
+            raise ValueError("Container image cannot be empty.")
         workspace.sandbox_image = image
     workspace.touch()
     return save_workspace(workspace)

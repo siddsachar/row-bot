@@ -272,14 +272,14 @@ def plan_for(workspace_path: str | Path) -> PreparePlan | None:
 
 _MISSING = (
     (re.compile(r"No module named '?pytest'?|(?:^|\W)pytest: (?:command )?not found", re.IGNORECASE | re.MULTILINE),
-     "pytest isn't installed in the sandbox"),
+     "pytest isn't installed in the container"),
     (re.compile(r"ModuleNotFoundError: No module named '([\w.]+)'"),
-     "the project's packages aren't installed in the sandbox (no module named '{0}')"),
+     "the project's packages aren't installed in the container (no module named '{0}')"),
     (re.compile(r"(?:^|\W)(jest|vitest|mocha|ava|tsc|eslint|playwright|ts-node|tsx): (?:command )?not found",
                 re.MULTILINE),
-     "the project's packages aren't installed in the sandbox ({0} isn't there)"),
+     "the project's packages aren't installed in the container ({0} isn't there)"),
     (re.compile(r"Cannot find module '([^']{1,120})'"),
-     "the project's packages aren't installed in the sandbox (no module '{0}')"),
+     "the project's packages aren't installed in the container (no module '{0}')"),
 )
 
 
@@ -293,7 +293,7 @@ def missing_tools(output: str) -> str:
     return ""
 
 
-UNPREPARED_LINE = "Sandbox not ready for tests: "
+UNPREPARED_LINE = "Container not ready for tests: "
 
 
 # ── Jobs ────────────────────────────────────────────────────────────────────
@@ -556,7 +556,7 @@ def start(workspace: Any, conversation_id: str, *, kind: Kind = "prepare", by: s
         raise PrepareError("sandbox_unavailable", "Prepare belongs to a conversation.")
     if getattr(workspace, "execution_mode", "") != "docker":
         raise PrepareError("sandbox_docker_required",
-                           "This code folder runs commands on this computer, not in the Docker sandbox.")
+                           "This code folder runs commands on this computer, not in a container.")
     running = active_for(workspace.id)
     if running is not None:
         return running
@@ -576,7 +576,7 @@ def start(workspace: Any, conversation_id: str, *, kind: Kind = "prepare", by: s
         status="pulling" if kind == "pull" else "installing",
         commands=list(plan.commands) if plan else [f"docker pull {workspace.sandbox_image}"],
         sources=list(plan.sources) if plan else [],
-        summary=plan.summary if plan else f"the sandbox image {workspace.sandbox_image}",
+        summary=plan.summary if plan else f"the container image {workspace.sandbox_image}",
         container=f"{sandbox_runtime.sandbox_container_name(workspace.id)}-{job_id}",
     )
     with _LOCK:
@@ -644,7 +644,7 @@ def _run(job: SandboxJob, workspace: Any, probe: Any) -> None:
             _set(job, status="pulling")
             folder = jobs_root()
             folder.mkdir(parents=True, exist_ok=True)
-            code, output = _follow(job, [probe.binary, "pull", job.image], folder, "Sandbox image download")
+            code, output = _follow(job, [probe.binary, "pull", job.image], folder, "Container image download")
             if job.stop_event.is_set():
                 raise _Stopped()
             if code != 0:
@@ -667,7 +667,7 @@ def _run(job: SandboxJob, workspace: Any, probe: Any) -> None:
             _set(job, problem="install_failed", detail=f"The install didn't start: {exc}"[:400])
             return
         _set(job, status="installing", network_on_at=time.time(), network_off_confirmed=False)
-        code, output = _follow(job, _install_argv(probe.binary, job, workspace, shadow), shadow, "Prepare sandbox")
+        code, output = _follow(job, _install_argv(probe.binary, job, workspace, shadow), shadow, "Prepare container")
         if job.stop_event.is_set():
             raise _Stopped()
         if code != 0:
@@ -838,14 +838,14 @@ def view(job: SandboxJob) -> dict[str, Any]:
 
 
 def summary(job: SandboxJob) -> str:
-    """The tool result's first line: ``Sandbox job prep-…: …`` (the chat's card follows it by that id)."""
-    head = f"Sandbox job {job.job_id}: "
-    network = ("The sandbox network was on only for the install and is off again."
+    """The tool result's first line: ``Container job prep-…: …`` (the chat's card follows it by that id)."""
+    head = f"Container job {job.job_id}: "
+    network = ("The container network was on only for the install and is off again."
                if job.network_on_at is not None and job.network_off_confirmed
                else "The network was not turned on." if job.network_on_at is None
                else "Row-Bot couldn't confirm the install container stopped; tell the person.")
     if job.status == "ready" and job.kind == "pull":
-        return head + f"the sandbox image {job.image} is downloaded."
+        return head + f"the container image {job.image} is downloaded."
     if job.status == "ready":
         return (head + f"prepared: installed {job.summary}. {network} Run the tests again now "
                 "(developer_run_detected_test).")
@@ -855,7 +855,7 @@ def summary(job: SandboxJob) -> str:
         who = {"you": "by the person", "agent": "by you", "conversation": "with its conversation",
                "quit": "when Row-Bot closed"}.get(job.stopped_by, "")
         return head + f"stopped{(' ' + who) if who else ''}. {network}"
-    return (head + f"{'downloading the sandbox image' if job.status == 'pulling' else 'installing'}. It carries on in "
+    return (head + f"{'downloading the container image' if job.status == 'pulling' else 'installing'}. It carries on in "
             "the background and the chat shows its progress with Stop. Call developer_prepare_sandbox again to "
             "wait for it.")
 
