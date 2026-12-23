@@ -22,9 +22,9 @@ pytestmark = [pytest.mark.subsystem]
 EXPLORER, PICK = 7101, 7202
 
 
-def pick_an_app(minimized: bool = False) -> FakeWindow:
+def pick_an_app(minimized: bool = False, listed: bool = True) -> FakeWindow:
     return FakeWindow(pid=7201, window_id=PICK, process="OpenWith.exe", title="Pick an app",
-                      bounds=(600, 200, 500, 600), minimized=minimized,
+                      bounds=(600, 200, 500, 600), minimized=minimized, listed=listed,
                       controls=[FakeControl("Button", "Excel", (20, 80, 300, 40)),
                                 FakeControl("Button", "Just once", (20, 520, 200, 40))])
 
@@ -90,6 +90,88 @@ def test_a_refused_raise_names_the_window_in_front(turn, desktop, in_explorer):
     assert dragged.startswith("Error: Windows didn't let Row-Bot bring File Explorer to the front, so nothing was "
                               'done. "Pick an app" (OpenWith) is in front.\n'), dragged
     assert len(desktop.inputs) == sent
+
+
+# ── A window that came in front after the action's look (F9) ─────────────────
+# In File Explorer, Open with > "Choose another app" brought up Windows' "Pick an app" after Row-Bot's look; Cua didn't
+# list it. The next picture took it in unsaid, and every refusal after said nothing of what was in front.
+
+
+def came_in_front_late(desktop: FakeDesktop, listed: bool) -> None:
+    desktop.open_window(pick_an_app(listed=listed))
+    desktop.foreground_lock = math.inf  # From now on Windows keeps it in front.
+
+
+@pytest.fixture
+def after_the_look(turn: Turn, desktop: FakeDesktop, in_explorer):
+    """File Explorer clicked; "Pick an app" came in front only after Row-Bot looked."""
+
+    def start(listed: bool) -> str:
+        x, y = controls(in_explorer(None))["budget-2027.xlsx"]
+        clicked = turn.call("click", x=x, y=y)
+        assert "A new window" not in clicked
+        came_in_front_late(desktop, listed)
+        return clicked
+
+    return start
+
+
+@pytest.mark.parametrize(("listed", "words"), [
+    (True, 'A new window opened in front: "Pick an app" (OpenWith). Your next actions still go to File Explorer; to '
+           'use it, call screenshot with app="Pick an app".'),
+    (False, 'A new window opened in front: "Pick an app" (OpenWith). Row-Bot can\'t use it, and your next actions '
+            "still go to File Explorer; if it is in the way, ask the person to answer or close it."),
+])
+def test_a_window_that_came_in_front_after_the_look_is_named_on_the_next_screenshot_once(
+        turn, desktop, after_the_look, listed, words):
+    after_the_look(listed)
+
+    looked = turn.call("screenshot")
+
+    assert looked.startswith('Took a screenshot.\nFile Explorer · "folder - File Explorer"'), looked
+    assert words in looked, looked
+    assert "budget-2027.xlsx" in controls(looked)  # Still File Explorer's picture: nothing went to the new window.
+    again = turn.call("screenshot")
+    assert "A new window" not in again and "Pick an app" not in again  # Said once.
+
+
+def test_a_window_cua_doesnt_list_that_came_in_front_is_named_once_by_the_next_action(turn, desktop, after_the_look):
+    x, y = controls(after_the_look(False))["notes.txt"]
+
+    clicked = turn.call("click", x=x, y=y)
+
+    assert ('Clicked at 400,222 (notes.txt). "Pick an app" (OpenWith) is in front, so this went to File Explorer '
+            "behind it.") in clicked, clicked
+    assert clicked.count("Pick an app") == 1, clicked  # Not named again as a new window.
+    assert desktop.inputs[-1]["delivery"] == "background"
+    again = turn.call("click", x=x, y=y)
+    assert "A new window" not in again and again.count("Pick an app") == 1, again
+
+
+def test_a_window_named_on_a_screenshot_isnt_named_as_new_again_by_the_next_action(turn, desktop, after_the_look):
+    after_the_look(False)
+    x, y = controls(turn.call("screenshot"))["notes.txt"]  # Named here.
+
+    clicked = turn.call("click", x=x, y=y)
+
+    assert "A new window" not in clicked, clicked
+    assert '"Pick an app" (OpenWith) is in front, so this went to File Explorer behind it.' in clicked, clicked
+
+
+def test_a_refused_raise_names_a_window_in_front_that_cua_doesnt_list_by_its_title_and_program(
+        turn, desktop, after_the_look):
+    after_the_look(False)
+    x, y = controls(turn.call("screenshot"))["notes.txt"]
+    sent = len(desktop.inputs)
+
+    dragged = turn.call("drag", x=x, y=y, to_x=x, to_y=y + 200)  # A drag never goes in behind.
+
+    assert dragged == ("Error: Windows didn't let Row-Bot bring File Explorer to the front, so nothing was done. "
+                       '"Pick an app" (OpenWith) is in front.\n'
+                       "Fix: Row-Bot can't use that window: ask the person to answer or close it, or to click File "
+                       "Explorer once, then try again."), dragged
+    assert len(desktop.inputs) == sent
+    assert "Pick an app" not in [window.app for window in turn.service.windows()]  # Never chosen for the model.
 
 
 def test_a_window_of_another_app_that_opened_minimized_is_named_so(turn, desktop, in_explorer):
