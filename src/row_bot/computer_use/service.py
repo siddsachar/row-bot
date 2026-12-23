@@ -401,6 +401,37 @@ def _unchanged(before: Shot, after: Shot | None) -> bool:
 # A menu open in a window's own read (its "menu" container in the tree; a menu bar's or the title bar's "System" items
 # are menu items too, so they don't count): a click on no item there is refused, not sent.
 _OPEN_MENU_ROLES = frozenset({"menu"})
+# Controls a panel holds and a menu doesn't: what a person types into, ticks or sets.
+_PANEL_ROLES = frozenset({"edit", "textfield", "textbox", "textarea", "searchfield", "combobox", "securetextfield",
+                          "checkbox", "radiobutton", "radio", "slider", "spinner", "spinbutton"})
+
+
+def _reads_as_menu(elements: tuple[CuaElement, ...]) -> bool:
+    """Whether a popup's read (a window without a title bar) is a menu's: it holds a "menu" container, or it holds
+    no field, checkbox or the like and at least half its labelled controls are menu items. Anything else is a panel
+    (Word's floating "Apply Styles": fields, buttons, a checkbox and one menu item), where a click on its own blank
+    space (its title, its close button that Cua doesn't list) runs as in any window. A popup with nothing labelled
+    counts as a menu: no blind click there."""
+
+    roles = [policy.role_of(element.role) for element in elements if element.label]
+    if any(policy.role_of(element.role) in _OPEN_MENU_ROLES for element in elements):
+        return True
+    items = sum(role == "menuitem" for role in roles)
+    return 2 * items >= len(roles) or not any(role in _PANEL_ROLES for role in roles)
+
+
+# A dropdown's open list that Cua can't read (Office's REListBox20W, 23 Dec): what the model is told, and how to choose.
+_LIST_UNREAD = "A dropdown's list is open there, and Row-Bot can't read its items, so nothing was clicked."
+_LIST_KEYS = ("Choose by keys: press Down or Up until the dropdown shows the item (its value is in the controls), or "
+              "type the item's first letters, then press Enter.")
+_LIST_OPENED_UNREAD = (" Its list opened, but Row-Bot can't read the items: choose by Down/Up or the first letters, "
+                       "then Enter.")
+# Ids of a dropdown list's items Row-Bot read itself (Windows' list box messages): never Cua's, which number a
+# read's controls from 0 (at most 1500 of them).
+_LIST_IDS = 90000
+_LIST_ITEM_ROLES = frozenset({"listitem", "option"})
+# How far (physical pixels) past a dropdown's box its list is looked for, and how near its edge the list must be.
+_LIST_PROBE, _LIST_GAP = 6, 12
 
 
 class ComputerUseService:
@@ -1811,8 +1842,13 @@ class ComputerUseService:
                                     facts.scaling if facts else None)
         else:
             image, size, scaling = made[0], made[1], Scaling()  # The screen as it is: 1:1 from the inset corner.
+        elements = response.elements if controls else ()
+        if controls and keep and scaling is not None and (opened := self._open_list(session, current)):
+            # A dropdown's open list Cua can't see: its items, read by Windows, first in the controls.
+            elements = tuple(item for item in self._list_read(opened, elements)
+                             if item.index >= _LIST_IDS) + elements
         with timing.phase("picture"):
-            shot = take(current, image, size, response.elements if controls else (), scaling,
+            shot = take(current, image, size, elements, scaling,
                         says=response.says if controls else "", revision=_revision_of(response.structured))
         if controls:
             timing.controls(len(response.elements))
@@ -2366,8 +2402,13 @@ class ComputerUseService:
         self._arm(session)
         self._think(session, True)
         if action == "type" and after is not None and after.window.window_id == window.window_id:
-            read, after = self._read_back(session, shot, after, text)
+            read, after = self._read_back(session, shot, after, text, field)
             done += read
+        if (action == "click" and control is not None and policy.role_of(control.role) == "combobox"
+                and shot.scaling is not None and after is not None and after.window.window_id == window.window_id
+                and (opened := self._open_list(session, window)) and not self._list_read(opened, after.elements)):
+            logger.info("Computer use: a dropdown's list opened in %s that Row-Bot can't read", window.app)
+            done += _LIST_OPENED_UNREAD
         return done + done_behind + note, after
 
     def ids_now(self) -> "_Ids":
@@ -2409,7 +2450,8 @@ class ComputerUseService:
             element, revision = now, shot.revision
         latest = session.snapshots.get(shot.window.window_id, "")
         token: dict[str, Any] = {}
-        if latest and revision is not None:  # Cua 0.20 has neither: the id is aimed at by its middle.
+        # Cua 0.20 has neither: the id is aimed at by its middle. So is an item of a dropdown's list Row-Bot read itself.
+        if latest and revision is not None and index < _LIST_IDS:
             token = {"element_token": f"{latest}:{index}", "ui_tree_revision": revision}
         centre = shot.centre(element)
         if centre is None and (action in {"double_click", "right_click"} or not token and action != "type"):
@@ -2477,11 +2519,14 @@ class ComputerUseService:
         return (f"A closer look at {round(float(x))},{round(float(y))} to {round(float(to_x))},{round(float(to_y))}"
                 " of the latest picture. Its points aren't the window's: aim by the screenshot's x,y or an id."), picture
 
-    def _read_back(self, session: _Session, before: Shot, after: Shot, text: str) -> tuple[str, Shot]:
+    def _read_back(self, session: _Session, before: Shot, after: Shot, text: str,
+                   field: policy.Control | None = None) -> tuple[str, Shot]:
         """After a type: the field shows the words (nothing to add), shows something else (an error), or can't be
         read back (said so), and the latest picture. Cua's type can say done when the app dropped or changed the
         keys; a busy app may still be taking them when its window is first read (YouTube Studio's description box,
-        Edge's file dialog, 21 Dec), so a changed field is read again until it holds the words or stops changing."""
+        Edge's file dialog, 21 Dec), so a changed field is read again until it holds the words or stops changing.
+        *field*: the control typed into; a dropdown no one can type in (no field of its own) takes letters as a
+        choice of item, so what it shows now is said instead."""
 
         def words(value: str) -> str:
             return " ".join(value.split())
@@ -2490,6 +2535,15 @@ class ComputerUseService:
         if not typed:
             return "", after
         unread = " Row-Bot couldn't read the field back, so check the picture to see that the words are there."
+        if field is not None and policy.role_of(field.role) == "combobox" and not field.password:
+            chosen = _fixed_dropdown(after, field.label)
+            if chosen is not None:
+                value = words(chosen.value)
+                if typed in value:
+                    return "", after
+                label = " ".join(field.label.split())[:60].replace('"', "'")
+                shown = value[:60].replace('"', "'")
+                return (f' The "{label}" dropdown now shows "{shown}".' if shown else unread), after
         earlier = {(element.role, element.label, element.value) for element in before.elements}
         until = self._clock() + self.READ_BACK_SECONDS
         last: tuple[str, ...] | None = None
@@ -2546,6 +2600,12 @@ class ComputerUseService:
             if popup and point is not None:  # Only where the click lands in that very popup.
                 found = self._real_input.window_at(*shot.to_screen(*point))
                 return found is not None and found[0] == popup
+            if action == "click" and point is not None and self._session is not None:
+                # An item of the app's own dropdown list that Cua can't see: a real click, where the person's would go.
+                found = self._real_input.window_at(*shot.to_screen(*point))
+                if (found is not None and found[0] != window.window_id and found[1] == window.pid
+                        and self._dropdown_list(self._session, found[0])):
+                    return True
         if action != "type" or terminal:
             return False
         return self._in_front(window)
@@ -2562,18 +2622,26 @@ class ComputerUseService:
 
         if not shot.elements:
             return shot.control_at(*point)
-        elements, menu = None, False
+        elements, menu, dropdown = None, False, False
         if shot.scaling is not None:
-            menu = self._real_input.is_popup(window.window_id)
+            menu = self._real_input.is_popup(window.window_id) and _reads_as_menu(shot.elements)
             at = self._real_input.window_at(*shot.to_screen(*point))
             if at is not None and at[0] != window.window_id and at[1] == window.pid:
                 elements = self._controls_of(session, at)
+                if not elements and self._dropdown_list(session, at[0]):
+                    # A dropdown's open list (Office's REListBox20W), which Cua can't read: its items by Windows'
+                    # own list box messages, or as the window's own read has them.
+                    elements, dropdown = self._list_read(at[0], shot.elements), True
+                    if not elements:
+                        logger.info("Computer use: a click on %s's unreadable dropdown list; nothing was sent",
+                                    window.app)
+                        raise ComputerError(_LIST_UNREAD, code="input", fix=_LIST_KEYS)
                 if not elements:
                     raise ComputerError(
                         f"A window of {window.shown}'s own (a menu or a panel) is over that point, and Row-Bot "
                         "couldn't read what's there, so nothing was clicked.", code="input",
                         fix="Take a screenshot and aim again. To close a menu press Escape.")
-                menu = self._real_input.is_popup(at[0])
+                menu = dropdown or (self._real_input.is_popup(at[0]) and _reads_as_menu(elements))
         hit = shot.hit(*point, _HIT_SLOP, elements)
         if hit.on is not None or hit.near is not None:
             return hit.on or hit.near
@@ -2593,6 +2661,11 @@ class ComputerUseService:
                     "menu item" if menu else "control")
         self._no_input_while_asking(session)  # A parallel step while a card waits: no new picture either.
         fresh = self._capture(session, window=window)  # Its own errors (frozen, closed) say what is true now.
+        if dropdown:
+            raise ComputerError(f"Nothing clickable is at {x},{y}{nearest}: that point isn't on any item of the "
+                                "dropdown's list, so nothing was clicked.", code="input", shot=fresh,
+                                fix="Click an item by its x,y or id, or choose by keys: press Down or Up until the "
+                                    "dropdown shows the item, then Enter. To close the list press Escape.")
         if menu:
             raise ComputerError(f"Nothing clickable is at {x},{y}{nearest}: that point isn't on any item of the menu, "
                                 "so nothing was clicked.", code="input", shot=fresh,
@@ -2609,6 +2682,61 @@ class ComputerUseService:
             "max_elements": 1500, "max_depth": 25,
         })
         return () if response.is_error else response.elements
+
+    def _dropdown_list(self, session: _Session, window_id: int) -> bool:
+        """Windows: whether a window of the app's own that Cua can't read is a dropdown's open list: its class says
+        so (``display.dropdown_kind``), or it is a popup or tool window without a title bar right next to the dropdown
+        Row-Bot clicked last."""
+
+        kind = self._real_input.dropdown_list_kind(window_id)
+        if kind == "list":
+            return True
+        control, box = session.last_control, session.last_box
+        if kind != "popup" or control is None or box is None or policy.role_of(control.role) != "combobox":
+            return False
+        facts = self._window_display(window_id)
+        if facts is None:
+            return False
+        left, top, right, bottom = facts.frame
+        x, y, width, height = box
+        across = left < x + width and x < right
+        return across and (abs(top - (y + height)) <= _LIST_GAP or abs(bottom - y) <= _LIST_GAP)
+
+    def _open_list(self, session: _Session, window: Window) -> int:
+        """Windows: the app's own dropdown list Cua can't see, open next to the dropdown Row-Bot clicked last (under
+        it, or over it near the screen's foot), or 0."""
+
+        control, box = session.last_control, session.last_box
+        if control is None or box is None or policy.role_of(control.role) != "combobox":
+            return 0
+        x, y, width, height = box
+        for probe in ((x + width / 2, y + height + _LIST_PROBE), (x + width / 2, y - _LIST_PROBE)):
+            at = self._real_input.window_at(*probe)
+            if (at is not None and at[0] != window.window_id and at[1] == window.pid
+                    and self._dropdown_list(session, at[0])):
+                return at[0]
+        return 0
+
+    def _list_read(self, list_id: int, elements: tuple[CuaElement, ...]) -> tuple[CuaElement, ...]:
+        """The items a dropdown's open list shows, with their places on screen: those the window's own read has
+        there (Excel's Sort dialog has them), else Windows' own read of a list box, given ids of Row-Bot's own
+        (``_LIST_IDS``); none when neither reads."""
+
+        facts = self._window_display(list_id)
+        if facts is not None:
+            left, top, right, bottom = facts.frame
+            read = tuple(element for element in elements
+                         if policy.role_of(element.role) in _LIST_ITEM_ROLES and element.label
+                         and left <= element.bounds[0] + element.bounds[2] / 2 < right
+                         and top <= element.bounds[1] + element.bounds[3] / 2 < bottom)
+            if read:
+                return read
+        items = self._real_input.list_items(list_id) or []
+        return tuple(CuaElement(index=_LIST_IDS + number, role="ListItem", label=" ".join(text.split())[:200],
+                                value="", bounds=(float(item_left), float(item_top), float(item_right - item_left),
+                                                  float(item_bottom - item_top)), enabled=True, in_dialog=True)
+                     for number, (text, (item_left, item_top, item_right, item_bottom)) in enumerate(items)
+                     if text.strip() and item_right > item_left and item_bottom > item_top)
 
     def _check_menu_keys(self, session: _Session, window: Window, shot: Shot) -> None:
         """Windows: Enter, Space, a letter or typed words in a menu pick an item Row-Bot can't see (the highlighted
@@ -3334,6 +3462,27 @@ class _Found:
     window_id: int
     revision: int | None
     elements: tuple[Any, ...]
+
+
+_TYPED_IN_ROLES = frozenset({"edit", "textfield", "textbox", "textarea", "searchfield", "document"})
+
+
+def _fixed_dropdown(shot: Shot, label: str) -> CuaElement | None:
+    """The dropdown named *label* in *shot* when no one can type in it: no field of its own lies in its box (Word's
+    "Font" has one; Excel's "Sort by" doesn't). None when it isn't there, or takes typing like a field (a search box)."""
+
+    name = " ".join(label.split()).casefold()
+    found = next((element for element in shot.elements if policy.role_of(element.role) == "combobox"
+                  and " ".join(element.label.split()).casefold() == name), None)
+    if found is None:
+        return None
+    left, top, width, height = found.bounds
+    for element in shot.elements:
+        if policy.role_of(element.role) in _TYPED_IN_ROLES:
+            x, y = element.bounds[0] + element.bounds[2] / 2, element.bounds[1] + element.bounds[3] / 2
+            if left <= x < left + width and top <= y < top + height:
+                return None
+    return found
 
 
 def _items(shot: Shot, most: int = 16) -> str:

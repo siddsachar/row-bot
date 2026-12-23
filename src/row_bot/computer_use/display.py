@@ -321,6 +321,116 @@ def is_popup(window_id: int) -> bool:
     return bool(style & 0x80000000) and style & caption != caption  # WS_POPUP
 
 
+# A dropdown's open list, by its window class: Windows' own combo box list ("ComboLBox"), a list box an app shows as
+# one (Office's "REListBox20W", style LBS_COMBOBOX), or a class that says it ("…DropDown…").
+_LIST_CLASS = re.compile(r"listbox|combolbox|dropdown", re.IGNORECASE)
+_WS_POPUP, _WS_CAPTION, _WS_EX_TOOLWINDOW = 0x80000000, 0x00C00000, 0x00000080
+
+
+def dropdown_kind(class_name: str, style: int, ex_style: int) -> str:
+    """What a top-level window may be to a dropdown: "list" when its class says it is a list (a dropdown's open
+    list), "popup" when it is a popup or tool window without a title bar (which may be one, as anything else an app
+    shows next to a control), else ""."""
+
+    if _LIST_CLASS.search(class_name or ""):
+        return "list"
+    if style & _WS_CAPTION != _WS_CAPTION and (style & _WS_POPUP or ex_style & _WS_EX_TOOLWINDOW):
+        return "popup"
+    return ""
+
+
+def dropdown_list_kind(window_id: int) -> str:
+    """Windows: ``dropdown_kind`` of a window, from its class and styles; "" off Windows and when Windows can't say."""
+
+    if sys.platform != "win32" or not window_id:
+        return ""
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        user32 = ctypes.WinDLL("user32")
+        user32.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+        user32.GetWindowLongW.restype = ctypes.c_long
+        user32.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
+        name = ctypes.create_unicode_buffer(256)
+        if not user32.GetClassNameW(window_id, name, 256):
+            return ""
+        style = user32.GetWindowLongW(window_id, -16) & 0xFFFFFFFF  # GWL_STYLE
+        ex_style = user32.GetWindowLongW(window_id, -20) & 0xFFFFFFFF  # GWL_EXSTYLE
+    except Exception:
+        logger.debug("Could not read a window's class", exc_info=True)
+        return ""
+    return dropdown_kind(name.value, style, ex_style)
+
+
+# List box messages (below WM_USER, so Windows itself carries them and their text and rectangles between processes).
+_LB_GETTEXT, _LB_GETTEXTLEN, _LB_GETCOUNT, _LB_GETTOPINDEX, _LB_GETITEMRECT = 0x0189, 0x018A, 0x018B, 0x018E, 0x0198
+_LBS_OWNERDRAW, _LBS_HASSTRINGS = 0x0030, 0x0040
+_LIST_WAIT_MS = 200
+_MOST_LIST_ITEMS = 60
+
+
+def list_items(window_id: int) -> list[tuple[str, tuple[int, int, int, int]]] | None:
+    """Windows: the items a dropdown's open list shows now (a list box: Windows' own, or Office's), each with its
+    rectangle on screen (left, top, right, bottom, physical pixels), top to bottom; None when the window isn't a
+    list box that answers with items, holds no words (an owner-drawn list without strings), or doesn't answer within
+    ``_LIST_WAIT_MS`` a message; and off Windows. Nothing escapes: any failure is None."""
+
+    if sys.platform != "win32" or not window_id:
+        return None
+    import ctypes
+    from ctypes import wintypes
+
+    try:
+        with _physical():
+            user32 = ctypes.WinDLL("user32")  # Its own function objects: their types touch no other caller.
+            user32.SendMessageTimeoutW.restype = ctypes.c_ssize_t
+            user32.SendMessageTimeoutW.argtypes = [wintypes.HWND, ctypes.c_uint, ctypes.c_size_t, ctypes.c_void_p,
+                                                   ctypes.c_uint, ctypes.c_uint, ctypes.POINTER(ctypes.c_size_t)]
+            user32.GetWindowLongW.restype = ctypes.c_long
+            user32.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
+            user32.GetClientRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+            user32.MapWindowPoints.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_void_p, ctypes.c_uint]
+            hwnd = wintypes.HWND(window_id)
+
+            def send(message: int, wparam: int = 0, lparam: Any = None) -> int | None:
+                out = ctypes.c_size_t()
+                if not user32.SendMessageTimeoutW(hwnd, message, wparam, lparam, _SMTO_ABORTIFHUNG, _LIST_WAIT_MS,
+                                                  ctypes.byref(out)):
+                    return None
+                return ctypes.c_ssize_t(out.value).value
+
+            style = user32.GetWindowLongW(hwnd, -16) & 0xFFFFFFFF
+            if style & _LBS_OWNERDRAW and not style & _LBS_HASSTRINGS:
+                return None  # Its items are the app's data, not words.
+            count, top = send(_LB_GETCOUNT), send(_LB_GETTOPINDEX)
+            client = wintypes.RECT()
+            if not count or top is None or count < 0 or top < 0 or not user32.GetClientRect(hwnd,
+                                                                                                 ctypes.byref(client)):
+                return None
+            items: list[tuple[str, tuple[int, int, int, int]]] = []
+            for index in range(top, min(count, top + _MOST_LIST_ITEMS)):
+                rect = wintypes.RECT()
+                if send(_LB_GETITEMRECT, index, ctypes.cast(ctypes.byref(rect), ctypes.c_void_p)) in {None, -1}:
+                    return None
+                if rect.top >= client.bottom:
+                    break  # Past the part that shows.
+                length = send(_LB_GETTEXTLEN, index)
+                if length is None or length < 0:
+                    return None
+                text = ctypes.create_unicode_buffer(min(length, 1024) + 1)
+                if length > 1024 or send(_LB_GETTEXT, index, ctypes.cast(text, ctypes.c_void_p)) in {None, -1}:
+                    return None
+                corners = (wintypes.POINT * 2)(wintypes.POINT(rect.left, rect.top),
+                                               wintypes.POINT(rect.right, min(rect.bottom, client.bottom)))
+                user32.MapWindowPoints(hwnd, None, ctypes.cast(corners, ctypes.c_void_p), 2)
+                items.append((text.value, (corners[0].x, corners[0].y, corners[1].x, corners[1].y)))
+    except Exception:
+        logger.debug("Could not read a dropdown's list", exc_info=True)
+        return None
+    return items
+
+
 def takes_input(window_id: int) -> bool:
     """Windows: whether a window takes the mouse and keyboard; it doesn't while a dialog of its own waits."""
 

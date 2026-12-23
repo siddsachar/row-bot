@@ -42,6 +42,20 @@ _FIELD_ROLES = frozenset({"edit", "textfield", "textbox", "textarea", "combobox"
 # File name box (K3); the same group goes top to bottom, left to right.
 _ORDER = {"field": 0, "search field": 0, "dropdown": 0, "number field": 0, "item": 2, "cell": 2, "option": 2}
 
+_SHOWN_VALUE_CHARS = 40
+
+
+def _shows(element: CuaElement, words: str) -> str:
+    """What a dropdown shows now (`` = "Units"``), after its place: the item chosen, which a model choosing by keys
+    can't see otherwise. Never a field's typed words, nor a password's, code's or card's. After the place, so that
+    ``"label" x,y`` reads as before."""
+
+    if words != "dropdown" or element.password or secret_field(element.role, element.label):
+        return ""
+    value = " ".join(str(element.value or "").split())[:_SHOWN_VALUE_CHARS].rstrip().replace('"', "'")
+    return f' = "{value}"' if value else ""
+
+
 def role_words(role: str) -> str:
     """The controls list's word for a role ("button", "field"), or "control"."""
 
@@ -342,7 +356,7 @@ class Shot:
             label = label.replace('"', "'")
             place = ((0, len(rows), 0, 0) if element.in_dialog else
                      (1 if element.in_web_content else 2, _ORDER.get(words, 1), cy // 8, cx))
-            rows.append((*place, f'[{element.index}] {words} "{label}" {cx},{cy}'))
+            rows.append((*place, f'[{element.index}] {words} "{label}" {cx},{cy}{_shows(element, words)}'))
         rows.sort(key=lambda row: row[:4])
         out: list[str] = []
         used = 0

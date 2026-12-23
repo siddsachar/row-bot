@@ -132,6 +132,13 @@ class FakeWindow:
     elsewhere: bool = False
     # In full screen on a Mac: Cua says it couldn't raise the window, though the app is in front.
     full_screen: bool = False
+    # Windows' class of the window ("REListBox20W": a dropdown's list), and whether it is a tool window.
+    window_class: str = ""
+    tool_window: bool = False
+    # Cua neither lists nor reads it ("No window with window_id … exists"): Office's dropdown list, 23 Dec.
+    unreadable: bool = False
+    # A list box that answers Windows' list box messages: its ListItem controls are its items.
+    list_box: bool = False
     window_dpi: int = 96
     monitor_dpi: int = 96
     border: tuple[int, int] = (0, 0)  # the invisible border: the frame's origin less the window rectangle's
@@ -389,6 +396,29 @@ class FakeDesktop:
             with Image.open(io.BytesIO(self.picture(window))) as picture:
                 screen.paste(picture.convert("RGB"), (x + INSET - left, y + INSET - top))
         return screen
+
+    def dropdown_list_kind(self, window_id: int) -> str:
+        window = next((window for window in self.windows if window.window_id == window_id), None)
+        if window is None:
+            return ""
+        style = 0x80000000 if window.popup else 0x00C00000
+        return display.dropdown_kind(window.window_class, style, 0x80 if window.tool_window else 0)
+
+    def list_items(self, window_id: int) -> list[tuple[str, tuple[int, int, int, int]]] | None:
+        """Windows' list box messages: the items that show, with their rectangles on screen."""
+
+        window = next((window for window in self.windows if window.window_id == window_id), None)
+        if window is None or not window.list_box:
+            return None
+        items = []
+        for control in window.controls:
+            x, y, width, height = control.box
+            if control.role != "ListItem" or y < 0 or y + height > window.bitmap_size()[1]:
+                continue
+            left, top = window.screen_point((x, y))
+            right, bottom = window.screen_point((x + width, y + height))
+            items.append((control.label, (int(left), int(top), int(right), int(bottom))))
+        return items
 
     def is_popup(self, window_id: int) -> bool:
         return any(window.window_id == window_id and window.popup for window in self.windows)
@@ -728,6 +758,9 @@ class FakeDesktop:
         if not any(window.window_id == args.get("window_id") for window in self.windows):
             return self._error("not_found", f"No window with window_id {args.get('window_id')} exists.")
         window = self.window(args["window_id"])
+        if window.unreadable:
+            return self._error("not_found", f"No window with window_id {window.window_id} exists. Call "
+                                            f"`list_windows({{\"pid\": {window.pid}}})` for candidates.")
         taken = self.slow_keys
         while self.queued and taken > 0:
             control, keys = self.queued.pop(0)
