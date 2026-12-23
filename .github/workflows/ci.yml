@@ -178,6 +178,9 @@ jobs:
         shard: ["1/3", "2/3", "3/3"]
     steps:
       - uses: actions/checkout@v7
+        with:
+          # A pull request is checked out as its merge with main: HEAD^1 is main, for the specs it may break.
+          fetch-depth: 2
 
       - name: Build local client assets
         uses: ./.github/actions/build-client
@@ -237,6 +240,9 @@ jobs:
           ROW_BOT_TEST_SHARD: ${{ matrix.shard }}
           # The run stops itself two minutes before the step's limit and says which tests were running.
           ROW_BOT_BROWSER_TIMEOUT: "1680"
+          # The first shard also runs the nightly specs that look for words this pull request removed from the
+          # client, and says which and why (scripts/browser_affected_specs.py).
+          ROW_BOT_SMOKE_DIFF_BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}
         run: uv run python scripts/run_test_matrix.py browser-smoke
 
       # Fixture data only: a throwaway backend with fake providers; the runner
