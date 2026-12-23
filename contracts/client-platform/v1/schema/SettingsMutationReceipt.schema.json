@@ -1149,6 +1149,11 @@
         "identity": {
           "$ref": "#/$defs/IdentitySettingsSnapshot"
         },
+        "keep_awake": {
+          "default": true,
+          "title": "Keep Awake",
+          "type": "boolean"
+        },
         "migration": {
           "$ref": "#/$defs/MigrationSettingsSnapshot"
         },

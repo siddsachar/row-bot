@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import re
@@ -34,12 +35,12 @@ GOAL_TERMINAL_STATUSES = {"completed", "cleared", "blocked"}
 GOAL_CONTROL_TOKENS = {"pause", "resume", "clear", "done", "status", "show"}
 GOAL_VERDICTS = {"continue", "complete", "blocked", "needs_user", "paused"}
 GOAL_PROGRESS = {"progress", "no_progress", "done", "blocked"}
-# A goal pauses after this many turns in a row without progress, or when the
-# same step failed this many times in a row (B244).
-GOAL_NO_PROGRESS_PAUSE = 2
+# Keep going hands back after this many steps in a row that recorded no progress, or when the same
+# step failed this many times in a row (B244; 5.6 K2: 3, and judged without a model call).
+GOAL_NO_PROGRESS_PAUSE = 3
 GOAL_SAME_FAILURE_PAUSE = 3
-# A goal pauses when its progress check (the verifier) failed this many turns in
-# a row, rather than running on unchecked; a check that works resets the count (D4).
+# A goal pauses when the verifier (run once, when Row-Bot says it's done without a check) failed this many
+# times in a row, rather than finishing unchecked; a verifier that works resets the count (D4).
 GOAL_VERIFIER_FAILURE_PAUSE = 2
 # Each child Agent result the verifier reads is shortened to this many characters.
 _CHILD_RESULT_CHARS_FOR_VERIFIER = 1_500
@@ -213,10 +214,10 @@ def _stall_reason(goal: Mapping[str, Any], reason: str) -> str:
     """Why the goal should stop for the person, if it stalled (B244)."""
     stalled = int(goal.get("no_progress_count") or 0)
     if stalled >= GOAL_NO_PROGRESS_PAUSE:
-        return f"No progress in the last {stalled} turns" + (f": {reason}" if reason else ".")
+        return stuck_line(f"no progress in the last {stalled} steps" + (f" ({reason})." if reason else "."))
     failures = int(goal.get("failing_step_count") or 0)
     if failures >= GOAL_SAME_FAILURE_PAUSE:
-        return f"The same step failed {failures} times: {goal.get('failing_step')}"
+        return stuck_line(f"the same step failed {failures} times: {goal.get('failing_step')}.")
     return ""
 
 
@@ -274,6 +275,7 @@ def _goal_from_row(row: sqlite3.Row | Mapping[str, Any] | None) -> dict[str, Any
         "failing_step_count",
         "max_minutes",
         "token_window_start",
+        "done_claimed",
     ):
         try:
             data[field] = int(data.get(field) or 0)
@@ -613,7 +615,7 @@ def set_goal_status(
             "UPDATE thread_goals SET status = ?, last_verdict = ?, last_reason = ?, updated_at = ?, revision=revision+1, "
             "no_progress_count = CASE WHEN ? = 'active' THEN 0 ELSE no_progress_count END, "
             "failing_step_count = CASE WHEN ? = 'active' THEN 0 ELSE failing_step_count END, "
-            "verifier_failures = CASE WHEN ? = 'active' THEN 0 ELSE verifier_failures END "
+            "verifier_failures = CASE WHEN ? = 'active' THEN 0 ELSE verifier_failures END, done_claimed = 0 "
             "WHERE id = ? AND (? IS NULL OR revision=?)",
             (status, verdict, str(reason or ""), now, status, status, status, str(goal_id),
              expected_revision, expected_revision),
@@ -630,7 +632,21 @@ def set_goal_status(
         if status not in GOAL_ACTIVE_STATUSES:
             from row_bot.linked_conversations import goal_ended
             goal_ended(str(goal["thread_id"]))
+            _end_waits_it_set(goal)
     return goal
+
+
+def _end_waits_it_set(goal: Mapping[str, Any]) -> None:
+    """A run that stops going (Stop, Done, handed back) ends the waits it set, so none wakes the chat later."""
+    from datetime import datetime
+
+    try:
+        from row_bot import waits
+
+        since = datetime.fromisoformat(str(goal.get("created_at") or "")).timestamp()
+        waits.end_run_waits(str(goal["thread_id"]), since)
+    except Exception:
+        logger.warning("Could not end the waits a Keep going run set", exc_info=True)
 
 
 def update_goal_progress(
@@ -709,9 +725,28 @@ def update_goal_progress(
     updated = get_goal(goal["id"])
     assert updated is not None
     if completing and updated.get("status") in GOAL_ACTIVE_STATUSES | {"paused", "blocked"}:
+        if not has_check(updated):
+            return _claim_done(updated) or get_goal(goal["id"]) or updated
         return request_completion(updated, source="goal_update", reason=last_reason) or get_goal(goal["id"]) or updated
     _sync_goal_run(updated)
     return updated
+
+
+def _claim_done(goal: Mapping[str, Any]) -> dict[str, Any] | None:
+    """Row-Bot said the goal is done and it has no check: it stays active until the turn ends, when the
+    verifier judges once (5.6 K2). Returns the goal, or ``None`` when it changed meanwhile."""
+    conn = _get_conn()
+    try:
+        conn.execute(
+            "UPDATE thread_goals SET done_claimed = 1, last_reason = ?, updated_at = ?, revision=revision+1 "
+            "WHERE id = ? AND revision = ?",
+            ("Making sure it's done\u2026", _now(), str(goal["id"]), int(goal.get("revision") or 0)),
+        )
+        changed = conn.total_changes
+        conn.commit()
+    finally:
+        conn.close()
+    return get_goal(str(goal["id"])) if changed else None
 
 
 def has_check(goal: Mapping[str, Any]) -> bool:
@@ -851,8 +886,7 @@ def finish_check(goal_id: str, *, state: str, result: Mapping[str, Any],
         return _pause_for_check(latest, reason or f"Row-Bot couldn't run `{command}`.", revision)
     failures = int(latest.get("failing_step_count") or 0)
     if failures >= GOAL_SAME_FAILURE_PAUSE:
-        return _pause_for_check(latest, f"`{command}` failed {failures} times in a row. Resume to try again.",
-                                revision)
+        return _pause_for_check(latest, stuck_line(f"`{command}` failed {failures} times in a row."), revision)
     limited = _pause_at_limit(latest)
     if limited is not None:
         return limited
@@ -996,6 +1030,21 @@ def _done_lines(goal: Mapping[str, Any]) -> list[str]:
     return lines
 
 
+# How each Keep going step ends (5.6 K2): no model judges a step, so the step says what it did; waiting rests.
+_STEP_RULES = (
+    "Each step: record what it did with `goal_update` (progress, evidence). A step that records nothing new "
+    "counts as no progress, and after 3 such steps Row-Bot hands the goal back to the person. "
+    "To wait for something (a build, CI, a page, a time), set it with `wait_for` and end your turn: "
+    "Row-Bot rests, at no cost, and wakes you when it happens. "
+    "To ask the person something, call `goal_update` with status `blocked` and the question."
+)
+
+
+def stuck_line(why: str) -> str:
+    """The one line Keep going hands back with when it's stuck (5.6 K2)."""
+    return f"Stuck: {why.strip()} Tell me what to try, or press Keep going."
+
+
 def build_initial_goal_prompt(goal: Mapping[str, Any]) -> str:
     objective = str(goal.get("objective") or "").strip()
     done = "".join(f"{line}\n" for line in _done_lines(goal))
@@ -1009,7 +1058,8 @@ def build_initial_goal_prompt(goal: Mapping[str, Any]) -> str:
         f"{done}{draft}\n"
         "Work toward this objective now. Use the `goal_update` tool when you make meaningful progress, "
         "collect evidence, hit a blocker, choose a next step, or believe the goal is complete. "
-        "Do not claim completion without evidence."
+        "Do not claim completion without evidence.\n"
+        f"{_STEP_RULES}"
     )
 
 
@@ -1059,43 +1109,36 @@ def build_continuation_prompt(goal: Mapping[str, Any]) -> str:
         "Continue working toward the goal. If complete, call `goal_update` with status `completed` "
         "and cite evidence. If blocked, call `goal_update` with blockers and the user decision needed."
     )
+    parts.append(_STEP_RULES)
     return "\n".join(parts)
 
 
 def settle_interrupted_goals() -> int:
-    """Pause the goals a previous process left working, with one notice (decision D4).
+    """At start-up: pause the channel goals a previous process left working, with one notice.
 
-    Goals never carry on by themselves after a normal launch: the person
-    resumes them with the goal's Resume control. Only after a restart Row-Bot
-    caused (``startup_state.last_exit_was_app_initiated``) does a conversation's
-    goal go on from its last saved turn
-    (``conversation_followups.continue_goals_after_restart``). Channel goals
-    always pause here. A goal waiting for an approval stays waiting: the
-    approval survives a restart and deciding it lets the goal go on.
+    A conversation's Keep going carries on after any restart, a normal launch
+    included, from its last saved step (5.6 K3,
+    ``conversation_followups.continue_goals_after_restart``). A channel's
+    goals pause here: its own runtime runs their steps as messages arrive. A
+    goal waiting for an approval stays waiting: the approval survives a restart
+    and deciding it lets the goal go on.
     """
-    from row_bot.application.startup_state import last_exit_was_app_initiated
-
     _ensure_goal_schema()
-    app_restart = last_exit_was_app_initiated()
     conn = _get_conn()
     try:
         # A check that was running when Row-Bot closed runs again when its goal goes on (B3).
         conn.execute("UPDATE thread_goals SET check_state = 'pending' WHERE check_state = 'running'")
         conn.commit()
         rows = conn.execute(
-            "SELECT g.id, g.revision, EXISTS (SELECT 1 FROM channel_thread_refs c WHERE c.thread_id = g.thread_id) "
-            "FROM thread_goals g WHERE g.status = 'active' ORDER BY g.updated_at"
+            "SELECT id, revision FROM thread_goals WHERE status = 'active' AND thread_id IN "
+            "(SELECT thread_id FROM channel_thread_refs) ORDER BY updated_at"
         ).fetchall()
     finally:
         conn.close()
     settled = 0
-    for goal_id, revision, on_channel in rows:
-        if app_restart and not on_channel:
-            continue  # It goes on once Row-Bot is ready.
-        reason = ("Row-Bot restarted. Resume to continue." if on_channel
-                  else "Paused when Row-Bot closed. Resume to continue.")
-        if set_goal_status(str(goal_id), "paused", reason=reason, verdict="paused",
-                           expected_revision=int(revision or 0)):
+    for goal_id, revision in rows:
+        if set_goal_status(str(goal_id), "paused", reason="Row-Bot restarted. Resume to continue.",
+                           verdict="paused", expected_revision=int(revision or 0)):
             settled += 1
     if settled:
         _post_paused_at_start_notice(settled)
@@ -1197,7 +1240,8 @@ def is_channel_thread(thread_id: str) -> bool:
 
 
 def goals_left_working() -> list[dict[str, Any]]:
-    """Active conversation goals (not channel ones), to continue after a restart."""
+    """Active conversation goals (not channel ones) to carry on after a restart (5.6 K3): not one resting on a
+    wait it set, which the wait wakes when it happens."""
     _ensure_goal_schema()
     conn = _get_conn()
     try:
@@ -1207,7 +1251,18 @@ def goals_left_working() -> list[dict[str, Any]]:
         ).fetchall()
     finally:
         conn.close()
-    return [goal for row in rows if (goal := _goal_from_row(row))]
+    return [goal for row in rows if (goal := _goal_from_row(row)) and not _resting_on(str(goal["thread_id"]))]
+
+
+def any_run_going() -> bool:
+    """Whether any chat's Keep going is going: working, resting on a wait, or waiting for an approval."""
+    _ensure_goal_schema()
+    conn = _get_conn()
+    try:
+        return conn.execute(
+            "SELECT 1 FROM thread_goals WHERE status IN ('active', 'waiting_approval') LIMIT 1").fetchone() is not None
+    finally:
+        conn.close()
 
 
 def after_turn(
@@ -1263,6 +1318,18 @@ def after_turn(
         ) or goal
         return GoalContinuationDecision(goal, False, reason="deterministic blocked", status="blocked")
 
+    if not goal.get("done_claimed"):
+        # No model judges a step (5.6 K2): waiting rests, and a step that recorded nothing new is no progress.
+        resting = _resting_on(thread_id)
+        if resting:
+            goal = _note(goal, f"Resting until {resting}.") or get_goal(goal["id"]) or goal
+            return GoalContinuationDecision(goal, False, reason="resting on a wait", status="active")
+        stepped = _count_step(goal)
+        if not stepped:
+            latest = get_goal(goal["id"]) or goal
+            return GoalContinuationDecision(latest, False, reason="goal changed during the step",
+                                            status=str(latest.get("status") or ""))
+        return _hand_back_or_continue(stepped, turn_id, reason="")
     verifier_result = _verify_goal(
         goal,
         assistant_text=assistant_text,
@@ -1276,18 +1343,12 @@ def after_turn(
     verifier_failed = bool(verifier_result.get("verifier_failed"))
     failures = int(latest_goal.get("verifier_failures") or 0)
     if verifier_failed and failures >= GOAL_VERIFIER_FAILURE_PAUSE:
-        paused = set_goal_status(
-            goal["id"],
-            "paused",
-            reason=(f"Row-Bot couldn't check this goal's progress {failures} times in a row, "
-                    "so it paused instead of going on unchecked. Resume to try again."),
-            verdict="paused",
-            expected_revision=int(goal.get("revision") or 0),
-        )
+        why = f"Row-Bot couldn't make sure it's done {failures} times in a row. Press Keep going to try again."
+        paused = set_goal_status(goal["id"], "paused", reason=why, verdict="paused",
+                                 expected_revision=int(goal.get("revision") or 0))
         goal = paused or get_goal(goal["id"]) or goal
         if paused:
-            _notify_goal_paused(goal, f"Row-Bot couldn't check its progress {failures} times in a row. "
-                                      "Resume it to try again.", warning=True)
+            _notify_goal_paused(goal, why, warning=True)
         return GoalContinuationDecision(goal, False, reason="verifier failing", status=str(goal["status"]))
     verdict, progress, reason, failing_step = _judgement(verifier_result)
     if verdict == "complete":
@@ -1315,15 +1376,75 @@ def after_turn(
     if not updated:
         latest = get_goal(goal["id"]) or goal
         return GoalContinuationDecision(latest, False, reason="goal changed during verification", status=str(latest["status"]))
-    goal = updated
+    return _hand_back_or_continue(updated, turn_id, reason=reason)
+
+
+def _resting_on(thread_id: str) -> str:
+    """What the chat waits for, when a wait it set is still waiting: Keep going rests until it wakes the chat
+    (5.6 K2). A watch doesn't count: it keeps watching for days, and the work goes on beside it."""
+    try:
+        from row_bot import waits
+
+        pending = [wait for wait in waits.waiting(thread_id)
+                   if wait.get("status") in {"waiting", "due"} and wait.get("kind") != "watch"]
+    except Exception:
+        logger.debug("Could not read the chat's waits", exc_info=True)
+        return ""
+    return str(pending[0].get("label") or "it's ready").strip() if pending else ""
+
+
+def _note(goal: Mapping[str, Any], reason: str) -> dict[str, Any] | None:
+    """Say on the row what the run is doing, keeping its state."""
+    conn = _get_conn()
+    try:
+        conn.execute("UPDATE thread_goals SET last_reason = ?, updated_at = ?, revision=revision+1 "
+                     "WHERE id = ? AND revision = ?", (reason, _now(), str(goal["id"]), int(goal.get("revision") or 0)))
+        changed = conn.total_changes
+        conn.commit()
+    finally:
+        conn.close()
+    return get_goal(str(goal["id"])) if changed else None
+
+
+def _progress_mark(goal: Mapping[str, Any]) -> str:
+    """What the goal has recorded so far, in a few characters: a step that leaves it the same did nothing new."""
+    recorded = [str(goal.get("last_progress") or ""), goal.get("evidence_json") or [], goal.get("blockers_json") or [],
+                str(goal.get("done_means") or "")]
+    return hashlib.sha256(json.dumps(recorded, sort_keys=True, default=str).encode()).hexdigest()[:16]
+
+
+def _count_step(goal: Mapping[str, Any]) -> dict[str, Any] | None:
+    """Count one step: progress when it recorded something new, else one more step without progress (5.6 K2)."""
+    mark = _progress_mark(goal)
+    before = str(goal.get("progress_mark") or "") or _progress_mark({})
+    conn = _get_conn()
+    try:
+        conn.execute(
+            "UPDATE thread_goals SET progress_mark = ?, updated_at = ?, revision=revision+1, "
+            "no_progress_count = CASE WHEN ? THEN COALESCE(no_progress_count, 0) + 1 ELSE 0 END "
+            "WHERE id = ? AND revision = ?",
+            (mark, _now(), 1 if mark == before else 0, str(goal["id"]), int(goal.get("revision") or 0)),
+        )
+        changed = conn.total_changes
+        conn.commit()
+    finally:
+        conn.close()
+    return get_goal(str(goal["id"])) if changed else None
+
+
+def _hand_back_or_continue(goal: dict[str, Any], turn_id: str, *, reason: str) -> GoalContinuationDecision:
+    """After a step: hand back with one line when it's stuck, else go on to the next step."""
     stalled = _stall_reason(goal, reason)
     if stalled:
-        goal = set_goal_status(
+        paused = set_goal_status(
             goal["id"], "paused", reason=stalled, verdict="paused",
             expected_revision=int(goal.get("revision") or 0),
-        ) or get_goal(goal["id"]) or goal
+        )
+        goal = paused or get_goal(goal["id"]) or goal
+        if paused:
+            _notify_goal_paused(goal, stalled, warning=True)
         return GoalContinuationDecision(goal, False, reason="no progress", status=str(goal["status"]))
-    claimed =_claim_continuation(goal["id"], turn_id, expected_revision=int(goal.get("revision") or 0))
+    claimed = _claim_continuation(goal["id"], turn_id, expected_revision=int(goal.get("revision") or 0))
     if not claimed:
         latest = get_goal(goal["id"])
         return GoalContinuationDecision(latest or goal, False, reason="continuation already claimed or goal changed", status=str((latest or goal).get("status") or "cleared"))
@@ -1623,11 +1744,9 @@ def _invoke_goal_verifier(goal: dict[str, Any], context: dict[str, Any]) -> Mapp
         "child_agent_dependencies": context.get("child_agent_dependencies") or [],
         "latest_assistant_response": context.get("assistant_text") or "",
     }
-    # What done means and how its check last went (B3), only for goals that have them.
+    # What done means (B3), when the person or Row-Bot said it. A goal with a check never reaches the verifier.
     if done_means:
         payload["done_means"] = done_means
-    if has_check(goal) and goal.get("check_state"):
-        payload["last_check"] = {"state": goal.get("check_state"), "exit_code": check_result(goal).get("exit_code")}
     text = invoke_background(
         "verifier",
         [
@@ -1696,8 +1815,8 @@ def _record_verifier_reason(goal_id: str, verdict: str, reason: str, *, progress
             "no_progress_count = CASE WHEN ? = 'no_progress' THEN COALESCE(no_progress_count, 0) + 1 ELSE 0 END, "
             "failing_step_count = CASE WHEN ? = '' THEN 0 "
             "WHEN lower(COALESCE(failing_step, '')) = lower(?) THEN COALESCE(failing_step_count, 0) + 1 ELSE 1 END, "
-            "failing_step = ?, verifier_failures = CASE WHEN ? THEN 0 ELSE COALESCE(verifier_failures, 0) END "
-            "WHERE id = ? AND (? IS NULL OR revision=?)",
+            "failing_step = ?, verifier_failures = CASE WHEN ? THEN 0 ELSE COALESCE(verifier_failures, 0) END, "
+            "done_claimed = 0 WHERE id = ? AND (? IS NULL OR revision=?)",
             (_normalize_verdict(verdict), str(reason or ""), str(reason or ""), now, progress,
              failing_step, failing_step, failing_step, 1 if verified else 0, str(goal_id),
              expected_revision, expected_revision),

@@ -189,6 +189,12 @@ def set_key_for_data_dir(data_dir: pathlib.Path | str, env_var: str, value: str)
     target_dir = pathlib.Path(data_dir)
     target_path = target_dir / "api_keys.json"
     service = secret_store.service_name_for(target_dir)
+    # Writing the metadata replaces a legacy plaintext file: its keys go to secure storage first.
+    legacy = {name: kept for name, kept in _legacy_keys_at(target_path).items() if name != env_var}
+    for name, kept in legacy.items():
+        secret_store.set_secret(name, kept, service=service)
+    for name, kept in legacy.items():
+        _write_metadata_key_at(target_path, service, name, kept)
     secret_store.set_secret(env_var, value, service=service)
     _write_metadata_key_at(target_path, service, env_var, value)
 
@@ -197,9 +203,23 @@ def get_key_for_data_dir(data_dir: pathlib.Path | str, env_var: str) -> str:
     """Return a key stored for an explicit Row-Bot data directory."""
     service = secret_store.service_name_for(pathlib.Path(data_dir))
     try:
-        return secret_store.get_secret(str(env_var), service=service) or ""
+        value = secret_store.get_secret(str(env_var), service=service) or ""
     except secret_store.SecretStoreError:
-        return ""
+        value = ""
+    return value or _legacy_keys_at(pathlib.Path(data_dir) / "api_keys.json").get(str(env_var), "")
+
+
+def saved_key_names_for_data_dir(data_dir: pathlib.Path | str) -> set[str]:
+    """Names of the keys saved for an explicit Row-Bot data directory; reads its metadata, never the keyring."""
+    path = pathlib.Path(data_dir) / "api_keys.json"
+    return set(_metadata_keys(_read_key_file_at(path))) | set(_legacy_keys_at(path))
+
+
+def _legacy_keys_at(path: pathlib.Path) -> dict[str, str]:
+    data = _read_key_file_at(path)
+    if _is_legacy_key_file(data):
+        return {str(k): str(v) for k, v in data.items() if isinstance(v, str) and v}
+    return {}
 
 
 def delete_key(env_var: str) -> None:

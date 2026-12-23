@@ -1470,6 +1470,11 @@ export interface ClientTransport {
     commandId: string,
     signal?: AbortSignal,
   ): Promise<Wire.MigrationApplyReceipt>;
+  restoreMigrationKey?(
+    commandId: string,
+    request: Wire.MigrationKeyRestoreRequest,
+    signal?: AbortSignal,
+  ): Promise<Wire.MigrationApplyReceipt>;
   githubAccess?(signal?: AbortSignal): Promise<Wire.GitHubAccessSnapshot>;
   githubAccessCommand?(
     command: Wire.GitHubAccessCommand,

@@ -4493,7 +4493,7 @@ def start_task_scheduler() -> None:
             from row_bot.goals import settle_interrupted_goals
             settle_interrupted_goals()
         except Exception:
-            logger.warning("Could not pause goals left working", exc_info=True)
+            logger.warning("Could not settle the goals left working", exc_info=True)
         try:
             closed_since = scheduler_seen_at()
             note_scheduler_alive()

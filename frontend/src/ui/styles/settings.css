@@ -3463,6 +3463,16 @@ a.settings-row-open:hover {
   padding: 12px 16px 12px 62px;
   background: color-mix(in srgb, var(--surface-raised) 55%, var(--surface));
 }
+/* A key the import replaced: what happened, and Restore my old key. */
+.migration-replaced-key {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+}
+.migration-replaced-key p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
 .data-backup-review p,
 .data-backup-pending p,
 .data-backup-result p {
