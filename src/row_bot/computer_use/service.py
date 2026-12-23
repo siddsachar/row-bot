@@ -345,8 +345,9 @@ def _unchanged(before: Shot, after: Shot | None) -> bool:
             and after.image == before.image and after.elements == before.elements)
 
 
-# A menu open in a window's own read (its items in the tree): a click on no item there is refused, not sent.
-_OPEN_MENU_ROLES = frozenset({"menu", "menuitem"})
+# A menu open in a window's own read (its "menu" container in the tree; a menu bar's or the title bar's "System" items
+# are menu items too, so they don't count): a click on no item there is refused, not sent.
+_OPEN_MENU_ROLES = frozenset({"menu"})
 
 
 class ComputerUseService:
