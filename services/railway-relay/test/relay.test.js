@@ -208,22 +208,38 @@ describe('the allow-list', () => {
   });
 });
 
+/**
+ * One window of Cloudflare's rate limiter (wrangler.toml: 60 a key per 60 s). The real limiter's window is
+ * Cloudflare's own, and a run that crosses its edge starts a fresh count; this one never does.
+ */
+function oneWindow(limit = 60) {
+  const counts = new Map();
+  return {
+    async limit({ key }) {
+      const count = (counts.get(key) ?? 0) + 1;
+      counts.set(key, count);
+      return { success: count <= limit };
+    },
+  };
+}
+
 describe('the rate limit', () => {
   it('lets one address make about 60 calls a minute, then answers 429', async () => {
+    const environment = { ...env, LIMIT: oneWindow() };
     const from = { 'cf-connecting-ip': '198.51.100.7' };
     const statuses = [];
-    for (let index = 0; index < 61; index += 1) statuses.push((await call({ headers: from })).status);
+    for (let index = 0; index < 61; index += 1) statuses.push((await call({ headers: from, environment })).status);
     expect(statuses.slice(0, 60).every((status) => status === 200)).toBe(true);
     expect(statuses[60]).toBe(429);
     expect(upstream).toHaveBeenCalledTimes(60);
 
-    const limited = await call({ headers: from });
+    const limited = await call({ headers: from, environment });
     expect(limited.status).toBe(429);
     expect(limited.headers.get('retry-after')).toBe('60');
     expect(limited.headers.get('access-control-allow-origin')).toBe(PAGE);
     expect(await limited.json()).toEqual({ errors: [{ message: 'Too many requests. Wait a minute, then try again.' }] });
 
-    expect((await call({ headers: { 'cf-connecting-ip': '198.51.100.8' } })).status).toBe(200);
+    expect((await call({ headers: { 'cf-connecting-ip': '198.51.100.8' }, environment })).status).toBe(200);
     expect(upstream).toHaveBeenCalledTimes(61);
   });
 });
