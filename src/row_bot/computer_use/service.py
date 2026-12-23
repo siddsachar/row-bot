@@ -282,6 +282,9 @@ class _Session:
     snapshots: dict[int, str] = field(default_factory=dict)
     # The app's windows at the last picture: one that shows up after an action is new (a menu, a dialog).
     seen: frozenset[int] = frozenset()
+    # Windows the model knows are there (F9): each one in front at a picture, and each window of another app it was
+    # told of. A new one in front, Cua listing it or not, is named once, never taken in by a picture unsaid.
+    told: frozenset[int] = frozenset()
     # The window the chosen one belongs to (a dialog's), or 0.
     owner: int = 0
     # The app's window, while the chosen one is a dialog of it that another process shows (its file picker).
@@ -1825,9 +1828,9 @@ class ComputerUseService:
                     return
                 except _KeptBehind:
                     pass
-        front = self._in_front_now(session)
+        front, unlisted = self._front_named(session)
         logger.info("Computer use: Windows kept %s behind %s; nothing was done", window.shown, front or "another window")
-        raise _no_foreground(window, front)
+        raise _no_foreground(window, front, unlisted)
 
     def _may_raise(self, session: _Session) -> bool:
         with self._lock:  # Not while a card or the person's own step waits: their hand is expected then.
@@ -2004,8 +2007,11 @@ class ComputerUseService:
             # list ~1000 of the ribbon's otherwise and cut them off (F8).
             shot.opened = opened_menu(session.shot, shot)
         owner = self._real_input.owner_of(current.window_id) if keep else 0
+        front = self._real_input.foreground() if keep and platform.system() != "Darwin" else None
         with self._lock:
             if keep:
+                if front is not None:
+                    session.told |= {front[0]}
                 if session.window is None or session.window.window_id != current.window_id:
                     session.dialog_of = None
                 elif not owner:
@@ -2240,8 +2246,13 @@ class ComputerUseService:
         # Minimized since the last picture: shown again, as when it is chosen by name.
         if current is not None and current.minimized:
             shot = self._select(session, current)
-        else:
-            shot = self._waiting_shot(session, window) or self._capture(session, listed=listed)
+        elif (shot := self._waiting_shot(session, window)) is None:
+            # A window of another app that came in front after the last action's look ("Pick an app" after "Choose
+            # another app", F9) is named here, before this picture counts it as seen.
+            others = self._others_opened(session, window, listed, in_front=True)
+            shot = self._capture(session, listed=listed)
+            if others:
+                shot.note = f"{shot.note}{others}".strip()
         self._think(session, True)
         return shot
 
@@ -2524,7 +2535,7 @@ class ComputerUseService:
                 went = _clicked_anyway(response)
                 refused = response.is_error and _refused_foreground(response) and not went
                 if refused and any(item.window_id == window.window_id for item in self.windows(session)):
-                    raise _no_foreground(window, self._in_front_now(session))
+                    raise _no_foreground(window, *self._front_named(session))
                 if response.is_error and response.error_code == "screenshot_context_missing":
                     # Cua had no picture to map the point by and refused before any input. Its words name its own
                     # tools, which the model doesn't have.
@@ -3377,36 +3388,79 @@ class ComputerUseService:
             self._revision += 1
         return f"{closed}; no {window.shown} window is open now.{others}", None
 
-    def _others_opened(self, session: _Session, window: Window, listed: list[Window]) -> str:
+    def _others_opened(self, session: _Session, window: Window, listed: list[Window], *, in_front: bool = False) -> str:
         """Windows: a window of another app that opened since the last picture, in words ("" for none). Windows'
         "Pick an app" opens so after a double click on a file no app is set to open (T3): the model never knew,
-        and its input went in behind it. Named, so the model can choose it; it isn't pictured in the app's place."""
+        and its input went in behind it. Named, so the model can choose it; it isn't pictured in the app's place.
+        *in_front*: only the window in front (a screenshot's look). Also one in front that Cua doesn't list,
+        by Windows' own title and program (F9's "Pick an app" after "Choose another app"); each is named once."""
 
         if platform.system() == "Darwin":
             return ""
         front = self._real_input.foreground()
         for item in listed:
-            if (item.window_id in session.seen or item.pid == window.pid or self._dialog_of(item, window)
+            if (item.window_id in session.seen or item.window_id in session.told or item.pid == window.pid
+                    or (in_front and (front is None or front[0] != item.window_id)) or self._dialog_of(item, window)
                     or policy.unusable_app(item.app, item.title, ours=item.pid not in self._other_instances())):
                 continue
             where = (" in front" if front is not None and front[0] == item.window_id
                      else " minimized" if item.minimized else "")
             logger.info("Computer use: a %s window opened%s after the action in %s", item.shown, where, window.shown)
+            with self._lock:
+                session.told |= {item.window_id}
             return (f" A new window opened{where}: {_named_window(item)}. Your next actions still go to "
                     f'{window.shown}; to use it, call screenshot with app="{item.shown}".')
-        return ""
+        if (front is None or front[0] in session.told or front[1] in {0, window.pid}
+                or any(item.window_id == front[0] for item in listed) or self._owned_by(front[0], window.window_id)):
+            return ""
+        named = self._unlisted_front(session, front)
+        if not named.startswith('"'):  # Row-Bot's own, the shell's, or one with no title: nothing to tell.
+            return ""
+        logger.info("Computer use: a window Cua doesn't list came in front of %s", window.shown)
+        with self._lock:
+            session.told |= {front[0]}
+        return (f" A new window opened in front: {named}. Row-Bot can't use it, and your next actions still go to "
+                f"{window.shown}; if it is in the way, ask the person to answer or close it.")
 
     def _in_front_now(self, session: _Session) -> str:
-        """The window in front, as the model knows it ("Pick an app", 'File Explorer "folder"'), or "" when it
-        isn't one Row-Bot lists."""
+        """The window in front, as the model knows it ('"Pick an app" (OpenWith)', 'File Explorer "folder"'), or ""
+        when Windows doesn't say (``_front_named``)."""
+
+        return self._front_named(session)[0]
+
+    def _front_named(self, session: _Session) -> tuple[str, bool]:
+        """The window in front, as the model knows it, and whether it is one Cua doesn't list, named by Windows' own
+        title and program (F9): Row-Bot can't choose it. ("", False) when Windows doesn't say, or for the shell's
+        own or Row-Bot's own other windows. A window of another app named here isn't named again as a new one."""
 
         front = self._real_input.foreground() if platform.system() != "Darwin" else None
         if front is None:
-            return ""
+            return "", False
         if front[1] == os.getpid():
-            return "Row-Bot"
+            return "Row-Bot", False
         item = next((item for item in self.windows(session) if item.window_id == front[0]), None)
-        return _named_window(item) if item is not None else ""
+        named = _named_window(item) if item is not None else self._unlisted_front(session, front)
+        if named:
+            with self._lock:
+                session.told |= {front[0]}
+        return named, bool(named) and item is None
+
+    def _unlisted_front(self, session: _Session, front: tuple[int, int, int]) -> str:
+        """Windows: the window in front that Cua doesn't list, by its own title and its process's program
+        ('"Pick an app" (OpenWith)', or 'A window of OpenWith' when it has no title); "" for Row-Bot's own, the
+        shell's (the taskbar, Start), or when Windows says neither."""
+
+        if front[1] == os.getpid() or (session.bar is not None and front[1] == session.bar.pid) or (
+                self._row_bot_in_front(front)):
+            return ""
+        title = " ".join(self._real_input.window_title(front[0]).split())[:60]
+        process = self._real_input.process_name(front[1])
+        if title.casefold() in _SHELL_TITLES or _key(process) in _SHELL_PROCESSES:
+            return ""
+        program = re.sub(r"\.(?:exe|app)$", "", process, flags=re.IGNORECASE)[:60]
+        if not title:
+            return f"A window of {program}" if program else ""
+        return f'"{title}" ({program})' if program and _key(program) != _key(title) else f'"{title}"'
 
     def show(self, shape: str, *, x: float | None = None, y: float | None = None, to_x: float | None = None,
              to_y: float | None = None, text: str = "") -> tuple[str, Shot | None]:
@@ -3803,14 +3857,19 @@ def _clicked_anyway(response: CuaResponse) -> bool:
     return response.is_error and "after the click" in response.text and _refused_foreground(response)
 
 
-def _no_foreground(window: Window, front: str = "") -> ComputerError:
+def _no_foreground(window: Window, front: str = "", unlisted: bool = False) -> ComputerError:
+    """Nothing was done: the window couldn't come to the front. *front*: the window in front, as the model knows it;
+    *unlisted*: it is one Cua doesn't list, which the model can't choose (F9's "Pick an app")."""
+
     # Named only where it is that system's doing; never "Windows" on a Mac.
     said = (f"Windows didn't let Row-Bot bring {window.shown} to the front" if platform.system() == "Windows"
             else f"Row-Bot couldn't bring {window.shown} to the front")
+    fix = (f"Row-Bot can't use that window: ask the person to answer or close it, or to click {window.shown} once, "
+           "then try again." if front and unlisted else
+           f"Row-Bot needs {window.shown} in front: ask the person to click its window once, or to leave the keyboard "
+           "for a moment, then try again. If the screen is locked, unlock it.")
     return ComputerError(f"{said}, so nothing was done." + (f" {front} is in front." if front else ""),
-                         code="foreground",
-                         fix=f"Row-Bot needs {window.shown} in front: ask the person to click its window once, or "
-                             "to leave the keyboard for a moment, then try again. If the screen is locked, unlock it.")
+                         code="foreground", fix=fix)
 
 
 # Cua's words when a newer (XAML) app offers no such shortcut to press for it; nothing was sent then.
