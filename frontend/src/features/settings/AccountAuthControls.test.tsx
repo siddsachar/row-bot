@@ -275,7 +275,7 @@ beforeEach(() => sessionStorage.clear());
 
 it('shows each account as one row with one status and labelled actions', async () => {
   const { controller } = page();
-  // Google counts once, and needs reconnecting because Gmail's sign-in expired.
+  // Google counts once, and is signed out because Gmail's sign-in expired.
   expect(screen.getByText('1 signed in')).toBeVisible();
   expect(screen.getByText('1 signed out')).toBeVisible();
   expect(screen.getByText('2 not signed in')).toBeVisible(); // X and Outlook.
@@ -1176,7 +1176,7 @@ it('offers no Composio once Google is signed in, and opens it at once when it is
     }),
   );
   // Google's sign-in expired: signed in, so no offer under its guide.
-  await screen.findByText('1 needs reconnecting');
+  await screen.findByText('1 signed out');
   expect(screen.queryByText(/Or connect Gmail through Composio/)).toBeNull();
   // Outlook needs its own Microsoft app here: offered, and already on, so it just opens.
   fireEvent.click(
