@@ -2204,6 +2204,11 @@ class ComputerUseService:
                 refused = response.is_error and _refused_foreground(response) and not went
                 if refused and any(item.window_id == window.window_id for item in self.windows(session)):
                     raise _no_foreground(window)
+                if response.is_error and response.error_code == "screenshot_context_missing":
+                    # Cua had no picture to map the point by and refused before any input. Its words name its own
+                    # tools, which the model doesn't have.
+                    raise ComputerError(f"Row-Bot's picture of {window.shown} is out of date, so nothing was done.",
+                                        code="stale_id", fix="Take a screenshot and try again.")
                 # Refused, but the window closed since: the input went through (a Close button, K3).
                 if response.is_error and not refused and not went:
                     raise ComputerError(f"That didn't go through: {response.text[:200] or 'Cua Driver refused it'}.",
@@ -2301,8 +2306,10 @@ class ComputerUseService:
         shot = session.shot
         if shot is None:
             raise ComputerError("Take a screenshot first.", code="input", fix="Call screenshot.")
+        # With a picture, never shown: Cua 0.64 on Windows maps a point by its latest read's picture and keeps none
+        # after a read without one, so every click at a point after a find was refused (T28, 23 Dec).
         response = self._call(session, "get_window_state", {
-            "pid": window.pid, "window_id": window.window_id, "include_screenshot": False,
+            "pid": window.pid, "window_id": window.window_id, "include_screenshot": True,
             "tree_format": "elements", "query": words,
         })
         if response.is_error:

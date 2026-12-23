@@ -252,6 +252,9 @@ class FakeDesktop:
         self.reads = 0
         self.snapshots: dict[int, tuple[str, list[FakeControl]]] = {}
         self.revisions: dict[int, tuple[int, tuple[Any, ...]]] = {}
+        # Windows whose latest read had no screenshot: Cua 0.64 on Windows keeps no picture for them, and refuses a
+        # point in them before any input, as it has nothing to map the point by.
+        self.no_frame: set[int] = set()
 
     # ── The transport ────────────────────────────────────────────────────────
 
@@ -615,6 +618,16 @@ class FakeDesktop:
         handler = getattr(self, f"_{name}", None)
         if handler is None:
             return self._error("unsupported", f"unknown tool {name}")
+        window_id = int(args.get("window_id") or 0)
+        if window_id in self.no_frame and (name in {"click", "double_click", "right_click", "drag"}
+                                           or (name == "scroll" and "x" in args)):
+            pid = next((window.pid for window in self.windows if window.window_id == window_id), 0)
+            return RawCallResult((RawCallContent(kind="text", text=(
+                f"No screenshot frame for window {window_id}: its latest read had no screenshot and the window "
+                "changed size since the last one (or it was never captured). Call "
+                f"get_window_state(pid:{pid}, window_id:{window_id}) with the default screenshot and take x,y from "
+                "that image.")),), {"code": "screenshot_context_missing", "reason": "no_screenshot", "pid": pid,
+                                    "window_id": window_id}, True)
         result = handler(args)
         if self.refused_after_input and name in {"click", "double_click", "right_click"}:
             return self._error("", "foreground_unavailable: exact target HWND 0x13ee or a verified same-process "
@@ -746,6 +759,10 @@ class FakeDesktop:
         self.reads += 1
         snapshot = f"s{self.reads:08x}"
         self.snapshots[window.window_id] = (snapshot, controls)
+        if args.get("include_screenshot", True):
+            self.no_frame.discard(window.window_id)
+        else:
+            self.no_frame.add(window.window_id)
         seen = tuple((c.role, c.label, c.value, c.box, c.dialog) for c in window.controls)
         revision, before = self.revisions.get(window.window_id, (1, seen))
         self.revisions[window.window_id] = (revision + (seen != before), seen)

@@ -151,6 +151,31 @@ def test_an_id_the_window_has_changed_under_is_refused_and_nothing_is_pressed(tu
     assert pressed == []
 
 
+def test_find_then_clicks_by_id_land_on_the_controls_in_one_step(turn, desktop, form, pressed):
+    # T28 (23 Dec): after a find, Cua 0.64 on Windows had no picture of the window to map a point by, and refused
+    # every click at one until the model took another screenshot.
+    _look(turn)
+    found = ids(turn.call("find", text="Save|Show more"))
+
+    done = turn.call("steps", steps=[{"action": "click", "id": found["Save"]},
+                                     {"action": "click", "id": found["Show more"]}])
+
+    assert "Step 1: Clicked at " in done and "Step 2: Clicked \"Show more\"" in done and "Error" not in done
+    assert pressed == ["Save", "Show more"]
+    assert [step["control"] for step in desktop.inputs] == ["Save", "Show more"]
+
+
+def test_a_click_cua_has_no_picture_to_aim_by_clicks_nothing_and_says_so_plainly(turn, desktop, form, pressed):
+    listed = ids(_look(turn))
+    desktop.no_frame.add(form.window_id)  # Another read of the window without a picture, as Cua keeps it.
+
+    refused = turn.call("click", id=listed["Save"])
+
+    assert refused.startswith("Error") and "picture of Forms is out of date, so nothing was done" in refused
+    assert "Take a screenshot" in refused and "get_window_state" not in refused and "screenshot frame" not in refused
+    assert pressed == [] and desktop.inputs == []
+
+
 def test_steps_by_id_type_then_save_and_a_later_steps_id_that_moved_is_refused(turn, desktop, form, pressed):
     listed = ids(_look(turn))
 
