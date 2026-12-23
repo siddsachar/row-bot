@@ -135,6 +135,58 @@ export function money(amount: string, currency: string): string {
   }
 }
 
+/** The budget the person named, as the card was drawn with it: an amount and an ISO 4217 code. */
+export type Budget = { amount: string; currency: string };
+
+const CURRENCIES: ReadonlySet<string> | null = (() => {
+  try {
+    return new Set(Intl.supportedValuesOf('currency'));
+  } catch {
+    return null;
+  }
+})();
+
+/** The card's budget, or null when it has none Row-Bot can read (the card is drawn as without one). */
+export function budgetOf(value: unknown): Budget | null {
+  if (!value || typeof value !== 'object') return null;
+  const { amount, currency } = value as Record<string, unknown>;
+  const code = typeof currency === 'string' ? currency : '';
+  if (!/^[A-Z]{3}$/.test(code) || (CURRENCIES && !CURRENCIES.has(code)))
+    return null;
+  const number = Number(amount);
+  if (!Number.isFinite(number) || number <= 0) return null;
+  return { amount: String(amount), currency: code };
+}
+
+/** "£150": the budget as the person would say it. */
+function budgetWords(budget: Budget): string {
+  const value = Number(budget.amount);
+  const digits = Number.isInteger(value) ? 0 : 2;
+  return new Intl.NumberFormat(undefined, {
+    style: 'currency',
+    currency: budget.currency,
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  }).format(value);
+}
+
+/** The currency a product is priced in when it isn't the budget's (never converted), else ''. */
+function pricedApart(product: ProductView, budget: Budget | null): string {
+  return budget && product.currency && product.currency !== budget.currency
+    ? product.currency
+    : '';
+}
+
+/** Why a budget can't judge these prices: "Not compared with your £150 budget: priced in USD". */
+function notCompared(budget: Budget, currencies: string[]): string {
+  const named = [...new Set(currencies)];
+  const list =
+    named.length > 1
+      ? `${named.slice(0, -1).join(', ')} and ${named.at(-1)}`
+      : named[0];
+  return `Not compared with your ${budgetWords(budget)} budget: priced in ${list}`;
+}
+
 function Photo({
   conversationId,
   product,
@@ -303,6 +355,7 @@ export function ProductCard({ component, context }: Props) {
     ? component.sizes.map(String).slice(0, 12)
     : [];
   const [size, setSize] = useState('');
+  const budget = budgetOf(component.budget);
   if (product === undefined)
     return (
       <div
@@ -324,6 +377,7 @@ export function ProductCard({ component, context }: Props) {
     );
   const say = context.say;
   const waiting = !context.ready;
+  const apart = pricedApart(product, budget);
   const openGallery = () =>
     overlay.open({
       title: product.name,
@@ -370,6 +424,11 @@ export function ProductCard({ component, context }: Props) {
             </span>
           )}
         </span>
+        {budget && apart && (
+          <span className="genui-product-uncompared">
+            {notCompared(budget, [apart])}
+          </span>
+        )}
         {product.rating && (
           <span className="genui-product-rating">
             <Star size={12} aria-hidden /> {product.rating}
@@ -509,6 +568,8 @@ export function Compare({ component, context }: Props) {
     .filter((product): product is ProductView => !!product);
   const say = context.say;
   const waiting = !context.ready;
+  const budget = budgetOf(component.budget);
+  const apart = products.map((product) => pricedApart(product, budget));
   const rows = ROWS.map(([label, value]) => {
     const values = products.map(value);
     return { label, values, differs: new Set(values).size > 1 };
@@ -606,7 +667,14 @@ export function Compare({ component, context }: Props) {
                     {row.differs && <span className="sr-only"> (differs)</span>}
                   </th>
                   {row.values.map((value, index) => (
-                    <td key={products[index].id}>{value || '—'}</td>
+                    <td key={products[index].id}>
+                      {value || '—'}
+                      {row.label === 'Price' && apart[index] && (
+                        <span className="genui-product-apart">
+                          Priced in {apart[index]}
+                        </span>
+                      )}
+                    </td>
                   ))}
                 </tr>
               ))}
@@ -614,6 +682,11 @@ export function Compare({ component, context }: Props) {
           </table>
         )}
       </div>
+      {budget && products.length >= 2 && apart.some(Boolean) && (
+        <p className="genui-product-uncompared">
+          {notCompared(budget, apart.filter(Boolean))}
+        </p>
+      )}
       {scroll.overflow && (
         <p className="genui-compare-hint">
           Swipe to see all {products.length}

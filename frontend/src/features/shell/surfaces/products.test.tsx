@@ -286,6 +286,92 @@ it('a product no longer kept says so instead of showing anything made up', async
   expect(screen.queryByRole('button', { name: 'Buy' })).toBeNull();
 });
 
+const BOOTS: ProductView = {
+  ...TEAPOT,
+  id: 'prod-0a1b2c3d4e',
+  url: 'https://boots.example/trail',
+  name: 'Trail Boots',
+  price: '129.00',
+  currency: 'USD',
+  was_price: '',
+};
+
+it('a card priced in another currency than the budget says so, never comparing or converting (Fx)', async () => {
+  show(
+    [
+      {
+        component: 'Product',
+        product: BOOTS.id,
+        budget: { amount: '150', currency: 'GBP' },
+      },
+      {
+        component: 'Product',
+        product: TEAPOT.id,
+        budget: { amount: '150', currency: 'GBP' },
+      },
+    ],
+    [TEAPOT, BOOTS],
+  );
+
+  const boots = await screen.findByRole('article', { name: 'Trail Boots' });
+  expect(within(boots).getByText(/129\.00/)).toBeTruthy(); // the shop's own price, as written
+  // The one line says it: no "Priced in USD" marker beside the price as well.
+  expect(within(boots).queryByText('Priced in USD')).toBeNull();
+  expect(
+    within(boots).getByText(
+      'Not compared with your £150 budget: priced in USD',
+    ),
+  ).toBeTruthy();
+  // The same currency as the budget: nothing extra.
+  const teapot = await screen.findByRole('article', {
+    name: 'Stoneware Teapot',
+  });
+  expect(within(teapot).queryByText(/Priced in|Not compared/)).toBeNull();
+});
+
+it('a card without a budget, or with one Row-Bot can’t read, shows the price alone (Fx)', async () => {
+  show(
+    [
+      { component: 'Product', product: BOOTS.id },
+      {
+        component: 'Product',
+        product: BOOTS.id,
+        budget: { amount: '150', currency: 'XQZ' },
+      },
+    ],
+    [BOOTS],
+  );
+
+  const cards = await screen.findAllByRole('article', { name: 'Trail Boots' });
+  expect(cards).toHaveLength(2);
+  for (const card of cards) {
+    expect(within(card).getByText(/129\.00/)).toBeTruthy();
+    expect(within(card).queryByText(/Priced in|Not compared/)).toBeNull();
+  }
+});
+
+it('a comparison marks the price in another currency and says it isn’t compared with the budget (Fx)', async () => {
+  show(
+    [
+      {
+        component: 'Compare',
+        products: [TEAPOT.id, BOOTS.id],
+        budget: { amount: '149.50', currency: 'GBP' },
+      },
+    ],
+    [TEAPOT, BOOTS],
+  );
+
+  const table = await screen.findByRole('table', {
+    name: 'Stoneware Teapot compared with Trail Boots',
+  });
+  const price = within(table).getByRole('row', { name: /^Price/ });
+  expect(within(price).getAllByText('Priced in USD')).toHaveLength(1);
+  expect(
+    screen.getByText('Not compared with your £149.50 budget: priced in USD'),
+  ).toBeTruthy();
+});
+
 it('a comparison lines the products up and marks the rows that differ', async () => {
   show([{ component: 'Compare', products: [TEAPOT.id, KETTLE.id] }]);
 
