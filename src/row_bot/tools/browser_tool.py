@@ -526,7 +526,8 @@ def _ask_first(session: BrowserSession, thread_id: str, tool: str, consequence: 
     request = approval_request(tool, consequence, url=url, verb=verb)
     blocked = (f"{BLOCKED_PREFIX}{consequence.question()[:-1]} needs approval, and this chat is on Block. "
                "Ask the person to do it in the browser pane, or to change the approval level.")
-    cancelled = SAID_NO_TO_PAYING if consequence.moves_money else f"The person said no; Row-Bot didn't {verb} it."
+    cancelled = SAID_NO_TO_PAYING if consequence.moves_money else (f'The person said no to "{consequence.question()}"; '
+                                                                   f"Row-Bot didn't {verb} it.")
     if consequence.moves_money:
         refusal, _line = payment_approval(request, binding=call_binding(tool, {**request["args"], "url": url}),
                                           blocked_message=blocked, cancelled_message=cancelled)
