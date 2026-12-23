@@ -400,7 +400,7 @@ def _testing_now() -> dict[str, Any] | None:
 
 
 _CHANGE_OF = {"lesson": "lesson", "behaviour": "way_of_working", "create_skill": "skill", "patch_skill": "skill"}
-_CHANGE_VERDICTS = frozenset({"better", "no_difference", "worse", "worse_elsewhere"})
+_CHANGE_VERDICTS = frozenset({"better", "no_difference", "worse", "worse_elsewhere", "too_few"})
 _KINDS = ("document_lookups", "structured_transforms", "small_coding", "tool_workflows", "other")
 _WHY = ("chats", "corrections", "held_back", "stops", "retries", "denials", "failures", "imported")
 
@@ -409,6 +409,13 @@ def _test_view(meta: dict[str, Any]) -> dict[str, Any] | None:
     test = meta.get("test")
     if not isinstance(test, dict) or test.get("verdict") not in _CHANGE_VERDICTS:
         return None
+    from row_bot.learning.changes import too_small_to_tell
+
+    verdict = test["verdict"]
+    if verdict == "better" and too_small_to_tell(test):
+        verdict = "too_few"  # a gain recorded before X10 on too few chats to tell: it's tested again, never Ready
+    if verdict == "too_few" and not (too_small_to_tell(test) and test.get("rows")):
+        return None  # nothing of its kind was counted: there's no test to show yet
     rows = [{"label": _text(row.get("label"), 120), "total": max(0, int(row.get("total") or 0)),
              "without": max(0, int(row.get("without") or 0)), "with_change": max(0, int(row.get("with") or 0))}
             for row in (test.get("rows") or ())[:4] if isinstance(row, dict)]
@@ -417,8 +424,8 @@ def _test_view(meta: dict[str, Any]) -> dict[str, Any] | None:
     def points(value: Any) -> float | None:
         return None if value is None else round(float(value) * 100, 1)
 
-    return {"verdict": test["verdict"], "rows": rows, "note": _text(test.get("note"), 300),
-            "small": bool(test.get("small")), "too_small": bool(test.get("too_small")),
+    return {"verdict": verdict, "rows": rows, "note": _text(test.get("note"), 300),
+            "small": bool(test.get("small")), "too_small": too_small_to_tell(test),
             "tested_at": _iso(test.get("tested_at")),
             "difference": points(own.get("difference")), "low": points(own.get("low")),
             "high": points(own.get("high"))}

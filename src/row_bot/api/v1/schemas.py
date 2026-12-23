@@ -6002,8 +6002,9 @@ class LearningTestRow(WireModel):
 class LearningChangeTest(WireModel):
     """A change's test result, in counts (aggregates only, E10)."""
 
-    # better: Ready; the others are why it isn't used ("No clear difference", "Worse on other tasks").
-    verdict: Literal["better", "no_difference", "worse", "worse_elsewhere"]
+    # better: Ready; too_few: too few chats of its kind to tell a gain from chance, so it waits for more ("Too small
+    # a test to tell"); the others are why it isn't used ("No clear difference", "Worse on other tasks").
+    verdict: Literal["better", "no_difference", "worse", "worse_elsewhere", "too_few"]
     rows: list[LearningTestRow] = Field(max_length=4)
     # "Testing used 85K tokens · Small test, so expect some variation."
     note: str = Field(max_length=300)

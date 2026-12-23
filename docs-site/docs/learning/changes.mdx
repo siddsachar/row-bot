@@ -74,8 +74,8 @@ A skill edit replaces the skill's whole text, so it never goes in over later cha
 Read-only, for those who want the numbers:
 
 - **Kind of change**, and when it was **Drafted**.
-- **Test**: the verdict, the difference on its own kind of work in points with its 95% interval, and that the test ran the same tasks with and without the change at the same budget, each problem 3 times.
-- **Automatic use**: "Never by itself: it draws on what a tool or web page returned." for a change drawn only from tool results or web pages, a Teach on a step included.
+- **Test**: the verdict, the difference on its own kind of work in points with its 95% interval, and that the test ran the same tasks with and without the change at the same budget, each task 1 to 3 times.
+- **Automatic use**: "Never by itself: it draws on what a tool or web page returned." for a change drawn only from tool results or web pages, a Teach on a step included; "Never by itself: Row-Bot saved it for itself, so you decide." for a lesson Row-Bot saved for itself.
 
 ## How A Change Is Tested
 
@@ -88,8 +88,9 @@ A change counts as **better** only when it does better on its own kind of work a
 - "Worse on its own kind of work. Not used."
 - "Better on its own kind of work but worse on other tasks. Not used."
 - "Too small a test to tell: only 5 tasks like it that it hadn't seen. Not used." when its tasks came from 5 chats or fewer, too few to tell any difference from chance. Learning looks again when you correct more work like it.
+- "Too small a test to tell: only 3 tasks like it that it hadn't seen. Not used yet: it's tested again as you do more work like it." when it did better, but on 5 chats or fewer. A test that small can't tell a gain from chance, so the change is never offered or used by itself on it: it stays in **Testing** until a test of more work like it can tell.
 
-The table counts whole tasks, but each task runs 3 times and the verdict reads every try. When the counts are the same with and without the change, the line says the difference was in the tries, for example "Worse on its own kind of work: as many tasks passed, but they passed less often over repeated tries. Not used."
+The table counts whole tasks, but most tasks run 3 times and the verdict reads every try. When the counts are the same with and without the change, the line says the difference was in the tries, for example "Worse on its own kind of work: as many tasks passed, but they passed less often over repeated tries. Not used."
 
 Tests use your default model, and their tokens count against the **Monthly limit**. A test stops at the limit and says so.
 
@@ -98,7 +99,7 @@ Tests use your default model, and their tokens count against the **Monthly limit
 **Using changes** in Settings › Learning decides what happens once a change passes:
 
 - **Ask me first** (the default): it waits in **Ready** for you.
-- **Use changes that pass their tests**: a lesson, way of working or skill edit that passes goes into use by itself. Overview's **Overnight** lists each one with **Undo**, and the morning notification mentions it. A change drawn only from what tools or web pages returned never goes into use by itself, and neither does a skill edit whose skill changed after it was drafted: it waits for you to test it again.
+- **Use changes that pass their tests**: a lesson, way of working or skill edit that passes goes into use by itself. Overview's **Overnight** lists each one with **Undo**, and the morning notification mentions it. A change drawn only from what tools or web pages returned, or a lesson Row-Bot saved for itself, never goes into use by itself; neither does a skill edit whose skill changed after it was drafted: it waits for you to test it again.
 
 In both modes, a new personal-model version always asks.
 

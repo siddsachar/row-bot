@@ -2841,7 +2841,7 @@ export type LearningChangeTest = {
   "small": boolean;
   "tested_at"?: string | null;
   "too_small"?: boolean;
-  "verdict": "better" | "no_difference" | "worse" | "worse_elsewhere";
+  "verdict": "better" | "no_difference" | "worse" | "worse_elsewhere" | "too_few";
 };
 export type LearningChangeView = {
   "agent_saved"?: boolean;
@@ -15823,7 +15823,7 @@ const wireDefs: Record<string, any> = {
 "small": {"title":"Small","type":"boolean"},
 "tested_at": {"anyOf":[{"maxLength":64,"type":"string"},{"type":"null"}],"default":null,"title":"Tested At"},
 "too_small": {"default":false,"title":"Too Small","type":"boolean"},
-"verdict": {"enum":["better","no_difference","worse","worse_elsewhere"],"title":"Verdict","type":"string"},
+"verdict": {"enum":["better","no_difference","too_few","worse","worse_elsewhere"],"title":"Verdict","type":"string"},
 },
 "required": ["note","rows","small","verdict"],
 "title": "LearningChangeTest",

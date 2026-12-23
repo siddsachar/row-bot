@@ -699,19 +699,25 @@ export const VERDICT_LINES: Record<
   worse: 'Worse on its own kind of work. Not used.',
   worse_elsewhere:
     'Better on its own kind of work but worse on other tasks. Not used.',
+  too_few: 'Too small a test to tell. Not used yet.',
 };
 
 /**
  * The verdict line under a test's table. The table counts whole tasks, but the verdict reads every
- * try (each task runs 3 times): when the counts tie, the line says the difference was in the tries.
- * A test of too few chats to tell any difference from chance says so instead (L-a).
+ * try (most tasks run 3 times): when the counts tie, the line says the difference was in the tries.
+ * A test of too few chats to tell any difference from chance says so instead (L-a): a gain on one
+ * (``too_few``) isn't used yet and waits for more work like it; no gain on one is not used.
  */
 export function verdictWords(
   test: NonNullable<LearningChangeView['test']>,
 ): string {
   const own = test.rows?.[0];
   if (own !== undefined && tooSmallToTell(test))
-    return `Too small a test to tell: only ${plural(own.total, 'task')} like it that it hadn’t seen. Not used.`;
+    return `Too small a test to tell: only ${plural(own.total, 'task')} like it that it hadn’t seen. ${
+      test.verdict === 'too_few'
+        ? 'Not used yet: it’s tested again as you do more work like it.'
+        : 'Not used.'
+    }`;
   const tie = own !== undefined && own.without === own.with_change;
   if (tie && test.verdict === 'worse')
     return 'Worse on its own kind of work: as many tasks passed, but they passed less often over repeated tries. Not used.';
@@ -726,7 +732,9 @@ function tooSmallToTell(
   return (
     Boolean(test.too_small) &&
     test.rows?.[0] !== undefined &&
-    (test.verdict === 'no_difference' || test.verdict === 'worse')
+    (test.verdict === 'no_difference' ||
+      test.verdict === 'worse' ||
+      test.verdict === 'too_few')
   );
 }
 
@@ -769,7 +777,7 @@ export function testDetailWords(
         ? ` (95% interval ${test.low} to ${test.high})`
         : '';
     parts.push(
-      `On its own kind of work: ${sign}${test.difference} points${interval}, with and without it at the same budget, each problem run 3 times.`,
+      `On its own kind of work: ${sign}${test.difference} points${interval}, with and without it on the same tasks at the same budget, each task run 1 to 3 times.`,
     );
   }
   if (test.note) parts.push(test.note);

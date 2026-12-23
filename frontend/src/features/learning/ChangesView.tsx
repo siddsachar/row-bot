@@ -78,6 +78,9 @@ function statusOf(change: LearningChangeView): {
       tone: 'neutral',
       label: NOT_USED_WORDS[change.not_used ?? 'not_better'],
     };
+  // Tested, but on too few chats to tell (X10): it waits for more work like it, not for a first test.
+  if (change.state === 'waiting_to_test' && change.test?.verdict === 'too_few')
+    return { tone: 'neutral', label: 'Too small a test to tell' };
   return { tone: 'neutral', label: CHANGE_STATE_WORDS[change.state] };
 }
 
@@ -226,9 +229,7 @@ export function ChangeReview({
       (change.agent_saved
         ? 'Row-Bot saved this lesson for itself during a chat. Nothing had tested it.'
         : whyWords(change)) +
-      (change.never_automatic
-        ? ' It draws on what a tool or web page returned, so it’s never used by itself.'
-        : ''),
+      (change.never_automatic ? ` ${neverAutomaticWhy(change)}` : ''),
     change:
       change.change === 'skill' && change.diff ? change.diff : change.text,
     edited: change.state === 'edited',
@@ -306,6 +307,14 @@ export function ChangeReview({
   );
 }
 
+/** Why a change is never used by itself: a lesson Row-Bot saved for itself (the Why already says so) always waits
+ * for the person; any other such change draws only on what a tool or web page returned. */
+function neverAutomaticWhy(change: LearningChangeView): string {
+  return change.agent_saved
+    ? 'It’s never used by itself: you decide.'
+    : 'It draws on what a tool or web page returned, so it’s never used by itself.';
+}
+
 function ResultsTable({ change }: { change: LearningChangeView }) {
   const rows = change.test?.rows ?? [];
   if (!rows.length) return null;
@@ -364,7 +373,9 @@ function ChangeDetails({ change }: { change: LearningChangeView }) {
         <div>
           <dt>Automatic use</dt>
           <dd>
-            Never by itself: it draws on what a tool or web page returned.
+            {change.agent_saved
+              ? 'Never by itself: Row-Bot saved it for itself, so you decide.'
+              : 'Never by itself: it draws on what a tool or web page returned.'}
           </dd>
         </div>
       )}

@@ -654,6 +654,41 @@ def test_a_tested_change_is_reviewed_used_and_undone_through_the_api(api, no_cha
     assert refused.status_code == 409 and refused.json()["code"] == "learning_change_changed"
 
 
+def test_a_gain_too_small_to_tell_is_shown_waiting_with_its_test_and_can_t_be_used_through_the_api(
+        api, no_channels, chats):
+    # X10: a gain on fewer chats than can tell it from chance waits under Testing with its table and says so; Use is
+    # refused. A test that counted nothing of its kind shows no test at all.
+    from row_bot import evolution
+
+    client, headers, data, _ = api
+    _turn_on(client, headers)
+
+    def waiting(title: str, test: dict) -> str:
+        block = {"issue": f"tool_workflows:{title}", "attempt_id": None, "kind_of_work": "tool_workflows",
+                 "state": "waiting_to_test", "never_automatic": False, "why": {"chats": 2, "corrections": 2},
+                 "test": test}
+        return evolution.create_proposal(insight_ids=[], proposal_type="behaviour", title=title, rationale="r",
+                                         status="draft", dedupe=False,
+                                         payload={"text": f"{title}.", "slot": "tool_guidance",
+                                                  "kind_of_work": "tool_workflows", "learning": block})["id"]
+
+    small = waiting("Check the calendar first", {
+        "verdict": "too_few", "too_small": True, "small": True, "tested_at": 1.0, "note": "Testing used 90K tokens.",
+        "rows": [{"label": "Tool workflows it hadn’t seen", "total": 3, "without": 0, "with": 3}],
+        "own": {"problems": 3, "clusters": 3, "difference": 1.0}})
+    waiting("Name the file first", {"verdict": "too_few", "rows": [], "note": "", "small": False, "tested_at": 1.0})
+
+    views = {view["title"]: view for view in _snapshot(client, headers)["changes"]}
+    shown = views["Check the calendar first"]
+    assert shown["state"] == "waiting_to_test"
+    assert (shown["test"]["verdict"], shown["test"]["too_small"]) == ("too_few", True)
+    assert shown["test"]["rows"] == [{"label": "Tool workflows it hadn’t seen", "total": 3, "without": 0,
+                                      "with_change": 3}]
+    assert views["Name the file first"]["state"] == "waiting_to_test" and views["Name the file first"]["test"] is None
+    refused = _command(client, headers, "use_change", change_id=small)
+    assert refused.status_code == 409
+
+
 def test_a_skill_edit_over_later_changes_to_its_skill_is_refused_and_shown_through_the_api(
         api, no_channels, reload_for_data_dir):
     # L-c: Use of a skill edit whose skill may have changed since its test is refused and the change waits for Test

@@ -15,7 +15,9 @@ L3a drafts **lessons**, **ways of working** and **skill** creates or patches as 
      main model's arm without the change is kept for 30 days (O31), so a test pays mostly for the change.
 
    A change is **better** by the pre-registered rule (§6.1): its mean paired difference is above 0 on its
-   kind of work and not below -10 points on the rest. Anything else is not used. Calls are ``learning_test``
+   kind of work and not below -10 points on the rest. Anything else is not used. A gain from fewer chats than
+   can tell it from chance (``evaluation.can_tell``) is never better: it waits for more work like it, so nothing
+   goes into use, by the person's choice or by itself, on a test too small to tell. Calls are ``learning_test``
    on the default model (E13), stopped at the monthly limit with Learning's own words; small tests say so.
 
 2. **Offers it**: a better change is *Ready* (Overview's Needs you, Changes › Ready) with its test table.
@@ -207,9 +209,27 @@ def view_state(proposal: Mapping[str, Any]) -> str:
         return "testing"
     if state == EDITED:
         return "edited"
-    if state == TESTED and status == "ready":
+    if state == TESTED and status == "ready" and not too_small_to_tell(block(proposal).get("test")):
         return "ready"
     return "waiting_to_test"
+
+
+def too_small_to_tell(test: Any) -> bool:
+    """Whether a change's recorded test had too few chats of its kind to tell a gain from chance. A test recorded
+    since X10 never calls such a gain better; one recorded before it may have, so its change isn't Ready: it is
+    tested again (a test from before the flag was kept reads its counted problems, never fewer than its chats)."""
+
+    if not isinstance(test, Mapping):
+        return False
+    if test.get("too_small"):
+        return True
+    own = test.get("own") if isinstance(test.get("own"), Mapping) else {}
+    counted = own.get("clusters", own.get("problems"))
+    if counted is None:
+        return False
+    from row_bot.learning import evaluation
+
+    return int(counted) < evaluation.MIN_CLUSTERS_TO_TELL
 
 
 def words_of(proposal: Mapping[str, Any]) -> str:
@@ -766,6 +786,10 @@ class Tester:
         own = dict(by_kind.get(kind) or {})
         rest = _rest(by_kind, kind)
         found = verdict(own, rest)
+        too_small = bool(own.get("problems")) and not evaluation.can_tell(own)
+        if found == "better" and too_small:
+            # Too few chats to tell a gain from chance: never Ready nor used by itself; it waits for more work like it.
+            found = "too_few"
         parts = [item for item in (shown, hidden) if item is not None]
         stopped = next((item.stopped for item in parts if item.stopped), "")
         if stopped and found != "better":
@@ -791,7 +815,7 @@ class Tester:
         runs = [arm.run.id for item in parts for arm in item.arms]
         return Result(found, rows, note, tokens, local, {key: own.get(key) for key in keep if key in own}, rest, runs,
                       small, stopped, float(self.clock()), int(own.get("problems") or 0) + int(rest.get("problems") or 0),
-                      too_small=bool(own.get("problems")) and not evaluation.can_tell(own))
+                      too_small=too_small)
 
     def _record(self, change_id: str, proposal: Mapping[str, Any], result: Result, started: float) -> None:
         meta = block(proposal)
