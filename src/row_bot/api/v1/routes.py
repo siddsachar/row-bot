@@ -3517,9 +3517,10 @@ def create_router(
         conversation_id: str | None = None,
         cursor: str | None = None,
         limit: int = 25,
+        project: str = "",
     ) -> JSONResponse:
         await session(request)
-        if not 1 <= limit <= 50 or len(query) > 200 or (cursor and len(cursor) > 2048):
+        if not 1 <= limit <= 50 or len(query) > 200 or (cursor and len(cursor) > 2048) or len(project) > 128:
             raise ProtocolError("invalid_command", 422)
         from row_bot.application.conversation_search import search
         from row_bot.application.client_platform import ClientPlatformError
@@ -3531,6 +3532,7 @@ def create_router(
             conversation_id=conversation_id,
             cursor=cursor,
             limit=limit,
+            project=project,
         )
         if conversation_id:
             await readable_conversation(conversation_id)
