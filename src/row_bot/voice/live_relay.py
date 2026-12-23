@@ -24,6 +24,7 @@ binary message). The host checks each one and relays at most one a second.
 from __future__ import annotations
 
 import asyncio
+from collections import deque
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 import logging
@@ -81,6 +82,7 @@ async def run_live_socket(transport: Any, redeemed: Any, *, link: Any, receive: 
     from row_bot.voice.client_realtime import RELAYED, RealtimeEvent, _provider_error
     from row_bot.voice.engine.stills import SHARE_SOURCES, checked_still
     from row_bot.voice.live_front import RUN_ANSWER, RUN_STATUS, live_outputs
+    from row_bot.voice.speech_policy import spoken_text
 
     owner, handle = redeemed.owner, redeemed.handle
     loop = asyncio.get_running_loop()
@@ -96,6 +98,15 @@ async def run_live_socket(transport: Any, redeemed: Any, *, link: Any, receive: 
     answered: dict[str, str] = {}
     said: set[str] = set()
     finished: set[str] = set()
+    # A helper's answer that came after its turn ended (B206): said as Row-Bot's, as Row-Bot Voice does.
+    later: deque[str] = deque(maxlen=8)
+
+    def follow(event: tuple, _handle: Any) -> None:
+        if event and event[0] == "later_answer" and len(event) > 1 and str(event[1] or "").strip():
+            later.append(str(event[1]))
+            loop.call_soon_threadsafe(changed.set)
+
+    transport.listen(redeemed, follow)
 
     async def set_orb() -> None:
         orb = ("speaking" if flags["speaking"] else "muted" if flags["muted"]
@@ -146,8 +157,12 @@ async def run_live_socket(transport: Any, redeemed: Any, *, link: Any, receive: 
     async def poll() -> None:
         # Row-Bot's run, read on the host: its progress cues, then the consult's answer.
         state = ""
+        told = 0
         while not ended.is_set():
             await asyncio.sleep(transport.poll_seconds)
+            while later:
+                told += 1
+                await say({"id": f"later:{told}", "kind": "final", "text": spoken_text(later.popleft())[:4000]})
             run_id = await asyncio.to_thread(transport.generation, owner, handle)
             if not run_id or run_id in finished or transport.run_view is None:
                 continue

@@ -609,3 +609,14 @@
 .projects-index .library-header > .button:last-child {
   margin-inline-start: auto;
 }
+
+/* A project's dot as a menu row's icon: in the same 16px slot as the glyphs. */
+.menu-item-icon:has(> .project-dot) {
+  width: 16px;
+  align-items: center;
+  justify-content: center;
+}
+.menu-item-icon > .project-dot {
+  width: 8px;
+  height: 8px;
+}

@@ -15,6 +15,7 @@ import type { ProjectView } from '../../api/types';
 import { createFakePlatform } from '../../platform/fake';
 import { RuntimeContext } from '../../runtime';
 import { OverlayProvider } from '../../ui/overlays';
+import ConversationLibrary from '../shell/ConversationLibrary';
 import Navigation from '../shell/Navigation';
 import { shortTime } from '../shell/conversation-groups';
 import ProjectPage from './ProjectPage';
@@ -423,6 +424,103 @@ it("a project's page lists only its chats and saves its instructions", async () 
     instructions: 'Answer in British English.',
     revision: '2',
   });
+});
+
+it("a project's page searches its chats' titles and messages in the Library, kept to the project (5.6 P6)", async () => {
+  const user = userEvent.setup();
+  const { transport } = await setup(
+    (fixture) => {
+      fixture.projectsData.push(project('p-writing', 'Writing', 1));
+      fixture.conversations[2].project_id = 'p-writing';
+    },
+    { path: '/projects/p-writing', page: <ConversationLibrary /> },
+  );
+  const [outside, , inside] = transport.conversations;
+  const search = vi.fn().mockResolvedValue({
+    items: [],
+    has_more: false,
+    next_cursor: null,
+    revision: 'library-1',
+    scanned_messages: 0,
+  });
+  Object.assign(transport, { search });
+  const chats = await screen.findByRole('region', { name: 'Chats' });
+  await within(chats).findByRole('link', {
+    name: new RegExp(`^${inside.title}`),
+  });
+  await user.click(
+    within(chats).getByRole('button', {
+      name: "Search Writing's chats and messages",
+    }),
+  );
+  expect(
+    screen.getByRole('status', { name: 'Current route' }),
+  ).toHaveTextContent('/library');
+  await user.type(
+    await screen.findByRole('searchbox', { name: 'Search Writing' }),
+    'needle',
+  );
+  await waitFor(() =>
+    expect(search).toHaveBeenCalledWith(
+      'needle',
+      undefined,
+      undefined,
+      'p-writing',
+      expect.any(AbortSignal),
+    ),
+  );
+  expect(
+    screen.queryByRole('checkbox', { name: `Select ${outside.title}` }),
+  ).toBeNull();
+});
+
+it("with many chats, a project's page filters their titles and searches their messages for the same words (5.6 P6)", async () => {
+  const user = userEvent.setup();
+  const { transport } = await setup(
+    (fixture) => {
+      fixture.projectsData.push(project('p-writing', 'Writing', 9));
+      const [model] = fixture.conversations;
+      for (let index = 0; index < 9; index += 1)
+        fixture.conversations.push({
+          ...structuredClone(model),
+          id: `essay-${index}`,
+          title: index ? `Essay ${index}` : 'Letter to Sam',
+          project_id: 'p-writing',
+        });
+    },
+    { path: '/projects/p-writing', page: <ConversationLibrary /> },
+  );
+  const search = vi.fn().mockResolvedValue({
+    items: [],
+    has_more: false,
+    next_cursor: null,
+    revision: 'library-1',
+    scanned_messages: 0,
+  });
+  Object.assign(transport, { search });
+  const chats = await screen.findByRole('region', { name: 'Chats' });
+  const find = await within(chats).findByRole('searchbox', {
+    name: 'Find a chat in Writing',
+  });
+  await user.type(find, 'sam');
+  expect(
+    within(chats).getAllByRole('link', { name: /^(Essay|Letter)/ }),
+  ).toHaveLength(1);
+  await user.click(
+    within(chats).getByRole('button', { name: /^Search messages for .sam./ }),
+  );
+  await waitFor(() =>
+    expect(search).toHaveBeenCalledWith(
+      'sam',
+      undefined,
+      undefined,
+      'p-writing',
+      expect.any(AbortSignal),
+    ),
+  );
+  expect(screen.getByRole('searchbox', { name: 'Search Writing' })).toHaveValue(
+    'sam',
+  );
 });
 
 it("a project's page shows what new chats start with, and clears one (5.6 P3)", async () => {

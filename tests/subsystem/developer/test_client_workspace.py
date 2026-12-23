@@ -261,3 +261,58 @@ def test_inspector_custom_git_hooks_are_not_executed(domain, tmp_path, monkeypat
     monkeypatch.setattr(snapshots, "request_snapshot_refresh", lambda *args, **kwargs: pytest.fail("Unsafe Git collection dispatched"))
     with pytest.raises(ValueError, match="workspace_read_hooks_unavailable"):
         asyncio.run(service.get_workspace_inspector(choice.resource_id, "chat-a"))
+
+
+def test_an_agents_change_keeps_the_held_changes_readable_and_the_next_read_scans_again(domain, tmp_path, monkeypatch):
+    """B302 marks the folder's Inspector out of date when an agent changes it. The Changes pages of the
+    revision the panel holds still answer (they said 503 inspector_unavailable), and the next Inspector
+    read follows the agent's branch and files."""
+    from row_bot import conversation_resources
+    from row_bot.developer import inspector_snapshot as snapshots
+    from row_bot.developer.devcontainer import DevcontainerInfo
+    from row_bot.developer.review import ChangedFile
+    from row_bot.developer.sandbox_runtime import SandboxProbe
+    service, storage, _ = domain
+    choice = register(domain, tmp_path).workspace
+    conversation_resources.bind("chat-a", "workspace", choice.resource_id, expected_revision=0)
+    monkeypatch.setattr(snapshots, "_snapshots", {})
+    monkeypatch.setattr(snapshots, "_states", {})
+    monkeypatch.setattr(snapshots, "_changes", {})
+    folder = {"branch": "main", "changed": []}
+    calls = []
+
+    def collect(*args):
+        calls.append(args)
+        return snapshots.InspectorSnapshot(choice.resource_id, "chat-a", 0, 0,
+            storage.get_workspace(choice.resource_id), {"is_git": True, "branch": folder["branch"]}, [],
+            [ChangedFile(path, "M") for path in folder["changed"]], None, [], [],
+            DevcontainerInfo(present=False), SandboxProbe(False), None, [])
+
+    monkeypatch.setattr(snapshots, "_collect_snapshot_sync", collect)
+
+    async def scenario():
+        first = await service.get_workspace_inspector(choice.resource_id, "chat-a")
+        assert (first.branch, first.changed_total) == ("main", 0)
+        # The agent branches and writes two files; its tool marks the folder changed (on a worker thread).
+        folder.update(branch="agent/tide", changed=["a.txt", "b.txt"])
+        await asyncio.to_thread(snapshots.invalidate_workspace_snapshots, choice.resource_id)
+        held = service.list_inspector_changes(choice.resource_id, "chat-a",
+                                              expected_snapshot_revision=first.snapshot_revision)
+        assert held.snapshot_revision == first.snapshot_revision and held.items == ()
+        ledger = service.list_inspector_change_sets(choice.resource_id, "chat-a",
+                                                    expected_snapshot_revision=first.snapshot_revision)
+        assert ledger.total == 0
+        second = await service.get_workspace_inspector(choice.resource_id, "chat-a")
+        assert (second.branch, second.changed_total) == ("agent/tide", 2)
+        assert second.snapshot_revision != first.snapshot_revision
+        page = service.list_inspector_changes(choice.resource_id, "chat-a",
+                                              expected_snapshot_revision=second.snapshot_revision)
+        assert [item.path for item in page.items] == ["a.txt", "b.txt"]
+        # A tool that changed nothing the panel shows: one scan, the same revision, then the cache again.
+        snapshots.invalidate_workspace_snapshots(choice.resource_id)
+        third = await service.get_workspace_inspector(choice.resource_id, "chat-a")
+        assert third.snapshot_revision == second.snapshot_revision
+        assert await service.get_workspace_inspector(choice.resource_id, "chat-a") == third
+        assert len(calls) == 3
+
+    asyncio.run(scenario())
