@@ -28,7 +28,7 @@ from pathlib import Path
 from collections.abc import Iterator
 from typing import Any
 
-from tests.e2e.computer_use_suite import checkers, fixtures, measure, tasks, web
+from tests.e2e.computer_use_suite import card_guard, checkers, fixtures, measure, tasks, web
 
 HARNESS = Path(__file__).resolve().parent
 LOCAL_PREFIXES = ("ollama:", "llamacpp:", "model:ollama:", "model:llamacpp:")
@@ -379,6 +379,27 @@ def start_scratch_browser(plan: Plan) -> subprocess.Popen:
 SCRATCH_SETTLE = 5.0
 
 
+def profile_processes(profile: Path) -> list[int]:
+    """The browser processes still running on the scratch *profile*: by their own --user-data-dir, which only
+    this runner's scratch browser uses (a process whose parent had already gone isn't in the tree)."""
+
+    import psutil
+
+    wanted = os.path.normcase(os.path.abspath(profile))
+    found = []
+    for process in psutil.process_iter(["pid", "name", "cmdline"]):
+        try:
+            if str(process.info["name"] or "").casefold() not in card_guard.BROWSER_PROGRAMS:
+                continue
+            dirs = [arg.split("=", 1)[1].strip('"') for arg in process.info["cmdline"] or []
+                    if arg.startswith("--user-data-dir=")]
+        except (psutil.Error, TypeError):
+            continue
+        if any(os.path.normcase(os.path.abspath(folder)) == wanted for folder in dirs):
+            found.append(int(process.info["pid"]))
+    return found
+
+
 def stop_scratch_browser(plan: Plan, browser: subprocess.Popen) -> None:
     """Stop the scratch browser by its own PID and delete its profile, so the next task starts on a new one."""
 
@@ -387,6 +408,9 @@ def stop_scratch_browser(plan: Plan, browser: subprocess.Popen) -> None:
         browser.wait(timeout=15)
     except subprocess.TimeoutExpired:
         pass
+    if plan.browser_profile is not None:
+        for pid in profile_processes(plan.browser_profile):  # One whose parent had gone (23 Dec).
+            stop_tree(pid)
     if plan.browser_profile is not None:
         for _ in range(10):  # Its last processes can hold a file for a moment after they're stopped.
             shutil.rmtree(plan.browser_profile, ignore_errors=True)

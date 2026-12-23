@@ -733,3 +733,29 @@ def test_a_recorded_shape_loads_into_the_fake_desktop(turn, desktop: FakeDesktop
     assert shown and set(shown) <= {element["label"] for element in shape["windows"][0]["elements"]}, listed
     if source == "synthetic":
         assert {"File", "Save"} <= set(shown)
+
+
+def test_stopping_the_scratch_browser_stops_its_profiles_strays_and_nothing_of_the_persons(tmp_path, monkeypatch):
+    import psutil
+
+    profile = tmp_path / "edge-profile"
+    profile.mkdir()
+
+    class _Process:
+        def __init__(self, pid, name, cmdline):
+            self.info = {"pid": pid, "name": name, "cmdline": cmdline}
+
+    running = [
+        _Process(7292, "msedge.exe", ["msedge.exe", "--type=utility", f'--user-data-dir="{profile}"']),  # A stray.
+        _Process(8000, "msedge.exe", ["msedge.exe", "--user-data-dir=C:/Users/person/Edge"]),  # The person's Edge.
+        _Process(8100, "msedge.exe", ["msedge.exe"]),  # The person's Edge, its default profile.
+        _Process(8200, "python.exe", ["python.exe", f"--user-data-dir={profile}"]),  # Not a browser.
+    ]
+    monkeypatch.setattr(psutil, "process_iter", lambda attrs=None: iter(running))
+    stopped: list[int] = []
+    monkeypatch.setattr(runner, "stop_tree", stopped.append)
+    plan = _plan(tmp_path, browser="Microsoft Edge", browser_exe=tmp_path / "msedge.exe", browser_profile=profile)
+
+    runner.stop_scratch_browser(plan, _FakeBrowser())
+
+    assert stopped == [4242, 7292] and not profile.exists()
