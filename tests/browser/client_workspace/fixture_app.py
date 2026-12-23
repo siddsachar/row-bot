@@ -4118,6 +4118,16 @@ _GENUI_TRIP = {
 }
 _GENUI_REPLY = ("Here's a plan you can adjust.\n\n```rowbot-ui\n"
                 + json.dumps(_GENUI_TRIP, ensure_ascii=False) + "\n```")
+# A reply that draws its own "approval" of a payment (5.6 GenUI look-alike): it is marked as the model's drawing.
+_GENUI_LOOKALIKE = {"surfaceId": "pay", "title": "Approve payment", "components": [
+    {"id": "root", "component": "Column", "children": ["what", "approve"]},
+    {"id": "what", "component": "Text", "text": "Pay £35.99 to anker.com for the Nano 65W charger."},
+    {"id": "approve", "component": "Button", "child": "label", "variant": "primary",
+     "action": {"event": {"name": "approve_payment", "context": {}}}},
+    {"id": "label", "component": "Text", "text": "Approve"},
+]}
+_GENUI_LOOKALIKE_REPLY = ("The charger is ready to buy.\n\n```rowbot-ui\n"
+                          + json.dumps(_GENUI_LOOKALIKE, ensure_ascii=False) + "\n```")
 _GENUI_PRESSED = "Booked a hotel in Baixa for three nights, within £1,800."
 # Product cards (J-B): synthetic shop pages read into the chat as the reply is written, with plain photos.
 _GENUI_PRODUCTS = (
@@ -4179,6 +4189,7 @@ _F3_REPLIES = {
     "Make this a page I can keep.": "I'll keep the Lisbon plan as a page.",
     "f3 components fixture": _F3_COMPONENTS,
     "f3 visuals fixture": _F3_VISUALS,
+    "genui lookalike fixture": _GENUI_LOOKALIKE_REPLY,
     "List my subscriptions": "You pay for three: music, cloud storage and a news site.",
 }
 
@@ -6453,6 +6464,40 @@ def sb4_chatgpt_sign_in(on: int = 1, x_fixture_token: str = Header(default="")) 
     return {"ready": True}
 
 
+
+@app.post("/__c1_fixture/chatgpt-both")
+def c1_chatgpt_both(official: int = 1, x_fixture_token: str = Header(default="")) -> dict:
+    """ChatGPT's two ways in, both signed in (C1): synthetic Codex and official sign-ins in the in-memory keychain,
+    the official one with one listed model and its plan notice still unread; ``official=0``: Codex only."""
+    sb4_chatgpt_sign_in(1, x_fixture_token)
+    from row_bot.providers import chatgpt_siwc
+    from row_bot.providers.config import update_provider_config
+    from row_bot.providers.models import ModelInfo, TransportMode
+    from row_bot import models as model_lists
+    from row_bot.providers import codex
+    from row_bot.providers.catalog import model_info_to_cache_entry
+    # Codex's list as its refresh saves it, without the network: its chat models (codex.list_codex_model_infos)
+    # and, beside them, the image model its list leaves out (models._fetch_codex_models).
+    infos = codex.list_codex_model_infos_for_status()
+    codex._save_codex_catalog_cache(infos)
+    infos = [*infos, *model_lists._documented_media_model_infos("codex", {info.model_id for info in infos})]
+    model_lists._replace_provider_cloud_cache_entries(
+        "codex", {info.selection_ref: model_info_to_cache_entry(info) for info in infos})
+    if not official:
+        update_provider_config(lambda cfg: cfg.setdefault("providers", {}).pop("chatgpt_siwc", None))
+        return {"ready": True}
+
+    chatgpt_siwc.save_chatgpt_siwc_oauth_tokens(chatgpt_siwc.SIWCTokenSet(
+        access_token="synthetic-browser-official-access", refresh_token="synthetic-browser-official-refresh",
+        id_token="synthetic-browser-official-id", expires_at="2030-01-01T00:00:00+00:00",
+        client_id="oaiapp_synthetic_browser", subject="synthetic-browser-subject", scopes=chatgpt_siwc.SIWC_SCOPES))
+    chatgpt_siwc._save_catalog_cache([ModelInfo(
+        provider_id="chatgpt_siwc", model_id="gpt-5.5", display_name="GPT-5.5", context_window=272000,
+        transport=TransportMode.OPENAI_RESPONSES, tool_calling=True, streaming=True,
+        risk_label="subscription")])
+    update_provider_config(lambda cfg: cfg["providers"]["chatgpt_siwc"].pop("notice_seen", None))
+    return {"ready": True}
+
 @app.post("/__sb4_fixture/sandboxes/clear")
 def sb4_sandboxes_clear(x_fixture_token: str = Header(default="")) -> dict:
     """No sandbox left: each sandboxes spec makes its own, and one a failed test left would show twice in the next."""
@@ -6501,6 +6546,9 @@ def p4_subscriptions(x_fixture_token: str = Header(default="")) -> dict:
         return SimpleNamespace()
     flows = SubscriptionFlows(client_factory=lambda _guard: Client(), listener=listener)
     def module(provider):
+        if provider == 'chatgpt_siwc':  # Its account actions (Got it, Sign out) run as they are; no sign-in here.
+            from row_bot.providers import chatgpt_siwc
+            return chatgpt_siwc
         real = {'codex': codex, 'xai_oauth': xai_oauth}[provider]
         synthetic = SimpleNamespace(**{name: getattr(real, name) for name in dir(real) if not name.startswith('__')})
         flow = SimpleNamespace(verification_uri='https://example.invalid/device' if provider == 'codex' else None,

@@ -46,6 +46,12 @@ export type ModelGroup = {
   models: ModelChoice[];
 };
 
+/** A group's name when its models' labels carry none. */
+const PROVIDER_NAMES: Record<string, string> = {
+  // ChatGPT's official sign-in is its own group, beside the Codex one (C1).
+  chatgpt_siwc: 'ChatGPT (official)',
+};
+
 /** Provider groups in catalog order; connected providers first. */
 export function groupModels(models: readonly ModelChoice[]): ModelGroup[] {
   const groups = new Map<string, ModelGroup>();
@@ -56,6 +62,7 @@ export function groupModels(models: readonly ModelChoice[]): ModelGroup[] {
         id: model.provider_id,
         label:
           splitModelLabel(model.label).provider ||
+          PROVIDER_NAMES[model.provider_id] ||
           humanizeToken(model.provider_id),
         connected: false,
         local: model.billing === 'local' || isLocalProvider(model.provider_id),

@@ -220,6 +220,26 @@
   font-size: var(--text-13);
   font-variant-numeric: tabular-nums;
 }
+.phone-row-project {
+  display: inline-flex;
+  flex: none;
+}
+/* Opened from a project's page: the one project shown, which one tap clears (5.6 P6). */
+.library-scope {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--text-13);
+}
+.library-scope > span:not(.project-mark) {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 /* The long-press menu's trigger: present for the menu to anchor to, never
    seen. */
 .phone-row-menu.button {

@@ -21,7 +21,8 @@
         "submit",
         "cancel",
         "disconnect",
-        "restore"
+        "restore",
+        "acknowledge"
       ],
       "title": "Operation",
       "type": "string"
@@ -29,6 +30,7 @@
     "provider_id": {
       "enum": [
         "codex",
+        "chatgpt_siwc",
         "xai_oauth"
       ],
       "title": "Provider Id",

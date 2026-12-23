@@ -41,15 +41,7 @@ _RESTART = "row_bot.restart"  # The events so far are void: the request is asked
 _SERVER_SIDE = re.compile(r"overloaded|server[_ ]error|try again later|temporarily unavailable", re.IGNORECASE)
 
 
-class CodexRequestError(RuntimeError):
-    """A request ChatGPT turned down, with its HTTP status (0 when the stream itself failed)."""
-
-    def __init__(self, message: str, status_code: int = 0) -> None:
-        super().__init__(message)
-        self.status_code = status_code
-
-
-class CodexBusyError(CodexRequestError):
+class CodexBusyError(RuntimeError):
     """ChatGPT failed on its side (overloaded, or a 5xx): worth asking again after a wait."""
 
 logger = logging.getLogger(__name__)
@@ -227,9 +219,7 @@ class ChatCodexResponses(BaseChatModel):
         )
 
     def _request_events(self, messages: list[BaseMessage], **kwargs: Any) -> list[dict[str, Any]]:
-        return self._body_events(self._request_body(messages, **kwargs))
-
-    def _body_events(self, body: dict[str, Any]) -> list[dict[str, Any]]:
+        body = self._request_body(messages, **kwargs)
         events: list[dict[str, Any]] = []
         for event in self._events_when_free(body, delivered=lambda: False):
             if event.get("type") == _RESTART:
@@ -414,26 +404,6 @@ class ChatCodexResponses(BaseChatModel):
         }
 
 
-def responses_output(body: dict[str, Any], *, session: str = "", timeout: float = 300.0,
-                     http_client: Any | None = None) -> dict[str, Any]:
-    """One Responses request on the ChatGPT sign-in for a caller that keeps its own items (watch_video's Astra loop,
-    5.6 W8): the body's tools and input go as given, so items this module doesn't read (``video_read``, its
-    ``video_read_call`` and ``video_read_call_output``) pass through both ways. The plan's rules are kept
-    (``store: false``, ``stream: true``). Returns ``{"output": [...], "usage": {...}}``: every item the stream
-    finished, in order, and the usage it reported. A refusal raises ``CodexRequestError`` with its status. The
-    caller's *session* keeps its requests apart from the chats' prompt cache."""
-    model = ChatCodexResponses(model_name=str(body.get("model") or ""), session_id=session, timeout=timeout,
-                               http_client=http_client)
-    events = model._body_events({**body, "store": False, "stream": True,
-                                 "include": list(body.get("include") or CODEX_INCLUDE)})
-    items = [event["item"] for event in events
-             if event.get("type") == "response.output_item.done" and isinstance(event.get("item"), dict)]
-    final = next((event.get("response") for event in reversed(events)
-                  if event.get("type") in _FINAL_RESPONSE_EVENTS and isinstance(event.get("response"), dict)), {})
-    usage = final.get("usage")
-    return {"output": items, "usage": dict(usage) if isinstance(usage, dict) else {}}
-
-
 def _new_http_client(timeout: float) -> Any:
     # Its requests register with Stop as they start; Stop shuts their sockets down (``cancellable_http``).
     from row_bot.providers.transports.cancellable_http import cancellable_http_client
@@ -457,10 +427,10 @@ def _request_failed(status_code: int, response: Any, model: str) -> RuntimeError
     detail = _safe_response_text(response)
     if status_code in {400, 404} and _UNAVAILABLE_MODEL.search(detail):
         # ChatGPT stops serving a model to plans; a workflow chosen with it says so plainly (B394).
-        return CodexRequestError(f"{model} isn't available with your ChatGPT plan. Choose another model. "
-                                 f"ChatGPT said: {detail}", status_code)
-    failed = CodexBusyError if status_code >= 500 else CodexRequestError
-    return failed(f"Codex Responses request failed with HTTP {status_code}: {detail}", status_code)
+        return RuntimeError(f"{model} isn't available with your ChatGPT plan. Choose another model. "
+                            f"ChatGPT said: {detail}")
+    failed = CodexBusyError if status_code >= 500 else RuntimeError
+    return failed(f"Codex Responses request failed with HTTP {status_code}: {detail}")
 
 
 def _safe_response_text(response: Any) -> str:
@@ -723,8 +693,10 @@ def _sse_event_from_lines(event_name: str, data_lines: list[str]) -> dict[str, A
         payload.setdefault("type", event_name)
         if payload.get("type") == "response.failed":
             message = _response_error_message(payload)
-            failed = CodexBusyError if _SERVER_SIDE.search(message) else CodexRequestError
-            raise failed(f"Codex Responses stream failed: {message}")
+            failed = CodexBusyError if _SERVER_SIDE.search(message) else RuntimeError
+            exc = failed(f"Codex Responses stream failed: {message}")
+            exc.code = _response_error_code(payload)  # type: ignore[attr-defined]  # The official route's codes.
+            raise exc
         return payload
     return None
 
@@ -735,6 +707,12 @@ def _response_error_message(payload: dict[str, Any]) -> str:
     if isinstance(error, dict):
         return str(error.get("message") or error.get("code") or "response.failed")[:300]
     return "response.failed"
+
+
+def _response_error_code(payload: dict[str, Any]) -> str:
+    response = payload.get("response") if isinstance(payload.get("response"), dict) else {}
+    error = response.get("error") if isinstance(response.get("error"), dict) else payload.get("error")
+    return str(error.get("code") or "")[:100] if isinstance(error, dict) else ""
 
 
 def _assistant_text_from_events(events: list[dict[str, Any]]) -> str:
