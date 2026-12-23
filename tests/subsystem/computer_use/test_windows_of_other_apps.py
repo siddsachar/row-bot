@@ -104,3 +104,54 @@ def test_nothing_is_said_when_no_window_of_another_app_opened(turn, desktop, in_
     x, y = controls(in_explorer(None))["budget-2027.xlsx"]
 
     assert turn.call("double_click", x=x, y=y).startswith("Double-clicked at 400,192 (budget-2027.xlsx).\nFile Explorer")
+
+
+# ── A minimized window isn't a closed one ────────────────────────────────────
+
+
+@pytest.fixture
+def pick_minimized(turn: Turn, desktop: FakeDesktop, in_explorer) -> FakeWindow:
+    """File Explorer with "Pick an app" minimized on the taskbar, and Windows keeping Explorer in front."""
+
+    x, y = controls(in_explorer(pick_an_app(minimized=True)))["budget-2027.xlsx"]
+    turn.call("double_click", x=x, y=y)
+    return desktop.window(PICK)
+
+
+@pytest.mark.parametrize("action", ["screenshot", "open_app"])
+def test_a_minimized_window_chosen_by_name_is_shown_again_and_pictured(turn, desktop, pick_minimized, action):
+    said = turn.call(action, app="Pick an app")
+
+    assert said.startswith("Took a screenshot." if action == "screenshot" else "Opened Pick an app."), said
+    assert "Excel" in controls(said) and not pick_minimized.minimized
+    assert desktop.restored == [PICK] and desktop.front == EXPLORER  # Shown again behind, never forced in front.
+    assert "launch_app" not in [name for name, _args in desktop.calls]
+
+
+def test_a_window_minimized_since_the_last_picture_is_shown_again_for_a_screenshot(turn, desktop, pick_minimized):
+    turn.call("screenshot", app="Pick an app")
+    pick_minimized.minimized = True
+
+    assert "Excel" in controls(turn.call("screenshot"))
+
+
+@pytest.mark.parametrize("action", ["screenshot", "open_app"])
+def test_a_minimized_window_that_cant_be_shown_again_is_said_plainly_never_closed(turn, desktop, pick_minimized, action):
+    desktop.restores = False
+
+    said = turn.call(action, app="Pick an app")
+
+    assert said == ('Error: "Pick an app" (OpenWith) is minimized, and Row-Bot couldn\'t bring it back.\n'
+                    'Fix: Ask the person to click Pick an app on the taskbar, then call screenshot with '
+                    'app="Pick an app".'), said
+    assert "launch_app" not in [name for name, _args in desktop.calls]
+
+
+def test_a_minimized_window_that_goes_as_it_is_brought_back_is_never_said_to_have_closed(
+        turn, desktop, pick_minimized, monkeypatch):
+    monkeypatch.setattr(desktop, "restore_window", lambda window_id: desktop.close_window(window_id) or True)
+
+    said = turn.call("screenshot", app="Pick an app")
+
+    assert said.startswith('Error: "Pick an app" (OpenWith) was minimized, and it isn\'t open now'), said
+    assert "closed." not in said

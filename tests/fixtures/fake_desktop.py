@@ -227,6 +227,8 @@ class FakeDesktop:
     titles: dict[int, str] = field(default_factory=dict)
     # The processes that are Row-Bot's own (its server, its launcher's window process).
     row_bot_pids: set[int] = field(default_factory=set)
+    # Windows shows a minimized window again, not in front (ShowWindowAsync); False: it stays minimized.
+    restores: bool = True
 
     def __post_init__(self) -> None:
         self.calls: list[tuple[str, dict[str, Any]]] = []
@@ -235,6 +237,7 @@ class FakeDesktop:
         self.typed: list[tuple[int, str]] = []
         self.activated: list[int] = []
         self.raised: list[int] = []
+        self.restored: list[int] = []
         self.ratios: dict[int, float] = {}
         self.focused: FakeControl | None = None
         self.queued: list[tuple[FakeControl, str]] = []  # Keys Windows holds for a busy app's field.
@@ -567,6 +570,14 @@ class FakeDesktop:
         window = self.window(window_id)
         if self.raises_window and window.pid == pid:
             window.elsewhere, self.front = False, window_id
+        return True
+
+    def restore_window(self, window_id: int) -> bool:
+        window = next((window for window in self.windows if window.window_id == window_id), None)
+        if window is None or not window.minimized or not self.restores:
+            return False
+        window.minimized = False
+        self.restored.append(window_id)
         return True
 
     def idle_seconds(self) -> float | None:

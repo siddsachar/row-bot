@@ -398,6 +398,8 @@ class ComputerUseService:
     LAUNCH_WAIT_SECONDS = 10.0
     # How long macOS has to switch to a full-screen app's desktop.
     SPACE_WAIT_SECONDS = 3.0
+    # How long a minimized window Row-Bot showed again has to come back.
+    RESTORE_SECONDS = 1.0
     LIVE_PICTURE_SECONDS = 1.5
     # After the person answered Row-Bot (an OK, a question), their hand on the mouse doesn't count yet.
     PERSON_GRACE_SECONDS = 1.0
@@ -1461,9 +1463,39 @@ class ComputerUseService:
         self._show(session)
         with self._acting:
             self._front(session, window, strict=False)
-            shot = self._capture(session, past_tooltip=True)
+            listed = self._brought_back(session, window) if window.minimized else None
+            shot = self._capture(session, listed=listed, past_tooltip=True)
         self._arm(session)
         return shot
+
+    def _brought_back(self, session: _Session, window: Window) -> list[Window]:
+        """A minimized window Row-Bot chose: Cua's raise restores it. When Windows kept it down (someone was using
+        another window), Row-Bot shows it again where it was, behind the window in front. The windows as they are
+        then; a plain error when it is still minimized or no longer listed, never "closed" (T3's "Pick an app")."""
+
+        listed = self.windows(session)
+        now = next((item for item in listed if item.window_id == window.window_id), None)
+        if (now is not None and now.minimized and platform.system() != "Darwin"
+                and self._real_input.restore_window(window.window_id)):
+            deadline = self._clock() + self.RESTORE_SECONDS
+            while now is not None and now.minimized and self._clock() < deadline:
+                self._pause(0.1, "restore")
+                listed = self.windows(session)
+                now = next((item for item in listed if item.window_id == window.window_id), None)
+        if now is not None and not now.minimized:
+            return listed
+        named = _named_window(window)
+        logger.info("Computer use: %s's minimized window %s", window.shown,
+                    "stayed minimized" if now is not None else "wasn't listed after the raise")
+        with self._lock:
+            session.window = session.shot = None
+            self._revision += 1
+        if now is not None:
+            raise ComputerError(f"{named} is minimized, and Row-Bot couldn't bring it back.", code="minimized",
+                                fix=f'Ask the person to click {window.shown} on the taskbar, then call screenshot with '
+                                    f'app="{window.shown}".')
+        raise ComputerError(f"{named} was minimized, and it isn't open now: it may have closed as Row-Bot brought it "
+                            "back.", code="minimized", fix="Call list_apps to see what's open.")
 
     def _front(self, session: _Session, window: Window, *, strict: bool = True) -> None:
         """Bring the window to the front. Not *strict* (a picture): Windows keeping another window in front
@@ -1490,6 +1522,8 @@ class ComputerUseService:
             return
         if not response.is_error or self._in_front_on_mac(session, response):
             return
+        if window.minimized and not strict:
+            return  # A picture of it: _brought_back shows it again, or says plainly that it couldn't.
         if not self._switch_space(session, window):
             self._window_gone(session, window)
         if strict:  # On screen isn't enough for input: the app must be the one in front now.
@@ -1956,8 +1990,12 @@ class ComputerUseService:
             self._think(self._current(), True)
             return shot
         session = self._current()
-        self._require_window(session)
-        shot = self._capture(session)
+        window = self._require_window(session)
+        listed = self.windows(session)
+        current = next((item for item in listed if item.window_id == window.window_id), None)
+        # Minimized since the last picture: shown again, as when it is chosen by name.
+        shot = (self._select(session, current) if current is not None and current.minimized
+                else self._capture(session, listed=listed))
         self._think(session, True)
         return shot
 

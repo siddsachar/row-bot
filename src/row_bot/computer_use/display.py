@@ -708,6 +708,28 @@ def activate_app(pid: int) -> bool:
         return False
 
 
+def restore_window(window_id: int) -> bool:
+    """Windows: show a minimized window again at its size and place, without making it the window in front (which
+    Windows leaves to whoever is using the keyboard). Whether it was minimized and Windows took the request; False
+    off Windows."""
+
+    if sys.platform != "win32":
+        return False
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        user32 = ctypes.WinDLL("user32")
+        user32.IsIconic.argtypes = [wintypes.HWND]
+        user32.ShowWindowAsync.argtypes = [wintypes.HWND, ctypes.c_int]
+        if not user32.IsIconic(window_id):
+            return False
+        return bool(user32.ShowWindowAsync(window_id, 4))  # SW_SHOWNOACTIVATE
+    except Exception:
+        logger.debug("Could not restore a minimized window", exc_info=True)
+        return False
+
+
 _raise_failed_said = False
 
 
