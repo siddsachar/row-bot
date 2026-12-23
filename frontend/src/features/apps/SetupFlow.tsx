@@ -13,6 +13,7 @@ import {
   CircleDot,
   LoaderCircle,
   ShieldCheck,
+  TriangleAlert,
 } from 'lucide-react';
 import { useRuntime } from '../../runtime';
 import { clientError } from '../../api/errors';
@@ -387,10 +388,13 @@ export function InputsForm({
         );
       })}
       {secret && step.plain_http && (
-        <p className="settings-help" role="note">
-          This address starts with http://, so your key travels unencrypted and
-          others on the network could read it. Use its https:// address if it
-          has one.
+        <p className="app-key-warning" role="note">
+          <TriangleAlert size={15} aria-hidden />
+          <span>
+            This address starts with http://, so your key travels unencrypted
+            and others on the network could read it. Use its https:// address if
+            it has one.
+          </span>
         </p>
       )}
       <p className="settings-help">
