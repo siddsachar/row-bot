@@ -869,3 +869,50 @@ def test_a_run_stops_before_a_task_while_another_row_bot_holds_the_screen(tmp_pa
 
     assert rows == [] and ran == []
     assert said[-1] == f"PAUSED before {tasks.TASKS[0].id}: another Row-Bot is using the screen; the run stops here"
+
+
+def test_a_task_whose_app_is_already_open_in_the_persons_own_process_is_skipped_with_its_reason():
+    photos = next(task for task in tasks.TASKS if task.id == "T21")
+    excel = next(task for task in tasks.TASKS if task.family == "Excel")
+    began = 1_000.0
+    older, newer = {18596: 900.0}.get, {18596: 1_200.0}.get
+
+    # Photos as a window of the person's running OneDrive app: the run could neither start nor close it.
+    reason = runner.not_the_runs(photos, began, windows=[(18596, "OneDrive.App.exe", "Photos")], running={},
+                                 created=older)
+    assert reason == ('the window "Photos" belongs to OneDrive.App.exe (process 18596), which was running before '
+                      "this run: the person's own")
+    # The person's own Excel, already running.
+    assert runner.not_the_runs(excel, began, windows=[], running={4242: 900.0}) == (
+        "Excel was already running before this run (EXCEL.EXE, process 4242): the person's own")
+    assert "Book1 - Excel" in runner.not_the_runs(excel, began, windows=[(77, "EXCEL.EXE", "Book1 - Excel")],
+                                                  running={}, created={77: 1.0}.get)
+    # What the run started itself, and windows of other names, don't count.
+    assert runner.not_the_runs(photos, began, windows=[(18596, "Photos.exe", "Photos")], running={18596: 1_200.0},
+                               created=newer) == ""
+    assert runner.not_the_runs(photos, began, windows=[(5, "explorer.exe", "My Photos folder")], running={},
+                               created=older) == ""
+
+
+def test_a_run_skips_a_task_in_the_persons_own_app_and_goes_on(tmp_path, monkeypatch):
+    plan = runner.Plan(build=runner.Build(checkout=tmp_path, python=Path(sys.executable), label="x"),
+                       data_dir=tmp_path / "data", suite=tmp_path / "suite", out=tmp_path / "out",
+                       model="ollama:qwen3.8:27b")
+    monkeypatch.setattr(runner, "safe_data_dir", lambda path: path)
+    monkeypatch.setattr(runner.fixtures, "build", lambda suite: None)
+    monkeypatch.setattr(runner, "other_computer_use", lambda: "")
+    monkeypatch.setattr(runner, "screen_taken", lambda: False)
+    photos, files = next(task for task in tasks.TASKS if task.id == "T21"), tasks.TASKS[0]
+    monkeypatch.setattr(runner, "not_the_runs", lambda task, since: "theirs" if task is photos else "")
+    ran: list[str] = []
+
+    def run_task(plan, task, number, pages):
+        ran.append(task.id)
+        return runner.measure.Row(task=task.id, run=number, model=plan.model, build="x")
+
+    monkeypatch.setattr(runner, "run_task", run_task)
+
+    rows = runner.run(plan, [photos, files], progress=lambda line: None)
+
+    assert ran == [files.id]
+    assert [(row.task, row.verdict, row.reason) for row in rows][0] == (photos.id, runner.checkers.SKIP, "theirs")

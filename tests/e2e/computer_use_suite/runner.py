@@ -277,6 +277,69 @@ def _processes(names: tuple[str, ...]) -> dict[int, float]:
     return found
 
 
+def app_windows() -> list[tuple[int, str, str]]:
+    """(pid, program, title) of the visible, titled top-level windows now; read in memory, never stored."""
+
+    if sys.platform != "win32":
+        return []
+    import ctypes
+    from ctypes import wintypes
+
+    import psutil
+
+    user32 = ctypes.windll.user32
+    found: list[tuple[int, str, str]] = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def visit(hwnd: int, _lparam: int) -> bool:
+        length = user32.GetWindowTextLengthW(hwnd) if user32.IsWindowVisible(hwnd) else 0
+        if length:
+            buffer = ctypes.create_unicode_buffer(length + 1)
+            user32.GetWindowTextW(hwnd, buffer, length + 1)
+            pid = wintypes.DWORD()
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            try:
+                name = psutil.Process(pid.value).name()
+            except psutil.Error:
+                name = ""
+            found.append((pid.value, name, buffer.value))
+        return True
+
+    user32.EnumWindows(visit, 0)
+    return found
+
+
+def _created(pid: int) -> float:
+    import psutil
+
+    try:
+        return psutil.Process(pid).create_time()
+    except psutil.Error:
+        return 0.0
+
+
+def not_the_runs(task: tasks.Task, since: float, *, windows: list[tuple[int, str, str]] | None = None,
+                 running: dict[int, float] | None = None, created: Any = None) -> str:
+    """Why *task* is skipped: its app is already open in a process this run didn't start (before *since*): one of
+    the task's own programs (the person's own Excel), or a window with the app's name in another program (on some
+    computers Photos is a window of the person's running OneDrive app, which the run can neither start nor close).
+    The run never acts in the person's own apps. "" when the task may run."""
+
+    running = _processes(task.closes) if running is None else running
+    for pid, started in sorted(running.items()):
+        if started < since:
+            program = next((name for name in task.closes), "its program")
+            return f"{task.family} was already running before this run ({program}, process {pid}): the person's own"
+    app = task.family.casefold()
+    for pid, program, title in app_windows() if windows is None else windows:
+        name = title.casefold()
+        if name == app or name.endswith(" - " + app):
+            if (created or _created)(pid) < since:
+                return (f"the window \"{title}\" belongs to {program or 'a program'} (process {pid}), which was running "
+                        "before this run: the person's own")
+    return ""
+
+
 def stop_tree(pid: int) -> None:
     """Stop a process this runner started and the processes it started after it (create time checked)."""
 
@@ -714,6 +777,7 @@ def run(plan: Plan, chosen: list[tasks.Task], *, progress: Any = print) -> list[
         "started": time.strftime("%Y-%m-%d %H:%M:%S"), "tasks": [task.id for task in chosen]}, indent=1),
         encoding="utf-8")
     rows: list[measure.Row] = []
+    began = time.time()
     needs_pages = any(task.id in WEB_TASKS for task in chosen) and "web" in plan.have
     fixtures.build(plan.suite)  # the pages' folder exists before the server serves it
     pages = web.PageServer(plan.suite / "web", plan.out / "web-log.jsonl", plan.port) if needs_pages else None
@@ -727,9 +791,14 @@ def run(plan: Plan, chosen: list[tasks.Task], *, progress: Any = print) -> list[
                         if busy else "another Row-Bot is using the screen") + "; the run stops here")
                     write_table(plan.out)
                     return rows
-                progress(f"{task.id} run {number}: started {time.strftime('%H:%M:%S')}")
-                with restoring(task):
-                    result = run_task(plan, task, number, pages)
+                theirs = not_the_runs(task, began)
+                if theirs:
+                    result = measure.Row(task=task.id, run=number, model=plan.model, build=plan.build.label)
+                    result.verdict, result.reason = checkers.SKIP, theirs
+                else:
+                    progress(f"{task.id} run {number}: started {time.strftime('%H:%M:%S')}")
+                    with restoring(task):
+                        result = run_task(plan, task, number, pages)
                 rows.append(result)
                 with (plan.out / "results.jsonl").open("a", encoding="utf-8") as out:
                     out.write(json.dumps(result.as_dict()) + "\n")
