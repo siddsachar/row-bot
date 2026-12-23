@@ -312,7 +312,8 @@ def test_the_winner_switches_by_itself_with_undo_and_a_morning_line(world, store
 @pytest.mark.parametrize("world", ["five_chats"], indirect=True)
 def test_a_gain_judged_on_too_few_chats_to_tell_never_switches_the_method(world, store, clock, monkeypatch):
     # The same challenger that wins on 30 chats (above) judged on 30 problems from 5 chats: too few to tell a gain from
-    # chance, so it isn't better, and the trial ends as a tie does.
+    # chance, so it isn't better, and the trial ends as a tie does. Its change is tested but not accepted: the test
+    # itself already says too few to tell (X10), before the trial's own judging.
     assert evaluation.MIN_CLUSTERS_TO_TELL > 5
     challenger_says(monkeypatch)
     quiet_first(store)
@@ -321,7 +322,8 @@ def test_a_gain_judged_on_too_few_chats_to_tell_never_switches_the_method(world,
 
     [summary] = archive.trials(store)
     by_role = {arm["role"]: arm for arm in summary["arms"]}
-    assert summary["problems"] == 30 and by_role["challenger"]["accepted"] == 1
+    assert summary["problems"] == 30
+    assert by_role["challenger"]["tested"] == 1 and by_role["challenger"]["accepted"] == 0
     assert by_role["challenger"]["better"] == 0 and by_role["challenger"]["yield"] == 0.0
     assert not summary["switched"] and report.switched is None and archive.current(store).version == 1
     challenger = archive.get(store, by_role["challenger"]["release"])
