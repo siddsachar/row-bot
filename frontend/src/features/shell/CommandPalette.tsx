@@ -144,6 +144,23 @@ export function nearMatch(text: string, words: string, lead = 24): string {
   return '…' + text.slice(space >= 0 && space < at ? space + 1 : at);
 }
 
+/**
+ * A description as a result's detail: when the typed words are in it, it
+ * shows and marks them, as a message hit does.
+ */
+function describedMatch(
+  description: string | undefined,
+  words: string,
+): { detail?: string; marks?: string } {
+  if (!description) return {};
+  const found =
+    Boolean(words) &&
+    description.toLocaleLowerCase().includes(words.toLocaleLowerCase());
+  return found
+    ? { detail: nearMatch(description, words), marks: words }
+    : { detail: description };
+}
+
 /** Words people search for that are not in a settings page's name. */
 /** Former page names still find their page ("Open Utilities settings"). */
 const LEGACY_SETTING_NAMES: Record<string, string> = {
@@ -543,7 +560,7 @@ export default function CommandPalette({
               id: `agent:${agent.id}`,
               group: 'Agents',
               label: `Chat with ${agent.label}`,
-              detail: agent.description,
+              ...describedMatch(agent.description, trimmed),
               icon: <Bot size={16} />,
               score,
               run: () => onStartAgent(agent),
@@ -561,7 +578,7 @@ export default function CommandPalette({
               id: `workflow:${workflow.id}`,
               group: 'Workflows',
               label: `Run ${workflow.label}…`,
-              detail: workflow.description,
+              ...describedMatch(workflow.description, trimmed),
               icon: <Workflow size={16} />,
               score,
               run: () => onOpenWorkflow(workflow),

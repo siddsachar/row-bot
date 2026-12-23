@@ -313,6 +313,22 @@ it('finds saved workflows and opens their runs rather than starting them', async
   );
 });
 
+it('marks a workflow found by its description, as a message hit is marked', async () => {
+  await setup();
+  fireEvent.change(field(), { target: { value: 'summary' } });
+  const option = screen.getByRole('option', { name: /^Run Morning brief…/ });
+  expect(
+    Array.from(option.querySelectorAll('mark')).map((mark) => mark.textContent),
+  ).toEqual(['summary']);
+  // Found by its name, its description shows unmarked.
+  fireEvent.change(field(), { target: { value: 'morning' } });
+  expect(
+    screen
+      .getByRole('option', { name: /^Run Morning brief…/ })
+      .querySelectorAll('mark'),
+  ).toHaveLength(0);
+});
+
 it('finds the pages and media Row-Bot made in phone Search, and opens them', async () => {
   const transport = new FixtureTransport({ conversationCount: 2 });
   const controller = new ClientController(transport, () => 1);
