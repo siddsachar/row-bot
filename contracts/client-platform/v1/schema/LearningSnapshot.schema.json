@@ -255,7 +255,8 @@
             "better",
             "no_difference",
             "worse",
-            "worse_elsewhere"
+            "worse_elsewhere",
+            "too_few"
           ],
           "title": "Verdict",
           "type": "string"
