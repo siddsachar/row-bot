@@ -461,8 +461,8 @@ class FakeDesktop:
         controls = sorted(window.controls, key=lambda control: not control.dialog)[:limit]
         tree = [f'- Window "{window.title}"', *(['      - Window "Dialog"'] if any(c.dialog for c in controls) else [])]
         for index, control in enumerate(controls):
-            if control.role == "Text":  # Cua names plain text in its tree alone: nothing acts on it.
-                tree.append(f'        - Text "{control.label}"')
+            if control.role in ("Text", "ToolTip"):  # Cua names these in its tree alone: nothing acts on them.
+                tree.append(f'        - {control.role} "{control.label}"')
                 continue
             tree.append(f'        - [{index}] {control.role} "{control.label}"')
             x, y = window.screen_point(control.box[:2])

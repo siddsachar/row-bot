@@ -100,6 +100,9 @@ class CuaResponse:
     elements: tuple[CuaElement, ...] = ()
     # What a dialog, or a small window such as a message box, says: its plain text, which Cua names only in its tree.
     says: str = field(default="", repr=False)
+    # The window holds only a tooltip, nothing to act on: WinUI apps show one in a window of its own ("Pop-upHost"),
+    # in front of the app's window.
+    tooltip: bool = False
     is_error: bool = False
     error_code: str = ""
 
@@ -189,6 +192,7 @@ def _flag(item: dict[str, Any], name: str) -> bool | None:
 _TREE_LINE = re.compile(r"^(?P<indent> *)- (?:\[(?P<index>\d+)\] )?(?P<role>\w+)")
 _DIALOG_ROLES = frozenset({"window", "dialog", "sheet", "alert"})
 _PLAIN_TEXT = frozenset({"text", "statictext"})
+_TOOLTIP_ROLES = frozenset({"tooltip", "helptag"})
 
 
 _TEXT_LINE = re.compile(r'^(?:\[\d+\] )?(?:AXStaticText|Text)(?: =)? "(?P<words>.*?)"(?:$| [=\[(])', re.DOTALL)
@@ -301,6 +305,9 @@ def parse_cua_result(result: Any) -> CuaResponse:
         image_height=height,
         elements=tuple(elements),
         says=_says(dialog_rows, {" ".join(element.label.split()).casefold() for element in controls}),
+        tooltip=not controls and any(
+            (match := _TREE_LINE.match(row)) is not None and match["role"].casefold().removeprefix("ax") in _TOOLTIP_ROLES
+            for row in tree),
         is_error=bool(raw.is_error),
         error_code=error_code.strip().casefold().replace("-", "_"),
     )
