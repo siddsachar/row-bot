@@ -173,7 +173,7 @@ def custom_endpoint_profile(profile_id: str | None) -> dict[str, Any]:
     profile = str(profile_id or DEFAULT_CUSTOM_ENDPOINT_PROFILE).strip().lower()
     result = dict(CUSTOM_ENDPOINT_REASONING_DEFAULTS)
     result.update(CUSTOM_ENDPOINT_PROFILES.get(profile) or CUSTOM_ENDPOINT_PROFILES[DEFAULT_CUSTOM_ENDPOINT_PROFILE])
-    if profile in {"llama_cpp", "lmstudio", "vllm", "sglang", "litellm"}:
+    if profile in {"llama_cpp", "lmstudio", "vllm", "sglang", "litellm", "rapid_mlx"}:
         result["supports_reasoning_content"] = True
     return result
 

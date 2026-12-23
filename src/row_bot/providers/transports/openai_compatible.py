@@ -1155,7 +1155,8 @@ def _endpoint_streaming_supported(
 # endpoints (generic, oMLX, LocalAI, LM Studio, llama.cpp, hosted routers)
 # never get the field, since a strict server may reject it; usage they send
 # unasked in a final chunk (llama.cpp does) is still read.
-_STREAM_USAGE_PROFILES = frozenset({"vllm", "sglang", "litellm"})
+# Rapid-MLX sends the usage trailer when asked (its docs, SDK compatibility note L-04).
+_STREAM_USAGE_PROFILES = frozenset({"vllm", "sglang", "litellm", "rapid_mlx"})
 
 
 def _endpoint_stream_usage_supported(endpoint: dict[str, Any]) -> bool:

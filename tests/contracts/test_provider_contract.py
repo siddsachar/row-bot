@@ -94,6 +94,44 @@ def test_custom_fake_provider_runtime_uses_fake_transport(tmp_path, monkeypatch)
     assert chat_model.kwargs["base_url"] == "http://127.0.0.1:65535/v1"
 
 
+def test_rapid_mlx_streams_its_thinking_apart_and_reports_usage() -> None:
+    """Rapid-MLX's reasoning parser streams delta.reasoning_content, which may interleave with content (its L-06),
+    and sends a usage trailer when asked (L-04)."""
+    import httpx
+    from langchain_core.messages import HumanMessage
+
+    from row_bot.providers.custom import normalize_custom_endpoint
+    from row_bot.providers.transports.openai_compatible import ChatOpenAICompatible
+
+    endpoint = normalize_custom_endpoint({"id": "rapid-mlx", "profile": "rapid_mlx", "base_url": "http://localhost:8000/v1"})
+    assert endpoint["supports_reasoning_content"] is True
+    chunks = [
+        {"choices": [{"index": 0, "delta": {"role": "assistant", "reasoning_content": "Two plus "}}]},
+        {"choices": [{"index": 0, "delta": {"content": "It's "}}]},
+        {"choices": [{"index": 0, "delta": {"reasoning_content": "two is four."}}]},
+        {"choices": [{"index": 0, "delta": {"content": "4."}, "finish_reason": "stop"}]},
+        {"choices": [], "usage": {"prompt_tokens": 21, "completion_tokens": 9, "total_tokens": 30}},
+    ]
+    seen: list[dict] = []
+
+    def complete(request: httpx.Request) -> httpx.Response:
+        seen.append(json.loads(request.content))
+        body = "".join(f"data: {json.dumps(chunk)}\n\n" for chunk in chunks) + "data: [DONE]\n\n"
+        return httpx.Response(200, content=body.encode("utf-8"), headers={"Content-Type": "text/event-stream"})
+
+    with httpx.Client(transport=httpx.MockTransport(complete)) as client:
+        chat = ChatOpenAICompatible(model_name="qwen3.5-4b", base_url=endpoint["base_url"], endpoint=endpoint,
+                                    api_key="", http_client=client, context_captured=True, captured_context_size=8192)
+        reply = None
+        for chunk in chat.stream([HumanMessage(content="What's two plus two?")]):
+            reply = chunk if reply is None else reply + chunk
+
+    assert seen[0]["stream_options"] == {"include_usage": True}
+    assert reply.content == "It's 4."
+    assert reply.additional_kwargs["reasoning_content"] == "Two plus two is four."
+    assert (reply.usage_metadata["input_tokens"], reply.usage_metadata["output_tokens"]) == (21, 9)
+
+
 def test_rapid_mlx_chat_preserves_openai_content_parts_and_native_tool_history() -> None:
     import httpx
     from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
