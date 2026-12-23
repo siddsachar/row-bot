@@ -219,7 +219,7 @@ export class WorkspaceEditSession {
                 this.resourceRevision !== result.resource_revision,
               notice:
                 result.status === 'pending_import'
-                  ? 'Saved in the sandbox. Review and import the pending change to update the workspace.'
+                  ? 'Saved in the container. Review and import the pending change to update the workspace.'
                   : 'File saved. Original bytes remain available in edit recovery.',
             });
           } else {

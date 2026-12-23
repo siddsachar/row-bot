@@ -396,7 +396,7 @@ def test_inspector_says_when_the_sandbox_network_is_off_for_now(domain, tmp_path
     conversation_resources.bind("chat-a", "workspace", choice.resource_id, expected_revision=0)
     storage.set_workspace_execution_settings(choice.resource_id, execution_mode=execution_mode,
                                              sandbox_network=network)
-    note = "The sandbox's network is off for now. Docker didn't answer. Row-Bot tries again with the next command."
+    note = "The container's network is off for now. Docker didn't answer. Row-Bot tries again with the next command."
     monkeypatch.setattr(sandbox_runtime, "network_problem", lambda workspace_id: note)
     monkeypatch.setattr(inspector_snapshot, "get_snapshot", lambda *_: SimpleNamespace(
         workspace_id=choice.resource_id, changes_seen=0,
