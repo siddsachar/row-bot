@@ -124,6 +124,8 @@ const EXACT: Record<string, Verb> = {
     Calculator,
   ),
   get_current_datetime: verb('Checked the time', 'Checking the time', Clock),
+  // weather reads by its days (the server names it as the tool it replaced); bare, before its arguments.
+  weather: verb('Checked the weather', 'Checking the weather', CloudSun),
   get_current_weather: verb(
     'Checked the weather',
     'Checking the weather',
@@ -143,9 +145,20 @@ const EXACT: Record<string, Verb> = {
   // row_bot_status 'docs' (the server names it so), and the guides tool before it.
   row_bot_docs: verb('Read the guides', 'Reading the guides', BookOpen),
   row_bot_update_setting: verb('Changed a setting', 'Changing a setting', Cpu),
+  // row_bot_proposal reads by its action (the server names it as the tool it replaced).
   row_bot_apply_proposal: verb(
     'Applied a proposed change',
     'Applying a proposed change',
+    Cpu,
+  ),
+  row_bot_reject_proposal: verb(
+    'Turned down a proposed change',
+    'Turning down a proposed change',
+    Cpu,
+  ),
+  row_bot_verify_proposal: verb(
+    'Confirmed a change worked',
+    'Confirming a change worked',
     Cpu,
   ),
   generate_image: verb('Generated an image', 'Generating an image', Image),
@@ -396,6 +409,8 @@ const EXACT: Record<string, Verb> = {
   workspace_read_file: verb('Read a file', 'Reading a file', FileText),
   developer_write_file: verb('Wrote a file', 'Writing a file', FilePen),
   developer_apply_patch: verb('Edited files', 'Editing files', FilePen),
+  // developer_apply_patch's dry run: the server names it so, as it wrote nothing.
+  developer_preview_patch: verb('Checked a patch', 'Checking a patch', FilePen),
   developer_list_files: verb('Listed files', 'Listing files', Folder),
   developer_search: verb('Searched the code', 'Searching the code', Search),
   developer_run_command: verb('Ran a command', 'Running a command', Terminal),

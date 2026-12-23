@@ -1,8 +1,7 @@
 """Conversation Search tool — search past conversations by keyword.
 
-Exposes two sub-tools:
-  • search_conversations — keyword search across all thread messages
-  • list_conversations  — list all saved threads with names and dates
+Exposes one tool, search_conversations: a keyword search across all thread messages, or with no query the
+saved threads with names and dates (list_conversations before tools audit WP3, a name that still runs).
 
 An incognito conversation (N11) is seen only from itself; one that was
 incognito is seen from elsewhere only after incognito was turned off.
@@ -32,12 +31,8 @@ logger = logging.getLogger(__name__)
 # ── Pydantic schemas ─────────────────────────────────────────────────────────
 
 class _SearchConversationsInput(BaseModel):
-    query: str = Field(description="Keywords or a phrase.")
+    query: str = Field(default="", description="Keywords or a phrase.")
     max_results: int = Field(default=15, description="Matching messages to return.")
-
-
-class _ListConversationsInput(BaseModel):
-    pass  # no arguments needed
 
 
 # ── Helpers ──────────────────────────────────────────────────────────────────
@@ -352,13 +347,15 @@ def _visible_threads() -> tuple[list, str]:
     return [row for row in _list_threads() if row[0] not in hidden], own
 
 
-def _search_conversations(query: str, max_results: int = 15) -> str:
+def _search_conversations(query: str = "", max_results: int = 15) -> str:
     """Search all past conversations for messages containing *query* keywords.
 
     A message holding every keyword ranks before two neighbouring messages that hold them
     between them; within each, newer conversations come first. A message is shown whole up
-    to ``_MESSAGE_CHARS``, and all matches together up to ``_results_cap()``.
+    to ``_MESSAGE_CHARS``, and all matches together up to ``_results_cap()``. No query lists the conversations.
     """
+    if not str(query or "").strip():
+        return _list_conversations()
     threads, own = _visible_threads()
     if not threads:
         return "No saved conversations found."
@@ -493,20 +490,10 @@ class ConversationSearchTool(BaseTool):
                 # The matching rule is said once, here (it was also on query); one example, not three.
                 description=(
                     "Search past conversations by keyword, when the person refers to something discussed "
-                    "before ('what did I ask about taxes?'). All keywords must appear in a message, or in a "
-                    "message and the one next to it."
+                    "before ('what did I ask about taxes?'), or list conversations (no query). All keywords must "
+                    "appear in a message, or in a message and the one next to it."
                 ),
                 args_schema=_SearchConversationsInput,
-            ),
-            StructuredTool.from_function(
-                func=_list_conversations,
-                name="list_conversations",
-                description=(
-                    "List all saved conversations with names and dates. Use "
-                    "when the user asks 'What conversations do I have?', "
-                    "'Show me my chat history', or similar."
-                ),
-                args_schema=_ListConversationsInput,
             ),
         ]
 
