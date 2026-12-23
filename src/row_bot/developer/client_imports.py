@@ -105,7 +105,7 @@ def _finish_writer(workspace, conversation_id, command_id, outcome, operation="w
         raise ValueError("edit_recovery_conflict")
     key = "developer:" + workspace.id
     completion = "reverted" if operation == "workspace.undo" else "imported"
-    label = "Undo imported workspace changes" if operation == "workspace.undo" else "Import sandbox changes"
+    label = "Undo imported workspace changes" if operation == "workspace.undo" else "Import container changes"
     try:
         lease = agent_runs.get_agent_write_lock(key)
         if lease and lease.get("run_id") == run_id:
@@ -131,7 +131,7 @@ def _writer(workspace, conversation_id, command_id, mode, outcome, operation="wo
             agent_runs.create_agent_run(run_id=run_id, kind="workflow", status="running", thread_id=conversation_id,
                 parent_thread_id=conversation_id, workspace_id=workspace.id, workspace_path=workspace.path,
                 workspace_mode="single_writer", write_lock_key=key, approval_mode=mode,
-                display_name="Undo imported workspace changes" if operation == "workspace.undo" else "Import sandbox changes",
+                display_name="Undo imported workspace changes" if operation == "workspace.undo" else "Import container changes",
                 prompt="", result_json={"command_id": command_id, "operation": operation})
         lease = agent_runs.get_agent_write_lock(key)
         owns_lease = lease and lease.get("run_id") == run_id
@@ -531,7 +531,7 @@ def import_workspace_change(review: WorkspaceImportReview, *, command_id: str, c
                 applied = tuple(value.get("completed", ()))
                 save_progress()
             change, _ = edits.apply_patch_to_workspace(workspace_id=workspace.id, thread_id=review.conversation_id,
-                patch=patch, approval_mode=policy["approval_mode"], summary="Import sandbox changes", confirmed=confirmed,
+                patch=patch, approval_mode=policy["approval_mode"], summary="Import container changes", confirmed=confirmed,
                 prepared_import={"captured": captured, "outputs": outputs, "completion_only": completion_only}, command_id=command_id,
                 persist_recovery=persist, recovery=progress.get("patch"), validate=admitted)
             if change is None:
