@@ -41,7 +41,7 @@ LINE_PAUSE_SECONDS = 1.0
 NOT_TRANSCRIBED = ("The speech wasn't transcribed: the Whisper speech model isn't on this computer (Settings › "
                    "Voice).")
 NOTHING_SAID = "Nothing is said in this stretch."
-SOUNDS_NOT_HEARD = "Other sounds (music, noises) aren't heard here."
+SOUNDS_NOT_HEARD = "Row-Bot's frames hear speech only: music, tones and other sounds may be there but aren't heard."
 
 
 class WatchError(ValueError):

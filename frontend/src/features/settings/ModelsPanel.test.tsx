@@ -299,7 +299,8 @@ it('renders actual defaults and limits while leaving catalog rows unloaded', asy
 });
 
 it('has a row for every Models result of Settings search', async () => {
-  show();
+  // Watch videos with shows once a native route can be chosen (W4).
+  show(fixture({ ...baseState, video_watch: structuredClone(watchChoices) }));
   await screen.findByRole('button', { name: 'Main model' });
   await screen.findByRole('spinbutton', { name: /How deep helpers go/ });
   const rendered = new Set(
@@ -1234,10 +1235,27 @@ const watchChoices: NonNullable<ModelsSettingsState['video_watch']> = {
   ],
 };
 
-it('shows no way to watch videos while no native route is offered (W4)', async () => {
+it('shows no way to watch videos until a native route can be chosen (W4)', async () => {
   show();
   await screen.findByRole('button', { name: 'Vision model' });
+  expect(
+    screen.queryByRole('button', { name: 'Watch videos with' }),
+  ).toBeNull();
+  cleanup();
 
+  // Offered, but its key isn't connected: nothing to choose yet, so no row.
+  show(
+    fixture({
+      ...baseState,
+      video_watch: {
+        route: 'frames',
+        options: watchChoices.options!.filter(
+          (option) => option.value !== 'astra',
+        ),
+      },
+    }),
+  );
+  await screen.findByRole('button', { name: 'Vision model' });
   expect(
     screen.queryByRole('button', { name: 'Watch videos with' }),
   ).toBeNull();

@@ -8,8 +8,7 @@ type VideoWatch = NonNullable<ModelsSettingsState['video_watch']>;
 /**
  * "Watch videos with" (5.6 W4), under Vision: Row-Bot's own frames, or a
  * model that watches the video itself on the person's key. Each choice says
- * what it sends and roughly what it costs; one without its key says so. The
- * row shows only once a native route is offered at all.
+ * what it sends and roughly what it costs; one without its key says so.
  */
 export default function VideoWatchRow({
   watch,
@@ -21,9 +20,14 @@ export default function VideoWatchRow({
   onChoose: (route: string) => void;
 }) {
   const options = watch?.options ?? [];
-  if (options.length < 2) return null;
   const current =
     options.find((option) => option.value === watch?.route) ?? options[0];
+  // No clutter: the row shows once a native route can be chosen (its key is
+  // connected), or while one is still chosen.
+  const usable = options.some(
+    (option) => option.value !== 'frames' && option.available,
+  );
+  if (!current || (!usable && current.value === 'frames')) return null;
   return (
     <SettingsItem
       label="Watch videos with"
