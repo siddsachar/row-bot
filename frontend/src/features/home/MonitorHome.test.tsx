@@ -28,6 +28,7 @@ import MonitorHome, {
   type MonitorSnapshot,
 } from './MonitorHome';
 import { RuntimeContext } from '../../runtime';
+import { settingsLeaves, settingsRows } from '../settings/model';
 import { createFakePlatform } from '../../platform/fake';
 
 const NOW = new Date('2026-09-20T12:00:00Z');
@@ -709,9 +710,20 @@ it('says whether connections are checked hourly, and links to Privacy to change 
   expect(
     screen.queryByRole('switch', { name: 'Check connections every hour' }),
   ).toBeNull();
+  const link = screen.getByRole('link', {
+    name: 'Open Settings › System › Privacy',
+  });
+  expect(link).toHaveAttribute('href', '/settings/system#connection-checks');
+  // The place it names is the one it opens: a row on the page called System.
+  const [page, anchor] = link
+    .getAttribute('href')!
+    .replace('/settings/', '')
+    .split('#');
+  expect(settingsLeaves.find((leaf) => leaf.id === page)?.label).toBe('System');
   expect(
-    screen.getByRole('link', { name: 'Open Settings › System › Privacy' }),
-  ).toHaveAttribute('href', '/settings/system#connection-checks');
+    settingsRows.find((row) => row.leaf === page && row.anchor === anchor)
+      ?.label,
+  ).toBe('Check connections every hour');
 });
 
 it('announces loading and only reads what it shows on mount', async () => {
