@@ -37,6 +37,8 @@ class TaskEditableFields:
     channels: tuple[str, ...] | None
     # The IANA zone the schedule keeps its times in (N9); None means the computer's.
     timezone: str | None = None
+    # The project its runs land in (5.6 P7); "" for none.
+    chat_project_id: str = ""
 
 
 @dataclass(frozen=True)
@@ -79,6 +81,7 @@ def _validate_fields(fields: TaskEditableFields, *, schedule: bool = True) -> No
     _text(fields.description, 4096)
     _text(fields.icon, 32)
     _text(fields.notify_label, 4096)
+    _text(fields.chat_project_id, 128)
     if type(fields.enabled) is not bool or type(fields.notify_only) is not bool:
         raise TaskControlError("invalid_task_fields")
     if not isinstance(fields.prompts, tuple) or len(fields.prompts) > 100:
@@ -151,6 +154,7 @@ def _snapshot(row: dict, revision: str) -> TaskEditorSnapshot:
         notify_only=bool(row.get("notify_only")), notify_label=row.get("notify_label") or "",
         channels=None if row.get("channels") is None else tuple(row["channels"]),
         timezone=row.get("timezone") or None,
+        chat_project_id=tasks.workflow_project(row),
     )
     # Do not silently truncate an existing workflow into an editable subset.
     _validate_fields(fields, schedule=False)
@@ -222,6 +226,19 @@ def _runs_now(fields: TaskEditableFields, *, before: TaskEditableFields | None =
     return True
 
 
+def _require_project(fields: TaskEditableFields, before: TaskEditableFields | None = None) -> None:
+    """A workflow is put only in a project a chat can join: not deleted, not archived (5.6 P7). One it is
+    already in stays chosen whatever has happened to it since."""
+    if not fields.chat_project_id or (before is not None and before.chat_project_id == fields.chat_project_id):
+        return
+    from row_bot.chat_projects import ChatProjectError, require_open_project
+
+    try:
+        require_open_project(fields.chat_project_id)
+    except ChatProjectError as exc:
+        raise TaskControlError(exc.code) from exc
+
+
 def _with_zone(fields: TaskEditableFields) -> TaskEditableFields:
     """A schedule saved without a zone keeps its times in the computer's (N9)."""
     if fields.timezone is not None or (fields.schedule is None and fields.at is None):
@@ -243,6 +260,7 @@ def create_saved_task(
     fields = _with_zone(fields)
     if not fields.notify_only and not fields.prompts:
         raise TaskControlError("invalid_task_fields")
+    _require_project(fields)
     validate()
     if _runs_now(fields) and tasks.get_task(stable_task_id) is None:
         raise TaskControlError("task_time_passed")
@@ -283,9 +301,13 @@ def update_saved_task(
         raise TaskControlError("invalid_task_fields")
     if _runs_now(fields, before=current.fields, last_run=(tasks.get_task(task_id) or {}).get("last_run")):
         raise TaskControlError("task_time_passed", task_id=task_id)
+    _require_project(fields, current.fields)
     try:
         tasks.update_task(task_id, expected_revision=expected_revision, validate=validate, **_kwargs(fields),
                           **({"record_commit": record_commit} if record_commit is not None else {}))
     except tasks.TaskMutationError as exc:
         raise _owner_error(exc) from exc
+    if fields.chat_project_id != current.fields.chat_project_id:
+        # Its conversation, if it has one yet, moves with it: the next run's turn is in the project.
+        tasks.place_workflow_conversation(tasks.get_task(task_id) or {}, fields.chat_project_id)
     return TaskSaveResult(_read_committed(task_id), created=False, replayed=False)
