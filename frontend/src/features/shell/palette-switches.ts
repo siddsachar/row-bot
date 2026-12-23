@@ -95,6 +95,19 @@ const SWITCHES: readonly SwitchDefinition[] = [
         : null,
   },
   {
+    id: 'keep-awake',
+    label: 'Keeping the computer awake',
+    verb: 'is',
+    phrases: ['keep the computer awake', 'keep awake', 'stop sleep'],
+    href: '/settings/preferences#keep_awake',
+    page: 'preferences',
+    field: 'keep_awake',
+    read: (snapshot) =>
+      snapshot.preferences.availability === 'available'
+        ? snapshot.preferences.keep_awake !== false
+        : null,
+  },
+  {
     id: 'self-improvement',
     label: 'Creating skills while chatting',
     verb: 'is',

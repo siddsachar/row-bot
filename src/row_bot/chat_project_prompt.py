@@ -38,10 +38,12 @@ _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 
 @dataclass(frozen=True)
 class ProjectBlock:
-    """The block for one chat: ``text`` ("" outside a project) and whether its instructions were cut."""
+    """The block for one chat: ``text`` ("" outside a project), whether its instructions were cut, and
+    whether this chat coordinates the project (its chat tools are then bound up front, K2)."""
 
     text: str = ""
     cut: bool = False
+    coordinator: bool = False
 
 
 def budget_for(context_window: int | None) -> int:
@@ -100,7 +102,7 @@ def render(project: dict[str, Any] | None, *, context_window: int | None, tools:
         if (context_window or 0) and int(context_window or 0) <= SMALL_WINDOW_TOKENS:
             lines.append("This model answers one request at a time: run at most two chats at once.")
     lines.append(END_MARKER)
-    return ProjectBlock("\n".join(lines), cut)
+    return ProjectBlock("\n".join(lines), cut, coordinator and tools)
 
 
 def block_for(conversation_id: str, *, context_window: int | None, tools: bool = True) -> ProjectBlock:

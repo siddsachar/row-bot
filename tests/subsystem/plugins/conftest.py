@@ -29,31 +29,36 @@ class MemoryKeyring:
 
 
 @pytest.fixture
-def plugin_modules(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reload_for_data_dir) -> Iterator[dict[str, object]]:
-    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path / "data"))
-
+def plugin_modules_at(monkeypatch: pytest.MonkeyPatch, reload_for_data_dir) -> Iterator[object]:
+    """``modules_at(data_dir)``: the plugin modules bound to that data folder (one folder per test)."""
     import row_bot.secret_store as secret_store
-    from row_bot.plugins import devtools, installer, loader, marketplace, registry, state, webhooks
-
-    secret_store._set_backend_for_tests(MemoryKeyring())
+    from row_bot.plugins import devtools, installer, loader, marketplace, registry, state, webhooks  # noqa: F401
 
     names = ("state", "registry", "loader", "installer", "marketplace", "devtools", "webhooks")
-    modules = dict(zip(names, reload_for_data_dir(tmp_path / "data", *("row_bot.plugins." + name for name in names))))
-    modules["registry"]._reset()
-    modules["state"]._reset()
-    modules["loader"]._reset()
-    modules["marketplace"]._reset()
-    modules["webhooks"]._reset()
+    bound: list[dict[str, object]] = []
+
+    def modules_at(data_dir: Path) -> dict[str, object]:
+        monkeypatch.setenv("ROW_BOT_DATA_DIR", str(data_dir))
+        secret_store._set_backend_for_tests(MemoryKeyring())
+        modules = dict(zip(names, reload_for_data_dir(data_dir, *("row_bot.plugins." + name for name in names))))
+        for name in ("registry", "state", "loader", "marketplace", "webhooks"):
+            modules[name]._reset()
+        bound.append(modules)
+        return modules
 
     try:
-        yield modules
+        yield modules_at
     finally:
-        modules["registry"]._reset()
-        modules["state"]._reset()
-        modules["loader"]._reset()
-        modules["marketplace"]._reset()
-        modules["webhooks"]._reset()
-        secret_store._set_backend_for_tests(None)
+        for modules in bound:
+            for name in ("registry", "state", "loader", "marketplace", "webhooks"):
+                modules[name]._reset()
+        if bound:
+            secret_store._set_backend_for_tests(None)
+
+
+@pytest.fixture
+def plugin_modules(tmp_path: Path, plugin_modules_at) -> dict[str, object]:
+    return plugin_modules_at(tmp_path / "data")
 
 
 def manifest_payload(plugin_id: str = "sample-plugin", **overrides: object) -> dict[str, object]:

@@ -838,7 +838,7 @@ for line in sys.stdin: pass
     handles = []
     async def run():
         params = StdioServerParameters(command=config["command"], args=config["args"], cwd=config["cwd"],
-            env=_worker_environment(_run_directory("sample-plugin")))
+            env=_worker_environment(_run_directory()))
         with open(os.devnull, "w") as errors:
             async with stdio_client(params, errlog=errors) as (reader, _writer):
                 message = await asyncio.wait_for(reader.receive(), timeout=60)

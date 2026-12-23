@@ -105,7 +105,9 @@ def test_preparation_one_plan_no_host_mutation_and_ready_retry(setup):
     assert retry.ready and not retry.changed
     assert retry.environment_revision == result.environment_revision and len(calls) == 3
     assert sys.path == before_path
-    assert installer._generation_path("sample-plugin", OPERATION).parent.name == OPERATION
+    # One short folder per environment, straight under plugin_environments.
+    folder = installer._generation_path("sample-plugin", OPERATION).parent
+    assert folder.parent == installer.DATA_DIR.absolute() / "plugin_environments" and len(folder.name) == 12
 
 
 @pytest.mark.parametrize("requirements", [["addon @ https://fixture.invalid/x.whl"], ["--target=x"], [""], ["x"] * 129, "addon"])
@@ -193,8 +195,9 @@ def test_a_plugin_keeps_its_current_environment_and_the_one_before_it(setup):
 
     saved = state.get_plugin_environment_state("sample-plugin")
     assert saved["active_operation_id"] == third and set(saved["operations"]) == {second, third}
-    folder = installer.DATA_DIR / "plugin_environments" / "sample-plugin"
-    assert sorted(path.name for path in folder.iterdir()) == sorted([second, third])
+    folder = installer.DATA_DIR.absolute() / "plugin_environments"
+    kept = {installer._generation_path("sample-plugin", operation).parent for operation in (second, third)}
+    assert set(folder.iterdir()) == kept
 
 
 def test_uninstalling_a_plugin_deletes_its_environments_and_keeps_its_data(setup):
@@ -207,7 +210,7 @@ def test_uninstalling_a_plugin_deletes_its_environments_and_keeps_its_data(setup
 
     assert installer.uninstall_plugin("sample-plugin").success
 
-    assert not (installer.DATA_DIR / "plugin_environments" / "sample-plugin").exists()
+    assert not any((installer.DATA_DIR / "plugin_environments").iterdir())
     assert state.get_plugin_environment_state("sample-plugin") == {}
     assert (data / "notes.json").is_file()
 
@@ -287,6 +290,48 @@ def test_preexisting_candidate_not_adopted(setup):
     (path / "sentinel").write_text("owned elsewhere")
     assert not prepare(setup).ready and not setup[3]
     assert (path / "sentinel").read_text() == "owned elsewhere"
+
+
+def test_preexisting_short_candidate_not_adopted(setup):
+    short, _ = setup[0]._generation_folders("sample-plugin", OPERATION)
+    short.mkdir(parents=True)
+    (short / "sentinel").write_text("owned elsewhere")
+    assert not prepare(setup).ready and not setup[3]
+    assert [path.name for path in short.iterdir()] == ["sentinel"]
+
+
+def test_an_environment_made_before_5_6_is_read_kept_and_deleted_in_place(setup):
+    """The 5.5 layout (<plugin id>/<operation id>) is never moved: it stays the one before, then goes like any other."""
+    installer, state = setup[0], setup[1]
+    assert prepare(setup).ready
+    short = installer._generation_path("sample-plugin", OPERATION).parent
+    legacy = installer.DATA_DIR.absolute() / "plugin_environments" / "sample-plugin" / OPERATION
+    legacy.parent.mkdir()
+    short.rename(legacy)  # As 5.5 left it.
+    records = state.get_plugin_environment_state("sample-plugin")
+    updated = copy.deepcopy(records)
+    updated["operations"][OPERATION]["environment_revision"] = installer._tree_revision(legacy / "environment", source=False)
+    state.set_plugin_environment_state("sample-plugin", updated, expected=records)
+    assert installer._generation_path("sample-plugin", OPERATION) == legacy / "environment"
+    retry = prepare(setup)
+    assert retry.ready and not retry.changed and len(setup[3]) == 3  # Read where it is, not rebuilt.
+
+    second, third = str(UUID(int=21)), str(UUID(int=22))
+    assert prepare(setup, operation=second).ready
+    assert legacy.is_dir()  # The one before stays.
+    assert prepare(setup, operation=third).ready
+    assert not legacy.parent.exists()  # Gone with its record, and the old plugin folder with it.
+    assert set(state.get_plugin_environment_state("sample-plugin")["operations"]) == {second, third}
+
+
+def test_uninstalling_deletes_environments_in_both_layouts(setup):
+    installer, state = setup[0], setup[1]
+    assert prepare(setup).ready
+    legacy = installer.DATA_DIR / "plugin_environments" / "sample-plugin" / str(UUID(int=31))
+    legacy.mkdir(parents=True)
+    assert installer.uninstall_plugin("sample-plugin").success
+    assert not any((installer.DATA_DIR / "plugin_environments").iterdir())
+    assert state.get_plugin_environment_state("sample-plugin") == {}
 
 
 def test_metadata_reads_never_probe_or_load_secrets(setup, monkeypatch):
