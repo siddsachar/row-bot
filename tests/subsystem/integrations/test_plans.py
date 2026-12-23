@@ -169,6 +169,34 @@ def test_key_input_pauses_and_the_secret_stays_in_the_keychain(item, owner):
     assert config.read_saved_configuration().document["servers"]["Synthetic"]["auth"]["credential_ref"]
 
 
+@pytest.mark.parametrize("url, unencrypted", [
+    ("http://mcp.example.com/mcp", True),
+    ("http://8.8.8.8:8000/mcp", True),
+    ("https://mcp.example.com/mcp", False),
+    ("http://localhost:3000/mcp", False),
+    ("http://127.0.0.1:3000/mcp", False),
+    ("http://192.168.1.20:3000/mcp", False),
+    ("http://nas.local/mcp", False),
+])
+def test_a_key_for_a_plain_http_address_beyond_this_network_is_marked_unencrypted(item, owner, url, unencrypted):
+    document = json.loads(config.CONFIG_PATH.read_text())
+    server = document["servers"]["Synthetic"]
+    for local in ("command", "args", "env", "cwd"):
+        server.pop(local, None)
+    server.update(transport="streamable_http", url=url, source={"auth_mode": "api_key", "auth_bindings": [
+        {"kind": "header", "name": "Authorization", "key": "token", "prefix": "Bearer "}]})
+    config.CONFIG_PATH.write_text(json.dumps(document))
+    facts.invalidate()
+
+    detail, plan = review(item)
+
+    asks = next(step for step in plan["steps"] if step["type"] == "inputs")
+    assert [field_["secret"] for field_ in asks["inputs"]] == [True]
+    assert asks["plain_http"] is unencrypted
+    assert detail["about"]["plain_http"] is unencrypted
+    dto.IntegrationDetail.model_validate_json(json.dumps(detail))
+
+
 def test_browser_sign_in_pauses_and_resumes_after_the_callback(item, owner, monkeypatch):
     from row_bot.mcp_client import auth as auth_module
     monkeypatch.setattr(auth_module, "discover_sign_in", lambda url: {"required": False, "metadata": True, "dcr": True})

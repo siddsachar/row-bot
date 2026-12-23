@@ -17,6 +17,7 @@ def web(monkeypatch):
         yield site
 
 
+@pytest.mark.slow
 def test_a_pdf_link_comes_back_as_its_text(web):
     from row_bot.tools.url_reader_tool import _read_url
 

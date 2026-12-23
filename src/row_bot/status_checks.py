@@ -526,7 +526,7 @@ def check_dream_cycle() -> CheckResult:
         from row_bot.dream_cycle import get_dream_status
         status = get_dream_status()
         if not status.get("enabled"):
-            return CheckResult("Dream Cycle", "inactive", "Disabled", settings_tab="Preferences")
+            return CheckResult("Dream Cycle", "inactive", "Disabled", settings_tab="Memory")
         last = status.get("last_run")
         if last:
             try:
@@ -535,13 +535,13 @@ def check_dream_cycle() -> CheckResult:
                 return CheckResult(
                     "Dream Cycle", "ok",
                     f"{dt.strftime('%b %d, %I:%M %p')} — {summary}",
-                    settings_tab="Preferences",
+                    settings_tab="Memory",
                 )
             except (ValueError, TypeError):
-                return CheckResult("Dream Cycle", "ok", f"Last: {last}", settings_tab="Preferences")
-        return CheckResult("Dream Cycle", "ok", "Enabled — not yet run", settings_tab="Preferences")
+                return CheckResult("Dream Cycle", "ok", f"Last: {last}", settings_tab="Memory")
+        return CheckResult("Dream Cycle", "ok", "Enabled — not yet run", settings_tab="Memory")
     except Exception as exc:
-        return CheckResult("Dream Cycle", "error", str(exc), settings_tab="Preferences")
+        return CheckResult("Dream Cycle", "error", str(exc), settings_tab="Memory")
 
 
 def check_tts() -> CheckResult:
