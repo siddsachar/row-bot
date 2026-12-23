@@ -143,7 +143,8 @@ class Shot:
     shown: tuple[int, int] = (0, 0)
     # What a dialog or a message box in it says (its plain text), for the model to read beside the controls.
     says: str = field(default="", repr=False)
-    # What the model needs to know about this picture: that it is of the app's menu in front, not of the window asked.
+    # What the model needs to know about this picture: that it is of the app's menu in front, not of the window asked,
+    # or that it was cut from a picture of the window behind.
     note: str = field(default="", repr=False)
     # The revision of Cua's read this picture came with: Cua refuses an action planned on it once a later read has
     # seen the window change (S2).
@@ -451,6 +452,45 @@ def drawn_part(window: Window, cua_size: tuple[int, int], scaling: Scaling) -> t
     right = (border_x + width) / scale - border_x - _CUA_INSET
     bottom = (border_y + height) / scale - border_y - _CUA_INSET
     return max(1, min(cua_size[0], int(right / ratio_x))), max(1, min(cua_size[1], int(bottom / ratio_y)))
+
+
+def cut(shot: Shot, frame: tuple[float, float, float, float]) -> tuple[bytes, tuple[int, int]] | None:
+    """The part of *shot* inside *frame* (a window's: left, top, width, height on screen), as Cua pictures a window
+    with that frame on Windows: one pixel inside it, the screen's pixels 1:1. What *shot* doesn't show is black.
+    A PNG and its size, or None when *shot* shows none of it."""
+
+    from PIL import Image
+
+    left, top, width, height = frame
+    size = (round(width) - 2 * _CUA_INSET, round(height) - 2 * _CUA_INSET)
+    if min(size) < 1 or min(shot.size) < 1:
+        return None
+    with Image.open(io.BytesIO(shot.native or shot.image)) as source:
+        picture = source.convert("RGB")
+    if shot.native:  # The driver's own picture: the model's, before Row-Bot cut it to the part drawn and scaled it.
+        per = (shot.shown[0] * picture.width / (shot.cua_size[0] * shot.size[0]),
+               shot.shown[1] * picture.height / (shot.cua_size[1] * shot.size[1]))
+        limit = (shot.shown[0] * picture.width / shot.cua_size[0], shot.shown[1] * picture.height / shot.cua_size[1])
+    else:
+        per, limit = (1.0, 1.0), (float(picture.width), float(picture.height))
+    (start_x, step_x), (start_y, step_y) = shot._axes()
+    if step_x <= 0 or step_y <= 0:
+        return None
+    # The frame's picture, from the screen point one pixel inside its corner, in the source picture's pixels.
+    x0, x1 = ((left + _CUA_INSET + offset - start_x) / step_x * per[0] for offset in (0, size[0]))
+    y0, y1 = ((top + _CUA_INSET + offset - start_y) / step_y * per[1] for offset in (0, size[1]))
+    shown_x0, shown_y0, shown_x1, shown_y1 = max(0.0, x0), max(0.0, y0), min(limit[0], x1), min(limit[1], y1)
+    if shown_x1 - shown_x0 < 1 or shown_y1 - shown_y0 < 1:
+        return None
+    place = (round((shown_x0 - x0) / (x1 - x0) * size[0]), round((shown_y0 - y0) / (y1 - y0) * size[1]))
+    end = (round((shown_x1 - x0) / (x1 - x0) * size[0]), round((shown_y1 - y0) / (y1 - y0) * size[1]))
+    canvas = Image.new("RGB", size, (0, 0, 0))
+    if end[0] > place[0] and end[1] > place[1]:
+        part = picture.crop((round(shown_x0), round(shown_y0), round(shown_x1), round(shown_y1)))
+        canvas.paste(part.resize((end[0] - place[0], end[1] - place[1])), place)
+    out = io.BytesIO()
+    canvas.save(out, "PNG")
+    return out.getvalue(), size
 
 
 def take(window: Window, png: bytes, cua_size: tuple[int, int], elements: tuple[CuaElement, ...],

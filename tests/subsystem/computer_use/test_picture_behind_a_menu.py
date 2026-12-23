@@ -10,12 +10,15 @@ dialog, which may hold what the person typed. Cua's reason goes to the log as a 
 
 from __future__ import annotations
 
+import io
 import logging
 
 import pytest
+from PIL import Image
 
 from tests.fixtures.fake_desktop import FakeControl, FakeDesktop, FakeWindow
 from tests.subsystem.computer_use.conftest import Turn
+from tests.subsystem.computer_use.test_aim_by_control import ids
 from tests.subsystem.computer_use.test_new_windows import click, controls
 
 pytestmark = [pytest.mark.subsystem]
@@ -133,3 +136,97 @@ def test_paints_own_dialog_in_front_is_pictured_and_escape_is_never_suggested(tu
 
     assert result.startswith("Took a screenshot.\nPaint · \"Save as\"") and "File name:" in controls(result)
     assert "Paint has a window open in front of its window" in result and "Escape" not in result
+
+
+# ── Paint's menu itself can't be pictured (Cua 0.64.4, T22, 23 Dec) ─────────────────────────────────────────────────
+
+FILE_MENU = 5107
+
+
+def _file_menu(**more) -> FakeWindow:
+    """Paint's File menu: a WinUI popup ("Pop-upHost") that Paint owns, of which every way Cua has fails."""
+
+    return FakeWindow(pid=5001, window_id=FILE_MENU, process="mspaint.exe", title="Pop-upHost",
+                      bounds=(110, 140, 320, 260), popup=True, owner=PAINT, capture_fails=True,
+                      controls=[FakeControl("MenuItem", "New", (10, 10, 280, 36)),
+                                FakeControl("MenuItem", "Save as", (10, 60, 280, 36)),
+                                FakeControl("MenuItem", "Print", (10, 110, 280, 36))], **more)
+
+
+@pytest.fixture
+def paint_with_file(turn: Turn, desktop: FakeDesktop) -> str:
+    """Paint in front and chosen, whose own window Cua pictures; File opens a menu Cua can't picture."""
+
+    paint = FakeWindow(
+        pid=5001, window_id=PAINT, process="mspaint.exe", title="Untitled - Paint", bounds=(100, 100, 1000, 700),
+        controls=[FakeControl("MenuItem", "File", (10, 30, 40, 24),
+                              on_click=lambda desk, _paint: desk.open_window(_file_menu()))],
+        on_keys={"escape": lambda desk, _window: FILE_MENU in [item.window_id for item in desk.windows]
+                 and desk.close_window(FILE_MENU)})
+    desktop.apps[5001] = "Paint"
+    desktop.open_window(paint)
+    turn.mode = "full"
+    result = turn.call("screenshot", app="Paint")
+    assert result.startswith("Took a screenshot.")
+    return result
+
+
+def test_paints_menu_cua_cant_picture_is_cut_from_paint_and_its_items_are_clicked_by_id(
+        turn, desktop, paint_with_file, caplog):
+    caplog.set_level(logging.INFO, logger="row_bot.computer_use.service")
+
+    opened = click(turn, paint_with_file, "File")
+
+    assert not opened.startswith("Error"), opened
+    assert "Paint · \"Pop-upHost\"" in opened
+    assert "Paint's menu is open in front of its window, and Row-Bot can't take a picture of the menu." in opened
+    assert "press Escape once to close the menu" in opened
+    listed = ids(opened)
+    assert {"New", "Save as", "Print"} <= set(listed)
+    assert f'[{listed["Save as"]}] "Save as"' in opened  # In the note, by id.
+    step = _steps(caplog)[-1]
+    assert "no picture (capture failed)" in step and "cut from the window behind" in step
+    assert "Pop-upHost" not in step and "Untitled - Paint" not in step
+    assert not any(name == "bring_to_front" for name, _args in desktop.calls)  # Nothing was raised to picture it.
+
+    turn.call("click", id=listed["Save as"])
+
+    assert desktop.inputs[-1]["window_id"] == FILE_MENU and desktop.inputs[-1]["control"] == "Save as"
+
+
+def test_a_menu_cut_from_paint_shows_paint_where_the_menu_is_on_screen(turn, desktop, paint_with_file):
+    """The cut is of the screen the menu covers, so a point in it is that point on screen."""
+
+    desktop.window(PAINT).controls.append(FakeControl("Button", "Brush", (60, 80, 40, 30), colour=(200, 30, 30)))
+    opened = click(turn, paint_with_file, "File")
+    shot = turn.service.ids_now().shot
+
+    assert shot.window.window_id == FILE_MENU
+    with Image.open(io.BytesIO(shot.native)) as picture:
+        # Paint's Brush (screen 161..201, 181..211) lies inside the menu's frame (110..430, 140..400).
+        x, y = shot.from_screen(191, 206)
+        r, g, b = picture.convert("RGB").getpixel((x, y))
+    assert r > 150 and g < 90 and b < 90, opened
+
+
+def test_paints_own_dialog_cua_cant_picture_is_cut_from_paint_and_never_answered_with_escape(
+        turn, desktop, paint_with_file):
+    desktop.window(PAINT).control("File").on_click = lambda desk, _paint: desk.open_window(FakeWindow(
+        pid=5001, window_id=5109, process="mspaint.exe", title="Image properties", bounds=(300, 200, 500, 400),
+        owner=PAINT, capture_fails=True, controls=[FakeControl("Edit", "Width", (20, 60, 200, 30))]))
+
+    opened = click(turn, paint_with_file, "File")
+
+    assert "Paint · \"Image properties\"" in opened and "Width" in ids(opened)
+    assert "A window of Paint is open in front, and Row-Bot can't take a picture of it." in opened
+    assert "Escape" not in opened
+
+
+def test_with_nothing_of_paint_to_picture_the_menu_still_gets_escape(turn, desktop, paint_with_file):
+    desktop.window(PAINT).capture_fails = True  # Not even Paint's own window behind the menu.
+
+    opened = click(turn, paint_with_file, "File")
+
+    assert opened.startswith("Error: Clicked at ") and "(File). But then: " in opened
+    assert "Paint's menu or popup is open" in opened and "Press Escape once" in opened
+    assert "not minimized" not in opened and "Take a screenshot with app=" not in opened

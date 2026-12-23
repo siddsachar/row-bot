@@ -124,6 +124,9 @@ class FakeWindow:
     # Windows' own capture fails for it (Paint with a menu just opened, 23 Dec): Cua crops the screen instead, and
     # gives no picture while another window lies over it.
     wgc_fails: bool = False
+    # Every way Cua has of picturing it fails (Paint's open File menu, Cua 0.64.4, 23 Dec): it says so beside the
+    # tree it read.
+    capture_fails: bool = False
     # On another desktop of a Mac (an app in full screen has its own): only activating the app shows it.
     elsewhere: bool = False
     # In full screen on a Mac: Cua says it couldn't raise the window, though the app is in front.
@@ -697,6 +700,13 @@ class FakeDesktop:
                       **({"elements": elements} if shape in {"elements", "both"} and not self.drops_elements else {}),
                       **({"tree_markdown": "\n".join(tree)} if shape in {"markdown", "both"} else {}),
                       "snapshot_id": snapshot, "ui_tree_revision": self.revisions[window.window_id][0]}
+        if window.capture_fails:
+            never = ("WGC TryGetNextFrame returned no frame within 1500 ms — DWM may not be compositing this window "
+                     "(cloaked / not actually rendered). Fall through to screen-region BitBlt.")
+            said = (f"Windows.Graphics.Capture fallback failed: hardware WGC failed: {never}; software WGC failed: "
+                    f"{never}; desktop-region fallback failed: screen-region fallback: window is partly off-screen; "
+                    "bring it fully on-screen first")
+            return self._result({**structured, "screenshot_error": said}, text=f"screenshot unavailable: {said}")
         if window.wgc_fails and self.occluded(window):
             # Cua 0.64.4's answer (capture.rs, get_window_state.rs): the tree it read, and why there's no picture.
             said = (f"cannot capture occluded window 0x{window.window_id:x}: screen-region fallback contains "

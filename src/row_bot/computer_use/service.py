@@ -55,7 +55,7 @@ from row_bot.cancellation import current_cancellation_scope
 from row_bot.computer_use import display, policy, timing
 from row_bot.computer_use.client import MAX_FIELD_CHARS, CuaClient, CuaElement, CuaResponse
 from row_bot.computer_use.control_bar import ControlBar
-from row_bot.computer_use.screen import Shot, Window, take
+from row_bot.computer_use.screen import Scaling, Shot, Window, cut, take
 from row_bot.computer_use.stage_bar import StageBar
 
 logger = logging.getLogger(__name__)
@@ -1657,8 +1657,18 @@ class ComputerUseService:
         if response.is_error and any(words in response.text.casefold() for words in _TIMED_OUT):
             raise self._not_responding(session, current)
         if response.is_error or response.image_bytes is None:
-            return self._no_picture(session, current, listed, response, recover=recover and controls and keep,
-                                    past_tooltip=past_tooltip, passed=passed)
+            return self._no_picture(session, current, listed, response, started=started,
+                                    recover=recover and controls and keep, past_tooltip=past_tooltip, passed=passed)
+        return self._keep(session, current, listed, response, started, controls=controls, keep=keep,
+                          past_tooltip=past_tooltip, passed=passed)
+
+    def _keep(self, session: _Session, current: Window, listed: list[Window], response: CuaResponse, started: float,
+              *, controls: bool = True, keep: bool = True, past_tooltip: bool = False,
+              passed: frozenset[int] = frozenset(), made: tuple[bytes, tuple[int, int]] | None = None) -> Shot:
+        """The picture of *current* from Cua's read of it, kept as the session's (``_capture``). *made*: a picture
+        Row-Bot made of the window's frame itself, Cua's way (one pixel inside it, the screen's pixels 1:1), beside
+        Cua's read of its controls."""
+
         session.frozen.pop(current.pid, None)
         if snapshot := str(response.structured.get("snapshot_id") or ""):
             session.snapshots[current.window_id] = snapshot
@@ -1679,14 +1689,17 @@ class ComputerUseService:
                 session.window = session.shot = None
                 self._revision += 1
             raise ComputerError(policy.OWN_WINDOW_REFUSAL, code="not_allowed")
-        # Windows: how the window draws on its display, so a point maps to where it really is on screen.
-        with timing.phase("display"):
-            facts = self._window_display(current.window_id)
+        if made is None:
+            # Windows: how the window draws on its display, so a point maps to where it really is on screen.
+            with timing.phase("display"):
+                facts = self._window_display(current.window_id)
+            image, size, scaling = (response.image_bytes or b"", (response.image_width, response.image_height),
+                                    facts.scaling if facts else None)
+        else:
+            image, size, scaling = made[0], made[1], Scaling()  # The screen as it is: 1:1 from the inset corner.
         with timing.phase("picture"):
-            shot = take(current, response.image_bytes, (response.image_width, response.image_height),
-                        response.elements if controls else (), facts.scaling if facts else None,
-                        says=response.says if controls else "",
-                        revision=_revision_of(response.structured))
+            shot = take(current, image, size, response.elements if controls else (), scaling,
+                        says=response.says if controls else "", revision=_revision_of(response.structured))
         if controls:
             timing.controls(len(response.elements))
         owner = self._real_input.owner_of(current.window_id) if controls and keep else 0
@@ -1703,13 +1716,15 @@ class ComputerUseService:
         return shot
 
     def _no_picture(self, session: _Session, window: Window, listed: list[Window], response: CuaResponse, *,
-                    recover: bool, past_tooltip: bool, passed: frozenset[int]) -> Shot:
+                    started: float, recover: bool, past_tooltip: bool, passed: frozenset[int]) -> Shot:
         """Cua read *window* but gave no picture of it. Paint, just after a click opened its menu (23 Dec): Cua
         crops the screen when Windows' capture fails, and refuses the crop while another window lies over the
         app's. A window of the app's own in front of it (a menu, a flyout, a dialog) is pictured instead, and the
-        next actions go to it; with none there, one more read once the app has settled (a menu still opening).
-        Otherwise the model is told what's wrong and what helps: Escape only when it is known to be a menu or
-        other popup in front, never a dialog, which may hold what the person typed. *recover*: try at all."""
+        next actions go to it. When *window* is itself the app's menu (Cua 0.64.4 can't picture Paint's open File
+        menu at all), its picture is cut from one of the app's window behind it, and the menu's items, which Cua
+        read, stay the controls. Otherwise one more read once the app has settled (a menu still opening), and
+        then the model is told what's wrong and what helps: Escape only when it is known to be a menu or other
+        popup, never a dialog, which may hold what the person typed. *recover*: try at all."""
 
         why = _why_no_picture(response)
         logger.info("Computer use: Cua gave no picture of a window (%s)", why)
@@ -1734,6 +1749,10 @@ class ComputerUseService:
                                  "picture of the window behind it. This picture is of what's in front, and your "
                                  "next actions go to it.")
                     return shot
+        if recover and (behind := self._behind(window, listed)) is not None:
+            shot = self._cut_from(session, window, behind, listed, response, started)
+            if shot is not None:
+                return shot
         if recover and over is None and why != "timed out":
             self._pause(self.SETTLE_SECONDS, "picture_again")
             return self._capture(session, window=window, listed=self.windows(session), recover=False,
@@ -1747,10 +1766,68 @@ class ComputerUseService:
                                 "of the one you're using.", code="no_picture",
                                 fix=f"Call list_apps, and take a screenshot of the {shown} window that's in front "
                                     "by its title.")
+        if self._real_input.is_popup(window.window_id):  # The app's own menu or popup, which nothing could picture.
+            raise ComputerError(f"Row-Bot couldn't take a picture of {shown}: {shown}'s menu or popup is open, and "
+                                "neither it nor the window behind it could be pictured.", code="no_picture",
+                                fix="Press Escape once to close the menu or popup, then take a screenshot.")
         covered = " Another window may be in front of it." if why == "covered" else ""
         raise ComputerError(f"Row-Bot couldn't take a picture of {shown}.{covered}", code="no_picture",
                             fix=f'Take a screenshot with app="{shown}", which brings it to the front. If there\'s '
                                 f"still no picture, stop and tell the person Row-Bot can't see {shown} right now.")
+
+    def _behind(self, window: Window, listed: list[Window]) -> Window | None:
+        """Windows: the app's own listed window that *window* belongs to, when *window* is a menu or other popup of
+        it, or a window it owns (a dialog): the one it lies over. None for any other window, and for a Store or
+        Python app, whose process shows other apps' windows too."""
+
+        mine = [item for item in listed if item.pid == window.pid and item.window_id != window.window_id
+                and not item.minimized and not item.hosted]
+        if window.hosted or not mine:
+            return None
+        owner = window.window_id
+        for _hop in range(4):  # A flyout of a menu of the window: a short chain of owners.
+            owner = self._real_input.owner_of(owner)
+            if not owner:
+                break
+            if (found := next((item for item in mine if item.window_id == owner), None)) is not None:
+                return found
+        if not self._real_input.is_popup(window.window_id):
+            return None
+        x, y, width, height = window.bounds
+        middle = (x + width / 2, y + height / 2)
+        return next((item for item in mine if item.bounds[0] <= middle[0] < item.bounds[0] + item.bounds[2]
+                     and item.bounds[1] <= middle[1] < item.bounds[1] + item.bounds[3]), None)
+
+    def _cut_from(self, session: _Session, window: Window, behind: Window, listed: list[Window],
+                  response: CuaResponse, started: float) -> Shot | None:
+        """*window*'s picture cut from a picture of the app's window *behind* it (never raised), with the controls
+        Cua read in *window*, so its ids and points act on it as on any picture of it; None when there's no
+        picture of *behind* either."""
+
+        try:
+            seen = self._capture(session, window=behind, listed=listed, controls=False, keep=False, recover=False)
+        except ComputerError as exc:
+            if exc.code != "no_picture":
+                raise
+            return None
+        made = cut(seen, window.bounds)
+        if made is None:
+            return None
+        shot = self._keep(session, window, listed, response, started, made=made)
+        timing.note("cut from the window behind")
+        shown = window.shown
+        if not self._real_input.is_popup(window.window_id):
+            shot.note = (f"A window of {shown} is open in front, and Row-Bot can't take a picture of it. This "
+                         f"picture of where it is was cut from a picture of the {shown} window behind it, so the "
+                         "window may not show in it: use its controls by their ids in the list below.")
+            return shot
+        items = _items(shot)
+        head = (f"{shown}'s menu is open in front of its window, and Row-Bot can't take a picture of the menu. This "
+                f"picture of where it is was cut from a picture of the {shown} window behind it, so the menu may not "
+                "show in it.")
+        shot.note = (f"{head} The menu's items: {items}. Click one by its id, or press Escape once to close the menu."
+                     if items else f"{head} Its items can't be read: press Escape once to close the menu.")
+        return shot
 
     def _in_front_of(self, window: Window) -> tuple[int, bool] | None:
         """Windows: a window of the app's own lying over *window* where Cua checks whether it is covered (its
@@ -2975,6 +3052,17 @@ class _Found:
     window_id: int
     revision: int | None
     elements: tuple[Any, ...]
+
+
+def _items(shot: Shot, most: int = 16) -> str:
+    """A menu's items for the model: ``[3] "PNG picture", [4] "JPEG picture"``, the ones a click acts on."""
+
+    from row_bot.computer_use.screen import role_words
+
+    rows = [f'[{element.index}] "{" ".join(element.label.split())[:60].replace(chr(34), chr(39))}"'
+            for element in shot.elements
+            if element.label and element.enabled is not False and role_words(element.role) != "control"]
+    return ", ".join(rows[:most]) + (f", and {len(rows) - most} more" if len(rows) > most else "")
 
 
 def _revision_of(structured: dict[str, Any]) -> int | None:
