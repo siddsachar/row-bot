@@ -145,6 +145,14 @@ test('context card and composer stay compact through panels, narrowing, keyboard
   const card = page.getByRole('complementary', {
     name: 'Conversation details',
   });
+  // An empty chat's details stay out of it until the toggle asks (5.6 K1).
+  const toggle = page.getByRole('button', {
+    name: 'Conversation details',
+    exact: true,
+  });
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  await expect(card).toBeHidden();
+  await toggle.click();
   await expect(card).toBeVisible();
   // The rail's sections scroll inside it.
   expect(
@@ -305,6 +313,12 @@ test('Conversation details float as a card on a wide window, keep a rail where a
     name: 'Conversation details',
     exact: true,
   });
+  // An empty chat's details stay out of it until the toggle asks; the
+  // person's press then holds in this chat at every width (5.6 K1).
+  await page.setViewportSize({ width: 1024, height: 900 });
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  await expect(card).toBeHidden();
+  await toggle.click();
   const floated: number[] = [];
   for (const width of [1024, 1280, 1440, 1920]) {
     await page.setViewportSize({ width, height: 900 });

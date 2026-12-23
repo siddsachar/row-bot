@@ -14,6 +14,7 @@ import {
   fixtureState,
   markWorkspaceIdentity,
   newConversation,
+  revealContextControl,
 } from './unified-helpers';
 import type { Locator, Page } from '@playwright/test';
 import { captureBrowserDownload } from './download-helpers';
@@ -84,6 +85,7 @@ test('Phase 4 reviewed sharing submits once to an isolated fake channel and pres
   const conversation = await newConversation(page);
   await composer(page).fill('Retained sharing draft');
   await markWorkspaceIdentity(page);
+  await revealContextControl(page, 'Add resource');
   await page.getByRole('button', { name: 'Add resource', exact: true }).click();
   const setup = page.getByRole('dialog', { name: 'Add resource', exact: true });
   await setup
@@ -187,6 +189,7 @@ for (const [mode, label] of [
     await savedDraft;
     await expect(composer(page)).toHaveValue(retainedDraft);
     await markWorkspaceIdentity(page);
+    await revealContextControl(page, 'Add resource');
     await page
       .getByRole('button', { name: 'Add resource', exact: true })
       .click();
@@ -225,6 +228,7 @@ for (const [mode, label] of [
         .resource_bindings,
     ).toEqual(before.conversation.resource_bindings);
     await assertWorkspaceIdentity(page);
+    await revealContextControl(page, 'Add resource');
     await page
       .getByRole('button', { name: 'Add resource', exact: true })
       .press('Enter');
@@ -618,6 +622,7 @@ test('Design inline edits in a row keep the selection, and colour, font and logo
     }),
   });
   await newConversation(page);
+  await revealContextControl(page, 'Add resource');
   await page.getByRole('button', { name: 'Add resource', exact: true }).click();
   const setup = page.getByRole('dialog', { name: 'Add resource', exact: true });
   await setup
@@ -738,6 +743,7 @@ test('Phase 4 sandbox import and Undo retain reviews and restore exact original 
   await installDesktopFolderBridge(page);
   const conversation = await newConversation(page);
   await composer(page).fill('Retained sandbox import draft');
+  await revealContextControl(page, 'Add resource');
   await page.getByRole('button', { name: 'Add resource', exact: true }).click();
   const setup = page.getByRole('dialog', { name: 'Add resource', exact: true });
   await setup.getByRole('radio', { name: 'Code folder', exact: true }).click();
@@ -926,6 +932,7 @@ test('Phase 4 one-shot empty workspace save failure requires renewed parent and 
   const before = await conversationState(page, conversation);
   await composer(page).fill('Retained recovery draft');
   await markWorkspaceIdentity(page);
+  await revealContextControl(page, 'Add resource');
   await page.getByRole('button', { name: 'Add resource', exact: true }).click();
   const dialog = page.getByRole('dialog', {
     name: 'Add resource',
@@ -962,6 +969,7 @@ test('Phase 4 one-shot empty workspace save failure requires renewed parent and 
   await screenshot(page, info, 'empty-workspace-partial');
   await page.keyboard.press('Escape');
   await assertWorkspaceIdentity(page);
+  await revealContextControl(page, 'Add resource');
   await page.getByRole('button', { name: 'Add resource', exact: true }).click();
   await expect(
     dialog.getByText('Setup partially completed', { exact: true }),
@@ -1039,6 +1047,7 @@ test('Phase 4 double-submit and hidden response recover the original durable rec
     await route.fulfill({ response });
   });
   try {
+    await revealContextControl(page, 'Add resource');
     await page
       .getByRole('button', { name: 'Add resource', exact: true })
       .click();
@@ -1060,6 +1069,7 @@ test('Phase 4 double-submit and hidden response recover the original durable rec
       dialog.getByRole('button', { name: 'Create Deck', exact: true }),
     ).toHaveCount(0);
     await page.keyboard.press('Escape');
+    await revealContextControl(page, 'Add resource');
     await page
       .getByRole('button', { name: 'Add resource', exact: true })
       .click();
