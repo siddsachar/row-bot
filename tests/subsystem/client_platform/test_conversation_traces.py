@@ -728,11 +728,23 @@ def test_a_step_says_it_scripts_a_mac_app_and_never_the_command() -> None:
 ])
 def test_a_search_of_one_source_reads_as_that_sources_search(args, shown):
     """Tools audit WP3: one web_search replaced four; its step still says "Searched Wikipedia" where it did."""
+    assert _shown_as("web_search", args) == shown
+
+
+@pytest.mark.parametrize(("args", "shown"), [
+    ({"category": "docs", "query": "connect Telegram"}, "row_bot_docs"),
+    ({"category": "health"}, "row_bot_status"),
+])
+def test_reading_the_guides_reads_as_the_guides_not_a_status_check(args, shown):
+    """Tools audit WP3: row_bot_status 'docs' replaced row_bot_docs; the step says "Read the guides"."""
+    assert _shown_as("row_bot_status", args) == shown
+
+
+def _shown_as(name: str, args: dict) -> str:
     rows = project_assistant_row_traces([
         {"row": {"id": "assistant:checkpoint:s", "message_id": "s", "role": "assistant", "blocks": []},
-         "tool_calls": [{"id": "call-s", "name": "web_search", "args": args}]},
+         "tool_calls": [{"id": "call-s", "name": name, "args": args}]},
         {"row": {"id": "tool:checkpoint:s", "message_id": "s-result", "role": "tool",
                  "tool_call_id": "call-s", "blocks": [{"type": "text", "text": "[1] Result"}]}},
     ])
-
-    assert rows[0]["traces"][0]["items"][0]["canonical_name"] == shown
+    return rows[0]["traces"][0]["items"][0]["canonical_name"]

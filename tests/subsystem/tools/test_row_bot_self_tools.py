@@ -1,4 +1,4 @@
-"""Row-Bot's guides tool, what needs attention, and its fix (self system, WP5 and WP8)."""
+"""Row-Bot's guides (row_bot_status 'docs'), what needs attention, and its fix (self system, WP5 and WP8)."""
 from __future__ import annotations
 
 import re
@@ -7,8 +7,15 @@ import pytest
 
 from row_bot import guides
 from row_bot.tools import row_bot_status_tool as status
+from tests.subsystem.agents.test_default_tool_budget import plain_chat  # noqa: F401 -- shared harness
 
 pytestmark = pytest.mark.subsystem
+
+
+def _docs(**arguments) -> str:
+    """The guides, as the model reaches them: row_bot_status with category 'docs'."""
+    tool = next(tool for tool in status.RowBotStatusTool().as_langchain_tools() if tool.name == "row_bot_status")
+    return tool.invoke({"category": "docs", **arguments})
 
 SYSTEM = """---
 title: "Settings: System"
@@ -31,7 +38,7 @@ def docs(tmp_path, monkeypatch):
 
 
 def test_the_guides_tool_answers_a_how_to_with_steps_and_a_citation(docs):
-    answer = status._row_bot_docs(query="how do I turn off install stats")
+    answer = _docs(query="how do I turn off install stats")
 
     assert answer.startswith("### Settings: System › Privacy\nCite: [Settings: System › Privacy]"
                              "(/docs/settings/system#privacy)\n\n1. Open **Settings › System**.")
@@ -39,21 +46,41 @@ def test_the_guides_tool_answers_a_how_to_with_steps_and_a_citation(docs):
 
 
 def test_the_guides_tool_reads_a_section_whole_and_says_what_it_cant_find(docs):
-    assert "2. Turn off **Share install stats**." in status._row_bot_docs(page="/docs/settings/system#privacy")
-    assert status._row_bot_docs(page="/docs/settings/nowhere") == "No guide at /docs/settings/nowhere. Search with a query instead."
-    assert "No guide covers 'zebra quantum'" in status._row_bot_docs(query="zebra quantum")
+    assert "2. Turn off **Share install stats**." in _docs(page="/docs/settings/system#privacy")
+    assert _docs(page="/docs/settings/nowhere") == "No guide at /docs/settings/nowhere. Search with a query instead."
+    assert "No guide covers 'zebra quantum'" in _docs(query="zebra quantum")
 
 
 def test_the_guides_tool_says_so_when_an_install_has_no_guides(tmp_path, monkeypatch):
     monkeypatch.setattr(guides, "guides_dir", lambda: tmp_path / "missing")
 
-    assert "This install has no guides" in status._row_bot_docs(query="install stats")
+    assert "This install has no guides" in _docs(query="install stats")
 
 
 def test_the_self_tools_come_in_one_group():
     names = [tool.name for tool in status.RowBotStatusTool().as_langchain_tools()]
 
-    assert names[:4] == ["row_bot_status", "row_bot_docs", "row_bot_update_setting", "row_bot_fix"]
+    assert names[:3] == ["row_bot_status", "row_bot_update_setting", "row_bot_fix"]
+
+
+def test_the_old_guides_name_still_searches_the_guides(docs, plain_chat):  # noqa: F811
+    """Tools audit WP3: row_bot_docs became row_bot_status 'docs'; a model that calls the old name gets the guides."""
+    from langchain_core.messages import AIMessage
+    from langgraph.graph import END, START, MessagesState, StateGraph
+
+    call = {"id": "call-0", "name": "row_bot_docs", "args": {"query": "how do I turn off install stats"},
+            "type": "tool_call"}
+
+    def run(graph, _on_demand):
+        flow = StateGraph(MessagesState)
+        flow.add_node("tools", graph.tools)
+        flow.add_edge(START, "tools")
+        flow.add_edge("tools", END)
+        return flow.compile().invoke({"messages": [AIMessage(content="", tool_calls=[call], id="ai-0")]})
+
+    reply = str(plain_chat.run(run)["messages"][-1].content)
+
+    assert "Cite: [Settings: System › Privacy](/docs/settings/system#privacy)" in reply
 
 
 def _problems(monkeypatch, *, attention=(), checks=(), diagnosed=None):

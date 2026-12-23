@@ -1,7 +1,8 @@
 """Row-Bot's self tools: what it is now, its own guides, its settings and what needs attention.
 
-- ``row_bot_status`` reads live state one area at a time (no approval: it changes nothing).
-- ``row_bot_docs`` searches Row-Bot's own guides, shipped with this version and read offline (``row_bot.guides``).
+- ``row_bot_status`` reads live state one area at a time (no approval: it changes nothing), and its ``docs`` area
+  searches Row-Bot's own guides, shipped with this version and read offline (``row_bot.guides``). It was
+  ``row_bot_docs`` before tools audit WP3; that name still runs it.
 - ``row_bot_update_setting`` changes one of the settings in ``row_bot.self_settings``: checked first, approved
   by the chat's approval level, undoable.
 - ``row_bot_fix`` checks again or hands the person a problem's fix (``row_bot.self_health``).
@@ -280,6 +281,18 @@ def _query_memory() -> str:
         entities = count_entities()
         relations = count_relations()
         lines = ["**Knowledge Graph**", f"- Entities: {entities}", f"- Relations: {relations}"]
+        try:
+            from row_bot import wiki_vault
+
+            vault = wiki_vault.get_vault_stats()
+            if vault.get("enabled"):
+                # Rebuilt from Settings › Knowledge (D7: the agent has no rebuild tool).
+                lines.append(f"- Wiki vault: {vault['articles']} articles, {vault['conversations']} exported "
+                             f"conversations, at {vault['vault_path']} (rebuilt from Settings › Knowledge)")
+            else:
+                lines.append("- Wiki vault: off (Settings › Knowledge)")
+        except Exception:
+            pass
         try:
             from row_bot.dream_cycle import get_dream_status
             summary = get_dream_status().get("last_summary")
@@ -1378,7 +1391,7 @@ def _query_features() -> str:
     for page in pages:
         if page.group not in {"", "reference"}:  # The guides' home page; generated reference tables.
             groups.setdefault(page.group, []).append(page)
-    lines = ["**Row-Bot features** (by area, from its guides for this version; row_bot_docs reads any of them)"]
+    lines = ["**Row-Bot features** (by area, from its guides for this version; row_bot_status 'docs' reads any of them)"]
     for group, items in groups.items():
         index = next((page for page in items if page.route.rstrip("/") == f"{guides.GUIDES_ROOT}/{group}"), None)
         head = index.title if index else group.replace("-", " ").title()
@@ -1456,9 +1469,11 @@ _QUERY_HANDLERS = {
 class _StatusQueryInput(BaseModel):
     # Offered straight from the handlers, so the schema and what answers cannot drift apart.
     # What each category reports is in row_bot_status_guide.
-    category: Literal[tuple(_QUERY_HANDLERS)] = Field(  # type: ignore[valid-type]
-        description="'overview' summarises every area."
+    category: Literal[("docs", *_QUERY_HANDLERS)] = Field(  # type: ignore[valid-type]
+        description="'docs': guides; 'overview': every area."
     )
+    query: str = Field(default="", description="docs: in the person's words.")
+    page: str = Field(default="", description="docs: a guide link from a result, read whole.")
 
 
 def _query_storage() -> str:
@@ -1563,9 +1578,11 @@ def _query_usage() -> str:
     return "\n".join(lines)
 
 
-def _row_bot_status(category: str) -> str:
-    """Query Row-Bot's current status and configuration."""
+def _row_bot_status(category: str, query: str = "", page: str = "") -> str:
+    """Query Row-Bot's current status and configuration, or its guides ('docs')."""
     category = category.strip().lower()
+    if category == "docs":
+        return _row_bot_docs(query, page)
     handler = _QUERY_HANDLERS.get(category)
     if handler is None:
         available = ", ".join(sorted(_QUERY_HANDLERS.keys()))
@@ -1586,11 +1603,6 @@ def _update_setting(setting: str, value: str) -> str:
     from row_bot.self_settings import change
 
     return change(setting, value)
-
-
-class _DocsInput(BaseModel):
-    query: str = Field(default="", description="In the person's words.")
-    page: str = Field(default="", description="A guide link from a result (/docs/...#section), read whole.")
 
 
 _SECTION_CHARS = 1_500
@@ -1614,8 +1626,8 @@ def _row_bot_docs(query: str = "", page: str = "") -> str:
     except guides.GuidesUnavailable as exc:
         return str(exc)
     if not sections:
-        return (f"No guide covers '{query}'. For live state use row_bot_status; otherwise say the guides don't "
-                "cover it rather than guessing.")
+        return (f"No guide covers '{query}'. For live state use another row_bot_status category; otherwise say the "
+                "guides don't cover it rather than guessing.")
     parts = []
     for section in sections:
         text = section.text if len(section.text) <= _SECTION_CHARS else (
@@ -1881,19 +1893,12 @@ class RowBotStatusTool(BaseTool):
                 func=_row_bot_status,
                 name="row_bot_status",
                 description=(
-                    "Row-Bot's live state by area: version, model, providers, tools, skills, settings it can "
-                    "change ('settings'), what needs attention ('health')…"
+                    # Each guide result says to cite it and link each setting, as the self-knowledge block does.
+                    "How to do something in Row-Bot, what a feature or setting does, or where it is: 'docs' with "
+                    "the person's words. Live state by area: version, model, providers, tools, skills, settings "
+                    "it can change ('settings'), what needs attention ('health')…"
                 ),
                 args_schema=_StatusQueryInput,
-            ),
-            StructuredTool.from_function(
-                func=_row_bot_docs,
-                name="row_bot_docs",
-                description=(
-                    "Search Row-Bot's own guides, offline: how to do something in Row-Bot, what a feature or "
-                    "setting does, or where it is. Cite the guide and link each setting."
-                ),
-                args_schema=_DocsInput,
             ),
             StructuredTool.from_function(
                 func=_update_setting,

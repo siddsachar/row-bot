@@ -140,6 +140,8 @@ const EXACT: Record<string, Verb> = {
     'Checking Row-Bot status',
     Cpu,
   ),
+  // row_bot_status 'docs' (the server names it so), and the guides tool before it.
+  row_bot_docs: verb('Read the guides', 'Reading the guides', BookOpen),
   row_bot_update_setting: verb('Changed a setting', 'Changing a setting', Cpu),
   row_bot_apply_proposal: verb(
     'Applied a proposed change',

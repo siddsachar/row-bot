@@ -283,15 +283,18 @@ def test_wiki_tool_contract_and_removed_search_tool(wiki_stack: dict[str, Any]) 
     langchain_tools = tool.as_langchain_tools()
     names = {t.name for t in langchain_tools}
 
-    assert names == {"wiki_read", "wiki_rebuild", "wiki_stats", "wiki_export_conversation"}
+    # Rebuilding the vault and its numbers are in Settings › Knowledge and row_bot_status 'memory' (D7).
+    assert names == {"wiki_read", "wiki_export_conversation"}
     assert "wiki_search" not in names
     assert "Found" in tool.execute("WikiToolBob")
 
     read_tool = next(t for t in langchain_tools if t.name == "wiki_read")
     assert "# WikiToolBob" in read_tool.invoke({"subject": "WikiToolBob"})
 
-    stats_tool = next(t for t in langchain_tools if t.name == "wiki_stats")
-    assert "Wiki Vault Status" in stats_tool.invoke({})
+    from row_bot.tools.row_bot_status_tool import _row_bot_status
+
+    assert "- Wiki vault: " in _row_bot_status("memory") and "(rebuilt from Settings › Knowledge)" in \
+        _row_bot_status("memory")
 
 
 def test_knowledge_editability_and_hybrid_search(wiki_stack: dict[str, Any]) -> None:

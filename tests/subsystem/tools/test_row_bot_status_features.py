@@ -23,7 +23,7 @@ def test_features_come_from_the_guides_by_area(tmp_path, monkeypatch):
     text = status._row_bot_status("features")
 
     assert text.splitlines() == [
-        "**Row-Bot features** (by area, from its guides for this version; row_bot_docs reads any of them)",
+        "**Row-Bot features** (by area, from its guides for this version; row_bot_status 'docs' reads any of them)",
         "- Chat: Talk to Row-Bot and let it use tools. Guides: Pages And Questions.",
     ]
 
@@ -43,7 +43,7 @@ def test_every_chat_gets_a_short_self_description_that_points_to_the_guides(tmp_
     monkeypatch.setattr("row_bot.identity.is_self_improvement_enabled", lambda: False)
     block = self_knowledge.build_static_self_knowledge_block()
 
-    assert "search your guides with\nrow_bot_docs" in block and "use row_bot_status" in block
+    assert "search your guides with\nrow_bot_status 'docs'" in block and "use its other areas" in block
     # No feature list and no fixed folder path: the configured workspace may be anywhere.
     assert "Core capabilities:" not in block
     assert "~/Documents" not in block

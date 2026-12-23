@@ -344,7 +344,8 @@ def _identifier(
     return clean
 
 
-# A web_search of one source reads as that source's search did ("Searched Wikipedia", tools audit WP3).
+# A web_search of one source reads as that source's search did ("Searched Wikipedia"), and row_bot_status 'docs'
+# as the guides tool it replaced ("Read the guides", tools audit WP3).
 _SEARCH_SOURCES = {"wikipedia": "wikipedia", "arxiv": "arxiv", "youtube": "youtube_search"}
 
 
@@ -354,6 +355,8 @@ def canonical_tool_name(name: Any, args: Any = None) -> str:
     clean = _clean_text(name, MAX_TOOL_NAME_CHARS, fallback="tool")
     if clean == "web_search" and isinstance(args, Mapping):
         return _SEARCH_SOURCES.get(str(args.get("source") or ""), clean)
+    if clean == "row_bot_status" and isinstance(args, Mapping) and args.get("category") == "docs":
+        return "row_bot_docs"
     if clean.startswith("browser_"):
         return clean.replace("browser_", "Browser ").replace("_", " ").title()
     if clean in {"computer", "computer_use"}:  # computer_use: the tool's name before 5.3

@@ -32,14 +32,6 @@ class _ReadArticleInput(BaseModel):
     )
 
 
-class _RebuildVaultInput(BaseModel):
-    pass
-
-
-class _VaultStatsInput(BaseModel):
-    pass
-
-
 class _ExportConversationInput(BaseModel):
     title: str = Field(
         default="",
@@ -85,40 +77,6 @@ def _read_article(subject: str) -> str:
 
     # A very long article keeps its head and tail here; the rest stays readable by handle.
     return bounded(content, tool_name="wiki_read", max_chars=_ARTICLE_CHARS)
-
-
-def _rebuild_vault() -> str:
-    """Trigger a full vault rebuild — re-exports all entities."""
-    import row_bot.wiki_vault as wiki_vault
-
-    if not wiki_vault.is_enabled():
-        return "Wiki vault is not enabled. Enable it in Settings › Memory › Wiki Vault."
-
-    stats = wiki_vault.rebuild_vault()
-    return (
-        f"Wiki vault rebuilt successfully.\n"
-        f"Total entities: {stats['total']}\n"
-        f"Full articles: {stats['exported']}\n"
-        f"Sparse (in index): {stats['sparse']}\n"
-        f"Entity types: {stats['types']}"
-    )
-
-
-def _vault_stats() -> str:
-    """Report wiki vault statistics."""
-    import row_bot.wiki_vault as wiki_vault
-
-    stats = wiki_vault.get_vault_stats()
-    if not stats.get("enabled"):
-        return "Wiki vault is not enabled. Enable it in Settings › Memory › Wiki Vault."
-
-    return (
-        f"Wiki Vault Status:\n"
-        f"  Vault path: {stats['vault_path']}\n"
-        f"  Wiki articles: {stats['articles']}\n"
-        f"  Exported conversations: {stats['conversations']}\n"
-        f"  Enabled: {stats['enabled']}"
-    )
 
 
 def _export_conversation(title: str = "") -> str:
@@ -198,7 +156,7 @@ class WikiTool(BaseTool):
         return (
             "Search and read the Obsidian-compatible wiki vault — an exported "
             "knowledge base of all memories and documents as inter-linked "
-            "markdown files. Rebuild the vault or export conversations."
+            "markdown files. Read an article or export a conversation."
         )
 
     @property
@@ -220,25 +178,6 @@ class WikiTool(BaseTool):
                     "description, and connections."
                 ),
                 args_schema=_ReadArticleInput,
-            ),
-            StructuredTool.from_function(
-                func=_rebuild_vault,
-                name="wiki_rebuild",
-                description=(
-                    "Rebuild the entire wiki vault from scratch — re-exports "
-                    "all entities as markdown files and regenerates all indexes. "
-                    "Use when the user asks to refresh or rebuild their wiki."
-                ),
-                args_schema=_RebuildVaultInput,
-            ),
-            StructuredTool.from_function(
-                func=_vault_stats,
-                name="wiki_stats",
-                description=(
-                    "Get statistics about the wiki vault: number of articles, "
-                    "conversations exported, vault path, and enabled status."
-                ),
-                args_schema=_VaultStatsInput,
             ),
             StructuredTool.from_function(
                 func=_export_conversation,
