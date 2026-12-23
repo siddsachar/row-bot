@@ -77,6 +77,7 @@ def test_f_r04_user_transition_wins_delayed_verifier(tmp_path, reload_for_data_d
     def verifier(_goal, _context):
         getattr(goals, action)("fixture-goal")
         return {"verdict": "complete", "reason": "stale completion"}
+    goals.update_goal_progress(thread_id="fixture-goal", status="completed", progress="Says it's done.")
     result = goals.after_turn(thread_id="fixture-goal", turn_id="turn-a", verifier=verifier)
     assert not result.should_continue
     assert goals.get_goal(goal["id"])["status"] == expected

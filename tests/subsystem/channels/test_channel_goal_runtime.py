@@ -33,17 +33,17 @@ def test_channel_goal_start_runs_initial_turn_and_continuation(tmp_path, monkeyp
     assert kept.prompt.startswith("[Goal mode started]")
     assert goals.get_current_goal(other)["status"] == "active"
 
-    verdicts = [
-        {"verdict": "continue", "reason": "needs another channel turn"},
-        {"verdict": "complete", "reason": "channel evidence is enough"},
-    ]
-    monkeypatch.setattr(goals, "_verify_goal", lambda *_args, **_kw: verdicts.pop(0))
+    # The second turn says it's done with goal_update; the verifier then agrees (5.6 K2).
+    monkeypatch.setattr(goals, "_verify_goal",
+                        lambda *_args, **_kw: {"verdict": "complete", "reason": "channel evidence is enough"})
 
     prompts: list[str] = []
     sent: list[str] = []
 
     def _run_turn(prompt: str, _config: dict):
         prompts.append(prompt)
+        if len(prompts) == 2:
+            goals.update_goal_progress(thread_id=thread_id, status="completed", progress="Parity is done.")
         return f"answer {len(prompts)}", None, [], []
 
     result = runtime.run_channel_goal_sync(
@@ -159,16 +159,14 @@ def test_channel_goal_approval_grant_resumes_and_continues(tmp_path, monkeypatch
     ) is True
     assert goals.get_current_goal(thread_id)["status"] == "active"
 
-    verdicts = [
-        {"verdict": "continue", "reason": "approval was granted"},
-        {"verdict": "complete", "reason": "finished after approval"},
-    ]
-    monkeypatch.setattr(goals, "_verify_goal", lambda *_args, **_kw: verdicts.pop(0))
+    monkeypatch.setattr(goals, "_verify_goal",
+                        lambda *_args, **_kw: {"verdict": "complete", "reason": "finished after approval"})
     sent: list[str] = []
     prompts: list[str] = []
 
     def _run_turn(prompt: str, _config: dict):
         prompts.append(prompt)
+        goals.update_goal_progress(thread_id=thread_id, status="completed", progress="Finished after approval.")
         return f"continued {len(prompts)}", None, [], []
 
     result = runtime.continue_channel_goal_after_turn_sync(

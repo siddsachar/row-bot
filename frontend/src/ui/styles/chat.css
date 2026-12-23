@@ -4984,6 +4984,10 @@ button.attachment-tile-face:hover {
 .keep-going[data-state='paused'] .keep-going-mark {
   color: var(--text-muted);
 }
+/* The state word never truncates; the time and tokens beside it give way. */
+.keep-going-summary .status-indicator {
+  flex: none;
+}
 .keep-going-meta {
   min-width: 0;
   overflow: hidden;

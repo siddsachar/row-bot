@@ -4796,6 +4796,9 @@ export default function Conversation({
               ready={contextReady && shellSettled}
               onStopTurn={() => void action('conversation.stop')}
               onLive={setKeepGoingLive}
+              resting={waits.waits.some(
+                (wait) => wait.conversation_id === id && wait.kind !== 'watch',
+              )}
               io={{
                 load: (conversation, signal) =>
                   controller.goals(conversation, '', undefined, signal),

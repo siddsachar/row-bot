@@ -462,6 +462,8 @@
     "migration_changed": 409,
     "migration_command_conflict": 409,
     "migration_confirmation_required": 409,
+    "migration_key_backup_missing": 409,
+    "migration_key_restore_failed": 503,
     "migration_path_escaped": 403,
     "migration_plan_missing": 404,
     "migration_plan_too_large": 413,

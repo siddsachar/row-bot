@@ -375,6 +375,11 @@ _COLUMN_DEFINITIONS: dict[str, dict[str, str]] = {
         "check_approval": "TEXT DEFAULT ''",
         "check_state": "TEXT DEFAULT ''",
         "check_result_json": "TEXT DEFAULT ''",
+        # Keep going (5.6 K2): Row-Bot said it's done without a check, so the verifier judges once when the
+        # turn ends; and what the goal had recorded (progress, evidence, blockers) at its last step, so a step
+        # that recorded nothing new counts as no progress without a model call.
+        "done_claimed": "INTEGER DEFAULT 0",
+        "progress_mark": "TEXT DEFAULT ''",
     },
     "agent_orchestrations": {
         "id": "TEXT PRIMARY KEY",
