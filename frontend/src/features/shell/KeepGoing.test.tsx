@@ -1,0 +1,413 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, expect, it, vi } from 'vitest';
+import type { GoalPage, GoalSummary } from '../../api/types';
+import { setServerUtcOffset } from '../../ui/format';
+import KeepGoingRow, {
+  doneWhen,
+  keepGoingState,
+  keepGoingUsage,
+  resetKeepGoing,
+  type KeepGoingIO,
+} from './KeepGoing';
+
+afterEach(() => {
+  window.localStorage.clear();
+  resetKeepGoing('conversation-a');
+  resetKeepGoing('conversation-opening');
+});
+
+const goal: GoalSummary = {
+  id: 'goal-1',
+  scope: 'conversation',
+  conversation_id: 'conversation-a',
+  objective: 'Make the tests pass',
+  status: 'active',
+  revision: 'goal-r1',
+  turns_used: 3,
+  token_budget: 0,
+  tokens_used: 0,
+  started_at: '',
+  last_progress: 'Fixed the parser',
+  last_reason: 'One test still fails.',
+  evidence: [],
+  blockers: [],
+  active_profile_id: '',
+  done_means: 'Done when every test in tests/ passes',
+  check: null,
+};
+
+function page(
+  items: GoalSummary[] = [goal],
+  spend: GoalPage['spend'] = null,
+): GoalPage {
+  return {
+    schema_version: 1,
+    scope: 'conversation',
+    conversation_id: 'conversation-a',
+    revision: 'page-r1',
+    current_goal_id: items[0]?.id ?? null,
+    current_revision: items[0]?.revision ?? 'none',
+    items,
+    total: items.length,
+    next_cursor: null,
+    check_place: {
+      available: true,
+      runs_in: "Row-Bot's workspace",
+      suggestions: [],
+    },
+    spend,
+  };
+}
+
+function io(first: GoalPage = page()) {
+  const pages = [first];
+  const api = {
+    load: vi.fn(async () => pages.at(-1)!),
+    review: vi.fn(async (_conversation: string, payload) => ({
+      ...payload,
+      schema_version: 1 as const,
+      action_digest: 'digest',
+      disclosures: [],
+      review_id: 'review-1',
+    })),
+    execute: vi.fn(async (_conversation: string, command) => ({
+      command_id: command.command_id,
+      status: 'completed' as const,
+    })),
+    push: (next: GoalPage) => pages.push(next),
+  };
+  return api as KeepGoingIO & typeof api;
+}
+
+function show(
+  api: KeepGoingIO,
+  {
+    running = false,
+    activity = 'a',
+    onStopTurn = vi.fn(),
+    onLive = vi.fn(),
+    now,
+  }: {
+    running?: boolean;
+    activity?: string;
+    onStopTurn?: () => void;
+    onLive?: (live: boolean) => void;
+    now?: Date;
+  } = {},
+) {
+  const element = (next: { running: boolean; activity: string }) => (
+    <KeepGoingRow
+      conversationId="conversation-a"
+      activity={next.activity}
+      running={next.running}
+      ready
+      io={api}
+      onStopTurn={onStopTurn}
+      onLive={onLive}
+      now={now}
+    />
+  );
+  const view = render(element({ running, activity }));
+  return {
+    ...view,
+    update: (next: { running: boolean; activity: string }) =>
+      view.rerender(element(next)),
+  };
+}
+
+function checked(
+  state: NonNullable<GoalSummary['check']>['state'],
+  extra: Partial<GoalSummary> = {},
+): GoalSummary {
+  return {
+    ...goal,
+    check: {
+      command: 'npm test',
+      runs_in: "Row-Bot's workspace",
+      state,
+      result:
+        state === 'passed' || state === 'failed' || state === 'error'
+          ? {
+              exit_code: state === 'passed' ? 0 : state === 'failed' ? 1 : null,
+              started_at: '2026-11-15T14:02:00',
+              finished_at: '2026-11-15T14:05:00',
+              duration_seconds: 180,
+              output_tail:
+                state === 'failed' ? 'FAIL tests/parser.test.ts' : '',
+            }
+          : null,
+    },
+    ...extra,
+  };
+}
+
+it('names what a run is doing, and pulses only while a turn runs (B123)', () => {
+  expect(keepGoingState(goal, true)).toMatchObject({
+    label: 'Keeping going',
+    pulse: true,
+  });
+  expect(keepGoingState(goal, false).pulse).toBeFalsy();
+  expect(keepGoingState({ status: 'waiting_approval' }, false).label).toBe(
+    'Waiting for your approval',
+  );
+  expect(keepGoingState({ status: 'blocked' }, false).label).toBe('Needs you');
+  expect(keepGoingState({ status: 'paused' }, false).label).toBe('Handed back');
+});
+
+it('shows time, tokens and what it costs: free here, a plan, or about a price', () => {
+  const now = new Date('2026-12-22T15:42:00');
+  const running = {
+    ...goal,
+    started_at: '2026-12-22T15:00:00',
+    tokens_used: 180_000,
+  };
+  expect(
+    keepGoingUsage(running, { billing: 'paid', cost_usd: 1.2 }, now),
+  ).toEqual(['42 min', '180K tokens', 'about $1.20']);
+  expect(
+    keepGoingUsage(running, { billing: 'local', cost_usd: null }, now),
+  ).toEqual(['42 min', '180K tokens', 'On this computer · free']);
+  expect(
+    keepGoingUsage(running, { billing: 'plan', cost_usd: null }, now),
+  ).toEqual(['42 min', '180K tokens', "uses your plan's allowance"]);
+  // No price known: tokens only, never a made-up cost.
+  expect(
+    keepGoingUsage(running, { billing: 'paid', cost_usd: null }, now),
+  ).toEqual(['42 min', '180K tokens']);
+  expect(
+    keepGoingUsage(running, { billing: 'paid', cost_usd: 0.004 }, now),
+  ).toEqual(['42 min', '180K tokens', 'under $0.01']);
+  // Handed back, it isn't running: its tokens still show.
+  expect(
+    keepGoingUsage(
+      { ...running, status: 'completed', tokens_used: 950 },
+      null,
+      now,
+    ),
+  ).toEqual(['950 tokens']);
+  // M11: started a minute ago on a server eight hours behind is a minute old.
+  const minuteOld = new Date('2026-11-16T17:03:00Z');
+  setServerUtcOffset(-480);
+  try {
+    expect(
+      keepGoingUsage(
+        {
+          ...running,
+          tokens_used: 0,
+          started_at: '2026-11-16T09:01:58.325300',
+        },
+        null,
+        minuteOld,
+      ),
+    ).toEqual(['1 min']);
+  } finally {
+    setServerUtcOffset(null);
+  }
+});
+
+it('reads "Done when" whether or not Row-Bot wrote the words', () => {
+  expect(doneWhen('Done when every test passes')).toBe(
+    'Done when every test passes',
+  );
+  expect(doneWhen('every test passes')).toBe('Done when: every test passes');
+  expect(doneWhen('  ')).toBe('');
+});
+
+it('shows one row while a run goes on, and nothing without one', async () => {
+  const onLive = vi.fn();
+  show(io(page([], null)), { onLive });
+  await waitFor(() => expect(onLive).toHaveBeenLastCalledWith(false));
+  expect(screen.queryByRole('region', { name: 'Keep going' })).toBeNull();
+  // A stopped run leaves no row.
+  resetKeepGoing('conversation-a');
+  show(io(page([{ ...goal, status: 'cleared' }])));
+  await waitFor(() =>
+    expect(screen.queryByRole('region', { name: 'Keep going' })).toBeNull(),
+  );
+});
+
+it('shows a finished run as Done with why, until the person closes it', async () => {
+  const onLive = vi.fn();
+  const done = {
+    ...goal,
+    status: 'completed' as const,
+    last_reason: 'All 12 tests pass.',
+    finished_at: new Date(Date.now() - 60 * 60_000).toISOString(),
+  };
+  const first = show(io(page([done], { billing: 'local', cost_usd: null })), {
+    onLive,
+  });
+  const row = await screen.findByRole('region', { name: 'Keep going' });
+  expect(row).toHaveTextContent('Done');
+  expect(row).toHaveTextContent('On this computer · free');
+  expect(row).toHaveTextContent('All 12 tests pass.');
+  // Done is not a run going on: the ∞ comes back and nothing can be stopped.
+  expect(onLive).toHaveBeenLastCalledWith(false);
+  expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: /Done/ }));
+  expect(screen.queryByRole('button', { name: 'Change Done when' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+  expect(screen.queryByRole('region', { name: 'Keep going' })).toBeNull();
+  // Closed stays closed when the chat opens again.
+  first.unmount();
+  resetKeepGoing('conversation-a');
+  const again = show(io(page([done])));
+  await waitFor(() =>
+    expect(screen.queryByRole('region', { name: 'Keep going' })).toBeNull(),
+  );
+  // A run done days ago shows no row either.
+  again.unmount();
+  window.localStorage.clear();
+  resetKeepGoing('conversation-a');
+  show(
+    io(
+      page([
+        {
+          ...done,
+          id: 'goal-old',
+          finished_at: new Date(
+            Date.now() - 4 * 24 * 60 * 60_000,
+          ).toISOString(),
+        },
+      ]),
+    ),
+  );
+  await waitFor(() =>
+    expect(screen.queryByRole('region', { name: 'Keep going' })).toBeNull(),
+  );
+});
+
+it('says how long, how many tokens and the cost on its row', async () => {
+  const onLive = vi.fn();
+  show(
+    io(
+      page(
+        [{ ...goal, started_at: '2026-12-22T15:00:00', tokens_used: 180_000 }],
+        { billing: 'paid', cost_usd: 1.2 },
+      ),
+    ),
+    { now: new Date('2026-12-22T15:42:00'), onLive, running: true },
+  );
+  const row = await screen.findByRole('region', { name: 'Keep going' });
+  expect(row).toHaveTextContent('Keeping going');
+  expect(row).toHaveTextContent('42 min · 180K tokens · about $1.20');
+  expect(onLive).toHaveBeenLastCalledWith(true);
+});
+
+it('Stop ends the run and the turn it is running, without a dialog', async () => {
+  const api = io();
+  const onStopTurn = vi.fn();
+  show(api, { running: true, onStopTurn });
+  fireEvent.click(await screen.findByRole('button', { name: 'Stop' }));
+  expect(onStopTurn).toHaveBeenCalledOnce();
+  await waitFor(() => expect(api.execute).toHaveBeenCalledOnce());
+  expect(api.review).toHaveBeenCalledWith(
+    'conversation-a',
+    expect.objectContaining({ operation: 'clear' }),
+  );
+  expect(screen.queryByRole('dialog')).toBeNull();
+});
+
+it('says why it handed back, and Keep going wakes it', async () => {
+  const api = io(
+    page([
+      {
+        ...goal,
+        status: 'paused',
+        last_reason: 'Now keeps going until done; no turn or time limit.',
+      },
+    ]),
+  );
+  show(api);
+  expect(await screen.findByText('Handed back')).toBeVisible();
+  expect(
+    screen.getByText('Now keeps going until done; no turn or time limit.'),
+  ).toBeVisible();
+  api.push(page([{ ...goal, revision: 'goal-r2' }]));
+  fireEvent.click(screen.getByRole('button', { name: 'Keep going' }));
+  await waitFor(() =>
+    expect(api.review).toHaveBeenCalledWith(
+      'conversation-a',
+      expect.objectContaining({ operation: 'resume' }),
+    ),
+  );
+  expect(await screen.findByText('Keeping going')).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Keep going' })).toBeNull();
+});
+
+it('opens to Done when, which the person can change', async () => {
+  const user = userEvent.setup();
+  const api = io();
+  show(api);
+  await user.click(
+    await screen.findByRole('button', { name: /Keeping going/ }),
+  );
+  expect(
+    screen.getByText('Done when every test in tests/ passes'),
+  ).toBeVisible();
+  await user.click(screen.getByRole('button', { name: 'Change Done when' }));
+  const field = screen.getByRole('textbox', { name: 'Done when' });
+  expect(field).toHaveFocus();
+  await user.clear(field);
+  await user.type(field, 'the parser tests pass{Enter}');
+  await waitFor(() =>
+    expect(api.review).toHaveBeenCalledWith(
+      'conversation-a',
+      expect.objectContaining({
+        operation: 'edit',
+        done_means: 'the parser tests pass',
+        reason: null,
+      }),
+    ),
+  );
+  await waitFor(() =>
+    expect(screen.queryByRole('textbox', { name: 'Done when' })).toBeNull(),
+  );
+});
+
+it('reads a chat once as it opens, and again when a turn starts or ends', async () => {
+  const api = io(page([]));
+  const element = (activity: string, ready: boolean) => (
+    <KeepGoingRow
+      conversationId="conversation-opening"
+      activity={activity}
+      running={false}
+      ready={ready}
+      io={api}
+    />
+  );
+  vi.useFakeTimers();
+  try {
+    const view = render(element('opening', false));
+    view.rerender(element('idle', false));
+    view.rerender(element('idle', true));
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(api.load).toHaveBeenCalledOnce();
+    view.rerender(element('a turn started', true));
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(api.load).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('shows the check, and opens its output by keyboard, with Copy', async () => {
+  const user = userEvent.setup();
+  show(io(page([checked('failed')])));
+  await user.click(
+    await screen.findByRole('button', { name: /Keeping going/ }),
+  );
+  expect(screen.getByRole('status')).toHaveTextContent(
+    'npm test failed · Row-Bot is fixing it',
+  );
+  const info = screen.getByRole('button', { name: "Show the check's output" });
+  info.focus();
+  await user.keyboard('{Enter}');
+  const output = await screen.findByRole('dialog', {
+    name: "The check's output",
+  });
+  expect(output).toHaveTextContent('FAIL tests/parser.test.ts');
+  expect(output).toHaveTextContent('exit 1');
+  expect(screen.getByRole('button', { name: 'Copy the output' })).toBeVisible();
+});

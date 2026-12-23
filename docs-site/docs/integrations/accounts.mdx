@@ -1,6 +1,6 @@
 ---
 title: "Accounts And Authorisation"
-description: "Connect your GitHub, Google, Outlook and X accounts as apps, set Google up with Google's Quick setup, sign in to Outlook with Row-Bot's app, use several X accounts, and keep scopes, tokens and data flow understandable."
+description: "Connect your GitHub, Google, Outlook and X accounts as apps, set Google up with Google's Quick setup, sign in to Outlook with Row-Bot's app, use several Google or X accounts, and keep scopes, tokens and data flow understandable."
 ---
 
 # Accounts And Authorisation
@@ -18,27 +18,58 @@ Each account is an app in **Settings › Apps**: **GitHub**, **Google**, **Outlo
 5. Back in Row-Bot, **Check** confirms the account works.
 6. Test a read-only action before approving writes, posts, email, calendar, or repository changes.
 
-Each account shows its state (**Connected**, **Not checked yet**, **Needs reconnecting** or **Not connected**) with **Check**, **Reconnect** when a sign-in expired, and **Disconnect**. Disconnecting asks first and removes the sign-in from this computer; it doesn't take away Row-Bot's access at the service. The confirmation links to where you do that: Google's connections page, X's connected apps, or Microsoft's app permissions (My Apps for a work or school account).
+Each account shows its state (**Connected**, **Not checked yet**, **Needs reconnecting** or **Not connected**) with **Check**, **Reconnect** when a sign-in expired, and **Disconnect**. Disconnecting asks first and removes the sign-in from this computer; it doesn't take away Row-Bot's access at the service. The confirmation links to where you do that: Google's connections page, X's connected apps, Microsoft's app permissions (My Apps for a work or school account), or GitHub's authorized apps.
 
 ## GitHub
+
+Since Row-Bot 5.6, **Sign in with GitHub** needs nothing installed and no token to paste:
+
+1. Choose **Sign in with GitHub**, on GitHub's page in **Settings › Apps** or here. Row-Bot shows a short code and GitHub's page, `github.com/login/device`.
+2. Open that page on this device or any other, enter the code and allow Row-Bot. It asks for your repositories (issues, pull requests and code) and to read your organisations, as the GitHub CLI does.
+3. Row-Bot shows who signed in: GitHub's page in Apps reads **Signed in as** your GitHub name. The sign-in stays in your keychain and is the GitHub account Row-Bot uses; a `GITHUB_TOKEN` in Row-Bot's environment still comes first.
+
+**Disconnect** removes the sign-in from this computer; GitHub's own record of Row-Bot stays until you revoke it in GitHub's authorized apps, which the confirmation links to.
+
+The other ways stay under **Use a token or the GitHub CLI instead**:
 
 1. Sign in with the GitHub CLI on this computer (**Sign in with the GitHub CLI**, offered when the CLI is installed), or **Create a token**: a fine-grained token for the repositories Row-Bot should use.
 2. If you made a token, paste it under **GitHub token**. It stays in your keychain.
 3. **Check GitHub** confirms Row-Bot can reach GitHub. Public repositories work without an account; **Use public access only** says so.
 
-GitHub's page also lists GitHub's hosted server and its server on this computer as other ways to connect. Each keeps its own token: the GitHub account's token is never used for a GitHub server connection, or the other way round.
+GitHub's page in Apps also lists GitHub's hosted server, GitHub with your own OAuth app and its server on this computer, folded under **Other ways to connect**. Each keeps its own token: the GitHub account's token is never used for a GitHub server connection, or the other way round.
 
 ## Google
 
-Row-Bot has no Google sign-in of its own. You make a Google client for your own account with Google's **Quick setup**, paste it into Row-Bot, and sign in with it. The account connects **Gmail** and **Google Calendar**. The guide, **How to set up Google**, has three steps:
+Row-Bot has no Google sign-in of its own. You make a Google client for your own account with Google's **Quick setup**, paste it into Row-Bot, and sign in with it. The account connects **Gmail** and **Google Calendar**, and if you choose them, **Drive**, **Docs**, **Sheets** and **Tasks**. Since Row-Bot 5.6 it reaches each of them through Google's own server for it (Google's Workspace MCP servers), which Google requires for AI assistants from 1 February 2027. The guide, **How to set up Google**, has four steps:
 
 1. **Open Quick setup**: Google's page for a client in **Personal mode**, which works only for your own Google account, so Google doesn't need to verify it and shows no "unverified app" warning. Keep the project Google suggests, **Desktop app** and **Use this client for an AI-powered agent**, agree to Google's policy and choose **Continue**. To sign in from another device, choose **Web application** instead and add the redirect URI the guide shows (see [Sign In From Another Device](#sign-in-from-another-device)).
 2. **Paste the client**: copy the **Client ID** and **Client secret** Google shows into Row-Bot and choose **Save**. They stay in your keychain. A client file you already have works too: **Choose file…** beside **Save**.
-3. **Sign in with Google**, then allow Gmail and Calendar in your browser.
+3. **Turn on in Google Cloud**: Google's page that turns on all of Google's servers for Row-Bot in your own project at once. Choose **Enable**. A server that is on gives Row-Bot no access by itself: only your sign-in does.
+4. **Choose what Row-Bot may use** (Gmail and Calendar unless you choose otherwise), then **Sign in with Google** and allow it in your browser.
 
-Once Google is connected, **Gmail access** and **Calendar access** choose what Row-Bot may do: it can search, read and draft email, but sending always asks first; it can see events, and adding, changing, moving or deleting one asks first. An event that invites guests, or emails them a change, is yours to approve even under Auto.
+Once Google is connected, its row names the account you signed in with, and each product (**Gmail**, **Calendar**, **Drive**, **Docs**, **Sheets**, **Tasks**) has its own switch and actions, with **All actions** or a count such as **3 of 5 actions**, and **Choose**. Row-Bot can search, read and draft email; see and add events; search, read and add Drive files; edit Docs and Sheets; and add and finish tasks. Sending, changing, sharing and deleting need approval first, by you or under Auto by its reviewer, unless you chose Hands-off. Sharing a Drive file, moving one to the bin and deleting a task are off until you tick them. An event that invites guests, or emails them a change, is yours to approve even under Auto.
 
-Google lets you untick Gmail or Calendar when you sign in. Row-Bot then uses only what you allowed: the account says, for example, **Gmail only**, with **Allow Calendar too** to sign in again with both.
+When Google's own server wants a step confirmed (sending, sharing, deleting), your yes on Row-Bot's card is that confirmation, for that one step: you're asked once. Where nobody asked you first (under Hands-off, or when Auto's reviewer approved it), Row-Bot asks you on a card of its own. Row-Bot never tells Google to allow anything "always".
+
+Google lets you untick any product when you sign in. Row-Bot then uses only what you allowed: a product left out reads **Off**, with **Turn on**, which opens Google's page to allow it, keeping everything you use. If Google says a product's server is off in your project, its row says so, with **Turn on** for Google's page that turns it on; then choose **Check**.
+
+Google doesn't ask to confirm every step itself: it confirms deleting an event, for example, but not sending an email. Under Hands-off, a step Google doesn't confirm runs without a card, like any other action.
+
+### Several Google Accounts
+
+Under the Google row, **Add another account** opens Google's account chooser: pick the account to add and allow it. The first account is the **default**, and with two or more, **Settings › Apps › Google** lists each account with its status and the products it allows.
+
+- A chat that doesn't say which account to use uses the default, for reading and for sending or changing anything. Name another ("send it from my work account") and Row-Bot uses that one.
+- To read from every account at once, say so ("what's on all my calendars today"): each account's results are labelled with its address. Sending or changing something always uses one account.
+- With several accounts, every approval card names the account, such as **From: work@company.com**, and Proactive's follow-ups and meeting notes name the account they come from.
+- The star on an account's row makes it the default. **Remove** on its row removes only that account. What Row-Bot kept of Google's mail, events, files and tasks is cleared, because Google gives it again when asked. So are the memories Row-Bot saved from that account's data, including any it also knew from another of your accounts, unless you untick **Also delete memories saved from** it. Removing the last account works like **Disconnect**.
+- With one account, nothing changes: the row, the tools and the cards read as before. The default account's sign-in stays where an earlier Row-Bot looks for it, so going back to 5.5 keeps Google working with that account.
+
+### Reconnect Google After Updating To 5.6
+
+A sign-in from before 5.6 keeps working for Gmail and Calendar. If their servers aren't on in your project yet, the first time Row-Bot uses one (or you choose **Check**) its row says so, with **Turn on** for Google's page that turns it on. Google's servers also need a client made with **Quick setup** (one with **Use this client for an AI-powered agent**); an older client in Testing needs replacing with one (step 1).
+
+Each Google product has a daily allowance in your own Google project. If it's used up, Row-Bot says so and nothing is changed; it comes back the next day.
 
 ### Clients In Testing Sign Out After 7 Days
 
@@ -63,11 +94,11 @@ To sign in through an app you register yourself instead, open **Use your own Mic
 5. Paste the **Application (client) ID** from the app's Overview. Add the **Directory (tenant) ID** only to keep sign-in to your own organisation.
 6. Sign in again. A sign-in made with Row-Bot's app needs a new one once you save your own, and an app you saved before keeps being used.
 
-**Outlook mail access** and **Outlook calendar access** choose what Row-Bot may do. Row-Bot can:
+**Outlook mail** and **Outlook calendar** choose what Row-Bot may do. Row-Bot can:
 - search, read, draft, move and flag email;
 - list events, find free times, and create and change events.
 
-Sending, replying, forwarding and deleting email, and creating, changing, cancelling or answering an event, always ask first. An event with attendees sends them its invitation and every change, so it's yours to approve even under Auto.
+Sending, replying, forwarding and deleting email, and creating, changing, cancelling or answering an event, need approval first (on Hands-off, nothing asks first). An event with attendees sends them its invitation and every change, so it's yours to approve even under Auto.
 
 Microsoft's hosted Microsoft 365 server (Work IQ) is listed on Outlook's page as another way to connect. It needs your tenant ID, an administrator's consent and Copilot Credits.
 

@@ -630,6 +630,38 @@ def test_account_snapshot_never_returns_google_credential_paths(tmp_path, monkey
     assert str(private_path) not in json.dumps(result)
 
 
+def test_googles_other_products_have_switches_and_their_risky_actions_start_off(api):
+    """G2: Drive, Docs, Sheets and Tasks come with Google's sign-in, each off until chosen; sharing, the bin and
+    deleting are actions the person ticks themselves. Moving an event (gone in 5.6) is no longer offered."""
+    import row_bot.tools.google_workspace_tool  # noqa: F401 -- registers them, as the app does at start
+    from row_bot.tools import registry
+
+    client, headers, data, _ = api
+    _write(data / "tools_config.json",
+           {"tool_configs": {"calendar": {"selected_operations": ["search_events", "move_calendar_event"]}}})
+    before = client.get(BASE, headers=headers).json()
+    accounts = before["accounts"]
+    assert accounts["calendar"]["operations"] == ["search_events"]
+    assert accounts["google_drive"]["operations"] == ["drive_search_files", "drive_read_file", "drive_create_file"]
+    assert "tasks_delete" not in accounts["google_tasks"]["operations"]
+
+    for field, value in (("google_drive.enabled", True),
+                         ("google_drive.operations", ["drive_search_files", "drive_share_file"])):
+        current = client.get(BASE, headers=headers).json()
+        request = {"settings_revision": current["revision"], "page": "accounts", "field": field, "value": value}
+        response = _execute(client, headers, request, _review(client, headers, request))
+        assert response.status_code == 200, response.text
+    after = response.json()["snapshot"]["accounts"]["google_drive"]
+    assert (after["enabled"], after["operations"]) == (True, ["drive_search_files", "drive_share_file"])
+    assert registry.get_tool("google_drive").get_config("selected_operations") == [
+        "drive_search_files", "drive_share_file"]
+    current = client.get(BASE, headers=headers).json()
+    unknown = client.post(BASE + "/review", headers=headers, json={
+        "settings_revision": current["revision"], "page": "accounts", "field": "calendar.operations",
+        "value": ["move_calendar_event"]})
+    assert unknown.status_code in {400, 409, 422}
+
+
 def test_knowledge_component_analysis_fails_closed_above_bound(tmp_path, monkeypatch):
     from row_bot.application import settings_snapshot
 
@@ -1202,7 +1234,7 @@ def test_computer_use_disclosure_and_check_are_explicit_and_recoverable(
         "value": True,
     }
     review = _review(client, headers, accept)
-    assert "Cua Driver telemetry notice" in review["value_summary"]
+    assert "Cua Driver notice" in review["value_summary"]
     assert not (data / "computer_use_settings.json").exists()
     result = _execute(client, headers, accept, review, str(uuid4()))
     assert result.status_code == 200, result.text

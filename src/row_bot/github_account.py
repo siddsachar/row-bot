@@ -113,9 +113,13 @@ def resolve_github_token(*, include_cli: bool = True, use_cache: bool = True) ->
         if include_cli and other is not None and now - other[0] < _TOKEN_CACHE_TTL_SECONDS and other[1].configured:
             return other[1]  # A saved token comes before the CLI's anyway.
 
+    from row_bot import github_sign_in
+
     env_value = os.environ.get(GITHUB_TOKEN_ENV) or os.environ.get(GH_TOKEN_ENV) or ""
     if env_value:
         token = GitHubToken(env_value, "environment", secret_store.fingerprint(env_value))
+    elif signed_in := github_sign_in.saved_token():  # Sign in with GitHub (GH1): the person's latest choice.
+        token = GitHubToken(signed_in, "github_sign_in", secret_store.fingerprint(signed_in))
     elif saved := api_keys.get_key(GITHUB_TOKEN_ENV):
         token = GitHubToken(saved, "keyring", secret_store.fingerprint(saved))
     elif include_cli and (gh_token := _github_cli_token()):
@@ -258,7 +262,9 @@ def shared_github_status() -> GitHubAccountStatus:
             settings_message=message,
         )
     if token.configured:
-        message = f"GitHub credential found via {token.source.replace('_', ' ')}. Check GitHub to verify access."
+        found = ("Signed in with GitHub" if token.source == "github_sign_in"
+                 else f"GitHub credential found via {token.source.replace('_', ' ')}")
+        message = f"{found}. Check GitHub to verify access."
         return GitHubAccountStatus(
             connected=False,
             source=token.source,
@@ -276,6 +282,23 @@ def shared_github_status() -> GitHubAccountStatus:
         action_label="Connect GitHub",
         settings_message=message,
     )
+
+
+def remember_sign_in(login: str) -> None:
+    """GitHub has just issued the signed-in token and said who it belongs to (Sign in with GitHub): Settings and
+    Apps show it connected, as a check would, without asking GitHub again."""
+    global _last_verified
+    clear_github_caches()
+    token = resolve_github_token(include_cli=False, use_cache=False)
+    if token.source != "github_sign_in":
+        return  # A token from the environment still comes first; its own check says how it is.
+    message = "GitHub API access OK."
+    _last_verified = (_token_key(token), GitHubAccountStatus(
+        connected=True, source=token.source, user=login, message=message, fingerprint=token.fingerprint,
+        state=GITHUB_STATE_CONNECTED, authenticated=True, token_valid=True, last_checked=time.time(),
+        action_label="Connected", settings_message=message))
+    from row_bot.integrations import builtin
+    builtin.changed()
 
 
 def get_passive_github_account_status() -> GitHubAccountStatus:

@@ -72,6 +72,10 @@ const accounts: Accounts = {
   }),
   outlook_mail: item({ account_id: 'outlook_mail' }),
   outlook_calendar: item({ account_id: 'outlook_calendar' }),
+  google_drive: item({ account_id: 'google_drive' }),
+  google_docs: item({ account_id: 'google_docs' }),
+  google_sheets: item({ account_id: 'google_sheets' }),
+  google_tasks: item({ account_id: 'google_tasks' }),
 };
 const github: GitHubAccessSnapshot = {
   schema_version: 1,
@@ -255,25 +259,41 @@ it('shows each account as one row with one status and labelled actions', async (
   expect(controller.githubAccessCommand).not.toHaveBeenCalled();
 });
 
-it('labels Gmail and Calendar access and keeps their actions behind Choose', async () => {
+it('labels Gmail and Calendar by name and keeps their actions behind Choose', async () => {
   page();
-  expect(screen.getByRole('switch', { name: 'Gmail access' })).toBeChecked();
-  expect(
-    screen.getByRole('switch', { name: 'Calendar access' }),
-  ).not.toBeChecked();
+  expect(screen.getByRole('switch', { name: 'Gmail' })).toBeChecked();
+  expect(screen.getByRole('switch', { name: 'Calendar' })).not.toBeChecked();
   expect(screen.getByText('1 of 5 actions')).toBeVisible();
-  expect(screen.getByText('1 of 7 actions')).toBeVisible();
+  expect(screen.getByText('1 of 6 actions')).toBeVisible();
+  // Each row says what asks first, in a few words.
+  expect(
+    screen.getByText('Search, read and draft email. Sending asks you first.'),
+  ).toBeVisible();
+  expect(screen.queryByText(/unless you chose Hands-off/)).toBeNull();
   expect(screen.queryByRole('checkbox', { name: 'Search email' })).toBeNull();
-  fireEvent.click(
-    screen.getByRole('button', { name: 'Choose gmail access actions' }),
-  );
-  const dialog = screen.getByRole('dialog', { name: 'Gmail access: actions' });
+  fireEvent.click(screen.getByRole('button', { name: 'Choose Gmail actions' }));
+  const dialog = screen.getByRole('dialog', { name: 'Gmail: actions' });
   expect(
     within(dialog).getByRole('checkbox', { name: 'Search email' }),
   ).toBeChecked();
   expect(
     within(dialog).getByRole('checkbox', { name: 'Send email' }),
   ).not.toBeChecked();
+});
+
+it('says what Hands-off changes once, under the signed-in Google account', async () => {
+  page({
+    ...accounts,
+    gmail: { ...accounts.gmail, authentication_state: 'connected' },
+  });
+  expect(
+    screen.getAllByText(/On Hands-off, nothing asks first\./),
+  ).toHaveLength(1);
+  expect(
+    screen.getByText(
+      'See and add events. Changing or deleting asks you first.',
+    ),
+  ).toBeVisible();
 });
 
 it('chooses Google’s sign-in file with a file picker and never shows its contents', async () => {
@@ -344,6 +364,41 @@ it('confirms a disconnect before removing the local sign-in', async () => {
       expect.objectContaining({ action: 'disconnect', confirmed: true }),
     ),
   );
+});
+
+it('deletes what Row-Bot kept from Google on disconnect, its memories too unless kept', async () => {
+  const { controller } = page();
+  const disconnect = async () => {
+    fireEvent.click(
+      await within(row('Google')).findByRole('button', {
+        name: 'Disconnect Google',
+      }),
+    );
+    return screen.getByRole('checkbox', {
+      name: 'Also delete memories saved from Google',
+    });
+  };
+  const choice = await disconnect();
+  expect(choice).toBeChecked();
+  fireEvent.click(screen.getByRole('button', { name: 'Remove sign-in' }));
+  await waitFor(() =>
+    expect(controller.accountAuthCommand).toHaveBeenCalledTimes(1),
+  );
+  expect(controller.accountAuthCommand.mock.calls[0][1]).not.toHaveProperty(
+    'keep_memories',
+  );
+
+  // Keeping them is the person's choice each time; the next disconnect deletes them again.
+  fireEvent.click(await disconnect());
+  fireEvent.click(screen.getByRole('button', { name: 'Remove sign-in' }));
+  await waitFor(() =>
+    expect(controller.accountAuthCommand).toHaveBeenCalledTimes(2),
+  );
+  expect(controller.accountAuthCommand.mock.calls[1][1]).toMatchObject({
+    action: 'disconnect',
+    keep_memories: true,
+  });
+  expect(await disconnect()).toBeChecked();
 });
 
 it('reconnects an expired Google sign-in in the browser', async () => {
@@ -562,7 +617,7 @@ it('saves a Google client pasted from Quick setup and never keeps its secret on 
   expect(screen.getByLabelText('Client secret')).toHaveValue('');
 });
 
-it('says which of Gmail and Calendar Google wasn’t allowed, and asks for it again (G1)', async () => {
+it('says which Google products the sign-in left out, and signs in again for one with those allowed (G1, G2)', async () => {
   const { controller } = page({
     ...accounts,
     gmail: { ...accounts.gmail, authentication_state: 'connected' },
@@ -570,24 +625,100 @@ it('says which of Gmail and Calendar Google wasn’t allowed, and asks for it ag
       ...accounts.calendar,
       authentication_state: 'not_authenticated',
     },
+    google_drive: item({
+      account_id: 'google_drive',
+      configured: true,
+      authentication_state: 'not_authenticated',
+    }),
   });
-  expect(
-    await screen.findByText(/Gmail only · Google wasn’t allowed Calendar/),
-  ).toBeVisible();
   // Gmail's access is there to use; Calendar's can't be turned on until Google allows it.
-  expect(screen.getByRole('switch', { name: /Gmail access/ })).toBeVisible();
-  expect(screen.queryByRole('switch', { name: /Calendar access/ })).toBeNull();
+  expect(await screen.findByRole('switch', { name: 'Gmail' })).toBeVisible();
+  expect(screen.queryByRole('switch', { name: 'Calendar' })).toBeNull();
   expect(
-    screen.getByText('Calendar access').closest('.settings-item, li, div'),
-  ).toHaveTextContent('Google wasn’t allowed Calendar');
+    screen.getByText(/^See and add events/).closest('.settings-row'),
+  ).toHaveTextContent('Off · Google asks you once to allow it');
+  // One press: Google's own page asks for Drive, with what is allowed now kept.
   fireEvent.click(
-    await screen.findByRole('button', { name: 'Allow Calendar too' }),
+    await screen.findByRole('button', {
+      name: 'Turn on Drive: Google asks you to allow it',
+    }),
   );
   await waitFor(() =>
     expect(controller.accountAuthCommand).toHaveBeenCalledWith(
       'google',
-      expect.objectContaining({ action: 'start' }),
+      expect.objectContaining({
+        action: 'start',
+        products: ['gmail', 'google_drive'],
+      }),
     ),
+  );
+});
+
+it('signs in to Google for the products chosen, after one link turns on all of Google’s servers (G2)', async () => {
+  const { controller } = page({
+    ...accounts,
+    gmail: { ...accounts.gmail, authentication_state: 'not_authenticated' },
+    calendar: {
+      ...accounts.calendar,
+      authentication_state: 'not_authenticated',
+    },
+  });
+  const products = await screen.findByLabelText('Google products');
+  // Gmail and Calendar unless the person chooses otherwise.
+  expect(
+    within(products).getByRole('checkbox', { name: 'Gmail' }),
+  ).toBeChecked();
+  expect(
+    within(products).getByRole('checkbox', { name: 'Calendar' }),
+  ).toBeChecked();
+  fireEvent.click(within(products).getByRole('checkbox', { name: 'Calendar' }));
+  fireEvent.click(within(products).getByRole('checkbox', { name: 'Tasks' }));
+  // Every server at once, whatever is chosen: adding one later is then only a sign-in.
+  const servers = screen
+    .getByRole('link', { name: /Turn on in Google Cloud/ })
+    .getAttribute('href');
+  for (const server of [
+    'gmailmcp',
+    'calendarmcp',
+    'drivemcp',
+    'docsmcp',
+    'sheetsmcp',
+    'tasksmcp',
+  ])
+    expect(servers).toContain(`${server}.googleapis.com`);
+  fireEvent.click(screen.getByRole('button', { name: 'Sign in with Google' }));
+  await waitFor(() =>
+    expect(controller.accountAuthCommand).toHaveBeenCalledWith(
+      'google',
+      expect.objectContaining({
+        action: 'start',
+        products: ['gmail', 'google_tasks'],
+      }),
+    ),
+  );
+});
+
+it('says on its row when Google’s server for a product is off, with the page that turns it on (G2)', async () => {
+  page({
+    ...accounts,
+    gmail: { ...accounts.gmail, authentication_state: 'connected' },
+    calendar: {
+      ...accounts.calendar,
+      authentication_state: 'connected',
+      server_off: true,
+    },
+  });
+  expect(await screen.findByRole('switch', { name: 'Gmail' })).toBeVisible();
+  expect(
+    screen.getByText(/^See and add events/).closest('.settings-row'),
+  ).toHaveTextContent('Google’s Calendar server is off in your project.');
+  expect(
+    screen.getByRole('link', {
+      name: 'Turn on Google’s Calendar server in Google Cloud',
+    }),
+  ).toHaveAttribute(
+    'href',
+    'https://console.cloud.google.com/flows/enableapi?apiid=calendarmcp.googleapis.com,calendar-json.googleapis.com',
   );
 });
 
@@ -610,10 +741,17 @@ it('folds Google’s guide to its summary once the sign-in connects (G1)', async
   // Signed in: only the summary row is left, with its steps done.
   expect(guide()).not.toBeVisible();
   expect(screen.getByLabelText('Client ID')).not.toBeVisible();
-  expect(summary().closest('summary')).toHaveTextContent('Done · 3 steps');
+  expect(summary().closest('summary')).toHaveTextContent('Done · 4 steps');
   // The person can still open it.
   fireEvent.click(summary());
   expect(guide()).toBeVisible();
+  // A saved client says so in both of its fields, never an empty secret box.
+  for (const field of ['Client ID', 'Client secret']) {
+    expect(screen.getByLabelText(field)).toHaveAttribute(
+      'placeholder',
+      'Saved; paste another to replace it',
+    );
+  }
 });
 
 it('says when Google ended a Testing client’s sign-in, and opens the guide (G1)', async () => {
@@ -634,7 +772,7 @@ it('says when Google ended a Testing client’s sign-in, and opens the guide (G1
   for (const step of [
     /Open Google’s Quick setup/,
     /Paste the Client ID/,
-    /Sign in with Google in your browser/,
+    /then sign in with Google and allow it/,
   ])
     expect(screen.getByText(step).closest('li')).not.toHaveAttribute(
       'data-done',
@@ -648,4 +786,134 @@ it('says when Google ended a Testing client’s sign-in, and opens the guide (G1
   expect(
     screen.getByRole('button', { name: 'Disconnect Google' }),
   ).toBeVisible();
+});
+
+const signedInToGoogle: Accounts = {
+  ...accounts,
+  gmail: { ...accounts.gmail, authentication_state: 'connected' },
+  calendar: { ...accounts.calendar, authentication_state: 'connected' },
+};
+const googleAccount = (
+  id: string,
+  address: string,
+  isDefault: boolean,
+): NonNullable<AccountAuthSnapshot['google_accounts']>[number] => ({
+  id,
+  address,
+  default: isDefault,
+  state: 'connected',
+  products: ['gmail', 'calendar'],
+});
+
+it('with one Google account the row reads as before, with one way to add another (EC-G4)', async () => {
+  const { controller } = page(signedInToGoogle, (controller) =>
+    controller.accountAuth.mockImplementation(async (account) =>
+      auth(account, {
+        state: 'connected',
+        token_files: 1,
+        address: 'me@gmail.com',
+        google_accounts: [googleAccount('111', 'me@gmail.com', true)],
+      }),
+    ),
+  );
+  const add = await screen.findByRole('button', {
+    name: 'Add another Google account',
+  });
+  expect(screen.queryByRole('list', { name: 'Google accounts' })).toBeNull();
+  expect(
+    screen.getByRole('button', { name: 'Disconnect Google' }),
+  ).toBeVisible();
+
+  fireEvent.click(add);
+  await waitFor(() =>
+    expect(controller.accountAuthCommand).toHaveBeenCalledWith(
+      'google',
+      expect.objectContaining({ action: 'start', add_account: true }),
+    ),
+  );
+});
+
+it('lists several Google accounts, makes one the default and removes one, keeping the others (EC-G4)', async () => {
+  const two = (account: 'google' | 'x') =>
+    auth(account, {
+      state: 'connected',
+      token_files: 2,
+      address: 'me@gmail.com',
+      google_accounts: [
+        googleAccount('111', 'me@gmail.com', true),
+        googleAccount('222', 'work@company.com', false),
+        {
+          ...googleAccount('333', 'club@example.org', false),
+          state: 'expired',
+        },
+      ],
+    });
+  const { controller } = page(signedInToGoogle, (controller) => {
+    controller.accountAuth.mockImplementation(async (account) => two(account));
+    controller.accountAuthCommand.mockImplementation(
+      async (account, command) => ({
+        schema_version: 1,
+        command_id: command.command_id,
+        account,
+        action: command.action,
+        phase: 'completed',
+        message: 'Synthetic account result',
+        snapshot: two(account),
+      }),
+    );
+  });
+  const list = await screen.findByRole('list', { name: 'Google accounts' });
+  expect(within(list).getByText('me@gmail.com')).toBeVisible();
+  expect(within(list).getByText('Default · Gmail, Calendar')).toBeVisible();
+  expect(within(list).getAllByText('Gmail, Calendar')).toHaveLength(2);
+  // The header says Connected; a row says its state only when it needs something.
+  expect(within(list).queryByText('Connected')).toBeNull();
+  expect(within(list).getAllByText('Needs reconnecting')).toHaveLength(1);
+  // Each account is removed from its own row: no Disconnect for all of Google.
+  expect(
+    screen.queryByRole('button', { name: 'Disconnect Google' }),
+  ).toBeNull();
+  expect(
+    screen.queryByRole('button', { name: /^Make me@gmail.com the default/ }),
+  ).toBeNull();
+
+  fireEvent.click(
+    screen.getByRole('button', { name: /^Make work@company.com the default/ }),
+  );
+  await waitFor(() =>
+    expect(controller.accountAuthCommand).toHaveBeenCalledWith(
+      'google',
+      expect.objectContaining({
+        action: 'make_default',
+        google_account: '222',
+      }),
+    ),
+  );
+
+  fireEvent.click(
+    await screen.findByRole('button', { name: 'Remove work@company.com' }),
+  );
+  const confirm = await screen.findByRole('alertdialog');
+  expect(confirm).toHaveTextContent('your other Google accounts stay');
+  // Its memories go with it unless the person keeps them.
+  expect(
+    within(confirm).getByRole('checkbox', {
+      name: 'Also delete memories saved from work@company.com',
+    }),
+  ).toBeChecked();
+  fireEvent.click(
+    within(confirm).getByRole('button', { name: 'Remove work@company.com' }),
+  );
+  await waitFor(() =>
+    expect(controller.accountAuthCommand).toHaveBeenLastCalledWith(
+      'google',
+      expect.objectContaining({
+        action: 'disconnect',
+        google_account: '222',
+      }),
+    ),
+  );
+  expect(
+    controller.accountAuthCommand.mock.calls.at(-1)?.[1],
+  ).not.toHaveProperty('keep_memories');
 });

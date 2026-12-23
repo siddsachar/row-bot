@@ -68,7 +68,9 @@ function transcript(page: Page) {
 /** Open the turn's steps and the x_post step itself, to show the tool's own result. */
 async function openResult(page: Page, text: RegExp) {
   const log = transcript(page);
-  const result = log.getByText(text);
+  // A closed step shows its result's first line in its summary too, and its
+  // output stays in the page while hidden: the output comes last.
+  const result = log.getByText(text).last();
   // The steps render again once the turn settles, so a summary can be
   // replaced mid-click (B420): open whichever is closed until the result
   // shows, never toggling an open one shut.
@@ -102,7 +104,8 @@ test('Settings › Apps › X lists each account with its handle, name and ID, a
   page,
 }, info) => {
   await page.goto('/app-v2/settings/apps/x');
-  const article = page.getByRole('article', { name: 'X account' });
+  // An account's page is its app's: "X" (GH1).
+  const article = page.getByRole('article', { name: 'X', exact: true });
   await article.getByRole('link', { name: 'Open', exact: true }).click();
   const list = page.getByRole('list', { name: 'X accounts' });
   await expect(list.getByRole('listitem')).toHaveCount(2);

@@ -188,6 +188,8 @@ class SubmitPayload(WireModel):
     surface_action: SurfaceAction | None = None
     # The Video panel's request (C1): which of its buttons sent the person's words.
     video_panel: VideoPanelRequest | None = None
+    # A product card's Buy press (J7): Row-Bot fills the shop's basket and stops before paying.
+    buy_press: bool = False
     # The sending device's IANA zone ("Europe/London"): "local time" in this turn means it (M10).
     time_zone: str | None = Field(default=None, max_length=64)
 
@@ -205,6 +207,8 @@ class CreatePayload(WireModel):
     incognito: bool = False
     # Started in a project (5.6).
     project_id: str = Field(default="", max_length=128, pattern=r"^[A-Za-z0-9:_-]*$")
+    # The project's coordinator (5.6 P9): the one it has already, or this new chat.
+    coordinator: bool = False
 
 
 class PinPayload(WireModel):
@@ -1332,7 +1336,10 @@ class XAccountSummary(WireModel):
 
 
 class AccountSettingsItem(WireModel):
-    account_id: Literal["github", "gmail", "calendar", "x", "outlook_mail", "outlook_calendar"]
+    account_id: Literal[
+        "github", "gmail", "calendar", "google_drive", "google_docs", "google_sheets", "google_tasks",
+        "x", "outlook_mail", "outlook_calendar",
+    ]
     enabled: bool | None
     configured: bool
     authentication_state: Literal[
@@ -1367,6 +1374,8 @@ class AccountSettingsItem(WireModel):
     address: str | None = Field(default=None, max_length=256)
     # X only (N7): each connected account, first added first. Never a token.
     x_accounts: list[XAccountSummary] = Field(default_factory=list, max_length=17)
+    # Google's products only: Google last said this product's server is off in the person's project.
+    server_off: bool = False
 
 
 class AccountSettingsSnapshot(WireModel):
@@ -1374,6 +1383,11 @@ class AccountSettingsSnapshot(WireModel):
     github: AccountSettingsItem
     gmail: AccountSettingsItem
     calendar: AccountSettingsItem
+    # Google's other products (G2), through the same Google sign-in: off until the person chooses them.
+    google_drive: AccountSettingsItem
+    google_docs: AccountSettingsItem
+    google_sheets: AccountSettingsItem
+    google_tasks: AccountSettingsItem
     x: AccountSettingsItem
     # Outlook's mail and calendar: one Microsoft sign-in through the person's own app registration.
     outlook_mail: AccountSettingsItem
@@ -1393,7 +1407,7 @@ class GitHubAccessSnapshot(WireModel):
         "secondary_limited",
         "offline",
     ]
-    credential_source: Literal["none", "environment", "keyring", "github_cli"]
+    credential_source: Literal["none", "environment", "github_sign_in", "keyring", "github_cli"]
     connected: bool
     anonymous_ok: bool
     cli_installed: bool
@@ -1416,9 +1430,23 @@ class GitHubAccessReceipt(WireModel):
     snapshot: GitHubAccessSnapshot
 
 
+GoogleProduct = Literal["gmail", "calendar", "google_drive", "google_docs", "google_sheets", "google_tasks"]
+
+
+class GoogleAccountSummary(WireModel):
+    """One connected Google account (EC-G4): the default first, then the others in the order they were added."""
+
+    # Google's lasting ID for the account; "" for a default sign-in from before 5.6, which didn't say.
+    id: str = Field(pattern=r"^[0-9A-Za-z_-]{0,128}$")
+    address: str | None = Field(default=None, max_length=256)
+    default: bool
+    state: Literal["not_authenticated", "saved_unchecked", "connected", "invalid", "expired", "unavailable"]
+    products: list[GoogleProduct] = Field(default_factory=list, max_length=6)
+
+
 class AccountAuthSnapshot(WireModel):
     schema_version: Literal[1]
-    account: Literal["google", "x", "microsoft"]
+    account: Literal["google", "x", "microsoft", "github"]
     revision: str = Field(pattern=r"^[0-9a-f]{64}$")
     configured: bool
     # From the last check while the token files are as it left them (B263).
@@ -1443,30 +1471,42 @@ class AccountAuthSnapshot(WireModel):
         Literal["public_address_required", "desktop_client", "redirect_not_listed"]
         | None
     ) = None
-    # Who is signed in ("you@yourdomain.com"), when the account says (Microsoft's).
+    # Who is signed in ("you@yourdomain.com", or GitHub's login), when the account says (Microsoft's, GitHub's).
     address: str | None = Field(default=None, max_length=256)
-    # Which Microsoft app Outlook signs in with: Row-Bot's or the person's own (O1).
+    # Which app the account signs in with: Row-Bot's or the person's own (Microsoft's, O1; GitHub's is Row-Bot's).
     app: Literal["row_bot", "own"] | None = None
     # When Google said its sign-in ends (ISO, UTC): a client in Testing. None when it said nothing.
     sign_in_ends_at: str | None = Field(default=None, max_length=40)
+    # The Google products the sign-in allows (Google's only).
+    products: list[GoogleProduct] = Field(default_factory=list, max_length=6)
+    # Every connected Google account, the default first (Google's only; one entry with one account).
+    google_accounts: list[GoogleAccountSummary] = Field(default_factory=list, max_length=8)
 
 
 class AccountAuthCommand(WireModel):
     command_id: UUID
-    account: Literal["google", "x", "microsoft"]
+    account: Literal["google", "x", "microsoft", "github"]
     expected_revision: str = Field(pattern=r"^[0-9a-f]{64}$")
-    action: Literal["import_credentials", "check", "start", "disconnect"]
+    action: Literal["import_credentials", "check", "start", "disconnect", "make_default"]
     confirmed: bool = False
     credentials_json: str = Field(default="", max_length=65536)
     # X's disconnect removes one account (N7): its numeric ID ("" is the sign-in from before 5.3 not yet named).
     x_account: str = Field(default="", pattern=r"^[0-9]{0,20}$")
+    # Google's start: the products to sign in for (empty keeps what is allowed now).
+    products: list[GoogleProduct] = Field(default_factory=list, max_length=6)
+    # Google's disconnect: keep the memories saved from Google's data (A1; they are deleted unless kept).
+    keep_memories: bool = False
+    # Google's start: add another Google account (Google shows its account chooser) instead of signing in again.
+    add_account: bool = False
+    # Google's disconnect, check and make_default: the account's ID ("" is the default account).
+    google_account: str = Field(default="", pattern=r"^[0-9A-Za-z_-]{0,128}$")
 
 
 class AccountAuthReceipt(WireModel):
     schema_version: Literal[1]
     command_id: UUID
-    account: Literal["google", "x", "microsoft"]
-    action: Literal["import_credentials", "check", "start", "disconnect"]
+    account: Literal["google", "x", "microsoft", "github"]
+    action: Literal["import_credentials", "check", "start", "disconnect", "make_default"]
     phase: Literal["running", "cancel_requested", "cancelled", "completed", "failed"]
     message: str = Field(max_length=256)
     snapshot: AccountAuthSnapshot
@@ -4249,7 +4289,7 @@ GoalStatus = Literal[
     "completed",
     "cleared",
 ]
-GoalOperation = Literal["start", "pause", "resume", "complete", "clear"]
+GoalOperation = Literal["start", "pause", "resume", "complete", "clear", "edit"]
 # A goal's check (B3): '' before the goal looks done, then pending, running, passed, failed or error.
 GoalCheckState = Literal["", "pending", "running", "passed", "failed", "error"]
 
@@ -4302,13 +4342,12 @@ class GoalSummary(WireModel):
     status: GoalStatus
     revision: str = Field(pattern=r"^(0|[1-9][0-9]{0,19})$")
     turns_used: int = Field(ge=0)
-    max_turns: int = Field(ge=0, le=1000)
     token_budget: int = Field(ge=0)
     tokens_used: int = Field(ge=0)
-    # Time running and the optional time limit (minutes, 0 = none; B244).
+    # When it started: Keep going has no turn or time limit (5.6 K1).
     started_at: str = Field(max_length=64)
-    window_started_at: str = Field(max_length=64)
-    max_minutes: int = Field(ge=0, le=10080)
+    # When it was done, for a finished run's Done row; "" while it goes on.
+    finished_at: str = Field(default="", max_length=64)
     last_progress: str = Field(max_length=2049)
     last_reason: str = Field(max_length=2049)
     evidence: list[str] = Field(max_length=10)
@@ -4317,6 +4356,14 @@ class GoalSummary(WireModel):
     # What done means in the person's words, and the check that must pass (B3).
     done_means: str = Field(max_length=4097)
     check: GoalCheck | None
+
+
+class GoalSpend(WireModel):
+    """What a Keep going run has cost since it started: free on this computer, a plan's allowance, or an
+    approximate price where the provider or catalog gives one (``None`` when unknown)."""
+
+    billing: Literal["local", "plan", "paid"]
+    cost_usd: float | None = Field(default=None, ge=0)
 
 
 class GoalPage(WireModel):
@@ -4329,9 +4376,9 @@ class GoalPage(WireModel):
     items: list[GoalSummary] = Field(max_length=50)
     total: int = Field(ge=0, le=500)
     next_cursor: str | None = Field(max_length=80)
-    # The turn limit a new goal starts with (Agent runtime); 0 = no limit.
-    default_max_turns: int = Field(ge=0, le=1000)
     check_place: GoalCheckPlace
+    # What the current run has cost so far, for its row (5.6 K1).
+    spend: GoalSpend | None = None
 
 
 class GoalDetail(WireModel):
@@ -4345,10 +4392,8 @@ class GoalCommandPayload(WireModel):
     revision: str = Field(max_length=20)
     operation: GoalOperation
     objective: str | None = Field(max_length=4096)
-    max_turns: int | None = Field(ge=1, le=1000)
-    max_minutes: int | None = Field(default=None, ge=1, le=10080)
     reason: str | None = Field(max_length=1024)
-    # A goal's start only (B3): what done means, and the command that must exit 0 first.
+    # A start (B3): what done means, and the command that must exit 0 first. An edit changes what done means.
     done_means: str | None = Field(default=None, max_length=1000)
     check_command: str | None = Field(default=None, max_length=500)
 
@@ -8319,8 +8364,6 @@ class AgentRuntimeSettingsState(WireModel):
     max_concurrent_children: int = Field(ge=1, le=1000000)
     max_active_children_global: int = Field(ge=1, le=1000000)
     child_timeout_seconds: int = Field(ge=0, le=1000000)
-    # Turns a new goal may take unless its start says otherwise; 0 = no limit.
-    goal_max_turns: int = Field(ge=0, le=1000)
 
 
 class ModelCatalogProviderSummary(WireModel):
@@ -10151,6 +10194,12 @@ class GenerationActivity(WireModel):
     bytes: int = Field(default=0, ge=0)
 
 
+class GenerationWait(WireModel):
+    """Before a local model's first word: it is loading into memory, or reading the message (P1-6c)."""
+
+    phase: Literal["loading", "reading"]
+
+
 class SandboxAsking(WireModel):
     name: str = Field(min_length=1, max_length=80)
     hint: str = Field(default="", max_length=160)
@@ -10416,6 +10465,7 @@ class ContextBreakdown(WireModel):
     memory: int = Field(ge=0, le=2147483647)
     conversation: int = Field(ge=0, le=2147483647)
     tool_count: int = Field(ge=0, le=2147483647)
+    project: int = Field(default=0, ge=0, le=2147483647)
 
 
 class ContextUpdated(WireModel):
@@ -10459,6 +10509,7 @@ EVENT_PAYLOADS["media.error"] = MediaError
 EVENT_PAYLOADS["steering.queued"] = SteeringActivity
 EVENT_PAYLOADS["steering.consumed"] = SteeringActivity
 EVENT_PAYLOADS["queue.changed"] = QueueChanged
+EVENT_PAYLOADS["generation.wait"] = GenerationWait
 
 
 class Event(WireModel):
@@ -10492,6 +10543,7 @@ class Event(WireModel):
         "steering.queued",
         "steering.consumed",
         "queue.changed",
+        "generation.wait",
     ]
     payload: dict
 
@@ -10921,6 +10973,12 @@ class ProjectDefaults(WireModel):
     workspace_id: str = Field(default="", max_length=256)
 
 
+class ProjectDefaultNames(WireModel):
+    """The names of a project's default agent and code folder, as the person knows them ("" if gone)."""
+    agent: str = Field(default="", max_length=120)
+    folder: str = Field(default="", max_length=120)
+
+
 class ProjectView(WireModel):
     """A project (5.6): a named place for related chats, with instructions and new chats' defaults."""
     id: OpaqueId
@@ -10930,12 +10988,15 @@ class ProjectView(WireModel):
     description: str = Field(default="", max_length=200)
     instructions: str = Field(default="", max_length=8000)
     defaults: ProjectDefaults
+    default_names: ProjectDefaultNames = Field(default_factory=ProjectDefaultNames)
     revision: Revision
     created_at: str = Field(max_length=80)
     updated_at: str = Field(max_length=80)
     archived: bool = False
     chat_count: int = Field(ge=0)
     last_used_at: str = Field(default="", max_length=80)
+    # The chat that runs the project's other chats (5.6 P9), if the person made one.
+    coordinator_id: OpaqueId | None = None
 
 
 class ProjectList(WireModel):
@@ -10961,6 +11022,8 @@ class ProjectUpdateRequest(WireModel):
     description: str | None = Field(default=None, max_length=200)
     instructions: str | None = Field(default=None, max_length=8000)
     defaults: ProjectDefaults | None = None
+    # The defaults become this chat's own model, agent, approval level and code folder (5.6 P3).
+    defaults_from_conversation: OpaqueId | None = None
     archived: bool | None = None
 
 

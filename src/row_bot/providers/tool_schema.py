@@ -7,6 +7,7 @@ model-binding boundary rather than mutating the shared declarations.
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from typing import Any, Iterable, Mapping, Sequence
 
@@ -377,3 +378,47 @@ def gemini_tools(tools: Iterable[Any]) -> list[Any]:
             continue
         result.append(gemini_openai_tool(converted))
     return result
+
+
+# A default that only says "not given" (tools audit WP8): "", 0, false or []. Sending it is the same as leaving the
+# field out, so the model learns nothing from it, and every call pays for it. A field whose default is null keeps
+# its null option and default: there, null (leave it as it is) differs from "" or [] (clear it).
+def _not_given(value: Any) -> bool:
+    return value is False or value == [] or (type(value) in (str, int, float) and value in ("", 0))
+
+
+def _compact(schema: dict[str, Any]) -> dict[str, Any]:
+    properties = schema.get("properties")
+    if isinstance(properties, dict):
+        required = set(schema.get("required") or ())
+        fields = {}
+        for name, field in properties.items():
+            field = _compact(dict(field)) if isinstance(field, Mapping) else field
+            if isinstance(field, dict) and name not in required and "default" in field \
+                    and _not_given(field["default"]):
+                field = {key: value for key, value in field.items() if key != "default"}
+            fields[name] = field
+        schema["properties"] = fields
+    items = schema.get("items")
+    if isinstance(items, Mapping):
+        schema["items"] = _compact(dict(items))
+    return schema
+
+
+def provider_tool(tool: Any) -> dict[str, Any]:
+    """A tool as every provider is sent it, in OpenAI's form.
+
+    Row-Bot's own tools (a pydantic input) leave out a default that only says "not given" ("", 0, false or []):
+    sending it is the same as leaving the field out, which still gets it when the tool runs. Other tools (apps,
+    plugins, MCP) are sent as their authors wrote them.
+    """
+    from langchain_core.utils.function_calling import convert_to_openai_tool
+
+    converted = dict(convert_to_openai_tool(tool))
+    args_schema = getattr(tool, "args_schema", None)
+    function = converted.get("function")
+    if not (isinstance(args_schema, type) and issubclass(args_schema, (BaseModel, BaseModelV1))) \
+            or not isinstance(function, Mapping) or not isinstance(function.get("parameters"), Mapping):
+        return converted
+    parameters = _compact(json.loads(json.dumps(function["parameters"])))
+    return {**converted, "function": {**function, "parameters": parameters}}

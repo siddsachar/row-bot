@@ -454,25 +454,115 @@ def _copy_chat_file(source: str, destination: str, root_dir: str, *, exact: bool
 # Verb first, as every other file tool reads (workspace_file_delete is still accepted, tool_names.RENAMED).
 _RENAMED = {"file_delete": "workspace_delete_file"}
 # A model once called delete on a made-up path to see whether it existed, and stopped at the approval card.
-_DESCRIPTIONS = {"file_delete": "Delete a file the person asked to delete (asks first). Not to check a path: use "
+_DESCRIPTIONS = {"file_delete": "Delete a file or folder the person wants gone (asks first); to check a path, use "
                                 "workspace_find."}
 
 
-def _delete_folder(target: Path, given: str) -> str | None:
-    """Delete *target* when it is an empty folder; a folder with things in it is named, not deleted. None for a
-    file: the file tool deletes it. (The file tool's os.remove can't delete a folder and said "Access is denied".)"""
-    if target.is_symlink() or not target.is_dir():
+# A folder's card counts what it holds up to this many; past it, the card says "more than".
+_COUNT_CAP = 10_000
+_WAY_OUT = "If the person wants the whole folder gone, they can delete it themselves in their file manager."
+
+
+def _is_link(path: Path) -> bool:
+    """A symbolic link or a Windows junction: deleting it removes the link, never what it leads to."""
+    return path.is_symlink() or os.path.isjunction(path)
+
+
+def _folder_items(target: Path) -> int:
+    """How many files and folders *target* holds at every depth (links not followed), counted to _COUNT_CAP + 1."""
+    count = 0
+    for _root, folders, files in os.walk(target):
+        count += len(folders) + len(files)
+        if count > _COUNT_CAP:
+            break
+    return count
+
+
+def _items(count: int) -> str:
+    return f"more than {_COUNT_CAP:,} items" if count > _COUNT_CAP else (
+        "1 item" if count == 1 else f"{count:,} items")
+
+
+def _delete_target(kwargs: dict, root_dir: str) -> Path | None:
+    """The folder a delete names, as given (a link is not followed), or None when it names no folder."""
+    value = kwargs.get("file_path")
+    if not isinstance(value, str) or not value.strip():
         return None
-    count = sum(1 for _ in target.iterdir())
-    if count:
-        items = "1 item" if count == 1 else f"{count} items"
-        return (f"Error: {given} is a folder with {items} in it. Delete them first, or ask the person before "
-                "deleting the whole folder.")
+    given = Path(value.strip()).expanduser()
+    target = given if given.is_absolute() else Path(root_dir) / _normalise_path(value, root_dir)
     try:
-        target.rmdir()
+        return None if _is_link(target) or not target.is_dir() else target
+    except OSError:
+        return None
+
+
+def _folder_name(target: Path, root_dir: str) -> str:
+    """A workspace folder as the person knows it: its path inside the workspace."""
+    return os.path.relpath(target.resolve(), Path(root_dir).resolve()).replace("\\", "/")
+
+
+def _delete_refusal(kwargs: dict, root_dir: str) -> str:
+    """Why a delete is refused at every level, before anyone is asked, else "": the workspace or a folder above it
+    (5.6 Shell-b); a workspace folder holding another workspace or Row-Bot's data; a folder with things in it
+    outside the workspace, which Row-Bot never deletes whole."""
+    whole = _whole_workspace_refusal("file_delete", kwargs, root_dir)
+    target = None if whole else _delete_target(kwargs, root_dir)
+    if target is None:
+        return whole
+    given = str(kwargs["file_path"]).strip()
+    if not _within(target, root_dir):
+        count = _folder_items(target)
+        return (f"{BLOCKED_PREFIX}{given} is a folder with {_items(count)} in it, outside the workspace. Row-Bot "
+                f"deletes a whole folder only inside the workspace. Delete the files you mean by name. {_WAY_OUT}"
+                ) if count else ""
+    from row_bot.data_paths import private_data_dirs
+    from row_bot.tools.workspace_delete import _real, _text, protected_folders
+
+    real = _real(target)
+    if real is None:
+        return ""
+    inside = _text(str(real))
+    held = {**protected_folders(), **{_text(str(_real(folder) or folder)): "Row-Bot's data"
+                                      for folder in private_data_dirs()}}
+    for folder, name in held.items():
+        if folder.startswith(inside + "/"):
+            return (f"{BLOCKED_PREFIX}{given} holds {name}, which Row-Bot never deletes, at any approval level. "
+                    f"Delete the files or folders you mean by name inside it instead. {_WAY_OUT}")
+    return ""
+
+
+def _delete_card(kwargs: dict, root_dir: str) -> tuple[str, str] | None:
+    """A workspace folder's card says it is a folder and how much it holds: one card deletes all of it."""
+    target = _delete_target(kwargs, root_dir)
+    if target is None or not _within(target, root_dir):
+        return None
+    name = _folder_name(target, root_dir)
+    count = _folder_items(target)
+    return "Delete folder", (f"Delete folder {name} and the {_items(count)} in it?" if count else
+                             f"Delete the empty folder {name}?")
+
+
+def _delete_folder(target: Path, given: str, *, whole: bool) -> str | None:
+    """Delete *target* when it is a folder: with everything in it when *whole* (a folder inside the workspace, on
+    its one card), else only when empty. None for a file or a link: the file tool deletes it. (The file tool's
+    os.remove can't delete a folder and said "Access is denied".)"""
+    import shutil
+
+    if _is_link(target) or not target.is_dir():
+        return None
+    count = _folder_items(target)
+    if count and not whole:
+        return (f"Error: {given} is a folder with {_items(count)} in it. Delete the files you mean by name. "
+                f"{_WAY_OUT}")
+    try:
+        if count:
+            shutil.rmtree(target)
+        else:
+            target.rmdir()
     except OSError as exc:
-        return f"Error: the folder {given} couldn't be deleted: {exc}"
-    return f"Folder deleted successfully: {given}."
+        return (f"Error: the folder {given} couldn't be deleted completely: {exc}. Some of what it held may "
+                "already be gone; list it to see what is left.")
+    return f"Folder deleted successfully: {given}" + (f", with the {_items(count)} in it." if count else ".")
 
 
 def _wrap_tool_with_path_fix(tool, root_dir: str, *, card_tool: str = ""):
@@ -532,7 +622,7 @@ def _wrap_tool_with_path_fix(tool, root_dir: str, *, card_tool: str = ""):
             # from inside the workspace.
             saving.parent.mkdir(parents=True, exist_ok=True)
         if operation == "file_delete" and "file_path" in paths:
-            folder = _delete_folder(paths["file_path"], kwargs["file_path"])
+            folder = _delete_folder(paths["file_path"], kwargs["file_path"], whole=False)
             if folder is not None:
                 return folder
         rooted = type(tool)(root_dir=str(common))
@@ -546,7 +636,8 @@ def _wrap_tool_with_path_fix(tool, root_dir: str, *, card_tool: str = ""):
 
     def _wrapped(**kwargs):
         given_source = kwargs.get("source_path")
-        whole = _whole_workspace_refusal(operation, kwargs, root_dir)
+        whole = (_delete_refusal(kwargs, root_dir) if operation == "file_delete" else
+                 _whole_workspace_refusal(operation, kwargs, root_dir))
         if whole:
             return whole
         # A path outside the workspace asks first (5.3.1 B1); inside it, paths are normalised.
@@ -571,7 +662,8 @@ def _wrap_tool_with_path_fix(tool, root_dir: str, *, card_tool: str = ""):
                 if copied is not None:
                     return copied
         if operation == "file_delete" and isinstance(kwargs.get("file_path"), str):
-            folder = _delete_folder(Path(root_dir) / kwargs["file_path"], kwargs["file_path"])
+            target = Path(root_dir) / kwargs["file_path"]
+            folder = _delete_folder(target, kwargs["file_path"], whole=_within(target, root_dir))
             if folder is not None:
                 return folder
         result = original_func(**kwargs)
@@ -580,8 +672,13 @@ def _wrap_tool_with_path_fix(tool, root_dir: str, *, card_tool: str = ""):
             return _where_saved(operation, result, kwargs, (Path(root_dir) / target).resolve(), root_dir)
         return result
 
-    if operation in _WHOLE_WORKSPACE_REFUSALS:
-        # Read by the approval gate before it asks: deleting or moving the whole workspace gets no card (5.6 Shell-b).
+    if operation == "file_delete":
+        # Read by the approval gate before it asks: what can't be deleted gets no card (5.6 Shell-b), and a
+        # workspace folder's card names it a folder and counts what goes with it.
+        _wrapped.row_bot_refuses_first = lambda kwargs: _delete_refusal(kwargs, root_dir)
+        _wrapped.row_bot_card = lambda kwargs: _delete_card(kwargs, root_dir)
+    elif operation in _WHOLE_WORKSPACE_REFUSALS:
+        # Read by the approval gate before it asks: moving the whole workspace gets no card (5.6 Shell-b).
         _wrapped.row_bot_refuses_first = lambda kwargs: _whole_workspace_refusal(operation, kwargs, root_dir)
 
     # Rename to workspace_*; the scope note goes once, on the tool that saves a new file.

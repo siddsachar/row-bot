@@ -275,15 +275,6 @@ it('names itself Conversation details and keeps no utilities the header already 
     within(rail).queryByRole('button', { name: /find in conversation/i }),
   ).toBeNull();
   expect(within(rail).queryByRole('button', { name: /terminal/i })).toBeNull();
-  // Without a goal no Goal row shows, only a small Set a goal, which opens
-  // the section with its form.
-  fireEvent.click(
-    await within(rail).findByRole('button', { name: 'Set a goal' }),
-  );
-  expect(
-    await within(rail).findByRole('form', { name: 'Set a goal' }),
-  ).toBeVisible();
-  expect(within(rail).getByText('Goal', { selector: 'summary' })).toBeVisible();
 });
 
 it('hides the Agents section while delegated work is empty and draws disclosure affordances', () => {
@@ -307,9 +298,6 @@ it('hides the Agents section while delegated work is empty and draws disclosure 
   const view = render(<ConversationContextRail {...props} agentsEmpty />);
   const agents = screen.getByText('Agents', { selector: 'summary' });
   expect(agents).not.toBeVisible();
-  // No goal: no Goal row, only the small Set a goal.
-  expect(screen.queryByText('Goal', { selector: 'summary' })).toBeNull();
-  expect(screen.getByRole('button', { name: 'Set a goal' })).toBeVisible();
   view.rerender(<ConversationContextRail {...props} agentsEmpty={false} />);
   expect(screen.getByText('Agents', { selector: 'summary' })).toBeVisible();
   expect(agents.querySelector('.disclosure-chevron')).not.toBeNull();

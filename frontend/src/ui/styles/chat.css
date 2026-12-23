@@ -1309,6 +1309,14 @@ button.conversation-waiting-chip:hover {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+/* A field's label is muted, its value reads as the card's text. */
+.approval-card-reason:has(.approval-card-field-label) {
+  color: var(--text-primary);
+  font-weight: var(--weight-regular);
+}
+.approval-card-field-label {
+  color: var(--text-muted);
+}
 .approval-card-reason[data-long] {
   display: -webkit-box;
   overflow: hidden;
@@ -2181,6 +2189,24 @@ button.conversation-waiting-chip:hover {
 }
 .transcript-card[data-state='removed'] {
   background: none;
+}
+/* A started conversation's card is itself the way there (5.6 P9). */
+.transcript-card.linked-conversation-link {
+  grid-template-columns: 20px minmax(0, 1fr) 16px;
+  color: inherit;
+  text-decoration: none;
+}
+.transcript-card.linked-conversation-link:hover {
+  background: var(--surface-hover);
+}
+.transcript-card.linked-conversation-link:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+.linked-conversation-chevron {
+  width: 16px;
+  height: 16px;
+  color: var(--text-muted);
 }
 .transcript-card[data-state='removed'] .transcript-card-icon {
   color: var(--text-muted);
@@ -3280,7 +3306,7 @@ button.conversation-waiting-chip:hover {
 .media-lightbox
   .media-preview[data-fill][data-kind='text']
   > .code-block
-  .code-sample {
+  :is(.code-sample, .code-block-rendered) {
   flex: 1;
   max-height: none;
 }
@@ -3342,6 +3368,20 @@ button.conversation-waiting-chip:hover {
   font: 12.5px / 1.6 var(--font-mono);
   white-space: pre;
   tab-size: 2;
+}
+/* A Markdown file reads as a chat reply does, on the page's own surface. */
+.code-block[data-rendered] {
+  background: var(--surface);
+}
+.code-block .code-block-rendered {
+  max-width: none;
+  max-height: 560px;
+  padding: 14px 16px;
+  overflow: auto;
+}
+.code-block .code-block-rendered:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
 }
 .code-block[data-wrap] .code-sample {
   white-space: pre-wrap;
@@ -4718,6 +4758,9 @@ button.attachment-tile-face:hover {
 .context-breakdown [data-part='skills'] {
   --part: var(--chart-series-3);
 }
+.context-breakdown [data-part='project'] {
+  --part: var(--chart-series-6);
+}
 .context-breakdown [data-part='memory'] {
   --part: var(--chart-series-4);
 }
@@ -4895,6 +4938,164 @@ button.attachment-tile-face:hover {
 }
 
 /* Waiting messages: shown above the composer only while some wait. */
+/* Keep going (5.6 K1): one slim row above the composer while a run goes on,
+   with its time, tokens, cost and Stop; opened, Done when and the check. */
+.keep-going {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  padding: 3px 4px 3px 10px;
+  border-radius: var(--radius-panel);
+  background: var(--surface-raised);
+  font-size: var(--text-13);
+  line-height: var(--leading-13, 20px);
+}
+.keep-going-row,
+.keep-going-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.keep-going-summary {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-primary);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.keep-going-summary:focus-visible {
+  border-radius: var(--radius-control);
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+.keep-going-mark {
+  flex: none;
+  color: var(--accent-solid);
+}
+.keep-going[data-state='paused'] .keep-going-mark {
+  color: var(--text-muted);
+}
+.keep-going-meta {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: var(--text-12);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.keep-going-reason,
+.keep-going-message {
+  margin: 0 0 3px;
+  color: var(--text-secondary);
+  font-size: var(--text-12);
+  overflow-wrap: anywhere;
+}
+.keep-going-message {
+  color: var(--status-danger-text);
+}
+.keep-going-details {
+  display: grid;
+  gap: 2px;
+  padding: 2px 0 4px;
+  border-top: 1px solid var(--border-hairline);
+  color: var(--text-secondary);
+  font-size: var(--text-12);
+}
+.keep-going-line {
+  min-height: 28px;
+}
+.keep-going-line > span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.keep-going-line > .input {
+  flex: 1;
+  min-width: 0;
+}
+.keep-going-muted {
+  color: var(--text-muted);
+}
+.keep-going-check > svg {
+  flex: none;
+}
+.keep-going-check[data-tone='accent'] > svg {
+  color: var(--accent-solid);
+}
+.keep-going-check[data-tone='success'] {
+  color: var(--status-success-text);
+}
+.keep-going-check[data-tone='warning'] {
+  color: var(--status-warning-text);
+}
+.keep-going-check[data-tone='danger'] {
+  color: var(--status-danger-text);
+}
+.keep-going code,
+.keep-going-review code,
+.keep-going-output code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--code-background);
+  color: var(--code-text);
+  font: 0.92em / 1 var(--font-mono);
+}
+.keep-going-spin {
+  animation: chat-spin 0.9s linear infinite;
+}
+.keep-going-review {
+  display: grid;
+  gap: 8px;
+}
+.keep-going-review p {
+  margin: 0;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+.keep-going-output {
+  display: grid;
+  gap: 6px;
+  width: min(420px, calc(100vw - 24px));
+  padding: 10px;
+}
+.keep-going-output-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: var(--text-12);
+}
+.keep-going-output-text {
+  max-height: 240px;
+  margin: 0;
+  overflow: auto;
+  font: var(--text-12) / 1.5 var(--font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.button.keep-going-resume {
+  min-height: 28px;
+  padding-inline: 8px;
+  font-size: var(--text-12);
+}
+@media (prefers-reduced-motion: reduce) {
+  .keep-going-spin {
+    animation: none;
+  }
+}
+.composer-keep-going[aria-pressed='true'] {
+  background: var(--accent-subtle);
+  color: var(--accent-solid);
+}
 .waiting-messages {
   display: grid;
   gap: 4px;

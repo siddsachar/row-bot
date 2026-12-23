@@ -74,8 +74,8 @@ export function FullAutonomyNotice() {
       <p>What it skips:</p>
       <ul>
         <li>
-          Every approval card: commands, file changes, messages and emails, and
-          app actions
+          Every approval card: commands run, files change, and messages and
+          emails are sent without asking you
         </li>
         <li>
           Actions an app&rsquo;s access says to ask about, even high-impact ones
@@ -84,7 +84,7 @@ export function FullAutonomyNotice() {
           Screen and camera captures, and reading Row-Bot&rsquo;s own data when
           that setting is on
         </li>
-        <li>Pauses in workflows and goals that run while you&rsquo;re away</li>
+        <li>Pauses in workflows and Keep going runs while you&rsquo;re away</li>
       </ul>
       <p>What stays in place:</p>
       <ul>
@@ -93,6 +93,10 @@ export function FullAutonomyNotice() {
           yourself
         </li>
         <li>Your workspace folder itself is never deleted or moved</li>
+        <li>
+          A step an app&rsquo;s own service asks you to confirm, like deleting a
+          Google Calendar event
+        </li>
         <li>
           Blocked commands, settings you&rsquo;ve switched off and apps you
           turned off in a chat

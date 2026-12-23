@@ -5,7 +5,8 @@
       "enum": [
         "google",
         "x",
-        "microsoft"
+        "microsoft",
+        "github"
       ],
       "title": "Account",
       "type": "string"
@@ -15,10 +16,16 @@
         "import_credentials",
         "check",
         "start",
-        "disconnect"
+        "disconnect",
+        "make_default"
       ],
       "title": "Action",
       "type": "string"
+    },
+    "add_account": {
+      "default": false,
+      "title": "Add Account",
+      "type": "boolean"
     },
     "command_id": {
       "format": "uuid",
@@ -40,6 +47,33 @@
       "pattern": "^[0-9a-f]{64}$",
       "title": "Expected Revision",
       "type": "string"
+    },
+    "google_account": {
+      "default": "",
+      "pattern": "^[0-9A-Za-z_-]{0,128}$",
+      "title": "Google Account",
+      "type": "string"
+    },
+    "keep_memories": {
+      "default": false,
+      "title": "Keep Memories",
+      "type": "boolean"
+    },
+    "products": {
+      "items": {
+        "enum": [
+          "gmail",
+          "calendar",
+          "google_drive",
+          "google_docs",
+          "google_sheets",
+          "google_tasks"
+        ],
+        "type": "string"
+      },
+      "maxItems": 6,
+      "title": "Products",
+      "type": "array"
     },
     "x_account": {
       "default": "",

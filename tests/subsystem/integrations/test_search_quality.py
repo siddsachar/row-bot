@@ -81,15 +81,17 @@ def test_github_is_one_card_whose_page_offers_a_token_its_own_oauth_app_or_this_
     use_registry(monkeypatch, local, [github, listing("io.github.fan/github-helper", "GitHub helper")])
     page = search_catalog(query="github")
     first = page["items"][0]
-    assert first["id"] == "mcp:curated:github-hosted" and first["verified"] and first["method"] == "api_key"
+    # Sign in with GitHub is the way to start (GH1): the card opens Row-Bot's own GitHub account.
+    assert (first["id"], first["method"]) == ("builtin:account:github", "built_in")
     assert sum((row["app"] or {}).get("id") == "github" for row in page["items"] if row["kind"] != "skill") == 1
-    # The Registry's copy of the same endpoint is the same way to connect, not another card.
-    assert "mcp:official:io.github.github/github-mcp-server@1.13.0" in {a["item_id"] for a in first["attributions"]}
+    # The Registry's copy of GitHub's hosted server is that same way to connect, not another card.
+    assert "mcp:official:io.github.github/github-mcp-server@1.13.0" not in {row["id"] for row in page["items"]}
     detail, _ = api.read_item(owner_id="owner", item_id=first["id"], revision=page["revision"])
     ways = [(way["id"], way["method"], way["recommended"]) for way in detail["about"]["ways"]]
-    # The app's own order: GitHub's hosted server first, then Row-Bot's built-in GitHub account, then local.
-    assert ways == [("mcp:curated:github-hosted", "api_key", True), ("mcp:curated:github-oauth-app", "hosted_sign_in", False),
-                    ("builtin:account:github", "built_in", False), ("mcp:curated:github-github-mcp-server", "local", False)]
+    # The app's own order: Row-Bot's GitHub sign-in first, then GitHub's hosted server, then on this computer.
+    assert ways == [("builtin:account:github", "built_in", True), ("mcp:curated:github-hosted", "api_key", False),
+                    ("mcp:curated:github-oauth-app", "hosted_sign_in", False),
+                    ("mcp:curated:github-github-mcp-server", "local", False)]
 
 
 def test_a_job_reaches_the_apps_that_do_it_before_the_community(local, monkeypatch):

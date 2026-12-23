@@ -297,6 +297,34 @@ def test_write_back_saves_only_changed_tokens_and_never_over_a_newer_sign_in(mon
     assert eval_worker.write_back(api_key, {"api_key": "other"}) == "unchanged"
 
 
+def test_write_back_keeps_a_renewal_when_another_setting_was_saved_meanwhile(monkeypatch):
+    """ChatGPT used up the refresh token the worker spent: dropping its new one would sign the person out."""
+    from row_bot.providers import auth_store, codex
+    from row_bot.providers.config import ProviderConfigError
+
+    saved = []
+
+    def save(token_set, *, expected_revision=None, **_kw):
+        if expected_revision != "rev-2":
+            raise ProviderConfigError("revision_conflict")
+        saved.append(token_set.refresh_token)
+        return {}
+
+    store = {"refresh_token": "r1"}
+    monkeypatch.setattr(codex, "save_codex_oauth_tokens", save)
+    monkeypatch.setattr(auth_store, "read_provider_oauth_bundle_snapshot",
+                        lambda provider: (dict(store), {"configured": True}, "rev-2"))
+    credential = eval_worker.Credential("codex", "codex_oauth", {"access_token": "a1", "refresh_token": "r1"}, "rev-1")
+
+    assert eval_worker.write_back(credential, {"access_token": "a2", "refresh_token": "r2"}) == "written"
+    assert saved == ["r2"]
+    # The person signed in again meanwhile: theirs is newer, and stays.
+    store["refresh_token"] = "theirs"
+    other = eval_worker.Credential("codex", "codex_oauth", {"access_token": "a1", "refresh_token": "r1"}, "rev-1")
+    assert eval_worker.write_back(other, {"access_token": "a3", "refresh_token": "r3"}) == "not_written"
+    assert saved == ["r2"]
+
+
 def test_gather_reads_the_persons_credentials_once_and_never_refreshes(monkeypatch):
     from row_bot.providers import auth_store
 

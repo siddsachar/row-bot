@@ -1,4 +1,4 @@
-import { Globe, PanelRightOpen } from 'lucide-react';
+import { Globe, PanelRightOpen, ShoppingBasket } from 'lucide-react';
 import { useEffect } from 'react';
 import type { BrowserPaneState, TranscriptTraceItem } from '../../api/types';
 import { Hint, StatusDot } from '../../ui/primitives';
@@ -141,17 +141,57 @@ export function siteOfSteps(steps: TranscriptTraceItem[]): string {
   return '';
 }
 
+// A Buy press that stopped at the shop's payment (J7): "Basket ready at shop.example."
+const BASKET_LINE = /^Basket ready at (\S+)\.$/m;
+
+/** "shop.example": where a turn's Buy press left the basket ready to pay, or "" when it didn't. */
+export function basketOfSteps(steps: TranscriptTraceItem[]): string {
+  for (const step of [...steps].reverse()) {
+    if (step.group_kind !== 'browser') continue;
+    const found = BASKET_LINE.exec(step.safe_summary);
+    if (found) return found[1];
+  }
+  return '';
+}
+
 /**
  * A finished turn's browser step: "Used the browser · wikipedia.org".
- * Tapping it opens the Browser pane, as the live step does (U16).
+ * Tapping it opens the Browser pane, as the live step does (U16). After a
+ * Buy press it says the basket is ready, and opens the checkout there (J7).
  */
 export function BrowserStepDone({
   conversationId,
   site,
+  basket = '',
 }: {
   conversationId: string;
   site: string;
+  basket?: string;
 }) {
+  if (basket)
+    return (
+      <Hint label="Pay there yourself, in Row-Bot’s browser">
+        <button
+          type="button"
+          className="browser-step-done browser-step-basket"
+          aria-label={`Open checkout: your basket at ${basket} is ready`}
+          onClick={() => requestBrowserPane(conversationId)}
+        >
+          <ShoppingBasket
+            size={16}
+            aria-hidden
+            className="browser-step-done-icon"
+          />
+          <span className="browser-step-title">
+            Your basket at {basket} is ready
+          </span>
+          <span className="browser-step-checkout">
+            Open checkout
+            <PanelRightOpen size={14} aria-hidden />
+          </span>
+        </button>
+      </Hint>
+    );
   return (
     <Hint label="Open browser">
       <button

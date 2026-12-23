@@ -18,7 +18,6 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from langchain_core.utils.function_calling import convert_to_openai_tool
 
 from tests.helpers.snapshots import assert_matches_snapshot
 
@@ -30,15 +29,26 @@ pytestmark = pytest.mark.subsystem
 # to bind sandbox (1,848 characters, its detail in its help action): offered on demand, the model reached for one
 # in 3 of 15 runs where the person wanted something tried or shown safely; bound, in 13 to 15 of 15. Raised to 40,000
 # (18 Dec 2026, 5.5.2) for workspace_edit_file and the write tool's stop (about 830 characters): without a way to edit
-# part of a file, a model rewrote a 2,003-line file with its first 25 lines (GitHub #1495).
-BUDGET = 40_000
+# part of a file, a model rewrote a 2,003-line file with its first 25 lines (GitHub #1495). Raised to 40,424
+# (22 Dec 2026, 5.6 W2), the smallest raise, for watch_video (764 characters), after trimming analyze_image's
+# video wording and the documents and web search descriptions (40,754 -> 40,424): analyze_image saw a whole
+# video as a few stills, so a brief moment was missed; watch_video looks at a chosen stretch at a chosen rate.
+# Lowered to 36,147 (22 Dec 2026, 5.6, tools audit WP2) to lock the saving: ten follow-ups went on demand and are
+# bound once their state exists (a helper's status and wait while it runs, a page's update and read, a process's
+# check and stop, the waits' list and stop); a file's copy and move stay on demand. Lowered to 34,808 (22 Dec
+# 2026, 5.6, WP8): Row-Bot's own tools are sent without defaults that only say "not given" ("", 0, false or
+# [], where sending it is the same as leaving the field out), measured as sent (provider_tool).
+BUDGET = 34_808
 SNAPSHOT = Path(__file__).resolve().parents[2] / "snapshots" / "tools" / "plain_chat_tool_set.txt"
 OPTIONAL_DEFAULT_MODULES = ("row_bot.tools.developer_tool", "row_bot.tools.chart_tool", "row_bot.tools.browser_tool")
 MODEL = "anthropic:claude-test"
 
 
 def _chars(tool) -> int:
-    return len(json.dumps(convert_to_openai_tool(tool), ensure_ascii=False, sort_keys=True))
+    """A tool's size as the provider is sent it."""
+    from row_bot.providers.tool_schema import provider_tool
+
+    return len(json.dumps(provider_tool(tool), ensure_ascii=False, sort_keys=True))
 
 
 class PlainChat:

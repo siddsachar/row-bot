@@ -6,6 +6,8 @@ from uuid import uuid4
 
 import pytest
 
+from row_bot.application.client_platform import settle_background
+
 from tests.subsystem.client_protocol.test_protocol_application import (
     _client,
     _command,
@@ -32,7 +34,6 @@ def test_goal_route_reviews_executes_and_replays_one_scoped_action(service):
             "revision": "none",
             "operation": "start",
             "objective": "Finish the isolated capability",
-            "max_turns": 12,
             "reason": None,
         }
         review = client.post(
@@ -63,12 +64,45 @@ def test_goal_route_reviews_executes_and_replays_one_scoped_action(service):
             headers={**headers, "Idempotency-Key": command_id},
             json=command,
         ).json() == result.json()
+        # The goal's first turn runs in the background and moves its revision when it ends.
+        for handle in service.registry.active(conversation):
+            assert handle.producer_done.wait(10)
+        assert settle_background(10)
         page = client.get(
             f"/api/v1/conversations/{conversation}/goals",
             headers=headers,
         )
         assert page.status_code == 200, page.text
         assert page.json()["current_goal_id"] == result.json()["goal"]["id"]
+        assert page.json()["spend"] is None
+
+        change = {
+            "conversation_id": conversation,
+            "goal_id": page.json()["current_goal_id"],
+            "revision": page.json()["current_revision"],
+            "operation": "edit",
+            "objective": None,
+            "reason": None,
+            "done_means": "Done when the capability is reviewed.",
+        }
+        reviewed = client.post(
+            f"/api/v1/conversations/{conversation}/goals/review",
+            headers=headers,
+            json=change,
+        )
+        assert reviewed.status_code == 200, reviewed.text
+        edit_id = str(uuid4())
+        edited = client.post(
+            url,
+            headers={**headers, "Idempotency-Key": edit_id},
+            json={
+                **command,
+                "command_id": edit_id,
+                "payload": {**change, "review_id": reviewed.json()["review_id"]},
+            },
+        )
+        assert edited.status_code == 200, edited.text
+        assert edited.json()["goal"]["done_means"] == "Done when the capability is reviewed."
 
 
 def test_profile_route_keeps_private_instructions_out_of_reads(service):

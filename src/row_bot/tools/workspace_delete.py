@@ -500,7 +500,7 @@ def delete_check(command: str, cwd: str | os.PathLike[str] | None = None, *,
         return "", deletes.unread
     return (f"{BLOCKED_PREFIX}this command would delete {what}. Row-Bot never deletes its workspace, the home folder or a "
             "folder that holds them, at any approval level. Delete the files or folders you mean by name inside "
-            "it instead."), deletes.unread
+            "it instead. If the person wants the whole folder gone, they can delete it themselves in their file manager."), deletes.unread
 
 
 def workspace_delete_refusal(command: str, cwd: str | os.PathLike[str] | None = None, *,

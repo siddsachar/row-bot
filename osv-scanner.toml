@@ -42,3 +42,27 @@ ecosystem = "npm"
 vulnerability.ignore = true
 effectiveUntil = 2027-01-31
 reason = "GHSA-wp8c-jm64-5g84 is fixed only in 8.1.1, with no 7.x release, and the docs site's copy is reached only through cheerio 1.0.0-rc.12, which Docusaurus's blog plugin pins exactly (3.10.2, the latest, re-checked 2026-12-22); cheerio 1.2.0 still needs parse5 7. The docs site turns the blog off (blog: false), so that code never runs, and the docs are built from Row-Bot's own pages, never a person's HTML. The rest of the docs site and the client use 8.1.1."
+
+[[PackageOverrides]]
+name = "pillow"
+version = "13.0.0"
+ecosystem = "PyPI"
+vulnerability.ignore = true
+effectiveUntil = 2027-01-05
+reason = "GHSA-rr9w-vmjp-9cg9 has no fixed release (13.0.0 is the latest, re-checked 2026-12-22). It crashes ImageMath's integer divide or modulo on a crafted mode-I image; neither Row-Bot nor any package it installs calls ImageMath (re-checked 2026-12-22), so the path is never reached. Upgrade as soon as a fix ships."
+
+[[PackageOverrides]]
+name = "domutils"
+version = "3.2.2"
+ecosystem = "npm"
+vulnerability.ignore = true
+effectiveUntil = 2027-01-31
+reason = "GHSA-42h4-gpjh-8xhf, GHSA-5pwf-qwq7-cwxj, GHSA-67qx-9g9r-35qr, GHSA-f3vc-4w2g-4762, GHSA-pvqx-4ghw-x6gp and GHSA-qx47-vpjg-465w are fixed only in 4.1.0, with no 2.x or 3.x release, and domutils 4 breaks its consumers here: with it, cheerio and svgo's css-select 5 fail (adapter.isTag is not a function, checked 2026-12-22). cheerio 1.2.0 (the latest) still needs domutils 3. Every advisory is excess CPU or a stack overflow on a crafted, deeply nested document; the docs site only processes Row-Bot's own pages and SVGs (the blog is off, blog: false), and renderkid only formats the dev server's own errors, never a person's HTML. Upgrade when cheerio and css-select move to domutils 4."
+
+[[PackageOverrides]]
+name = "domutils"
+version = "2.8.0"
+ecosystem = "npm"
+vulnerability.ignore = true
+effectiveUntil = 2027-01-31
+reason = "GHSA-42h4-gpjh-8xhf, GHSA-5pwf-qwq7-cwxj, GHSA-67qx-9g9r-35qr, GHSA-f3vc-4w2g-4762, GHSA-pvqx-4ghw-x6gp and GHSA-qx47-vpjg-465w are fixed only in 4.1.0, with no 2.x or 3.x release, and domutils 4 breaks its consumers here: with it, cheerio and svgo's css-select 5 fail (adapter.isTag is not a function, checked 2026-12-22). cheerio 1.2.0 (the latest) still needs domutils 3. Every advisory is excess CPU or a stack overflow on a crafted, deeply nested document; the docs site only processes Row-Bot's own pages and SVGs (the blog is off, blog: false), and renderkid only formats the dev server's own errors, never a person's HTML. Upgrade when cheerio and css-select move to domutils 4."

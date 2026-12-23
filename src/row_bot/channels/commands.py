@@ -49,7 +49,8 @@ COMMANDS: list[ChannelCommand] = [
     ChannelCommand("/profile", "Show or set Agent Profile",      "cmd_profile"),
     ChannelCommand("/agents", "Show agent runs for this chat",   "cmd_agents"),
     ChannelCommand("/agent", "Start a child Agent",              "cmd_agent"),
-    ChannelCommand("/goal", "Start or control Goal Mode",        "cmd_goal"),
+    ChannelCommand("/keepgoing", "Keep going until it's done",   "cmd_goal"),
+    ChannelCommand("/goal", "Same as /keepgoing",                "cmd_goal"),
     ChannelCommand("/incognito", "Keep this chat out of memory (on or off)", "cmd_incognito"),
     ChannelCommand("/skill",  "Use a skill in this conversation", "cmd_skill"),
     ChannelCommand("/skills", "Show this conversation's skills", "cmd_skill"),
@@ -73,7 +74,7 @@ PROFILE_COMMAND_TOKENS = {"/profile", "/agent-profile"}
 PROFILES_COMMAND_TOKENS = {"/profiles", "/agent-profiles"}
 AGENTS_COMMAND_TOKENS = {"/agents"}
 AGENT_COMMAND_TOKENS = {"/agent", "/subagent"}
-GOAL_COMMAND_TOKENS = {"/goal"}
+GOAL_COMMAND_TOKENS = {"/keepgoing", "/goal"}
 REASONING_COMMAND_TOKENS = {"/reasoning"}
 INCOGNITO_COMMAND_TOKENS = {"/incognito"}
 

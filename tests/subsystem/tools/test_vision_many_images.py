@@ -169,15 +169,16 @@ def test_a_video_gives_frames_with_their_times_after_asking_to_download_ffmpeg(l
 
     monkeypatch.setattr(subprocess, "run", run)
 
-    result = looking.look("What happens?", files=["demo.mp4", "shots/step-01.png"], contact_sheet=True, frames=4)
+    result = looking.look("What happens?", files=["demo.mp4", "shots/step-01.png"], contact_sheet=True)
 
     [asked] = looking.asked
     assert asked["question"] == "Looking at frames of a video needs ffmpeg (about 20 MB) from PyPI. Download it now?"
-    assert result.startswith("Approval: asked; approved by you\nLooked at a contact sheet of 5 pictures (a working")
+    assert result.startswith("Approval: asked; approved by you\nLooked at a contact sheet of 13 pictures (a working")
+    assert result.endswith("use watch_video to look at chosen moments.")
     [[message]] = looking.model.messages
     assert len([part for part in message.content if part["type"] == "image_url"]) == 1
     [frames_run] = runs
-    assert frames_run.count("-ss") == 4 and frames_run[0] == "ffmpeg"
+    assert frames_run.count("-ss") == 12 and frames_run[0] == "ffmpeg"  # A sheet takes 12 per video.
     working = Path(os.environ["ROW_BOT_DATA_DIR"]) / "vision-frames"
     assert not working.exists() or list(working.iterdir()) == []  # The frames' working copies go.
 

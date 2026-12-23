@@ -61,6 +61,10 @@ function accounts(state: State, configured = state !== 'not_configured') {
     x: item({ account_id: 'x' }),
     outlook_mail: outlook('outlook_mail'),
     outlook_calendar: outlook('outlook_calendar'),
+    google_drive: item({ account_id: 'google_drive' }),
+    google_docs: item({ account_id: 'google_docs' }),
+    google_sheets: item({ account_id: 'google_sheets' }),
+    google_tasks: item({ account_id: 'google_tasks' }),
   } satisfies Accounts;
 }
 
@@ -126,7 +130,7 @@ function mount(
         account: 'microsoft',
         action: 'start',
         phase: 'cancelled',
-        message: 'Authentication cancelled.',
+        message: 'Sign-in stopped.',
         snapshot: snapshot(),
       }),
     ),
@@ -232,7 +236,7 @@ it('signs in with Row-Bot’s Microsoft app: nothing to register, and your own a
   });
   expect(start).toBeEnabled();
   expect(outlookRow()).toHaveTextContent(
-    'Mail and calendar. Sending and invitations always ask first.',
+    'Mail and calendar. Sending and invitations ask you first.',
   );
   expect(screen.getByText('1 step')).toBeVisible(); // Signing in is all there is.
   // The registration is folded away under the sign-in, not a step to do.
@@ -271,14 +275,18 @@ it('signs in from another device with Microsoft’s code', async () => {
 it('shows who is signed in, and a sign-in that stopped working asks to sign in again', async () => {
   mount('connected', 'this_computer');
   expect(within(outlookRow()).getByText('Connected')).toBeVisible();
-  expect(within(outlookRow()).getByText(ADDRESS)).toBeVisible();
+  // Who is signed in, then what Hands-off changes, said once for every row below.
+  expect(
+    within(outlookRow()).getByText(
+      (_text, node) =>
+        node?.textContent === `${ADDRESS}On Hands-off, nothing asks first.`,
+    ),
+  ).toBeVisible();
   expect(
     await within(outlookRow()).findByRole('button', { name: 'Check Outlook' }),
   ).toBeVisible();
   expect(screen.getByText('How to set up Outlook')).toBeVisible(); // Folded, done.
-  expect(
-    screen.getByRole('switch', { name: 'Outlook mail access' }),
-  ).toBeChecked();
+  expect(screen.getByRole('switch', { name: 'Outlook mail' })).toBeChecked();
 });
 
 it('a revoked sign-in reads Needs reconnecting with Sign in again', async () => {

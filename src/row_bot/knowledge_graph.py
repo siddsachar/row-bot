@@ -2974,6 +2974,21 @@ def delete_entities_by_source(source: str, *, retry_entities: list[dict] | None 
     return len(current_ids)
 
 
+def sources_with_prefix(prefix: str) -> list[str]:
+    """Every distinct source, of an entity or a relation, that starts with *prefix* (taken literally)."""
+    conn = _get_conn()
+    try:
+        pattern = prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+        rows = conn.execute(
+            "SELECT source FROM entities WHERE source LIKE ? ESCAPE '\\' "
+            "UNION SELECT source FROM relations WHERE source LIKE ? ESCAPE '\\'",
+            (pattern, pattern),
+        ).fetchall()
+    finally:
+        conn.close()
+    return sorted(str(row[0]) for row in rows)
+
+
 def delete_entities_by_source_prefix(prefix: str) -> int:
     """Delete all entities whose source starts with *prefix* (e.g. ``'document:'``).
 

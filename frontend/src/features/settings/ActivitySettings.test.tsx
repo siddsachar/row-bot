@@ -175,7 +175,6 @@ describe('Settings › System › Activity', () => {
       create_calendar_event: 'Create an event',
       create_calendar_events: 'Create events',
       update_calendar_event: 'Change an event',
-      move_calendar_event: 'Move an event',
       delete_calendar_event: 'Delete an event',
       outlook_create_event: 'Add an event',
       outlook_update_event: 'Change an event',

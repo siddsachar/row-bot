@@ -19,7 +19,7 @@ import { useRuntime } from '../../runtime';
 import { Button } from '../../ui/primitives';
 import SignInWait from '../apps/SignInWait';
 
-type Account = 'google' | 'x' | 'microsoft';
+type Account = 'google' | 'x' | 'microsoft' | 'github';
 type Owner = {
   load: (account: Account) => Promise<AccountAuthSnapshot>;
   send: (
@@ -43,6 +43,7 @@ const NAMES: Record<Account, string> = {
   google: 'Google',
   x: 'X',
   microsoft: 'Microsoft',
+  github: 'GitHub',
 };
 /** Where the person takes Row-Bot's access away at the service itself (H1). */
 const REVOKE: Record<Account, { href: string; label: string }[]> = {
@@ -64,6 +65,12 @@ const REVOKE: Record<Account, { href: string; label: string }[]> = {
       label: 'Microsoft’s app permissions',
     },
     { href: 'https://myapps.microsoft.com', label: 'My Apps (work or school)' },
+  ],
+  github: [
+    {
+      href: 'https://github.com/settings/applications',
+      label: 'GitHub’s authorized apps',
+    },
   ],
 };
 
@@ -120,6 +127,9 @@ export function signInBlocked(snapshot: AccountAuthSnapshot | null): string {
   }
 }
 
+/** Google products a sign-in asks for (G2). */
+export type GoogleProducts = NonNullable<AccountAuthCommand['products']>;
+
 /** A Google or X account's actions, for its row on the Accounts page (B263). */
 export type AccountAuth = {
   snapshot: AccountAuthSnapshot | null;
@@ -133,9 +143,13 @@ export type AccountAuth = {
   blocked: string;
   /** An action is running or its outcome is still being checked. */
   locked: boolean;
+  /** A sign-in code is showing, with its own steps: the setup guide folds meanwhile. */
+  showingCode: boolean;
   check: () => void;
   /** Sign in (again): in the browser here, or with a code from another device. */
   start: () => void;
+  /** Google: sign in allowing exactly these products (G2). */
+  signInFor: (products: GoogleProducts) => void;
   /** Asks to remove the saved sign-in (confirmed in `feedback`). */
   disconnect: () => void;
   /**
@@ -143,6 +157,12 @@ export type AccountAuth = {
    * ID ('' for the sign-in from before 5.3 not yet named) and its handle.
    */
   removeX: (account: { id: string; handle: string }) => void;
+  /** Google: add another account, through Google's account chooser (EC-G4). */
+  addGoogle: () => void;
+  /** Google: asks to remove one of several accounts, confirmed in `feedback`; the others stay. */
+  removeGoogle: (account: { id: string; address: string }) => void;
+  /** Google: make one of several accounts the default, used when a chat doesn't say which. */
+  makeDefault: (id: string) => void;
   importFile: (file: File | undefined) => void;
   /** Saves the person's own Google client as pasted: its Client ID and Client secret. */
   saveGoogleClient: (clientId: string, clientSecret: string) => void;
@@ -180,10 +200,17 @@ export function useAccountAuth(
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [confirmDisconnect, setConfirmDisconnect] = useState(false);
+  // Google's disconnect deletes the memories saved from Google's data unless the person keeps them (A1).
+  const [keepMemories, setKeepMemories] = useState(false);
   /** The X account a confirmed disconnect removes (N7); the others stay. */
   const [removing, setRemoving] = useState<{
     id: string;
     handle: string;
+  } | null>(null);
+  /** The Google account a confirmed disconnect removes, while several are connected. */
+  const [removingGoogle, setRemovingGoogle] = useState<{
+    id: string;
+    address: string;
   } | null>(null);
   const [missingReceipt, setMissingReceipt] = useState(false);
   const active = useRef(false);
@@ -244,6 +271,8 @@ export function useAccountAuth(
     action: AccountAuthCommand['action'],
     credentials_json = '',
     x_account = '',
+    products: GoogleProducts = [],
+    google: { add_account?: boolean; google_account?: string } = {},
   ) {
     if (!snapshot || pending || busy || active.current) return;
     active.current = true;
@@ -259,6 +288,14 @@ export function useAccountAuth(
       confirmed: action === 'disconnect',
       credentials_json,
       ...(x_account ? { x_account } : {}),
+      ...(products.length ? { products } : {}),
+      ...(action === 'disconnect' && account === 'google' && keepMemories
+        ? { keep_memories: true }
+        : {}),
+      ...(google.add_account ? { add_account: true } : {}),
+      ...(google.google_account
+        ? { google_account: google.google_account }
+        : {}),
     };
     sessionStorage.setItem(pendingKey(account), command.command_id);
     setPending(command.command_id);
@@ -297,7 +334,12 @@ export function useAccountAuth(
         sessionStorage.removeItem(pendingKey(account));
         setPending('');
       }
-      setError(issue.message);
+      // The shared wording is Outlook's (its app setting): GitHub's code comes from Row-Bot's own app.
+      setError(
+        account === 'github' && issue.code === 'account_device_code_unavailable'
+          ? 'GitHub didn’t give a sign-in code. Check your connection and try again, or use a token or the GitHub CLI.'
+          : issue.message,
+      );
     } finally {
       active.current = false;
       setBusy(false);
@@ -348,11 +390,36 @@ export function useAccountAuth(
               Remove {removing.handle} from Row-Bot? Its sign-in is deleted from{' '}
               {place.noun}; your other X accounts stay.
             </p>
+          ) : removingGoogle ? (
+            <p>
+              Remove {removingGoogle.address} from Row-Bot? Its sign-in is
+              deleted from {place.noun}; your other Google accounts stay.
+            </p>
           ) : (
             <p>
               Remove {name}’s sign-in from {place.noun}? You’ll need to sign in
               again.
             </p>
+          )}
+          {account === 'google' && (
+            <>
+              <p>
+                What Row-Bot kept of Google’s mail, events, files and tasks goes
+                too.
+              </p>
+              <label className="settings-account-confirm-choice">
+                <input
+                  type="checkbox"
+                  checked={!keepMemories}
+                  onChange={(event) => setKeepMemories(!event.target.checked)}
+                />
+                <span>
+                  {removingGoogle
+                    ? `Also delete memories saved from ${removingGoogle.address}`
+                    : 'Also delete memories saved from Google'}
+                </span>
+              </label>
+            </>
           )}
           <p className="settings-account-revoke">
             To take Row-Bot’s access away at {name} too, open{' '}
@@ -374,10 +441,23 @@ export function useAccountAuth(
               onClick={() => {
                 setConfirmDisconnect(false);
                 setRemoving(null);
-                void send('disconnect', '', removing?.id ?? '');
+                setRemovingGoogle(null);
+                void send(
+                  'disconnect',
+                  '',
+                  removing?.id ?? '',
+                  [],
+                  removingGoogle
+                    ? { google_account: removingGoogle.id || undefined }
+                    : {},
+                );
               }}
             >
-              {removing ? `Remove ${removing.handle}` : 'Remove sign-in'}
+              {removing
+                ? `Remove ${removing.handle}`
+                : removingGoogle
+                  ? `Remove ${removingGoogle.address}`
+                  : 'Remove sign-in'}
             </Button>
             <Button
               variant="ghost"
@@ -385,6 +465,7 @@ export function useAccountAuth(
               onClick={() => {
                 setConfirmDisconnect(false);
                 setRemoving(null);
+                setRemovingGoogle(null);
               }}
             >
               Cancel
@@ -494,16 +575,29 @@ export function useAccountAuth(
       snapshot?.sign_in === 'device',
     blocked: signInBlocked(snapshot),
     locked: busy || Boolean(pending),
+    showingCode: Boolean(code),
     check: () => void send('check'),
     start: () => void send('start'),
+    signInFor: (products) => void send('start', '', '', products),
     disconnect: () => {
       setRemoving(null);
+      setRemovingGoogle(null);
+      setKeepMemories(false); // each time, delete is the default
       setConfirmDisconnect(true);
     },
     removeX: (x) => {
       setRemoving(x);
+      setRemovingGoogle(null);
       setConfirmDisconnect(true);
     },
+    addGoogle: () => void send('start', '', '', [], { add_account: true }),
+    removeGoogle: (google) => {
+      setRemoving(null);
+      setRemovingGoogle(google);
+      setConfirmDisconnect(true);
+    },
+    makeDefault: (id) =>
+      void send('make_default', '', '', [], { google_account: id }),
     importFile: (file) => void importFile(file),
     saveGoogleClient: (clientId, clientSecret) =>
       void send(

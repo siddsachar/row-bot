@@ -509,7 +509,9 @@ export function ProductCard({ component, context }: Props) {
               }
               disabled={!waiting && sizes.length > 0 && !size}
               {...held(waiting, () =>
-                say(`Buy the ${product.name}${size ? `, size ${size}` : ''}.`),
+                say(`Buy the ${product.name}${size ? `, size ${size}` : ''}.`, {
+                  buy: true,
+                }),
               )}
             >
               <ShoppingCart size={14} aria-hidden />

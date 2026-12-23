@@ -75,6 +75,10 @@ _THREAD_META_COLUMNS = {
     "incognito_boundary_json": "TEXT NOT NULL DEFAULT ''",
     # When a payment was first asked about here (Payments, PAY3): from then on Learning records nothing of it.
     "payment_asked_at": "TEXT NOT NULL DEFAULT ''",
+    # When a Google tool first returned here (A1, google_content): from then on Learning records nothing of it.
+    "google_content_at": "TEXT NOT NULL DEFAULT ''",
+    # Whose Google data came here (EC-G4): the accounts' subjects, comma-separated; "?" for one that never said.
+    "google_accounts": "TEXT NOT NULL DEFAULT ''",
     # The media tools this chat has called (agent.sticky_media_tools), so a turn needn't read its history; '' = not yet read.
     "media_tools_json": "TEXT NOT NULL DEFAULT ''",
     # The products read in this chat (product_reader, J3) by id, so its product cards outlive a restart.
@@ -233,6 +237,10 @@ def _init_thread_db(*, raise_on_error: bool = False):
                 "deleted_at TEXT NOT NULL DEFAULT '', "
                 "revision INTEGER NOT NULL DEFAULT 1)"
             )
+            # The project's coordinator chat (P9): it counts only while it is still in the project.
+            project_cols = {row[1] for row in conn.execute("PRAGMA table_info(chat_projects)").fetchall()}
+            if "coordinator_id" not in project_cols:
+                conn.execute("ALTER TABLE chat_projects ADD COLUMN coordinator_id TEXT NOT NULL DEFAULT ''")
             conn.execute(
                 "CREATE TABLE IF NOT EXISTS chat_project_documents ("
                 "project_id TEXT NOT NULL, "
@@ -862,6 +870,43 @@ def mark_payment_asked(thread_id: str) -> None:
     """Note that a payment was asked about in *thread_id*, and in the conversations that started it when it is a
     delegated Agent's thread. Learning never records such a chat from then on (as with incognito, N11); the mark
     is written whether Learning is on or off, and it stays."""
+    _mark_from_now(thread_id, "payment_asked_at", "A payment was asked about")
+
+
+def mark_google_content(thread_id: str, account: str = "") -> None:
+    """Note that a Google tool returned in *thread_id* (and in the conversations that started it, for a delegated
+    Agent's thread): Learning never records such a chat from then on (A1). Written whether Learning is on or off;
+    it stays. *account* (EC-G4) is the subject of the Google account whose data it was, noted too, so a memory
+    saved here goes when that account is removed."""
+    _mark_from_now(thread_id, "google_content_at", "Google content came", account=account)
+
+
+def google_content_accounts(thread_id: str) -> frozenset[str]:
+    """The subjects of the Google accounts whose data came into *thread_id* (``mark_google_content``); empty for a
+    chat marked before several accounts, which can't say."""
+    tid = str(thread_id or "").strip()
+    if not tid:
+        return frozenset()
+    _ensure_thread_db()
+    with closing(sqlite3.connect(DB_PATH)) as conn:
+        row = conn.execute("SELECT google_accounts FROM thread_meta WHERE thread_id = ?", (tid,)).fetchone()
+    return frozenset(filter(None, str(row[0] if row else "").split(",")))
+
+
+def google_content(thread_id: str) -> bool:
+    """Whether a Google tool ever returned in *thread_id* (``mark_google_content``)."""
+    tid = str(thread_id or "").strip()
+    if not tid:
+        return False
+    _ensure_thread_db()
+    with closing(sqlite3.connect(DB_PATH)) as conn:
+        row = conn.execute("SELECT google_content_at FROM thread_meta WHERE thread_id = ?", (tid,)).fetchone()
+    return bool(row and row[0])
+
+
+def _mark_from_now(thread_id: str, column: str, what: str, *, account: str = "") -> None:
+    """Stamp *column* (once) on *thread_id* and up the chain of conversations that started it; with *account*, add it
+    to each one's Google accounts too."""
     tid = str(thread_id or "").strip()
     if not tid:
         return
@@ -874,11 +919,15 @@ def mark_payment_asked(thread_id: str) -> None:
         seen.add(tid)
         with closing(sqlite3.connect(DB_PATH)) as conn, conn:
             row = conn.execute("SELECT thread_type FROM thread_meta WHERE thread_id = ?", (tid,)).fetchone()
-            conn.execute("UPDATE thread_meta SET payment_asked_at = ? WHERE thread_id = ? AND payment_asked_at = ''",
-                         (now, tid))
+            conn.execute(f"UPDATE thread_meta SET {column} = ? WHERE thread_id = ? AND {column} = ''", (now, tid))
+            if account and row is not None:
+                held = conn.execute("SELECT google_accounts FROM thread_meta WHERE thread_id = ?", (tid,)).fetchone()
+                accounts = set(filter(None, str(held[0] or "").split(","))) | {account}
+                conn.execute("UPDATE thread_meta SET google_accounts = ? WHERE thread_id = ?",
+                             (",".join(sorted(accounts)), tid))
         if row is None:
             # Learning denies a conversation it can't find anyway; say so in case that ever changes.
-            logger.warning("A payment was asked about in a conversation with no saved row")
+            logger.warning("%s in a conversation with no saved row", what)
             break
         if str(row[0] or "") != "agent_child":
             break
@@ -2663,10 +2712,11 @@ def admitted_human_metadata(thread_id: str, message_id: str) -> dict:
         if getattr(message, "id", None) == message_id and getattr(message, "type", "") == "human":
             extra = getattr(message, "additional_kwargs", None) or {}
             # Which reply button or Video panel button sent it (F3, C1): Learning reads the turn from this copy, and
-            # without it a tap would read as the person correcting the reply before it.
+            # without it a tap would read as the person correcting the reply before it. A product card's Buy press
+            # (J7) is read from it by the browser tool while the turn runs.
             kept = {key: copy.deepcopy(extra[key])
                     for key in ("platform_public_content", "platform_attachments", "platform_note", "voice_still",
-                                "tapped_choice", "video_panel")
+                                "tapped_choice", "video_panel", "buy_press")
                     if key in extra}
             # A message from another conversation keeps where it came from (5.3.1 C); a run's line, the
             # messages other conversations left for that run; and what was kept out of the person's message, which
@@ -3071,7 +3121,9 @@ def _write_fork(source: str, new_id: str, meta: dict, messages: list, cut: int, 
     with closing(sqlite3.connect(DB_PATH, timeout=30)) as conn, conn:
         conn.execute(
             "UPDATE thread_meta SET reasoning_selections_json = ?, skills_override = ?, apps_off_json = ?, "
-            "client_runtime_mode = ?, incognito_boundary_json = ?, payment_asked_at = ?, summary_state_json = ?, "
+            "client_runtime_mode = ?, incognito_boundary_json = ?, payment_asked_at = ?, google_content_at = ?, "
+            "google_accounts = ?, "
+            "summary_state_json = ?, "
             "chat_only_summary_state_json = ?, summary = ?, summary_msg_count = ?, context_usage_json = '', "
             "prepared_summary_json = ?, forked_from_id = ?, forked_at_message_id = ? WHERE thread_id = ?",
             (
@@ -3081,6 +3133,8 @@ def _write_fork(source: str, new_id: str, meta: dict, messages: list, cut: int, 
                 str(meta.get("incognito_boundary_json") or ""),
                 # A fork keeps the payment mark, so Learning records none of the fork either.
                 str(meta.get("payment_asked_at") or ""),
+                str(meta.get("google_content_at") or ""),  # and the Google mark (A1)
+                str(meta.get("google_accounts") or ""),  # with whose data it was (EC-G4)
                 *(json.dumps(summaries[mode], sort_keys=True, ensure_ascii=False) if summaries[mode] else ""
                   for mode in ("agent", "chat_only")),
                 str((shown or {}).get("summary") or ""), int((shown or {}).get("boundary_message_count") or 0),

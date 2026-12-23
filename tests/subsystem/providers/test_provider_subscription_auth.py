@@ -943,7 +943,7 @@ def test_codex_runtime_refreshes_once_after_401(tmp_path, monkeypatch):
     monkeypatch.setattr(
         codex_transport.codex_auth,
         "refresh_codex_token",
-        lambda refresh_token: CodexTokenSet(access_token=new_access_token, refresh_token=refresh_token, id_token="id-token"),
+        lambda refresh_token, **_kw: CodexTokenSet(access_token=new_access_token, refresh_token=refresh_token, id_token="id-token"),
     )
     client = _HttpClient([
         _Response(401, text="expired"),

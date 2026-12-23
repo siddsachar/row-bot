@@ -82,7 +82,8 @@ export default function useNewChat() {
    * `send` is false, when it only waits in the composer as a draft.
    * `incognito` starts one that nothing is read from for memory (N11).
    * `voice` starts dictation or Talk in it once it opens (Home's mic and Talk, D3).
-   * `project` starts it in that project (5.6).
+   * `project` starts it in that project (5.6); `coordinator` makes it the
+   * project's coordinator, or opens the one it has (P9).
    */
   async function newChat(
     firstMessage = '',
@@ -92,11 +93,13 @@ export default function useNewChat() {
       incognito = false,
       voice,
       project = '',
+      coordinator = false,
     }: {
       send?: boolean;
       incognito?: boolean;
       voice?: HomeVoice;
       project?: string;
+      coordinator?: boolean;
     } = {},
   ) {
     if (
@@ -179,7 +182,7 @@ export default function useNewChat() {
       // An unused chat is never reused as an incognito one, nor the other way round,
       // nor in another project than the one asked for (5.6).
       const unused =
-        saved || profile || incognito
+        saved || profile || incognito || coordinator
           ? null
           : unusedChat(
               snapshot.conversations.filter(
@@ -224,6 +227,7 @@ export default function useNewChat() {
                   ? { incognito: true }
                   : {}),
               ...(project ? { project_id: project } : {}),
+              ...(coordinator ? { coordinator: true } : {}),
             },
             '0',
             identity,
@@ -246,7 +250,9 @@ export default function useNewChat() {
             { incognito: true },
             result.revision ?? '0',
           );
-        if (!profile && !incognito) started.current.add(result.conversation_id);
+        // A coordinator is never reused as an unused new chat.
+        if (!profile && !incognito && !coordinator)
+          started.current.add(result.conversation_id);
         opened(result.conversation_id);
       } else if (current()) {
         if (result.status === 'rejected')

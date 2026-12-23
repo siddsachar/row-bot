@@ -16,8 +16,11 @@ export type SurfacePress = {
   source_component_id: string;
   context: Record<string, unknown>;
 };
-/** What sent a prompt from the transcript: a reply button, or a surface's button. */
-export type Tapped = TappedChoice | { surface: SurfacePress };
+/**
+ * What sent a prompt from the transcript: a reply button, a surface's button,
+ * or a product card's Buy (Row-Bot fills the basket and stops before paying).
+ */
+export type Tapped = TappedChoice | { surface: SurfacePress } | { buy: true };
 type Sender = (text: string, tapped?: Tapped) => boolean;
 
 const senders = new Map<string, Sender>();

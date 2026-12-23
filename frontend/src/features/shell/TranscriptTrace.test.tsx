@@ -845,6 +845,30 @@ it('a local model says it waits for the model until its first thought or word (P
   expect(screen.queryByText('Waiting for the model…')).toBeNull();
 });
 
+it('a local model whose server says so is loading, then reading, until its first thought (P1-6c)', () => {
+  const view = (live: Partial<LiveActivity> = {}) => (
+    <TranscriptTrace
+      conversation="conversation-a"
+      groups={[]}
+      live={{ running: true, startedAt: 0, local: true, ...live }}
+    />
+  );
+  const { rerender } = render(view({ modelWait: 'loading' }));
+  expect(screen.getByText('Loading the model…')).toBeVisible();
+  expect(screen.getByRole('status')).toHaveTextContent(/^Loading the model$/);
+  expect(screen.queryByText('Waiting for the model…')).toBeNull();
+
+  rerender(view({ modelWait: 'reading' }));
+  expect(screen.getByText('Reading your message…')).toBeVisible();
+  expect(screen.getByRole('status')).toHaveTextContent(
+    /^Reading your message$/,
+  );
+
+  rerender(view({ modelWait: 'reading', thinking: true }));
+  expect(screen.getByText('Thinking…')).toBeVisible();
+  expect(screen.queryByText('Reading your message…')).toBeNull();
+});
+
 it('a command that scripts a Mac app says macOS may be asking, once it has not returned for a while (T29)', () => {
   vi.useFakeTimers();
   vi.setSystemTime(0);
@@ -1292,6 +1316,49 @@ it('lets a finished turn that used the browser open its pane (U16)', async () =>
     });
     expect(step).toHaveTextContent('Used the browser · wikipedia.org');
     fireEvent.click(step);
+    expect(opened).toEqual(['conversation-a']);
+  } finally {
+    stop();
+  }
+});
+
+it('after a Buy press, says the basket is ready and opens the checkout in Row-Bot’s browser (J7)', async () => {
+  const { onBrowserPaneRequest } = await import('../browser/open-pane');
+  const opened: string[] = [];
+  const stop = onBrowserPaneRequest((conversation) =>
+    opened.push(conversation),
+  );
+  const [group] = browserTurn;
+  const stopped: TranscriptTraceGroup[] = [
+    {
+      ...group,
+      items: [
+        ...group.items,
+        {
+          ...group.items[0],
+          canonical_name: 'Browser Click',
+          safe_summary:
+            'Basket ready at shop.example.\nNot pressed: "Pay now". The person pays themselves.',
+        },
+      ],
+    },
+  ];
+  try {
+    render(
+      <TranscriptTrace
+        conversation="conversation-a"
+        groups={stopped}
+        offerBrowser
+      />,
+    );
+    const checkout = screen.getByRole('button', {
+      name: 'Open checkout: your basket at shop.example is ready',
+    });
+    expect(checkout).toHaveTextContent(
+      'Your basket at shop.example is readyOpen checkout',
+    );
+    expect(screen.queryByText(/Used the browser/)).toBeNull();
+    fireEvent.click(checkout);
     expect(opened).toEqual(['conversation-a']);
   } finally {
     stop();

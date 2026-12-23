@@ -1300,13 +1300,17 @@ def test_open_app_opens_an_app_after_asking_and_uses_its_window(turn, desktop):
         5001, 5101, "mspaint.exe", "Untitled - Paint", (100, 100, 800, 600),
         controls=[FakeControl("Button", "Brushes", (100, 100, 90, 40))])
     desktop.apps[5001] = "Paint"
-    turn.answers = [True]
+    turn.answers = [True, True]  # Paint, then Mail (open already).
 
     opened = turn.call("open_app", app="Paint")
 
     assert questions_asked(turn) == ["Let Row-Bot open and use Paint in this chat?"]
-    assert opened.startswith('Opened Paint.\nPaint · "Untitled - Paint"')
+    # Row-Bot started Paint, so it's told to close it when done unless the person used it (or to say it's open).
+    assert opened.startswith("Opened Paint. It wasn't open: when you're done, close it unless the person used it, "
+                             "or tell them it's still open.\nPaint · \"Untitled - Paint\"")
     assert desktop.front == 5101
+    assert "It wasn't open" in turn.call("open_app", app="Paint")  # Still Row-Bot's: it started it this run.
+    assert turn.call("open_app", app="Mail").startswith('Opened Mail.\n')  # Open already: the person's own.
     assert turn.call("open_app", app="C:/Windows/system32/cmd.exe").startswith("Error: open_app takes an app's name")
 
 

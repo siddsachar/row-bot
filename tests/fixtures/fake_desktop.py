@@ -63,6 +63,8 @@ class FakeWindow:
     owner: int = 0  # the window it is a modal dialog of, which takes no input meanwhile
     minimized: bool = False
     frozen: bool = False  # the app has stopped answering
+    # Cua's read itself leaves the app stuck, and says it ran out of time (Paint with its colour picker open, 22 Dec).
+    freezes_on_read: bool = False
     busy: int = 0  # how many more times it doesn't answer
     # On another desktop of a Mac (an app in full screen has its own): only activating the app shows it.
     elsewhere: bool = False
@@ -430,6 +432,10 @@ class FakeDesktop:
             taken -= len(keys)
         if window.minimized:
             return self._error("minimized", "screenshot unavailable: minimized window")
+        if window.freezes_on_read:
+            window.frozen = True
+            return self._error("failed", "timeout budget ran out after 0 nodes; screenshot unavailable: window "
+                                         "capture did not finish within 4s")
         if window.frozen:
             return self._error("failed", "get_window_state timed out after 4s (UIA provider unresponsive on hwnd "
                                          f"0x{window.window_id:x}, class 'MSPaintApp'). Fallback options: …")

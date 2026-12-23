@@ -441,6 +441,25 @@ def test_imported_rows_leave_out_a_code_folders_project_notes(work, learning_on,
     assert "Run the tests with make check." in live.row["messages"][0]["content"]  # its own chat keeps them
 
 
+def test_imported_rows_leave_out_a_chat_projects_instructions(work, learning_on, clock, chats, recipe):
+    # 5.6 P3: two chats in one project share its block, as two in one code folder share its notes.
+    block = ("<<<CHAT PROJECT>>>\nThis chat is in the person's project \"Writing\".\n<project_instructions>\n"
+             "Answer in British English.\n</project_instructions>\n<<<END CHAT PROJECT>>>")
+    work.turn("chat-a", "Draft the intro", [("workspace_read_file", {"path": "a.txt"}, "a")], "A.",
+              system=[*CLOUD_SYSTEM, block])
+    work.turn("chat-b", "Draft the ending", [("workspace_read_file", {"path": "b.txt"}, "b")], "B.",
+              system=[*CLOUD_SYSTEM, block])
+    _import(learning_on, clock, chats, ("chat-past", [], "Paris.", "Capital of France?"))
+
+    [example] = _past(_compile(learning_on, chats, recipe))
+    system = example.row["messages"][0]["content"]
+
+    assert "CHAT PROJECT" not in system and "British English" not in system
+    assert system.startswith(SMALL_ROOT) and PLATFORM in system
+    live = next(item for item in _compile(learning_on, chats, recipe).train if item.thread_id == "chat-b")
+    assert "Answer in British English." in live.row["messages"][0]["content"]  # its own chat keeps them
+
+
 def test_imported_rows_wait_for_a_first_live_turn_with_tools(learning_on, clock, chats, recipe):
     # Nothing live yet: no prompt or tools to frame them with, so they wait (and say so); the captured shape
     # (the paper's ablation) keeps them as imported.

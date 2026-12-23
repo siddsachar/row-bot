@@ -123,6 +123,7 @@ _NOT_USED = {
     "workflows_and_goals_off": "Learning from workflows and goals is off in Settings › Learning.",
     "incognito_chat": "Learning doesn’t use chats that are or were incognito.",
     "payment_chat": "Learning doesn’t use a chat from the moment a payment is asked about in it.",
+    "google_chat": "Learning doesn’t use a chat from the moment Google’s mail, events, files or tasks come into it.",
     "background_work": "Learning doesn’t use what Row-Bot prepares on its own, such as briefs and drafts.",
 }
 _LESSON_LIMIT = 200
