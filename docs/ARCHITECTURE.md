@@ -33,11 +33,13 @@ keeps long Agent and Chat Only conversations bounded and recoverable.
 - [Dream Cycle](#dream-cycle)
 - [Document Knowledge Extraction](#document-knowledge-extraction)
 - [Brain Model & Providers](#brain-model--providers)
+- [Run On This Computer](#run-on-this-computer)
 - [Embeddings & Vector Indexing](#embeddings--vector-indexing)
 - [Voice Input & Text-to-Speech](#voice-input--text-to-speech)
 - [Shell Access](#shell-access)
 - [Browser Automation](#browser-automation)
 - [Native Computer Use (Beta)](#native-computer-use-beta)
+- [Payments (Preview)](#payments-preview)
 - [Google Calendar](#google-calendar)
 - [Vision](#vision)
 - [Workflows & Scheduling](#workflows--scheduling)
@@ -47,6 +49,8 @@ keeps long Agent and Chat Only conversations bounded and recoverable.
 - [Row-Bot Status & Identity](#row-bot-status--identity)
 - [Self-Knowledge & Insights](#self-knowledge--insights)
 - [Controlled Self-Evolution](#controlled-self-evolution)
+- [Proactive Row-Bot](#proactive-row-bot)
+- [Learning (Preview)](#learning-preview)
 - [Messaging Channels](#messaging-channels)
 - [Tunnel Manager](#tunnel-manager)
 - [X (Twitter) Tool](#x-twitter-tool)
@@ -667,6 +671,14 @@ Claude Subscription's Settings card includes a runtime diagnostic that exercises
 
 ---
 
+## Run On This Computer
+
+Row-Bot runs models on this computer through any local runtime, with equal weight: Ollama, LM Studio, vLLM, a llama.cpp server of the person's own, and **Download with Row-Bot (llama.cpp)** (E1) for a person with none of them. The full review is `docs/LOCAL_RUNTIME.md`.
+
+- **Finding servers already running** — only when Setup's **On this computer** opens (or **Check again**), `application/client_local_servers.py` asks 127.0.0.1 on each runtime's usual port with a 0.8 s timeout; Row-Bot's own port is never asked, nothing is polled in the background
+- **Row-Bot's own download** — `src/row_bot/local_runtime/` fetches one official llama.cpp release build and one model file that fits the computer (Qwen3.8 27B at the quantization that fits the graphics card, or Qwen3.5 9B or 4B), only after the person presses a button that names the size, into the data folder's `runtimes/llamacpp/` and `local_models/`; neither ships in the installers or Row-Bot's environment
+- **The server** — a loopback `llama-server` behind the `llamacpp` endpoint, started and stopped with Row-Bot; it imports nothing from Learning
+
 ## Embeddings & Vector Indexing
 
 Embeddings are configured separately from chat models so users can choose the privacy/performance tradeoff that fits document search, memory recall, and knowledge graph rebuilds.
@@ -807,6 +819,16 @@ telemetry and security decision is documented in
 - **Ephemeral privacy** — pictures are not written to media, checkpoints or logs; typed values are excluded from logs, histories, tool traces, approval payloads, memory, and durable state
 
 ---
+
+## Payments (Preview)
+
+Payments lets Row-Bot pay a shop for the person, only with their OK and within limits they set. It is in a Row-Bot started with `ROW_BOT_PAYMENTS_PREVIEW=1`, and then only once the person turns it on. The person's page is `docs-site/docs/settings/payments.mdx`; the code is `src/row_bot/payments/`.
+
+- **Holds nothing** — Row-Bot never sees or keeps card or bank numbers and holds no money; it pays on the shop's own page (the person picks or enters the card there) or through Link by Stripe's one-time cards, approved in the Link app
+- **The person's own call** — every payment that no allowance covers shows Row-Bot's own payment card, which only the person approves, in Row-Bot's own app (`person_only`, `app_only`): no level, reviewer or chat app approves one, and a model-drawn surface can never answer it
+- **Limits and allowances** — `policy.py`: a monthly limit, a never-pay list, and allowances for one shop up to an amount, for a time the person chooses; a higher total, a changed shop address or the monthly limit asks again
+- **Never twice** — the money model and `payments.db` keep each payment's state (paid, not paid, not sure it went through), so a payment that may have gone through is never sent again without the person checking
+- **Pause** — **Pause payments** stops every payment not yet sent at once; only the person resumes
 
 ## Google Calendar
 
@@ -1118,6 +1140,25 @@ Controlled self-evolution turns insights, repeated user workflows, and explicit 
 - **Rejection memory** — rejected proposals are remembered with fingerprints so similar future proposals can cite the prior rejection instead of recreating the same suggestion blindly
 
 ---
+
+## Proactive Row-Bot
+
+Proactive Row-Bot speaks first when something is worth the person's attention (a reply still awaited, a meeting about to start, a date coming up, a meeting that moved), gets things ready in the background, and tells them at a good moment. The person's guide is `docs-site/docs/guides/proactive.mdx`; the code is `src/row_bot/proactive/`, and the client's API `application/client_proactive.py`.
+
+- **Watchers and moments** — watchers read mail, the calendar, saved dates, pages and workflow runs; each thing worth saying is a **moment** (one line, what was prepared, at most two actions) in the moment store, `proactive.db`
+- **Reads only** — background work only reads and prepares (a draft saved, not sent; a brief); anything that would send, post or change goes through the same approval card as a chat, at the person's level
+- **Attention budget and timing** — a budget and, with **Use desktop activity for timing**, whether the person is away, locked, in a call or in Focus decide whether and when a moment shows, in the quietest place that fits: Buddy's glance, Buddy's bubble, Home; most of the time it stays silent
+- **Checked again before it shows** — a moment whose reason has gone (the meeting was cancelled, the reply arrived) is dropped unseen
+- **Feedback rules and the Activity log** — "Why this?", the person's own rules, the four levels, and **Settings › Proactive › Activity**, which lists every check for 30 days, the silent ones included; no telemetry about Proactive; the restraint suite is `tests/subsystem/proactive/`
+
+## Learning (Preview)
+
+Learning lets Row-Bot learn from the person's corrections, with records the person can see and undo. The person's pages are `docs-site/docs/learning/`; the code is `src/row_bot/learning/`, its surfaces `frontend/src/features/learning/` and `application/client_learning.py`.
+
+- **The switch** — `learning.is_enabled`; on by default for learning from corrections. Its experimental parts (practice, the quick question, the strategy trials) and the personal model stay off until the person turns them on (O195). Turned off or paused, each seam costs one check and Learning creates no file beyond its setting
+- **Records and store** — versioned records in `learning.db` and its blobs; scope says what may be recorded, and capture (the seams' queue and writer) redacts before anything is kept
+- **Evaluation** — replay, task packs in throwaway sandboxes and equal-budget arms; the sealed audit vault is read only by `evaluation`
+- **The training engine** — its own locked project (`src/row_bot/learning_engine/`), downloaded only when the person agrees, into the data folder's `runtimes/learning/`, with every library's usage reporting switched off and a network guard (`docs/LEARNING_ENGINE_TELEMETRY.md`)
 
 ## Messaging Channels
 

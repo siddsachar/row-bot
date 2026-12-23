@@ -1099,8 +1099,10 @@ def test_an_agent_branch_switch_makes_the_workspace_card_read_the_folder_again(t
     workspace = storage.add_or_update_local_workspace(str(repo))
     storage.set_workspace_approval_mode(workspace.id, "full")
     thread_id = storage.ensure_workspace_thread(workspace.id)
-    monkeypatch.setattr(inspector_snapshot, "_snapshots", {
-        (workspace.id, thread_id): object(), (workspace.id, "parent-chat"): object(), ("other", thread_id): object()})
+    monkeypatch.setattr(inspector_snapshot, "_changes", {})
+    cards = [SimpleNamespace(workspace_id=workspace.id, changes_seen=0),  # this chat's card and its parent's
+             SimpleNamespace(workspace_id="other", changes_seen=0)]
+    assert all(inspector_snapshot.snapshot_is_current(card) for card in cards)
     branch_tool = next(tool for tool in developer_tool.DeveloperTool().as_langchain_tools()
                        if tool.name == "developer_create_branch")
     tokens = tool_context.set_context(workspace_id=workspace.id, thread_id=thread_id)
@@ -1109,7 +1111,8 @@ def test_an_agent_branch_switch_makes_the_workspace_card_read_the_folder_again(t
     finally:
         tool_context.reset_context(tokens)
 
-    assert list(inspector_snapshot._snapshots) == [("other", thread_id)]
+    # The folder's cards read it again; another folder's card keeps its snapshot.
+    assert [inspector_snapshot.snapshot_is_current(card) for card in cards] == [False, True]
 
 
 def test_a_git_step_in_a_folder_that_isnt_a_repository_says_so(tmp_path, reload_for_data_dir):

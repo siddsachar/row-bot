@@ -1675,7 +1675,7 @@ export default function FirstRun({
         <ChoiceCard
           icon={Sparkles}
           title="Try it free"
-          detail="No plan or key. Free models through OpenRouter."
+          detail="Free models with a free OpenRouter account."
           pressed={path === 'free'}
           onClick={() => setPath('free')}
         />
