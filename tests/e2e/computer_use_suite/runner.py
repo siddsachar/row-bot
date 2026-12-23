@@ -690,6 +690,20 @@ def other_computer_use(log: Path | None = None, *, now: float | None = None) -> 
     return stamp if (time.time() if now is None else now) - when < OTHER_USE_MINUTES * 60 else ""
 
 
+def screen_taken() -> bool:
+    """Whether another Row-Bot holds this desktop's computer-use lock now (a build that has one)."""
+
+    try:
+        from row_bot.computer_use import screen_lock
+    except ImportError:
+        return False
+    held = screen_lock.take()
+    if held is None:
+        return True
+    held.release()
+    return False
+
+
 def run(plan: Plan, chosen: list[tasks.Task], *, progress: Any = print) -> list[measure.Row]:
     plan.data_dir = safe_data_dir(plan.data_dir)
     plan.out.mkdir(parents=True, exist_ok=True)
@@ -706,9 +720,10 @@ def run(plan: Plan, chosen: list[tasks.Task], *, progress: Any = print) -> list[
         for task in chosen:
             for number in range(1, plan.runs + 1):
                 busy = other_computer_use()
-                if busy:
-                    progress(f"PAUSED before {task.id}: the person's own Row-Bot used computer use at {busy}, under "
-                             f"{OTHER_USE_MINUTES} minutes ago; the run stops here")
+                if busy or screen_taken():
+                    progress(f"PAUSED before {task.id}: " + (
+                        f"the person's own Row-Bot used computer use at {busy}, under {OTHER_USE_MINUTES} minutes ago"
+                        if busy else "another Row-Bot is using the screen") + "; the run stops here")
                     write_table(plan.out)
                     return rows
                 progress(f"{task.id} run {number}: started {time.strftime('%H:%M:%S')}")
