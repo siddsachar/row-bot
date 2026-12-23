@@ -249,3 +249,11 @@ def test_a_programs_path_and_whether_a_program_file_exists(tmp_path):
         assert own.casefold().endswith("python.exe") and display.program_exists(own)
     else:
         assert display.process_path(os.getpid()) == ""
+
+
+def test_a_process_with_no_titled_window_has_no_title_to_give():
+    assert display.titled_window_of(0) == "" and display.titled_window_of(-1) == ""
+    if sys.platform != "win32":
+        assert display.titled_window_of(os.getpid()) == ""
+    else:  # This test process shows no window.
+        assert isinstance(display.titled_window_of(os.getpid()), str)
