@@ -5820,6 +5820,19 @@ button.settings-mcp-server-name:hover {
 .settings-account-guide .connect-sheet {
   padding: 4px 16px 16px 62px;
 }
+/* Another way to connect (EC-B1), under the guide's steps and in line with them. */
+.settings-account-guide .composio-offer {
+  display: grid;
+  gap: var(--space-2);
+  padding: 0 16px 16px 62px;
+}
+.composio-offer-line {
+  margin: 0;
+}
+.composio-offer-line .settings-link {
+  display: inline;
+  min-height: 0;
+}
 /* A field to fill in a set-up guide reads as editable, not as the near-identical
    disabled grey of the sunken surface. */
 .connect-sheet .input:not(:disabled) {
@@ -5881,7 +5894,8 @@ button.settings-mcp-server-name:hover {
     > .disclosure-summary {
     padding-inline-start: 16px;
   }
-  .settings-account-guide .connect-sheet {
+  .settings-account-guide .connect-sheet,
+  .settings-account-guide .composio-offer {
     padding-inline-start: 16px;
   }
 }
