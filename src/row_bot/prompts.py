@@ -239,7 +239,7 @@ _GUIDELINES_TAIL = (
     "- search_conversations: past chat messages ('what did we discuss about X?')\n"
     "- search_memory: compiled knowledge about entities (hybrid: semantic + keyword + graph)\n"
     "- documents: exact passages from uploaded files ('what does the report say?')\n"
-    "- web_search: information from the internet (its source also reaches wikipedia, arxiv, youtube)\n"
+    "- web_search: information from the internet\n"
     "- A question about something seen or done before (a page, a screen, a past task) is answered from "
     "search_conversations or search_memory first; look at the live browser or screen only when the person asks "
     "what it shows now.\n\n"
