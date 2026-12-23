@@ -1691,7 +1691,7 @@ def _create_skill(
             f"Skill creation proposal created: {proposal['id']}\n"
             f"Status: {proposal.get('status')}\n"
             f"Validation: {json.dumps(validation, ensure_ascii=False)}\n"
-            "Preview this proposal, then call row_bot_apply_proposal with the proposal id after user approval."
+            "Preview this proposal, then call row_bot_proposal (apply) with the proposal id after user approval."
         )
     except Exception as exc:
         return f"Failed to create skill proposal: {exc}"
@@ -1717,18 +1717,22 @@ class _SendFeedbackInput(BaseModel):
     include_logs: bool = Field(default=False, description="Include a small redacted recent warning/error log excerpt.")
 
 
-class _ProposalApplyInput(BaseModel):
-    proposal_id: str = Field(description="The controlled-evolution proposal id to apply.")
+class _ProposalInput(BaseModel):
+    action: Literal["apply", "reject", "verify"] = Field(
+        description="apply: after the person approved it. reject: they don't want it. verify: an applied one "
+                    "checked or confirmed.")
+    proposal_id: str = Field(description="The proposal's id.")
+    reason: str = Field(default="", description="reject: why, so it isn't proposed again.")
+    note: str = Field(default="", description="verify: what confirmed it.")
 
 
-class _ProposalRejectInput(BaseModel):
-    proposal_id: str = Field(description="The controlled-evolution proposal id to reject.")
-    reason: str = Field(default="", description="Why this proposal should not be repeated.")
-
-
-class _ProposalVerifyInput(BaseModel):
-    proposal_id: str = Field(description="The proposal id to mark verified after validation or user confirmation.")
-    note: str = Field(default="", description="Short verification note.")
+def _proposal(action: str, proposal_id: str, reason: str = "", note: str = "") -> str:
+    """row_bot_apply_proposal, row_bot_reject_proposal and row_bot_verify_proposal before tools audit WP3."""
+    if action == "reject":
+        return _reject_controlled_proposal(proposal_id, reason)
+    if action == "verify":
+        return _verify_controlled_proposal(proposal_id, note)
+    return _apply_controlled_proposal(proposal_id)
 
 
 class _CuratorDryRunInput(BaseModel):
@@ -1752,7 +1756,7 @@ def _patch_skill(name: str, updated_instructions: str, reason: str) -> str:
             f"Status: {proposal.get('status')}\n"
             f"Changed lines: {preview.get('changed_lines', 0)}\n"
             f"Validation: {json.dumps(validation, ensure_ascii=False)}\n"
-            "Preview the diff, then call row_bot_apply_proposal with the proposal id after user approval."
+            "Preview the diff, then call row_bot_proposal (apply) with the proposal id after user approval."
         )
     except Exception as exc:
         return f"Failed to create skill patch proposal: {exc}"
@@ -1955,31 +1959,13 @@ class RowBotStatusTool(BaseTool):
                 args_schema=_SendFeedbackInput,
             ))
             tools.append(StructuredTool.from_function(
-                func=_apply_controlled_proposal,
-                name="row_bot_apply_proposal",
+                func=_proposal,
+                name="row_bot_proposal",
                 description=(
-                    "Apply a controlled self-evolution proposal. Mutating proposal types "
-                    "are approval-gated, audited as ActionRun records, and skill patches "
-                    "include rollback refs."
+                    "Act on a self-evolution proposal: apply it (changes ask first, are audited, and a skill "
+                    "patch can be rolled back), reject it with the reason, or mark an applied one verified."
                 ),
-                args_schema=_ProposalApplyInput,
-            ))
-            tools.append(StructuredTool.from_function(
-                func=_reject_controlled_proposal,
-                name="row_bot_reject_proposal",
-                description=(
-                    "Reject a controlled self-evolution proposal and record feedback so "
-                    "similar future proposals can account for the rejection."
-                ),
-                args_schema=_ProposalRejectInput,
-            ))
-            tools.append(StructuredTool.from_function(
-                func=_verify_controlled_proposal,
-                name="row_bot_verify_proposal",
-                description=(
-                    "Mark an applied proposal verified after explicit validation or user confirmation."
-                ),
-                args_schema=_ProposalVerifyInput,
+                args_schema=_ProposalInput,
             ))
             tools.append(StructuredTool.from_function(
                 func=_curator_dry_run,

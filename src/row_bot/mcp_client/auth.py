@@ -91,6 +91,21 @@ def public_endpoint(url: str, *, resolve: bool = False) -> str:
     return value
 
 
+def remote_proxy(url: str) -> str | None:
+    """The proxy for a remote connection without a sign-in (one with a key, or none), as for a sign-in: the system's
+    or the environment's, honouring NO_PROXY. Such a connection may be the person's own server on this computer or
+    their network, so a loopback, private or local address never goes through it: it connects directly, as before."""
+    host = urlsplit(url).hostname or ""
+    if not host or host == "localhost" or host.endswith((".local", ".localhost")):
+        return None
+    try:
+        if not _global(ipaddress.ip_address(host)):
+            return None
+    except ValueError:
+        pass
+    return proxy_for(host)
+
+
 class PublicTransport(httpx.AsyncBaseTransport):
     """Resolve once and connect to that public IP, preserving TLS/Host identity. When the system or the
     environment names a proxy for the host (HTTPS_PROXY, honouring NO_PROXY, as account sign-ins do), the
@@ -573,10 +588,14 @@ def transport_options(name: str, cfg: dict, *, validate=lambda: None) -> tuple[d
                 public_endpoint(str(request.url))
             elif origin(str(request.url)) != endpoint_origin:
                 raise McpAuthError("mcp_auth_origin_mismatch")
+        proxy = None if options.get("auth") else remote_proxy(effective["url"])
+
         def factory(headers=None, timeout=None, auth=None):
+            transport = (PublicTransport() if options.get("auth")
+                         else httpx.AsyncHTTPTransport(proxy=proxy) if proxy else None)
             return httpx.AsyncClient(headers=headers, timeout=timeout or 30, auth=auth,
                 follow_redirects=False, trust_env=False, event_hooks={"request": [request_guard]},
-                transport=PublicTransport() if options.get("auth") else None)
+                transport=transport)
         options["httpx_client_factory"] = factory
     # What must never appear in an error or a log line about this connection (a key in its address too).
     effective["_redact"] = [value for value in [*hidden, *secrets.values()] if len(value) >= 4]

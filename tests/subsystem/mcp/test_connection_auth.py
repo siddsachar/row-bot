@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
@@ -331,3 +332,54 @@ def test_callback_can_be_used_only_once(isolated):
 def test_looking_things_up_asks_for_the_reads_of_what_a_server_lists(listed, reads):
     assert auth.read_scope(listed) == reads
     assert auth.limited(listed, reads) is bool(reads)  # A sign-in granted only those can't make changes.
+
+
+def _through(factory, url):
+    """Send one request with a connection's own client; what it raised, if anything."""
+    async def send():
+        async with factory() as client:
+            await client.get(url)
+    try:
+        asyncio.run(send())
+    except httpx.HTTPError as error:
+        return error
+    return None
+
+
+def test_a_remote_connection_with_a_key_goes_through_the_proxy_too(office_proxy):
+    """A company proxy carries a remote app with a key (or none) as it carries a sign-in."""
+    seen, _looked_up = office_proxy
+    url = "https://mcp.example.test/mcp"
+    _, options = auth.transport_options("Hosted", {"transport": "streamable_http", "url": url,
+                                                   "headers": {"Authorization": "Bearer fixture-key"}})
+    assert isinstance(_through(options["httpx_client_factory"], url), httpx.ProxyError)
+    assert seen == ["CONNECT mcp.example.test:443 HTTP/1.1"]
+
+
+def test_a_remote_connection_to_this_computer_its_network_or_no_proxy_connects_directly(office_proxy, monkeypatch):
+    """The person's own server on this computer or their network never goes through the proxy, and NO_PROXY holds."""
+    import socket
+    seen, _looked_up = office_proxy
+    with socket.socket() as spare:  # A loopback port nothing listens on.
+        spare.bind(("127.0.0.1", 0))
+        closed = spare.getsockname()[1]
+    monkeypatch.setenv("no_proxy", "mcp.example.test")
+    for url in (f"http://127.0.0.1:{closed}/mcp", f"http://localhost:{closed}/mcp", "https://mcp.example.test/mcp"):
+        _, options = auth.transport_options("Mine", {"transport": "streamable_http", "url": url})
+        assert isinstance(_through(options["httpx_client_factory"], url), httpx.ConnectError)
+    assert seen == []
+    monkeypatch.delenv("no_proxy")
+    assert [auth.remote_proxy(url) for url in ("http://10.0.0.7:8000/mcp", "http://[fd00::1]/mcp", "http://nas.local/mcp",
+                                               "https://mcp.example.test/mcp")] == [None, None, None, os.environ["https_proxy"]]
+
+
+def test_googles_workspace_calls_go_through_the_proxy_as_its_sign_in_does(office_proxy, monkeypatch):
+    from row_bot import google_mcp
+    seen, _looked_up = office_proxy
+    with pytest.raises(httpx.ProxyError), google_mcp._client("gmailmcp.googleapis.com") as http:
+        http.post("https://gmailmcp.googleapis.com/mcp", json={})
+    assert seen == ["CONNECT gmailmcp.googleapis.com:443 HTTP/1.1"]
+    monkeypatch.setenv("no_proxy", ".googleapis.com")
+    with pytest.raises(httpx.ConnectError), google_mcp._client("gmailmcp.googleapis.com") as http:
+        http.post("https://gmailmcp.googleapis.com/mcp", json={})
+    assert seen == ["CONNECT gmailmcp.googleapis.com:443 HTTP/1.1"]

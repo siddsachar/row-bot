@@ -12921,6 +12921,8 @@ class PlanStep(WireModel):
     review: PlanReview | None = None
     # A failed connection: what its program last wrote, secrets masked (F22).
     log: list[str] = Field(default_factory=list, max_length=40)
+    # A key typed here goes to a plain http:// address beyond this computer and its network, unencrypted.
+    plain_http: bool = False
 
 
 class PlanConsent(WireModel):
@@ -13006,6 +13008,8 @@ class IntegrationAbout(WireModel):
     ways: list[IntegrationWay] = Field(default_factory=list, max_length=24)
     # Its declared settings and keys as they are now (a key only as saved or not), changed through a `settings` plan.
     settings: list[PlanInput] = Field(default_factory=list, max_length=32)
+    # A key among its settings goes to a plain http:// address beyond this computer and its network, unencrypted.
+    plain_http: bool = False
     # An app that shows views in chat (MCP Apps): whether they show for it, and whether views are on at all.
     views: AppViewsAbout | None = None
 

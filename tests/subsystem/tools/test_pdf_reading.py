@@ -9,6 +9,7 @@ from tests.fixtures.pdfs import text_pdf
 pytestmark = pytest.mark.subsystem
 
 
+@pytest.mark.slow
 def test_a_pdf_reads_as_its_text_in_chats_channels_and_documents(tmp_path):
     from row_bot.channels.media import extract_document_text
     from row_bot.documents import load_document_text

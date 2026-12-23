@@ -40,125 +40,71 @@ class _Cover(BaseModel):
 
 
 class _Scene(BaseModel):
-    scene_id: str = Field(default="", description="Keep a scene's id when changing it (new scenes: leave empty).")
-    source: str = Field(default="", description="Its footage, a video or a picture: a recording (rec-…), an edit "
-                                                "(edit-…), a file in this chat, a workspace path, or a full path "
-                                                "on this computer (read where it is, never copied; asks first). "
-                                                "A picture is held with a slow push in. Empty: a title card (its "
-                                                "card on the brand colour for `end` seconds, 3 by default), so a "
-                                                "title, an end card or a whole video of cards needs no made-up "
-                                                "background video.")
-    start: float = Field(default=0.0, description="Seconds into that video.")
-    end: float | None = Field(default=None, description="Seconds into that video (empty: to its end). A picture: "
-                                                        "how long it shows (empty: its line's length, else 3.5).")
-    speed: float = Field(default=1.0, description="2 = twice as fast (shows a 2× badge), 0.5 = half.")
-    zoom: list[float] | None = Field(default=None, description="Leave empty: on a recording the camera follows "
-                                                             "what was done. [x, y, width, height], 0-1: hold there "
-                                                             "(on a picture: push in to there).")
-    shot: Literal["wide", "medium", "close", "pan", "push"] | None = Field(
-        default=None, description="How it's framed, centred on the action (else its zoom, else the middle): wide "
-                                  "shows the whole picture, medium and close hold nearer, pan moves across to it, "
-                                  "push is one slow push in. Leave empty for the usual camera (on a recording it "
-                                  "follows what was done).")
-    card: str = Field(default="", description="A title laid over its first 3 seconds.")
-    line: str = Field(default="", description="The words said over it, voiced when the video is made and shown in "
-                                              "the captions. Use normal spelling: to change how a word sounds, teach "
-                                              "it once with speak's pronunciations and remember.")
-    voice: str = Field(default="", description="A voice file made with speak for this line (empty: voiced for you).")
-    fit: bool | None = Field(default=None, description="true: its whole picture inset on the brand colour; false: "
-                                                       "it fills the frame, cropped around the action; leave it out "
-                                                       "for the brand's framing (full by default).")
-    footage: Literal["clip", "picture", "ai", "card", "screen"] | None = Field(
-        default=None, description="Its footage (from its source when left out). No source: footage still to make.")
-    shows: str | None = Field(default=None, description="What it shows, in a few words.")
-    frame: str | None = Field(default=None, description="A picture you made for its card (empty: a frame of it).")
+    scene_id: str = Field(default="", description="Keep it when changing a scene.")
+    source: str = Field(default="", description="Its video or picture: rec-…, edit-…, a chat file, a workspace path, "
+                                                "or a full path (asks first). Empty: a title card, `end` seconds.")
+    start: float = Field(default=0.0, description="Seconds into it.")
+    end: float | None = Field(default=None, description="Empty: to its end. A picture: how long it shows.")
+    speed: float = Field(default=1.0, description="2 = twice as fast.")
+    zoom: list[float] | None = Field(default=None, description="[x, y, width, height], 0-1, held there. Empty: on a "
+                                                               "recording, the camera follows what was done.")
+    shot: Literal["wide", "medium", "close", "pan", "push"] | None = None
+    card: str = Field(default="", description="A title over its first 3 seconds.")
+    line: str = Field(default="", description="Said over it and captioned. Normal spelling (teach sounds with speak's "
+                                              "pronunciations).")
+    voice: str = Field(default="", description="A voice file made with speak for this line.")
+    fit: bool | None = Field(default=None, description="true: inset on the brand colour; false: fills the frame.")
+    footage: Literal["clip", "picture", "ai", "card", "screen"] | None = Field(default=None, description="No source: footage still to make.")
+    shows: str | None = Field(default=None, description="What it shows.")
+    frame: str | None = Field(default=None, description="A picture for its card.")
     cue: str | None = Field(default=None, description="Its music cue.")
-    speaker: str | None = Field(default=None, description="Who says its line: a character (in its own voice); "
-                                                          "empty: the narrator.")
-    effects: list[str] | None = Field(default=None, description="whoosh, hit, click (as it starts); rain, wind, "
-                                                                "crowd, waves, footsteps (under it); or a sound file.")
-    cover: list[_Cover] | None = Field(default=None, description="B-roll over it (its sound goes on), start-end "
-                                                                "seconds from its start or at words.")
+    speaker: str | None = Field(default=None, description="The character saying its line (empty: the narrator).")
+    effects: list[str] | None = Field(default=None, description="whoosh, hit, click, rain, wind, crowd, waves, "
+                                                                "footsteps, or a sound file.")
+    cover: list[_Cover] | None = Field(default=None, description="B-roll over it, from its start or at words.")
 
 
 class _VideoInput(BaseModel):
     action: Literal["create", "change", "make", "status", "undo", "export", "brand", "publish"] = "status"
-    project: str = Field(default="", description="change, make, status, undo: the project (vid-…).")
-    title: str = Field(default="", description="create: the video's name; publish: the post's title (empty: the "
-                                                "video's name).")
-    logline: str | None = Field(default=None, description="create, change: what the video is, in one line.")
-    recording: str = Field(default="", description="create: make the scenes from a recording's beats (rec-…), "
-                                                   "each with its title and line: live as it is, work sped up, cut "
-                                                   "left out; with no beats, one per burst of what was done.")
-    scenes: list[_Scene] | None = Field(default=None, description="create, change: every scene, in order.")
-    music: str | None = Field(default=None, description="Music under the video: 'fit' (made to its length, "
-                                                         "changing with the music cues), a music file, or '' none.")
-    music_volume: float | None = Field(default=None, description="0-1, default 0.3 (it dips under the voice).")
-    narration: str | None = Field(default=None, description="One voice file (speak a whole script) said over the "
-                                                           "whole video instead of each scene's line; '' none.")
-    captions: bool | None = Field(default=None, description="Caption what's said, word by word (a short has them "
-                                                             "unless false).")
-    voice_lines: bool | None = Field(default=None, description="Say the lines (default true).")
-    aspect: Literal["", "16:9", "1:1", "9:16", "4:5"] | None = Field(
-        default=None, description="create, change: the video's shape ('' keeps its first video's).")
-    brand: bool | None = Field(default=None, description="create, change: use the brand kit (default true): "
-                                                          "its colour, captions, logo, intro and outro.")
-    voice: str | None = Field(default=None, description="create, change: this video's voice for its lines "
-                                                        "('' the brand kit's).")
-    voice_speed: float | None = Field(default=None, description="create, change: its speed, 0.9-1.25 (0 the kit's).")
-    cast: dict[str, str] | None = Field(default=None, description="create, change: a character's voice the person "
-                                                                  'chose, e.g. {"Maya": "bf_emma"}; a saved character '
-                                                                  "keeps it in every video.")
-    on_beat: bool | None = Field(default=None, description="create, change: cut scenes on the music's beat.")
-    recipe: Literal["", "film", "youtube", "vlog", "montage", "explainer", "demo", "short"] | None = Field(
-        default=None, description="create, change: the kind of video; it sets the look below and the caption style "
-                                  "(a short is 9:16 with big word captions; a vlog tidies and cleans its clips' "
-                                  "speech).")
-    grade: Literal["", "natural", "warm", "cinematic", "vivid", "bw"] | None = Field(
-        default=None, description="create, change: the colour grade ('' the recipe's). Clips and AI shots are "
-                                  "matched to one look first.")
-    grain: bool | None = Field(default=None, description="create, change: film grain.")
-    letterbox: bool | None = Field(default=None, description="create, change: 2.39 letterbox bars (16:9).")
-    tidy: bool | None = Field(default=None, description="create, change: cut pauses and fillers from clips "
-                                                        "without a line.")
-    clean_voice: bool | None = Field(default=None, description="create, change: clean those clips' voices.")
-    transitions: Literal["", "cut", "crossfade"] | None = Field(
-        default=None, description="create, change: between scenes ('' the recipe's: crossfades for a montage, "
-                                  "else cuts).")
-    shape: Literal["16:9", "1:1", "9:16", "4:5", "gif"] | None = Field(
-        default=None, description="export: the same version in this shape (X, YouTube 16:9; Shorts, Reels 9:16; "
-                                  "Instagram 4:5), each scene reframed on its zoom, or a GIF.")
-    framing: Literal["full", "framed"] | None = Field(
-        default=None, description="brand: footage filling the frame (full, default) or inset on the brand colour "
-                                  "(framed, only when asked).")
-    caption_style: Literal["", "box", "clean", "bold", "title", "word"] | None = Field(
-        default=None, description="How captions look. box: white on a dark box; clean: white with a soft shadow; "
-                                  "bold: larger, outlined; title: large and outlined, mid-picture; word: a few big "
-                                  "words at a time, the one being spoken in yellow (for shorts). brand: every "
-                                  "video's; create, change: "
-                                  "this video's ('' the recipe's or the kit's).")
-    font: Literal["sans", "modern", "serif", "display"] | None = Field(
-        default=None, description="brand: the typeface of every title and caption.")
-    title_style: Literal["studio", "minimal", "bold"] | None = Field(
-        default=None, description="brand: titles, lower thirds and the end card. studio: on a card of the brand "
-                                  "colour; minimal: white words over a thin rule of it (title cards on black); "
-                                  "bold: larger, on the solid colour.")
-    camera: Literal["", "follow", "spotlight", "still"] | None = Field(
-        default=None, description="How recordings show what was done. follow: zoom in on each click and ring it "
-                                  "(default); spotlight: stay wide, dim around it; still: neither. brand: every "
-                                  "video's; create, change: this video's ('' the kit's).")
-    music_mood: Literal["calm", "upbeat", "focused", "warm"] | None = Field(
-        default=None, description="create, change: the mood of 'fit' music (default the kit's); brand: the mood of "
-                                  "music made for a video.")
-    loudness: float | None = Field(default=None, description="brand: loudness in LUFS (-14 social, default; -16 "
-                                                             "podcasts; -23 broadcast).")
-    note: str = Field(default="", description="create, change: what you changed, in a few words.")
-    version: int | None = Field(default=None, description="make, status: a version (default the latest).")
-    platforms: list[Literal["youtube", "shorts", "tiktok", "reels", "instagram", "facebook", "x", "linkedin"]] | None = \
-        Field(default=None, description="publish: where the person said it's going.")
-    description: str = Field(default="", description="publish: the post's description (YouTube's gets its chapters).")
-    thumbnail: str = Field(default="", description="publish: a picture for the thumbnail, with no words in it "
-                                                   "(empty: a still of the video).")
+    project: str = Field(default="", description="vid-…")
+    title: str = ""
+    logline: str | None = Field(default=None, description="What the video is, in one line.")
+    recording: str = Field(default="", description="create: scenes from a recording's beats (rec-…).")
+    scenes: list[_Scene] | None = Field(default=None, description="Every scene, in order.")
+    music: str | None = Field(default=None, description="'fit' (made to its length), a music file, or '' none.")
+    music_volume: float | None = Field(default=None, description="0-1, default 0.3.")
+    narration: str | None = Field(default=None, description="One voice file over the whole video instead of the "
+                                                            "lines; '' none.")
+    captions: bool | None = None
+    voice_lines: bool | None = None
+    aspect: Literal["", "16:9", "1:1", "9:16", "4:5"] | None = None
+    brand: bool | None = Field(default=None, description="Use the brand kit (default true).")
+    voice: str | None = None
+    voice_speed: float | None = Field(default=None, description="0.9-1.25 (0: the kit's).")
+    cast: dict[str, str] | None = Field(default=None, description='Voices the person chose, e.g. {"Maya": '
+                                                                  '"bf_emma"}.')
+    on_beat: bool | None = Field(default=None, description="Cut on the music's beat.")
+    recipe: Literal["", "film", "youtube", "vlog", "montage", "explainer", "demo", "short"] | None = Field(default=None, description="Sets the look and captions (a short: 9:16, big word captions).")
+    grade: Literal["", "natural", "warm", "cinematic", "vivid", "bw"] | None = None
+    grain: bool | None = None
+    letterbox: bool | None = None
+    tidy: bool | None = Field(default=None, description="Cut pauses and fillers from clips without a line.")
+    clean_voice: bool | None = None
+    transitions: Literal["", "cut", "crossfade"] | None = None
+    shape: Literal["16:9", "1:1", "9:16", "4:5", "gif"] | None = None
+    framing: Literal["full", "framed"] | None = Field(default=None, description="framed only when asked.")
+    caption_style: Literal["", "box", "clean", "bold", "title", "word"] | None = Field(default=None, description="word: a few big words at a time (shorts).")
+    font: Literal["sans", "modern", "serif", "display"] | None = None
+    title_style: Literal["studio", "minimal", "bold"] | None = None
+    camera: Literal["", "follow", "spotlight", "still"] | None = Field(default=None, description="On recordings: follow zooms to each click; spotlight dims around it.")
+    music_mood: Literal["calm", "upbeat", "focused", "warm"] | None = None
+    loudness: float | None = Field(default=None, description="LUFS: -14 social, -16 podcasts, -23 broadcast.")
+    note: str = Field(default="", description="What you changed.")
+    version: int | None = Field(default=None, description="Default the latest.")
+    platforms: list[Literal["youtube", "shorts", "tiktok", "reels", "instagram", "facebook", "x", "linkedin"]] \
+        | None = None
+    description: str = Field(default="", description="publish: the post's description.")
+    thumbnail: str = Field(default="", description="publish: a picture with no words in it.")
 
 
 def _conversation() -> str:
@@ -480,22 +426,17 @@ def langchain_tool():
         func=_video,
         name="video",
         description=(
-            "Make a video as scenes the person also edits in the Video panel: each scene a piece of a video "
-            "(start, end) or a picture, with speed, zoom, a card and its line (voiced when made). create with a "
-            "logline and every scene's footage type, shows and line: a video of several scenes is a storyboard "
-            "first, nothing made, which the person approves or comments on; make it when they approve, or at once when "
-            "they said to make the video. A video of "
-            "one scene is made at once. change with every scene (keep scene ids) and a note: each change is a new "
-            "version, made again once the video was made. make, change and "
-            "export wait for the video; a longer one checks back here when it's made: never poll status. Each made "
-            "video comes with its checks, by scene and time: fix what they list and make it again; it's ready to "
-            "share only when they pass (no analyze_image passes of your own). undo goes back one version; export "
-            "makes the same version in another shape or a GIF; publish makes its publish kit, only when the person "
-            "names a platform or asks; brand saves how every video should look (framing, camera, "
-            "caption style, font, title style, music mood, voice, loudness). For one quick edit use edit_video. A "
-            "title or end card is a "
-            "scene without a video: never make background videos or other working files in the person's workspace "
-            "for it."
+            "Make a video as scenes the person also edits in the Video panel: each a piece of a video (start, end) "
+            "or a picture, with speed, zoom, a card and a line (voiced when made). create with a logline and each "
+            "scene's footage, shows and line: several scenes are a storyboard, made once the person approves (or at "
+            "once if they said to make it); one scene is made at once. change with every scene (keep scene_id) and a "
+            "note: a new version, made again if it was made. make, change and export wait; a longer one checks back "
+            "here, so never poll status. A made video lists its checks by scene and time: fix them and make it again; "
+            "it is ready only when they pass (no analyze_image passes of yours). undo: back one version. export: the "
+            "same version in another shape or a GIF. publish: its publish kit, only when the person names a platform. "
+            "brand: how every video looks (framing, camera, caption_style, font, title_style, music_mood, voice, "
+            "loudness). One quick edit: edit_video. A title or end card is a scene with no source: never make "
+            "background videos or working files for it."
         ),
         args_schema=_VideoInput,
     )
