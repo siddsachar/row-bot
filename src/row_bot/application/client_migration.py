@@ -15,7 +15,7 @@ from row_bot.application.client_platform import ClientPlatformError
 from row_bot.data_paths import get_row_bot_data_dir
 from row_bot.migration import (
     MigrationApplyOptions, MigrationPlan, MigrationStatus,
-    apply_migration_plan, build_migration_plan,
+    apply_migration_plan, build_migration_plan, restore_replaced_key,
 )
 from row_bot.migration.redaction import REDACTED, redact_value
 
@@ -39,7 +39,7 @@ def _interrupted_receipt(command_id: str) -> dict[str, Any]:
         "schema_version": 1, "command_id": command_id, "status": "interrupted",
         "summary": dict.fromkeys(("total", "selected", "ready", "migrated", "conflicts", "sensitive", "archive_only", "skipped", "blocked", "errors"), 0),
         "report": "", "warnings": ["The migration was interrupted. Inspect the target and backups, then scan again."],
-        "failed_items": [], "memory_review": None,
+        "failed_items": [], "memory_review": None, "replaced_keys": [],
     }
 
 
@@ -71,12 +71,14 @@ def _reserve_journal(command_id: str, plan_id: str, digest: str) -> dict[str, An
     return None
 
 
-def _finish_journal(command_id: str, plan_id: str, digest: str, receipt: dict[str, Any]) -> None:
+def _finish_journal(command_id: str, plan_id: str, digest: str, receipt: dict[str, Any],
+                    kept: dict[str, Any] | None = None) -> None:
+    """*kept* is what only the server reads: the owner, the target folder and the key backups' names."""
     path = _journal_path(command_id)
     temporary = path.with_suffix(".tmp")
     with temporary.open("w", encoding="utf-8") as output:
         json.dump({"command_id": command_id, "plan_id": plan_id, "review_digest": digest,
-                   "receipt": receipt}, output)
+                   "receipt": receipt, **(kept or {})}, output)
         output.flush()
         os.fsync(output.fileno())
     file_replace.replace(temporary, path)
@@ -387,11 +389,68 @@ def apply_selected_migration(
             ][:4096],
             "memory_review": result.memory_review,
         }
+        # Keys of the person's that this import replaced: each can be put back from its backup.
+        replaced = [item for item in result.items
+                    if item.status == MigrationStatus.MIGRATED and item.details.get("kept_as")][:4096]
+        receipt["replaced_keys"] = [{"id": item.id[:128], "name": str(item.details.get("kept_key") or "")[:128],
+                                     "restored": False} for item in replaced]
+        kept = {"owner_id": owner_id, "target": str(saved["target"]),
+                "backups": {item.id[:128]: str(item.details["kept_as"]) for item in replaced}}
         with _LOCK:
             if len(_RECEIPTS) >= 32:
                 _RECEIPTS.pop(next(iter(_RECEIPTS)))
-            _RECEIPTS[receipt_key] = {"plan_id": plan_id, "review_digest": digest, "receipt": receipt}
-        _finish_journal(command_id, plan_id, digest, receipt)
+            _RECEIPTS[receipt_key] = {"plan_id": plan_id, "review_digest": digest, "receipt": receipt, **kept}
+        _finish_journal(command_id, plan_id, digest, receipt, kept)
+        return receipt
+    finally:
+        with _LOCK:
+            _ACTIVE.discard(receipt_key)
+
+
+def restore_migration_key(*, owner_id: str, command_id: str, item_id: str) -> dict[str, Any]:
+    """Put back a key of the person's that this import replaced, from the backup the import kept.
+
+    Only a backup this import wrote: the row's backup must be named in the import's receipt and in its
+    report's backup manifest. The client names the row, never a key; no value leaves the secret store.
+    """
+    _journal_path(command_id)  # a command id, or refused
+    receipt_key = f"{owner_id}:{command_id}"
+    with _LOCK:
+        if _ACTIVE:
+            raise ClientPlatformError("migration_apply_busy")
+        _ACTIVE.add(receipt_key)
+        entry = _RECEIPTS.get(receipt_key)
+    try:
+        if entry is None:
+            entry = _read_journal(command_id)
+            if not entry or entry.get("owner_id") != owner_id:
+                raise ClientPlatformError("migration_receipt_missing")
+        receipt = entry["receipt"]
+        row = next((row for row in receipt.get("replaced_keys") or [] if row.get("id") == item_id), None)
+        kept_as = (entry.get("backups") or {}).get(item_id)
+        if row is None or not kept_as or not entry.get("target"):
+            raise ClientPlatformError("invalid_migration_selection")
+        target = Path(str(entry["target"])).resolve()
+        report = (target / str(receipt.get("report") or "")).resolve()
+        if report == target or not report.is_relative_to(target):
+            raise ClientPlatformError("migration_path_escaped")
+        try:
+            manifest = json.loads((report / "backup_manifest.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            raise ClientPlatformError("migration_key_backup_missing") from None
+        if not any(isinstance(backup, dict) and backup.get("kept_as") == kept_as and backup.get("key") == row["name"]
+                   for backup in manifest.get("entries") or []):
+            raise ClientPlatformError("invalid_migration_selection")
+        try:
+            restore_replaced_key(target, str(row["name"]), str(kept_as))
+        except (LookupError, ValueError):
+            raise ClientPlatformError("migration_key_backup_missing") from None
+        row["restored"] = True
+        with _LOCK:
+            if receipt_key in _RECEIPTS:
+                _RECEIPTS[receipt_key]["receipt"] = receipt
+        _finish_journal(command_id, str(entry.get("plan_id") or ""), str(entry.get("review_digest") or ""), receipt,
+                        {name: entry[name] for name in ("owner_id", "target", "backups") if name in entry})
         return receipt
     finally:
         with _LOCK:

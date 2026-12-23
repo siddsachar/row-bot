@@ -5,6 +5,7 @@ import {
   FolderSearch,
   ListChecks,
   RotateCcw,
+  Undo2,
 } from 'lucide-react';
 import type {
   MigrationApplyCommand,
@@ -38,6 +39,11 @@ type Owner = {
   review: (body: MigrationApplyReviewRequest) => Promise<MigrationApplyReview>;
   apply: (body: MigrationApplyCommand) => Promise<MigrationApplyReceipt>;
   receipt: (commandId: string) => Promise<MigrationApplyReceipt>;
+  /** Put back a key of the person's that the import replaced, from its backup. */
+  restoreKey?: (
+    commandId: string,
+    itemId: string,
+  ) => Promise<MigrationApplyReceipt>;
   /** Which old apps are in their usual folders on the computer Row-Bot runs on. */
   sources?: () => Promise<MigrationSources>;
   /** Browse for the old app's folder in the desktop app (a one-use grant). */
@@ -47,6 +53,9 @@ type Owner = {
 };
 
 const pendingKey = 'row-bot:migration:pending:v1';
+// The last import that replaced keys of the person's, so its Restore buttons
+// are still here when they come back to Settings › Data (until the next scan).
+const replacedKey = 'row-bot:migration:replaced:v1';
 
 function savedCommand(): MigrationApplyCommand | null {
   try {
@@ -134,6 +143,22 @@ export function MigrationControls({
   }, [owner]);
 
   useEffect(() => {
+    const replaced = localStorage.getItem(replacedKey);
+    if (savedCommand() || !replaced || replaced.length > 64) return;
+    let cancelled = false;
+    void owner.receipt(replaced).then(
+      (result) => {
+        if (!cancelled && result.replaced_keys?.some((key) => !key.restored))
+          setReceipt(result);
+      },
+      () => localStorage.removeItem(replacedKey),
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [owner]);
+
+  useEffect(() => {
     const original = savedCommand();
     if (!original) return;
     let cancelled = false;
@@ -176,6 +201,7 @@ export function MigrationControls({
   }
 
   function clearPreview() {
+    localStorage.removeItem(replacedKey);
     setPreview(null);
     setSelected([]);
     setReview(null);
@@ -292,6 +318,8 @@ export function MigrationControls({
       sessionStorage.removeItem(pendingKey);
       setPending(null);
       setReceipt(result);
+      if (result.replaced_keys?.length)
+        localStorage.setItem(replacedKey, result.command_id);
     } catch (cause) {
       const issue = clientError(cause);
       if (
@@ -311,6 +339,22 @@ export function MigrationControls({
       );
     } finally {
       active.current = false;
+      setBusy(false);
+    }
+  }
+
+  async function restoreKey(itemId: string) {
+    if (!receipt || !owner.restoreKey || busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      const result = await owner.restoreKey(receipt.command_id, itemId);
+      setReceipt(result);
+      if (result.replaced_keys?.every((key) => key.restored))
+        localStorage.removeItem(replacedKey);
+    } catch (cause) {
+      setError(clientError(cause).message);
+    } finally {
       setBusy(false);
     }
   }
@@ -615,6 +659,21 @@ export function MigrationControls({
               {humanizeToken(item.id)}: {item.reason}
             </p>
           ))}
+          {receipt.replaced_keys?.map((key) => (
+            <div key={key.id} className="migration-replaced-key">
+              <p>
+                <strong>{key.name}</strong>:{' '}
+                {key.restored
+                  ? 'your old key is back. Its backup is kept too.'
+                  : 'replaced by the imported key. Yours is kept as a backup.'}
+              </p>
+              {!key.restored && owner.restoreKey && (
+                <Button disabled={busy} onClick={() => void restoreKey(key.id)}>
+                  <Undo2 size={16} aria-hidden /> Restore my old key
+                </Button>
+              )}
+            </div>
+          ))}
           {receipt.memory_review && (
             <p>
               {reviewed
@@ -669,6 +728,8 @@ export default function ConnectedMigrationControls() {
     review: (body) => controller.reviewMigration(body),
     apply: (body) => controller.applyMigration(body),
     receipt: (commandId) => controller.migrationReceipt(commandId),
+    restoreKey: (commandId, itemId) =>
+      controller.restoreMigrationKey(commandId, itemId),
     sources: () => controller.migrationSources() as Promise<MigrationSources>,
     pick: async () => {
       const picked = await platform.selectFolder(undefined, {

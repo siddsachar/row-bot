@@ -2773,6 +2773,18 @@ class MigrationMemoryReview(WireModel):
     conversations: int = Field(default=0, ge=0)
 
 
+class MigrationReplacedKey(WireModel):
+    """A key of the person's the import replaced; its old value is kept as a backup it can be put back from."""
+
+    id: str = Field(max_length=128)
+    name: str = Field(max_length=128)
+    restored: bool = False
+
+
+class MigrationKeyRestoreRequest(WireModel):
+    item_id: str = Field(min_length=1, max_length=128)
+
+
 class MigrationApplyReceipt(WireModel):
     schema_version: Literal[1]
     command_id: UUID
@@ -2785,6 +2797,7 @@ class MigrationApplyReceipt(WireModel):
     failed_items: list[MigrationFailedItem] = Field(max_length=4096)
     # The memories brought over, waiting in Import memories for the person to review.
     memory_review: MigrationMemoryReview | None = None
+    replaced_keys: list[MigrationReplacedKey] = Field(default_factory=list, max_length=4096)
 
 
 class OnboardingStep(WireModel):

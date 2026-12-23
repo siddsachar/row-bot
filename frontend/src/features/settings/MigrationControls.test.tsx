@@ -97,7 +97,10 @@ function owners() {
   return { scan, review, apply, receipt };
 }
 
-beforeEach(() => sessionStorage.clear());
+beforeEach(() => {
+  sessionStorage.clear();
+  localStorage.clear();
+});
 
 it('scans only on click and applies only the exact confirmed selection', async () => {
   const owner = owners();
@@ -494,4 +497,109 @@ it('says plainly that a key you already have is kept unless you replace it, and 
   expect(confirm).toHaveTextContent(
     "1 API key you already have will be replaced by the imported one. Yours is kept as a backup in Row-Bot's key store.",
   );
+});
+
+it('offers Restore my old key only on a key the import replaced, and says when it is back', async () => {
+  const owner = owners();
+  const replaced = vi.fn(
+    async (commandId: string): Promise<MigrationApplyReceipt> => ({
+      schema_version: 1,
+      command_id: commandId,
+      status: 'completed',
+      summary: { ...summary, total: 2, migrated: 2, archive_only: 0 },
+      report: 'migration-reports/fixture',
+      warnings: [],
+      failed_items: [],
+      replaced_keys: [
+        {
+          id: 'api_keys:openai_api_key',
+          name: 'OPENAI_API_KEY',
+          restored: false,
+        },
+      ],
+    }),
+  );
+  owner.apply.mockImplementation((body: MigrationApplyCommand) =>
+    replaced(body.command_id),
+  );
+  const restoreKey = vi.fn(async (commandId: string, itemId: string) => ({
+    ...(await replaced(commandId)),
+    replaced_keys: [{ id: itemId, name: 'OPENAI_API_KEY', restored: true }],
+  }));
+  render(<MigrationControls owner={{ ...owner, restoreKey }} />);
+  fireEvent.change(screen.getByLabelText('Source folder'), {
+    target: { value: 'C:\\fixture\\hermes' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Scan folders' }));
+  await screen.findByText(/2 items found/);
+  // Before the import there is nothing to restore.
+  expect(
+    screen.queryByRole('button', { name: 'Restore my old key' }),
+  ).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Apply selected items' }));
+  fireEvent.click(
+    await screen.findByRole('button', { name: 'Confirm import' }),
+  );
+  expect(await screen.findByText('Migration complete')).toBeVisible();
+  expect(screen.getByText(/replaced by the imported key/)).toHaveTextContent(
+    'OPENAI_API_KEY',
+  );
+  const restore = screen.getAllByRole('button', { name: 'Restore my old key' });
+  expect(restore).toHaveLength(1);
+  const commandId = owner.apply.mock.calls[0][0].command_id;
+  fireEvent.click(restore[0]);
+  expect(
+    await screen.findByText(/your old key is back\. Its backup is kept too\./),
+  ).toBeVisible();
+  expect(restoreKey).toHaveBeenCalledWith(commandId, 'api_keys:openai_api_key');
+  expect(
+    screen.queryByRole('button', { name: 'Restore my old key' }),
+  ).toBeNull();
+});
+
+it('shows no Restore my old key after an import that replaced no key', async () => {
+  const owner = owners();
+  const restoreKey = vi.fn();
+  render(<MigrationControls owner={{ ...owner, restoreKey }} />);
+  fireEvent.change(screen.getByLabelText('Source folder'), {
+    target: { value: 'C:\\fixture\\hermes' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Scan folders' }));
+  await screen.findByText(/2 items found/);
+  fireEvent.click(screen.getByRole('button', { name: 'Apply selected items' }));
+  fireEvent.click(
+    await screen.findByRole('button', { name: 'Confirm import' }),
+  );
+  expect(await screen.findByText('Migration complete')).toBeVisible();
+  expect(
+    screen.queryByRole('button', { name: 'Restore my old key' }),
+  ).toBeNull();
+  expect(restoreKey).not.toHaveBeenCalled();
+});
+
+it('brings back the Restore my old key row when the person returns to Settings › Data', async () => {
+  const owner = owners();
+  const commandId = '11111111-1111-4111-8111-111111111111';
+  localStorage.setItem('row-bot:migration:replaced:v1', commandId);
+  owner.receipt.mockResolvedValue({
+    schema_version: 1,
+    command_id: commandId,
+    status: 'completed',
+    summary: { ...summary, total: 1, migrated: 1, archive_only: 0 },
+    report: 'migration-reports/fixture',
+    warnings: [],
+    failed_items: [],
+    replaced_keys: [
+      {
+        id: 'api_keys:openai_api_key',
+        name: 'OPENAI_API_KEY',
+        restored: false,
+      },
+    ],
+  });
+  render(<MigrationControls owner={{ ...owner, restoreKey: vi.fn() }} />);
+  expect(
+    await screen.findByRole('button', { name: 'Restore my old key' }),
+  ).toBeVisible();
+  expect(owner.receipt).toHaveBeenCalledWith(commandId);
 });
