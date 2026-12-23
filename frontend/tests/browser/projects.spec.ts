@@ -427,10 +427,11 @@ test('a workflow is put in a project from its editor’s Project menu, and stays
     .getByRole('button', { name: 'Project: No project', exact: true })
     .click();
   const menu = page.getByRole('menu');
-  await expect(menu.getByRole('menuitem')).toHaveText([
-    'Garden notes',
-    'No project',
-  ]);
+  // Other specs' projects share this server: ours is offered, No project last.
+  await expect(
+    menu.getByRole('menuitem', { name: 'Garden notes', exact: true }),
+  ).toBeVisible();
+  await expect(menu.getByRole('menuitem').last()).toHaveText('No project');
   await views(page, info, 'workflow-project-menu');
   await menu.getByRole('menuitem', { name: 'Garden notes' }).click();
   const chosen = editor.getByRole('button', {
