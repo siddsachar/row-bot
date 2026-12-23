@@ -55,6 +55,9 @@ HEADERS = {
     "X-Content-Type-Options": "nosniff",
 }
 logger = logging.getLogger(__name__)
+# Why an event stream ended when its window deleted the subscription: it does so to
+# follow something new (each turn, each model choice) and as it closes (S10).
+RELEASED = "the window released it, to follow something new or as it closed"
 _APPLICATION_CAPABILITIES = (
     "client:conversations",
     "client:resources",
@@ -13134,7 +13137,7 @@ def create_router(
                         heartbeat = security.clock()
                     await asyncio.sleep(0.25)
                 if not sub.streaming:
-                    ended = "the window unsubscribed"
+                    ended = RELEASED
             except ProtocolError as error:
                 ended = f"refused ({error.code})"
                 return
@@ -13143,6 +13146,10 @@ def create_router(
                 ended = f"failed ({type(error).__name__})"
                 raise
             finally:
+                if sub.released:
+                    # A window that follows something new releases its stream at the
+                    # same moment it drops the request: not a lost window (S10).
+                    ended = RELEASED
                 security.leave_stream(sub)
                 logger.info("Event stream ended after %.0f s: %s (session %s)",
                             security.clock() - started, ended, current.id[:8])
