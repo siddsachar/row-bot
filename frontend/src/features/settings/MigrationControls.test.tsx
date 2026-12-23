@@ -116,7 +116,8 @@ it('scans only on click and applies only the exact confirmed selection', async (
     target: '',
     include_secrets: false,
   });
-  expect(screen.getByLabelText(/Old sessions/)).toBeDisabled();
+  // An archive row is offered unticked; left so, it is not sent.
+  expect(screen.getByLabelText(/Old sessions/)).not.toBeChecked();
   fireEvent.click(screen.getByRole('button', { name: 'Apply selected items' }));
   expect(
     await screen.findByRole('alertdialog', { name: 'Confirm migration' }),
@@ -437,3 +438,33 @@ it.each([
     ).toBeVisible();
   },
 );
+
+it('an archive row ticked is sent to be copied into the report, and the confirm step says so', async () => {
+  const owner = owners();
+  render(<MigrationControls owner={owner} />);
+  fireEvent.change(screen.getByLabelText('Source folder'), {
+    target: { value: 'C:\\fixture\\hermes' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Scan folders' }));
+  const archive = await screen.findByLabelText(/Old sessions/);
+  expect(archive).toBeEnabled();
+  expect(archive).not.toBeChecked();
+  fireEvent.click(archive);
+  expect(screen.getByText(/2 selected/)).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Apply selected items' }));
+  const confirm = await screen.findByRole('alertdialog', {
+    name: 'Confirm migration',
+  });
+  expect(owner.review).toHaveBeenCalledWith(
+    expect.objectContaining({ selected_ids: ['identity', 'history'] }),
+  );
+  expect(confirm).toHaveTextContent('1 selected items will be imported.');
+  expect(confirm).toHaveTextContent(
+    "1 archive item will be copied into the import's report for you to look at, not imported. Keys and tokens in it are hidden.",
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Confirm import' }));
+  expect(await screen.findByText('Migration complete')).toBeVisible();
+  expect(owner.apply).toHaveBeenCalledWith(
+    expect.objectContaining({ selected_ids: ['identity', 'history'] }),
+  );
+});

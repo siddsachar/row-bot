@@ -46,7 +46,7 @@ The import copies `state.db` into Row-Bot's own data first, newest chats include
 - **Nous Portal models**: Row-Bot doesn't connect to the Nous Portal, so the import lists such a model as not brought over. Choose a model in **Settings › Models**.
 - **Kanban and `/loop`**: Row-Bot has neither. [Keep going](/docs/profiles-goals-agents/#keep-going) works until something is done, and a workflow repeats on a schedule.
 
-Hermes's sessions, logs, cron jobs and plugins can be copied into the import's report for you to look at (tick them in the list), with secrets removed from text files. Binary files are only noted there, not copied.
+Hermes's sessions, logs, cron jobs and plugins can be copied into the import's report for you to look at (tick them in the list), with secrets removed from text files. Binary files are only noted there, not copied, and a file over 5 MB, or past 2,000 files or 100 MB for one row, is listed in the report's `LEFT-OUT.txt` instead.
 
 ## How Things Map
 

@@ -219,9 +219,17 @@ export function MigrationControls({
     }
   }
 
+  // Select all ticks what can be imported; archive rows (copied into the
+  // report to look at) are ticked one by one.
   const selectable = (preview?.items ?? [])
-    .filter((item) => canSelect(item.status, item.action))
+    .filter(
+      (item) =>
+        item.status !== 'archive_only' && canSelect(item.status, item.action),
+    )
     .map((item) => item.id);
+  const archived = (preview?.items ?? []).filter(
+    (item) => item.status === 'archive_only' && selected.includes(item.id),
+  ).length;
 
   function choose(ids: string[]) {
     setSelected(ids);
@@ -233,6 +241,7 @@ export function MigrationControls({
       action !== 'manual_review' &&
       (status === 'planned' ||
         status === 'sensitive' ||
+        status === 'archive_only' ||
         (overwrite && status === 'conflict'))
     );
   }
@@ -561,11 +570,18 @@ export function MigrationControls({
         >
           <h4>Confirm migration</h4>
           <p>
-            {review.selected} selected items will be imported.{' '}
+            {review.selected - archived} selected items will be imported.{' '}
             {review.conflicts} conflicting files will be replaced.{' '}
             {review.sensitive} sensitive items are included. Backups and a
             report will be written.
           </p>
+          {archived > 0 && (
+            <p>
+              {plural(archived, 'archive item')} will be copied into the
+              import&apos;s report for you to look at, not imported. Keys and
+              tokens in {archived === 1 ? 'it' : 'them'} are hidden.
+            </p>
+          )}
           <div className="actions">
             <Button disabled={busy} onClick={() => void apply()}>
               Confirm import

@@ -165,7 +165,7 @@ class MigrationItem:
     requires_confirmation: bool = False
 
     def __post_init__(self) -> None:
-        if self.status in {MigrationStatus.ARCHIVE_ONLY, MigrationStatus.SKIPPED, MigrationStatus.BLOCKED} and self.selected:
+        if self.status in {MigrationStatus.SKIPPED, MigrationStatus.BLOCKED} and self.selected:
             object.__setattr__(self, "selected", False)
         if self.sensitivity in {MigrationSensitivity.SECRET, MigrationSensitivity.RISKY} and not self.requires_confirmation:
             object.__setattr__(self, "requires_confirmation", True)

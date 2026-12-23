@@ -415,7 +415,8 @@ def _warnings_for_scan(root: Path, entries: list[MigrationScanEntry]) -> tuple[s
     if any(entry.sensitivity == MigrationSensitivity.SECRET for entry in entries):
         warnings.append("API keys and tokens were found. They come over only if you turn on Include API keys and tokens.")
     if any(entry.archive_only for entry in entries):
-        warnings.append("Sessions, logs and other app state are copied into the import's report for you to look at, not imported.")
+        warnings.append("Sessions, logs and other app state aren't imported. Tick them to copy them into the import's "
+                        "report for you to look at, with keys and tokens hidden.")
     return tuple(warnings)
 
 

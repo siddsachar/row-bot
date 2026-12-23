@@ -263,9 +263,10 @@ def _selected_plan(
         raise ClientPlatformError("invalid_migration_selection")
     for item_id in selected:
         item = choices[item_id]
+        # An archive row ticked is copied into the import's report.
         if item.action.value == "manual_review" or item.status not in (
-            {MigrationStatus.PLANNED, MigrationStatus.SENSITIVE, MigrationStatus.CONFLICT}
-            if overwrite else {MigrationStatus.PLANNED, MigrationStatus.SENSITIVE}
+            {MigrationStatus.PLANNED, MigrationStatus.SENSITIVE, MigrationStatus.ARCHIVE_ONLY, MigrationStatus.CONFLICT}
+            if overwrite else {MigrationStatus.PLANNED, MigrationStatus.SENSITIVE, MigrationStatus.ARCHIVE_ONLY}
         ):
             raise ClientPlatformError("invalid_migration_selection")
     for item in plan.items:
@@ -283,8 +284,7 @@ def _selected_plan(
         raise ClientPlatformError("invalid_migration_selection")
     chosen = MigrationPlan(
         source=plan.source,
-        # The legacy apply engine archives archive-only rows regardless of
-        # selected, so pass only the exact rows the owner chose.
+        # Only the exact rows the owner chose.
         items=tuple(item.with_selection(True) for item in plan.items if item.id in selected),
         warnings=plan.warnings,
         metadata=dict(plan.metadata),

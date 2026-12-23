@@ -45,6 +45,8 @@ _ELSEWHERE = "Leave Target folder empty to bring them into this Row-Bot."
 # Scheduled jobs (Hermes's cron folder, OpenClaw's cron store) have no converter.
 _CRON = frozenset({"cron", "cron-store.json"})
 CRON_NOTE = "Cron jobs aren't converted: make a workflow for each one in Workflows."
+ARCHIVE_NOTE = "Not imported. Tick this to copy it into the import's report to look at, with keys and tokens hidden."
+REPORT_PLACE = "The import's report (migration-reports)"
 
 
 @dataclass(frozen=True)
@@ -635,8 +637,8 @@ def _archive_items(scan: MigrationScan, archive_root: Path, *, leave_out: frozen
                 target=archive_root / entry.relative_path,
                 label=f"Archive: {entry.relative_path}",
                 reason=f"{CRON_NOTE} Tick this to copy them into the report to look at." if entry.relative_path in _CRON
-                else entry.reason,
-                details={"relative_path": entry.relative_path, "size_bytes": entry.size_bytes},
+                else ARCHIVE_NOTE,
+                details={"relative_path": entry.relative_path, "size_bytes": entry.size_bytes, "place": REPORT_PLACE},
                 sensitivity=MigrationSensitivity.RISKY,
                 selected=False,
             )

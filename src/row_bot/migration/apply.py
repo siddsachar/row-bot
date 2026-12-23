@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -20,6 +21,11 @@ from row_bot.migration.core import (
     PlanSummary,
 )
 from row_bot.migration.redaction import REDACTED, redact_mapping, redact_value
+
+# A ticked archive row is copied into the report within these bounds; what is left out is named there.
+ARCHIVE_MAX_FILES = 2000
+ARCHIVE_MAX_FILE_BYTES = 5 * 1024 * 1024
+ARCHIVE_MAX_BYTES = 100 * 1024 * 1024
 
 
 @dataclass(frozen=True)
@@ -98,7 +104,9 @@ def apply_migration_plan(
     memories: list[MigrationItem] = []
     for item in plan.items:
         if item.is_archive_only:
-            result_items.append(_archive_to_report(item, report_dir))
+            # Copied into the report only when the person ticked it.
+            result_items.append(_archive_to_report(item, report_dir) if item.selected
+                                else item.with_status(MigrationStatus.SKIPPED, "not ticked"))
             continue
         if not _should_apply(item, overwrite=opts.overwrite):
             result_items.append(item.with_status(MigrationStatus.SKIPPED, item.reason or "not selected for apply"))
@@ -268,12 +276,23 @@ def _archive_to_report(item: MigrationItem, report_dir: Path) -> MigrationItem:
     try:
         source = _require_source(item)
         archive_relative = str(item.details.get("relative_path") or source.name).replace("\\", "/")
-        target = report_dir / "archive" / archive_relative
+        archive_root = report_dir / "archive"
+        target = archive_root / archive_relative
+        if not target.resolve().is_relative_to(archive_root.resolve()):
+            raise ValueError("archive path leaves the report folder")
         target.parent.mkdir(parents=True, exist_ok=True)
-        _copy_archive_path(source, target)
+        copied, left_out = _copy_archive_path(source, target)
         details = dict(item.details)
         details["archived_to"] = str(target)
-        return _replace_item(item, status=MigrationStatus.MIGRATED, reason="archived to report", details=details, target=target)
+        details["archived_files"] = copied
+        reason = "copied into the report"
+        if left_out:
+            listing = target / _LEFT_OUT_NAME if source.is_dir() else target.with_name(f"{target.name}-{_LEFT_OUT_NAME}")
+            listing.parent.mkdir(parents=True, exist_ok=True)
+            listing.write_text("\n".join(left_out) + "\n", encoding="utf-8")
+            details["left_out"] = len(left_out)
+            reason += f"; {len(left_out)} left out (listed in {listing.name})"
+        return _replace_item(item, status=MigrationStatus.MIGRATED, reason=reason, details=details, target=target)
     except Exception as exc:
         return item.with_status(MigrationStatus.ERROR, str(exc))
 
@@ -286,13 +305,42 @@ def _should_apply(item: MigrationItem, *, overwrite: bool) -> bool:
     return overwrite and item.status == MigrationStatus.CONFLICT
 
 
-def _copy_archive_path(source: Path, target: Path) -> None:
+_LEFT_OUT_NAME = "LEFT-OUT.txt"
+
+
+def _copy_archive_path(source: Path, target: Path) -> tuple[int, list[str]]:
+    """Copy *source* (a file or a folder) redacted into *target*; return the count copied and what was left out.
+
+    Links are never followed; a file over ARCHIVE_MAX_FILE_BYTES, and anything past ARCHIVE_MAX_FILES or
+    ARCHIVE_MAX_BYTES in all, is left out and named instead.
+    """
+    if source.is_symlink():
+        return 0, [f"{source.name} (a link, not followed)"]
+    files: list[Path] = [source]
     if source.is_dir():
-        for child in source.rglob("*"):
-            if child.is_file():
-                _copy_archive_file(child, target / child.relative_to(source))
-        return
-    _copy_archive_file(source, target)
+        files = []
+        for folder, folders, names in os.walk(source):  # links to folders are listed, never entered
+            here = Path(folder)
+            folders.sort()
+            links = [name for name in folders if (here / name).is_symlink()]
+            files.extend(here / name for name in sorted([*names, *links]))
+    copied, total, left_out = 0, 0, []
+    for child in files:
+        relative = child.relative_to(source).as_posix() if source.is_dir() else child.name
+        if child.is_symlink() or not child.is_file():
+            left_out.append(f"{relative} (a link or special file, not followed)")
+            continue
+        size = child.stat().st_size
+        if size > ARCHIVE_MAX_FILE_BYTES:
+            left_out.append(f"{relative} (too large: {size} bytes)")
+            continue
+        if copied >= ARCHIVE_MAX_FILES or total + size > ARCHIVE_MAX_BYTES:
+            left_out.append(f"{relative} (past the report's limit)")
+            continue
+        _copy_archive_file(child, target / relative if source.is_dir() else target)
+        copied += 1
+        total += size
+    return copied, left_out
 
 
 def _copy_archive_file(source: Path, target: Path) -> None:
@@ -315,6 +363,8 @@ def _redacted_archive_text(source: Path) -> str | None:
     except OSError:
         return None
     suffix = source.suffix.lower()
+    if suffix == ".jsonl":
+        return "".join(_redacted_json_line(line) for line in text.splitlines(keepends=True))
     if suffix == ".json":
         try:
             data = json.loads(text)
@@ -323,6 +373,14 @@ def _redacted_archive_text(source: Path) -> str | None:
         redacted = redact_value(data)
         return json.dumps(redacted, indent=2, sort_keys=True) + "\n"
     return _redact_key_value_lines(text)
+
+
+def _redacted_json_line(line: str) -> str:
+    try:
+        data = json.loads(line)
+    except json.JSONDecodeError:
+        return _redact_key_value_lines(line)
+    return json.dumps(redact_value(data), sort_keys=True) + ("\n" if line.endswith("\n") else "")
 
 
 def _redact_key_value_lines(text: str) -> str:

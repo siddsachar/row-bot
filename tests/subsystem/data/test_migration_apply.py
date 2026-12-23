@@ -43,7 +43,7 @@ class MigrationApplyTests(unittest.TestCase):
             root = Path(temp_dir)
             source = create_realistic_hermes_home(root / ".hermes")
             target = root / "target"
-            plan = build_hermes_plan(source, target_root=target)
+            plan = _tick_archive(build_hermes_plan(source, target_root=target))
             result = apply_migration_plan(plan)
 
             self.assertEqual(result.summary.errors, 0)
@@ -255,6 +255,63 @@ class MigrationApplyTests(unittest.TestCase):
             self.assertTrue((result.report_dir / "result.json").is_file())
             self.assertTrue(any(item.status == MigrationStatus.ERROR for item in result.items))
             self.assertEqual(result.summary.errors, 1)
+
+
+def _tick_archive(plan, only: frozenset[str] | None = None):
+    """The plan with its archive rows ticked (or just those named), as the person ticks them in the list."""
+    from row_bot.migration import MigrationPlan
+
+    return MigrationPlan(
+        source=plan.source, warnings=plan.warnings, metadata=dict(plan.metadata),
+        items=tuple(item.with_selection(True) if item.is_archive_only and (only is None or item.id in only) else item
+                    for item in plan.items),
+    )
+
+
+def test_only_the_archive_rows_ticked_are_copied_into_the_report(tmp_path) -> None:
+    from row_bot.migration import MigrationStatus, apply_migration_plan, build_hermes_plan
+    from row_bot.migration.fixtures import create_realistic_hermes_home
+
+    source = create_realistic_hermes_home(tmp_path / ".hermes")
+    (source / "sessions" / "2026-05-01-keys.jsonl").write_text(
+        '{"role":"user","content":"my token","api_key":"sk-session-secret-value"}\n', encoding="utf-8")
+    plan = build_hermes_plan(source, target_root=tmp_path / "target")
+    assert all(not item.selected for item in plan.items if item.is_archive_only)
+    result = apply_migration_plan(_tick_archive(plan, frozenset({"archive:sessions", "archive:cron"})))
+
+    archive = result.report_dir / "archive"
+    assert (archive / "cron" / "jobs.json").is_file()
+    assert "summarize MCP options" in (archive / "sessions" / "2026-03-18-research.jsonl").read_text(encoding="utf-8")
+    keys = (archive / "sessions" / "2026-05-01-keys.jsonl").read_text(encoding="utf-8")
+    assert "my token" in keys and "sk-session-secret-value" not in keys and "[redacted]" in keys
+    # Rows left unticked are not copied.
+    for unticked in ("logs", "mcp-tokens", "auth.json", "plugins"):
+        assert not (archive / unticked).exists(), unticked
+    statuses = {item.id: item.status for item in result.items}
+    assert statuses["archive:sessions"] == MigrationStatus.MIGRATED
+    assert statuses["archive:logs"] == MigrationStatus.SKIPPED
+
+
+def test_an_archive_copy_is_bounded_and_names_what_it_left_out(tmp_path, monkeypatch) -> None:
+    from row_bot.migration import MigrationStatus, apply_migration_plan, build_hermes_plan
+    from row_bot.migration import apply as migration_apply
+    from row_bot.migration.fixtures import create_realistic_hermes_home
+
+    source = create_realistic_hermes_home(tmp_path / ".hermes")
+    (source / "logs" / "huge.log").write_text("x" * 4096, encoding="utf-8")
+    (source / "logs" / "more.log").write_text("INFO more\n", encoding="utf-8")
+    monkeypatch.setattr(migration_apply, "ARCHIVE_MAX_FILE_BYTES", 1024)
+    monkeypatch.setattr(migration_apply, "ARCHIVE_MAX_FILES", 1)
+    plan = build_hermes_plan(source, target_root=tmp_path / "target")
+    result = apply_migration_plan(_tick_archive(plan, frozenset({"archive:logs"})))
+
+    logs = result.report_dir / "archive" / "logs"
+    assert (logs / "hermes.log").is_file()
+    assert not (logs / "huge.log").exists() and not (logs / "more.log").exists()
+    left_out = (logs / "LEFT-OUT.txt").read_text(encoding="utf-8")
+    assert "huge.log (too large" in left_out and "more.log (past the report's limit)" in left_out
+    item = next(item for item in result.items if item.id == "archive:logs")
+    assert item.status == MigrationStatus.MIGRATED and "2 left out" in item.reason
 
 
 def _write(path: Path, content: str) -> None:
