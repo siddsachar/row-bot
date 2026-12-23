@@ -91,6 +91,24 @@ def test_while_another_row_bot_holds_the_screen_this_one_cant_take_it_and_can_on
     held.release()
 
 
+def test_a_check_whether_the_screen_is_taken_keeps_nothing_that_could_block_a_later_run(other_row_bot):
+    """A probe ("is it held?", as the suite's runner asks before each task) closes what it opened at once: refused,
+    it keeps no handle that would keep the desktop's lock alive once its holder ends; taken, it lets go at once."""
+
+    child, said = other_row_bot()
+    assert said == "held"
+    for _ in range(20):
+        assert screen_lock.take() is None  # Refused probes: nothing of them is left open.
+    _ends(child)
+    held = _taken_soon()
+    assert held is not None
+    held.release()  # A probe that got the lock lets go at once...
+
+    later, said = other_row_bot()
+    assert said == "held"  # ...so a later Row-Bot takes it straight away.
+    _ends(later)
+
+
 def test_a_row_bot_that_is_killed_lets_go_of_the_screen(other_row_bot):
     child, said = other_row_bot()
     assert said == "held"
