@@ -342,3 +342,57 @@ def test_asking_for_the_unlisted_window_in_front_by_its_program_says_row_bot_can
     assert asked == ('Error: "Pick an app" (OpenWith) is in front, but Row-Bot can\'t see into it or use it.\n'
                      "Fix: Ask the person to answer or close it, then take a screenshot."), asked
     assert len(desktop.inputs) == sent
+
+
+# ── "Pick an app" as the real screen gives it (23 Dec, no-model check) ──────────────────────────────────────────
+# OpenWith's dialog in front is an untitled window Cua doesn't list; Cua lists only its hidden, minimized "Pick an
+# app" window. Row-Bot named it "A window of OpenWith" and told the model to choose the minimized one.
+
+PICK_ROOT = 7203
+
+
+def pick_an_app_as_windows_shows_it(desktop: FakeDesktop) -> None:
+    desktop.open_window(FakeWindow(pid=7201, window_id=PICK, process="OpenWith.exe", title="Pick an app",
+                                   bounds=(600, 200, 500, 600), minimized=True, controls=[]))
+    desktop.open_window(FakeWindow(pid=7201, window_id=PICK_ROOT, process="OpenWith.exe", title="",
+                                   bounds=(600, 200, 500, 600), listed=False,
+                                   controls=[FakeControl("Button", "Just once", (20, 520, 200, 40))]))
+    desktop.untitled_roots.add(PICK_ROOT)
+    desktop.front = PICK_ROOT
+    desktop.foreground_lock = math.inf
+
+
+def test_the_untitled_dialog_in_front_is_named_by_the_title_cua_lists_for_its_program(turn, desktop, in_explorer):
+    x, y = controls(in_explorer(None))["notes.txt"]
+    pick_an_app_as_windows_shows_it(desktop)
+
+    clicked = turn.call("click", x=x, y=y)
+
+    assert '"Pick an app" (OpenWith) is in front' in clicked, clicked
+    assert "A window of OpenWith" not in clicked
+    assert 'app="Pick an app"' not in clicked  # Never sent to the hidden, minimized window.
+
+
+def test_a_look_names_it_once_as_a_window_row_bot_cant_use(turn, desktop, in_explorer):
+    in_explorer(None)
+    pick_an_app_as_windows_shows_it(desktop)
+
+    looked = turn.call("screenshot")
+
+    assert ('A new window opened in front: "Pick an app" (OpenWith). Row-Bot can\'t use it, and your next actions '
+            "still go to File Explorer; if it is in the way, ask the person to answer or close it.") in looked, looked
+    assert "Pick an app" not in turn.call("screenshot")
+
+
+@pytest.mark.parametrize("asked", ["OpenWith", "Pick an app"])
+def test_asking_for_it_by_its_program_or_its_title_says_row_bot_cant_use_it(turn, desktop, in_explorer, asked):
+    in_explorer(None)
+    pick_an_app_as_windows_shows_it(desktop)
+    sent = len(desktop.inputs)
+
+    said = turn.call("screenshot", app=asked)
+
+    assert said == ('Error: "Pick an app" (OpenWith) is in front, but Row-Bot can\'t see into it or use it.\n'
+                    "Fix: Ask the person to answer or close it, then take a screenshot."), said
+    assert len(desktop.inputs) == sent
+    assert not any(window.window_id == PICK and not window.minimized for window in desktop.windows)

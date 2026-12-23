@@ -2249,6 +2249,11 @@ class ComputerUseService:
                                         code="no_window", fix="Ask the person to answer or close it, then take a "
                                                               "screenshot.") from error
                 raise
+            if platform.system() != "Darwin" and (front := self._real_input.foreground()) is not None and (
+                    self._stands_in_for_front(chosen, front, self.windows(session))):
+                named = self._unlisted_front(session, front) or _named_window(chosen)
+                raise ComputerError(f"{named} is in front, but Row-Bot can't see into it or use it.", code="no_window",
+                                    fix="Ask the person to answer or close it, then take a screenshot.")
             # The same window again: a window of another app that came in front since the last look is named, as
             # for a screenshot without an app (F9).
             others = (self._others_opened(session, window, self.windows(session), in_front=True)
@@ -3444,6 +3449,14 @@ class ComputerUseService:
                     or (in_front and (front is None or front[0] != item.window_id)) or self._dialog_of(item, window)
                     or policy.unusable_app(item.app, item.title, ours=item.pid not in self._other_instances())):
                 continue
+            if self._stands_in_for_front(item, front, listed):
+                # Cua lists only a hidden, minimized window of the program whose own window is in front ("Pick an
+                # app"): choosing it would picture that, not the dialog, so it is named as one Row-Bot can't use.
+                named = self._unlisted_front(session, front) or _named_window(item)
+                with self._lock:
+                    session.told |= {item.window_id, front[0]}
+                return (f" A new window opened in front: {named}. Row-Bot can't use it, and your next actions still "
+                        f"go to {window.shown}; if it is in the way, ask the person to answer or close it.")
             where = (" in front" if front is not None and front[0] == item.window_id
                      else " minimized" if item.minimized else "")
             logger.info("Computer use: a %s window opened%s after the action in %s", item.shown, where, window.shown)
@@ -3462,6 +3475,13 @@ class ComputerUseService:
             session.told |= {front[0]}
         return (f" A new window opened in front: {named}. Row-Bot can't use it, and your next actions still go to "
                 f"{window.shown}; if it is in the way, ask the person to answer or close it.")
+
+    @staticmethod
+    def _stands_in_for_front(item: Window, front: tuple[int, int, int] | None, listed: list[Window]) -> bool:
+        """Whether *item* is a minimized window Cua lists for the program whose unlisted window is in front."""
+
+        return (front is not None and item.minimized and item.pid == front[1] and item.window_id != front[0]
+                and not any(other.window_id == front[0] for other in listed))
 
     def _in_front_now(self, session: _Session) -> str:
         """The window in front, as the model knows it ('"Pick an app" (OpenWith)', 'File Explorer "folder"'), or ""
@@ -3495,8 +3515,10 @@ class ComputerUseService:
                 self._row_bot_in_front(front)):
             return ""
         title = " ".join(self._real_input.window_title(front[0]).split())[:60]
-        if not title:  # Windows' root window of "Pick an app" has no title; the process's own window does.
-            title = " ".join(self._real_input.titled_window_of(front[1]).split())[:60]
+        if not title:  # Windows' root window of "Pick an app" has no title; the process's own window does: the one
+            # Cua lists for it (a hidden, minimized "Pick an app"), else the first visible one Windows gives.
+            own = next((item.title for item in self.windows(session) if item.pid == front[1] and item.title), "")
+            title = " ".join((own or self._real_input.titled_window_of(front[1])).split())[:60]
         process = self._real_input.process_name(front[1])
         if title.casefold() in _SHELL_TITLES or _key(process) in _SHELL_PROCESSES:
             return ""

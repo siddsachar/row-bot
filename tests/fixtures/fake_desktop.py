@@ -448,7 +448,10 @@ class FakeDesktop:
         return next((window.title for window in self.windows if window.window_id == window_id), "")
 
     def titled_window_of(self, pid: int) -> str:
-        return next((window.title for window in self.windows if window.pid == pid and window.title), "")
+        # Windows' first visible titled window of the process: OpenWith's minimized "Pick an app" isn't visible yet
+        # when its dialog comes in front (23 Dec), so a minimized window doesn't count here.
+        return next((window.title for window in self.windows
+                     if window.pid == pid and window.title and not window.minimized), "")
 
     def process_name(self, pid: int) -> str:
         return next((window.process for window in self.windows if window.pid == pid), "")
