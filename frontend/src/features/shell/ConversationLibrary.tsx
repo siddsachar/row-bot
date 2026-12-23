@@ -1150,7 +1150,10 @@ export default function ConversationLibrary({
       )}
       {searching ? (
         <div className="library-search-results">
-          <SearchResults onContinue={(cursor) => void runSearch(cursor)} />
+          <SearchResults
+            words={searchedFor}
+            onContinue={(cursor) => void runSearch(cursor)}
+          />
         </div>
       ) : !rows ? (
         error && !refreshing ? (
