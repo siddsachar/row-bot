@@ -20,18 +20,23 @@ export function settingsConversationChoices(
   return choices.slice(0, MAX_SETTINGS_CONVERSATIONS);
 }
 
+/**
+ * The chat Settings acts for: the one asked for, else the open one (even when
+ * it is older than the list read so far), else the most recent.
+ */
 export function resolveSettingsConversation(
   conversations: readonly ConversationView[],
   requestedId?: string | null,
   selectedId?: string | null,
+  open?: ConversationView | null,
 ) {
   const requested = conversations.find(
     (conversation) => conversation.id === requestedId,
   );
   if (requested) return requested.id;
-  const selected = conversations.find(
-    (conversation) => conversation.id === selectedId,
-  );
+  const selected =
+    conversations.find((conversation) => conversation.id === selectedId) ??
+    (selectedId && open?.id === selectedId ? open : undefined);
   return selected?.id ?? conversations[0]?.id ?? null;
 }
 

@@ -516,6 +516,20 @@
 .nav-projects-body[hidden] {
   display: none;
 }
+.nav-projects-pending {
+  display: grid;
+  gap: 1px;
+  pointer-events: none;
+  animation: skeleton-pulse 1.6s ease-in-out infinite;
+}
+.nav-projects-pending .skeleton-line {
+  width: 60%;
+  height: 12px;
+}
+.nav-projects-pending .nav-all-projects .skeleton-line {
+  width: 64px;
+  height: 10px;
+}
 .nav-project-list {
   display: grid;
   gap: 1px;

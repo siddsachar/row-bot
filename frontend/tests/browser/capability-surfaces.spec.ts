@@ -155,7 +155,8 @@ test('Keep going lives in the conversation and Agent Profiles in Settings, both 
   await infinity.click();
   await expect(infinity).toHaveAttribute('aria-pressed', 'true');
   await composer(page).fill('Verify the isolated Phase 4 capability surfaces');
-  await composer(page).press('Enter');
+  // Send, as on any screen: a phone's Enter adds a line.
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
   const row = page.getByRole('region', { name: 'Keep going', exact: true });
   // It works at once and goes on turn after turn: the fixture's verifier
   // asks for one more step, then calls it done (decision 16).
