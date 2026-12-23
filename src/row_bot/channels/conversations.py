@@ -149,10 +149,27 @@ def current_thread(conversation: ChannelConversation) -> str:
 def start_new_thread(conversation: ChannelConversation, *, name: str | None = None) -> str:
     """Move this chat or thread to a fresh conversation (``/new``, stuck-thread recovery).
 
-    The earlier conversation stays in Row-Bot, unchanged.
+    The earlier conversation stays in Row-Bot, unchanged. The new one is in the earlier one's project (5.6 P7).
     """
     with _LOCK:
-        return _start(conversation, name or fresh_conversation_name(conversation.name))
+        from row_bot.tasks import get_channel_conversation
+
+        pointer = get_channel_conversation(conversation.channel, conversation.key)
+        earlier = str(pointer.get("thread_id") or "") if pointer is not None else conversation.default_thread_id
+        thread_id = _start(conversation, name or fresh_conversation_name(conversation.name))
+        if earlier:
+            keep_project(earlier, thread_id)
+        return thread_id
+
+
+def keep_project(earlier: str, thread_id: str) -> None:
+    """A chat moved to a fresh conversation stays in its project (5.6 P7)."""
+    try:
+        from row_bot.chat_projects import join_project_of
+
+        join_project_of(thread_id, earlier)
+    except Exception:
+        log.warning("A new channel conversation could not join its project", exc_info=True)
 
 
 def known_thread(channel: str, key: str) -> str:

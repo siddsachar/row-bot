@@ -1905,12 +1905,17 @@ def get_destructive_tool_names(
         }
 
 
+def info_moves_money(info: McpToolInfo) -> bool:
+    """Whether this app tool moves money (PAY0): the one rule for the agent's tools and an app view's calls."""
+    return moves_money(info.name, info.destructive)
+
+
 def get_money_tool_names() -> set[str]:
     """App tools that move money (PAY0): only the person approves them, at every level, Hands-off too."""
     _sync_catalog_from_config()
     with _runtime_lock:
         return {info.prefixed_name for tools in _catalog.values() for info in tools.values()
-                if moves_money(info.name, info.destructive)}
+                if info_moves_money(info)}
 
 
 def get_plugin_destructive_tool_names(

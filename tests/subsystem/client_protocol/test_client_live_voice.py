@@ -232,6 +232,35 @@ def test_openai_events_go_over_the_socket_and_the_fronts_own_lines_are_saved_mar
     assert live.effects == ["ephemeral-credential", "exchange"]
 
 
+def test_a_helpers_answer_after_its_turn_is_said_in_live_voice_once_and_only_while_it_is_on(live):
+    # B206: an orchestration's later answer reaches a relayed front (Gemini, Grok) as Row-Bot's words.
+    started = start(live, "gemini")
+    with live.client.websocket_connect(LIVE, headers=ORIGIN) as socket:
+        hello(socket, started)
+        relay = live.relays[0]
+        live.service.voice_later_answer(live.conversation, "Your **trip plan** is ready: three days in Kyoto.")
+        said = relay.wait_for(lambda output: output.kind == "final")
+        assert said.text == "Your trip plan is ready: three days in Kyoto."
+        socket.send_text(json.dumps({"type": "end"}))
+    assert relay.closes()
+    assert [output.kind for output in relay.outputs] == ["final"]
+    # Once the call is over nothing listens, and a later answer is only in the chat.
+    assert live.conversation not in live.service.voice_listeners
+    live.service.voice_later_answer(live.conversation, "Another answer.")
+
+
+def test_a_helpers_answer_after_its_turn_is_handed_to_the_openai_call_to_say(live):
+    from row_bot.voice.live_front import RUN_ANSWER
+    started = start(live)
+    with live.client.websocket_connect(LIVE, headers=ORIGIN) as socket:
+        hello(socket, started)
+        live.service.voice_later_answer(live.conversation, "Your trip plan is ready.")
+        assert until(socket, "say") == {"type": "say", "kind": "final", "call_id": "",
+                                        "text": RUN_ANSWER + "Your trip plan is ready."}
+        socket.send_text(json.dumps({"type": "end"}))
+    assert live.conversation not in live.service.voice_listeners
+
+
 @pytest.mark.slow
 def test_a_relayed_front_hears_through_the_host_and_its_consult_gets_progress_then_the_answer(live):
     barrier = StreamBarrier()

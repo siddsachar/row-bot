@@ -324,6 +324,20 @@ def move_conversations(conversation_ids: Iterable[str], project_id: str) -> int:
     return moved
 
 
+def join_project_of(conversation_id: str, source_id: str) -> str:
+    """Put a new chat in the project *source_id* is in (a channel's ``/new``, 5.6 P7); returns that project, or
+    ``""`` when there is none or it is archived (the chat starts outside it)."""
+    project_id = project_of(source_id) if source_id else ""
+    if not project_id:
+        return ""
+    try:
+        move_conversations([conversation_id], project_id)
+    except ChatProjectError:
+        logger.info("%s starts outside the archived project %s", conversation_id, project_id)
+        return ""
+    return project_id
+
+
 @_publishes_live("projects", "conversations")
 def hold_deletion(project_id: str) -> list[str]:
     """Delete a project with Undo on offer; returns its chats' ids, for a caller that deletes them too."""

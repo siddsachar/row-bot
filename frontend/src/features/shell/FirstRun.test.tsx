@@ -224,7 +224,11 @@ it('on a phone reaching Row-Bot, local models are on the computer Row-Bot runs o
     'With an API key',
     'Try it free',
   ]);
-  await within(choices).findByText("Ollama isn't installed yet");
+  // Row-Bot runs models itself (E1): a missing Ollama is not named on the card.
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(within(choices).queryByText(/Ollama/)).toBeNull();
   fireEvent.click(
     within(choices).getByRole('button', { name: /On your Row-Bot server/ }),
   );
@@ -282,9 +286,10 @@ it('asks one question and detects Ollama without a refresh button', async () => 
     'With an API key',
     'Try it free',
   ]);
-  expect(
-    await within(choices).findByText("Ollama isn't installed yet"),
-  ).toBeVisible();
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(within(choices).queryByText(/Ollama/)).toBeNull();
   fireEvent.click(
     within(choices).getByRole('button', { name: /On this computer/ }),
   );
@@ -1048,7 +1053,16 @@ it('with no Ollama, the local row names the model Row-Bot can download itself', 
   show();
   const row = await screen.findByRole('button', { name: /On this computer/ });
   await waitFor(() => expect(row).toHaveTextContent('fits this computer'));
-  expect(row).not.toHaveTextContent('Ollama isn’t installed yet');
+  expect(row).not.toHaveTextContent('Ollama');
+});
+
+it('an installed Ollama is named on the local card, a missing one is not', async () => {
+  mock.controller.localRuntime.mockResolvedValue(runtime('installed'));
+  show();
+  const row = await screen.findByRole('button', { name: /On this computer/ });
+  await waitFor(() =>
+    expect(row).toHaveTextContent('Ollama is installed · not running'),
+  );
 });
 
 it('offers ChatGPT’s two ways in, the Codex sign-in first (C1)', async () => {

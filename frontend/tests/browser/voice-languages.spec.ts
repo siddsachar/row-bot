@@ -210,15 +210,28 @@ for (const viewport of VIEWPORTS)
       send({ type: 'state', state: 'speaking', muted: false });
       send({
         type: 'latency',
-        last: { voice_to_voice: 820 },
+        // A Talk turn's stages, as the host times them (VF7).
+        last: {
+          endpointing: 200,
+          transcription: 20,
+          admission: 60,
+          first_token: 300,
+          first_sentence: 40,
+          synthesis: 140,
+          playback_start: 60,
+          voice_to_voice: 760,
+          voice_to_ear: 820,
+        },
         summary: {
           turns: 1,
-          stages: { voice_to_voice: { p50: 820, p90: 820 } },
+          stages: { voice_to_ear: { p50: 820, p90: 820 } },
         },
       });
       await expect(bar).toContainText('Il fait beau');
       await bar.getByRole('button', { name: 'Show details' }).click();
-      await expect(bar).toContainText('Replied in 0.8 s · French');
+      await expect(bar).toContainText(
+        'Replied in 0.8 s: 0.3 s to hear you, 0.3 s to think, 0.2 s to speak · French',
+      );
       await screenshot(
         page,
         info,
@@ -253,7 +266,9 @@ for (const viewport of VIEWPORTS)
       await expect(bar).toContainText(
         'Row-Bot’s voice can’t speak Arabic, so its answers stay on screen.',
       );
-      await expect(bar).toContainText('Replied in 0.8 s · Arabic');
+      await expect(bar).toContainText(
+        'Replied in 0.8 s: 0.3 s to hear you, 0.3 s to think, 0.2 s to speak · Arabic',
+      );
       await screenshot(
         page,
         info,
