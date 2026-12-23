@@ -374,6 +374,7 @@ it('a comparison marks the price in another currency and says it isn’t compare
   expect(
     screen.getByText('Not compared with your £149.50 budget: priced in USD'),
   ).toBeTruthy();
+});
 
 it('a product this chat never read says Row-Bot couldn’t find it, not that it was let go (F2b)', async () => {
   show([
