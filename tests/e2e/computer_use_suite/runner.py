@@ -107,6 +107,8 @@ def drop_pictures(data_dir: Path) -> int:
                 con.execute(f'delete from "{table}" where thread_id in ({marks})', sorted(threads))
         con.commit()
         con.execute("vacuum")
+        # In WAL mode older copies of the rows stay in the file until a checkpoint: write it through now.
+        con.execute("pragma wal_checkpoint(TRUNCATE)")
     return len(threads)
 
 
