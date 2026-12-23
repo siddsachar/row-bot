@@ -3682,6 +3682,20 @@ export class ClientController {
     this.query(() =>
       this.transport.cancelAccountAuth?.(account, commandId, signal),
     );
+  finishAccountAuthSignIn = (
+    account: 'google' | 'x' | 'microsoft' | 'github',
+    commandId: string,
+    address: string,
+    signal?: AbortSignal,
+  ) =>
+    this.query(() =>
+      this.transport.finishAccountAuthSignIn?.(
+        account,
+        commandId,
+        address,
+        signal,
+      ),
+    );
   onboarding = (signal?: AbortSignal) =>
     this.query(() => this.transport.onboarding?.(signal));
   onboardingCommand = (command: OnboardingCommand, signal?: AbortSignal) =>

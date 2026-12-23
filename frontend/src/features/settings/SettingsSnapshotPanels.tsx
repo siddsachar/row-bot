@@ -5642,13 +5642,9 @@ function GoogleAccount({
   );
   const configured = items.some(({ item }) => item.configured);
   const usable = auth && auth.snapshot;
-  // Row-Bot's public callback, when this device signs in through it: Google
-  // allows it only for a Web application client that lists it.
-  const redirect =
-    items.find(({ item }) => item.callback_url)?.item.callback_url ?? null;
-  const wrongClient =
-    auth?.snapshot?.sign_in_blocker === 'desktop_client' ||
-    auth?.snapshot?.sign_in_blocker === 'redirect_not_listed';
+  // A Web application client that doesn't list Row-Bot's public callback: a
+  // Desktop app client, made and pasted as the guide shows, replaces it.
+  const wrongClient = auth?.snapshot?.sign_in_blocker === 'redirect_not_listed';
   const [clientId, setClientId] = useState('');
   const [clientSecret, setClientSecret] = useState('');
   // A client saved here this visit: after an ended Testing sign-in, signing
@@ -5782,29 +5778,19 @@ function GoogleAccount({
       feedback={auth?.feedback}
       guideOpen={ended}
       guide={[
-        redirect
-          ? {
-              id: 'quick',
-              text: 'Open Google’s Quick setup and choose Web application. Add the address below under Authorized redirect URIs, keep “Use this client for an AI-powered agent” ticked, then agree and choose Continue.',
-              note: GOOGLE_YOURS,
-              link: {
-                href: ACCOUNT_LINKS.googlePersonalWeb,
-                label: 'Open Quick setup',
-              },
-              copy: { value: redirect, label: 'Google redirect URI' },
-              // An ended Testing sign-in needs a new client: this step is the fix.
-              done: configured && !wrongClient && !ended,
-            }
-          : {
-              id: 'quick',
-              text: 'Open Google’s Quick setup and keep what it suggests: Desktop app, and “Use this client for an AI-powered agent”. Then agree and choose Continue.',
-              note: GOOGLE_YOURS,
-              link: {
-                href: ACCOUNT_LINKS.googlePersonalDesktop,
-                label: 'Open Quick setup',
-              },
-              done: configured && !ended,
-            },
+        {
+          // One client everywhere (EC-G3): another device pastes back the
+          // address Google's sign-in ends on.
+          id: 'quick',
+          text: 'Open Google’s Quick setup and keep what it suggests: Desktop app, and “Use this client for an AI-powered agent”. Then agree and choose Continue.',
+          note: GOOGLE_YOURS,
+          link: {
+            href: ACCOUNT_LINKS.googlePersonalDesktop,
+            label: 'Open Quick setup',
+          },
+          // An ended Testing sign-in needs a new client: this step is the fix.
+          done: configured && !wrongClient && !ended,
+        },
         {
           id: 'client',
           text: 'Paste the Client ID and Client secret Google shows. They stay in your keychain.',

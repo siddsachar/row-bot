@@ -28,6 +28,12 @@ type Owner = {
   ) => Promise<AccountAuthReceipt>;
   receipt: (account: Account, commandId: string) => Promise<AccountAuthReceipt>;
   cancel: (account: Account, commandId: string) => Promise<AccountAuthReceipt>;
+  /** Finishes a sign-in from another device with the address its browser ended on (EC-G3). */
+  address?: (
+    account: Account,
+    commandId: string,
+    address: string,
+  ) => Promise<AccountAuthReceipt>;
   /** Opens the provider's sign-in page in this device's browser. */
   open?: (url: string) => void;
 };
@@ -86,6 +92,15 @@ function signInPage(receipt: AccountAuthReceipt): string {
  * it. null for any other receipt.
  */
 function signInCode(receipt: AccountAuthReceipt): PlanSignIn | null {
+  // Google from another device (EC-G3): its page, then the address the browser ends on, pasted back.
+  const pasted = signInPage(receipt);
+  if (pasted && receipt.snapshot.sign_in === 'paste')
+    return {
+      method: 'oauth_client',
+      delivery: 'paste',
+      authorization_url: pasted,
+      expires_in: null,
+    };
   if (receipt.phase !== 'running' || !receipt.device_code) return null;
   const page = safeExternalUrl(receipt.device_code.verification_uri);
   if (!page?.startsWith('https://')) return null;
@@ -112,16 +127,15 @@ function CodeWait({ children }: { children: ReactNode }) {
 /**
  * Why this device can't start the account's sign-in, in plain words ('' when
  * it can). The desktop app on the computer Row-Bot runs on signs in through
- * that computer's browser; another device signs in through Row-Bot's one
- * public HTTPS address, which the provider must list.
+ * that computer's browser; another device pastes back Google's address, or
+ * signs in through Row-Bot's one public HTTPS address, which the provider must
+ * list.
  */
 export function signInBlocked(snapshot: AccountAuthSnapshot | null): string {
   if (!snapshot || snapshot.sign_in !== 'unavailable') return '';
   switch (snapshot.sign_in_blocker) {
-    case 'desktop_client':
-      return 'Your Google client is a Desktop app, which returns only to the computer Row-Bot runs on. To sign in from this device, make a Web application client in Google’s Quick setup as the guide shows, and paste its Client ID and secret. Check and Disconnect work from here.';
     case 'redirect_not_listed':
-      return 'Your Google client doesn’t list the redirect address the guide shows. Add it to the client in Google Cloud, then paste its Client ID and secret again. Check and Disconnect work from here.';
+      return 'Your Google client is a Web application that doesn’t list Row-Bot’s address. Make a Desktop app client as the guide shows and paste its Client ID and secret: it signs in from here too. Check and Disconnect work from here.';
     default:
       return 'Signing in from this device returns to Row-Bot’s public HTTPS address, and Row-Bot doesn’t have one yet: add it in Settings › Devices & remote access, or sign in from the Row-Bot desktop app on the computer it runs on. Check and Disconnect work from here.';
   }
@@ -311,8 +325,9 @@ export function useAccountAuth(
       const url = signInPage(result);
       setPage(url);
       setCode(signInCode(result));
-      // Its link below stays for a browser that blocks the page opening.
-      if (url) owner.open?.(url);
+      // Its link below stays for a browser that blocks the page opening. A
+      // pasted-back sign-in opens its page from its own steps.
+      if (url && result.snapshot.sign_in !== 'paste') owner.open?.(url);
       setNotice(result.message);
       if (result.phase !== 'running' && result.phase !== 'cancel_requested') {
         sessionStorage.removeItem(pendingKey(account));
@@ -359,6 +374,22 @@ export function useAccountAuth(
       await send('import_credentials', await file.text());
     } catch (cause) {
       setError(clientError(cause).message);
+    }
+  }
+
+  /** The address another device's browser ended on; a refusal throws, worded by the form. */
+  async function finishPasted(address: string) {
+    if (!pending || !owner.address) return;
+    const result = await owner.address(account, pending, address);
+    setSnapshot(result.snapshot);
+    setPhase(result.phase);
+    setPage(signInPage(result));
+    setCode(signInCode(result));
+    setNotice(result.message);
+    if (result.phase !== 'running' && result.phase !== 'cancel_requested') {
+      sessionStorage.removeItem(pendingKey(account));
+      setPending('');
+      changed.current?.();
     }
   }
 
@@ -484,10 +515,10 @@ export function useAccountAuth(
             busy={busy}
             stop={
               <Button disabled={busy} onClick={() => void cancel()}>
-                Stop
+                Cancel
               </Button>
             }
-            onFinish={async () => undefined}
+            onFinish={finishPasted}
           />
         </CodeWait>
       )}
@@ -575,6 +606,7 @@ export function useAccountAuth(
     canSignIn:
       snapshot?.sign_in === 'this_computer' ||
       snapshot?.sign_in === 'link' ||
+      snapshot?.sign_in === 'paste' ||
       snapshot?.sign_in === 'device',
     blocked: signInBlocked(snapshot),
     locked: busy || Boolean(pending),
@@ -645,6 +677,8 @@ export default function ConnectedAccountAuth({
       controller.accountAuthReceipt(which, commandId),
     cancel: (which, commandId) =>
       controller.cancelAccountAuth(which, commandId),
+    address: (which, commandId, address) =>
+      controller.finishAccountAuthSignIn(which, commandId, address),
     open: (url) => void platform.openExternal?.(url),
   });
   const auth = useAccountAuth(account, owner.current, onChanged);

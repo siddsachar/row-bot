@@ -1064,6 +1064,21 @@ export class HttpTransport implements ClientTransport {
       signal,
     );
   }
+  finishAccountAuthSignIn(
+    account: 'google' | 'x' | 'microsoft' | 'github',
+    commandId: string,
+    address: string,
+    signal?: AbortSignal,
+  ) {
+    return wire.finishAccountAuthSignIn(
+      this.base,
+      this.session(),
+      account,
+      commandId,
+      { address },
+      signal,
+    );
+  }
   onboarding(signal?: AbortSignal) {
     return wire.getOnboarding(this.base, this.session(), signal);
   }

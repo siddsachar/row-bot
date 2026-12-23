@@ -108,7 +108,7 @@ test('from another device, Outlook signs in with Microsoft’s code', async ({
     /The sign-in code works for another 1[45]:\d\d\./,
   );
   await everywhere(page, info, 'outlook-device-code');
-  await page.getByRole('button', { name: 'Stop', exact: true }).click();
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(page.getByText('ABCD-EFGH')).toHaveCount(0);
 });
 

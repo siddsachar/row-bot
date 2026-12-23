@@ -7522,6 +7522,22 @@ def create_router(
             raise ProtocolError("action_denied", 403)
         return await respond(request, dto.AccountAuthReceipt, result)
 
+    @router.post("/accounts/{account}/auth/commands/{command_id}/address")
+    async def account_auth_address(
+        account: str, command_id: UUID, request: Request
+    ) -> JSONResponse:
+        """Finish a Google sign-in from another device with the address its browser ended on (EC-G3). The address
+        is only read (its state and code), never fetched; the session that sends it must be signed in."""
+        current = await session(request, lane="mutation")
+        body = await _body(request, dto.PlanSignInRequest, 16384)
+        from row_bot.application.client_account_oauth import accept_pasted_address
+
+        result = await call(
+            accept_pasted_address, owner_id=current.id, command_id=str(command_id), account=account,
+            address=body.address, validate=dispatch_validation(request, current),
+        )
+        return await respond(request, dto.AccountAuthReceipt, result)
+
     @router.get("/system/migration/sources")
     async def migration_sources(request: Request) -> JSONResponse:
         await session(request)

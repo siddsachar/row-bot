@@ -84,6 +84,7 @@
           "enum": [
             "this_computer",
             "link",
+            "paste",
             "device",
             "unavailable"
           ],
@@ -95,7 +96,6 @@
             {
               "enum": [
                 "public_address_required",
-                "desktop_client",
                 "redirect_not_listed"
               ],
               "type": "string"
