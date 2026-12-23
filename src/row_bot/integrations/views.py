@@ -358,10 +358,16 @@ def _approval_mode(conversation_id: str) -> str:
 
 
 def gate(info: Any, approval_mode: str) -> str:
-    """``run``, ``ask`` or ``refuse`` for one call from a view: a tool the app's access says to ask about (a
-    routine change unless the app has Full access or that tool may run without asking; high-impact and
-    unknown ones always) asks in Ask and in Auto alike (a view's call has no request of the person's for
-    the reviewer to compare it with), Hands-off runs it, and Block refuses it; anything else runs."""
+    """``run``, ``ask`` or ``refuse`` for one call from a view: a tool that moves money asks at every level,
+    Hands-off and Full access too, as the agent's do (PAY0), and Block refuses it. Otherwise a tool the app's
+    access says to ask about (a routine change unless the app has Full access or that tool may run without
+    asking; high-impact and unknown ones always) asks in Ask and in Auto alike (a view's call has no request
+    of the person's for the reviewer to compare it with), Hands-off runs it, and Block refuses it; anything
+    else runs."""
+    from row_bot.mcp_client.runtime import info_moves_money
+
+    if info_moves_money(info):
+        return "refuse" if approval_mode == "block" else "ask"
     if info.requires_approval:
         if approval_mode == "block":
             return "refuse"
@@ -384,6 +390,9 @@ async def _ask(record: dict, info: Any, runtime_name: str, arguments: dict) -> b
         # ``id`` is the view's render id: its card in the chat shows this request (no turn is waiting on it).
         interrupt = {"id": record["render_id"], "tool": runtime_name, "args": arguments,
                      "label": info.title or info.name, "description": f"{info.title or info.name} (asked from its view in this chat)"}
+        if runtime.info_moves_money(info):  # As the agent's payment card: only the person, only in the app (PAY0, D3).
+            from row_bot.tools.approval_gate import PAYMENT_REASON
+            interrupt.update(description=f"{interrupt['description']}\n{PAYMENT_REASON}", risk_class="high", app_only=True)
         public = project_approval_context(interrupt)
         public.pop("app", None)
         item = _app_of(record["server"])  # The view's own app: never one read from a name two apps may share.

@@ -17,7 +17,7 @@ Open **Settings**, then choose **Documents** in the **Knowledge** group, or sear
 
 ## Controls
 
-- **Search runs** chooses where search works: **This computer** (your documents never leave it) or **Cloud** (document text goes to the embedding provider). Switching to Cloud asks first.
+- **Search runs** chooses where search works: **This computer** (your documents never leave it) or **Cloud** (the text of your documents and memories, and the words of each search, go to the search model's provider). Switching to Cloud asks first.
 - **Search model** chooses the embedding model. Mixedbread Embed Large v1 is the recommended local one.
 - **Search model files** offers **Download** until the search model is on the computer, and **Retry** and **Repair** when it didn't load. While it downloads, the row shows how far it is. Once the model works, the row moves to **Index health and maintenance**. Download and Repair need network access.
 - **Free memory when idle** releases the local search model's memory after heavy document work.
@@ -38,7 +38,7 @@ Open **Settings**, then choose **Documents** in the **Knowledge** group, or sear
 
 ## What Is Saved
 
-Uploaded files, extracted text, vectors, and local embedding model caches are stored under the active Row-Bot data directory. In Docker, the named /data volume preserves the cache. The active chat only sees relevant results when document search is enabled. A cloud embedding provider is opt-in and sends indexed text to that provider; the recommended local model does not.
+Uploaded files, extracted text, vectors, and local embedding model caches are stored under the active Row-Bot data directory. In Docker, the named /data volume preserves the cache. The active chat only sees relevant results when document search is enabled. A cloud embedding provider is opt-in (Cloud in **Search runs**) and sends the text of your documents and memories, and the words of each search, to that provider; the recommended local model sends nothing.
 
 ## Privacy And Safety
 

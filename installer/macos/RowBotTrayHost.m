@@ -477,13 +477,20 @@ static NSString *RowBotInstallCopy(NSString *source, NSString *folder, NSString 
     self.launcherStatePath = [self.dataDir stringByAppendingPathComponent:RowBotLauncherStateFileName];
     self.lastWindowPid = 0;
 
-    // Arguments after "--" replace the default ones (smoke tests start a server this way).
+    // Arguments after "--" replace the default ones (smoke tests start a server this way). They keep --no-tray
+    // unless they choose the tray or the server themselves: this app draws the menu-bar item, and a launcher in tray
+    // mode beside it drew a second one (S13).
     NSArray<NSString *> *argv = [[NSProcessInfo processInfo] arguments];
     NSUInteger separator = [argv indexOfObject:@"--"];
     self.argumentsGiven = separator != NSNotFound;
-    self.launchArguments = self.argumentsGiven
+    NSArray<NSString *> *given = self.argumentsGiven
         ? [argv subarrayWithRange:NSMakeRange(separator + 1, argv.count - separator - 1)]
-        : @[@"--no-tray", @"--native"];
+        : nil;
+    BOOL choosesMode = [given containsObject:@"--tray"] || [given containsObject:@"--no-tray"] ||
+                       [given containsObject:@"--server"];
+    self.launchArguments = !self.argumentsGiven ? @[@"--no-tray", @"--native"]
+        : choosesMode ? given
+        : [@[@"--no-tray"] arrayByAddingObjectsFromArray:given];
     return self;
 }
 

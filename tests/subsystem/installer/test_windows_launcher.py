@@ -185,6 +185,8 @@ def test_a_version_that_bundles_chromium_keeps_using_its_own_copy(install):
 @pytest.mark.parametrize("arguments", [
     ["--version"], ["--help"], ["-h"], ["run", "--task", "Hi there"], ["access", "list"],
     ["plugins", "validate", "here"], ["--compact-chats"], ["--restore-data", "latest"], ["--restore-data=latest"],
+    # With no Row-Bot running, --quit started one as a launch: after an update, twice rolled it back (R20).
+    ["--quit"],
 ], ids=" ".join)
 def test_a_command_for_the_terminal_writes_nothing_and_is_no_launch(install, arguments):
     """A run that failed right after an update counted as a failed start: it was run again, then rolled back."""
