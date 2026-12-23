@@ -17,6 +17,9 @@ from tests.helpers.learning_turns import AgentTurns, ScriptedModel, asks, call, 
 
 pytestmark = pytest.mark.subsystem
 CHAT = "conversation-a"
+# A late answer is a whole agent turn on a thread of its own. Unloaded it shows within 2 s; in a full xdist run of
+# the pull request tier (about 24 workers) the cold first one took over 10 s, so the wait is bounded well above.
+WAIT = 30.0
 
 
 @pytest.fixture
@@ -59,7 +62,7 @@ def chat(platform, monkeypatch):  # noqa: F811
                                  "text": text, "attachment_refs": files,
                                  "model_selection": {"provider_id": "fixture", "model_ref": "fixture/model"}}, revision))
             for handle in platform.registry.active(CHAT):
-                assert handle.producer_done.wait(10)
+                assert handle.producer_done.wait(WAIT)
 
         def helper_ends(self) -> None:
             agent_runs.finish_agent_run(helpers[-1], "completed", summary="Found the music.")
@@ -70,7 +73,7 @@ def chat(platform, monkeypatch):  # noqa: F811
                     for row in platform.projection.snapshot(CHAT)["rows"] if row["role"] != "tool"]
 
         def shows(self, text: str) -> bool:
-            until = time.monotonic() + 10
+            until = time.monotonic() + WAIT
             while time.monotonic() < until:
                 if ("assistant", text) in self.shown():
                     return True
@@ -89,8 +92,11 @@ def chat(platform, monkeypatch):  # noqa: F811
     chat.send("Finish the film", "first")
     assert chat.shows("I asked Music to look.")
     yield chat
+    # Stop what is still at work, as the person's Stop does, so no helper or late turn runs into the next test (a
+    # helper some tests never end kept its group waiting out the whole bound).
+    orchestrator.stop_thread_work(CHAT)
     for group in orchestrator.list_orchestrations(parent_thread_id=CHAT):
-        orchestrator.wait_for_parent(group["id"], timeout=10)
+        orchestrator.wait_for_parent(group["id"], timeout=WAIT)
 
 
 def test_an_open_chat_shows_the_answer_that_comes_when_the_agent_ends(chat):
