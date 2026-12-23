@@ -33,7 +33,7 @@ FRAME = _jpeg()
 
 class FakeVision:
     def __init__(self, model: str = "", cannot: str = "") -> None:
-        self.model, self.cannot, self.looked = model, cannot, []
+        self.model, self.cannot, self.looked, self.watch_route = model, cannot, [], "frames"
 
     def cannot_see(self, chat_model=None) -> str:
         return self.cannot

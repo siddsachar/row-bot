@@ -119,8 +119,8 @@ const agent: AgentRuntimeSettingsState = {
 const clientSnapshot = {
   handshake: { models: [], application_capabilities: [] as string[] },
 };
-function fixture() {
-  const state = structuredClone(baseState);
+function fixture(initial: ModelsSettingsState = baseState) {
+  const state = structuredClone(initial);
   let saved = structuredClone(defaultSnapshot);
   let saves = 0;
   const controller = {
@@ -162,6 +162,7 @@ function fixture() {
         enabled?: boolean;
         selection_ref?: string;
         camera_index?: number;
+        route?: string;
       }) => {
         if (body.action === 'enabled')
           state[body.surface].enabled = body.enabled;
@@ -169,6 +170,8 @@ function fixture() {
           state[body.surface].current_ref = body.selection_ref ?? '';
         if (body.action === 'camera')
           state.camera_index = body.camera_index ?? 0;
+        if (body.action === 'watch_route' && state.video_watch)
+          state.video_watch.route = body.route ?? 'frames';
         return structuredClone(state);
       },
     ),
@@ -1203,4 +1206,78 @@ it('in a container with no camera it offers none, and never Camera 1', async () 
   } finally {
     clientSnapshot.handshake.application_capabilities.pop();
   }
+});
+
+const watchChoices: NonNullable<ModelsSettingsState['video_watch']> = {
+  route: 'frames',
+  options: [
+    {
+      value: 'frames',
+      label: 'Row-Bot’s frames',
+      hint: 'On this computer; nothing is sent. Hears speech only, through the local transcript.',
+      available: true,
+    },
+    {
+      value: 'astra',
+      label: 'GPT-6.3 Astra',
+      hint: 'Sends the stretches it watches, picture and sound, to OpenAI, about $0.20 a minute with sound.',
+      available: true,
+      provider: 'openai',
+    },
+    {
+      value: 'gemini',
+      label: 'Gemini 3.8 Flash',
+      hint: 'Needs your Google key: add it in Models first.',
+      available: false,
+      provider: 'google',
+    },
+  ],
+};
+
+it('shows no way to watch videos while no native route is offered (W4)', async () => {
+  show();
+  await screen.findByRole('button', { name: 'Vision model' });
+
+  expect(
+    screen.queryByRole('button', { name: 'Watch videos with' }),
+  ).toBeNull();
+});
+
+it('chooses how videos are watched, each choice saying what it sends and costs (W4, D4, D5)', async () => {
+  const { controller } = show(
+    fixture({ ...baseState, video_watch: structuredClone(watchChoices) }),
+  );
+  const choice = await screen.findByRole('button', {
+    name: 'Watch videos with',
+  });
+  expect(choice).toHaveTextContent('Row-Bot’s frames');
+  // Row-Bot's own frames send nothing, so the row says nothing more.
+  expect(screen.queryByText(/to OpenAI/)).toBeNull();
+
+  await act(async () => fireEvent.keyDown(choice, { key: 'Enter' }));
+  expect(
+    screen.getByRole('menuitem', { name: /Gemini 3\.8 Flash/ }),
+  ).toHaveAttribute('aria-disabled', 'true');
+  expect(screen.getByText(/Needs your Google key/)).toBeInTheDocument();
+  await act(async () =>
+    fireEvent.click(screen.getByRole('menuitem', { name: /GPT-6\.3 Astra/ })),
+  );
+
+  await waitFor(() =>
+    expect(controller.updateModelSurface).toHaveBeenLastCalledWith({
+      surface: 'vision',
+      action: 'watch_route',
+      route: 'astra',
+    }),
+  );
+  expect(await notice('Videos are watched with GPT-6.3 Astra')).toBeVisible();
+  expect(
+    await screen.findByRole('button', { name: 'Watch videos with' }),
+  ).toHaveTextContent('GPT-6.3 Astra');
+  // Where the person decides, the cost stays in view (D5).
+  expect(
+    screen.getByText(
+      'Sends the stretches it watches, picture and sound, to OpenAI, about $0.20 a minute with sound.',
+    ),
+  ).toBeVisible();
 });

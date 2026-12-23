@@ -8206,6 +8206,23 @@ class ModelContextState(WireModel):
     warning: str = Field(default="", max_length=512)
 
 
+class VideoWatchRouteOption(WireModel):
+    """One "Watch videos with" choice: what it sends and its approximate price, or the key it still needs."""
+
+    value: str = Field(max_length=32)
+    label: str = Field(max_length=80)
+    hint: str = Field(default="", max_length=256)
+    available: bool
+    provider: str | None = Field(default=None, max_length=64)
+
+
+class VideoWatchState(WireModel):
+    """How watch_video watches (5.6 W4): ``frames`` or a native route; no options while none is offered."""
+
+    route: str = Field(default="frames", max_length=32)
+    options: list[VideoWatchRouteOption] = Field(default_factory=list, max_length=8)
+
+
 class ModelsSettingsState(WireModel):
     schema_version: Literal[1] = 1
     brain: ModelPickerSurface
@@ -8215,6 +8232,7 @@ class ModelsSettingsState(WireModel):
     image: ModelPickerSurface
     video: ModelPickerSurface
     camera_index: int = Field(ge=0, le=64)
+    video_watch: VideoWatchState = Field(default_factory=VideoWatchState)
     context: ModelContextState
     freshness: Literal["fresh", "stale", "unavailable"]
     generated_at: float | None = None
@@ -8223,10 +8241,11 @@ class ModelsSettingsState(WireModel):
 
 class ModelSurfaceMutation(WireModel):
     surface: Literal["vision", "image", "video", "backup"]
-    action: Literal["default", "enabled", "camera"]
+    action: Literal["default", "enabled", "camera", "watch_route"]
     selection_ref: str | None = Field(default=None, max_length=647)
     enabled: bool | None = None
     camera_index: int | None = Field(default=None, ge=0, le=64)
+    route: str | None = Field(default=None, max_length=32)
 
 
 class ModelContextMutation(WireModel):

@@ -131,39 +131,50 @@ def frames(ffmpeg: Any, source: str, key: str, watch: Plan, *, label: str,
            folder: Path | None = None) -> list[tuple[bytes, str]]:
     """Each planned frame as (JPEG, ``label at 0:12.5``), from the cache, the rest taken in one ffmpeg read of the
     stretch. *source*: the video's path (as ffmpeg is given it, relative to *folder* when that is set)."""
+    taken = timed_frames(ffmpeg, source, key, watch.times, watch.width, folder=folder)
+    if not taken:
+        raise WatchError(f"No frames could be taken from {label}.")
+    return [(picture, f"{label} at {_clock(moment, tenths=True)}") for moment, picture in taken]
+
+
+def timed_frames(ffmpeg: Any, source: str, key: str, times: tuple[float, ...] | list[float], width: int, *,
+                 folder: Path | None = None, crop: tuple[int, int, int, int] | None = None
+                 ) -> list[tuple[float, bytes]]:
+    """(time, JPEG) for each of *times* that could be taken, in order: from the cache, the rest in one ffmpeg read.
+    *crop*: (x, y, width, height) of the source picture, in its pixels (a native route's closer look)."""
     root = cache_folder()
     shelf = root / _digest(key)
     shelf.mkdir(parents=True, exist_ok=True)
-    named = [(moment, shelf / f"{round(moment * 1000)}-{watch.width}.jpg") for moment in watch.times]
+    cut = "-c{}x{}+{}+{}".format(crop[2], crop[3], crop[0], crop[1]) if crop else ""
+    named = [(moment, shelf / f"{round(moment * 1000)}-{width}{cut}.jpg") for moment in times]
     missing = [moment for moment, path in named if not path.is_file()]
     if missing:
-        _take(ffmpeg, source, missing, watch.width, shelf, folder)
+        _take(ffmpeg, source, missing, width, shelf, folder, crop, cut)
         trim(root)
-    taken: list[tuple[bytes, str]] = []
+    taken: list[tuple[float, bytes]] = []
     for moment, path in named:
         try:
-            taken.append((path.read_bytes(), f"{label} at {_clock(moment, tenths=True)}"))
+            taken.append((moment, path.read_bytes()))
             os.utime(path)  # Used now: trimmed last.
         except OSError:
             continue
-    if not taken:
-        raise WatchError(f"No frames could be taken from {label}.")
     return taken
 
 
-def _take(ffmpeg: Any, source: str, times: list[float], width: int, shelf: Path, folder: Path | None) -> None:
-    """The frames at *times*, taken by one ffmpeg read, saved on *shelf* by time and width."""
+def _take(ffmpeg: Any, source: str, times: list[float], width: int, shelf: Path, folder: Path | None,
+          crop: tuple[int, int, int, int] | None = None, cut: str = "") -> None:
+    """The frames at *times*, taken by one ffmpeg read, saved on *shelf* by time, width and crop."""
     from row_bot.video_editing import range_stills_arguments
 
     work = shelf / f"taking-{uuid.uuid4().hex[:8]}"
     work.mkdir()
     try:
-        _run(ffmpeg, range_stills_arguments(source, times, str(work / "frame-%03d.jpg"), max_width=width),
+        _run(ffmpeg, range_stills_arguments(source, times, str(work / "frame-%03d.jpg"), max_width=width, crop=crop),
              folder or shelf)
         for index, moment in enumerate(times, start=1):  # Numbered in time order; a missing one is at the end.
             made = work / f"frame-{index:03d}.jpg"
             if made.is_file():
-                made.replace(shelf / f"{round(moment * 1000)}-{width}.jpg")
+                made.replace(shelf / f"{round(moment * 1000)}-{width}{cut}.jpg")
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
