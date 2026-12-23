@@ -121,7 +121,10 @@ test('no runtime yet: Setup opens, Ollama appears by itself, the pick becomes th
   const choices = page.getByRole('group', {
     name: 'How should Row-Bot think?',
   });
-  await expect(choices).toContainText("Ollama isn't installed yet");
+  // Row-Bot runs models itself (E1): a missing Ollama is not named on the card.
+  await expect(
+    choices.getByRole('button', { name: /On this computer/ }),
+  ).not.toContainText('Ollama');
   await choices.getByRole('button', { name: /On this computer/ }).click();
   // Ollama is one of the equal rows; its Set up shows its steps.
   await page.getByRole('button', { name: 'Set up Ollama' }).click();

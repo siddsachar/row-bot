@@ -74,7 +74,8 @@ for (const phone of PHONES)
     test('Chats finds a chat by search in three taps, with labelled chips, Pinned first and no checkboxes', async ({
       page,
     }, info) => {
-      const title = `Find me ${own(width, info)}`;
+      const key = own(width, info);
+      const title = `Find me ${key}`;
       await namedChat(page, title);
       const main = page.getByRole('navigation', { name: 'Main' });
       const search = page.getByRole('searchbox', {
@@ -98,11 +99,30 @@ for (const phone of PHONES)
       await screenshot(page, info, `phone-chats-${width}`);
 
       // Typing is not a tap.
-      await search.fill(title);
+      await search.fill(key);
       const hit = page
         .getByRole('list', { name: 'Conversation search results' })
         .getByRole('button', { name: new RegExp(`^${title}`) })
         .first();
+      // A hit reads as a list row: its text starts under its chat's title,
+      // not centred in the row like an empty state.
+      await expect(hit).toBeVisible();
+      const results = page.getByRole('list', {
+        name: 'Conversation search results',
+      });
+      const titleBox = await results
+        .locator('.search-result-title')
+        .first()
+        .boundingBox();
+      const copyBox = await hit.locator('.search-result-copy').boundingBox();
+      expect(copyBox!.x - titleBox!.x).toBeLessThan(16);
+      // The words it matched are marked inline, on the line they belong to.
+      const mark = hit.locator('mark');
+      await expect(mark).toHaveText(key);
+      const markBox = await mark.boundingBox();
+      expect(Math.abs(markBox!.y - copyBox!.y)).toBeLessThan(4);
+      expect(markBox!.x).toBeGreaterThan(copyBox!.x + 8);
+      await screenshot(page, info, `phone-chats-search-${width}`);
       expect(await tapPath(page, [hit])).toBe(1);
       await expect(page).toHaveURL(/\/app-v2\/conversations\/[^/?]+$/);
     });
