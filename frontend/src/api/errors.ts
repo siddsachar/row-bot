@@ -3440,6 +3440,11 @@ const CATALOG: Record<string, Entry> = {
   ],
   voice_output_consumed: ['That spoken reply was already played.', 'none'],
   voice_output_too_large: ['The spoken reply was too long to play.', 'none'],
+  speech_engine_closed: [
+    'Row-Bot’s voice stopped unexpectedly. Try again.',
+    'retry',
+    RETRY,
+  ],
   voice_output_unavailable: [
     "The spoken reply isn't available.",
     'retry',

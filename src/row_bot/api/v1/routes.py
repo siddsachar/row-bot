@@ -1096,6 +1096,7 @@ _STATUS.update(
         "cloud_key_missing": 409,
         "cloud_voice_failed": 503,
         "cloud_speech_failed": 503,
+        "speech_engine_closed": 503,
         "voice_provider_unavailable": 409,
         "audio_decode_unavailable": 503,
         "unsupported_audio_type": 415,
