@@ -199,12 +199,13 @@ def test_a_second_start_while_row_bot_runs_neither_counts_nor_supervises(tmp_pat
     assert first.wait(timeout=30) == 0
 
 
-@pytest.mark.slow
+# --quit stays in the PR lane (under a second): taken as a launch, it rolled back an update (R20).
 @pytest.mark.parametrize("arguments", [
-    ["--version"], ["--help"], ["-h"], ["run", "--task", "Hi"], ["access", "list"],
-    ["plugins", "validate", "here"], ["--compact-chats"], ["--restore-data", "latest"], ["--restore-data=latest"],
-    # With no Row-Bot running, --quit started one as a launch: after an update, twice rolled it back (R20).
-    ["--quit"],
+    pytest.param(arguments, marks=() if arguments == ["--quit"] else pytest.mark.slow) for arguments in (
+        ["--version"], ["--help"], ["-h"], ["run", "--task", "Hi"], ["access", "list"],
+        ["plugins", "validate", "here"], ["--compact-chats"], ["--restore-data", "latest"],
+        ["--restore-data=latest"], ["--quit"],
+    )
 ], ids=" ".join)
 def test_a_command_for_the_terminal_writes_nothing_and_is_no_launch(tmp_path, arguments):
     """A run that failed right after an update counted as a failed start: it was run again, then rolled back."""
