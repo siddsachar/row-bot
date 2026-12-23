@@ -1203,6 +1203,12 @@ export type ConversationIncognitoCommand = {
   "payload": IncognitoPayload;
   "type": "conversation.incognito";
 };
+export type ConversationKeepGoing = {
+  "resting"?: boolean;
+  "started_at"?: string;
+  "status": "active" | "paused" | "waiting_approval" | "blocked" | "completed" | "cleared";
+  "tokens_used"?: number;
+};
 export type ConversationLinkContinueCommand = {
   "client_session_id": string;
   "command_id": string;
@@ -1379,6 +1385,7 @@ export type ConversationView = {
   "generation_state"?: Array<GenerationState>;
   "id": string;
   "incognito"?: boolean;
+  "keep_going"?: ConversationKeepGoing | null;
   "parent_conversation_id"?: string | null;
   "pinned": boolean;
   "project_id"?: string | null;
@@ -4515,6 +4522,7 @@ export type PreferenceSettingsSnapshot = {
   "desktop_notifications"?: boolean;
   "dream_cycle": DreamCycleSettingsSnapshot;
   "identity": IdentitySettingsSnapshot;
+  "keep_awake"?: boolean;
   "migration": MigrationSettingsSnapshot;
   "updates": UpdateSettingsSnapshot;
   "window_mode": "native" | "browser";
@@ -12837,6 +12845,19 @@ const wireDefs: Record<string, any> = {
 "title": "ConversationIncognitoCommand",
 "type": "object",
 },
+"ConversationKeepGoing": {
+"additionalProperties": false,
+"description": "A conversation's Keep going run that hasn't ended, as lists and the project board show it (5.6 K4).",
+"properties": {
+"resting": {"default":false,"title":"Resting","type":"boolean"},
+"started_at": {"default":"","maxLength":64,"title":"Started At","type":"string"},
+"status": {"enum":["active","blocked","cleared","completed","paused","waiting_approval"],"title":"Status","type":"string"},
+"tokens_used": {"default":0,"minimum":0,"title":"Tokens Used","type":"integer"},
+},
+"required": ["status"],
+"title": "ConversationKeepGoing",
+"type": "object",
+},
 "ConversationLinkContinueCommand": {
 "additionalProperties": false,
 "properties": {
@@ -13162,6 +13183,7 @@ const wireDefs: Record<string, any> = {
 "generation_state": {"items":{"$ref":"#/$defs/GenerationState"},"maxItems":32,"title":"Generation State","type":"array"},
 "id": {"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","title":"Id","type":"string"},
 "incognito": {"default":false,"title":"Incognito","type":"boolean"},
+"keep_going": {"anyOf":[{"$ref":"#/$defs/ConversationKeepGoing"},{"type":"null"}],"default":null},
 "parent_conversation_id": {"anyOf":[{"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","type":"string"},{"type":"null"}],"default":null,"title":"Parent Conversation Id"},
 "pinned": {"title":"Pinned","type":"boolean"},
 "project_id": {"anyOf":[{"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","type":"string"},{"type":"null"}],"default":null,"title":"Project Id"},
@@ -18751,6 +18773,7 @@ const wireDefs: Record<string, any> = {
 "desktop_notifications": {"default":true,"title":"Desktop Notifications","type":"boolean"},
 "dream_cycle": {"$ref":"#/$defs/DreamCycleSettingsSnapshot"},
 "identity": {"$ref":"#/$defs/IdentitySettingsSnapshot"},
+"keep_awake": {"default":true,"title":"Keep Awake","type":"boolean"},
 "migration": {"$ref":"#/$defs/MigrationSettingsSnapshot"},
 "updates": {"$ref":"#/$defs/UpdateSettingsSnapshot"},
 "window_mode": {"enum":["browser","native"],"title":"Window Mode","type":"string"},

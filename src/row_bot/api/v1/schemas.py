@@ -1586,6 +1586,8 @@ class PreferenceSettingsSnapshot(WireModel):
     window_mode: Literal["native", "browser"]
     # Desktop notifications and their sounds on the computer running Row-Bot.
     desktop_notifications: bool = True
+    # Keep the computer awake while Row-Bot keeps going and it is plugged in (5.6 K3).
+    keep_awake: bool = True
     dream_cycle: DreamCycleSettingsSnapshot
     updates: UpdateSettingsSnapshot
     migration: MigrationSettingsSnapshot
@@ -10750,6 +10752,16 @@ class ForkOrigin(WireModel):
     title: str = Field(max_length=256)
 
 
+class ConversationKeepGoing(WireModel):
+    """A conversation's Keep going run that hasn't ended, as lists and the project board show it (5.6 K4)."""
+
+    status: GoalStatus
+    # Resting on a wait it set: no model runs until the wait wakes the chat (5.6 K2).
+    resting: bool = False
+    started_at: str = Field(default="", max_length=64)
+    tokens_used: int = Field(default=0, ge=0)
+
+
 class ConversationView(WireModel):
     id: OpaqueId
     revision: Revision
@@ -10772,6 +10784,7 @@ class ConversationView(WireModel):
     resource_bindings: list[ResourceBinding] = Field(
         default_factory=list, max_length=200
     )
+    keep_going: ConversationKeepGoing | None = None
 
 
 class ConversationPage(WireModel):

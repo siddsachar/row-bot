@@ -1,5 +1,45 @@
 {
   "$defs": {
+    "ConversationKeepGoing": {
+      "additionalProperties": false,
+      "description": "A conversation's Keep going run that hasn't ended, as lists and the project board show it (5.6 K4).",
+      "properties": {
+        "resting": {
+          "default": false,
+          "title": "Resting",
+          "type": "boolean"
+        },
+        "started_at": {
+          "default": "",
+          "maxLength": 64,
+          "title": "Started At",
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "active",
+            "paused",
+            "waiting_approval",
+            "blocked",
+            "completed",
+            "cleared"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "tokens_used": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Tokens Used",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "status"
+      ],
+      "title": "ConversationKeepGoing",
+      "type": "object"
+    },
     "ConversationView": {
       "additionalProperties": false,
       "properties": {
@@ -67,6 +107,17 @@
           "default": false,
           "title": "Incognito",
           "type": "boolean"
+        },
+        "keep_going": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConversationKeepGoing"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "parent_conversation_id": {
           "anyOf": [

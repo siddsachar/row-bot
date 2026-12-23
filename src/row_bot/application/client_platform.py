@@ -909,29 +909,39 @@ class ClientPlatformService:
             return set()
 
     @staticmethod
-    def _goals_waiting(conversation_ids: list[str]) -> set[str]:
-        """Conversations whose newest goal waits on the person ("Needs you"; B315)."""
+    def _keep_going_runs(conversation_ids: list[str]) -> dict[str, dict]:
+        """Each conversation's Keep going run that hasn't ended (5.6 K4): its status, whether it rests on a
+        wait, when it started and its tokens. One whose newest run needs the person ("Needs you", blocked)
+        marks the conversation as needing them (B315)."""
         if not conversation_ids:
-            return set()
+            return {}
+        from row_bot import waits
         from row_bot.tasks import _get_conn
+        from row_bot.utils.times import utc_text
         placeholders = ",".join("?" for _ in conversation_ids)
         try:
             with closing(_get_conn()) as conn:
-                newest: dict[str, str] = {}
-                for thread_id, status in conn.execute(
-                        f"SELECT thread_id,status FROM thread_goals WHERE thread_id IN ({placeholders}) "
-                        "ORDER BY updated_at", conversation_ids):
-                    newest[str(thread_id)] = str(status)
+                newest: dict[str, tuple[str, str, int]] = {}
+                for thread_id, status, created_at, tokens in conn.execute(
+                        f"SELECT thread_id,status,created_at,tokens_used FROM thread_goals "
+                        f"WHERE thread_id IN ({placeholders}) ORDER BY updated_at", conversation_ids):
+                    newest[str(thread_id)] = (str(status), str(created_at or ""), int(tokens or 0))
         except sqlite3.Error:
-            return set()
-        return {thread_id for thread_id, status in newest.items() if status == "blocked"}
+            return {}
+        going = {thread_id for thread_id, (status, _, _) in newest.items() if status == "active"}
+        resting = {str(wait["conversation_id"]) for wait in (waits.waiting() if going else [])
+                   if wait.get("status") in {"waiting", "due"} and wait.get("kind") != "watch"}
+        return {thread_id: {"status": status, "resting": thread_id in going & resting,
+                            "started_at": utc_text(created_at), "tokens_used": max(0, tokens)}
+                for thread_id, (status, created_at, tokens) in newest.items()
+                if status in {"active", "waiting_approval", "blocked", "paused"}}
 
     def get_conversation(
         self, conversation_id: str, *, workflow_thread_ids: set[str] | None = None,
         parent_conversation_id: str | None = None,
         orchestration_activity: dict | None = None,
         awaiting_approval: bool | None = None,
-        goal_waiting: bool | None = None,
+        keep_going: dict | None = None,
         started_from: str | None = None,
         row: dict | None = None,
         resources: ResourceSnapshot | None = None,
@@ -955,13 +965,13 @@ class ClientPlatformService:
             orchestration_activity = get_thread_orchestration_activity([conversation_id]).get(conversation_id, {})
         if awaiting_approval is None:
             awaiting_approval = conversation_id in self._awaiting_approval([conversation_id])
+        if keep_going is None:
+            keep_going = self._keep_going_runs([conversation_id]).get(conversation_id, {})
         if awaiting_approval:
             # Nothing urgent is hidden: a paused approval needs the user.
             orchestration_activity = {"state": "attention", "phase": "waiting_approval"}
         else:
-            if goal_waiting is None:
-                goal_waiting = conversation_id in self._goals_waiting([conversation_id])
-            if goal_waiting and orchestration_activity.get("state") != "active":
+            if keep_going.get("status") == "blocked" and orchestration_activity.get("state") != "active":
                 orchestration_activity = {"state": "attention", "phase": "goal_needs_you"}
         project = str(row.get("chat_project_id") or "")
         if project and live_projects is None:
@@ -985,7 +995,8 @@ class ClientPlatformService:
                     developer_workspace_id=str(row.get("developer_workspace_id") or ""),
                 ),
                 "generation_state": [h.view() for h in self.registry.active(conversation_id)],
-                "resource_bindings": [asdict(binding) for binding in resources.bindings]}
+                "resource_bindings": [asdict(binding) for binding in resources.bindings],
+                "keep_going": keep_going or None}
 
     @staticmethod
     def _fork_origin(source_id: str) -> dict | None:
@@ -1078,7 +1089,7 @@ class ClientPlatformService:
         from row_bot.agent_orchestrator import get_thread_orchestration_activity
         activity = get_thread_orchestration_activity([row[0] for row in selected]) if selected else {}
         awaiting = self._awaiting_approval([row[0] for row in selected])
-        goals_waiting = self._goals_waiting([row[0] for row in selected])
+        runs = self._keep_going_runs([row[0] for row in selected])
         from row_bot.linked_conversations import started_from as linked_sources
         sources = linked_sources([row[0] for row in selected])
         # The page's metadata and bindings in two reads, not two connections per conversation.
@@ -1102,7 +1113,7 @@ class ClientPlatformService:
             items.append(self.get_conversation(row[0], workflow_thread_ids=workflow_thread_ids,
                          parent_conversation_id=parent_ids.get(row[0], ""),
                          orchestration_activity=activity.get(row[0], {}),
-                         awaiting_approval=row[0] in awaiting, goal_waiting=row[0] in goals_waiting,
+                         awaiting_approval=row[0] in awaiting, keep_going=runs.get(row[0], {}),
                          started_from=sources.get(row[0], ""), row=metadata[row[0]],
                          resources=bindings[row[0]], live_projects=live_projects))
         return {"items": items, "has_more": more,
