@@ -326,8 +326,11 @@ COMMANDS: dict[str, CommandSpec] = {
     "client-foundation": _cmd("client-foundation", "python", "scripts/run_client_checks.py", env=TEST_ENV),
     # The PR pass: every deterministic app test once, coverage recorded but not
     # gated. CI splits it by file with ROW_BOT_TEST_SHARD=k/N (tests/conftest.py).
+    # Each test's time is kept beside the coverage (and the slowest named in the log), so a shard creeping
+    # towards its job's limit shows which tests grew.
     "python": _pytest(
         "python", *APP_LANES, *PARALLEL, "--cov=src/row_bot", "--cov-report=xml:.tmp/coverage/python.xml",
+        "--junitxml=.tmp/coverage/python-tests.xml", "--durations=25",
         marker=f"not slow and {DETERMINISTIC}", env=COVERAGE_ENV,
     ),
     # The nightly pass: the same lanes with the slow tests, split the same way.
