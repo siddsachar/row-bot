@@ -581,8 +581,9 @@ static const wchar_t *forwarded_arguments(void)
  * macOS host. */
 static int is_terminal_command(const wchar_t *arguments)
 {
+    /* --quit too: with no Row-Bot running it is no launch, so it never counts towards a rollback (R20). */
     static const wchar_t *const words[] = {L"run", L"access", L"plugins", L"--help", L"-h", L"--version",
-                                           L"--compact-chats", L"--restore-data"};
+                                           L"--compact-chats", L"--restore-data", L"--quit"};
     size_t length = wcscspn(arguments, L" \t="), index;
 
     for (index = 0; index < sizeof words / sizeof words[0]; index++) {
