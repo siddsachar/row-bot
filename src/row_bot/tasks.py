@@ -117,7 +117,8 @@ _CREATE_TABLE_SQL = {
             send_results        TEXT DEFAULT 'every_run',
             disabled_reason     TEXT DEFAULT '',
             re_enabled_at       TEXT DEFAULT '',
-            say_to_run          TEXT DEFAULT '[]'
+            say_to_run          TEXT DEFAULT '[]',
+            chat_project_id     TEXT DEFAULT ''
         )
     """,
     "task_runs": """
@@ -280,6 +281,8 @@ _COLUMN_MIGRATIONS = {
         # Say to run (5.6): up to three phrases the person set, a JSON list; said alone in Talk, one starts
         # a run as Run now does (voice.phrases). Only the person's editor sets them, never a model's tool.
         ("say_to_run", "TEXT DEFAULT '[]'"),
+        # The project its runs land in (5.6 P7): where its conversation starts, while it has none yet.
+        ("chat_project_id", "TEXT DEFAULT ''"),
     ],
     "task_runs": [
         ("finished_at", "TEXT"),
@@ -332,7 +335,7 @@ _REQUIRED_COLUMNS = {
         "advanced_mode", "agent_profile_id", "profile_migration_status",
         "profile_migration_note", "profile_migration_snapshot_json",
         "workspace_id", "workspace_name", "timezone", "missed_runs", "always_ask", "send_results",
-        "disabled_reason", "re_enabled_at", "say_to_run",
+        "disabled_reason", "re_enabled_at", "say_to_run", "chat_project_id",
     },
     "task_runs": {
         "id", "task_id", "thread_id", "started_at", "finished_at", "status",
@@ -1255,12 +1258,15 @@ def create_task(
     missed_runs: str = "skip",
     always_ask: list[str] | None = None,
     say_to_run: list[str] | None = None,
+    chat_project_id: str = "",
 ) -> str:
     """Create a new task and return its ID.
 
     *delay_minutes* is a convenience for quick timers: it computes
     ``at = now + N minutes`` and automatically sets ``delete_after_run``
     so the LLM never needs to compute an ISO datetime.
+
+    *chat_project_id* is the project its runs land in (5.6 P7).
 
     Only ONE of *schedule*, *at*, *delay_minutes* may be provided.
     """
@@ -1330,9 +1336,9 @@ def create_task(
             "steps, safety_mode, concurrency_group, trigger, tools_override, channels, "
             "advanced_mode, agent_profile_id, profile_migration_status, "
             "profile_migration_note, profile_migration_snapshot_json, timezone, "
-            "workspace_id, workspace_name, missed_runs, always_ask, say_to_run) "
+            "workspace_id, workspace_name, missed_runs, always_ask, say_to_run, chat_project_id) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, "
-            "?, ?, ?, ?, ?, ?)",
+            "?, ?, ?, ?, ?, ?, ?)",
             (
                 task_id, name, description, icon, json.dumps(prompts),
                 schedule, at, int(notify_only), notify_label,
@@ -1356,6 +1362,7 @@ def create_task(
                 missed_runs,
                 json.dumps(list(always_ask or [])),
                 json.dumps(list(say_to_run or [])),
+                str(chat_project_id or ""),
             ),
         )
         if validate is not None:
@@ -1636,11 +1643,11 @@ def update_task(
         "profile_migration_status", "profile_migration_note",
         "profile_migration_snapshot_json",
         "timezone", "workspace_id", "workspace_name", "missed_runs", "always_ask", "send_results",
-        "disabled_reason", "say_to_run",
+        "disabled_reason", "say_to_run", "chat_project_id",
     }
     if expected_revision is not None and set(kwargs) - {
         "name", "description", "icon", "prompts", "schedule", "at", "enabled",
-        "notify_only", "notify_label", "channels", "timezone", "say_to_run",
+        "notify_only", "notify_label", "channels", "timezone", "say_to_run", "chat_project_id",
     }:
         # The reviewed editor does not run legacy profile conversion or graph
         # rewrites before CAS. Existing unreviewed callers retain their API.
@@ -1705,6 +1712,8 @@ def update_task(
                 raise TaskMutationError("invalid_task_settings", task_id)
             if key in ("always_ask", "say_to_run"):
                 value = list(value or [])
+            if key == "chat_project_id":
+                value = str(value or "")
             if key in ("prompts", "allowed_commands", "allowed_recipients",
                        "skills_override", "steps", "trigger", "always_ask", "say_to_run",
                        "tools_override", "channels", "profile_migration_snapshot_json"):
@@ -1889,6 +1898,7 @@ def duplicate_task(task_id: str, *, new_task_id: str | None = None,
         safety_mode=task.get("safety_mode") or "block",
         channels=task.get("channels"),
         agent_profile_id=task.get("agent_profile_id"),
+        chat_project_id=task.get("chat_project_id") or "",
         apply_default_skills=False,
         enabled=False,
         **({"task_id": new_task_id} if new_task_id is not None else {}),
@@ -1928,6 +1938,7 @@ def _row_to_dict(row: sqlite3.Row) -> dict:
     d["workspace_id"] = str(d.get("workspace_id") or "")
     d["workspace_name"] = str(d.get("workspace_name") or "")
     d["timezone"] = str(d.get("timezone") or "")
+    d["chat_project_id"] = str(d.get("chat_project_id") or "")
     d["missed_runs"] = d.get("missed_runs") if d.get("missed_runs") in MISSED_RUN_RULES else "skip"
     d["send_results"] = d.get("send_results") if d.get("send_results") in SEND_RESULTS else "every_run"
     try:
@@ -4072,6 +4083,47 @@ def _job_id(task_id: str) -> str:
     return f"task_{task_id}"
 
 
+def _live_project(project_id: object) -> str:
+    """*project_id* while that project is not deleted (archived ones still hold their chats), else ``""``."""
+    project_id = str(project_id or "")
+    if not project_id:
+        return ""
+    from row_bot.chat_projects import live_project_ids
+
+    return project_id if project_id in live_project_ids() else ""
+
+
+def workflow_project(task: Mapping[str, Any]) -> str:
+    """The project a workflow's runs land in (5.6 P7): its conversation's, once it has one (a move in the app
+    moves the workflow too), else the one chosen for it; ``""`` for none."""
+    thread_id = str(task.get("persistent_thread_id") or "")
+    if thread_id and not task.get("notify_only"):
+        from row_bot.threads import _thread_exists
+
+        if _thread_exists(thread_id):
+            from row_bot.chat_projects import project_of
+
+            return project_of(thread_id)
+    return _live_project(task.get("chat_project_id"))
+
+
+def place_workflow_conversation(task: Mapping[str, Any], project_id: str) -> None:
+    """Move a workflow's conversation, if it has one, into *project_id* (``""``: out of any) (5.6 P7)."""
+    thread_id = str(task.get("persistent_thread_id") or "")
+    if not thread_id or task.get("notify_only"):
+        return
+    from row_bot import chat_projects
+    from row_bot.threads import _thread_exists
+
+    if not _thread_exists(thread_id) or chat_projects.project_of(thread_id) == project_id:
+        return
+    try:
+        chat_projects.move_conversations([thread_id], project_id)
+    except chat_projects.ChatProjectError:
+        logger.info("Workflow %s: its conversation stays where it is (project %s refused it)",
+                    task.get("id"), project_id)
+
+
 def _prepare_task_thread(task: dict) -> str:
     """Canonical thread setup for firing a task.
 
@@ -4095,8 +4147,15 @@ def _prepare_task_thread(task: dict) -> str:
     # Every workflow has one conversation of its own; each run is a new turn in it (F31).
     if not thread_id or not _thread_exists(thread_id):
         thread_id = thread_id if thread_id and not _thread_write_blocked(thread_id) else uuid.uuid4().hex[:12]
+        # It starts in the workflow's project (5.6 P7), on the project's model unless the workflow has its own.
+        project_id = _live_project(task.get("chat_project_id"))
+        project_model = ""
+        if project_id and not task.get("model_override"):
+            from row_bot.application.chat_project_commands import new_chat_defaults
+
+            project_model = new_chat_defaults(project_id).model_ref
         create_thread(f"\u26a1 {task['name']}", thread_id=thread_id, name_source="manual",
-                      seed_default_skills=False)
+                      seed_default_skills=False, chat_project_id=project_id, model_override=project_model)
         update_task(task["id"], persistent_thread_id=thread_id)
     else:
         # Its name follows the workflow's; the chat moves up the list only when its run's turn starts

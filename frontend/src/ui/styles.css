@@ -594,6 +594,8 @@ svg {
 }
 .search-results .button {
   display: grid;
+  /* The button's own centring would centre the grid's one track. */
+  justify-content: stretch;
   justify-items: start;
   text-align: start;
   white-space: normal;

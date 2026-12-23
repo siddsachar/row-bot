@@ -8702,6 +8702,8 @@ class TaskEditableFields(WireModel):
     timezone: str | None = Field(default=None, max_length=64)
     # Say to run: up to three phrases that, said alone in Talk, start it as Run now does.
     say_to_run: list[Annotated[str, StringConstraints(max_length=256)]] = Field(default_factory=list, max_length=3)
+    # The project its runs land in (5.6 P7); "" for none.
+    chat_project_id: str = Field(default="", max_length=128)
 
     @model_validator(mode="after")
     def prompt_budget(self) -> TaskEditableFields:

@@ -40,6 +40,7 @@ import ScheduleBuilder, { onceAt } from './ScheduleBuilder';
 import { defaultZone } from './schedule-zones';
 import { approvalLevel } from '../shell/approval-levels';
 import SayToRunField from '../voice/SayToRunField';
+import { ProjectPicker } from '../projects/ProjectPicker';
 
 export interface TaskEditorProps {
   session?: TaskEditSession;
@@ -486,6 +487,14 @@ export default function TaskEditor({
                 <option value="reminder">Reminder</option>
               </Select>
             </Field>
+            {/* A reminder has no conversation, so no project (5.6 P7). */}
+            {!fields.notify_only && (
+              <ProjectPicker
+                value={fields.chat_project_id ?? ''}
+                onChange={(projectId) => change('chat_project_id', projectId)}
+                hint="Its runs are chats in the project and follow its instructions"
+              />
+            )}
           </div>
           {fields.notify_only ? (
             <Field label="Reminder text">
@@ -634,8 +643,9 @@ export default function TaskEditor({
               </dl>
             ) : (
               <p className="task-rail-note">
-                New workflows use the default agent profile and model, and block
-                actions until you allow them. Change this after the first save.
+                New workflows use the default agent profile and model (or their
+                project’s model), and block actions until you allow them. Change
+                this after the first save.
               </p>
             )}
             {snapshot && onTaskSettings && (
