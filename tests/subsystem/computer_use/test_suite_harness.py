@@ -151,7 +151,16 @@ def test_pdf_picture_and_dialog_tasks(suite: Path):
         image.transpose(Image.Transpose.ROTATE_180).save(suite / "photo.jpg")  # now right of the original
     assert verdict("T21", suite) == checkers.PASS
 
-    (suite / "paint" / "k3.png").write_bytes(b"\x89PNG\r\n\x1a\n" + bytes(16))
+    k3 = suite / "paint" / "k3.png"
+    assert checkers.check("T22", Context(suite=suite)).reason == "no file at k3.png"
+    k3.write_bytes(b"")
+    assert checkers.check("T22", Context(suite=suite)).reason == "k3.png is empty (0 bytes)"
+    k3.write_bytes(b"\xff\xd8\xff\xe0" + bytes(16))  # Paint's Save as type left at JPEG.
+    assert checkers.check("T22", Context(suite=suite)).reason == "k3.png isn't a PNG: 20 bytes, a JPEG"
+    k3.write_bytes(b"<svg/>")
+    assert checkers.check("T22", Context(suite=suite)).reason == (
+        "k3.png isn't a PNG: 6 bytes, starting 3c 73 76 67 2f 3e")
+    k3.write_bytes(b"\x89PNG\r\n\x1a\n" + bytes(16))
     assert verdict("T22", suite, left_open={"mspaint.exe"}) == checkers.FAIL
     assert verdict("T22", suite) == checkers.PASS
 
