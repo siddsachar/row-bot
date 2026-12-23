@@ -360,6 +360,7 @@ def run_task(plan: Plan, task: tasks.Task, number: int, pages: web.PageServer | 
         pages.point_log(raw / "web-log.jsonl")
     before = _processes(task.closes + LEFT_BEHIND)
     folders_before = explorer_windows()
+    windows_before = set(top_windows())
     seen = {"night": False}
     stop_watch = threading.Event()
 
@@ -413,7 +414,8 @@ def run_task(plan: Plan, task: tasks.Task, number: int, pages: web.PageServer | 
             f"cards for the person: {answers.count('yes')} yes, {answers.count('no')} no")
     if task.owner_check:
         result.notes = (result.notes + "; " if result.notes else "") + "owner checks: " + task.owner_check
-    _close_opened(task, before, started, folders_before)
+    _close_opened(task, before, started, folders_before, windows_before,
+                  tuple(path.name for path in plan.suite.glob("*.pdf")))
     (plan.out / "steps").mkdir(exist_ok=True)
     (plan.out / "steps" / f"{name}.txt").write_text("\n".join(measure.step_lines(log)) + "\n", encoding="utf-8")
     shutil.rmtree(raw, ignore_errors=True)  # The answer, trajectory, full log and cards: not kept (privacy).
@@ -438,14 +440,19 @@ LEFT_BEHIND = ("OpenWith.exe",)
 
 
 def _close_opened(task: tasks.Task, before: dict[int, float], started: float,
-                  folders_before: set[int] | None = None) -> None:
+                  folders_before: set[int] | None = None, windows_before: set[int] | None = None,
+                  files: tuple[str, ...] = ()) -> None:
     """Stop the task's programs that started during the run (Row-Bot opened them for this run), by PID, and close
-    the File Explorer folder windows that opened during it, by handle."""
+    the File Explorer folder windows that opened during it, by handle. So too a new window that shows only one of
+    the suite's own *files* (a PDF a save opened in a viewer): never a window that was open before, so never a tab
+    in a browser window the person had open."""
 
     import psutil
 
     if folders_before is not None:
         close_windows(explorer_windows() - folders_before)
+    if windows_before is not None and files:
+        close_windows(file_windows(top_windows(), windows_before, files))
 
     stopped = []
     for pid, created in _processes(task.closes + LEFT_BEHIND).items():
@@ -481,6 +488,39 @@ def explorer_windows() -> set[int]:
 
     user32.EnumWindows(visit, 0)
     return found
+
+
+def top_windows() -> dict[int, str]:
+    """The visible top-level windows now, by handle, with their titles."""
+
+    if sys.platform != "win32":
+        return {}
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.windll.user32
+    found: dict[int, str] = {}
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def visit(hwnd: int, _lparam: int) -> bool:
+        if user32.IsWindowVisible(hwnd):
+            title = ctypes.create_unicode_buffer(512)
+            user32.GetWindowTextW(hwnd, title, 512)
+            found[int(hwnd)] = title.value
+        return True
+
+    user32.EnumWindows(visit, 0)
+    return found
+
+
+def file_windows(windows: dict[int, str], before: set[int], files: tuple[str, ...]) -> set[int]:
+    """The windows among *windows* that opened since *before* and show one of *files* alone: their title is the
+    file's name, or starts with it and " - " (a viewer's or a browser's own name follows). A browser window that
+    shows more pages says so after the name ("title.pdf and 2 more pages"), so it isn't one."""
+
+    names = {name.casefold() for name in files}
+    return {handle for handle, title in windows.items() if handle not in before
+            and any(title.casefold() == name or title.casefold().startswith(name + " - ") for name in names)}
 
 
 def close_windows(handles: set[int]) -> None:
