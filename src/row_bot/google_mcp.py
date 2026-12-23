@@ -167,6 +167,7 @@ def _client(host: str):
 
     from row_bot.integrations.safe import proxy_for
 
+    # trust_env=False keeps .netrc logins and SSL_CERT_* overrides away from Google's tokens; only the proxy is taken.
     return httpx.Client(timeout=httpx.Timeout(60, connect=15), trust_env=False, follow_redirects=False,
                         proxy=proxy_for(host))
 
