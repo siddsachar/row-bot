@@ -78,8 +78,7 @@ class SentenceSpeech(Protocol):
 
     A voice that streams (a cloud voice) also has ``stream(text)``: an iterator of ``SpeechAudio``
     pieces as they are made, whose ``close()`` cancels the rest. The engine then sends the first
-    piece before the sentence is finished, and closes the iterator at a barge-in. A voice that
-    holds a process of its own (Kokoro) also has ``release()``, called once the session ends.
+    piece before the sentence is finished, and closes the iterator at a barge-in.
     """
 
     provider_id: str

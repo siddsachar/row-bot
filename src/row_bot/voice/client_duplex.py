@@ -395,9 +395,7 @@ async def run_socket_session(transport: DuplexTalkTransport, redeemed: RedeemedT
         if waiter is not None:
             waiter.cancel()
         close_end = getattr(parts.end_of_turn, "close", None)
-        release = getattr(parts.tts, "release", None)
         closing = close_apart(session.close, *([close_end] if close_end is not None else []),
-                              *([lambda: asyncio.to_thread(release)] if release is not None else []),
                               after=[*workers, *([waiter] if waiter is not None else [])])
         try:
             await asyncio.shield(closing)

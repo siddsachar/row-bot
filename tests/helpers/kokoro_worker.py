@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import subprocess
 import threading
+from types import SimpleNamespace
 from typing import Any
 
 from row_bot import tts_worker
@@ -77,12 +78,29 @@ class InThreadKokoro:
         return worker
 
 
-def in_thread(monkeypatch, request, load: Callable[[str, str], Any] = tts_worker.load_model) -> InThreadKokoro:
-    """``row_bot.tts`` speaks through a fresh worker whose processes are threads (``.workers``, in start order)."""
+class IdleTimer:
+    """``KokoroWorker``'s idle timer, moved by the test: ``fire()`` runs every timer armed so far."""
+
+    def __init__(self) -> None:
+        self.armed: list[tuple[float, Callable[[], None]]] = []
+
+    def __call__(self, seconds: float, call: Callable[[], None]) -> SimpleNamespace:
+        self.armed.append((seconds, call))
+        return SimpleNamespace(cancel=lambda: None)  # a cancelled timer firing late must still do no harm
+
+    def fire(self) -> None:
+        for _seconds, call in list(self.armed):
+            call()
+
+
+def in_thread(monkeypatch, request, load: Callable[[str, str], Any] = tts_worker.load_model,
+              **options: Any) -> InThreadKokoro:
+    """``row_bot.tts`` speaks through a fresh worker whose processes are threads (``.workers``, in start order).
+    *options* go to ``KokoroWorker`` (``clock``, ``timer``)."""
     from row_bot import tts
 
     fake = InThreadKokoro(load)
-    worker = tts_worker.KokoroWorker(lambda: (tts.model_path(), tts.voices_path()), start=fake.start)
+    worker = tts_worker.KokoroWorker(lambda: (tts.model_path(), tts.voices_path()), start=fake.start, **options)
     monkeypatch.setattr(tts, "_WORKER", worker)
     request.addfinalizer(worker.stop)
     return fake

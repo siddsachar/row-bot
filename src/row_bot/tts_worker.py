@@ -11,10 +11,11 @@ big-endian length and that many bytes. A request is JSON ``{"text", "voice", "sp
 the reply is JSON ``{"rate"}`` followed by the samples (32-bit float, little-endian), or JSON
 ``{"error": "load" | "speak", "detail"}``, after which the worker takes the next request.
 
-**Lifetime.** The server owns it: Talk's end, and the server's own stop, end it by its own process
-(never a tree). If the server dies, the worker reads the end of its closed input and exits. A worker
-that closes unexpectedly is a plain voice error (:data:`ENGINE_CLOSED`); the next need starts a
-fresh one.
+**Lifetime.** The server owns it: :data:`IDLE_SECONDS` after its last use, and at the server's own
+stop, it is ended by its own process (never a tree). Every use (Talk, Read aloud, a spoken reply on a
+chat app, a voice file, narration, the voice test) keeps it for another ten minutes, so the next Talk
+starts warm. If the server dies, the worker reads the end of its closed input and exits. A worker that
+closes unexpectedly is a plain voice error (:data:`ENGINE_CLOSED`); the next need starts a fresh one.
 """
 from __future__ import annotations
 
@@ -25,6 +26,7 @@ import struct
 import subprocess
 import sys
 import threading
+import time
 import traceback
 from collections.abc import Callable
 from pathlib import Path
@@ -34,6 +36,7 @@ logger = logging.getLogger(__name__)
 
 ENGINE_CLOSED = "speech_engine_closed"
 STOP_SECONDS = 5.0
+IDLE_SECONDS = 600.0  # unused this long, the worker ends and gives its memory back
 _HEADER = struct.Struct(">I")
 _MAX_FRAME = 1 << 30  # a sanity bound on a length read from the pipe; 20,000 characters of speech is ~0.2 GB
 
@@ -141,17 +144,30 @@ def _end(process: Any) -> None:
         pass
 
 
+def _timer(seconds: float, call: Callable[[], None]) -> threading.Timer:
+    timer = threading.Timer(seconds, call)
+    timer.daemon = True
+    timer.start()
+    return timer
+
+
 class KokoroWorker:
     """The server's end of the worker: ``create`` has Kokoro's own signature, one request at a time."""
 
     def __init__(self, files: Callable[[], tuple[Path, Path]],
-                 start: Callable[[Path, Path], Any] = spawn) -> None:
+                 start: Callable[[Path, Path], Any] = spawn, *,
+                 clock: Callable[[], float] = time.monotonic,
+                 timer: Callable[[float, Callable[[], None]], Any] = _timer) -> None:
         self._files = files
         self._start = start
+        self._clock = clock
+        self._timer = timer
         self._lock = threading.Lock()  # one request at a time: one model, one voice at a time
         self._state = threading.Lock()
         self._process: Any = None
         self._loaded = False
+        self._used = 0.0
+        self._idle: Any = None  # the armed idle timer
 
     def _running(self) -> Any:
         with self._state:
@@ -169,43 +185,74 @@ class KokoroWorker:
         return process
 
     def create(self, text: str, *, voice: str, speed: float, lang: str) -> tuple[Any, int]:
-        import numpy as np
-
         request = json.dumps({"text": text, "voice": voice, "speed": speed, "lang": lang}).encode()
         with self._lock:
-            process = None
             try:
-                process = self._running()
-                write_frame(process.stdin, request)
-                reply = json.loads(read_frame(process.stdout))
-                audio = b"" if "error" in reply else read_frame(process.stdout)
-            except (OSError, EOFError, ValueError):
-                if process is None:
-                    logger.warning("The Kokoro speech worker could not start", exc_info=True)
-                else:
-                    with self._state:
-                        if self._process is process:
-                            self._process, self._loaded = None, False
-                    logger.warning("The Kokoro speech worker closed (pid %s)", process.pid)
-                    _end(process)
-                from row_bot.voice.provider_base import VoiceProviderError
+                return self._create(request)
+            finally:
+                self._rest()
 
-                raise VoiceProviderError(ENGINE_CLOSED) from None
-            if reply.get("error") == "load":
-                logger.warning("Failed to load Kokoro TTS model:\n%s", reply.get("detail", ""))
-                raise RuntimeError("Kokoro's model could not load")
-            if "error" in reply:
-                logger.debug("Kokoro could not speak a text:\n%s", reply.get("detail", ""))
-                raise RuntimeError("Kokoro could not speak this text")
-            if not self._loaded:
-                self._loaded = True
-                logger.info("Kokoro TTS model loaded successfully")
+    def _create(self, request: bytes) -> tuple[Any, int]:
+        import numpy as np
+
+        process = None
+        try:
+            process = self._running()
+            write_frame(process.stdin, request)
+            reply = json.loads(read_frame(process.stdout))
+            audio = b"" if "error" in reply else read_frame(process.stdout)
+        except (OSError, EOFError, ValueError):
+            if process is None:
+                logger.warning("The Kokoro speech worker could not start", exc_info=True)
+            else:
+                with self._state:
+                    if self._process is process:
+                        self._process, self._loaded = None, False
+                logger.warning("The Kokoro speech worker closed (pid %s)", process.pid)
+                _end(process)
+            from row_bot.voice.provider_base import VoiceProviderError
+
+            raise VoiceProviderError(ENGINE_CLOSED) from None
+        if reply.get("error") == "load":
+            logger.warning("Failed to load Kokoro TTS model:\n%s", reply.get("detail", ""))
+            raise RuntimeError("Kokoro's model could not load")
+        if "error" in reply:
+            logger.debug("Kokoro could not speak a text:\n%s", reply.get("detail", ""))
+            raise RuntimeError("Kokoro could not speak this text")
+        if not self._loaded:
+            self._loaded = True
+            logger.info("Kokoro TTS model loaded successfully")
         return np.frombuffer(audio, dtype="<f4"), int(reply["rate"])
 
+    def _rest(self) -> None:
+        """A use just ended: the worker ends :data:`IDLE_SECONDS` from now unless it is used again."""
+        self._used = self._clock()
+        if self._idle is not None:
+            self._idle.cancel()
+        self._idle = self._timer(IDLE_SECONDS, self._idle_end) if self._process is not None else None
+
+    def _idle_end(self) -> None:
+        if not self._lock.acquire(blocking=False):
+            return  # in use: that use arms the timer again when it ends
+        try:
+            if self._clock() - self._used < IDLE_SECONDS:
+                return
+            with self._state:
+                process, self._process, self._loaded = self._process, None, False
+        finally:
+            self._lock.release()
+        if process is not None:
+            _end(process)
+            logger.info("Kokoro speech worker stopped after %d idle minutes (pid %s)", IDLE_SECONDS // 60,
+                        process.pid)
+
     def stop(self) -> None:
-        """End the worker, if one runs; the next need starts a fresh one."""
+        """End the worker, if one runs (the server stops); the next need starts a fresh one."""
         with self._state:
             process, self._process, self._loaded = self._process, None, False
+            idle, self._idle = self._idle, None
+        if idle is not None:
+            idle.cancel()
         if process is not None:
             _end(process)
             logger.info("Kokoro speech worker stopped (pid %s)", process.pid)

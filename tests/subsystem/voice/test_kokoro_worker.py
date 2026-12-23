@@ -25,7 +25,7 @@ from row_bot import tts, tts_worker
 from row_bot.voice.engine.speech import ProviderSentenceSpeech
 from row_bot.voice.provider_base import VoiceProviderError
 from row_bot.voice.providers import LocalKokoroOutput
-from tests.helpers.kokoro_worker import in_thread
+from tests.helpers.kokoro_worker import IdleTimer, in_thread
 
 pytestmark = pytest.mark.subsystem
 
@@ -94,16 +94,56 @@ def test_a_model_that_fails_to_load_is_an_error_and_the_next_request_tries_again
     assert len(tries) == 2 and len(workers.workers) == 1, "the same worker, which loads it then"
 
 
-def test_talks_end_stops_the_worker_and_the_next_talk_starts_another(kokoro, monkeypatch, request):
-    workers = in_thread(monkeypatch, request)
+def test_ten_idle_minutes_end_the_worker_and_the_next_need_starts_another(kokoro, monkeypatch, request):
+    now, timer = [100.0], IdleTimer()
+    workers = in_thread(monkeypatch, request, clock=lambda: now[0], timer=timer)
     speech = ProviderSentenceSpeech(LocalKokoroOutput(tts.TTSService()))
 
-    speech.warm()
-    speech.release()  # Talk ended.
+    speech.warm()  # Talk starts, then ends: the worker stays for the next Talk.
+    assert workers.workers[0].poll() is None and timer.armed[-1][0] == 600
 
-    assert workers.workers[0].poll() is not None, "its input closed, it ended"
+    now[0] += 600
+    timer.fire()
+    assert workers.workers[0].poll() is not None, "unused ten minutes, it ended"
     assert speech.synthesize("Hello again.").pcm16
     assert len(workers.workers) == 2
+
+
+def test_any_use_before_the_idle_time_keeps_the_worker(kokoro, monkeypatch, request):
+    now, timer = [100.0], IdleTimer()
+    workers = in_thread(monkeypatch, request, clock=lambda: now[0], timer=timer)
+
+    LocalKokoroOutput(tts.TTSService()).synthesize("Talk said this.")
+    now[0] += 540
+    tts.TTSService().synthesize_wav_bytes("Read aloud said this.")  # nine minutes on: the clock starts again
+    now[0] += 540
+    timer.fire()  # the first timer, firing late, and the second, early
+
+    assert workers.workers[0].poll() is None and len(workers.workers) == 1
+    assert _frames(tts.TTSService().synthesize_wav_bytes("Still warm.")) == 240
+    assert _Kokoro.loads == 1
+
+
+@pytest.mark.parametrize(("kokoro_there", "listening_there", "replies", "warmed"), [
+    (True, True, "local", True),
+    (False, True, "local", False),  # Kokoro isn't downloaded
+    (True, False, "local", False),  # Talk's speech model isn't downloaded
+    (True, True, "other-voice", False),  # Kokoro doesn't speak the replies
+])
+def test_start_up_warms_the_voice_only_when_talk_is_set_up_with_kokoro(kokoro, monkeypatch, request, kokoro_there,
+                                                                       listening_there, replies, warmed):
+    import row_bot.voice as voice
+    from row_bot.voice import runtime
+
+    workers = in_thread(monkeypatch, request)
+    if not kokoro_there:
+        tts.model_path().unlink()
+    monkeypatch.setattr(voice, "whisper_installed", lambda size: listening_there)  # Talk's saved Whisper
+    monkeypatch.setattr(runtime, "load_voice_runtime_settings",
+                        lambda: runtime.VoiceRuntimeSettings(speech_output_provider=replies))
+
+    assert tts.warm_at_start() is warmed
+    assert len(workers.workers) == _Kokoro.loads == int(warmed)
 
 
 # ── Real processes ───────────────────────────────────────────────────────────
@@ -188,7 +228,13 @@ def test_a_worker_whose_server_died_exits_on_its_own(tmp_path):
     assert ran.returncode == 9, ran.stderr
     pid = int(ran.stdout.strip())
 
+    def running() -> bool:
+        try:
+            return psutil.Process(pid).status() != psutil.STATUS_ZOMBIE
+        except psutil.NoSuchProcess:
+            return False
+
     deadline = time.monotonic() + 15
-    while psutil.pid_exists(pid) and psutil.Process(pid).status() != psutil.STATUS_ZOMBIE:
+    while running():
         assert time.monotonic() < deadline, "the worker outlived its server"
         time.sleep(0.1)

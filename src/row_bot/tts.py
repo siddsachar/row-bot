@@ -113,8 +113,20 @@ _WORKER = tts_worker.KokoroWorker(lambda: (model_path(), voices_path()))
 
 
 def stop_worker() -> None:
-    """End Kokoro's process (Talk ended, or the server stops); the next need starts a fresh one."""
+    """End Kokoro's process (the server stops); the next need starts a fresh one."""
     _WORKER.stop()
+
+
+def warm_at_start() -> bool:
+    """Once after start-up, when Talk is set up and Kokoro speaks its replies: start Kokoro's process and
+    load the model, so a first Talk starts warm. Unused, it ends after the idle time like any other use.
+    Runs off the event loop; True when it loaded."""
+    from row_bot.voice import setup
+
+    if not setup.talk_speaks_with_kokoro():
+        return False
+    TTSService().synthesize_wav_bytes("Hi.")
+    return True
 
 
 class TTSService:

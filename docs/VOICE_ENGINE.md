@@ -39,8 +39,10 @@ person-facing docs are in `docs-site/docs/voice-and-buddy/`.
    Kokoro loads and speaks in a process of its own (`tts_worker.py`): ONNX
    Runtime holds the GIL while it builds a session, so its load in a thread
    stalled the server's event loop for seconds. The server starts it at the
-   first need and ends it, by its own process, when Talk ends or the server
-   stops; a worker whose server died exits at the end of its input. A worker
+   first need (or, once voice is set up with Kokoro, right after start-up, so
+   a first Talk starts warm) and ends it, by its own process, ten minutes
+   after its last use or when the server stops; a worker whose server died
+   exits at the end of its input. A worker
    that closes unexpectedly is `speech_engine_closed` ("Voice stopped: the
    speech engine closed. Start Talk again."), and the next need starts a
    fresh one.

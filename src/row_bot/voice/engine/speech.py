@@ -125,12 +125,6 @@ class ProviderSentenceSpeech:
             raise VoiceProviderError(status.unavailable_code)
         self._provider.synthesize("Hi.")
 
-    def release(self) -> None:
-        """Let go of what the voice holds once the session ends (Kokoro's process)."""
-        release = getattr(self._provider, "release", None)
-        if release is not None:
-            release()
-
     def synthesize(self, text: str, *, language: str | None = None) -> SpeechAudio:
         clean = str(text or "").strip()
         if not clean:
