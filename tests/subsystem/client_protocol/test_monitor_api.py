@@ -123,9 +123,10 @@ def test_system_diagnosis_runs_only_on_an_explicit_request_from_any_device(tmp_p
         {"id": "ollama", "name": "Ollama", "status": "warn", "detail": "Server offline",
          "checked_at": 1.0, "settings_tab": "Models", "network": True, "stale": True,
          "fix": {"kind": "check_again", "href": "/settings/models#providers-local", "target": None,
-                 "name": "Ollama"}},
+                 "name": "Ollama"}, "settings_href": "/settings/models"},
         {"id": "disk", "name": "Disk", "status": "ok", "detail": "40.0 GB free",
-         "checked_at": 1.0, "settings_tab": "System", "network": False, "stale": True, "fix": None},
+         "checked_at": 1.0, "settings_tab": "System", "network": False, "stale": True, "fix": None,
+         "settings_href": "/settings/system"},
     ]}
     assert sorted(calls) == ["disk", "ollama"]
     assert kept.status_code == 200 and kept.json() == result.json()

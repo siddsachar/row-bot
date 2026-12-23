@@ -7470,8 +7470,10 @@ export function ToolOffering({
         />
       </SettingsGroup>
       <p className="settings-help">
-        Built-in tools are always offered. Offering every tool at once can slow
-        replies when many apps are connected.
+        Built-in tools are always there to use: a few that follow up on
+        something, like checking a running command, are offered once it exists.
+        Offering every tool at once can slow replies when many apps are
+        connected.
       </p>
     </SettingsAdvanced>
   );

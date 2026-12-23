@@ -785,9 +785,9 @@ test('Phase 4 sandbox import and Undo retain reviews and restore exact original 
   await inspector.getByRole('tab', { name: /^Changes/ }).click();
   const sandboxChanges = inspector
     .locator('summary')
-    .filter({ hasText: 'Sandbox changes' });
+    .filter({ hasText: 'Container changes' });
   const imports = page.getByRole('region', {
-    name: 'Sandbox imports',
+    name: 'Container imports',
     exact: true,
   });
   // The section opens by itself once it counts a waiting import; opening it by
@@ -828,7 +828,7 @@ test('Phase 4 sandbox import and Undo retain reviews and restore exact original 
     .click();
   await expect(
     imports.getByText(
-      'Sandbox changes imported. Original files and change history are retained.',
+      'Container changes imported. Original files and change history are retained.',
       { exact: true },
     ),
   ).toBeVisible();
@@ -847,13 +847,13 @@ test('Phase 4 sandbox import and Undo retain reviews and restore exact original 
   const openUndo = async () => {
     await inspector
       .getByRole('button', {
-        name: 'More actions for Import sandbox changes',
+        name: 'More actions for Import container changes',
         exact: true,
       })
       .click();
     await page
       .getByRole('menuitem', {
-        name: 'Undo Import sandbox changes',
+        name: 'Undo Import container changes',
         exact: true,
       })
       .click();
@@ -863,7 +863,7 @@ test('Phase 4 sandbox import and Undo retain reviews and restore exact original 
     name: 'Undo workspace changes',
     exact: true,
   });
-  await expect(undo).toContainText('Undo “Import sandbox changes”?');
+  await expect(undo).toContainText('Undo “Import container changes”?');
   await undo.getByRole('button', { name: 'Keep changes', exact: true }).click();
   await expect(undo).toHaveCount(0);
   expect(

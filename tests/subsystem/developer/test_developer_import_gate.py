@@ -35,7 +35,7 @@ def test_sandbox_import_requires_approval_before_host_patch(tmp_path, monkeypatc
 
     assert calls == [True]
     assert marked == [pending.id]
-    assert "Imported sandbox change pending-1 as change set change-1" in result
+    assert "Imported container change pending-1 as change set change-1" in result
     assert "- update app.py" in result
 
 
@@ -63,7 +63,7 @@ def test_sandbox_import_cancel_does_not_apply_or_mark_pending(tmp_path, monkeypa
 
     result = developer_tool._import_sandbox_changes(pending.id, "Import test patch")
 
-    assert result == "Sandbox import cancelled by user."
+    assert result == "Container import cancelled by user."
     assert calls == []
     assert marked == []
 
@@ -104,7 +104,7 @@ def test_a_sandbox_change_that_no_longer_fits_is_explained_in_words(tmp_path, mo
 
     result = developer_tool._import_sandbox_changes(pending.id)
 
-    assert result.startswith(f"Set aside, not imported: sandbox change {pending.id} (app.py). Those files changed")
+    assert result.startswith(f"Set aside, not imported: container change {pending.id} (app.py). Those files changed")
     assert "Make the change again" in result
     assert "patch failed" not in result
     assert aside == [(pending.id, "code_folder_changed")]

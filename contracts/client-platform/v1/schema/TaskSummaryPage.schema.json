@@ -193,6 +193,12 @@
           "title": "Notify Only",
           "type": "boolean"
         },
+        "project_name": {
+          "default": "",
+          "maxLength": 256,
+          "title": "Project Name",
+          "type": "string"
+        },
         "recent_runs": {
           "items": {
             "$ref": "#/$defs/TaskRunDigest"

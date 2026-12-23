@@ -764,7 +764,7 @@ def cleanup_thread_developer_state(
         if unmerged:
             reason_parts.append("worktree has commits no other branch has")
         if retained_sandbox:
-            reason_parts.append("sandbox has unimported changes")
+            reason_parts.append("container has unimported changes")
         if not bool(summary.get("ok")):
             reason_parts.append(str(summary.get("error") or "worktree status is unknown"))
         if unsafe_reason:
@@ -783,7 +783,7 @@ def cleanup_thread_developer_state(
         elif unmerged:
             result["warnings"].append("A Developer worktree with commits not merged yet was kept.")
         if retained_sandbox:
-            result["warnings"].append("A Developer sandbox with unimported changes was kept.")
+            result["warnings"].append("A Developer container with unimported changes was kept.")
         if unsafe_reason:
             result["warnings"].append("An unsafe Developer worktree path was kept.")
         result["changed"] += clear_thread_references(

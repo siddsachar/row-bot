@@ -1428,6 +1428,7 @@ def iter_task_summary_snapshot() -> Iterator[dict[str, Any]]:
             "THEN json_array_length(t.prompts) ELSE 0 END AS step_count, "
             "substr(t.schedule, 1, 256) AS schedule, substr(t.at, 1, 80) AS at, "
             "substr(t.last_run, 1, 80) AS last_run, t.persistent_thread_id, "
+            "COALESCE(t.chat_project_id, '') AS chat_project_id, "
             # The schedule's own zone: its next run is at its wall-clock time there (RM3).
             "substr(COALESCE(t.timezone, ''), 1, 64) AS timezone, "
             "substr(COALESCE(t.disabled_reason, ''), 1, 32) AS disabled_reason, "
@@ -4174,8 +4175,9 @@ def _prepare_task_thread(task: dict) -> str:
 def _on_task_fire(task_id: str, late_for: str = "") -> None:
     """Callback invoked by APScheduler when a task's trigger fires.
 
-    A recurring run never starts while the workflow's last run still waits
-    for an approval: it is recorded as skipped instead, so runs don't pile up.
+    A run never starts while the workflow's last run is still going: it is
+    recorded as skipped instead, so runs don't pile up. A last run still
+    waiting on its approval card is replaced instead (``run_task_background``).
     *late_for*: the scheduled time this run missed while Row-Bot was closed (N9).
     """
     from row_bot.tools import registry as tool_registry
