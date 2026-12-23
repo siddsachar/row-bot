@@ -47,6 +47,8 @@ Row-Bot has no Google sign-in of its own. You make a Google client for your own 
 3. **Turn on in Google Cloud**: Google's page that turns on all of Google's servers for Row-Bot in your own project at once. Choose **Enable**. A server that is on gives Row-Bot no access by itself: only your sign-in does.
 4. **Choose what Row-Bot may use** (Gmail and Calendar unless you choose otherwise), then **Sign in with Google** and allow it in your browser.
 
+**No Google Cloud set-up:** under the guide, **Use Composio** offers another way: Gmail through Composio, a separate service with its own account. Row-Bot first shows what that means. Requests and results pass through Composio, which keeps them for up to a year by default. Nothing changes until you choose **Turn on Composio**; then Composio's page opens to connect. See [Hosted Brokers](/docs/integrations/mcp#hosted-brokers-composio).
+
 Once Google is connected, its row names the account you signed in with, and each product (**Gmail**, **Calendar**, **Drive**, **Docs**, **Sheets**, **Tasks**) has its own switch and actions, with **All actions** or a count such as **3 of 5 actions**, and **Choose**. Row-Bot can search, read and draft email; see and add events; search, read and add Drive files; edit Docs and Sheets; and add and finish tasks. Sending, changing, sharing and deleting need approval first, by you or under Auto by its reviewer, unless you chose Hands-off. Sharing a Drive file, moving one to the bin and deleting a task are off until you tick them. An event that invites guests, or emails them a change, is yours to approve even under Auto.
 
 When Google's own server wants a step confirmed (sending, sharing, deleting), your yes on Row-Bot's card is that confirmation, for that one step: you're asked once. Where nobody asked you first (under Hands-off, or when Auto's reviewer approved it), Row-Bot asks you on a card of its own. Row-Bot never tells Google to allow anything "always".
@@ -95,6 +97,8 @@ To sign in through an app you register yourself instead, open **Use your own Mic
 4. In **API permissions**, add these Microsoft Graph delegated permissions: `User.Read Mail.ReadWrite Mail.Send Calendars.ReadWrite offline_access`.
 5. Paste the **Application (client) ID** from the app's Overview. Add the **Directory (tenant) ID** only to keep sign-in to your own organisation.
 6. Sign in again. A sign-in made with Row-Bot's app needs a new one once you save your own, and an app you saved before keeps being used.
+
+Where Outlook needs your own Microsoft app, **Use Composio** under the guide offers Outlook through Composio instead, with the same explanation first (see [Hosted Brokers](/docs/integrations/mcp#hosted-brokers-composio)).
 
 **Outlook mail** and **Outlook calendar** choose what Row-Bot may do. Row-Bot can:
 - search, read, draft, move and flag email;
