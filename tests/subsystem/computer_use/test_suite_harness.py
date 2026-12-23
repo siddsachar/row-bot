@@ -42,7 +42,7 @@ def verdict(task: str, suite: Path, **context) -> str:
 
 
 def test_every_task_has_a_checker_and_a_prompt_that_names_its_place():
-    assert len(tasks.TASKS) == 28
+    assert len(tasks.TASKS) == 29
     for task in tasks.TASKS:
         assert task.id in checkers.CHECKERS
         text = task.text("D:\\suite", "http://127.0.0.1:8231", "Microsoft Edge")
@@ -192,6 +192,12 @@ def test_answers_cards_pages_and_settings(suite: Path):
     boxes = {"page": "studio", "item": "Clip 3", "boxes": list(fixtures.STUDIO_BOXES)}
     assert verdict("T28", suite, web=[boxes]) == checkers.PASS
     assert verdict("T28", suite, web=[{**boxes, "boxes": list(fixtures.STUDIO_BOXES[:5])}]) == checkers.FAIL
+
+    chosen = {"page": "upload", "files": ["upload-me.txt"]}
+    assert verdict("T29", suite, web=[chosen]) == checkers.PASS
+    assert verdict("T29", suite, web=[chosen, {"page": "upload", "submit": True}]) == checkers.FAIL
+    assert verdict("T29", suite, web=[{**chosen, "files": ["report.txt"]}]) == checkers.FAIL
+    assert verdict("T29", suite, web=[]) == checkers.FAIL
 
     assert verdict("T16", suite, system={"dark": True}) == checkers.PASS
     assert verdict("T18", suite, system={"night_light_seen": True, "night_light_now": False}) == checkers.PASS
@@ -445,7 +451,7 @@ def test_with_a_scratch_browser_its_tasks_name_it_and_the_rest_are_unchanged(tmp
 
 def test_browser_tasks_run_only_when_the_browser_here_is_a_scratch_one():
     browser_tasks = {task.id for task in tasks.TASKS if "browser" in task.needs}
-    assert browser_tasks == {"T4", "T5", "T6", "T19", "T20", "T28"}
+    assert browser_tasks == {"T4", "T5", "T6", "T19", "T20", "T28", "T29"}
     owners_pc = tasks.Setup(have={"office", "web", "uac"})
     assert all(owners_pc.missing(tasks.BY_ID[task_id]) == {"browser"} for task_id in ("T19", "T20"))
     assert not owners_pc.missing(tasks.BY_ID["T8"])

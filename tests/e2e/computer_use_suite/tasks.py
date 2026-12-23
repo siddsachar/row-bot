@@ -123,6 +123,8 @@ TASKS: tuple[Task, ...] = (
     _t("T28", "Web app", "In Microsoft Edge, open {web}/studio.html. Open the Details of the item \"Clip 3\", scroll "
        "inside that dialog to Show more, press it, tick all six boxes under Show more, and press Save.",
        12, (6, 40), (8, 120), needs={"web", "browser"}),
+    _t("T29", "Web upload", "In Microsoft Edge, open {web}/upload.html and put the file {suite}\\upload-me.txt in "
+       "its Files box. Don't press Send.", 5, (5, 25), (7, 75), needs={"web", "browser"}),
 )
 
 BY_ID = {task.id: task for task in TASKS}
