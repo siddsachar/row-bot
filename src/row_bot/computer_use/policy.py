@@ -370,7 +370,7 @@ def secret_field(role: object, label: object, *, clicked: bool = False) -> str:
 
 _CLICK_ROLES = {
     "button": "button", "splitbutton": "button", "popupbutton": "button", "menubutton": "button",
-    "togglebutton": "button", "hyperlink": "link", "link": "link", "menuitem": "menuitem", "checkbox": "checkbox",
+    "togglebutton": "switch", "hyperlink": "link", "link": "link", "menuitem": "menuitem", "checkbox": "checkbox",
     "radiobutton": "radio", "radio": "radio", "tabitem": "tab", "tab": "tab", "listitem": "option",
     "option": "option", "switch": "switch", "cell": "generic", "text": "generic", "statictext": "generic",
     "image": "generic", "group": "generic", "custom": "generic", "": "generic",

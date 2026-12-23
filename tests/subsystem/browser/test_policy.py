@@ -30,6 +30,7 @@ CHECKOUT = PageFacts(url="https://www.homeserve.co.uk/claim/5", card_fields=True
     ("Change password", "button", CLAIM, "account"),
     ("Save changes", "button", PageFacts(url="https://github.com/settings/profile"), "account"),
     ("Pay now", "link", CHECKOUT, "pay"),
+    ("Publish", "button", CLAIM, "send"),  # The button that commits still asks.
 ])
 def test_consequential_actions_ask(control, role, page, kind):
     consequence = classify(action="click", control=control, role=role, page=page)
@@ -46,6 +47,12 @@ def test_consequential_actions_ask(control, role, page, kind):
     ("submit", "Search", "searchbox", PageFacts(url="https://www.google.com/", search_form=True)),
     ("select", "Kitchen", "combobox", CHECKOUT),
     ("click", "Post code", "textbox", CLAIM),
+    # Ticking a box or picking a choice sends, pays or deletes nothing; the button that commits asks.
+    ("click", "Publish to subscriptions feed", "checkbox", CLAIM),
+    ("click", "Delete my old claims too", "switch", CLAIM),
+    ("click", "Pay by card", "radio", CHECKOUT),
+    ("click", "Share with my household", "menuitemcheckbox", CLAIM),
+    ("click", "Save to my profile", "checkbox", PageFacts(url="https://github.com/settings/profile")),
 ])
 def test_ordinary_steps_just_run(action, control, role, page):
     assert classify(action=action, control=control, role=role, page=page) is None

@@ -196,6 +196,8 @@ _GENERIC_SUBMIT = _rx(r"confirm|continue|next|submit|done|ok|proceed|finish|comp
 _SEARCH = _rx(r"search|find|filter|look ?up|go to")
 _CLICKABLE_ROLES = frozenset({"button", "link", "menuitem", "menuitemcheckbox", "menuitemradio", "tab", "option",
                               "checkbox", "radio", "switch", "generic", ""})
+# Ticking a box or picking a choice sends, pays or deletes nothing: the button that commits the form does.
+_TOGGLE_ROLES = frozenset({"checkbox", "radio", "switch", "menuitemcheckbox", "menuitemradio"})
 
 
 def classify(
@@ -236,7 +238,7 @@ def _consequence(action: str, control: str, role: str, page: PageFacts, site: st
             return None
         name = _words(page.form_submit_label)[:160] or name
         role = "button"
-    elif action == "select" or role not in _CLICKABLE_ROLES:
+    elif action == "select" or role not in _CLICKABLE_ROLES or role in _TOGGLE_ROLES:
         return None
     shown = name or "the button"
     if role == "link" and not (_PAY.search(name) or _DELETE.search(name)):

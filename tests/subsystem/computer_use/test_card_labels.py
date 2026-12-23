@@ -57,3 +57,19 @@ def test_saving_on_an_account_page_still_asks(turn, desktop, title):
     assert questions_asked(turn) == ["Change your account in Microsoft Edge?"]
     assert refused.startswith("Approval: asked; denied by you")
     assert desktop.inputs == []
+
+
+@pytest.mark.parametrize("role", ["CheckBox", "RadioButton", "ToggleButton"])
+def test_ticking_a_box_named_publish_sends_nothing(turn, desktop, role):
+    assert _clicked(turn, desktop, "Suite studio - Profile 1 - Microsoft\u200b Edge",
+                    "Publish to subscriptions feed", role).startswith("Clicked at")
+    assert turn.asked == []
+
+
+def test_the_publish_button_still_asks(turn, desktop):
+    turn.answers = [False]
+
+    _clicked(turn, desktop, "Suite studio - Profile 1 - Microsoft\u200b Edge", "Publish")
+
+    assert questions_asked(turn) == ["Send from Microsoft Edge?"]
+    assert desktop.inputs == []
