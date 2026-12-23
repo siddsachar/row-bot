@@ -191,7 +191,11 @@ def _default_model_name() -> str:
                     return _text(value.strip(), 256)
         except Exception:
             logger.debug("Learning could not read the model catalog", exc_info=True)
-        return _text(model_id, 256)
+        from row_bot.local_runtime import is_local_runtime_provider, models
+
+        # Row-Bot's own download ("Qwen3.8 27B · 4-bit", as Setup names it), not its id (P2-3).
+        local = models.get(model_id) if is_local_runtime_provider(parsed[0]) else None
+        return _text(local.label if local else model_id, 256)
     except Exception:
         logger.debug("Learning could not read the default model", exc_info=True)
         return ""

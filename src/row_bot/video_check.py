@@ -10,6 +10,15 @@ Any video: a film of AI shots, a vlog, a montage, a tutorial or a short. The che
 - **One frame of footage per scene**: faces under words (when OpenCV is installed), and AI shots meant to show one
   character or style drifting apart (a colour histogram each).
 - **One look** at the review sheet by the person's own vision model, with a fixed list of what to look for.
+- **One look at it moving** (``motion_look``): up to three 2-second stretches around what the read flagged (a jump, a
+  freeze) or a scene of moving footage starts, 8 frames each on one sheet, taken through ``video_watch``'s frame
+  cache, looked at once by the same vision model.
+- **Speech in step with the picture**: each voiced line's words, as heard for its captions, against its scene's start.
+  No model call.
+
+The check never sends the video anywhere else. A closer check of motion and sound, on a route that may cost money,
+happens only when the person asks for one: the model watches the finished video with ``watch_video`` (``closer``,
+decision D11).
 
 Each finding is one line with its scene and time and what to do. Lines starting "Check" (the heuristics, and what the
 vision model saw) are worth a look: they don't stop a video being ready. Everything else does, until it's fixed or the person says it's fine.
@@ -49,6 +58,14 @@ COVERED, COVERED_SECONDS = 0.25, 0.3
 SAME_LOOK = 0.45
 # Lines kept from the vision model's look.
 MAX_LOOKS = 6
+# Watching it move: this many stretches at most, each this long at this rate (8 frames, one sheet each), and the lines
+# kept from that look.
+MOTION_STRETCHES, MOTION_SECONDS, MOTION_FPS, MAX_MOTION_LOOKS = 3, 2.0, 4.0, 3
+# Its frames are planned as watch_video plans them for the Vision model (8 frames of 768 pixels), so a later watch of
+# the same stretch at the same rate takes them from the cache.
+MOTION_WINDOW = 32_768
+# A voiced line heard starting this long after its scene's picture is out of step with it.
+LATE_LINE_SECONDS = 0.5
 WORDS = {"caption": "caption", "title": "scene's title", "badge": "badge", "card": "card's words", "logo": "logo"}
 
 
@@ -462,13 +479,33 @@ def _continuity(shots: list[_Shot], frames: dict[int, tuple[float, Any]]) -> lis
     return found[:3]
 
 
+def _speech_timing(render: Render) -> list[Finding]:
+    """Voiced lines heard starting well after their scene's picture (silence at the start of a voice): the words
+    heard for the captions (``SceneCut.words``, seconds from the scene's start) against the scene's start. A line
+    whose words weren't heard isn't read."""
+    plan, step = render.plan, render.step
+    if step is None or step.op != "scenes" or len(plan.marks) != len(step.scenes) + 1:
+        return []
+    found: list[Finding] = []
+    for number, (scene, begin) in enumerate(zip(step.scenes, plan.marks), start=1):
+        if not (scene.line and scene.voice and scene.words):
+            continue
+        late = min(start for start, _end, _word in scene.words)
+        if late > LATE_LINE_SECONDS:
+            found.append(Finding(f"Check scene {number}, {clock(begin)}: its line starts {late:.1f} s after the "
+                                 "scene's picture. If that pause isn't meant, trim the silence at the start of its "
+                                 "voice.", fix=False))
+    return found[:3]
+
+
 def findings(render: Render, measures: Measures) -> list[Finding]:
     """What the render and one frame per scene show that a good video doesn't."""
     plan = render.plan
     shots = _shots(render)
     found = _sharpness(render, shots) + _over_the_action(plan, shots) + _safe_area(plan)
     frames = _key_frames(render, shots) if shots else {}
-    return found + _over_faces(plan, shots, frames) + _jumps(plan, shots, measures) + _continuity(shots, frames)
+    return (found + _over_faces(plan, shots, frames) + _jumps(plan, shots, measures) + _continuity(shots, frames)
+            + _speech_timing(render))
 
 
 # ── One look by the person's vision model ───────────────────────────────────
@@ -486,6 +523,8 @@ RUBRIC = (
     "OK. Don't describe what's fine."
 )
 _LABELLED = re.compile(r"(scene\s+\d+|\d+:\d{2})", re.IGNORECASE)
+_PICTURE_NUMBER = re.compile(r"^(?:tile|image|sheet|frame|picture)\s*#?\d+\s*[·:,–-]?\s*(?=scene\s+\d|\d+:\d{2})",
+                             re.IGNORECASE)
 
 
 def look(sheet: bytes, lines: list[str] | None = None) -> list[Finding]:
@@ -509,18 +548,174 @@ def look(sheet: bytes, lines: list[str] | None = None) -> list[Finding]:
         return [Finding(f"Look: the vision model couldn't look at the review sheet ({answer[:160] or 'no answer'}). "
                         "Tell the person the frames weren't looked at, so they can open the review sheet and check by "
                         "eye.", fix=False)]
-    seen = []
-    for raw in answer.splitlines():
-        text = re.sub(r"^\s*(?:[-*•]|\d+[.)])\s*", "", raw).strip().strip("*")
-        if _LABELLED.match(text):
-            # A fresh look each make can see something new: worth a look, never a reason to hold the video back.
-            seen.append(Finding(f"Check {text[0].lower()}{text[1:200]}", fix=False))
+    seen = _labelled(answer)
     if seen:
         return seen[:MAX_LOOKS]
     if answer.upper().rstrip(".!").startswith("OK"):
         return [Finding("Look: the vision model saw nothing wrong on the review sheet.", fix=False)]
     return [Finding(f"Check the review sheet: the vision model answered \"{' '.join(answer.split())[:200]}\".",
                     fix=False)]
+
+
+def _labelled(answer: str) -> list[Finding]:
+    """The lines of a vision model's answer that start with a frame's label (its scene or time), as "Check" lines: a
+    fresh look each make can see something new, so it's worth a look, never a reason to hold the video back."""
+    seen = []
+    for raw in answer.splitlines():
+        text = re.sub(r"^\s*(?:[-*•]|\d+[.)])\s*", "", raw).strip().strip("*")
+        text = _PICTURE_NUMBER.sub("", text)  # "tile 2 · 0:03.3: …", as qwen wrote it (23 Dec): the time is the label.
+        if _LABELLED.match(text):
+            seen.append(Finding(f"Check {text[0].lower()}{text[1:200]}", fix=False))
+    return seen
+
+
+# ── One look at it moving ───────────────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class Stretch:
+    """A short stretch of the finished video worth watching move: seconds on it, its scene (None: a video with no
+    scenes), and what flagged it."""
+
+    start: float
+    end: float
+    scene: int | None
+    why: str
+
+    @property
+    def label(self) -> str:
+        span = f"{clock(self.start)}–{clock(self.end)}"
+        return f"scene {self.scene} · {span}, {self.why}" if self.scene else f"{span}, {self.why}"
+
+
+MOTION_RUBRIC = (
+    "Check only how it moves:\n"
+    "1. Does the picture stutter or skip?\n"
+    "2. Does it jump where no cut is meant? (A cut from one shot to the next is fine.)\n"
+    "3. Does it freeze where something should move?\n"
+    "4. Does anything warp or melt as it moves: hands, faces, objects?\n"
+    "5. Are any words on screen too briefly to read?\n"
+    "Reply with one line for each clear problem a viewer would notice, starting with the caption of the tile where it "
+    "shows, for example \"{example}: the hand stutters\". At most 3 lines. If there's none, reply OK. Don't "
+    "describe what's fine."
+)
+
+
+def motion_stretches(render: Render | None, measures: Measures, duration: float) -> list[Stretch]:
+    """Up to ``MOTION_STRETCHES`` stretches of ``MOTION_SECONDS`` worth watching move, in this order: around each
+    jump in the picture (inside a scene and away from its cuts), around where the picture freezes, then the start of
+    each scene of moving footage. A recording's pages change at once and may rest, and a picture or a card doesn't
+    move, so their scenes aren't watched. *render*: None for a video Row-Bot didn't make (no scenes)."""
+    shots = _shots(render) if render is not None else []
+    marks = render.plan.marks if render is not None else []
+    moving = [shot for shot in shots if not shot.source.info.still and not shot.footage.actions]
+
+    def inside(moment: float) -> int | None | bool:
+        """The moving scene at this moment; None for a video with no scenes; False when it's in no moving scene."""
+        if render is None:
+            return None
+        shot = next((item for item in moving if item.begin < moment < item.end), None)
+        return shot.number if shot is not None else False
+
+    half = MOTION_SECONDS / 2
+    flagged: list[tuple[float, int | None | bool, str]] = []
+    for moment, score in measures.jumps:
+        if score >= JUMP_SCORE and not any(abs(moment - mark) < 0.3 for mark in marks):
+            flagged.append((moment - half, inside(moment), "around a jump in the picture"))
+    for moment, _length in measures.frozen:
+        flagged.append((moment - half, inside(moment), "where the picture freezes"))
+    flagged += [(shot.begin, shot.number, "as the scene starts") for shot in moving]
+    chosen: list[Stretch] = []
+    for begin, scene, why in flagged:
+        if scene is False:
+            continue
+        begin = min(max(0.0, begin), max(0.0, duration - MOTION_SECONDS))
+        end = min(duration, begin + MOTION_SECONDS)
+        if end - begin < 0.5 or any(begin < item.end and item.start < end for item in chosen):
+            continue
+        chosen.append(Stretch(round(begin, 3), round(end, 3), scene, why))
+        if len(chosen) == MOTION_STRETCHES:
+            break
+    return chosen
+
+
+def motion_sheets(ffmpeg: Any, path: Path, stretches: list[Stretch], duration: float, *, key: str = "",
+                  folder: Path | None = None) -> list[tuple[bytes, str]]:
+    """Each stretch's frames at ``MOTION_FPS`` on one contact sheet, labelled with the stretch. The frames come
+    through ``video_watch``'s cache, so a stretch watched before (by an earlier check, or by ``watch_video`` at the
+    same rate) decodes nothing. *key*: the video's cache key (a chat file's reference), else its path names it. A
+    stretch whose frames couldn't be taken is left out."""
+    from types import SimpleNamespace
+
+    from row_bot import video_watch
+    from row_bot.contact_sheet import SheetError, make_sheet
+
+    sheets: list[tuple[bytes, str]] = []
+    try:
+        key = key or video_watch.video_key(SimpleNamespace(ref="", path=Path(folder or ".") / path, label=path.name))
+    except video_watch.WatchError:
+        logger.info("A finished video couldn't be read to watch it move", exc_info=True)
+        return sheets
+    for stretch in stretches:
+        watch = video_watch.plan(duration, stretch.start, stretch.end, MOTION_FPS, MOTION_WINDOW)
+        prefix = f"scene {stretch.scene} · " if stretch.scene else ""
+        try:
+            taken = video_watch.frames(ffmpeg, str(path), key, watch, label="", folder=folder)
+            sheet, _tiles = make_sheet([(data, prefix + caption.rsplit(" at ", 1)[-1]) for data, caption in taken])
+        except (video_watch.WatchError, SheetError, OSError):
+            logger.info("A stretch of a finished video couldn't be watched", exc_info=True)
+            continue
+        sheets.append((sheet, stretch.label))
+    return sheets
+
+
+def motion(ffmpeg: Any, path: Path, render: Render | None, measures: Measures, duration: float, *, key: str = "",
+           folder: Path | None = None) -> list[Finding]:
+    """The check's look at the finished video moving: its stretches (``motion_stretches``), their sheets and one look.
+    Nothing when the person's vision model can't see (the review sheet's look says why) or nothing is worth
+    watching."""
+    from row_bot.vision_runtime import get_vision_service
+
+    if get_vision_service().cannot_see():
+        return []
+    stretches = motion_stretches(render, measures, duration)
+    return motion_look(motion_sheets(ffmpeg, path, stretches, duration, key=key, folder=folder)) if stretches else []
+
+
+def motion_look(sheets: list[tuple[bytes, str]]) -> list[Finding]:
+    """One look at the stretches' sheets (``motion_sheets``) by the person's own vision model, with a fixed list of
+    what moves badly: each clear problem it sees, or that it saw none."""
+    from row_bot.vision_runtime import get_vision_service
+
+    if not sheets:
+        return []
+    service = get_vision_service()
+    question = (f"Each image is a contact sheet of a {MOTION_SECONDS:g}-second stretch of a finished video at "
+                f"{MOTION_FPS:g} frames a second, its tiles in reading order, each captioned with its time.\n\n"
+                + MOTION_RUBRIC.format(example="scene 2 · 0:04.5" if sheets[0][1].startswith("scene") else "0:04.5"))
+    try:
+        answer = str(service.analyze_many(sheets, question) or "").strip()
+    except Exception as error:  # A provider's own failure: the rest of the check still stands.
+        logger.info("The vision model couldn't watch a finished video move", exc_info=True)
+        answer = f"Vision analysis failed: {type(error).__name__}"
+    if answer.startswith("Vision analysis failed") or not answer:
+        return [Finding(f"Motion: the vision model couldn't watch it move ({answer[:160] or 'no answer'}).",
+                        fix=False)]
+    seen = _labelled(answer)
+    if seen:
+        return seen[:MAX_MOTION_LOOKS]
+    spans = [label.split(",", 1)[0] for _sheet, label in sheets]
+    if answer.upper().rstrip(".!").startswith("OK"):
+        return [Finding(f"Motion: watched {', '.join(spans)} at {MOTION_FPS:g} frames a second; nothing moved "
+                        "badly.", fix=False)]
+    return [Finding(f"Check the motion: the vision model answered \"{' '.join(answer.split())[:200]}\".", fix=False)]
+
+
+def closer(name: str) -> str:
+    """The check result's one short line on checking *name* (a chat file or edit-…) more closely, only when the person
+    asks (D11): the model watches it with watch_video, on whichever route the person turned on (one that hears the sound
+    may cost money). The check run on every make never does."""
+    return f"For a closer look at motion and sound if asked: watch_video {name}."
 
 
 # ── The lines ───────────────────────────────────────────────────────────────

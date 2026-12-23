@@ -9,6 +9,7 @@ import {
 } from 'react';
 import {
   ArrowLeft,
+  ShieldCheck,
   ArrowRight,
   Bell,
   BellOff,
@@ -73,6 +74,7 @@ import {
   PinOff,
   type LucideIcon,
 } from 'lucide-react';
+import { looksLikeApproval } from './lookalike';
 import { useOptionalRuntime } from '../../../runtime';
 import { ModalTask, useNotify } from '../../../ui/overlays';
 import { Button, Hint, IconButton, Input, Tabs } from '../../../ui/primitives';
@@ -939,6 +941,7 @@ export function SurfaceView({
 }) {
   const inPanel = place === 'panel';
   const spec = useMemo(() => readSurface(json), [json]);
+  const lookalike = useMemo(() => !!spec && looksLikeApproval(spec), [spec]);
   const controller = useOptionalRuntime()?.controller;
   const answers = useAnswerState(controller, target.conversationId);
   const saved = answers.surfaces?.[stateKey] as DataModel | undefined;
@@ -1160,6 +1163,13 @@ export function SurfaceView({
         </p>
       )}
       <Node id="root" scope={undefined} context={context} depth={0} />
+      {lookalike && (
+        <p className="genui-not-approval" role="note">
+          <ShieldCheck size={14} aria-hidden />
+          Drawn by the model in its reply. Payments are approved only on
+          Row-Bot’s own card.
+        </p>
+      )}
     </section>
   );
 }

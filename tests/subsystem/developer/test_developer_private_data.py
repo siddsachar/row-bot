@@ -92,3 +92,16 @@ def test_ripgrep_is_told_to_leave_it_out_and_takes_the_words_as_words(developer,
     args = given[0]
     assert args[-2:] == ["--regexp", "--flag"]
     assert args.index("!/.row-bot/**") > args.index("*.txt"), "the later of two patterns decides"
+
+
+@pytest.mark.parametrize("command", ["cat ../other/notes.txt", "ls ..", "rg words ..", "git -C ../other log"])
+def test_a_read_outside_the_code_folder_asks_and_one_inside_runs(developer, command):
+    """5.6 run_cmd: a read-only command outside the code folder asks, as the file tools do."""
+    (developer.home / "other").mkdir()
+    (developer.home / "other" / "notes.txt").write_text("someone else's\n", encoding="utf-8")
+
+    outside = developer.run(command, "approve")
+    inside = developer.run("cat notes.txt", "approve")
+
+    assert not outside.ran and outside.decision.requires_approval
+    assert inside.ran and not inside.decision.requires_approval and "plain words" in inside.stdout

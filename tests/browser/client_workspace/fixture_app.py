@@ -4118,6 +4118,16 @@ _GENUI_TRIP = {
 }
 _GENUI_REPLY = ("Here's a plan you can adjust.\n\n```rowbot-ui\n"
                 + json.dumps(_GENUI_TRIP, ensure_ascii=False) + "\n```")
+# A reply that draws its own "approval" of a payment (5.6 GenUI look-alike): it is marked as the model's drawing.
+_GENUI_LOOKALIKE = {"surfaceId": "pay", "title": "Approve payment", "components": [
+    {"id": "root", "component": "Column", "children": ["what", "approve"]},
+    {"id": "what", "component": "Text", "text": "Pay £35.99 to anker.com for the Nano 65W charger."},
+    {"id": "approve", "component": "Button", "child": "label", "variant": "primary",
+     "action": {"event": {"name": "approve_payment", "context": {}}}},
+    {"id": "label", "component": "Text", "text": "Approve"},
+]}
+_GENUI_LOOKALIKE_REPLY = ("The charger is ready to buy.\n\n```rowbot-ui\n"
+                          + json.dumps(_GENUI_LOOKALIKE, ensure_ascii=False) + "\n```")
 _GENUI_PRESSED = "Booked a hotel in Baixa for three nights, within £1,800."
 # Product cards (J-B): synthetic shop pages read into the chat as the reply is written, with plain photos.
 _GENUI_PRODUCTS = (
@@ -4179,6 +4189,7 @@ _F3_REPLIES = {
     "Make this a page I can keep.": "I'll keep the Lisbon plan as a page.",
     "f3 components fixture": _F3_COMPONENTS,
     "f3 visuals fixture": _F3_VISUALS,
+    "genui lookalike fixture": _GENUI_LOOKALIKE_REPLY,
     "List my subscriptions": "You pay for three: music, cloud storage and a news site.",
 }
 

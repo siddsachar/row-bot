@@ -231,9 +231,130 @@ def test_words_over_a_face_in_footage_need_fixing(clips, tmp_path, monkeypatch):
         "shorten the words."]
 
 
+def test_a_voiced_line_heard_well_after_its_scenes_picture_is_worth_a_look_and_never_holds_the_video():
+    footage = [InputVideo("input-1.mp4", VideoInfo(9.0, 640, 360, 30.0, True))]
+    late = ((0.9, 1.3, "Open"), (1.3, 1.8, "the"), (1.8, 2.2, "shop."))
+    on_time = ((0.2, 0.6, "Ship"), (0.6, 1.0, "it."))
+    scenes = [SceneCut(input=0, end=3, line="Open the shop.", voice="a.wav", voice_seconds=2.2, words=late),
+              SceneCut(input=0, start=3, end=6, line="Ship it.", voice="b.wav", voice_seconds=1.0, words=on_time),
+              # Its own clip's speech, captioned: in step with its picture by nature.
+              SceneCut(input=0, start=6, end=9, words=late)]
+    step = Step(op="scenes", scenes=scenes, style="caption")
+    plan = build_plan(footage, [step], "output.mp4", sounds={"a.wav": "a.wav", "b.wav": "b.wav"})
+
+    found = video_check.findings(Render(plan=plan, inputs=footage, step=step), FINE)
+
+    assert [(item.line, item.fix) for item in found] == [
+        ("Check scene 1, 0:00: its line starts 0.9 s after the scene's picture. If that pause isn't meant, trim the "
+         "silence at the start of its voice.", False)]
+    assert video_check.checks(MINUTE, FINE, found).passed
+
+
+# A video of five scenes on 0-3, 3-5 (a title card), 5-8, 8-10 and 10-12 s.
+FIVE = [InputVideo("input-1.mp4", VideoInfo(12.0, 640, 360, 30.0, False))]
+FIVE_SCENES = [SceneCut(input=0, end=3), SceneCut(input=None, end=2, card="Later"), SceneCut(input=0, start=3, end=6),
+               SceneCut(input=0, start=6, end=8), SceneCut(input=0, start=8, end=10)]
+
+
+def test_the_stretches_watched_moving_are_chosen_from_what_the_read_flagged_then_scene_starts():
+    render = _render(FIVE, FIVE_SCENES)
+    assert render.plan.marks == [0.0, 3.0, 5.0, 8.0, 10.0, 12.0]
+    flagged = Measures(loudness=-16.0, peak=-2.0, jumps=[(1.5, 30.0), (3.0, 60.0), (9.0, 6.0)],
+                       frozen=[(3.5, 1.5), (6.5, 3.0)])
+
+    chosen = video_check.motion_stretches(render, flagged, 12.0)
+
+    assert [(item.start, item.end, item.label) for item in chosen] == [
+        (0.5, 2.5, "scene 1 · 0:00.5–0:02.5, around a jump in the picture"),
+        (5.5, 7.5, "scene 3 · 0:05.5–0:07.5, where the picture freezes"),
+        (8.0, 10.0, "scene 4 · 0:08–0:10, as the scene starts")], (
+        "the cut at 0:03 and a small change aren't jumps; the title card's hold isn't a freeze; scene 1 and 3's starts "
+        "are already watched; three at most")
+    assert [item.label for item in video_check.motion_stretches(render, FINE, 12.0)] == [
+        "scene 1 · 0:00–0:02, as the scene starts", "scene 3 · 0:05–0:07, as the scene starts",
+        "scene 4 · 0:08–0:10, as the scene starts"], "nothing flagged: the starts of the scenes that move"
+
+
+def test_pictures_and_recordings_arent_watched_moving_and_a_video_with_no_scenes_only_where_flagged():
+    picture = InputVideo("photo.png", VideoInfo(3.0, 640, 360, 30.0, False, still=True))
+    recording = InputVideo("rec.mp4", VideoInfo(6.0, 640, 360, 30.0, False))
+    step = Step(op="scenes", scenes=[SceneCut(input=0, end=3), SceneCut(input=1, end=3)])
+    plan = build_plan([picture, recording], [step], "output.mp4")
+    render = Render(plan=plan, inputs=[picture, recording], step=step,
+                    footage=[Footage(), Footage(actions=((1.0, 1.4, "click", 0.1, 0.1, 0.1, 0.1, "link"),))])
+    paging = Measures(loudness=None, peak=None, jumps=[(4.2, 40.0)], frozen=[(0.2, 2.8)])
+    assert video_check.motion_stretches(render, paging, 6.0) == [], "a still picture rests, a page changes at once"
+
+    flagged = Measures(loudness=None, peak=None, jumps=[(0.4, 40.0), (20.0, 15.0)], frozen=[(29.5, 4.0)])
+    assert [item.label for item in video_check.motion_stretches(None, flagged, 30.0)] == [
+        "0:00–0:02, around a jump in the picture", "0:19–0:21, around a jump in the picture",
+        "0:28–0:30, where the picture freezes"], "kept inside the video"
+    assert video_check.motion_stretches(None, FINE, 30.0) == [], "a video with no scenes: only what was flagged"
+
+
+@pytest.fixture
+def frames_taken(tmp_path, monkeypatch):
+    """A fake ffmpeg for ``video_watch``: each read saves a small real JPEG for each frame it selects; reads are
+    recorded."""
+    import io
+    import re
+    from pathlib import Path
+
+    from PIL import Image
+
+    from row_bot import video_watch
+
+    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path / "data"))
+    reads: list[int] = []
+
+    def run(_ffmpeg, args, _folder):
+        picked = re.findall(r"gte\(t,([0-9.]+)\)", args[args.index("-vf") + 1])
+        reads.append(len(picked))
+        out = io.BytesIO()
+        Image.new("RGB", (64, 36), (90, 120, 160)).save(out, "JPEG")
+        for index in range(1, len(picked) + 1):
+            Path(args[-1].removeprefix("file:") % index).write_bytes(out.getvalue())
+
+    monkeypatch.setattr(video_watch, "_run", run)
+    return reads
+
+
+def test_each_stretch_goes_on_one_sheet_from_the_frame_cache_which_a_later_watch_reuses(frames_taken, tmp_path):
+    from row_bot import video_watch
+
+    clip = tmp_path / "made.mp4"
+    clip.write_bytes(b"a made video")
+    stretches = video_check.motion_stretches(_render(FIVE, FIVE_SCENES), FINE, 12.0)[:2]
+
+    sheets = video_check.motion_sheets(object(), clip, stretches, 12.0)
+    assert frames_taken == [8, 8], "one read of 8 frames (2 s at 4 fps) for each stretch"
+    assert [label for _sheet, label in sheets] == ["scene 1 · 0:00–0:02, as the scene starts",
+                                                   "scene 3 · 0:05–0:07, as the scene starts"]
+    assert all(sheet.startswith(b"\xff\xd8") for sheet, _label in sheets), "each a JPEG contact sheet"
+
+    assert video_check.motion_sheets(object(), clip, stretches, 12.0) == sheets
+    watch = video_watch.plan(12.0, 5.0, 7.0, 4, 32_768)
+    key = video_watch.video_key(type("Media", (), {"ref": "", "path": clip})())
+    assert len(video_watch.frames(object(), str(clip), key, watch, label="made.mp4")) == 8
+    assert frames_taken == [8, 8], "checked again, or watched at that rate with watch_video: nothing is decoded"
+
+
+def test_a_stretch_whose_frames_cant_be_taken_is_left_out(frames_taken, tmp_path, monkeypatch):
+    from row_bot import video_watch
+
+    def broken(*_args):
+        raise video_watch.WatchError("Taking the frames took too long.")
+
+    monkeypatch.setattr(video_watch, "_run", broken)
+    clip = tmp_path / "made.mp4"
+    clip.write_bytes(b"a made video")
+    stretches = video_check.motion_stretches(_render(FIVE, FIVE_SCENES), FINE, 12.0)
+    assert video_check.motion_sheets(object(), clip, stretches, 12.0) == []
+
+
 class _Vision:
-    def __init__(self, answer: str, problem: str = "") -> None:
-        self.answer, self.problem, self.asked = answer, problem, []
+    def __init__(self, answer: str, problem: str = "", moving: str = "OK") -> None:
+        self.answer, self.problem, self.moving, self.asked, self.watched = answer, problem, moving, [], []
 
     def cannot_see(self, chat_model=None) -> str:
         return self.problem
@@ -242,15 +363,61 @@ class _Vision:
         self.asked.append((image_bytes, question))
         return self.answer
 
+    def analyze_many(self, images, question: str, **_options) -> str:
+        self.watched.append((list(images), question))
+        return self.moving
+
+
+SHEETS = [(b"sheet one", "scene 1 · 0:00–0:02, as the scene starts"),
+          (b"sheet two", "scene 2 · 0:01.5–0:03, around a jump in the picture")]
+
+
+def test_what_the_vision_model_sees_moving_badly_is_worth_a_look_and_never_holds_the_video(monkeypatch):
+    vision = _Vision("", moving="1. scene 2 · 0:02.1: the hand stutters as it turns\nThe rest moves smoothly.\n"
+                                "- 0:00.6: the title shows too briefly to read")
+    monkeypatch.setattr("row_bot.vision_runtime.get_vision_service", lambda: vision)
+
+    found = video_check.motion_look(SHEETS)
+
+    [(images, question)] = vision.watched
+    assert images == SHEETS, "one look at every stretch's sheet, labelled"
+    assert "2-second stretch" in question and "4 frames a second" in question
+    assert all(words in question for words in ("stutter", "no cut is meant", "freeze", "warp or melt",
+                                               "too briefly to read", "reply OK"))
+    assert [(item.line, item.fix) for item in found] == [
+        ("Check scene 2 · 0:02.1: the hand stutters as it turns", False),
+        ("Check 0:00.6: the title shows too briefly to read", False)]
+    assert video_check.checks(WIDE, FINE, found).passed
+
+    assert 'for example "scene 2 · 0:04.5: the hand stutters"' in question
+
+    # A video with no scenes: its tiles say only their time, and qwen numbered the tile first (23 Dec).
+    vision.moving = "tile 2 · 0:03.3: the grey square jumps from small to full size"
+    plain = [(b"sheet", "0:02–0:04, around a jump in the picture")]
+    assert [item.line for item in video_check.motion_look(plain)] == [
+        "Check 0:03.3: the grey square jumps from small to full size"]
+    assert 'for example "0:04.5: the hand stutters"' in vision.watched[-1][1]
+
+    vision.moving = "OK."
+    assert [item.line for item in video_check.motion_look(SHEETS)] == [
+        "Motion: watched scene 1 · 0:00–0:02, scene 2 · 0:01.5–0:03 at 4 frames a second; nothing moved badly."]
+    vision.moving = "Vision analysis failed: the provider timed out"
+    [failed] = video_check.motion_look(SHEETS)
+    assert failed == video_check.Finding(
+        "Motion: the vision model couldn't watch it move (Vision analysis failed: the provider timed out).", fix=False)
+    assert video_check.checks(WIDE, FINE, [failed]).passed
+
 
 @pytest.fixture
 def made(tmp_path, monkeypatch, reload_for_data_dir):
-    """A project's video just rendered: ffmpeg's read and its review sheet are given, the vision model is a fake."""
+    """A project's video just rendered: ffmpeg's read, its review sheet and its stretches' sheets are given, the vision
+    model is a fake."""
     reload_for_data_dir(tmp_path / "data", "row_bot.threads")
     from row_bot import video_edits
 
     monkeypatch.setattr(video_edits, "measure_file", lambda *_args, **_options: (WIDE, FINE))
     monkeypatch.setattr(video_edits, "_review_sheet", lambda *_args: b"review sheet")
+    monkeypatch.setattr(video_check, "motion_sheets", lambda *_args, **_options: [])
     footage = [InputVideo("input-1.mp4", WIDE)]
     step = Step(op="scenes", scenes=[SceneCut(input=0, end=1.5, line="Open the shop."),
                                      SceneCut(input=0, start=1.5, end=3, card="Ship it")])
@@ -305,6 +472,35 @@ def test_with_no_vision_model_the_look_is_skipped_and_said_so(made):
            "eye." in failed.checks
 
 
+def test_the_check_watches_its_stretches_with_the_persons_vision_model_and_never_through_a_watch_route(
+        made, monkeypatch):
+    """D11: the check run on every make never uses a native (paid) route; only a closer check the person asks for
+    does, through watch_video."""
+    from row_bot.tools import watch_video_tool
+
+    def refused(*_args, **_options):
+        raise AssertionError("the check never watches through watch_video's routes")
+
+    monkeypatch.setattr(watch_video_tool, "watch_video", refused)
+    monkeypatch.setattr(watch_video_tool, "_watch", refused)
+    chosen = []
+    monkeypatch.setattr(video_check, "motion_sheets",
+                        lambda _ffmpeg, _path, stretches, _duration, **_options: chosen.append(stretches) or SHEETS)
+    vision = _Vision("OK", moving="scene 1 · 0:00.6: the box melts as it opens")
+
+    edit = made(vision)
+
+    assert [item.label for item in chosen[0]] == ["scene 1 · 0:00–0:02, as the scene starts"]
+    assert len(vision.asked) == 1 and [images for images, _question in vision.watched] == [SHEETS], \
+        "one look at the review sheet and one at the stretches, both by the person's vision model"
+    assert "Check scene 1 · 0:00.6: the box melts as it opens" in edit.checks and edit.checks_passed is True
+
+    blind = _Vision("", problem="Vision is disabled. Enable it in Settings › Models.")
+    chosen.clear()
+    assert made(blind).checks_passed is True and chosen == [] and blind.watched == [], \
+        "a vision model that can't see: no frames are taken for it"
+
+
 @pytest.mark.slow
 @pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="No ffmpeg on this computer")
 def test_edit_videos_check_reads_any_video_and_looks_at_a_sheet_of_its_frames_once(tmp_path, monkeypatch,
@@ -324,8 +520,21 @@ def test_edit_videos_check_reads_any_video_and_looks_at_a_sheet_of_its_frames_on
     assert said.startswith("Checks for beach.mp4 NOT passed: fix these, then check it again:\n- Length 0:03, 320×180.")
     assert "- Sound: too quiet (silent;" in said
     assert "- Look: the vision model saw nothing wrong on the review sheet." in said and len(vision.asked) == 1
-    assert said.endswith("Review sheet: beach review.jpg in this chat's files (the checks include one look at it).")
+    # The picture jumps at 0:01 (its right half turns red): that stretch is watched moving, from the frame cache.
+    assert "- Motion: watched 0:00–0:02 at 4 frames a second; nothing moved badly." in said
+    [(sheets, _question)] = vision.watched
+    assert [label for _sheet, label in sheets] == ["0:00–0:02, around a jump in the picture"]
+    assert "\nReview sheet: beach review.jpg in this chat's files (the checks include one look at it).\n" in said
+    assert said.endswith("\nFor a closer look at motion and sound if asked: watch_video beach.mp4."), \
+        "how to check it closer, if the person asks"
     assert "beach review.jpg" in [item["name"] for item in list_conversation_files(chat)], "the person can open it"
+
+    from row_bot import video_watch
+
+    taking = []
+    monkeypatch.setattr(video_watch, "_take", lambda *args: taking.append(args))
+    again = video_editing_tool._edit_video(action="check", inputs=["beach.mp4"])
+    assert taking == [] and "- Motion: watched 0:00–0:02" in again, "checked again: its frames come from the cache"
 
 
 @pytest.mark.slow

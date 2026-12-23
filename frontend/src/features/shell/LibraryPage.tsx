@@ -121,7 +121,8 @@ function PhoneChats() {
         />
       ) : (
         <>
-          {!selecting && <PhoneProjects />}
+          {/* Kept to one project (from its page), the list says so itself. */}
+          {!selecting && !params.get('project') && <PhoneProjects />}
           <ConversationLibrary
             key={reads}
             selecting={selecting}

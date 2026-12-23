@@ -1901,6 +1901,10 @@ def summary(project: Project, number: int | None = None) -> str:
         lines.append(f"Checks {verdict}:\n" + "\n".join(f"- {line}" for line in data["checks"]))
     if data["review_sheet"]:
         lines.append(REVIEW.format(sheet=data["review_sheet"]))
+    if data["checks"] and made:
+        from row_bot.video_check import closer
+
+        lines.append(closer(made["edit_id"]))
     for item in data["exports"]:
         made = item["edit"]
         state = {"saved": f"made: {made['output_name']}", "failed": f"not made: {made.get('detail') or 'it failed'}",

@@ -180,6 +180,12 @@ it.each([
             'message-other',
             'Ship the landing page on Friday.',
           ),
+          hit(
+            'conversation-far',
+            'Long thread',
+            'message-far',
+            'We talked about lunch, the weather and the garden, and then at last the landing page copy.',
+          ),
         ],
         has_more: false,
         scanned_messages: 3,
@@ -189,7 +195,7 @@ it.each([
     vi.useFakeTimers();
     fireEvent.change(field(), { target: { value: 'landing page' } });
     await act(async () => vi.advanceTimersByTimeAsync(250));
-    expect(controller.getSnapshot().search?.items).toHaveLength(3);
+    expect(controller.getSnapshot().search?.items).toHaveLength(4);
     const chats = screen.getByRole('group', { name: 'Conversations' });
     expect(
       within(chats).getAllByRole('option', { name: new RegExp(title) }),
@@ -205,6 +211,17 @@ it.each([
     expect(
       within(messages).getByText(/hero needs a shorter line/),
     ).toBeTruthy();
+    // Where each message matched is marked, as in the Library.
+    expect(
+      Array.from(messages.querySelectorAll('mark')).map(
+        (mark) => mark.textContent,
+      ),
+    ).toEqual(['landing page', 'landing page', 'landing page']);
+    // A match far into a long line: the line starts a few words before it.
+    const far = within(messages).getByRole('option', { name: /Long thread/ });
+    expect(far.querySelector('.command-palette-detail')?.textContent).toBe(
+      '…and then at last the landing page copy.',
+    );
   },
 );
 
@@ -294,6 +311,22 @@ it('finds saved workflows and opens their runs rather than starting them', async
   expect(onOpenWorkflow).toHaveBeenCalledWith(
     expect.objectContaining({ id: 'task-brief' }),
   );
+});
+
+it('marks a workflow found by its description, as a message hit is marked', async () => {
+  await setup();
+  fireEvent.change(field(), { target: { value: 'summary' } });
+  const option = screen.getByRole('option', { name: /^Run Morning brief…/ });
+  expect(
+    Array.from(option.querySelectorAll('mark')).map((mark) => mark.textContent),
+  ).toEqual(['summary']);
+  // Found by its name, its description shows unmarked.
+  fireEvent.change(field(), { target: { value: 'morning' } });
+  expect(
+    screen
+      .getByRole('option', { name: /^Run Morning brief…/ })
+      .querySelectorAll('mark'),
+  ).toHaveLength(0);
 });
 
 it('finds the pages and media Row-Bot made in phone Search, and opens them', async () => {
