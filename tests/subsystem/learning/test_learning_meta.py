@@ -331,6 +331,44 @@ def test_a_gain_judged_on_too_few_chats_to_tell_never_switches_the_method(world,
     assert store.find("attempt", subkind="strategy")[0].outcome == "not_better"
 
 
+@pytest.mark.parametrize(("clusters", "difference", "expected"), [
+    (evaluation.MIN_CLUSTERS_TO_TELL - 1, 20.0, "too_few"),  # a gain on too few chats isn't better
+    (evaluation.MIN_CLUSTERS_TO_TELL, 20.0, "better"),  # the same gain on enough chats is
+    (evaluation.MIN_CLUSTERS_TO_TELL - 1, -20.0, "worse"),  # a loss stays a loss, however few the chats
+])
+def test_the_trials_own_judging_never_calls_a_gain_on_too_few_chats_better(learning_on, monkeypatch, clusters,
+                                                                         difference, expected):
+    # The trial's own judging is the last guard: even a change its test accepted is judged again, and a gain there
+    # on fewer chats than can tell it from chance is too few, so no switch rests on it.
+    seen: dict[str, object] = {}
+
+    def judge_trial(trial_id, baseline, arms, **kwargs):
+        seen["arms"] = [arm.name for _key, arm in arms]
+        part = {"problems": 30, "difference": difference, "clusters": clusters}
+        return {"problems": 30, "changes": {"change_1": {"by_kind": {"other": part}}}, "tokens": 120,
+                "local_tokens": 0, "stopped": ""}
+
+    class Tester:
+        plan = type("Plan", (), {"task_tokens": 1000})()
+
+        def _main(self):
+            return ""
+
+        def arms(self, proposal, main_ref):
+            return evaluation.Arm("without"), evaluation.Arm("with", guidance=(proposal,))
+
+    monkeypatch.setattr(changes, "context_in_use", lambda **_: ((), ()))
+    monkeypatch.setattr(evaluation, "judge_trial", judge_trial)
+    run = meta.ArmRun(role="challenger", release="rel_1", version=2,
+                      accepted=[{"key": "change_1", "proposal": "Name the rota's version.", "kind_of_work": ""}])
+
+    judged = meta.judge(None, "trial_1", [run], tester=Tester(), meter=None, client=ScriptedClient(model))
+
+    assert seen["arms"] == ["challenger-1"]
+    assert judged["verdicts"] == {"change_1": expected}
+    assert judged["problems"] == 30 and judged["tokens"] == 120 and judged["stopped"] == ""
+
+
 def test_a_tie_keeps_the_method_in_use(world, store, clock, monkeypatch):
     challenger_says(monkeypatch, "Read every message in the chat before drafting.")  # drafts the same lesson
     quiet_first(store)
