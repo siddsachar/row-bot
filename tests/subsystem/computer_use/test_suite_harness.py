@@ -826,6 +826,13 @@ def test_the_runner_sees_the_persons_own_computer_use_in_the_last_15_minutes_and
     assert runner.other_computer_use(log, now=now + 16 * 60) == ""
     assert runner.other_computer_use(tmp_path / "none.log", now=now) == ""
 
+    # The app's own log is JSON lines.
+    log.write_text('{"ts": "2026-12-23 13:51:07.193", "level": "INFO", "logger": "row_bot.computer_use.service", '
+                   '"msg": "computer step 11: click ok in 80 ms"}\n'
+                   '{"ts": "2026-12-23 13:58:00.000", "level": "INFO", "logger": "row_bot.agent", "msg": "a line"}\n',
+                   encoding="utf-8")
+    assert runner.other_computer_use(log, now=now) == "2026-12-23 13:51:07"
+
 
 def test_a_run_stops_before_a_task_while_the_persons_own_row_bot_uses_the_screen(tmp_path, monkeypatch):
     plan = runner.Plan(build=runner.Build(checkout=tmp_path, python=Path(sys.executable), label="x"),

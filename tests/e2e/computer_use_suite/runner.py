@@ -665,7 +665,8 @@ def _lines(path: Path) -> list[str]:
 OTHER_ROW_BOT_LOG = Path.home() / ".row-bot" / "logs" / "row_bot.log"
 OTHER_USE_MINUTES = 15
 _LOG_TAIL = 2_000_000
-_STEP_TIME = re.compile(rb"^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}),\d+ [^\n]*computer step ", re.M)
+# The plain format ("2026-12-23 13:44:02,193 INFO …") and the JSON lines the app writes ({"ts": "… .193", …}).
+_STEP_TIME = re.compile(rb'^(?:\{"ts": ")?(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})[.,]\d+[^\n]*computer step ', re.M)
 
 
 def other_computer_use(log: Path | None = None, *, now: float | None = None) -> str:
