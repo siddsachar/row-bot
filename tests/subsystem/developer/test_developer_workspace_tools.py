@@ -1207,3 +1207,47 @@ def test_a_later_sandbox_change_that_can_t_be_carried_over_is_set_aside_and_said
         reset()
 
     assert (repo / "dates.txt").read_text(encoding="utf-8") == fixed.replace("line three", "line THREE")
+
+
+def test_a_patch_dry_run_leaves_every_file_in_the_folder_as_it_was(tmp_path, monkeypatch, reload_for_data_dir):
+    """Security (tools audit WP7): apply_patch now carries the old preview as its dry run. A dry run writes
+    nothing: every file in the folder, .git included, keeps its bytes and modification time, and no change set is
+    recorded. The same patch then applies, so the check ran on a patch that would change the file."""
+    import os
+
+    storage, tool_context, _edits, change_ledger, _sandbox_runtime, developer_tool = _fresh_modules(
+        tmp_path, reload_for_data_dir)
+    repo = tmp_path / "repo"
+    _init_repo(repo)
+    (repo / "README.md").write_text("Hello\n", encoding="utf-8")
+    for path in repo.rglob("*"):  # a fixed time in the past, so any write shows
+        if path.is_file():
+            os.utime(path, ns=(1_700_000_000_000_000_000, 1_700_000_000_000_000_000))
+    workspace = storage.add_or_update_local_workspace(str(repo))
+    storage.set_workspace_approval_mode(workspace.id, "full")
+    thread_id = storage.ensure_workspace_thread(workspace.id)
+
+    def files() -> dict[str, tuple[bytes, int]]:
+        return {str(path.relative_to(repo)): (path.read_bytes(), path.stat().st_mtime_ns)
+                for path in sorted(repo.rglob("*")) if path.is_file()}
+
+    patch = """diff --git a/README.md b/README.md
+--- a/README.md
++++ b/README.md
+@@ -1 +1 @@
+-Hello
++Hello Developer
+"""
+    tokens = tool_context.set_context(workspace_id=workspace.id, thread_id=thread_id)
+    try:
+        before = files()
+        checked = developer_tool._apply_patch(patch, "Update README", dry_run=True)
+
+        assert "README.md" in checked
+        assert files() == before
+        assert change_ledger.list_change_sets(workspace_id=workspace.id, thread_id=thread_id) == []
+
+        assert "Applied patch as change set" in developer_tool._apply_patch(patch, "Update README")
+        assert (repo / "README.md").read_text(encoding="utf-8") == "Hello Developer\n"
+    finally:
+        tool_context.reset_context(tokens)
