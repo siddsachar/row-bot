@@ -4967,6 +4967,13 @@ export type ProviderStatusRow = {
   "provider_id": string;
   "runtime_state"?: "unknown";
 };
+export type ProviderSubscriptionAcknowledgeCommand = {
+  "client_session_id": string;
+  "command_id": string;
+  "expected_revision": string;
+  "payload": SubscriptionActionPayload;
+  "type": "provider.subscription.acknowledge";
+};
 export type ProviderSubscriptionCancelCommand = {
   "client_session_id": string;
   "command_id": string;
@@ -5905,7 +5912,8 @@ export type SubscriptionAccountSnapshot = {
   "credential_storage": "durable" | "session" | "unknown";
   "expires_at": string | null;
   "has_recovery": boolean;
-  "provider_id": "codex" | "xai_oauth";
+  "notice"?: "plan_notice" | "plan_usage_off" | "not_eligible" | "usage_limited" | "sign_out_unconfirmed" | null;
+  "provider_id": "codex" | "chatgpt_siwc" | "xai_oauth";
   "revision": string;
   "runtime_state": "unknown";
   "saved_state": "disconnected" | "saved" | "metadata_only" | "unavailable";
@@ -5918,7 +5926,7 @@ export type SubscriptionAccountsSnapshot = {
 export type SubscriptionActionPayload = {
   "flow_id"?: string | null;
   "nonce": string;
-  "provider_id": "codex" | "xai_oauth";
+  "provider_id": "codex" | "chatgpt_siwc" | "xai_oauth";
   "provider_revision": string;
   "server_epoch"?: string | null;
   "value"?: string | null;
@@ -5929,7 +5937,7 @@ export type SubscriptionFlowSnapshot = {
   "expires_at": string | null;
   "flow_id": string;
   "method": "device_code" | "authorization_code" | "loopback";
-  "provider_id": "codex" | "xai_oauth";
+  "provider_id": "codex" | "chatgpt_siwc" | "xai_oauth";
   "provider_revision": string;
   "quiescent": boolean;
   "server_epoch": string;
@@ -5937,7 +5945,7 @@ export type SubscriptionFlowSnapshot = {
 };
 export type SubscriptionOptionsPayload = {
   "nonce": string;
-  "provider_id": "codex" | "xai_oauth";
+  "provider_id": "codex" | "chatgpt_siwc" | "xai_oauth";
   "provider_revision": string;
   "value"?: string | null;
 };
@@ -5953,7 +5961,7 @@ export type SubscriptionProbePayload = {
   "kind": "tokens" | "runtime" | "vision";
   "model_ref": string | null;
   "nonce": string;
-  "provider_id": "codex" | "xai_oauth";
+  "provider_id": "codex" | "chatgpt_siwc" | "xai_oauth";
   "provider_revision": string;
 };
 export type SubscriptionProbeResult = {
@@ -5961,7 +5969,7 @@ export type SubscriptionProbeResult = {
   "checked_at": string | null;
   "kind": "tokens" | "runtime" | "vision";
   "model_ref": string | null;
-  "provider_id": "codex" | "xai_oauth";
+  "provider_id": "codex" | "chatgpt_siwc" | "xai_oauth";
   "status": "passed" | "failed" | "missing" | "expired" | "unavailable";
   "tool_calling": boolean | null;
   "tool_round_trip": boolean | null;
@@ -5969,7 +5977,7 @@ export type SubscriptionProbeResult = {
 };
 export type SubscriptionProbeState = {
   "command_id": string;
-  "provider_id": "codex" | "xai_oauth";
+  "provider_id": "codex" | "chatgpt_siwc" | "xai_oauth";
   "quiescent": boolean;
   "result": SubscriptionProbeResult | null;
   "state": "running" | "draining" | "completed" | "cancelled" | "uncertain";
@@ -7824,6 +7832,7 @@ export type Command =
   | ProviderEndpointProbeCommand
   | ProviderEndpointRefreshCommand
   | ProviderEndpointSaveCommand
+  | ProviderSubscriptionAcknowledgeCommand
   | ProviderSubscriptionCancelCommand
   | ProviderSubscriptionCheckCommand
   | ProviderSubscriptionClientIdResetCommand
@@ -10138,8 +10147,8 @@ export type SubscriptionActionReceipt = {
 };
 export type SubscriptionActionRequest = {
   "flow_id"?: string | null;
-  "operation": "start" | "check" | "submit" | "cancel" | "disconnect" | "restore";
-  "provider_id": "codex" | "xai_oauth";
+  "operation": "start" | "check" | "submit" | "cancel" | "disconnect" | "restore" | "acknowledge";
+  "provider_id": "codex" | "chatgpt_siwc" | "xai_oauth";
   "provider_revision": string;
   "server_epoch"?: string | null;
   "value"?: string | null;
@@ -10154,8 +10163,8 @@ export type SubscriptionActionReview = {
   "action_digest": string;
   "flow_id": string | null;
   "nonce": string;
-  "operation": "start" | "check" | "submit" | "cancel" | "disconnect" | "restore";
-  "provider_id": "codex" | "xai_oauth";
+  "operation": "start" | "check" | "submit" | "cancel" | "disconnect" | "restore" | "acknowledge";
+  "provider_id": "codex" | "chatgpt_siwc" | "xai_oauth";
   "provider_revision": string;
   "server_epoch": string | null;
 };
@@ -10167,7 +10176,7 @@ export type SubscriptionOptionsReceipt = {
 };
 export type SubscriptionOptionsRequest = {
   "operation": "client_id_save" | "client_id_reset";
-  "provider_id": "codex" | "xai_oauth";
+  "provider_id": "codex" | "chatgpt_siwc" | "xai_oauth";
   "provider_revision": string;
   "value": string | null;
 };
@@ -10180,7 +10189,7 @@ export type SubscriptionOptionsReview = {
   "action_digest": string;
   "nonce": string;
   "operation": "client_id_save" | "client_id_reset";
-  "provider_id": "codex" | "xai_oauth";
+  "provider_id": "codex" | "chatgpt_siwc" | "xai_oauth";
   "provider_revision": string;
   "value": string | null;
 };
@@ -10191,14 +10200,14 @@ export type SubscriptionProbeCommandResult = {
 };
 export type SubscriptionProbeReceipt = {
   "command_id": string;
-  "provider_id": "codex" | "xai_oauth";
+  "provider_id": "codex" | "chatgpt_siwc" | "xai_oauth";
   "published": boolean;
   "status": "completed" | "rejected" | "uncertain";
 };
 export type SubscriptionProbeRequest = {
   "kind": "tokens" | "runtime" | "vision";
   "model_ref": string | null;
-  "provider_id": "codex" | "xai_oauth";
+  "provider_id": "codex" | "chatgpt_siwc" | "xai_oauth";
   "provider_revision": string;
 };
 export type SubscriptionProbeReview = {
@@ -10206,7 +10215,7 @@ export type SubscriptionProbeReview = {
   "kind": "tokens" | "runtime" | "vision";
   "model_ref": string | null;
   "nonce": string;
-  "provider_id": "codex" | "xai_oauth";
+  "provider_id": "codex" | "chatgpt_siwc" | "xai_oauth";
   "provider_revision": string;
 };
 export type SubscriptionProbeSnapshot = {
@@ -19575,6 +19584,19 @@ const wireDefs: Record<string, any> = {
 "title": "ProviderStatusRow",
 "type": "object",
 },
+"ProviderSubscriptionAcknowledgeCommand": {
+"additionalProperties": false,
+"properties": {
+"client_session_id": {"format":"uuid","title":"Client Session Id","type":"string"},
+"command_id": {"format":"uuid","title":"Command Id","type":"string"},
+"expected_revision": {"pattern":"^(0|[1-9][0-9]{0,19})$","title":"Expected Revision","type":"string"},
+"payload": {"$ref":"#/$defs/SubscriptionActionPayload"},
+"type": {"const":"provider.subscription.acknowledge","title":"Type","type":"string"},
+},
+"required": ["client_session_id","command_id","expected_revision","payload","type"],
+"title": "ProviderSubscriptionAcknowledgeCommand",
+"type": "object",
+},
 "ProviderSubscriptionCancelCommand": {
 "additionalProperties": false,
 "properties": {
@@ -21259,7 +21281,8 @@ const wireDefs: Record<string, any> = {
 "credential_storage": {"enum":["durable","session","unknown"],"title":"Credential Storage","type":"string"},
 "expires_at": {"anyOf":[{"maxLength":80,"type":"string"},{"type":"null"}],"title":"Expires At"},
 "has_recovery": {"title":"Has Recovery","type":"boolean"},
-"provider_id": {"enum":["codex","xai_oauth"],"title":"Provider Id","type":"string"},
+"notice": {"anyOf":[{"enum":["not_eligible","plan_notice","plan_usage_off","sign_out_unconfirmed","usage_limited"],"type":"string"},{"type":"null"}],"default":null,"title":"Notice"},
+"provider_id": {"enum":["chatgpt_siwc","codex","xai_oauth"],"title":"Provider Id","type":"string"},
 "revision": {"pattern":"^[0-9a-f]{64}$","title":"Revision","type":"string"},
 "runtime_state": {"const":"unknown","title":"Runtime State","type":"string"},
 "saved_state": {"enum":["disconnected","metadata_only","saved","unavailable"],"title":"Saved State","type":"string"},
@@ -21271,7 +21294,7 @@ const wireDefs: Record<string, any> = {
 "SubscriptionAccountsSnapshot": {
 "additionalProperties": false,
 "properties": {
-"accounts": {"items":{"$ref":"#/$defs/SubscriptionAccountSnapshot"},"maxItems":2,"minItems":2,"title":"Accounts","type":"array"},
+"accounts": {"items":{"$ref":"#/$defs/SubscriptionAccountSnapshot"},"maxItems":3,"minItems":2,"title":"Accounts","type":"array"},
 "revision": {"pattern":"^[0-9a-f]{64}$","title":"Revision","type":"string"},
 "schema_version": {"const":1,"title":"Schema Version","type":"integer"},
 },
@@ -21284,7 +21307,7 @@ const wireDefs: Record<string, any> = {
 "properties": {
 "flow_id": {"anyOf":[{"format":"uuid","type":"string"},{"type":"null"}],"default":null,"title":"Flow Id"},
 "nonce": {"maxLength":128,"minLength":1,"title":"Nonce","type":"string"},
-"provider_id": {"enum":["codex","xai_oauth"],"title":"Provider Id","type":"string"},
+"provider_id": {"enum":["chatgpt_siwc","codex","xai_oauth"],"title":"Provider Id","type":"string"},
 "provider_revision": {"pattern":"^[0-9a-f]{64}$","title":"Provider Revision","type":"string"},
 "server_epoch": {"anyOf":[{"format":"uuid","type":"string"},{"type":"null"}],"default":null,"title":"Server Epoch"},
 "value": {"anyOf":[{"maxLength":16384,"minLength":1,"type":"string"},{"type":"null"}],"default":null,"title":"Value"},
@@ -21301,7 +21324,7 @@ const wireDefs: Record<string, any> = {
 "expires_at": {"anyOf":[{"maxLength":80,"type":"string"},{"type":"null"}],"title":"Expires At"},
 "flow_id": {"format":"uuid","title":"Flow Id","type":"string"},
 "method": {"enum":["authorization_code","device_code","loopback"],"title":"Method","type":"string"},
-"provider_id": {"enum":["codex","xai_oauth"],"title":"Provider Id","type":"string"},
+"provider_id": {"enum":["chatgpt_siwc","codex","xai_oauth"],"title":"Provider Id","type":"string"},
 "provider_revision": {"pattern":"^[0-9a-f]{64}$","title":"Provider Revision","type":"string"},
 "quiescent": {"title":"Quiescent","type":"boolean"},
 "server_epoch": {"format":"uuid","title":"Server Epoch","type":"string"},
@@ -21315,7 +21338,7 @@ const wireDefs: Record<string, any> = {
 "additionalProperties": false,
 "properties": {
 "nonce": {"maxLength":128,"minLength":1,"title":"Nonce","type":"string"},
-"provider_id": {"enum":["codex","xai_oauth"],"title":"Provider Id","type":"string"},
+"provider_id": {"enum":["chatgpt_siwc","codex","xai_oauth"],"title":"Provider Id","type":"string"},
 "provider_revision": {"pattern":"^[0-9a-f]{64}$","title":"Provider Revision","type":"string"},
 "value": {"anyOf":[{"maxLength":512,"type":"string"},{"type":"null"}],"default":null,"title":"Value"},
 },
@@ -21343,7 +21366,7 @@ const wireDefs: Record<string, any> = {
 "kind": {"enum":["runtime","tokens","vision"],"title":"Kind","type":"string"},
 "model_ref": {"anyOf":[{"maxLength":647,"type":"string"},{"type":"null"}],"title":"Model Ref"},
 "nonce": {"maxLength":128,"minLength":1,"title":"Nonce","type":"string"},
-"provider_id": {"enum":["codex","xai_oauth"],"title":"Provider Id","type":"string"},
+"provider_id": {"enum":["chatgpt_siwc","codex","xai_oauth"],"title":"Provider Id","type":"string"},
 "provider_revision": {"pattern":"^[0-9a-f]{64}$","title":"Provider Revision","type":"string"},
 },
 "required": ["kind","model_ref","nonce","provider_id","provider_revision"],
@@ -21357,7 +21380,7 @@ const wireDefs: Record<string, any> = {
 "checked_at": {"anyOf":[{"maxLength":80,"type":"string"},{"type":"null"}],"title":"Checked At"},
 "kind": {"enum":["runtime","tokens","vision"],"title":"Kind","type":"string"},
 "model_ref": {"anyOf":[{"maxLength":647,"type":"string"},{"type":"null"}],"title":"Model Ref"},
-"provider_id": {"enum":["codex","xai_oauth"],"title":"Provider Id","type":"string"},
+"provider_id": {"enum":["chatgpt_siwc","codex","xai_oauth"],"title":"Provider Id","type":"string"},
 "status": {"enum":["expired","failed","missing","passed","unavailable"],"title":"Status","type":"string"},
 "tool_calling": {"anyOf":[{"type":"boolean"},{"type":"null"}],"title":"Tool Calling"},
 "tool_round_trip": {"anyOf":[{"type":"boolean"},{"type":"null"}],"title":"Tool Round Trip"},
@@ -21371,7 +21394,7 @@ const wireDefs: Record<string, any> = {
 "additionalProperties": false,
 "properties": {
 "command_id": {"format":"uuid","title":"Command Id","type":"string"},
-"provider_id": {"enum":["codex","xai_oauth"],"title":"Provider Id","type":"string"},
+"provider_id": {"enum":["chatgpt_siwc","codex","xai_oauth"],"title":"Provider Id","type":"string"},
 "quiescent": {"title":"Quiescent","type":"boolean"},
 "result": {"anyOf":[{"$ref":"#/$defs/SubscriptionProbeResult"},{"type":"null"}]},
 "state": {"enum":["cancelled","completed","draining","running","uncertain"],"title":"State","type":"string"},
@@ -24735,6 +24758,7 @@ const wireSchemas: Record<string, any> = {
 "provider.endpoint.probe": "#/$defs/ProviderEndpointProbeCommand",
 "provider.endpoint.refresh": "#/$defs/ProviderEndpointRefreshCommand",
 "provider.endpoint.save": "#/$defs/ProviderEndpointSaveCommand",
+"provider.subscription.acknowledge": "#/$defs/ProviderSubscriptionAcknowledgeCommand",
 "provider.subscription.cancel": "#/$defs/ProviderSubscriptionCancelCommand",
 "provider.subscription.check": "#/$defs/ProviderSubscriptionCheckCommand",
 "provider.subscription.client_id.reset": "#/$defs/ProviderSubscriptionClientIdResetCommand",
@@ -24880,6 +24904,7 @@ const wireSchemas: Record<string, any> = {
 {"$ref":"#/$defs/ProviderEndpointProbeCommand"},
 {"$ref":"#/$defs/ProviderEndpointRefreshCommand"},
 {"$ref":"#/$defs/ProviderEndpointSaveCommand"},
+{"$ref":"#/$defs/ProviderSubscriptionAcknowledgeCommand"},
 {"$ref":"#/$defs/ProviderSubscriptionCancelCommand"},
 {"$ref":"#/$defs/ProviderSubscriptionCheckCommand"},
 {"$ref":"#/$defs/ProviderSubscriptionClientIdResetCommand"},
@@ -29574,8 +29599,8 @@ const wireSchemas: Record<string, any> = {
 "additionalProperties": false,
 "properties": {
 "flow_id": {"anyOf":[{"format":"uuid","type":"string"},{"type":"null"}],"default":null,"title":"Flow Id"},
-"operation": {"enum":["cancel","check","disconnect","restore","start","submit"],"title":"Operation","type":"string"},
-"provider_id": {"enum":["codex","xai_oauth"],"title":"Provider Id","type":"string"},
+"operation": {"enum":["acknowledge","cancel","check","disconnect","restore","start","submit"],"title":"Operation","type":"string"},
+"provider_id": {"enum":["chatgpt_siwc","codex","xai_oauth"],"title":"Provider Id","type":"string"},
 "provider_revision": {"pattern":"^[0-9a-f]{64}$","title":"Provider Revision","type":"string"},
 "server_epoch": {"anyOf":[{"format":"uuid","type":"string"},{"type":"null"}],"default":null,"title":"Server Epoch"},
 "value": {"anyOf":[{"maxLength":16384,"minLength":1,"type":"string"},{"type":"null"}],"default":null,"title":"Value"},
@@ -29602,8 +29627,8 @@ const wireSchemas: Record<string, any> = {
 "action_digest": {"maxLength":128,"minLength":1,"title":"Action Digest","type":"string"},
 "flow_id": {"anyOf":[{"format":"uuid","type":"string"},{"type":"null"}],"title":"Flow Id"},
 "nonce": {"maxLength":128,"minLength":1,"title":"Nonce","type":"string"},
-"operation": {"enum":["cancel","check","disconnect","restore","start","submit"],"title":"Operation","type":"string"},
-"provider_id": {"enum":["codex","xai_oauth"],"title":"Provider Id","type":"string"},
+"operation": {"enum":["acknowledge","cancel","check","disconnect","restore","start","submit"],"title":"Operation","type":"string"},
+"provider_id": {"enum":["chatgpt_siwc","codex","xai_oauth"],"title":"Provider Id","type":"string"},
 "provider_revision": {"pattern":"^[0-9a-f]{64}$","title":"Provider Revision","type":"string"},
 "server_epoch": {"anyOf":[{"format":"uuid","type":"string"},{"type":"null"}],"title":"Server Epoch"},
 },
@@ -29630,7 +29655,7 @@ const wireSchemas: Record<string, any> = {
 "additionalProperties": false,
 "properties": {
 "operation": {"enum":["client_id_reset","client_id_save"],"title":"Operation","type":"string"},
-"provider_id": {"enum":["codex","xai_oauth"],"title":"Provider Id","type":"string"},
+"provider_id": {"enum":["chatgpt_siwc","codex","xai_oauth"],"title":"Provider Id","type":"string"},
 "provider_revision": {"pattern":"^[0-9a-f]{64}$","title":"Provider Revision","type":"string"},
 "value": {"anyOf":[{"maxLength":512,"type":"string"},{"type":"null"}],"title":"Value"},
 },
@@ -29655,7 +29680,7 @@ const wireSchemas: Record<string, any> = {
 "action_digest": {"pattern":"^[0-9a-f]{64}$","title":"Action Digest","type":"string"},
 "nonce": {"maxLength":128,"minLength":1,"title":"Nonce","type":"string"},
 "operation": {"enum":["client_id_reset","client_id_save"],"title":"Operation","type":"string"},
-"provider_id": {"enum":["codex","xai_oauth"],"title":"Provider Id","type":"string"},
+"provider_id": {"enum":["chatgpt_siwc","codex","xai_oauth"],"title":"Provider Id","type":"string"},
 "provider_revision": {"pattern":"^[0-9a-f]{64}$","title":"Provider Revision","type":"string"},
 "value": {"anyOf":[{"maxLength":512,"type":"string"},{"type":"null"}],"title":"Value"},
 },
@@ -29681,7 +29706,7 @@ const wireSchemas: Record<string, any> = {
 "additionalProperties": false,
 "properties": {
 "command_id": {"format":"uuid","title":"Command Id","type":"string"},
-"provider_id": {"enum":["codex","xai_oauth"],"title":"Provider Id","type":"string"},
+"provider_id": {"enum":["chatgpt_siwc","codex","xai_oauth"],"title":"Provider Id","type":"string"},
 "published": {"title":"Published","type":"boolean"},
 "status": {"enum":["completed","rejected","uncertain"],"title":"Status","type":"string"},
 },
@@ -29694,7 +29719,7 @@ const wireSchemas: Record<string, any> = {
 "properties": {
 "kind": {"enum":["runtime","tokens","vision"],"title":"Kind","type":"string"},
 "model_ref": {"anyOf":[{"maxLength":647,"type":"string"},{"type":"null"}],"title":"Model Ref"},
-"provider_id": {"enum":["codex","xai_oauth"],"title":"Provider Id","type":"string"},
+"provider_id": {"enum":["chatgpt_siwc","codex","xai_oauth"],"title":"Provider Id","type":"string"},
 "provider_revision": {"pattern":"^[0-9a-f]{64}$","title":"Provider Revision","type":"string"},
 },
 "required": ["kind","model_ref","provider_id","provider_revision"],
@@ -29711,7 +29736,7 @@ const wireSchemas: Record<string, any> = {
 "kind": {"enum":["runtime","tokens","vision"],"title":"Kind","type":"string"},
 "model_ref": {"anyOf":[{"maxLength":647,"type":"string"},{"type":"null"}],"title":"Model Ref"},
 "nonce": {"maxLength":128,"minLength":1,"title":"Nonce","type":"string"},
-"provider_id": {"enum":["codex","xai_oauth"],"title":"Provider Id","type":"string"},
+"provider_id": {"enum":["chatgpt_siwc","codex","xai_oauth"],"title":"Provider Id","type":"string"},
 "provider_revision": {"pattern":"^[0-9a-f]{64}$","title":"Provider Revision","type":"string"},
 },
 "required": ["action_digest","kind","model_ref","nonce","provider_id","provider_revision"],

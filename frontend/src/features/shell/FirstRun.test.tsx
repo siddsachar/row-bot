@@ -1064,3 +1064,26 @@ it('an installed Ollama is named on the local card, a missing one is not', async
     expect(row).toHaveTextContent('Ollama is installed · not running'),
   );
 });
+
+it('offers ChatGPT’s two ways in, the Codex sign-in first (C1)', async () => {
+  show();
+  fireEvent.click(screen.getByRole('button', { name: /With my subscription/ }));
+  const ways = await screen.findByRole('list', {
+    name: 'Ways to sign in to ChatGPT',
+  });
+  const [codex, official] = within(ways).getAllByRole('button');
+  expect(codex).toHaveTextContent(
+    'ChatGPT (Codex)Works on every plan, including Free · chat and pictures',
+  );
+  expect(codex).toHaveAttribute('aria-pressed', 'true');
+  expect(official).toHaveTextContent(
+    "ChatGPT (official)OpenAI's official programme · chat · Go, Plus, Pro, Business",
+  );
+  expect(
+    screen.getByText('A paid ChatGPT plan makes pictures too.'),
+  ).toBeVisible();
+  fireEvent.click(official);
+  expect(official).toHaveAttribute('aria-pressed', 'true');
+  // The official programme is chat only.
+  expect(screen.queryByText(/makes pictures too/)).toBeNull();
+});

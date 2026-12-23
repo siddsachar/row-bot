@@ -1731,7 +1731,10 @@ def connect_card(value: str) -> str:
     """
     from row_bot.providers.catalog import PROVIDER_DEFINITIONS
 
-    providers = {provider_id: definition.display_name for provider_id, definition in PROVIDER_DEFINITIONS.items()}
+    from row_bot.hosting import official_chatgpt_sign_in
+
+    providers = {provider_id: definition.display_name for provider_id, definition in PROVIDER_DEFINITIONS.items()
+                 if provider_id != "chatgpt_siwc" or official_chatgpt_sign_in()}
     provider_id = _pick(value, providers)
     if provider_id is None:
         raise SettingRefused(f"'{value}' isn't a provider Row-Bot knows. Use one of: {', '.join(providers)}.")
@@ -1919,10 +1922,15 @@ def describe() -> str:
                 now = f" Now: unavailable ({exc})."
         where = f" [{setting.where.removeprefix('Settings › ')}]({setting.href})" if setting.href else ""
         lines.append(f"- {setting.id}: {setting.label}{where}.{now} Takes {setting.takes}.")
+    from row_bot.hosting import official_chatgpt_sign_in
+
+    official = (" chatgpt_siwc (OpenAI's official ChatGPT sign-in: chat on paid plans),"
+                if official_chatgpt_sign_in() else "")
     lines.append("- connect_provider: a card that opens a model provider in [Models](/settings/models), where the "
                  "person adds its key or signs in (never in the chat). Takes a provider id: openai, anthropic, "
-                 "google, xai, openrouter, codex (ChatGPT sign-in), claude_subscription (Claude plan), xai_oauth "
-                 "(Grok sign-in), ollama_cloud, requesty, minimax and others in Models.")
+                 f"google, xai, openrouter, codex (ChatGPT sign-in: every plan, chat and pictures),{official} "
+                 "claude_subscription (Claude plan), xai_oauth (Grok sign-in), ollama_cloud, requesty, minimax and "
+                 "others in Models.")
     lines.append(
         "Row-Bot never changes these, only shows where they are: approval levels (apart from making this chat "
         "stricter), keys and sign-ins, devices and "

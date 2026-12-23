@@ -194,13 +194,17 @@ def _provider_order(provider_id: str) -> list[str]:
         return [info.model_id for info in claude_subscription.list_claude_subscription_model_infos_for_status()]
     if provider_id == xai_oauth.XAI_OAUTH_PROVIDER_ID:
         return [info.model_id for info in xai_oauth.list_xai_oauth_model_infos_for_status()]
+    if provider_id == "chatgpt_siwc":
+        from row_bot.providers.chatgpt_siwc import list_chatgpt_siwc_model_infos_for_status
+
+        return [info.model_id for info in list_chatgpt_siwc_model_infos_for_status()]
     return []
 
 
 def suggested_model(provider_id: str) -> str | None:
     """The model a sign-in starts on, or None while the provider lists none ready.
 
-    A hosted first run (U3) goes from "Sign in with ChatGPT" or "Use my Claude plan"
+    A hosted first run (U3) goes from "Use my ChatGPT plan" or "Use my Claude plan"
     straight to a chat, so it doesn't ask which model: the provider's own first pick
     among its chat models that are ready now. The person changes it any time in the
     model picker; nothing is chosen until they sign in (decision 9).

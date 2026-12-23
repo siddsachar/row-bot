@@ -78,6 +78,9 @@ class Host:
     trial_note: str | None = None
     trial_resize: str | None = None
     plans_url: str | None = None
+    # OpenAI's official "Sign in with ChatGPT" (C1): its terms keep the tokens off managed hosting (§1) and send
+    # hosted apps to OpenAI's interest form, so a host offers it only once OpenAI agreed for that host.
+    official_chatgpt_sign_in: bool = False
 
     def to_public_dict(self) -> dict[str, str | bool | None]:
         return {
@@ -210,6 +213,17 @@ def hosted_by(environ: Mapping[str, str] | None = None) -> Host | None:
         return None
     pages = host.pages(env) if host.pages is not None else {}
     return replace(host, **pages) if pages else host
+
+
+def official_chatgpt_sign_in(environ: Mapping[str, str] | None = None) -> bool:
+    """Whether OpenAI's official ChatGPT sign-in is offered (C1): on the person's own computer or server, yes; with
+    ``ROW_BOT_HOSTED_BY`` set, only when that host's reviewed entry says so (none does yet). The Codex sign-in is
+    offered everywhere."""
+    env = os.environ if environ is None else environ
+    if not str(env.get(HOSTED_BY_ENV) or "").strip():
+        return True
+    host = hosted_by(env)
+    return bool(host is not None and host.official_chatgpt_sign_in)
 
 
 # "1 GB or less", in decimal GB or binary GiB: a trial's server (A4). Railway's trial is 1 GB.

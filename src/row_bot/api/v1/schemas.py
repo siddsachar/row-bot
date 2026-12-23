@@ -1920,8 +1920,8 @@ class DefaultModelReceipt(WireModel):
     selection: DefaultModelSnapshot
 
 
-SubscriptionProvider = Literal["codex", "xai_oauth"]
-SubscriptionOperation = Literal["start", "check", "submit", "cancel", "disconnect", "restore"]
+SubscriptionProvider = Literal["codex", "chatgpt_siwc", "xai_oauth"]
+SubscriptionOperation = Literal["start", "check", "submit", "cancel", "disconnect", "restore", "acknowledge"]
 
 
 class SubscriptionAccountSnapshot(WireModel):
@@ -1932,12 +1932,17 @@ class SubscriptionAccountSnapshot(WireModel):
     has_recovery: bool
     expires_at: str | None = Field(max_length=80)
     runtime_state: Literal["unknown"]
+    # What the official ChatGPT route (chatgpt_siwc) tells the person beside its sign-in (C1); None elsewhere.
+    # plan_notice: the one-time "You're using your ChatGPT plan", until acknowledged.
+    notice: Literal["plan_notice", "plan_usage_off", "not_eligible", "usage_limited",
+                    "sign_out_unconfirmed"] | None = None
 
 
 class SubscriptionAccountsSnapshot(WireModel):
     schema_version: Literal[1]
     revision: str = Field(pattern=r"^[0-9a-f]{64}$")
-    accounts: list[SubscriptionAccountSnapshot] = Field(min_length=2, max_length=2)
+    # ChatGPT's official route is left out on a managed host (C1): 2 there, 3 elsewhere.
+    accounts: list[SubscriptionAccountSnapshot] = Field(min_length=2, max_length=3)
 
 
 class SubscriptionFlowSnapshot(WireModel):
@@ -9873,6 +9878,7 @@ class Command(WireModel):
         "provider.subscription.cancel",
         "provider.subscription.disconnect",
         "provider.subscription.restore",
+        "provider.subscription.acknowledge",
         "provider.subscription.import_token",
         "provider.subscription.client_id.save",
         "provider.subscription.client_id.reset",
@@ -10062,6 +10068,7 @@ COMMAND_PAYLOADS = {
     "provider.subscription.cancel": SubscriptionActionPayload,
     "provider.subscription.disconnect": SubscriptionActionPayload,
     "provider.subscription.restore": SubscriptionActionPayload,
+    "provider.subscription.acknowledge": SubscriptionActionPayload,
     "provider.subscription.import_token": SubscriptionActionPayload,
     "provider.subscription.probe": SubscriptionProbePayload,
     "document.remove": DocumentRemovalPayload,
