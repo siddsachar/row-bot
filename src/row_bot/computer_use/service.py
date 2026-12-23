@@ -136,6 +136,16 @@ def _words_of(value: object) -> set[str]:
     return {word for word in re.findall(r"[a-z0-9]+", str(value or "").casefold()) if word}
 
 
+def _named(wanted: str, words: set[str], window: Window) -> int:
+    """How well an app's name or a title's words name *window*: 4 its app, 3 part of the app's name, 2 words of
+    its title, 1 part of its title, 0 not at all."""
+
+    names = (window.shown, window.app)
+    return (4 if wanted in {_key(name) for name in names}
+            else 3 if any(words <= _words_of(name) or wanted in _key(name) for name in names)
+            else 2 if words and words <= _words_of(window.title) else 1 if wanted in _key(window.title) else 0)
+
+
 def _stop_turn(thread_id: str) -> None:
     """Stop a chat's turn as the chat's own Stop does (the bar's Stop and Esc)."""
 
@@ -962,10 +972,7 @@ class ComputerUseService:
                                 fix="Call list_apps to see what's open.")
         best: tuple[tuple[int, bool, int], Window] | None = None
         for window in self.windows(session):
-            names, title = (window.shown, window.app), _words_of(window.title)
-            score = (4 if wanted in {_key(name) for name in names}
-                     else 3 if any(words <= _words_of(name) or wanted in _key(name) for name in names)
-                     else 2 if words and words <= title else 1 if wanted in _key(window.title) else 0)
+            score = _named(wanted, words, window)
             own = score > 2 and (not window.program or (wanted == _key(window.app) and not window.hosted))
             # An app with windows on several desktops of a Mac: the one the person sees.
             # Never another document than the one Row-Bot works in, though that one is on another desktop now.
@@ -1123,16 +1130,32 @@ class ComputerUseService:
 
     # ── Choosing a window ────────────────────────────────────────────────────
 
-    def use(self, app: str) -> Shot:
+    def use(self, app: str, *, found: Window | None = None) -> Shot:
         """Work in *app*'s window from now on (it asks first the first time in this chat)."""
 
         session = self._current()
-        window = self.find(app, session)
+        window = found or self.find(app, session)
         reason = policy.unusable_app(window.app, window.title, ours=window.pid not in self._other_instances())
         if reason:
             raise ComputerError(reason, code="not_allowed")
         self._allow(session, window.allowed_as, name=window.asked_as)
         return self._select(session, window)
+
+    def aim_in(self, app: str) -> None:
+        """An action that names *app*: the window it names, unless that is the window Row-Bot works in. That one
+        stays as it is, so the action aims at the picture the model saw (qwen names the app on every action, the
+        S7 trace of 23 Dec), without a second read of the window before each action."""
+
+        session = self._current()
+        current = session.window
+        if current is None or session.shot is None:
+            self.use(app)
+            return
+        if _named(_key(app), _words_of(app), current) >= 3:
+            return
+        window = self.find(app, session)
+        if (window.pid, window.window_id) != (current.pid, current.window_id):
+            self.use(app, found=window)
 
     def open_app(self, app: str) -> Shot:
         """Open *app* (or use its window when it's open already)."""
@@ -1183,9 +1206,13 @@ class ComputerUseService:
 
     def _select(self, session: _Session, window: Window) -> Shot:
         with self._lock:
+            # The same window again (a screenshot that names its app): the field clicked in it is still the field,
+            # so a password field still refuses the typing.
+            if session.window is None or (session.window.pid, session.window.window_id) != (window.pid,
+                                                                                           window.window_id):
+                session.words = ""
+                session.last_control = session.last_point = session.last_box = None
             session.window = window
-            session.words = ""
-            session.last_control = session.last_point = session.last_box = None
             self._revision += 1
         self._bar(session)
         self._show(session)
