@@ -1743,6 +1743,8 @@ class TaskSummary(WireModel):
     next_run: str | None = Field(default=None, max_length=80)
     # "failures": Row-Bot switched it off after failed runs in a row (D5).
     disabled_reason: Literal["", "failures"] = ""
+    # The project its runs land in (5.6 P7), by name; "" for none.
+    project_name: str = Field(default="", max_length=256)
 
 
 class TaskSummaryPage(WireModel):

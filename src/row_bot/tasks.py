@@ -1422,6 +1422,7 @@ def iter_task_summary_snapshot() -> Iterator[dict[str, Any]]:
             "THEN json_array_length(t.prompts) ELSE 0 END AS step_count, "
             "substr(t.schedule, 1, 256) AS schedule, substr(t.at, 1, 80) AS at, "
             "substr(t.last_run, 1, 80) AS last_run, t.persistent_thread_id, "
+            "COALESCE(t.chat_project_id, '') AS chat_project_id, "
             # The schedule's own zone: its next run is at its wall-clock time there (RM3).
             "substr(COALESCE(t.timezone, ''), 1, 64) AS timezone, "
             "substr(COALESCE(t.disabled_reason, ''), 1, 32) AS disabled_reason, "

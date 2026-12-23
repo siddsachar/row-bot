@@ -136,10 +136,14 @@ it('shows schedule, delivery and policy in the rail of a new workflow with manua
   expect(
     within(delivery).getByText(/Set up a channel in Settings › Apps/),
   ).toBeVisible();
-  // New workflows are saved with the block policy, so the note says so.
-  const policyNote = within(rail).getByText(/Change this after the first save/);
+  // New workflows start at the level new chats do (the server's new_level), so the note says so.
+  const policyNote = within(rail).getByText(
+    /Change these after the first save/,
+  );
   expect(policyNote).toBeVisible();
-  expect(policyNote).toHaveTextContent('block actions until you allow them');
+  expect(policyNote).toHaveTextContent(
+    'the approval level new chats start at: the last one you chose, Auto until you choose',
+  );
   expect(policyNote).not.toHaveTextContent(/ask before/i);
   expect(
     screen.queryByRole('button', { name: 'Change model and approvals' }),
