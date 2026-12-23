@@ -228,7 +228,7 @@ def question_card_text(item: dict[str, Any], step: int) -> str:
                  if option["description"])
     how = ("Tap the ones you want, then Done, or reply with your own answer." if question["multi_select"]
            else "Tap one, or reply with your own answer.")
-    lines.extend(["", f"_{how} Reply skip to skip._"])
+    lines.extend(["", f"_{how}_"])
     return "\n".join(lines)
 
 
