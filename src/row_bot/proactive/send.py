@@ -124,8 +124,12 @@ def ask(draft: dict[str, Any], moment: dict[str, Any] | None, *, now: float) -> 
 def _gmail(arguments: dict[str, Any], thread_id: str) -> str:
     from row_bot.tools.gmail_tool import send_reply
 
-    # A reply in its thread; the person's own yes on the card is the only confirmation.
-    return send_reply(arguments["to"], arguments["subject"], arguments["message"], thread_id)
+    from row_bot.proactive.sources import google_id
+
+    # A reply in its thread, from the account the thread is in; the person's own yes on the card is the only
+    # confirmation.
+    found, slot = google_id(thread_id)
+    return send_reply(arguments["to"], arguments["subject"], arguments["message"], found, slot=slot)
 
 
 def _outlook(arguments: dict[str, Any], thread_id: str) -> str:

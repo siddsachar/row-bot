@@ -42,6 +42,9 @@ LEGACY = {"google": ("gmail/token.json", "calendar/token.json"), "google_client"
 MAX_BYTES = 64 * 1024
 # One X account's sign-in: ``x:`` and its numeric user ID.
 X_ACCOUNT = re.compile(r"^x:[0-9]{1,20}$")
+# Another Google account's sign-in (EC-G4): ``google:`` and its Google subject. The default account's stays in
+# ``google``, as before several accounts, so one account (and an older Row-Bot) reads it as it always did.
+GOOGLE_ACCOUNT = re.compile(r"^google:[0-9A-Za-z_-]{1,128}$")
 # What Row-Bot's one Google sign-in asks for when the person chose no other products: Gmail's and Calendar's
 # scopes. The products and their scopes are ``google_mcp.PRODUCTS``; Google lets the person untick any of them.
 GOOGLE_SCOPES = ("https://www.googleapis.com/auth/gmail.readonly", "https://www.googleapis.com/auth/gmail.compose",
@@ -53,10 +56,13 @@ GOOGLE_ENDS = "row_bot_refresh_ends_at"
 # Who signed in ("you@gmail.com", from Google's id_token), kept beside the grant; absent for a sign-in from
 # before 5.6, which didn't ask Google for it.
 GOOGLE_ADDRESS = "row_bot_address"
+# Which Google account signed in (the id_token's ``sub``, Google's own lasting ID for it), kept beside the grant;
+# absent for a sign-in from before 5.6.
+GOOGLE_SUBJECT = "row_bot_subject"
 # What every Google sign-in asks for besides its products: who signed in, for Settings to name the account.
 GOOGLE_IDENTITY = ("openid", "email")
 _LOCK = threading.RLock()
-_GOOGLE_REFRESH = threading.Lock()  # One refresh at a time; others use the token it saved.
+_GOOGLE_REFRESH: dict[str, threading.Lock] = {}  # Slot -> one refresh at a time; others use the token it saved.
 _CHECKS: dict[str, tuple[str, bool]] = {}  # Account -> (digest of the sign-in checked, whether it passed).
 RETRY_SECONDS = 300
 _RETRY_AT: dict[str, float] = {}  # Account -> when a read may try the keychain copy again after it failed.
@@ -67,7 +73,12 @@ class AccountTokenError(RuntimeError):
 
 
 def _known(name: str) -> bool:
-    return name in LEGACY or bool(X_ACCOUNT.fullmatch(name))
+    return name in LEGACY or bool(X_ACCOUNT.fullmatch(name)) or bool(GOOGLE_ACCOUNT.fullmatch(name))
+
+
+def is_google(name: str) -> bool:
+    """Whether a slot holds a Google account's sign-in (the default's ``google``, or another's)."""
+    return name == "google" or bool(GOOGLE_ACCOUNT.fullmatch(name))
 
 
 def _legacy(name: str) -> list[Path]:
@@ -306,35 +317,46 @@ def _granted(value: dict) -> list[str]:
     return google_mcp.granted_products(listed) if listed else list(google_mcp.DEFAULT_PRODUCTS)
 
 
-def google_granted() -> set[str]:
-    """The Google products (their tool groups: ``gmail``, ``calendar``, ``google_drive``…) the saved sign-in
-    allows; empty when there is none."""
-    info = read("google")
+def google_granted(slot: str = "google") -> set[str]:
+    """The Google products (their tool groups: ``gmail``, ``calendar``, ``google_drive``…) a saved Google sign-in
+    allows (the default account's unless ``slot`` names another); empty when there is none."""
+    info = read(slot)
     return set(_granted(info)) if info is not None else set()
 
 
-def google_address() -> str:
-    """Who the saved Google sign-in is ("you@gmail.com"), or "" when there is none or it didn't say."""
-    return str((read("google") or {}).get(GOOGLE_ADDRESS) or "")
+def google_address(slot: str = "google") -> str:
+    """Who a saved Google sign-in is ("you@gmail.com"), or "" when there is none or it didn't say."""
+    return str((read(slot) or {}).get(GOOGLE_ADDRESS) or "")
 
 
-def id_token_email(id_token: object) -> str:
-    """The verified email in an id_token Google's token endpoint just returned over TLS (shown, never trusted
-    for access), or ""."""
+def _id_token_claims(id_token: object) -> dict:
     import base64
 
     try:
         part = str(id_token).split(".")[1]
         claims = json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)))
     except (IndexError, ValueError, TypeError):
-        return ""
-    email = claims.get("email") if isinstance(claims, dict) and claims.get("email_verified") is True else None
+        return {}
+    return claims if isinstance(claims, dict) else {}
+
+
+def id_token_email(id_token: object) -> str:
+    """The verified email in an id_token Google's token endpoint just returned over TLS (shown, never trusted
+    for access), or ""."""
+    claims = _id_token_claims(id_token)
+    email = claims.get("email") if claims.get("email_verified") is True else None
     return email[:256] if isinstance(email, str) and "@" in email else ""
 
 
-def google_sign_in_ends_at() -> str | None:
-    """When Google said the saved sign-in ends (ISO, UTC), or None when it said nothing."""
-    info = read("google") or {}
+def id_token_subject(id_token: object) -> str:
+    """Which Google account an id_token from Google's token endpoint is (its ``sub``), or "" when it doesn't say."""
+    subject = _id_token_claims(id_token).get("sub")
+    return subject if isinstance(subject, str) and GOOGLE_ACCOUNT.fullmatch(f"google:{subject}") else ""
+
+
+def google_sign_in_ends_at(slot: str = "google") -> str | None:
+    """When Google said a saved sign-in ends (ISO, UTC), or None when it said nothing."""
+    info = read(slot) or {}
     moment = _moment(info.get(GOOGLE_ENDS))
     return moment.isoformat().replace("+00:00", "Z") if moment else None
 
@@ -350,9 +372,9 @@ def state(name: str) -> str:
     if text is None:
         return "not_authenticated"
     value = _parse(text) or {}
-    if name == "google" and not _granted(value):
+    if is_google(name) and not _granted(value):
         return "invalid"  # No Google product's access: it needs signing in again.
-    ends = _moment(value.get(GOOGLE_ENDS)) if name == "google" else None
+    ends = _moment(value.get(GOOGLE_ENDS)) if is_google(name) else None
     if ends is not None and ends <= datetime.now(timezone.utc):
         return "expired"  # Google said when it ends this sign-in (a client in Testing), and that has passed.
     if checked is not None and checked[0] == hashlib.sha256(text.encode("utf-8")).hexdigest():
@@ -408,21 +430,24 @@ def google_client(own_file: str | None = None) -> dict | None:
     return _parse(_file_text(path))
 
 
-def google_credentials() -> Any:
-    """Google's saved sign-in as credentials for Gmail and Calendar, refreshed (once, whoever asks) when its
-    access has run out; the refreshed token goes back to the keychain only."""
+def google_credentials(slot: str = "google") -> Any:
+    """A saved Google sign-in (the default account's unless ``slot`` names another) as credentials for Google's
+    servers, refreshed (once, whoever asks) when its access has run out; the refreshed token goes back to the
+    keychain only."""
     from google.auth.transport.requests import Request
     from google.oauth2.credentials import Credentials
 
-    info = read("google")
+    info = read(slot)
     if info is None:
         raise AccountTokenError("not_signed_in")
-    # The token's own scopes (Gmail and Calendar together): a refresh never narrows what the other one needs.
+    # The token's own scopes (every product together): a refresh never narrows what another one needs.
     credentials = Credentials.from_authorized_user_info(info)
     if credentials.valid:
         return credentials
-    with _GOOGLE_REFRESH:
-        info = read("google")  # Another request may have refreshed it while this one waited.
+    with _LOCK:
+        lock = _GOOGLE_REFRESH.setdefault(slot, threading.Lock())
+    with lock:
+        info = read(slot)  # Another request may have refreshed it while this one waited.
         if info is None:
             raise AccountTokenError("not_signed_in")
         credentials = Credentials.from_authorized_user_info(info)
@@ -434,25 +459,25 @@ def google_credentials() -> Any:
         if not credentials.valid:
             raise RuntimeError("Refreshing the Google sign-in did not produce valid credentials")
         refreshed = json.loads(credentials.to_json())
-        for kept in (GOOGLE_ENDS, GOOGLE_ADDRESS):  # A refresh changes neither when it ends nor who it is.
+        for kept in (GOOGLE_ENDS, GOOGLE_ADDRESS, GOOGLE_SUBJECT):  # A refresh changes neither when it ends nor who.
             if kept in info:
                 refreshed[kept] = info[kept]
         try:
-            write("google", refreshed)
+            write(slot, refreshed)
         except AccountTokenError:
             logger.warning("The refreshed Google sign-in could not be saved; it is used for this request only")
         return credentials
 
 
-def check_google() -> tuple[str, str]:
-    """Probe Google's saved sign-in, refreshing it if its access has run out; the verdict is remembered."""
-    result = _probe_google()
-    record_check("google", result[0])
+def check_google(slot: str = "google") -> tuple[str, str]:
+    """Probe a saved Google sign-in, refreshing it if its access has run out; the verdict is remembered."""
+    result = _probe_google(slot)
+    record_check(slot, result[0])
     return result
 
 
-def _probe_google() -> tuple[str, str]:
-    info = read("google")
+def _probe_google(slot: str) -> tuple[str, str]:
+    info = read(slot)
     if info is None:
         return ("missing", "No saved Google sign-in")
     try:
@@ -466,7 +491,7 @@ def _probe_google() -> tuple[str, str]:
         from row_bot.docs_capture import is_docs_real_data_capture
         if is_docs_real_data_capture():
             return ("expired", "Token refresh suppressed during authorized capture")
-        google_credentials()
+        google_credentials(slot)
         return ("refreshed", "Token refreshed successfully")
     except Exception as exc:
         error = str(exc).lower()

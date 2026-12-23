@@ -210,6 +210,30 @@ def test_google_calendar_reads_every_calendar_and_a_gone_event_is_none(google):
     assert source.event("primary|gone") is None
 
 
+def test_with_several_google_accounts_the_watchers_read_each_and_name_it(tmp_path, monkeypatch):
+    """EC-G4: every connected account's mail and calendar is read with its own sign-in; what is found keeps its
+    account, so a later look (and a reply) goes to the same one, and a moment names it."""
+    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path))
+    google = FakeGoogleWorkspace().install(monkeypatch, accounts=("me@gmail.com", "work@company.com"))
+    sent_at = at("2026-11-12 09:00")
+    google.add_message("t-theirs", sender="Ana <ana@example.com>", subject="The deck", date=_iso(sent_at))
+    google.add_event({"id": "a", "summary": "Pitch", "start": {"dateTime": _iso(at("2026-11-16 14:00"))},
+                      "end": {"dateTime": _iso(at("2026-11-16 15:00"))}})
+    mail, calendar = GmailSource(), GoogleCalendarSource()
+
+    found = mail.waiting_on_me(at("2026-11-06 09:00"), at("2026-11-13 09:00"))
+    assert [(thread.thread_id, thread.account) for thread in found] == [
+        ("t-theirs", "me@gmail.com"), ("t-theirs|g:101", "work@company.com")]
+    google.slots.clear()
+    assert mail.still_last("t-theirs|g:101", google.threads["t-theirs"][-1]["id"]) is True
+    assert set(google.slots) == {"google:101"}
+
+    events = calendar.events(at("2026-11-16 00:00"), at("2026-11-17 00:00"))
+    assert [(event.id, event.account) for event in events] == [
+        ("primary|a", "me@gmail.com"), ("primary|a|g:101", "work@company.com")]
+    assert calendar.event("primary|a|g:101").account == "work@company.com"
+
+
 @pytest.mark.parametrize("value", ["2026-11-16T10:00:00.0000000", "2026-11-16T10:00:00Z", "2026-11-16T11:00:00+01:00"])
 def test_times_from_google_and_graph_read_the_same(value):
     assert _parse_time(value) == _parse_time("2026-11-16T10:00:00+00:00")

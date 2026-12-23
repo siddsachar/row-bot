@@ -787,3 +787,133 @@ it('says when Google ended a Testing client’s sign-in, and opens the guide (G1
     screen.getByRole('button', { name: 'Disconnect Google' }),
   ).toBeVisible();
 });
+
+const signedInToGoogle: Accounts = {
+  ...accounts,
+  gmail: { ...accounts.gmail, authentication_state: 'connected' },
+  calendar: { ...accounts.calendar, authentication_state: 'connected' },
+};
+const googleAccount = (
+  id: string,
+  address: string,
+  isDefault: boolean,
+): NonNullable<AccountAuthSnapshot['google_accounts']>[number] => ({
+  id,
+  address,
+  default: isDefault,
+  state: 'connected',
+  products: ['gmail', 'calendar'],
+});
+
+it('with one Google account the row reads as before, with one way to add another (EC-G4)', async () => {
+  const { controller } = page(signedInToGoogle, (controller) =>
+    controller.accountAuth.mockImplementation(async (account) =>
+      auth(account, {
+        state: 'connected',
+        token_files: 1,
+        address: 'me@gmail.com',
+        google_accounts: [googleAccount('111', 'me@gmail.com', true)],
+      }),
+    ),
+  );
+  const add = await screen.findByRole('button', {
+    name: 'Add another Google account',
+  });
+  expect(screen.queryByRole('list', { name: 'Google accounts' })).toBeNull();
+  expect(
+    screen.getByRole('button', { name: 'Disconnect Google' }),
+  ).toBeVisible();
+
+  fireEvent.click(add);
+  await waitFor(() =>
+    expect(controller.accountAuthCommand).toHaveBeenCalledWith(
+      'google',
+      expect.objectContaining({ action: 'start', add_account: true }),
+    ),
+  );
+});
+
+it('lists several Google accounts, makes one the default and removes one, keeping the others (EC-G4)', async () => {
+  const two = (account: 'google' | 'x') =>
+    auth(account, {
+      state: 'connected',
+      token_files: 2,
+      address: 'me@gmail.com',
+      google_accounts: [
+        googleAccount('111', 'me@gmail.com', true),
+        googleAccount('222', 'work@company.com', false),
+        {
+          ...googleAccount('333', 'club@example.org', false),
+          state: 'expired',
+        },
+      ],
+    });
+  const { controller } = page(signedInToGoogle, (controller) => {
+    controller.accountAuth.mockImplementation(async (account) => two(account));
+    controller.accountAuthCommand.mockImplementation(
+      async (account, command) => ({
+        schema_version: 1,
+        command_id: command.command_id,
+        account,
+        action: command.action,
+        phase: 'completed',
+        message: 'Synthetic account result',
+        snapshot: two(account),
+      }),
+    );
+  });
+  const list = await screen.findByRole('list', { name: 'Google accounts' });
+  expect(within(list).getByText('me@gmail.com')).toBeVisible();
+  expect(within(list).getByText('Default · Gmail, Calendar')).toBeVisible();
+  expect(within(list).getAllByText('Gmail, Calendar')).toHaveLength(2);
+  // The header says Connected; a row says its state only when it needs something.
+  expect(within(list).queryByText('Connected')).toBeNull();
+  expect(within(list).getAllByText('Needs reconnecting')).toHaveLength(1);
+  // Each account is removed from its own row: no Disconnect for all of Google.
+  expect(
+    screen.queryByRole('button', { name: 'Disconnect Google' }),
+  ).toBeNull();
+  expect(
+    screen.queryByRole('button', { name: /^Make me@gmail.com the default/ }),
+  ).toBeNull();
+
+  fireEvent.click(
+    screen.getByRole('button', { name: /^Make work@company.com the default/ }),
+  );
+  await waitFor(() =>
+    expect(controller.accountAuthCommand).toHaveBeenCalledWith(
+      'google',
+      expect.objectContaining({
+        action: 'make_default',
+        google_account: '222',
+      }),
+    ),
+  );
+
+  fireEvent.click(
+    await screen.findByRole('button', { name: 'Remove work@company.com' }),
+  );
+  const confirm = await screen.findByRole('alertdialog');
+  expect(confirm).toHaveTextContent('your other Google accounts stay');
+  // Its memories go with it unless the person keeps them.
+  expect(
+    within(confirm).getByRole('checkbox', {
+      name: 'Also delete memories saved from work@company.com',
+    }),
+  ).toBeChecked();
+  fireEvent.click(
+    within(confirm).getByRole('button', { name: 'Remove work@company.com' }),
+  );
+  await waitFor(() =>
+    expect(controller.accountAuthCommand).toHaveBeenLastCalledWith(
+      'google',
+      expect.objectContaining({
+        action: 'disconnect',
+        google_account: '222',
+      }),
+    ),
+  );
+  expect(
+    controller.accountAuthCommand.mock.calls.at(-1)?.[1],
+  ).not.toHaveProperty('keep_memories');
+});

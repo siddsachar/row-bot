@@ -1,6 +1,6 @@
 ---
 title: "Accounts And Authorisation"
-description: "Connect your GitHub, Google, Outlook and X accounts as apps, set Google up with Google's Quick setup, sign in to Outlook with Row-Bot's app, use several X accounts, and keep scopes, tokens and data flow understandable."
+description: "Connect your GitHub, Google, Outlook and X accounts as apps, set Google up with Google's Quick setup, sign in to Outlook with Row-Bot's app, use several Google or X accounts, and keep scopes, tokens and data flow understandable."
 ---
 
 # Accounts And Authorisation
@@ -54,6 +54,16 @@ When Google's own server wants a step confirmed (sending, sharing, deleting), yo
 Google lets you untick any product when you sign in. Row-Bot then uses only what you allowed: a product left out reads **Off**, with **Turn on**, which opens Google's page to allow it, keeping everything you use. If Google says a product's server is off in your project, its row says so, with **Turn on** for Google's page that turns it on; then choose **Check**.
 
 Google doesn't ask to confirm every step itself: it confirms deleting an event, for example, but not sending an email. Under Hands-off, a step Google doesn't confirm runs without a card, like any other action.
+
+### Several Google Accounts
+
+Under the Google row, **Add another account** opens Google's account chooser: pick the account to add and allow it. The first account is the **default**, and with two or more, **Settings › Apps › Google** lists each account with its status and the products it allows.
+
+- A chat that doesn't say which account to use uses the default, for reading and for sending or changing anything. Name another ("send it from my work account") and Row-Bot uses that one.
+- To read from every account at once, say so ("what's on all my calendars today"): each account's results are labelled with its address. Sending or changing something always uses one account.
+- With several accounts, every approval card names the account, such as **From: work@company.com**, and Proactive's follow-ups and meeting notes name the account they come from.
+- The star on an account's row makes it the default. **Remove** on its row removes only that account. What Row-Bot kept of Google's mail, events, files and tasks is cleared, because Google gives it again when asked. So are the memories Row-Bot saved from that account's data, including any it also knew from another of your accounts, unless you untick **Also delete memories saved from** it. Removing the last account works like **Disconnect**.
+- With one account, nothing changes: the row, the tools and the cards read as before. The default account's sign-in stays where an earlier Row-Bot looks for it, so going back to 5.5 keeps Google working with that account.
 
 ### Reconnect Google After Updating To 5.6
 

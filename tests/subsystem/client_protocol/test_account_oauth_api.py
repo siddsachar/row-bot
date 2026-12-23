@@ -954,3 +954,81 @@ def test_signing_in_again_keeps_the_access_switches_as_they_were(tmp_path, monke
     receipt = owner.execute_account_auth(**_command(owner.read_account_auth(account="google"), "start"))
     assert receipt["phase"] == "completed"
     assert _access(registry) == (True, False)
+
+
+# EC-G4: several Google accounts. The default stays where one Google sign-in always was; another is added only
+# through "Add another account", which shows Google's account chooser.
+
+
+def _google_account(subject, address, access):
+    return {"token": access, "refresh_token": f"refresh-{subject}", "client_id": "fixture-client",
+            "client_secret": "fixture-secret", "token_uri": "https://oauth2.googleapis.com/token",
+            "scopes": list(account_tokens.GOOGLE_SCOPES), account_tokens.GOOGLE_ADDRESS: address,
+            account_tokens.GOOGLE_SUBJECT: subject}
+
+
+def test_another_google_account_is_added_through_googles_account_chooser(tmp_path, monkeypatch, keychain):
+    import httpx
+
+    def grant(request):
+        answer = _google_grant(request).json()
+        answer["id_token"] = _id_token(sub="222", email="work@company.com", email_verified=True)
+        return httpx.Response(200, json=answer)
+
+    _web_client_ready(tmp_path, monkeypatch, token=_google_account("111", "me@gmail.com", "access-111"))
+    _provider(monkeypatch, grant)
+    phone, browser, _ = _phone()
+    with phone, browser:
+        _, headers = bootstrap(phone)
+        snapshot = phone.get("/api/v1/accounts/google/auth", headers=headers).json()
+        command_id = str(uuid4())
+        receipt = phone.post("/api/v1/accounts/google/auth/commands", headers={**headers, "idempotency-key": command_id},
+                             json={"command_id": command_id, "account": "google", "action": "start",
+                                   "add_account": True, "expected_revision": snapshot["revision"]}).json()
+        page = _query(receipt["authorization_url"])
+        browser.get("/api/v1/accounts/google/auth/callback", params={"state": page["state"], "code": "fixture-code"})
+        finished = phone.get(f"/api/v1/accounts/google/auth/commands/{command_id}", headers=headers).json()
+
+    assert [row["address"] for row in snapshot["google_accounts"]] == ["me@gmail.com"]
+    assert page["prompt"] == "select_account consent"  # Google asks which account, never takes the browser's own.
+    assert (finished["phase"], finished["message"]) == ("completed", "Added work@company.com.")
+    assert [(row["address"], row["default"], row["state"]) for row in finished["snapshot"]["google_accounts"]] == [
+        ("me@gmail.com", True, "saved_unchecked"), ("work@company.com", False, "connected")]
+    assert account_tokens.read("google")["token"] == "access-111"  # The default's sign-in is untouched.
+    assert account_tokens.read("google:222")["token"] == "fixture-access"
+    assert "access" not in json.dumps(finished["snapshot"]["google_accounts"])
+
+
+def test_the_default_google_account_changes_and_removing_one_keeps_the_others(tmp_path, monkeypatch, keychain):
+    from row_bot import google_accounts, google_content
+
+    asked: list[tuple[bool, str | None]] = []
+    monkeypatch.setattr(google_content, "forget_google_data", lambda *, memories=True, account=None: asked.append(
+        (memories, account)) or {"kept_results": 0, "activity_rows": 0, "learning_chats": 0, "memories": 3})
+    _google_ready(tmp_path, monkeypatch, token=_google_account("111", "me@gmail.com", "access-111"))
+    google_accounts.save(_google_account("222", "work@company.com", "access-222"), add=True)
+
+    with pytest.raises(Exception, match="invalid_account_command"):  # Only Google's own actions name an account.
+        owner.execute_account_auth(**_command(owner.read_account_auth(account="google"), "start", google_account="222"))
+    with pytest.raises(Exception, match="account_changed"):  # The default is already the default.
+        owner.execute_account_auth(**_command(owner.read_account_auth(account="google"), "make_default",
+                                              google_account="111"))
+
+    made = owner.execute_account_auth(**_command(owner.read_account_auth(account="google"), "make_default",
+                                                 google_account="222"))
+    assert made["message"] == "work@company.com is now your default Google account."
+    assert [(row["address"], row["default"]) for row in made["snapshot"]["google_accounts"]] == [
+        ("work@company.com", True), ("me@gmail.com", False)]
+    assert account_tokens.read("google")["token"] == "access-222"  # Where an older Row-Bot reads it.
+
+    removed = owner.execute_account_auth(**_command(made["snapshot"], "disconnect", confirmed=True,
+                                                    google_account="111"))
+    assert removed["message"].startswith("me@gmail.com was removed from")
+    assert removed["message"].endswith(" 3 memories from it deleted.")
+    assert [row["address"] for row in removed["snapshot"]["google_accounts"]] == ["work@company.com"]
+    assert asked == [(True, "111")]  # What was kept of Google's goes, and the memories from that account.
+
+    # The last account is the whole of Google, as before: its memories go unless the person keeps them.
+    owner.execute_account_auth(**_command(removed["snapshot"], "disconnect", confirmed=True, keep_memories=True))
+    assert asked == [(True, "111"), (False, None)]
+    assert google_accounts.listed() == [] and account_tokens.read("google") is None

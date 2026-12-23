@@ -103,6 +103,11 @@ def _when_words(due: float, now: float) -> str:
     return moment.strftime("%A")
 
 
+def _in(thread: Any) -> str:
+    """" (work@company.com)": the Google account a thread is in, while several are connected."""
+    return f" ({thread.account})" if getattr(thread, "account", "") else ""
+
+
 class MailWatcher(Watcher):
     name = "mail"
     source = "mail"
@@ -126,7 +131,7 @@ class MailWatcher(Watcher):
                 waited = int((now - thread.at) // 86400)
                 found.append(Candidate(
                     kind="follow_up", key=f"follow_up:{source.name}:{thread.thread_id}",
-                    title=f"No reply from {thread.other} about “{thread.subject}”",
+                    title=f"No reply from {thread.other} about “{thread.subject}”" + _in(thread),
                     summary=f"The person wrote to {thread.other} {waited} days ago and has had no reply.",
                     evidence=(Evidence("thread", thread.thread_id, thread.subject, source.name,
                                        seen=thread.last_message_id),),
@@ -136,7 +141,7 @@ class MailWatcher(Watcher):
                 waited = int((now - thread.at) // 86400)
                 found.append(Candidate(
                     kind="follow_up", key=f"waiting:{source.name}:{thread.thread_id}",
-                    title=f"{thread.other} is waiting on your reply about “{thread.subject}”",
+                    title=f"{thread.other} is waiting on your reply about “{thread.subject}”" + _in(thread),
                     summary=f"{thread.other} wrote {waited} days ago; the person hasn't replied.",
                     evidence=(Evidence("thread", thread.thread_id, thread.subject, source.name,
                                        seen=thread.last_message_id),),

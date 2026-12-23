@@ -91,6 +91,49 @@ def test_a_memory_from_google_the_person_states_too_is_theirs_and_stays(chat):
     assert _source(from_mail) == "live"
 
 
+def test_removing_one_of_several_google_accounts_deletes_only_the_memories_from_it(chat):
+    """EC-G4: a chat notes whose Google data came into it, its memories say so, and removing an account deletes the
+    memories from it (and from chats that mixed it with another) while the other account's and the person's stay."""
+    from row_bot import google_content, threads
+
+    _stack, save = chat
+    for chat_id, accounts in {"work": ("222",), "home": ("111",), "both": ("111", "222")}.items():
+        threads.create_thread(chat_id, thread_id=chat_id, seed_default_skills=False)
+        for account in accounts:
+            threads.mark_google_content(chat_id, account=account)
+    work = save("Budget", "The Q1 budget review is on Friday.", chat_id="work")
+    home = save("Lunch", "Sunday lunch is at Mum's.", chat_id="home")
+    both = save("Offsite", "The offsite clashes with Sunday lunch.", chat_id="both")
+    unknown = save("Amy's flight", "Amy's flight lands at 9.")  # marked before accounts were noted
+    mine = save("Dentist", "The user's dentist is Dr Lee.", said="Remember my dentist is Dr Lee.", chat_id="work")
+    assert [_source(item) for item in (work, home, both, unknown, mine)] == [
+        "google:222", "google:111", "google:111,222", "google", "live"]
+
+    assert google_content.forget_google_data(account="222")["memories"] == 2
+
+    assert _source(work) is None and _source(both) is None
+    assert [_source(item) for item in (home, unknown, mine)] == ["google:111", "google", "live"]
+    # The last account going takes every memory from Google, tagged or not.
+    assert google_content.forget_google_data()["memories"] == 2
+    assert _source(home) is None and _source(unknown) is None and _source(mine) == "live"
+
+
+def test_a_memory_known_from_two_google_accounts_holds_both_and_goes_with_either(chat):
+    from row_bot import google_content, knowledge_graph, memory_reconcile, threads
+
+    _stack, save = chat
+    threads.create_thread("work", thread_id="work", seed_default_skills=False)
+    threads.mark_google_content("work", account="222")
+    from_work = save("Offsite", "The offsite is in March.", chat_id="work")
+    told = memory_reconcile.NewMemory("fact", "Offsite", "The offsite is in March, in Lisbon.", source="google:111")
+
+    memory_reconcile.apply([("update", told, knowledge_graph.get_entity(from_work), told.content)], actor="manual")
+
+    assert _source(from_work) == "google:111,222"
+    google_content.forget_google_data(account="111")
+    assert _source(from_work) is None
+
+
 def test_memory_reads_no_answer_after_googles_data_came_into_the_chat(chat, monkeypatch):
     from row_bot import memory_extraction, threads
 
