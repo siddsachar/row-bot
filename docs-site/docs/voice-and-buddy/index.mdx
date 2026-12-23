@@ -67,6 +67,8 @@ While it listens, the navigation shows **Listening for "Hey Row-Bot"**. Click it
 
 Give a workflow or a skill a phrase in its editor, under **Say to run** (up to three, separated by commas), and say the phrase on its own in Row-Bot Voice to use it. A workflow's phrase starts it as **Run now** does: Row-Bot says "Starting Morning brief.", and the results go where the workflow's results always go. If the run stops for your OK, Row-Bot says so once ("Morning brief is waiting for your OK.") and you can answer it by voice as any approval, or on its card. A phrase never skips an approval. A skill's phrase uses that skill for the request, as `/skill` does when you type. Said inside a longer sentence, or while Row-Bot is speaking, a phrase is just part of what you said.
 
+Two or three distinct words work best. Row-Bot matches the words exactly, except that a plural on the last word still counts ("morning briefs" runs "morning brief"). With Whisper as Talk's speech engine, your phrases are also given to Whisper on this computer while Talk is on, so it writes them down right; they go nowhere else.
+
 Settings › Voice › **Say to run** lists every phrase, what it runs, and why one does nothing: two items share it, the skill is off, or Talk keeps the words for End voice, yes or no, or Stop and Status. Phrases are for Row-Bot Voice only: Live voice answers before Row-Bot hears you. Only you set phrases; Row-Bot's own tools and a skill's files cannot.
 
 ## Choosing A Mode

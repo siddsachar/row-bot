@@ -52,8 +52,8 @@ export default function SayToRunField({
           tooMany
             ? `Up to ${MAX_PHRASES} phrases.`
             : kind === 'workflow'
-              ? 'Say it on its own in Talk to start this workflow. Separate phrases with commas.'
-              : 'Say it on its own in Talk to use this skill. Separate phrases with commas.'
+              ? 'Say it on its own in Talk to start this workflow. Two or three distinct words work best; separate phrases with commas.'
+              : 'Say it on its own in Talk to use this skill. Two or three distinct words work best; separate phrases with commas.'
         }
       >
         <Input
