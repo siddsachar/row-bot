@@ -45,7 +45,7 @@ esac
 # writes nothing for it.
 terminal_command=""
 case "${1:-}" in
-    run | access | plugins | --help | -h | --version | --compact-chats | --restore-data | --restore-data=*)
+    run | access | plugins | --help | -h | --version | --compact-chats | --restore-data | --restore-data=* | --quit)
         terminal_command=1 ;;
 esac
 [ -n "$terminal_command" ] || mkdir -p "$DATA_DIR"

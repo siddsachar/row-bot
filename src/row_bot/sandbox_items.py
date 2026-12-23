@@ -224,6 +224,8 @@ def _bring_workflow(client: SandboxClient, sandbox_id: str, name: str) -> str:
     if snapshot is None:
         raise SandboxItemError(f'There\'s no workflow "{name}" here.')
     fields = _workflow_fields(snapshot.fields)
+    # Projects are each Row-Bot's own (5.6 P7): the sandbox's copy stays in whichever it is in there.
+    fields.pop("chat_project_id", None)
     title = fields["name"]
     _no_keys("workflow", title, fields["prompts"], fields["description"], fields["notify_label"], verb="brought")
     there = _sandbox_workflow_id(client, title)
@@ -233,6 +235,8 @@ def _bring_workflow(client: SandboxClient, sandbox_id: str, name: str) -> str:
                          _compared(_workflow_fields(current["fields"]), _WORKFLOW_FIELDS),
                          _compared(fields, _WORKFLOW_FIELDS))
         fields.update(enabled=current["fields"]["enabled"], channels=current["fields"]["channels"])
+        if "chat_project_id" in current["fields"]:
+            fields["chat_project_id"] = current["fields"]["chat_project_id"]
         client.command("/api/v1/tasks/commands", "task.update",
                        {"task_id": there, "task_revision": current["revision"], "fields": fields})
     else:
@@ -259,7 +263,8 @@ def _keep_workflow(client: SandboxClient, sandbox_id: str, name: str) -> Keep:
     before = _workflow_fields(here.fields) if here else None
     timed = bool(there.get("schedule") or there.get("at"))
     # Whether it runs, and where it delivers, stay as they are here: a new one with a schedule arrives off.
-    there.update(enabled=before["enabled"] if before else not timed, channels=before["channels"] if before else None)
+    there.update(enabled=before["enabled"] if before else not timed, channels=before["channels"] if before else None,
+                 chat_project_id=before["chat_project_id"] if before else "")
     notes = _changed_since(sandbox_id, "workflow", there["name"], _compared(before, _WORKFLOW_FIELDS)
                            if before else None)
     if before is None and timed:

@@ -82,8 +82,9 @@ Useful secret-free checks are:
 ```bash
 docker compose -f compose.yaml exec row-bot row-bot access list
 docker compose -f compose.yaml exec row-bot row-bot access doctor --host 127.0.0.1
-docker compose -f compose.yaml logs --tail 200 row-bot
 ```
+
+The logs help too (`docker compose -f compose.yaml logs --tail 200 row-bot`), but they aren't secret-free until someone owns the server: until then, every start prints the one-time setup code, and a sign-in link with it when `ROW_BOT_PUBLIC_URL` is set. Whoever enters that code becomes the owner, so keep the logs to yourself until you've signed in.
 
 Do not paste invitation URLs, cookies, provider credentials, or unredacted logs into issues or chat.
 

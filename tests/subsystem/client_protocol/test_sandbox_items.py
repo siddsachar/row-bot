@@ -351,6 +351,32 @@ def test_keep_says_when_it_changed_here_since_it_was_brought_and_a_new_scheduled
     assert get_task_editor(stock["id"]).fields.enabled is False
 
 
+def test_a_workflows_project_stays_each_row_bots_own(service, library, monkeypatch):  # noqa: F811
+    """5.6 P7: projects aren't shared with a sandbox; bring leaves the project out, keep leaves this one's."""
+    from row_bot import chat_projects
+    from row_bot.application.task_controls import create_saved_task, get_task_editor
+
+    writing = chat_projects.create_project("Writing")
+    create_saved_task(replace(_host_workflow().fields, channels=None, chat_project_id=writing["id"]),
+                      stable_task_id="host-email", validate=lambda: None)
+    there = {**vars(get_task_editor("host-email").fields), "prompts": ["Read the new orders."],
+             "chat_project_id": "a-project-of-the-sandbox", "channels": None}
+    sandbox_items.write(_keep(_workflow_box(there), "workflow:Email replies"))
+    kept = get_task_editor("host-email").fields
+    assert kept.prompts == ("Read the new orders.",) and kept.chat_project_id == writing["id"]
+
+    sent: list[dict] = []
+
+    class _Empty(_Box):
+        def command(self, _path: str, _kind: str, payload: dict) -> dict:
+            sent.append(payload)
+            return {}
+
+    monkeypatch.setattr(sandbox_items, "_host_workflow", lambda name: get_task_editor("host-email"))
+    sandbox_items.bring(BOX, ["workflow:Email replies"], lambda _id, act: act(_Empty({"/api/v1/tasks?": {"items": []}})))
+    assert sent and "chat_project_id" not in sent[0]["fields"]
+
+
 def test_keep_brings_a_new_skill_and_an_agents_instructions_never_its_level_or_what_it_can_do(
         service, library):  # noqa: F811
     from row_bot import agent_profiles, skills
