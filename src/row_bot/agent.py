@@ -2717,15 +2717,44 @@ def _duplicate_references(
 _COMPUTER_RECEIPT_CHARS = 300
 
 
-def _older_computer_results(views: list[_ToolResultView], policy: Any, boundary: int) -> frozenset[int]:
-    """The positions of the computer results to send as receipts: every one since *boundary* but the newest."""
+def _on_local_model(policy: Any) -> bool:
     from row_bot.local_runtime import is_local_runtime_provider
 
     provider = str(getattr(policy, "provider_id", "") or _active_provider_id() or "")
-    if provider != "ollama" and not is_local_runtime_provider(provider):
+    return provider == "ollama" or is_local_runtime_provider(provider)
+
+
+def _older_computer_results(views: list[_ToolResultView], policy: Any, boundary: int) -> frozenset[int]:
+    """The positions of the computer results to send as receipts: every one since *boundary* but the newest."""
+    if not _on_local_model(policy):
         return frozenset()
     computer = [view.position for view in views if view.name == "computer" and view.position >= boundary]
     return frozenset(computer[:-1])
+
+
+# A product page read on a local model (5.6 F2): in a later turn it is sent as its product facts, the page's text
+# left out. Three or four product pages filled a qwen chat to 86% by its third turn. The facts and the product's id
+# (its card) stay, and the turn that read it saw the whole page.
+_PRODUCT_READ = re.compile(r"\ASOURCE_URL: [^\n]*\n\nPRODUCT prod-[0-9a-f]{10}\n(?:[^\n]+\n)*?images: \d+\n")
+
+
+def _older_product_reads(views: list[_ToolResultView], policy: Any, boundary: int,
+                         newest_person: int) -> frozenset[int]:
+    """The positions of the product reads to send as their facts: those read before the newest person turn."""
+    if not _on_local_model(policy):
+        return frozenset()
+    return frozenset(view.position for view in views if view.name == "read_url"
+                     and boundary <= view.position < newest_person and _PRODUCT_READ.match(view.text))
+
+
+def _receipt(view: _ToolResultView) -> str:
+    """A folded result: a computer step in one line, or a product page as its facts."""
+    if view.name == "computer":
+        return _computer_receipt(view.text)
+    found = _PRODUCT_READ.match(view.text)
+    if found is None:
+        return view.text
+    return found.group(0) + "(Read in an earlier turn: the page's text is left out. Read it again for more.)"
 
 
 def _computer_receipt(text: str) -> str:
@@ -2751,7 +2780,7 @@ def _render_tool_results(
     clear: frozenset[int] = frozenset(),
     folded: frozenset[int] = frozenset(),
 ) -> dict[int, Any]:
-    """The model-facing content of each tool result, by position (*folded*: computer results sent as receipts).
+    """The model-facing content of each tool result, by position (*folded*: sent as receipts, _receipt).
 
     Deterministic in the stored result and the marks, so a result renders the same bytes on every
     call until a jump clears it. Untrusted text is fenced after any shortening, so the tags are
@@ -2767,7 +2796,7 @@ def _render_tool_results(
             )
             rescan.add(view.position)
         elif view.position in folded:
-            inner[view.position] = _computer_receipt(view.text)
+            inner[view.position] = _receipt(view)
             rescan.add(view.position)
         elif view.position in duplicates:
             reference = duplicates[view.position]
@@ -2901,7 +2930,8 @@ def _apply_history_hygiene(
     def request_size(summary: str, part: list) -> int:
         return _calibrated_tokens(_request_tokens(system, summary, part), policy)
 
-    folded = _older_computer_results(views, policy, boundary)
+    folded = _older_computer_results(views, policy, boundary) | _older_product_reads(
+        views, policy, boundary, newest_person)
     target = _hygiene_jump_target(views, visible, marks, boundary)
     clearable = sum(
         view.tokens
