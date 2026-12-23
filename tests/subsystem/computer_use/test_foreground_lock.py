@@ -26,6 +26,8 @@ REFUSED = ("Error: Windows didn't let Row-Bot bring Notepad to the front, so not
            "front.\n"
            "Fix: Row-Bot needs Notepad in front: ask the person to click its window once, or to leave the keyboard "
            "for a moment, then try again. If the screen is locked, unlock it.")
+# Row-Bot's own window in front isn't one it lists, so the refusal names none.
+REFUSED_BEHIND_ROW_BOT = REFUSED.replace(' "Calculator" is in front.', '')
 
 
 @pytest.fixture
@@ -255,7 +257,7 @@ def test_without_a_launcher_nothing_is_sent_and_nothing_changes(turn, desktop, a
     sent: list[object] = []
     monkeypatch.setattr(urllib.request, "urlopen", lambda request, *args, **kwargs: sent.append(request))
 
-    assert turn.call("click", **POINT) == REFUSED
+    assert turn.call("click", **POINT) == REFUSED_BEHIND_ROW_BOT
     assert sent == [] and desktop.inputs == []
     assert "allow_set_foreground" not in [name for name, _args in desktop.calls]
     assert desktop.front == ROW_BOT
@@ -265,6 +267,6 @@ def test_while_row_bot_waits_for_the_persons_own_step_the_launcher_is_never_aske
         turn, computer, desktop, launcher, asked_in_row_bot):
     computer.waiting_for_person("chat-1", "Sign in to your account")
 
-    assert turn.call("drag", x=20, y=100, to_x=200, to_y=200) == REFUSED
+    assert turn.call("drag", x=20, y=100, to_x=200, to_y=200) == REFUSED_BEHIND_ROW_BOT
     assert launcher == [] and desktop.inputs == []
     assert desktop.front == ROW_BOT
