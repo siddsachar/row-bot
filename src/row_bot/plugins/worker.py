@@ -92,18 +92,56 @@ def _worker_environment(directory: Path) -> dict[str, str]:
     return environment
 
 
-def _run_directory(plugin_id: str) -> Path:
+def _run_directory() -> Path:
+    """A fresh folder for one worker run, ``plugin_worker_runs/<12 hex>``: short, for Windows (see _check_path_length)."""
     from row_bot.data_paths import get_row_bot_data_dir
     from row_bot.plugins.sandbox import _checked_path
 
     root = get_row_bot_data_dir(create=False).absolute()
     _checked_path(Path(root.anchor), root)
     directory = root
-    for index, name in enumerate(("plugin_worker_runs", plugin_id, str(uuid4()))):
+    for index, name in enumerate(("plugin_worker_runs", uuid4().hex[:_RUN_NAME_LENGTH])):
         directory /= name
-        directory.mkdir(exist_ok=index < 2)
+        directory.mkdir(exist_ok=index < 1)
         _checked_path(root, directory)
     return directory
+
+
+# Windows won't start a program whose path is longer than 259 characters (WinError 206), or in a working folder
+# longer than 258 (WinError 267), even with long paths turned on.
+_WINDOWS = os.name == "nt"
+_PROGRAM_LIMIT = 259
+_FOLDER_LIMIT = 258
+_RUN_NAME_LENGTH = 12
+
+
+class WorkerPathTooLong(WorkerError):
+    """Windows can't start the worker from where it is. The words name lengths, never the paths."""
+
+
+def _check_path_length(prepared: PreparedWorker) -> None:
+    """Before starting the worker, a plain reason instead of Windows' "The filename or extension is too long"."""
+    if not _WINDOWS:
+        return
+    from row_bot.data_paths import get_row_bot_data_dir
+    from row_bot.plugins import installer, sandbox
+
+    data = get_row_bot_data_dir(create=False).absolute()
+    folder = len(str(data / "plugin_worker_runs" / ("0" * _RUN_NAME_LENGTH))) - _FOLDER_LIMIT
+    program = len(str(prepared.interpreter)) - _PROGRAM_LIMIT
+    if max(program, folder) <= 0:
+        return
+    length, limit = (program + _PROGRAM_LIMIT, _PROGRAM_LIMIT) if program >= folder else (folder + _FOLDER_LIMIT, _FOLDER_LIMIT)
+    reason = f"Row-Bot can't start this plugin: its folder path is {length} characters, longer than Windows allows ({limit})."
+    # A new environment's folder name is short; one made by 5.5 or earlier may not be.
+    short, _ = installer._generation_folders(prepared.plugin_id, prepared.operation_id)
+    fresh = max(len(str(sandbox._interpreter_path(short / "environment"))) - _PROGRAM_LIMIT, folder)
+    if fresh <= 0:
+        raise WorkerPathTooLong(f"{reason} An older Row-Bot set it up in a longer folder: remove it in Apps and add "
+                                "it again (its settings and saved data are kept) to give it a shorter one.")
+    raise WorkerPathTooLong(f"{reason} Move Row-Bot's data folder to a shorter path of {max(3, len(str(data)) - fresh)} "
+                            "characters or fewer, such as C:\\RowBot (set ROW_BOT_DATA_DIR to it), then remove this "
+                            "plugin in Apps and add it again.")
 
 
 class PluginWorker:
@@ -142,7 +180,8 @@ class PluginWorker:
         self.api._check_active()
         if prepared_worker(self.prepared.plugin_id, self.prepared.plugin_dir) != self.prepared:
             raise WorkerError("worker_environment_changed")
-        directory = _run_directory(self.prepared.plugin_id)
+        _check_path_length(self.prepared)
+        directory = _run_directory()
         self.directory = directory
         entry = Path(__file__).with_name("worker_process.py")
         sdk = Path(__file__).with_name("api.py")

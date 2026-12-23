@@ -179,26 +179,45 @@ def get_plugin_source_revision(plugin_id: str) -> str:
     return revision
 
 
-def _generation_path(plugin_id: str, operation_id: str, *, create: bool = False) -> pathlib.Path:
-    from row_bot.plugins.sandbox import _checked_path, _no_link
+def _generation_folders(plugin_id: str, operation_id: str) -> tuple[pathlib.Path, pathlib.Path]:
+    """An environment's folder, and where 5.5 and earlier put it (``<plugin id>/<operation id>``).
+
+    Nothing is read: the caller checks what is there.
+    """
+    from row_bot.plugins.sandbox import _generation_folder
 
     _preparation_id(plugin_id)
     if type(operation_id) is not str or str(uuid.UUID(operation_id)) != operation_id:
         raise ValueError("invalid_operation_id")
+    root = DATA_DIR.absolute() / "plugin_environments"
+    return root / _generation_folder(plugin_id, operation_id), root / plugin_id / operation_id
+
+
+def _generation_path(plugin_id: str, operation_id: str, *, create: bool = False) -> pathlib.Path:
+    """One environment's folder: a short name, so that Windows can start its program from a deep data folder.
+
+    An environment made by 5.5 or earlier keeps its longer folder and is read there, as it was; it is never moved.
+    """
+    from row_bot.plugins.sandbox import _checked_path, _no_link
+
+    generation, legacy = _generation_folders(plugin_id, operation_id)
     owner = DATA_DIR.absolute()
     if owner.resolve() != get_row_bot_data_dir(create=False).resolve():
         raise ValueError("environment_owner_changed")
     _checked_path(pathlib.Path(owner.anchor), owner)
-    root = owner
-    for name in ("plugin_environments", plugin_id):
-        root /= name
-        if create:
-            root.mkdir(exist_ok=True)
-        _no_link(root)
-    generation = root / operation_id
+    root = generation.parent
     if create:
+        root.mkdir(exist_ok=True)
+        _no_link(root)
+        if os.path.lexists(legacy):
+            raise ValueError("environment_already_exists")
         # Never adopt an unrelated preexisting candidate, even after a crash.
         generation.mkdir()
+    else:
+        _no_link(root)
+        if not os.path.lexists(generation) and os.path.lexists(legacy):
+            # The revision saved with it covers the folder's path, so only the folder it was made in matches.
+            generation = legacy
     _checked_path(owner, generation)
     return generation / "environment"
 
@@ -336,10 +355,19 @@ def _prune_generations(plugin_id: str, records: dict[str, Any], *, keep: set[str
         for operation, receipt in records.get("operations", {}).items():
             if operation in keep or type(receipt) is not dict or receipt.get("stage") not in {"ready", "failed"}:
                 continue
-            generation = DATA_DIR.absolute() / "plugin_environments" / plugin_id / operation
-            if generation.exists():
-                _generation_path(plugin_id, operation)  # Checked: this plugin's own folder, no link on the way.
+            try:
+                # Checked: this plugin's own folder, no link on the way.
+                generation = _generation_path(plugin_id, operation).parent
+            except FileNotFoundError:
+                generation = None
+            if generation is not None:
                 shutil.rmtree(generation)
+                legacy_parent = generation.parent
+                if legacy_parent.name == plugin_id:
+                    try:
+                        legacy_parent.rmdir()  # The old layout's plugin folder, once its last environment is gone.
+                    except OSError:
+                        pass
             gone.append(operation)
         if gone:
             updated = copy.deepcopy(records)
@@ -358,12 +386,20 @@ def _delete_environments(plugin_id: str) -> None:
 
     _preparation_id(plugin_id)
     owner = DATA_DIR.absolute()
-    folder = owner / "plugin_environments" / plugin_id
     try:
-        if folder.exists():
-            _checked_path(owner, folder)
-            shutil.rmtree(folder)
         records = plugin_state.get_plugin_environment_state(plugin_id)
+        operations = records.get("operations", {})
+        folders = []
+        for operation in operations if type(operations) is dict else {}:
+            try:
+                folders.append(_generation_folders(plugin_id, operation)[0])
+            except ValueError:
+                continue  # Not an operation id: no folder was made for it.
+        # The old layout kept every environment of a plugin in one folder named after it.
+        for folder in [*folders, owner / "plugin_environments" / plugin_id]:
+            if os.path.lexists(folder):
+                _checked_path(owner, folder)
+                shutil.rmtree(folder)
         if records:
             plugin_state.set_plugin_environment_state(plugin_id, {}, expected=records)
     except Exception as exc:
