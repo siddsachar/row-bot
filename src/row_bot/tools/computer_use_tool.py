@@ -303,6 +303,8 @@ def computer(
                 if (capture := _screen_capture(thread_id)) is not None:
                     capture.act("open")  # A new window: a video's camera eases out before it.
                 said = f"Opened {app}." if app else "Opened."
+                if app and (installed := service.opened_as(str(app))):  # The name opened nothing; this app did.
+                    said = f'Opened {installed} (nothing opens by the name "{app}"). Use app="{installed}" from now on.'
                 if app and service.started(str(app)):
                     said += (" It wasn't open: when you're done, close it unless the person used it, or tell them "
                              "it's still open.")

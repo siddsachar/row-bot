@@ -182,6 +182,35 @@ def _words_of(value: object) -> set[str]:
     return {word for word in re.findall(r"[a-z0-9]+", str(value or "").casefold()) if word}
 
 
+def _name_words(value: object) -> tuple[str, ...]:
+    """An app's name as its whole words, in order, any letters ("Microsoft Word" → ("microsoft", "word"))."""
+
+    return tuple(re.findall(r"[^\W_]+", str(value or "").casefold()))
+
+
+def _in_order(words: tuple[str, ...], within: tuple[str, ...]) -> bool:
+    """Every one of *words* is a whole word of *within*, in the same order."""
+
+    rest = iter(within)
+    return all(word in rest for word in words)
+
+
+def _program_of(target: str) -> str:
+    """The program a launch path or shortcut starts, by its file's name ("WINWORD.EXE"), or a packaged app's id
+    (its AUMID, its bundle id); "" when there is none."""
+
+    target = " ".join(str(target or "").split())
+    if target.casefold().startswith("shell:appsfolder\\"):
+        target = target.split("\\", 1)[1]
+    elif target.startswith('"'):
+        target = target[1:].split('"', 1)[0]
+    else:
+        whole = re.match(r"(.+?\.(?:exe|app))(?:\s|$)", target, flags=re.IGNORECASE)
+        target = whole.group(1) if whole else target
+    program = re.split(r"[\\/]", target.rstrip("\\/ "))[-1].strip()
+    return program[:80] if program.isprintable() else ""
+
+
 def _named(wanted: str, words: set[str], window: Window) -> int:
     """How well an app's name or a title's words name *window*: 4 its app, 3 part of the app's name, 2 words of
     its title, 1 part of its title, 0 not at all."""
@@ -266,6 +295,8 @@ class _Session:
     maybe_own: bool = False
     # Apps Row-Bot started itself in this run (open_app on an app that wasn't open): it closes them when done.
     started: set[str] = field(default_factory=set)
+    # open_app's name that opened nothing → the installed app it opened instead ("microsoftword" → "Word").
+    opened_as: dict[str, str] = field(default_factory=dict)
     # The person pressed Stop or Esc: the pill says so when the run ends.
     stopped: bool = False
     # "Show again", after the run: a look at its window, not a run of its own.
@@ -885,6 +916,13 @@ class ComputerUseService:
             session = self._session
             return session is not None and _key(" ".join(str(app or "").split())) in session.started
 
+    def opened_as(self, app: str) -> str:
+        """The installed app open_app opened in this run for *app*, a name that opened nothing; else ""."""
+
+        with self._lock:
+            session = self._session
+            return session.opened_as.get(_key(" ".join(str(app or "").split())), "") if session is not None else ""
+
     def also_elsewhere(self, app: str) -> str:
         """macOS: only the app was named, and it also has a document in full screen or on another desktop: a
         sentence that says so, or ""."""
@@ -1225,11 +1263,12 @@ class ComputerUseService:
     # ── Asking first ─────────────────────────────────────────────────────────
 
     def _allow(self, session: _Session, app: str, *, name: str = "", opening: bool = False,
-               address: str = "") -> None:
+               address: str = "", instead_of: str = "") -> None:
         """The first use of an app in a chat asks once (by the chat's approval level), by the *name* people know.
         Opened with a web *address*, it asks once per site (host) in the chat instead: an address can carry the
         chat's words out in its query, so a new site always asks. The card names the site and shows the whole
-        address, the reviewer's request carries it untruncated, and a yes also lets Row-Bot use the browser."""
+        address, the reviewer's request carries it untruncated, and a yes also lets Row-Bot use the browser.
+        *instead_of*: the name open_app was given, which opened nothing; the card says this app opens instead."""
 
         from row_bot.approval_policy import normalize_approval_mode
         from row_bot.tools.approval_gate import APPROVAL_FULL_AUTONOMY, current_approval_mode
@@ -1255,10 +1294,13 @@ class ComputerUseService:
                 "action": "use_app",
                 "question": question,
                 "description": ((f"It opens {shown} in {app}. " if site else "")
+                                + (f'Nothing opened by the name "{instead_of}", so this opens the installed app '
+                                   f"{app}. " if instead_of else "")
                                 + f"Row-Bot will use {app} with your mouse and keyboard while you watch. "
                                 "A bar on the screen shows it; press Esc or Stop to stop it at any time."),
                 "risk_class": "medium",
-                "args": {"app": app, **({"address": address} if site else {})},
+                "args": {"app": app, **({"address": address} if site else {}),
+                         **({"instead_of": instead_of} if instead_of else {})},
             },
             risks=(f"controls {app} on this computer with the real mouse and keyboard",),
             blocked_message=(f"BLOCKED: Using {app} needs approval, and this chat is on Block. "
@@ -1430,16 +1472,19 @@ class ComputerUseService:
         if not name or len(name) > 80 or re.search(r"[\\/:]|://|\s--?\w|[\x00-\x1f]", name):
             raise ComputerError("open_app takes an app's name, not a path, an address or arguments.", code="input",
                                 fix='Use the name people know it by: app="Calculator".')
-        try:
-            return self.use(name)
-        except ComputerError as error:
-            if error.code != "no_window":
-                raise
+        with self._lock:
+            known = session.opened_as.get(_key(name), "")  # The app this name opened earlier in the run.
+        for each in dict.fromkeys(filter(None, (name, known))):
+            try:
+                return self.use(each)
+            except ComputerError as error:
+                if error.code != "no_window":
+                    raise
         reason = policy.unusable_app(name)
         if reason:
             raise ComputerError(reason, code="not_allowed")
         self._allow(session, name, opening=True)
-        return self._launch(session, name, {"name": name})
+        return self._launch(session, name)
 
     def open_url(self, url: str) -> Shot:
         """Open a web address in the person's own default browser (S5): the browser Row-Bot looks up itself, never
@@ -1489,30 +1534,87 @@ class ComputerUseService:
         self._ask_first(session, policy.Consequence("send", window.asked_as, _title_of(window),
                                                     f"upload {count} ({names[:300]})"), None)
 
-    def _launch(self, session: _Session, name: str, arguments: dict[str, Any]) -> Shot:
-        """Start an app Cua's launch_app knows by *name*, and select its window once it shows."""
+    def _launch(self, session: _Session, name: str) -> Shot:
+        """Start an app Cua's launch_app knows by *name*, and select its window once it shows.
 
-        response = self._call(session, "launch_app", arguments)
+        A name that opens nothing ("Microsoft Word", where the Start menu says "Word"): the one installed app
+        whose name is all whole words of it, in order, asked for on its own card that names it and its program,
+        as the person approves what runs (5.6 T8). Two or more such apps, or none, open nothing."""
+
+        response = self._call(session, "launch_app", {"name": name})
+        opened = name
         if response.is_error:
-            raise ComputerError(f"Row-Bot couldn't open {name}.", code="no_app",
-                                fix="Check the app's name as the Start menu or Applications shows it, or open it "
-                                    "yourself and call list_apps.")
+            opened, program = self._installed_as(session, name)
+            shown = f"{opened} ({program})"
+            reason = policy.unusable_app(opened)
+            if reason:
+                raise ComputerError(reason, code="not_allowed")
+            self._allow(session, opened, name=shown, opening=True, instead_of=name)
+            response = self._call(session, "launch_app", {"name": opened})
+            if response.is_error:
+                raise ComputerError(f"Row-Bot couldn't open {shown}.", code="no_app",
+                                    fix="Try once more in a moment; if it still doesn't open, tell the person.")
         try:
             launched = int(response.structured.get("pid") or 0)
         except (TypeError, ValueError):
             launched = 0
-        return self._launched(session, name, launched)
+        shot = self._launched(session, opened, launched)
+        if opened != name:
+            with self._lock:
+                session.started.add(_key(name))
+                session.opened_as[_key(name)] = opened
+        return shot
+
+    def _installed_as(self, session: _Session, asked: str) -> tuple[str, str]:
+        """The one installed app (its name and program) that *asked* names: every word of its name is a whole word
+        of *asked*, in order ("Word" in "Microsoft Word"; never "Go" in "Google Chrome", nor "Word" in "WordPad").
+        The names are Cua's list of apps and the Start menu's shortcuts (Cua opens a Start menu name it doesn't
+        list, as Word and Excel). An app whose program can't be told isn't one: the card names what runs."""
+
+        wanted = _name_words(asked)
+        response = self._call(session, "list_apps", {})
+        rows = [] if response.is_error else [row for row in response.structured.get("apps") or []
+                                             if isinstance(row, dict)]
+        named = [(str(row.get("name") or ""), str(row.get("launch_path") or row.get("bundle_id") or ""))
+                 for row in rows]
+        try:
+            named += [(str(app), str(target)) for app, target in self._real_input.start_menu_apps()]
+        except Exception:
+            logger.debug("Couldn't read the Start menu's apps", exc_info=True)
+        found: dict[tuple[str, str], tuple[str, str]] = {}
+        for app, target in named:
+            app, program = " ".join(app.split())[:80], _program_of(target)
+            words = _name_words(app)
+            if not program or not words or words == wanted or not _in_order(words, wanted):
+                continue
+            found.setdefault((app.casefold(), program.casefold()), (app, program))
+        if len(found) == 1:
+            return next(iter(found.values()))
+        if not found:
+            raise ComputerError(f"Row-Bot couldn't open {asked}.", code="no_app",
+                                fix="Call open_app again with the app's name as the Start menu or Applications "
+                                    'shows it: often shorter, without the company\'s name ("Word", not '
+                                    '"Microsoft Word").')
+        names = list(dict.fromkeys(f'"{app}"' for app, _program in found.values()))
+        more = f" and {len(names) - 6} more" if len(names) > 6 else ""
+        raise ComputerError(f"Row-Bot couldn't open {asked}: nothing opens by that name, and more than one installed "
+                            f"app could be it: {', '.join(names[:6])}{more}.", code="no_app",
+                            fix="Call open_app with one of those exact names, the one the person meant. If you "
+                                "can't tell which, ask the person.")
 
     def _launched(self, session: _Session, name: str, launched: int, *,
                   before: dict[int, str] | None = None) -> Shot:
         """Select the window of the app just started (process *launched*, or by *name*) once it shows. With
         *before* (each window's title just before an address was opened), only a window of the app that is new or
-        whose title changed since: the one showing the page, never another window the app already had open."""
+        whose title changed since: the one showing the page, never another window the app already had open.
+        A window that closes as it is chosen is the app's splash ("Opening - Excel", 5.6 T10), not its window: the
+        wait goes on for the next one."""
 
         deadline = self._clock() + self.LAUNCH_WAIT_SECONDS
+        closed: set[int] = set()
         while True:
             for window in self.windows(session):
-                if before is not None and before.get(window.window_id) == window.title:
+                if (before is not None and before.get(window.window_id) == window.title) or window.window_id in closed:
                     continue
                 if (launched and window.pid == launched) or _key(name) in {_key(window.app), _key(window.shown)} or (
                         _words_of(name) <= _words_of(window.title)):
@@ -1526,7 +1628,13 @@ class ComputerUseService:
                         self._allowed.setdefault(session.thread_id, {}).setdefault(
                             _key(window.allowed_as), self._allowed[session.thread_id].get(_key(name), "person"))
                         session.started.add(_key(name))
-                    return self._select(session, window)
+                    try:
+                        return self._select(session, window)
+                    except ComputerError as error:
+                        if error.code != "no_window":  # Only a window that closed says no_window here.
+                            raise
+                        closed.add(window.window_id)
+                        break
             if self._clock() >= deadline:
                 if before is not None:
                     raise ComputerError(f"The address was handed to {name}, but no window of it showed the page.",

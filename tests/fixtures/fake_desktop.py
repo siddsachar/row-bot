@@ -184,6 +184,10 @@ class FakeDesktop:
     apps: dict[int, str] = field(default_factory=dict)  # pid → the name list_apps gives it
     file_names: dict[int, str] = field(default_factory=dict)  # pid → the name its program's file gives it
     launchable: dict[str, Callable[["FakeDesktop"], FakeWindow]] = field(default_factory=dict)
+    # Apps installed but not running, as list_apps lists them: name → launch_path.
+    installed: dict[str, str] = field(default_factory=dict)
+    # The Start menu's shortcuts: (the name it shows, the path the shortcut starts).
+    start_menu: list[tuple[str, str]] = field(default_factory=list)
     permission_denied: bool = False
     # Windows keeps another window in front (a locked screen): no window comes forward, no input is sent.
     foreground_refused: bool = False
@@ -464,6 +468,9 @@ class FakeDesktop:
         window.busy -= 1
         return False
 
+    def start_menu_apps(self) -> list[tuple[str, str]]:
+        return list(self.start_menu)
+
     def default_browser(self) -> str:
         return self.browser
 
@@ -700,7 +707,8 @@ class FakeDesktop:
             {"pid": pid, "name": name, "running": True, "active": any(
                 window.pid == pid and window.window_id == self.front for window in self.windows)}
             for pid, name in self.apps.items()
-        ]})
+        ] + [{"pid": 0, "name": name, "running": False, "active": False, "launch_path": launch_path}
+             for name, launch_path in self.installed.items()]})
 
     def _list_windows(self, args: dict[str, Any]) -> RawCallResult:
         order = sorted(self.windows, key=lambda window: window.window_id != self.front)

@@ -172,3 +172,65 @@ def test_a_list_boxs_items_are_read_with_their_places_and_a_window_that_isnt_one
     finally:
         quit_app.set()
         thread.join(10)
+
+
+# ── The Start menu's shortcuts (open_app's installed names, 5.6 T8) ─────────
+
+_LNK_HEADER = b"\x4c\x00\x00\x00\x01\x14\x02\x00\x00\x00\x00\x00\xc0\x00\x00\x00\x00\x00\x00\x46"
+
+
+def _shortcut(target: str = "", *, wide: bool = True, relative: str = "") -> bytes:
+    """A Windows shortcut as [MS-SHLLINK] lays it out: its target in its LinkInfo (Unicode or the code page), and
+    a relative path in its StringData."""
+
+    import struct
+
+    flags = 0x80 | (0x2 if target else 0) | (0x8 if relative else 0)
+    data = _LNK_HEADER + struct.pack("<I", flags) + b"\0" * (0x4C - 24)
+    if target:
+        header = 0x24 if wide else 0x1C
+        volume = struct.pack("<IIII", 0x10, 3, 0, 0x10)
+        ansi = (b"" if wide else target.encode("ascii")) + b"\0"
+        suffix = b"\0"
+        unicode = target.encode("utf-16-le") + b"\0\0" if wide else b""
+        local = header + len(volume)
+        offsets = [header, local, 0, local + len(ansi)]
+        if wide:
+            offsets += [local + len(ansi) + len(suffix), local + len(ansi) + len(suffix) + len(unicode)]
+        body = volume + ansi + suffix + unicode + (b"\0\0" if wide else b"")
+        size = header + len(body)
+        data += struct.pack("<III", size, header, 0x1) + struct.pack(f"<{len(offsets)}I", *offsets) + body
+    if relative:
+        data += struct.pack("<H", len(relative)) + relative.encode("utf-16-le")
+    return data + b"\0\0\0\0"
+
+
+WINWORD = r"C:\Program Files\Microsoft Office\root\Office16\WINWORD.EXE"
+
+
+@pytest.mark.parametrize(("data", "target"), [
+    (_shortcut(WINWORD), WINWORD),
+    (_shortcut(r"C:\Tools\app.exe", wide=False), r"C:\Tools\app.exe"),
+    (_shortcut(relative=r"..\..\Program Files\Tool\tool.exe"), r"..\..\Program Files\Tool\tool.exe"),
+    (_shortcut(), ""),  # A shell item (File Explorer, Run): no path.
+    (_shortcut(WINWORD)[:90], ""),  # Cut short.
+    (b"[InternetShortcut]\r\nURL=https://example.com\r\n", ""),  # Not a shortcut.
+], ids=["unicode", "code page", "relative", "shell item", "cut short", "not a shortcut"])
+def test_a_shortcut_says_the_path_it_starts_and_a_bad_one_says_nothing(data, target):
+    assert display.shortcut_target(data) == target
+
+
+def test_the_start_menu_apps_are_everyones_and_the_persons_shortcuts_and_none_off_windows(monkeypatch, tmp_path):
+    for variable, name, target in (("ProgramData", "Word", WINWORD), ("APPDATA", "Tool", r"C:\Tools\tool.exe")):
+        folder = tmp_path / variable / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Some Folder"
+        folder.mkdir(parents=True)
+        (folder / f"{name}.lnk").write_bytes(_shortcut(target))
+        (folder / "Broken.lnk").write_bytes(b"not a shortcut")
+        (folder / "notes.txt").write_text("not one either")
+        monkeypatch.setenv(variable, str(tmp_path / variable))
+    monkeypatch.setattr(display.sys, "platform", "win32")
+
+    assert sorted(display.start_menu_apps()) == [("Tool", r"C:\Tools\tool.exe"), ("Word", WINWORD)]
+
+    monkeypatch.setattr(display.sys, "platform", "linux")
+    assert display.start_menu_apps() == []

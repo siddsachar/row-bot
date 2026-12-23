@@ -968,6 +968,105 @@ def open_uri(uri: str) -> bool:
     return False
 
 
+_MOST_SHORTCUTS = 4000
+_SHORTCUT_BYTES = 1 << 16
+_LNK_HEADER = b"\x4c\x00\x00\x00\x01\x14\x02\x00\x00\x00\x00\x00\xc0\x00\x00\x00\x00\x00\x00\x46"
+_ENVIRONMENT_BLOCK = 0xA0000001
+
+
+def start_menu_apps() -> list[tuple[str, str]]:
+    """Windows: the Start menu's shortcuts, everyone's and the person's own, as (the name it shows, the path its
+    shortcut starts); [] off Windows. A shortcut that can't be read is left out; this never raises."""
+
+    import os
+
+    if sys.platform != "win32":
+        return []
+    found: list[tuple[str, str]] = []
+    try:
+        roots = [Path(os.environ[variable]) / "Microsoft" / "Windows" / "Start Menu" / "Programs"
+                 for variable in ("ProgramData", "APPDATA") if os.environ.get(variable)]
+        for root in roots:
+            for folder, _folders, files in os.walk(root):
+                for file in files:
+                    if len(found) >= _MOST_SHORTCUTS:
+                        return found
+                    if not file.casefold().endswith(".lnk"):
+                        continue
+                    try:
+                        with open(Path(folder) / file, "rb") as shortcut:
+                            target = shortcut_target(shortcut.read(_SHORTCUT_BYTES))
+                    except OSError:
+                        continue
+                    name = " ".join(file[:-4].split())
+                    if name and target:
+                        found.append((name, target))
+    except (OSError, ValueError):
+        logger.debug("Couldn't read the Start menu", exc_info=True)
+    return found
+
+
+def shortcut_target(data: bytes) -> str:
+    """The path a Windows shortcut (.lnk, [MS-SHLLINK]) starts: its local path, else its environment-variable
+    path, else its relative path; "" when it has none or isn't a shortcut. Never raises."""
+
+    import os
+    import struct
+
+    def u16(at: int) -> int:
+        return struct.unpack_from("<H", data, at)[0]
+
+    def u32(at: int) -> int:
+        return struct.unpack_from("<I", data, at)[0]
+
+    def text(at: int, wide: bool) -> str:
+        if wide:
+            end = at
+            while end + 1 < len(data) and data[end:end + 2] != b"\0\0":
+                end += 2
+            return data[at:end].decode("utf-16-le", "replace")
+        end = data.find(b"\0", at)
+        ansi = data[at:end if end >= 0 else len(data)]
+        try:
+            return ansi.decode("mbcs", "replace")  # The system's code page (Windows only).
+        except LookupError:
+            return ansi.decode("latin-1")
+
+    try:
+        if data[:20] != _LNK_HEADER:
+            return ""
+        flags, at, local = u32(0x14), 0x4C, ""
+        if flags & 0x1:  # HasLinkTargetIDList
+            at += 2 + u16(at)
+        if flags & 0x2:  # HasLinkInfo
+            size, header, info = u32(at), u32(at + 4), u32(at + 8)
+            if info & 0x1:  # VolumeIDAndLocalBasePath
+                if header >= 0x24:
+                    local = text(at + u32(at + 28), True) + text(at + u32(at + 32), True)
+                else:
+                    local = text(at + u32(at + 16), False) + text(at + u32(at + 24), False)
+            at += size
+        relative = ""
+        for flag in (0x4, 0x8, 0x10, 0x20, 0x40):  # Name, relative path, working dir, arguments, icon.
+            if flags & flag:
+                count = u16(at)
+                wide = bool(flags & 0x80)  # IsUnicode
+                value = data[at + 2:at + 2 + count * (2 if wide else 1)]
+                at += 2 + count * (2 if wide else 1)
+                if flag == 0x8:
+                    relative = value.decode("utf-16-le" if wide else "latin-1", "replace")
+        variable = ""
+        while at + 8 <= len(data) and u32(at) >= 8:
+            if u32(at + 4) == _ENVIRONMENT_BLOCK and u32(at) >= 0x314:
+                variable = os.path.expandvars(text(at + 268, True))
+                break
+            at += u32(at)
+        target = local or variable or relative
+    except (struct.error, IndexError, ValueError):
+        return ""
+    return target.strip().strip("\0")[:400] if target.isprintable() else ""
+
+
 def cursor_position() -> tuple[int, int] | None:
     """Where the pointer is on screen (physical pixels), or None off Windows."""
 
