@@ -110,13 +110,25 @@ const snapshot: MonitorSnapshot = {
   },
 };
 
+// The server links a check to its page when it knows no row (client_diagnosis.settings_href).
+const PAGES: Record<string, string> = {
+  Models: 'models',
+  Memory: 'knowledge',
+  Tools: 'tools',
+  Apps: 'apps',
+  System: 'system',
+  'Devices & remote access': 'access',
+};
+
 function check(
   name: string,
   status: SystemDiagnosisCheck['status'],
   detail: string,
   settings_tab: string,
   checked_at = NOW_SECONDS,
-  kept: Partial<Pick<SystemDiagnosisCheck, 'network' | 'stale'>> = {},
+  kept: Partial<
+    Pick<SystemDiagnosisCheck, 'network' | 'stale' | 'settings_href'>
+  > = {},
 ): SystemDiagnosisCheck {
   return {
     id: name.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
@@ -125,6 +137,9 @@ function check(
     detail,
     checked_at,
     settings_tab,
+    settings_href: PAGES[settings_tab]
+      ? `/settings/${PAGES[settings_tab]}`
+      : null,
     network: false,
     stale: false,
     ...kept,
@@ -383,6 +398,24 @@ it('shows the kept results after leaving the tab, without running anything', asy
   ).toHaveAttribute('href', '/settings/models');
   // Checks from other areas stay in their own tile.
   expect(checks).not.toHaveTextContent('Disk');
+});
+
+it("opens a check's own row in Settings when the server names one", async () => {
+  const kept = diagnosis(
+    check('Dream Cycle', 'inactive', 'Disabled', 'Memory', NOW_SECONDS, {
+      settings_href: '/settings/knowledge#dream-cycle',
+    }),
+  );
+  renderMonitor({ loadHealth: vi.fn(async () => kept) });
+
+  await waitFor(() =>
+    expect(healthTile('Scheduler')).toHaveTextContent('Not in use'),
+  );
+  fireEvent.click(healthTile('Scheduler'));
+  const drawer = screen.getByRole('dialog', { name: 'Scheduler' });
+  expect(
+    within(drawer).getByRole('link', { name: 'Open Memory settings' }),
+  ).toHaveAttribute('href', '/settings/knowledge#dream-cycle');
 });
 
 it('says "Checking…" until the first checks are kept, then shows them', async () => {
@@ -788,7 +821,7 @@ it('shows extraction never-run and Dream Cycle disabled states independently', (
   });
 
   expect(maintenanceCaption()).toHaveTextContent(
-    'Extraction has not run yet; it starts automatically. · Dream Cycle is off (Settings › Preferences).',
+    'Extraction has not run yet; it starts automatically. · Dream Cycle is off (Settings › Memory).',
   );
 
   rerenderWith({
