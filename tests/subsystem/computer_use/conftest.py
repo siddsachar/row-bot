@@ -9,6 +9,7 @@ re-runs a tool node when its turn resumes.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import platform
 from typing import Any, Callable
 
 from langgraph.errors import GraphBubbleUp
@@ -218,6 +219,9 @@ def computer(tmp_path, monkeypatch, desktop: FakeDesktop, stopped_turns: list[st
     from row_bot.tools import computer_use_tool
 
     monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path / "data"))
+    # The system is the fake desktop's, not the host's: its answers are Windows' unless a test says otherwise, and a
+    # test that patches ``platform.system`` itself still wins (it does so after this).
+    monkeypatch.setattr(platform, "system", lambda: desktop.system)
     monkeypatch.setattr("row_bot.computer_use.readiness.readiness",
                         lambda **_kw: CuaReadiness(ReadinessCode.READY, "ready", executable="cua-driver"))
     FakeBar.instances.clear()

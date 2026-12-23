@@ -245,6 +245,10 @@ class FakeDesktop:
     row_bot_pids: set[int] = field(default_factory=set)
     # Windows shows a minimized window again, not in front (ShowWindowAsync); False: it stays minimized.
     restores: bool = True
+    # The system this fake answers as, for ``platform.system()``: its window in front, popups, owners and windows a
+    # dialog keeps from input are Windows' (a Mac's display answers none of them). The computer use suite's
+    # ``computer`` fixture pins it, so a test runs the same branches on every host; a Mac test sets "Darwin".
+    system: str = "Windows"
 
     def __post_init__(self) -> None:
         self.calls: list[tuple[str, dict[str, Any]]] = []
