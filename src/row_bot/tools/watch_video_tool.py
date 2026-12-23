@@ -101,17 +101,13 @@ def watch_video(video: str, start: float = 0, end: float = 0, fps: float = 0, qu
         result = str(exc)
     except video_watch_routes.NativeError as exc:
         spent = f" ({video_watch_routes.dollars(exc.cost)} was used)" if exc.cost else ""
+        note = f"{native.label} couldn't watch it: {exc}{spent}."
         problem = service.cannot_see()
         chat_route = not problem and _chat_model_sees()
-        # A route that turned video down altogether says so in its own words, in one line (W8).
-        if exc.refused:
-            note = f"{exc}." if problem else f"{exc}, so Row-Bot's frames were used."
-        else:
-            note = f"{native.label} couldn't watch it: {exc}{spent}." + ("" if problem else
-                                                                         " Row-Bot's frames were used instead.")
         try:
             result = (f"Couldn't watch it with Row-Bot's frames either: {problem}" if problem else
                       _watch(ffmpeg, media, folder, start, end, fps, question, chat_route, service, None))
+            note += "" if problem else " Row-Bot's frames were used instead."
         except (SourceError, video_watch.WatchError) as again:
             result = str(again)
     finally:
@@ -147,7 +143,7 @@ def _native(route: Any, ffmpeg: Any, path: str, folder: Path, key: str, media: A
     watched = route.watch(video_watch_routes.Watching(ffmpeg, path, folder, key, media.label, info, start, end,
                                                       question, fps=fps))
     return _watched(route, watched, f"{media.label} ({clock(info.duration)}, {info.width}×{info.height}, "
-                                    f"{'with sound' if info.has_audio else 'no sound'})")
+                                    f"{'with sound' if info.has_audio else 'no sound'})", sound=info.has_audio)
 
 
 def _native_link(route: Any, link: str, start: float, end: float, fps: float, question: str) -> str:
@@ -165,14 +161,19 @@ def _native_link(route: Any, link: str, start: float, end: float, fps: float, qu
     return _watched(route, watched, "the YouTube link")  # No URL: the activity row's summary drops links.
 
 
-def _watched(route: Any, watched: Any, what: str) -> str:
+def _watched(route: Any, watched: Any, what: str, *, sound: bool = False) -> str:
     count = len(watched.reads)
     lines = [f"{route.short} watched {what}: {count} read{'s' if count != 1 else ''}, "
              f"{route.costs(watched.cost, at_least=watched.at_least)}, sent to {route.company}.",
              *(f"{route.short} {read[0].lower()}{read[1:]}" for read in watched.reads)]
     if watched.note:
         lines.append(watched.note)
-    lines.append(f"What it saw and heard: {watched.answer}")
+    if not route.hears:  # Pictures only (the ChatGPT plan): what was said or played in it wasn't heard.
+        if sound:
+            lines.append("Its sound wasn't used, so nothing in it was heard.")
+        lines.append(f"What it saw: {watched.answer}")
+    else:
+        lines.append(f"What it saw and heard: {watched.answer}")
     return "\n".join(lines)
 
 

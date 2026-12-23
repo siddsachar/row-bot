@@ -11,7 +11,7 @@ type VideoWatch = NonNullable<ModelsSettingsState['video_watch']>;
  * model that watches the video itself on the person's key or plan. Each
  * choice says what it sends and roughly what it costs; one without its key
  * says so. The row keeps to one short line of what the person must know;
- * Details shows the rest (W8).
+ * Details puts the whole hint in its place, so nothing is said twice (W8).
  */
 export default function VideoWatchRow({
   watch,
@@ -33,8 +33,8 @@ export default function VideoWatchRow({
   );
   if (!current || (!usable && current.value === 'frames')) return null;
   const native = current.value !== 'frames' && !!current.hint;
-  const line = current.summary || current.hint;
   const more = native && !!current.summary && current.summary !== current.hint;
+  const line = more && !details ? current.summary : current.hint;
   return (
     <SettingsItem
       label="Watch videos with"
@@ -84,8 +84,6 @@ export default function VideoWatchRow({
           <span className="settings-default-model-name">{current.label}</span>
         </Menu>
       }
-    >
-      {more && details && <p className="settings-row-help">{current.hint}</p>}
-    </SettingsItem>
+    />
   );
 }

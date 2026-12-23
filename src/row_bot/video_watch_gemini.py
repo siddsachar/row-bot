@@ -10,7 +10,7 @@ Prices (Google, from 1 Jan 2027): $1.50 per 1M input tokens, $7.50 per 1M output
 resolution a frame is 66 tokens and sound 32 tokens a second: about 100 tokens a second at 1 fps. The cost is read
 from the answer's usage when Google gives it, else estimated from what was sent (``estimate`` counts the same way).
 A link's length isn't known here, so without usage its cost is only a floor: "at least $X".
-On a free-tier key nothing is charged, but Google may use what is sent to improve its products.
+On the free tier nothing is charged, but Google may use what is sent to improve its products.
 """
 
 from __future__ import annotations

@@ -1313,6 +1313,42 @@ it('chooses how videos are watched, each choice saying what it sends and costs (
   expect(screen.queryByText(/picture and sound, to OpenAI/)).toBeNull();
 });
 
+it('says the free tier once, with Details open or not (W8)', async () => {
+  const freeTier =
+    'Free tier: Google may use what you send to improve its products.';
+  show(
+    fixture({
+      ...baseState,
+      video_watch: {
+        route: 'gemini',
+        options: [
+          watchChoices.options![0],
+          {
+            value: 'gemini',
+            label: 'Gemini 3.8 Flash',
+            hint: `Sends the stretch it watches, picture and sound, or a YouTube link, to Google, about $0.01 a minute with sound. ${freeTier}`,
+            summary: freeTier,
+            available: true,
+            provider: 'google',
+          },
+        ],
+      },
+    }),
+  );
+  await screen.findByRole('button', { name: 'Watch videos with' });
+  const row = () =>
+    screen.getByRole('button', { name: 'Details' }).closest('.settings-row')!;
+  expect(row().textContent!.split('Free tier:')).toHaveLength(2);
+  await act(async () =>
+    fireEvent.click(screen.getByRole('button', { name: 'Details' })),
+  );
+  const open = screen
+    .getByRole('button', { name: 'Less' })
+    .closest('.settings-row')!;
+  expect(open).toHaveTextContent('about $0.01 a minute with sound');
+  expect(open.textContent!.split('Free tier:')).toHaveLength(2);
+});
+
 it('offers Astra on the ChatGPT plan with no price in dollars (W8)', async () => {
   show(
     fixture({
@@ -1324,10 +1360,10 @@ it('offers Astra on the ChatGPT plan with no price in dollars (W8)', async () =>
           {
             value: 'astra_plan',
             label: 'GPT-6.3 Astra (ChatGPT plan)',
-            hint: 'Sends the stretches it watches, picture and sound, to OpenAI. Uses your ChatGPT plan.',
-            summary: 'Uses your ChatGPT plan; no charge.',
+            hint: 'Sends still pictures of the stretches it watches to OpenAI. Uses your ChatGPT plan. Sound isn’t used on the ChatGPT plan.',
+            summary: 'Uses your ChatGPT plan’s limits; no extra charge.',
             available: true,
-            provider: 'codex',
+            provider: 'chatgpt_siwc',
           },
         ],
       },
@@ -1337,6 +1373,8 @@ it('offers Astra on the ChatGPT plan with no price in dollars (W8)', async () =>
     name: 'Watch videos with',
   });
   expect(choice).toHaveTextContent('GPT-6.3 Astra (ChatGPT plan)');
-  expect(screen.getByText('Uses your ChatGPT plan; no charge.')).toBeVisible();
+  expect(
+    screen.getByText('Uses your ChatGPT plan’s limits; no extra charge.'),
+  ).toBeVisible();
   expect(choice.closest('.settings-row')).not.toHaveTextContent(/\$/);
 });

@@ -8,8 +8,8 @@ asks for to that model's company, on the person's own key, and answers the quest
 No route is offered until its gate passes (W7): a route is offered when its switch is on (``ROW_BOT_<ID>_VIDEO=1``,
 or the route's own ``switch_env``) or ``offered_by_default`` is set. Turning a route on, in Settings or by a yes in
 chat, is the consent (D4); a watch asks nothing more. There is no cost cap (D5): the approximate cost shows where the
-person decides and on each watch. A route on the person's plan (W8: ``astra_plan``, on the ChatGPT sign-in) costs no
-money, so its words say "uses your ChatGPT plan" wherever another route gives dollars.
+person decides and on each watch. A route on the person's plan (W8: ``astra_plan``, on OpenAI's official ChatGPT
+sign-in) costs no money, so its words say "uses your ChatGPT plan" wherever another route gives dollars.
 """
 
 from __future__ import annotations
@@ -35,13 +35,11 @@ _YOUTUBE = re.compile(r"^(https?://)?(www\.|m\.)?(youtube\.com/(watch|shorts|liv
 
 
 class NativeError(RuntimeError):
-    """A native watch that couldn't finish: the message says why in a few plain words, never a path. *refused*: the
-    route turned video down altogether (the ChatGPT plan's 400); the message is then the whole reason."""
+    """A native watch that couldn't finish: the message says why in a few plain words, never a path."""
 
-    def __init__(self, message: str, cost: float = 0.0, *, refused: bool = False) -> None:
+    def __init__(self, message: str, cost: float = 0.0) -> None:
         super().__init__(message)
         self.cost = cost
-        self.refused = refused
 
 
 @dataclass(frozen=True)
@@ -115,7 +113,8 @@ class Route:
     @property
     def needs(self) -> str:
         """What the person adds first, in Settings › Models."""
-        return "Sign in to ChatGPT in Models first." if self.plan else f"Needs {self.key}: add it in Models first."
+        return ("Sign in to ChatGPT (official) in Models first." if self.plan else
+                f"Needs {self.key}: add it in Models first.")
 
     def costs(self, amount: float, *, at_least: bool = False) -> str:
         """A watch's or read's cost in words: dollars, or that it used the person's plan."""
@@ -141,9 +140,10 @@ def _astra_estimate(info: Any) -> float:
 
 
 def _plan_connected() -> bool:
-    from row_bot.providers.codex import check_codex_token_health
+    from row_bot.hosting import official_chatgpt_sign_in
+    from row_bot.providers.chatgpt_siwc import chatgpt_siwc_runtime_available
 
-    return check_codex_token_health(refresh_if_needed=False).runnable
+    return official_chatgpt_sign_in() and chatgpt_siwc_runtime_available(refresh_if_needed=False)
 
 
 def _plan_watch(watching: Watching) -> Watched:
@@ -170,6 +170,9 @@ def _gemini_estimate(info: Any) -> float:
     return video_watch_gemini.estimate(info)
 
 
+# Said once wherever Gemini is chosen: the Settings row's line, the hint and the chat's offer.
+GEMINI_FREE_TIER = "Free tier: Google may use what you send to improve its products."
+
 ROUTES: dict[str, Route] = {
     "astra": Route(
         id="astra", label="GPT-6.3 Astra", short="Astra", company="OpenAI", key="your OpenAI key", provider="openai",
@@ -177,20 +180,20 @@ ROUTES: dict[str, Route] = {
         price="from about $0.20 a minute with sound; looking closer costs more", hears=True,
         connected=_astra_connected, watch=_astra_watch, estimate=_astra_estimate,
         summary="From about $0.20 a minute; looking closer costs more."),
-    # The same Astra loop on the person's ChatGPT sign-in (W8, D9): only the transport differs. Offered only while
-    # ROW_BOT_CHATGPT_PLAN_VIDEO=1; a plan that refuses video is answered with Row-Bot's frames, said in one line.
+    # The Astra loop on OpenAI's official ChatGPT sign-in (W8, D9, C1), pictures only: that route takes no video or
+    # sound. Offered only while ROW_BOT_CHATGPT_PLAN_VIDEO=1. It can't hear, so it is never offered for sound.
     "astra_plan": Route(
         id="astra_plan", label="GPT-6.3 Astra (ChatGPT plan)", short="Astra", company="OpenAI",
-        key="your ChatGPT sign-in", provider="codex", sends="the stretches it watches, picture and sound,",
-        price=PLAN_PRICE, hears=True, connected=_plan_connected, watch=_plan_watch, plan=True,
-        switch_env="ROW_BOT_CHATGPT_PLAN_VIDEO", summary="Uses your ChatGPT plan; no charge."),
+        key="your official ChatGPT sign-in", provider="chatgpt_siwc",
+        sends="still pictures of the stretches it watches", price=PLAN_PRICE, hears=False,
+        connected=_plan_connected, watch=_plan_watch, terms="Sound isn't used on the ChatGPT plan.", plan=True,
+        switch_env="ROW_BOT_CHATGPT_PLAN_VIDEO", summary="Uses your ChatGPT plan's limits; no extra charge."),
     "gemini": Route(
         id="gemini", label="Gemini 3.8 Flash", short="Gemini", company="Google", key="your Google key",
         provider="google", sends="the stretch it watches, picture and sound, or a YouTube link,",
         price="about $0.01 a minute with sound", hears=True, connected=_gemini_connected, watch=_gemini_watch,
         estimate=_gemini_estimate, links=True,
-        terms="On a free-tier key it's free, but Google may use what's sent to improve its products.",
-        summary="Free tier: Google may use what you send to improve its products."),
+        terms=GEMINI_FREE_TIER, summary=GEMINI_FREE_TIER),
 }
 
 

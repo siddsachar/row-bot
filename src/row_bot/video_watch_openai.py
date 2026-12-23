@@ -10,9 +10,10 @@ Prices (OpenAI, Dec 2026): $8 per 1M input tokens and $40 per 1M output; a reque
 billed whole at $16 and $60. A 768×432 frame is about 404 tokens, sound 20 tokens a second. The cost of each request
 is read from its ``usage`` when OpenAI gives it, else estimated from what was sent, replayed reads included.
 
-On the ChatGPT plan (W8) the same loop goes through the ChatGPT sign-in's transport (``codex_responses``), which
-keeps the plan's rules (``store: false``, ``stream: true``, no system role): nothing is charged, and a plan that
-refuses video (any 400) raises a ``refused`` error, so the tool answers with Row-Bot's frames and says why.
+On the ChatGPT plan (W8) the same loop runs on OpenAI's official sign-in (C1's ``chatgpt_siwc_responses``, which
+keeps that route's rules), pictures only: the route takes no video or sound. Astra asks for still pictures with a
+``read_frames`` function, and each read comes back as images in the person's turn, taken just as a key read's frames
+are. Nothing is charged; the plan's limits apply.
 """
 
 from __future__ import annotations
@@ -48,9 +49,20 @@ MAX_SOUND_BYTES = 60 * 1024 * 1024  # Under OpenAI's 64 MiB of decoded sound.
 MAX_INLINE_BYTES = 480 * 1024 * 1024  # Under its 512 MiB of inline data a request, replays included.
 # What a request's words cost when OpenAI reports no usage: the prompt sent and the words (or reasoning) back.
 PROMPT_TOKENS, ANSWER_TOKENS = 300, 200
-# The plan's transport needs instructions; the question itself goes as the person's message.
-PLAN_INSTRUCTIONS = "Watch the video with video_read and answer the question in the message."
-PLAN_REFUSED = "The ChatGPT plan wouldn't take video"
+# On the plan the question goes as the person's message; these are the route's instructions.
+PLAN_INSTRUCTIONS = ("Answer the question about a video you can't play. Look at the stretches you need with "
+                     "read_frames, which gives still pictures and no sound, then answer.")
+READ_FRAMES: dict[str, Any] = {
+    "type": "function", "name": "read_frames",
+    "description": "Still pictures of a stretch of the video, each after its time; no sound.",
+    "parameters": {"type": "object", "properties": {
+        "start_seconds": {"type": "number"}, "end_seconds": {"type": "number"},
+        "fps": {"type": "number", "description": "Pictures a second (default 1)."},
+        "width": {"type": "integer", "description": f"Picture width in pixels (default {DEFAULT_WIDTH})."},
+        "crop": {"type": "object", "description": "A closer look: x, y, width, height in the video's pixels.",
+                 "properties": {key: {"type": "integer"} for key in ("x", "y", "width", "height")}},
+    }, "required": ["start_seconds", "end_seconds"]},
+}
 
 Transport = Callable[[dict[str, Any]], dict[str, Any]]
 
@@ -108,54 +120,60 @@ def _post(body: dict[str, Any]) -> dict[str, Any]:
 
 
 def _plan_transport() -> Transport:
-    """Requests on the person's ChatGPT sign-in, one session for the whole question; failures in a few words."""
+    """Requests on the person's official ChatGPT sign-in, one session for the whole question; failures in a few
+    words."""
     session = str(uuid.uuid4())
 
     def post(body: dict[str, Any]) -> dict[str, Any]:
         import httpx
 
-        from row_bot.providers.transports.codex_responses import CodexRequestError, responses_output
+        from row_bot.providers import chatgpt_siwc as siwc
+        from row_bot.providers.transports.chatgpt_siwc_responses import responses_output
+        from row_bot.providers.transports.codex_responses import CodexBusyError
 
+        said = {siwc.USAGE_LIMIT: "the ChatGPT plan's usage limit is reached; try again later",
+                siwc.SIGN_IN_AGAIN: "the official ChatGPT sign-in ended; sign in again in Models",
+                siwc.PLAN_USAGE_OFF: "plan usage wasn't allowed at sign-in; sign in again in Models",
+                siwc.NOT_ELIGIBLE: "OpenAI says this account can't use its plan in other apps"}
         try:
-            return responses_output({**body, "instructions": PLAN_INSTRUCTIONS}, session=session,
-                                    timeout=REQUEST_SECONDS)
-        except CodexRequestError as exc:
-            if exc.status_code == 400:
-                logger.warning("The ChatGPT plan refused a video read: %s", exc)
-                raise NativeError(PLAN_REFUSED, refused=True) from None
-            if exc.status_code in {401, 403}:
-                raise NativeError("ChatGPT didn't accept the sign-in; reconnect ChatGPT in Models") from None
-            if exc.status_code == 429:
-                raise NativeError("the ChatGPT plan's limit is reached; try again later") from None
-            if exc.status_code:
-                raise NativeError(f"ChatGPT refused it ({exc.status_code})") from None
-            raise NativeError(f"ChatGPT stopped the answer ({str(exc).rsplit(': ', 1)[-1][:160]})") from None
-        except httpx.HTTPError:
-            raise NativeError("ChatGPT couldn't be reached") from None
-        except RuntimeError as exc:  # The sign-in's tokens couldn't be read or renewed.
-            logger.warning("The ChatGPT plan's watch couldn't start: %s", exc)
-            raise NativeError("the ChatGPT sign-in needs reconnecting in Models") from None
+            return responses_output(model=body["model"], instructions=PLAN_INSTRUCTIONS, items=body["input"],
+                                    tools=body["tools"], session=session, timeout=REQUEST_SECONDS)
+        except (httpx.HTTPError, CodexBusyError):
+            raise NativeError("ChatGPT couldn't be reached or is busy; try again later") from None
+        except RuntimeError as exc:
+            if str(exc) in said:
+                raise NativeError(said[str(exc)]) from None
+            logger.warning("The ChatGPT plan refused a watch: %s", exc)
+            raise NativeError("ChatGPT refused it") from None
 
     return post
 
 
-def _prompt(watching: Watching) -> str:
+def _prompt(watching: Watching, *, pictures: bool = False) -> str:
     from row_bot.video_editing import clock
 
     info = watching.info
+    heard = "with sound" if info.has_audio else "without sound"
+    if pictures:
+        heard = "seen here only as still pictures you ask for with read_frames, without its sound"
     where = ""
     if watching.start or watching.end:
         where = (f" Look from {clock(watching.start)} to {clock(watching.end or info.duration)} first; read other "
                  "stretches only if the question needs them.")
     question = watching.question.strip() or "Describe what happens, in order, with times."
     return (f"The video is {clock(info.duration)} long, {info.width}×{info.height}, "
-            f"{'with sound' if info.has_audio else 'without sound'}.{where} Read only what the question needs. "
+            f"{heard}.{where} Read only what the question needs. "
             f"Answer in plain words with times (m:ss).\nQuestion: {question}")
 
 
 class _Loop:
-    def __init__(self, watching: Watching, transport: Transport, plan: bool = False) -> None:
-        self.watching, self.transport, self.plan = watching, transport, plan
+    """Astra on the person's key: it reads the video itself (``video_read``), frames and sound."""
+
+    plan = False
+    tools: list[dict[str, Any]] = [{"type": "video_read", "execution": "client"}]
+
+    def __init__(self, watching: Watching, transport: Transport) -> None:
+        self.watching, self.transport = watching, transport
         self.reads: list[str] = []
         self.asked = 0
         self.cost = 0.0
@@ -164,14 +182,32 @@ class _Loop:
 
     # ── One read ──────────────────────────────────────────────────────────────
 
-    def answer(self, call: dict[str, Any]) -> dict[str, Any]:
+    def answer(self, call: dict[str, Any]) -> list[dict[str, Any]]:
         output: Any
         try:
             output = self._read(call)
         except NativeError as exc:
             output = str(exc)
+        return [self._said(call, output)]
+
+    @staticmethod
+    def _said(call: dict[str, Any], output: Any) -> dict[str, Any]:
         return {"type": "video_read_call_output", "call_id": call.get("call_id"), "execution": "client",
                 "status": "completed", "output": output}
+
+    def _first_input(self, prompt: str) -> list[dict[str, Any]]:
+        return [{"role": "user", "content": [
+            {"type": "input_text", "text": prompt},
+            {"type": "input_video_reference", "execution": "client", "video_id": VIDEO_ID}]}]
+
+    def _calls(self, items: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        """(reads, facts): what Astra asked for in this response."""
+        return ([item for item in items if item.get("type") == "video_read_call"],
+                [item for item in items if item.get("type") == "video_metadata_call"])
+
+    @staticmethod
+    def _in_order(answers: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        return answers
 
     def _read(self, call: dict[str, Any]) -> dict[str, Any]:
         from row_bot import video_watch
@@ -260,11 +296,8 @@ class _Loop:
     def run(self) -> Watched:
         from row_bot.cancellation import current_cancellation_scope
 
-        prompt = _prompt(self.watching)
         self.sent_tokens = PROMPT_TOKENS
-        sent: list[dict[str, Any]] = [{"role": "user", "content": [
-            {"type": "input_text", "text": prompt},
-            {"type": "input_video_reference", "execution": "client", "video_id": VIDEO_ID}]}]
+        sent = self._first_input(_prompt(self.watching, pictures=self.plan))
         said: list[str] = []
         note = ""
         for _request in range(MAX_REQUESTS):
@@ -273,16 +306,15 @@ class _Loop:
                 note = "Stopped before Astra finished."
                 break
             body = {"model": MODEL, "store": False, "include": ["reasoning.encrypted_content"],
-                    "tools": [{"type": "video_read", "execution": "client"}], "input": sent}
+                    "tools": self.tools, "input": sent}
             try:
                 response = self.transport(body)
             except NativeError as exc:
-                raise NativeError(str(exc), self.cost, refused=exc.refused) from None
+                raise NativeError(str(exc), self.cost) from None
             self._count(response)
             items = [item for item in response.get("output") or [] if isinstance(item, dict)]
             said += _text(items)
-            reads = [item for item in items if item.get("type") == "video_read_call"]
-            facts = [item for item in items if item.get("type") == "video_metadata_call"]
+            reads, facts = self._calls(items)
             if not reads and not facts:
                 break
             if note and reads:  # Told to answer, it asked again: what it said so far is the answer.
@@ -292,14 +324,12 @@ class _Loop:
                 if self.asked >= MAX_READS:
                     note = (f"Astra reached Row-Bot's limit of {MAX_READS} reads for one question; this is its "
                             "answer so far.")
-                    answers.append({"type": "video_read_call_output", "call_id": item.get("call_id"),
-                                    "execution": "client", "status": "completed",
-                                    "output": f"No more reads: the limit of {MAX_READS} for one question is "
-                                              "reached. Answer now from what you have seen."})
+                    answers.append(self._said(item, f"No more reads: the limit of {MAX_READS} for one question "
+                                                      "is reached. Answer now from what you have seen."))
                 else:
                     self.asked += 1
-                    answers.append(self.answer(item))
-            sent = [*sent, *items, *answers]
+                    answers += self.answer(item)
+            sent = [*sent, *items, *self._in_order(answers)]
         else:
             note = note or "Astra kept asking without answering; this is what it said so far."
         answer = "\n".join(part for part in said if part).strip()
@@ -316,10 +346,71 @@ class _Loop:
             self.cost += request_cost(self.sent_tokens, ANSWER_TOKENS)
 
 
+class _PictureLoop(_Loop):
+    """The same loop on the ChatGPT plan, which takes no video or sound: Astra asks for still pictures with the
+    ``read_frames`` function, and each read's frames, taken as a key read's are, come back as images in the person's
+    turn after the calls' outputs."""
+
+    plan = True
+    tools = [READ_FRAMES]
+
+    def _first_input(self, prompt: str) -> list[dict[str, Any]]:
+        return [{"type": "message", "role": "user", "content": [{"type": "input_text", "text": prompt}]}]
+
+    def _calls(self, items: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        return [_as_read(item) for item in items
+                if item.get("type") == "function_call" and item.get("name") == READ_FRAMES["name"]], []
+
+    def answer(self, call: dict[str, Any]) -> list[dict[str, Any]]:
+        try:
+            frames = self._read(call)["frames"]
+        except NativeError as exc:
+            return [self._said(call, str(exc))]
+        content: list[dict[str, Any]] = []
+        for frame in frames:
+            content += [{"type": "input_text", "text": f"At {_moment(frame['timestamp_seconds'])}:"},
+                        {"type": "input_image", "image_url": frame["image_url"]}]
+        return [self._said(call, f"{len(frames)} still pictures follow in the next message, each after its time."),
+                {"type": "message", "role": "user", "content": content}]
+
+    @staticmethod
+    def _said(call: dict[str, Any], output: Any) -> dict[str, Any]:
+        return {"type": "function_call_output", "call_id": call.get("call_id"), "output": str(output)}
+
+    @staticmethod
+    def _in_order(answers: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        # Every call's output first, then the pictures, so a response's calls are answered together.
+        return sorted(answers, key=lambda item: item.get("type") != "function_call_output")
+
+
+def _as_read(item: dict[str, Any]) -> dict[str, Any]:
+    """A ``read_frames`` call as the loop reads a ``video_read_call``: frames only, never sound."""
+    import json
+
+    try:
+        asked = json.loads(str(item.get("arguments") or "{}"))
+    except ValueError:
+        asked = {}
+    asked = asked if isinstance(asked, dict) else {}
+    frames: dict[str, Any] = {"fps": asked.get("fps", 1.0), "size": {"width": asked.get("width", DEFAULT_WIDTH)}}
+    if isinstance(asked.get("crop"), dict):
+        frames["crop"] = asked["crop"]
+    return {"call_id": item.get("call_id"), "start_seconds": asked.get("start_seconds"),
+            "end_seconds": asked.get("end_seconds"), "modalities": ["frames"], "frames": frames}
+
+
+def _moment(seconds: float) -> str:
+    whole = int(seconds)
+    tenths = round((seconds - whole) * 10)
+    return f"{whole // 60}:{whole % 60:02d}" + (f".{tenths}" if tenths else "")
+
+
 def watch(watching: Watching, transport: Transport | None = None, *, plan: bool = False) -> Watched:
     """Astra answers *watching*'s question, reading the stretches it asks for from this computer: on the person's
-    OpenAI key, or with *plan* on their ChatGPT plan."""
-    return _Loop(watching, transport or (_plan_transport() if plan else _post), plan).run()
+    OpenAI key, or with *plan* on their ChatGPT plan, pictures only."""
+    if plan:
+        return _PictureLoop(watching, transport or _plan_transport()).run()
+    return _Loop(watching, transport or _post).run()
 
 
 def _text(items: list[dict[str, Any]]) -> list[str]:
