@@ -596,8 +596,11 @@ export function MigrationControls({
                   >
                     {item.category === 'api_keys'
                       ? 'API key'
-                      : humanizeToken(item.category)}{' '}
-                    · {humanizeToken(item.status).toLowerCase()}
+                      : humanizeToken(item.category)}
+                    {/* "Archive · archive only" said one thing twice. */}
+                    {item.status === 'archive_only'
+                      ? ''
+                      : ` · ${humanizeToken(item.status).toLowerCase()}`}
                     {item.target && item.category !== 'api_keys'
                       ? ` · ${item.target}`
                       : ''}

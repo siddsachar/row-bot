@@ -96,6 +96,23 @@ for (const appearance of ['light', 'dark'] as const) {
         ),
     ).toBe(0);
     await shoot(page, info, 'a-preview', appearance);
+    // An API key row names its kind in plain words; where the key is kept is
+    // its tooltip. An archive row doesn't say "archive" twice.
+    const key = preview
+      .locator('.migration-item', { hasText: 'API key: ' })
+      .first();
+    await key.scrollIntoViewIfNeeded();
+    await expect(key.locator('small')).toHaveText(/^API key · skipped · /);
+    await expect(key.locator('small')).toHaveAttribute(
+      'title',
+      /api_keys\.json#/,
+    );
+    await expect(
+      preview
+        .locator('.migration-item', { hasText: 'Archive: logs' })
+        .locator('small'),
+    ).toHaveText(/^Archive · The import's report/);
+    await shoot(page, info, 'a-preview-keys', appearance);
 
     await preview.getByRole('button', { name: 'Clear all' }).click();
     await preview.getByLabel(/Memories from MEMORY\.md: 4 entries/).check();
