@@ -929,20 +929,25 @@ async function pace(proof: SessionProof | undefined, path: string, method: strin
   const lane = terminal ? 'terminal' : observation ? 'observation' : media ? 'media' : viewPost ? 'view' : method === 'GET' ? (view ? 'view' : 'query') : 'mutation';
   const {rate, bucket} = refilled(proof.client_session_id, lane);
   if (bucket.waiting >= 128) throw {code:'rate_limited'};
-  // First come, first served: a request that is waiting is never overtaken by
+  // The chat the person is opening is what they wait for: it goes before the reads its panels and cards
+  // make, and may use a little of the headroom left under the server's view budget (50 of its 60), so
+  // flicking between chats never leaves the chat queued behind its own side reads.
+  const opening = method === 'GET' && /^\/conversations\/[^/?]+\/open(?:\?|$)/.test(path);
+  const floor = opening ? -4 : 1;
+  // Otherwise first come, first served: a request that is waiting is never overtaken by
   // a newer one, so a card read can't starve behind a stream of fresh reads.
   const turn = {};
-  bucket.queue.push(turn);
+  if (opening) bucket.queue.unshift(turn); else bucket.queue.push(turn);
   bucket.waiting++;
   try {
     while (true) {
       signal?.throwIfAborted();
       refilled(proof.client_session_id, lane);
       const ahead = bucket.queue.indexOf(turn);
-      if (ahead === 0 && bucket.tokens >= 1) { bucket.tokens--; return; }
+      if (ahead === 0 && bucket.tokens >= floor) { bucket.tokens--; return; }
       await new Promise<void>((resolve,reject) => {
         const abort = () => { clearTimeout(timer); reject(new DOMException('Cancelled','AbortError')); };
-        const timer = setTimeout(() => { signal?.removeEventListener('abort',abort); resolve(); }, Math.max(1, Math.ceil((ahead+1-bucket.tokens)*1000/rate)));
+        const timer = setTimeout(() => { signal?.removeEventListener('abort',abort); resolve(); }, Math.max(1, Math.ceil((ahead+floor-bucket.tokens)*1000/rate)));
         signal?.addEventListener('abort',abort,{once:true});
       });
     }
