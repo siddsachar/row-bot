@@ -132,6 +132,7 @@ def test_all_saved_pages_and_filters_preserve_ids_and_private_field_boundary(api
             "active_run",
             "next_run",
             "disabled_reason",
+            "project_name",
         }
         assert items[0]["recent_runs"] == [] and items[0]["active_run"] is None
         enabled = _read(client, headers, query="TASK 20", enabled="true", limit=1)
@@ -407,6 +408,8 @@ def test_response_and_sqlite_batches_remain_bounded_with_large_saved_metadata(
         "timezone",
         # Whether the person dealt with its newest run that needed them (Needs you).
         "last_settled",
+        # The project chosen for it, named on the row while it has no chat (5.6 P7).
+        "chat_project_id",
     }
 
     class ObservedCursor:

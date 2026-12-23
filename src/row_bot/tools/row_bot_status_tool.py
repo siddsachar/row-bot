@@ -1634,7 +1634,7 @@ def _row_bot_docs(query: str = "", page: str = "") -> str:
             section.text[:_SECTION_CHARS].rstrip() + f" … (read it whole with page='{section.link}')")
         parts.append(f"### {section.title}\nCite: [{section.title}]({section.link})\n\n{text}")
     parts.append("Answer from these in the guide's words: numbered steps for a how-to, each setting linked to its row "
-                 "as the guide or row_bot_status 'settings' gives it (e.g. [Dream Cycle](/settings/preferences#dream-cycle)), "
+                 "as the guide or row_bot_status 'settings' gives it (e.g. [Dream Cycle](/settings/knowledge#dream-cycle)), "
                  "and the guide cited with its link.")
     return "\n\n".join(parts)
 

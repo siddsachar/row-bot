@@ -64,7 +64,7 @@ _PRIVATE_PATH = re.compile(
 # Each problem's one fix (Phase 18): where a kept check that warns or fails
 # is put right by hand, and what it is called there.
 _PLACES: dict[str, tuple[str, str]] = {
-    "cloud-api": ("/settings/providers", "Providers"),
+    "cloud-api": ("/settings/models#providers-api", "Providers"),
     "tunnel": ("/settings/access#tunnel", "Public link"),
     "github": ("/settings/apps/github", "GitHub"),
     "workflows": ("/?tab=workflows", "Workflows"),
@@ -252,6 +252,15 @@ def sign_in_provider(slug: str) -> tuple[str, str] | None:
     return None
 
 
+def settings_href(check_id: str, settings_tab: str) -> str | None:
+    """Where in Settings a check's setting is: its row when known, else its page; None when it has none."""
+    place = _PLACES.get(check_id)
+    if place is not None and place[0].startswith("/settings/"):
+        return place[0]
+    page = _PAGE_IDS.get(settings_tab)
+    return f"/settings/{page}" if page else None
+
+
 def fix_for_check(check_id: str, entry: dict[str, Any]) -> dict[str, Any] | None:
     """The one fix for a kept check that warns or fails (Phase 18), or None."""
     if entry["status"] not in {"warn", "error"}:
@@ -315,6 +324,7 @@ def read_system_health(*, now: float | None = None) -> dict[str, Any]:
                 "stale": now - entry["checked_at"]
                 > (_NETWORK_STALE_S if entry["network"] else _LOCAL_STALE_S),
                 "fix": fix_for_check(check_id, entry),
+                "settings_href": settings_href(check_id, entry["settings_tab"]),
             }
             for check_id, entry in ordered
         ],

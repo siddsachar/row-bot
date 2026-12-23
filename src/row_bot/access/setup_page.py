@@ -24,7 +24,7 @@ WELCOME = "Welcome to your Row-Bot"
 OWNED = "This Row-Bot already has an owner"
 OWNED_BODY = (
     "If it's yours, open it in a browser that's already signed in, "
-    "or add this browser from Settings\u00a0›\u00a0Devices there."
+    "or add this browser from Settings\u00a0›\u00a0Devices & remote access there."
 )
 CODE_LABEL = "Setup code"
 CONTINUE = "Continue"

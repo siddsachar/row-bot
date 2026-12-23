@@ -106,8 +106,8 @@ def sandbox_env_args() -> list[str]:
 
 
 OFFICIAL_CONTAINER_SANDBOX_UNAVAILABLE = (
-    "Developer Docker Sandbox is not available inside the Row-Bot application "
-    "container. Run Row-Bot on the host to use Docker Sandbox, or use Local mode "
+    "Running Developer commands in a container is not available inside the Row-Bot application "
+    "container. Run Row-Bot on the host to use containers, or use Local mode "
     "with an explicitly mounted workspace."
 )
 
@@ -555,7 +555,7 @@ def run_docker_sandbox_command(
             command=command,
             cwd=workspace.path,
             returncode=None,
-            stderr=f"Docker Sandbox is not available: {probe.message}",
+            stderr=f"The container is not available: {probe.message}",
         )
 
     try:
@@ -588,7 +588,7 @@ def run_docker_sandbox_command(
             cwd="/workspace",
             returncode=None,
             stdout=(exc.stdout or "")[-20_000:] if isinstance(exc.stdout, str) else "",
-            stderr=_with_network_note(workspace.id, f"Sandbox command timed out after {timeout}s."),
+            stderr=_with_network_note(workspace.id, f"Container command timed out after {timeout}s."),
             changed_files=pending.files if pending else [],
             pending_change_id=pending.id if pending else "",
             sandbox_workspace=str(shadow),
@@ -687,7 +687,7 @@ def write_file_in_docker_sandbox(
         command=f"write {path}",
         cwd="/workspace",
         returncode=0,
-        stdout=f"Wrote {path} in Docker Sandbox shadow workspace. No container command was needed.",
+        stdout=f"Wrote {path} in the container's copy of the code folder. No container command was needed.",
         changed_files=pending.files if pending else [],
         pending_change_id=pending.id if pending else "",
         sandbox_workspace=str(shadow),
@@ -754,7 +754,7 @@ def apply_patch_in_docker_sandbox(
         command=summary or "apply patch",
         cwd="/workspace",
         returncode=0,
-        stdout="Applied patch in Docker Sandbox shadow workspace. No container command was needed.",
+        stdout="Applied patch in the container's copy of the code folder. No container command was needed.",
         changed_files=pending.files if pending else [],
         pending_change_id=pending.id if pending else "",
         sandbox_workspace=str(shadow),
@@ -770,7 +770,7 @@ def ensure_docker_sandbox(
 ) -> tuple[str, pathlib.Path]:
     probe = probe or detect_container_runtime()
     if not probe.available:
-        raise RuntimeError(f"Docker Sandbox is not available: {probe.message}")
+        raise RuntimeError(f"The container is not available: {probe.message}")
     host_root = pathlib.Path(workspace.path).expanduser().resolve()
     if not host_root.is_dir():
         raise ValueError(f"Workspace folder does not exist: {workspace.path}")
@@ -812,7 +812,7 @@ def ensure_docker_sandbox(
             check=False,
         )
         if proc.returncode != 0:
-            raise RuntimeError((proc.stderr or proc.stdout or "Failed to start Docker Sandbox.").strip())
+            raise RuntimeError((proc.stderr or proc.stdout or "Failed to start the container.").strip())
         return container_name, shadow
 
     if not _docker_image_exists(probe.binary, workspace.sandbox_image):
@@ -829,7 +829,7 @@ def ensure_docker_sandbox(
         check=False,
     )
     if proc.returncode != 0:
-        raise RuntimeError(_friendly_docker_error(proc.stderr or proc.stdout or "Failed to create Docker Sandbox."))
+        raise RuntimeError(_friendly_docker_error(proc.stderr or proc.stdout or "Failed to create the container."))
     return container_name, shadow
 
 
@@ -859,7 +859,7 @@ def network_problem(workspace_id: str) -> str:
         return ""
     if not reason.endswith((".", "!", "?")):
         reason += "."
-    return f"The sandbox's network is off for now. {reason} Row-Bot tries again with the next command."
+    return f"The container's network is off for now. {reason} Row-Bot tries again with the next command."
 
 
 def _with_network_note(workspace_id: str, stderr: str) -> str:
@@ -906,7 +906,7 @@ def start_docker_sandbox_process(
             command=command,
             cwd=workspace.path,
             returncode=None,
-            stderr=f"Docker Sandbox is not available: {probe.message}",
+            stderr=f"The container is not available: {probe.message}",
         )
     try:
         container_name, shadow = ensure_docker_sandbox(workspace, probe=probe)
@@ -932,7 +932,7 @@ def start_docker_sandbox_process(
             command=command,
             cwd="/workspace",
             returncode=None,
-            stderr=(proc.stderr or proc.stdout or "Failed to start sandbox process.").strip(),
+            stderr=(proc.stderr or proc.stdout or "Failed to start the container process.").strip(),
             sandbox_workspace=str(shadow),
             container_name=container_name,
         )
@@ -954,7 +954,7 @@ def start_docker_sandbox_process(
         command=command,
         cwd="/workspace",
         returncode=0,
-        stdout=f"Started sandbox PID {pid}" if pid else "Started sandbox process",
+        stdout=f"Started container PID {pid}" if pid else "Started container process",
         stderr=_with_network_note(workspace.id, ""),
         sandbox_workspace=str(shadow),
         container_name=container_name,
@@ -1077,10 +1077,10 @@ def _container_network_mode(binary: str, container_name: str) -> str:
 
 def _missing_image_message(image: str) -> str:
     return (
-        f"Docker Sandbox image '{image}' is not available locally. "
-        "Row-Bot will not auto-pull sandbox images during command execution because "
+        f"Container image '{image}' is not available locally. "
+        "Row-Bot will not auto-pull container images during command execution because "
         "Docker credential-helper and network failures can otherwise interrupt the chat. "
-        f"Pull the image manually with `docker pull {image}`, or choose a sandbox image "
+        f"Pull the image manually with `docker pull {image}`, or choose a container image "
         "that already exists locally."
     )
 
@@ -1119,7 +1119,7 @@ def _safe_rmtree(path: pathlib.Path) -> None:
         except Exception as exc:
             last_error = exc
             time.sleep(0.2)
-    raise RuntimeError(f"Failed to remove sandbox folder {path}: {last_error}") from last_error
+    raise RuntimeError(f"Failed to remove the container's folder {path}: {last_error}") from last_error
 
 
 def _remove_shadow_workspace(workspace_id: str) -> bool:
@@ -1183,20 +1183,20 @@ def _copy_ignore(_directory: str, names: list[str]) -> set[str]:
 
 
 def _friendly_docker_error(message: str) -> str:
-    text = (message or "Docker Sandbox failed.").strip()
+    text = (message or "The container failed.").strip()
     if "docker-credential-desktop" in text and "not found" in text:
         return (
             text
             + "\n\nDocker is trying to use the Docker Desktop credential helper, but "
             "docker-credential-desktop is not on PATH. Start Docker Desktop once, repair "
             "the Docker Desktop install, or remove/adjust the credsStore entry in your "
-            "Docker config. Docker Sandbox file edits can still use the shadow workspace, "
-            "but running sandbox commands requires a working Docker engine and image pull."
+            "Docker config. File edits for the container can still use its copy of the code folder, "
+            "but running container commands requires a working Docker engine and image pull."
         )
     if "Unable to find image" in text:
         return (
             text
-            + "\n\nThe sandbox image is not available locally. Start Docker Desktop and "
+            + "\n\nThe container image is not available locally. Start Docker Desktop and "
             "pull the image, or choose an image that already exists locally."
         )
     return text
@@ -1219,7 +1219,7 @@ def _friendly_docker_engine_error(message: str) -> str:
     if any(marker in lowered for marker in stopped_markers):
         return (
             "Docker Desktop is installed but not running. Start Docker Desktop and wait "
-            "until the engine is ready, then retry the Docker Sandbox command."
+            "until the engine is ready, then retry the container command."
         )
     return text
 
@@ -1227,16 +1227,16 @@ def _friendly_docker_engine_error(message: str) -> str:
 def _validate_shadow_relative_path(root: pathlib.Path, rel_path: str) -> pathlib.Path:
     clean = (rel_path or "").strip().replace("\\", "/")
     if not clean or clean == "/dev/null":
-        raise ValueError("Empty sandbox path.")
+        raise ValueError("Empty container path.")
     if clean.startswith(("a/", "b/")):
         clean = clean[2:]
     if clean.startswith("/") or clean.startswith("../") or "/../" in clean:
-        raise ValueError(f"Path escapes sandbox workspace: {rel_path}")
+        raise ValueError(f"Path escapes the container's workspace: {rel_path}")
     target = (root / clean).resolve()
     try:
         target.relative_to(root)
     except ValueError as exc:
-        raise ValueError(f"Path escapes sandbox workspace: {rel_path}") from exc
+        raise ValueError(f"Path escapes the container's workspace: {rel_path}") from exc
     return target
 
 
