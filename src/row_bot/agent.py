@@ -2734,27 +2734,89 @@ def _older_computer_results(views: list[_ToolResultView], policy: Any, boundary:
 
 # A product page read on a local model (5.6 F2): in a later turn it is sent as its product facts, the page's text
 # left out. Three or four product pages filled a qwen chat to 86% by its third turn. The facts and the product's id
-# (its card) stay, and the turn that read it saw the whole page.
+# (its card) stay, and the turn that read it saw the whole page. In the turn that reads them, all but the newest
+# _PRODUCT_READS_WHOLE go the same way (F2b): qwen read up to 11 product pages in one turn, 75% of the window.
 _PRODUCT_READ = re.compile(r"\ASOURCE_URL: [^\n]*\n\nPRODUCT prod-[0-9a-f]{10}\n(?:[^\n]+\n)*?images: \d+\n")
+_PRODUCT_READS_WHOLE = 2
 
 
 def _older_product_reads(views: list[_ToolResultView], policy: Any, boundary: int,
                          newest_person: int) -> frozenset[int]:
-    """The positions of the product reads to send as their facts: those read before the newest person turn."""
+    """The positions of the product reads to send as their facts: those read before the newest person turn, and
+    this turn's but the newest few."""
     if not _on_local_model(policy):
         return frozenset()
-    return frozenset(view.position for view in views if view.name == "read_url"
-                     and boundary <= view.position < newest_person and _PRODUCT_READ.match(view.text))
+    reads = [view.position for view in views
+             if view.name == "read_url" and view.position >= boundary and _PRODUCT_READ.match(view.text)]
+    this_turn = [position for position in reads if position >= newest_person]
+    return frozenset([position for position in reads if position < newest_person]
+                     + this_turn[:max(0, len(this_turn) - _PRODUCT_READS_WHOLE)])
+
+
+# A browser page on a local model (5.6 F2b): each page a browser step showed, but the newest, is sent as what was done,
+# its title and address, and a few of its words. Its controls belong to a page that has since changed. qwen's browser
+# steps sent about 12K characters a page and filled 74% of a 64K window in one turn. As with S7, a fold depends on the
+# stored result alone, so the prompt cache keeps everything before the newest two pages. A page's text the model read
+# (browser_extract) shows no controls and stays whole.
+_PAGE_LINE = re.compile(r"^Page: .*\(.*\)$", re.MULTILINE)
+_PAGE_HEADING = re.compile(r'^\s*- heading "([^"]+)"')
+_PAGE_WORDS = re.compile(r"^\s*- (?:text|generic|paragraph|cell|strong|emphasis|term|definition): (.+)$")
+_PAGE_EXTRACT_CHARS = 400
+
+
+def _page_snapshot(text: str) -> tuple[str, str, str] | None:
+    """(what was done, its Page line, the page's controls) of a browser result that shows a page; else None."""
+    found = _PAGE_LINE.search(text)
+    if found is None:
+        return None
+    outline = text[found.end():].lstrip("\n")
+    # A "…" line marks a part of the page left out (above the view, too).
+    if not next((line for line in outline.splitlines() if line.strip() != "…"), "").startswith("- "):
+        return None
+    return text[:found.start()].strip(), found.group(0), outline
+
+
+def _older_browser_pages(views: list[_ToolResultView], policy: Any, boundary: int) -> frozenset[int]:
+    """The positions of the browser pages to send as receipts: every one since *boundary* but the newest."""
+    if not _on_local_model(policy):
+        return frozenset()
+    pages = [view.position for view in views
+             if view.browser and view.position >= boundary and _page_snapshot(view.text) is not None]
+    return frozenset(pages[:-1])
+
+
+def _page_receipt(text: str) -> str:
+    """A browser page as what was done, its Page line and its first words: headings, then the rest of its text."""
+    snapshot = _page_snapshot(text)
+    if snapshot is None:
+        return text
+    said, page, outline = snapshot
+    lines = outline.splitlines()
+    words: list[str] = []
+    for pattern in (_PAGE_HEADING, _PAGE_WORDS):
+        for line in lines:
+            found = pattern.match(line)
+            word = found.group(1).strip().strip('"').strip() if found else ""
+            if len(word) > 1 and word not in words:
+                words.append(word)
+    extract = " · ".join(words)
+    if len(extract) > _PAGE_EXTRACT_CHARS:
+        extract = extract[:_PAGE_EXTRACT_CHARS - 1].rstrip() + "…"
+    shown = f"\nOn the page: {extract}" if extract else ""
+    head = f"{said}\n" if said else ""
+    return f"{head}{page}{shown}\n(An earlier page: its controls are left out. Look at the page again to act on it.)"
 
 
 def _receipt(view: _ToolResultView) -> str:
-    """A folded result: a computer step in one line, or a product page as its facts."""
+    """A folded result: a computer step in one line, a browser page in a few, or a product page as its facts."""
     if view.name == "computer":
         return _computer_receipt(view.text)
+    if view.browser:
+        return _page_receipt(view.text)
     found = _PRODUCT_READ.match(view.text)
     if found is None:
         return view.text
-    return found.group(0) + "(Read in an earlier turn: the page's text is left out. Read it again for more.)"
+    return found.group(0) + "(Read earlier: the page's text is left out. Read it again for more.)"
 
 
 def _computer_receipt(text: str) -> str:
@@ -2931,12 +2993,14 @@ def _apply_history_hygiene(
         return _calibrated_tokens(_request_tokens(system, summary, part), policy)
 
     folded = _older_computer_results(views, policy, boundary) | _older_product_reads(
-        views, policy, boundary, newest_person)
+        views, policy, boundary, newest_person) | _older_browser_pages(views, policy, boundary)
     target = _hygiene_jump_target(views, visible, marks, boundary)
+    # A folded result is already sent short: it is no reason to rewrite the cache (F2b).
     clearable = sum(
         view.tokens
         for view in views
-        if view.position >= boundary and _is_cleared(view, target) and not _is_cleared(view, marks)
+        if view.position >= boundary and view.position not in folded
+        and _is_cleared(view, target) and not _is_cleared(view, marks)
     )
     rendered: dict[int, Any] | None = None
     current: list = []

@@ -70,7 +70,7 @@ def _shopping(provider: str, monkeypatch) -> AgentConversation:
 def test_a_local_model_gets_earlier_turns_product_pages_as_their_facts(monkeypatch):
     first, second, newest = _results(_shopping("ollama", monkeypatch).request())
 
-    note = "(Read in an earlier turn: the page's text is left out. Read it again for more.)"
+    note = "(Read earlier: the page's text is left out. Read it again for more.)"
     assert first == _facts(1) + note
     assert second == _facts(2) + note
     assert newest == _read(3), "this turn's read is whole"
@@ -84,6 +84,22 @@ def test_the_turn_that_reads_a_page_sees_all_of_it(monkeypatch):
     conversation.tool("read_url", _read(2))
 
     assert _results(conversation.request()) == [_read(1), _read(2)]
+
+
+def test_a_turn_that_reads_many_product_pages_keeps_the_newest_two_whole(monkeypatch):
+    """F2b: qwen read up to 11 product pages in one turn (75% of its window); the older ones go as their facts."""
+    conversation = AgentConversation(agent, monkeypatch)
+    conversation.policy.provider_id = "ollama"
+    conversation.say("Find me a men's black leather jacket under £300.")
+    for number in range(1, 6):
+        conversation.tool("read_url", _read(number))
+
+    note = "(Read earlier: the page's text is left out. Read it again for more.)"
+    assert _results(conversation.request()) == [_facts(1) + note, _facts(2) + note, _facts(3) + note,
+                                                _read(4), _read(5)]
+
+    conversation.policy.provider_id = "openai"
+    assert _results(conversation.request()) == [_read(number) for number in range(1, 6)], "a cloud model reads all"
 
 
 def test_the_folded_pages_are_the_same_bytes_on_every_later_call(monkeypatch):

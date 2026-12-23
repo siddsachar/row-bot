@@ -7167,7 +7167,9 @@ def create_router(
 
         found = await call(product_reader.view, conversation_id, product_id)
         if found is None:
-            raise ProtocolError("resource_unavailable", 404)
+            # One this chat read and let go, or one it never read: a reply made the id up (F2b).
+            read = await call(product_reader.was_read, conversation_id, product_id)
+            raise ProtocolError("resource_unavailable" if read else "not_found", 404)
         return await respond(request, dto.ProductView, found)
 
     @router.get("/conversations/{conversation_id}/products/{product_id}/images/{number}")

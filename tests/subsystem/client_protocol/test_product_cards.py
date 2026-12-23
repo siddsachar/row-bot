@@ -53,7 +53,8 @@ def test_a_card_reads_the_product_s_facts_and_photo_count_never_its_photo_addres
         "availability": "in stock", "retailer": "Pottery Lane", "images": 2}
     assert view["url"] == "https://shop.example/teapot"
     assert "cdn.shop.example" not in card.text
-    assert missing.status_code == 404
+    # An id this chat never read was made up by a reply: its card says Row-Bot couldn't find it (F2b).
+    assert missing.status_code == 404 and missing.json()["code"] == "not_found"
 
 
 def test_a_product_outlives_a_restart_and_goes_with_a_fork(service, chat, monkeypatch):
@@ -121,7 +122,28 @@ def test_a_chat_keeps_its_latest_products_only(chat, monkeypatch):
     monkeypatch.setattr(product_reader, "MAX_KEPT", 3)
     ids = [_read(chat, url=f"https://shop.example/teapot-{number}") for number in range(5)]
 
-    assert list(threads.load_products(chat)) == ids[2:]
+    kept = threads.load_products(chat)
+    assert [key for key, value in kept.items() if not value.get("dropped")] == ids[2:]
+    # The two let go are remembered as read here, so their cards say so rather than that they were never read.
+    assert [product_reader.was_read(chat, product) for product in ids] == [True] * 5
+    assert not product_reader.was_read(chat, "prod-0000000000")
+
+
+def test_a_card_for_a_product_let_go_says_so_and_one_never_read_says_it_wasn_t_found(service, chat, monkeypatch):
+    from row_bot import product_reader
+
+    monkeypatch.setattr(product_reader, "MAX_KEPT", 1)
+    first = _read(chat, url="https://shop.example/teapot-1")
+    _read(chat, url="https://shop.example/teapot-2")
+    product_reader._PRODUCTS.forget(lambda key: True)  # As after a restart: only the kept copy is left.
+
+    with _client(service) as client:
+        _, headers = bootstrap(client)
+        let_go = client.get(f"/api/v1/conversations/{chat}/products/{first}", headers=headers)
+        made_up = client.get(f"/api/v1/conversations/{chat}/products/prod-0193227799", headers=headers)
+
+    assert let_go.status_code == 404 and let_go.json()["code"] == "resource_unavailable"
+    assert made_up.status_code == 404 and made_up.json()["code"] == "not_found"
 
 
 def test_the_interface_names_products_by_id_and_compares_two_to_four():
