@@ -5,14 +5,16 @@ asks for to that model's company, on the person's own key, and answers the quest
 ``Route`` row in ``ROUTES``; the tool, the Settings choice ("Watch videos with", Settings › Models › Vision) and the
 ``video_watch_route`` setting read only this table, so another route is one more row and its own ``watch``.
 
-No route is offered until its gate passes (W7): a route is offered when its switch is on (``ROW_BOT_<ID>_VIDEO=1``)
-or ``offered_by_default`` is set. Turning a route on, in Settings or by a yes in chat, is the consent (D4); a watch
+No route is offered until its gate passes (W7): a route is offered when its switch is on (``ROW_BOT_<ID>_VIDEO=1``,
+or the route's own ``switch_env``) or ``offered_by_default`` is set. A route on the person's plan (W8, ``astra_plan``
+on the ChatGPT sign-in) costs no money: its words say "uses your ChatGPT plan" wherever another route gives dollars. Turning a route on, in Settings or by a yes in chat, is the consent (D4); a watch
 asks nothing more. There is no cost cap (D5): the approximate cost shows where the person decides and on each watch.
 """
 
 from __future__ import annotations
 
 import logging
+import math
 import os
 import re
 from collections.abc import Callable
@@ -27,15 +29,18 @@ FRAMES_LABEL = "Row-Bot's frames"
 FRAMES_HINT = "On this computer; nothing is sent. Hears speech only, through the local transcript."
 # A video at least this long is "long": a native route watches all of it, where frames are spread thin.
 LONG_SECONDS = 300.0
+PLAN_PRICE = "uses your ChatGPT plan"
 _YOUTUBE = re.compile(r"^(https?://)?(www\.|m\.)?(youtube\.com/(watch|shorts|live)|youtu\.be/)\S+$", re.IGNORECASE)
 
 
 class NativeError(RuntimeError):
-    """A native watch that couldn't finish: the message says why in a few plain words, never a path."""
+    """A native watch that couldn't finish: the message says why in a few plain words, never a path. *refused*: the
+    route turned video down altogether (the ChatGPT plan's 400); the message is then the whole reason."""
 
-    def __init__(self, message: str, cost: float = 0.0) -> None:
+    def __init__(self, message: str, cost: float = 0.0, *, refused: bool = False) -> None:
         super().__init__(message)
         self.cost = cost
+        self.refused = refused
 
 
 @dataclass(frozen=True)
@@ -63,6 +68,7 @@ class Watched:
     reads: list[str] = field(default_factory=list)
     cost: float = 0.0
     note: str = ""  # Said after the reads: a limit reached, part of it unanswered.
+    at_least: bool = False  # The cost is only what is known to be sent (a link no usage came back for).
 
 
 @dataclass(frozen=True)
@@ -74,7 +80,7 @@ class Route:
     key: str  # What it runs on, in the person's words: "your OpenAI key".
     provider: str  # Settings › Models' provider id, where the person adds that key.
     sends: str  # What leaves the computer.
-    price: str  # "about $0.20 a minute with sound".
+    price: str  # "about $0.01 a minute with sound".
     hears: bool  # Hears all of the sound, not only speech.
     connected: Callable[[], bool]
     watch: Callable[[Watching], Watched]
@@ -84,10 +90,13 @@ class Route:
     terms: str = ""  # Said after the price wherever the person decides (the free tier's use of what is sent).
     links: bool = False  # Takes a public YouTube link (Row-Bot downloads nothing).
     offered_by_default: bool = False  # Set once the route's gate passes (W7).
+    summary: str = ""  # The Settings row's one short line, what the person must know; the hint holds the rest.
+    plan: bool = False  # Runs on the person's plan: no dollars, ``price`` says so.
+    switch_env: str = ""  # The switch's own name, when not ``ROW_BOT_<ID>_VIDEO``.
 
     @property
     def switch(self) -> str:
-        return f"ROW_BOT_{self.id.upper()}_VIDEO"
+        return self.switch_env or f"ROW_BOT_{self.id.upper()}_VIDEO"
 
     def offered(self) -> bool:
         value = os.environ.get(self.switch, "").strip().lower()
@@ -99,7 +108,17 @@ class Route:
 
     @property
     def hint(self) -> str:
-        return f"Sends {self.sends} to {self.company}, {self.price}." + (f" {self.terms}" if self.terms else "")
+        price = f". {self.price[:1].upper()}{self.price[1:]}" if self.plan else f", {self.price}"
+        return f"Sends {self.sends} to {self.company}{price}." + (f" {self.terms}" if self.terms else "")
+
+    @property
+    def needs(self) -> str:
+        """What the person adds first, in Settings › Models."""
+        return "Sign in to ChatGPT in Models first." if self.plan else f"Needs {self.key}: add it in Models first."
+
+    def costs(self, amount: float, *, at_least: bool = False) -> str:
+        """A watch's or read's cost in words: dollars, or that it used the person's plan."""
+        return self.price if self.plan else dollars(amount, at_least=at_least)
 
 
 def _astra_connected() -> bool:
@@ -118,6 +137,18 @@ def _astra_estimate(info: Any) -> float:
     from row_bot import video_watch_openai
 
     return video_watch_openai.estimate(info)
+
+
+def _plan_connected() -> bool:
+    from row_bot.providers.codex import check_codex_token_health
+
+    return check_codex_token_health(refresh_if_needed=False).runnable
+
+
+def _plan_watch(watching: Watching) -> Watched:
+    from row_bot import video_watch_openai
+
+    return video_watch_openai.watch(watching, plan=True)
 
 
 def _gemini_connected() -> bool:
@@ -141,14 +172,24 @@ def _gemini_estimate(info: Any) -> float:
 ROUTES: dict[str, Route] = {
     "astra": Route(
         id="astra", label="GPT-6.3 Astra", short="Astra", company="OpenAI", key="your OpenAI key", provider="openai",
-        sends="the stretches it watches, picture and sound,", price="about $0.20 a minute with sound", hears=True,
-        connected=_astra_connected, watch=_astra_watch, estimate=_astra_estimate),
+        sends="the stretches it watches, picture and sound,",
+        price="from about $0.20 a minute with sound; looking closer costs more", hears=True,
+        connected=_astra_connected, watch=_astra_watch, estimate=_astra_estimate,
+        summary="From about $0.20 a minute; looking closer costs more."),
+    # The same Astra loop on the person's ChatGPT sign-in (W8, D9): only the transport differs. Offered only while
+    # ROW_BOT_CHATGPT_PLAN_VIDEO=1; a plan that refuses video is answered with Row-Bot's frames, said in one line.
+    "astra_plan": Route(
+        id="astra_plan", label="GPT-6.3 Astra (ChatGPT plan)", short="Astra", company="OpenAI",
+        key="your ChatGPT sign-in", provider="codex", sends="the stretches it watches, picture and sound,",
+        price=PLAN_PRICE, hears=True, connected=_plan_connected, watch=_plan_watch, plan=True,
+        switch_env="ROW_BOT_CHATGPT_PLAN_VIDEO", summary="Uses your ChatGPT plan; no charge."),
     "gemini": Route(
         id="gemini", label="Gemini 3.8 Flash", short="Gemini", company="Google", key="your Google key",
         provider="google", sends="the stretch it watches, picture and sound, or a YouTube link,",
         price="about $0.01 a minute with sound", hears=True, connected=_gemini_connected, watch=_gemini_watch,
         estimate=_gemini_estimate, links=True,
-        terms="On a free-tier key it's free, but Google may use what's sent to improve its products."),
+        terms="On a free-tier key it's free, but Google may use what's sent to improve its products.",
+        summary="Free tier: Google may use what you send to improve its products."),
 }
 
 
@@ -202,9 +243,8 @@ def settings_options() -> list[dict[str, Any]]:
     connected = {route.id for route in available()}
     for route in routes:
         ready = route.id in connected
-        options.append({"value": route.id, "label": route.label,
-                        "hint": route.hint if ready else f"Needs {route.key}: add it in Models first.",
-                        "available": ready, "provider": route.provider})
+        options.append({"value": route.id, "label": route.label, "hint": route.hint if ready else route.needs,
+                        "summary": route.summary if ready else "", "available": ready, "provider": route.provider})
     return options
 
 
@@ -215,8 +255,9 @@ def is_youtube(value: str) -> bool:
 def suggestion(*, sound: bool = False, long: bool = False, link: bool = False, info: Any = None) -> str:
     """One line for the model to pass on, naming a connected route that would help, what it sends and its price,
     or "" when none would. Only connected routes are named, never the frames route; of several, the cheapest for
-    this video. With the video's *info* the price is the route's own estimate for all of it (the same sum and
-    rounding as its watch's row), so the two can't disagree; for a link, the price a minute."""
+    this video, and a route on the person's plan before any that costs money. With the video's *info* the price is
+    the route's own estimate for all of it (the same sum and rounding as its watch's row), so the two can't
+    disagree; for a link, the price a minute."""
     found = []
     for route in available():
         reasons = []
@@ -232,7 +273,8 @@ def suggestion(*, sound: bool = False, long: bool = False, link: bool = False, i
         found.append((cost, route, reasons))
     if not found:
         return ""
-    cost, route, reasons = min(found, key=lambda item: item[0] if item[0] is not None else float("inf"))
+    cost, route, reasons = min(found, key=lambda item: (not item[1].plan,
+                                                        item[0] if item[0] is not None else float("inf")))
     if cost is not None:
         from row_bot.video_editing import clock
 
@@ -247,6 +289,10 @@ def suggestion(*, sound: bool = False, long: bool = False, link: bool = False, i
             f"{route.id} only after the person says yes.")
 
 
-def dollars(amount: float) -> str:
-    """``about $0.06``; ``under $0.01`` for less."""
+def dollars(amount: float, *, at_least: bool = False) -> str:
+    """``about $0.06``; ``under $0.01`` for less. *at_least*: only part of the cost is known, so its floor in tenths of
+    a cent: ``at least $0.003``, ``at least $0.06``."""
+    if at_least:
+        floor = math.floor(amount * 1000 + 1e-9) / 1000
+        return f"at least ${floor:.3f}" if floor < 0.01 else f"at least ${math.floor(amount * 100 + 1e-9) / 100:.2f}"
     return "under $0.01" if amount < 0.005 else f"about ${amount:.2f}"

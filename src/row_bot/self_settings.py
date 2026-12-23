@@ -387,7 +387,8 @@ def _prepare_watch_route(setting: Setting, value: str) -> Change:
         return f"Videos are now watched with {after.words}."
 
     before = _watch_route_now()
-    cost = f". {route.hint} Each watch shows its cost." if route is not None else ". Nothing is sent."
+    cost = (". Nothing is sent." if route is None else f". {route.hint}" if route.plan
+            else f". {route.hint} Each watch shows its cost.")
     return _change(setting, before, after, apply, description=f"{setting.label}: {before.words} → {after.words}{cost}")
 
 

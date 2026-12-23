@@ -9,6 +9,10 @@ never a path. At most ``MAX_READS`` reads a question: past that Astra is told to
 Prices (OpenAI, Dec 2026): $8 per 1M input tokens and $40 per 1M output; a request above 272,000 input tokens is
 billed whole at $16 and $60. A 768×432 frame is about 404 tokens, sound 20 tokens a second. The cost of each request
 is read from its ``usage`` when OpenAI gives it, else estimated from what was sent, replayed reads included.
+
+On the ChatGPT plan (W8) the same loop goes through the ChatGPT sign-in's transport (``codex_responses``), which
+keeps the plan's rules (``store: false``, ``stream: true``, no system role): nothing is charged, and a plan that
+refuses video (any 400) raises a ``refused`` error, so the tool answers with Row-Bot's frames and says why.
 """
 
 from __future__ import annotations
@@ -16,10 +20,11 @@ from __future__ import annotations
 import base64
 import logging
 import math
+import uuid
 from collections.abc import Callable
 from typing import Any
 
-from row_bot.video_watch_routes import NativeError, Watched, Watching, dollars
+from row_bot.video_watch_routes import PLAN_PRICE, NativeError, Watched, Watching, dollars
 
 logger = logging.getLogger(__name__)
 
@@ -43,6 +48,9 @@ MAX_SOUND_BYTES = 60 * 1024 * 1024  # Under OpenAI's 64 MiB of decoded sound.
 MAX_INLINE_BYTES = 480 * 1024 * 1024  # Under its 512 MiB of inline data a request, replays included.
 # What a request's words cost when OpenAI reports no usage: the prompt sent and the words (or reasoning) back.
 PROMPT_TOKENS, ANSWER_TOKENS = 300, 200
+# The plan's transport needs instructions; the question itself goes as the person's message.
+PLAN_INSTRUCTIONS = "Watch the video with video_read and answer the question in the message."
+PLAN_REFUSED = "The ChatGPT plan wouldn't take video"
 
 Transport = Callable[[dict[str, Any]], dict[str, Any]]
 
@@ -99,6 +107,38 @@ def _post(body: dict[str, Any]) -> dict[str, Any]:
         raise NativeError("OpenAI's answer couldn't be read") from None
 
 
+def _plan_transport() -> Transport:
+    """Requests on the person's ChatGPT sign-in, one session for the whole question; failures in a few words."""
+    session = str(uuid.uuid4())
+
+    def post(body: dict[str, Any]) -> dict[str, Any]:
+        import httpx
+
+        from row_bot.providers.transports.codex_responses import CodexRequestError, responses_output
+
+        try:
+            return responses_output({**body, "instructions": PLAN_INSTRUCTIONS}, session=session,
+                                    timeout=REQUEST_SECONDS)
+        except CodexRequestError as exc:
+            if exc.status_code == 400:
+                logger.warning("The ChatGPT plan refused a video read: %s", exc)
+                raise NativeError(PLAN_REFUSED, refused=True) from None
+            if exc.status_code in {401, 403}:
+                raise NativeError("ChatGPT didn't accept the sign-in; reconnect ChatGPT in Models") from None
+            if exc.status_code == 429:
+                raise NativeError("the ChatGPT plan's limit is reached; try again later") from None
+            if exc.status_code:
+                raise NativeError(f"ChatGPT refused it ({exc.status_code})") from None
+            raise NativeError(f"ChatGPT stopped the answer ({str(exc).rsplit(': ', 1)[-1][:160]})") from None
+        except httpx.HTTPError:
+            raise NativeError("ChatGPT couldn't be reached") from None
+        except RuntimeError as exc:  # The sign-in's tokens couldn't be read or renewed.
+            logger.warning("The ChatGPT plan's watch couldn't start: %s", exc)
+            raise NativeError("the ChatGPT sign-in needs reconnecting in Models") from None
+
+    return post
+
+
 def _prompt(watching: Watching) -> str:
     from row_bot.video_editing import clock
 
@@ -114,8 +154,8 @@ def _prompt(watching: Watching) -> str:
 
 
 class _Loop:
-    def __init__(self, watching: Watching, transport: Transport) -> None:
-        self.watching, self.transport = watching, transport
+    def __init__(self, watching: Watching, transport: Transport, plan: bool = False) -> None:
+        self.watching, self.transport, self.plan = watching, transport, plan
         self.reads: list[str] = []
         self.asked = 0
         self.cost = 0.0
@@ -188,7 +228,8 @@ class _Loop:
         self.inline_bytes += added * 4 // 3
         self.sent_tokens += tokens
         rate = (LONG_INPUT_PER_M if self.sent_tokens > LONG_REQUEST else INPUT_PER_M) / 1_000_000
-        self.reads.append(f"Watched {clock(start)}–{clock(end)} ({' and '.join(parts)}) · {dollars(tokens * rate)}")
+        price = PLAN_PRICE if self.plan else dollars(tokens * rate)
+        self.reads.append(f"Watched {clock(start)}–{clock(end)} ({' and '.join(parts)}) · {price}")
         return output
 
     def _sound(self, start: float, end: float) -> bytes:
@@ -236,7 +277,7 @@ class _Loop:
             try:
                 response = self.transport(body)
             except NativeError as exc:
-                raise NativeError(str(exc), self.cost) from None
+                raise NativeError(str(exc), self.cost, refused=exc.refused) from None
             self._count(response)
             items = [item for item in response.get("output") or [] if isinstance(item, dict)]
             said += _text(items)
@@ -265,6 +306,8 @@ class _Loop:
         return Watched(answer=answer or "Astra gave no answer.", reads=self.reads, cost=self.cost, note=note)
 
     def _count(self, response: dict[str, Any]) -> None:
+        if self.plan:  # The plan's limits, no money.
+            return
         usage = response.get("usage") if isinstance(response.get("usage"), dict) else {}
         used_in, used_out = usage.get("input_tokens"), usage.get("output_tokens")
         if isinstance(used_in, int) and isinstance(used_out, int):
@@ -273,9 +316,10 @@ class _Loop:
             self.cost += request_cost(self.sent_tokens, ANSWER_TOKENS)
 
 
-def watch(watching: Watching, transport: Transport | None = None) -> Watched:
-    """Astra answers *watching*'s question, reading the stretches it asks for from this computer."""
-    return _Loop(watching, transport or _post).run()
+def watch(watching: Watching, transport: Transport | None = None, *, plan: bool = False) -> Watched:
+    """Astra answers *watching*'s question, reading the stretches it asks for from this computer: on the person's
+    OpenAI key, or with *plan* on their ChatGPT plan."""
+    return _Loop(watching, transport or (_plan_transport() if plan else _post), plan).run()
 
 
 def _text(items: list[dict[str, Any]]) -> list[str]:

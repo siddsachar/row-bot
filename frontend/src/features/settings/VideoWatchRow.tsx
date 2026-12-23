@@ -1,14 +1,17 @@
+import { useState } from 'react';
 import { Film } from 'lucide-react';
 import type { ModelsSettingsState } from '../../api/types';
-import { Menu } from '../../ui/primitives';
+import { Button, Menu } from '../../ui/primitives';
 import { SettingsItem, StatusLine } from './anatomy';
 
 type VideoWatch = NonNullable<ModelsSettingsState['video_watch']>;
 
 /**
  * "Watch videos with" (5.6 W4), under Vision: Row-Bot's own frames, or a
- * model that watches the video itself on the person's key. Each choice says
- * what it sends and roughly what it costs; one without its key says so.
+ * model that watches the video itself on the person's key or plan. Each
+ * choice says what it sends and roughly what it costs; one without its key
+ * says so. The row keeps to one short line of what the person must know;
+ * Details shows the rest (W8).
  */
 export default function VideoWatchRow({
   watch,
@@ -19,6 +22,7 @@ export default function VideoWatchRow({
   disabled: boolean;
   onChoose: (route: string) => void;
 }) {
+  const [details, setDetails] = useState(false);
   const options = watch?.options ?? [];
   const current =
     options.find((option) => option.value === watch?.route) ?? options[0];
@@ -28,6 +32,9 @@ export default function VideoWatchRow({
     (option) => option.value !== 'frames' && option.available,
   );
   if (!current || (!usable && current.value === 'frames')) return null;
+  const native = current.value !== 'frames' && !!current.hint;
+  const line = current.summary || current.hint;
+  const more = native && !!current.summary && current.summary !== current.hint;
   return (
     <SettingsItem
       label="Watch videos with"
@@ -38,8 +45,22 @@ export default function VideoWatchRow({
       bind={false}
       // What leaves the computer and its price, wherever a native route is chosen (D5).
       status={
-        current.value !== 'frames' && current.hint ? (
-          <StatusLine>{current.hint}</StatusLine>
+        native ? (
+          <StatusLine
+            action={
+              more && (
+                <Button
+                  className="settings-link"
+                  aria-expanded={details}
+                  onClick={() => setDetails(!details)}
+                >
+                  {details ? 'Less' : 'Details'}
+                </Button>
+              )
+            }
+          >
+            {line}
+          </StatusLine>
         ) : undefined
       }
       control={
@@ -53,13 +74,18 @@ export default function VideoWatchRow({
             selected: option.value === current.value,
             disabled: !option.available,
             onSelect: () => {
-              if (option.value !== current.value) onChoose(option.value);
+              if (option.value !== current.value) {
+                setDetails(false);
+                onChoose(option.value);
+              }
             },
           }))}
         >
           <span className="settings-default-model-name">{current.label}</span>
         </Menu>
       }
-    />
+    >
+      {more && details && <p className="settings-row-help">{current.hint}</p>}
+    </SettingsItem>
   );
 }

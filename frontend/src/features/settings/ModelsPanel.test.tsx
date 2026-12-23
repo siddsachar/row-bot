@@ -1221,7 +1221,8 @@ const watchChoices: NonNullable<ModelsSettingsState['video_watch']> = {
     {
       value: 'astra',
       label: 'GPT-6.3 Astra',
-      hint: 'Sends the stretches it watches, picture and sound, to OpenAI, about $0.20 a minute with sound.',
+      hint: 'Sends the stretches it watches, picture and sound, to OpenAI, from about $0.20 a minute with sound; looking closer costs more.',
+      summary: 'From about $0.20 a minute; looking closer costs more.',
       available: true,
       provider: 'openai',
     },
@@ -1292,10 +1293,52 @@ it('chooses how videos are watched, each choice saying what it sends and costs (
   expect(
     await screen.findByRole('button', { name: 'Watch videos with' }),
   ).toHaveTextContent('GPT-6.3 Astra');
-  // Where the person decides, the cost stays in view (D5).
+  // Where the person decides, the cost stays in view (D5), in one short
+  // line; Details gives the whole of it (W8).
+  expect(
+    screen.getByText('From about $0.20 a minute; looking closer costs more.'),
+  ).toBeVisible();
+  expect(screen.queryByText(/picture and sound, to OpenAI/)).toBeNull();
+  await act(async () =>
+    fireEvent.click(screen.getByRole('button', { name: 'Details' })),
+  );
   expect(
     screen.getByText(
-      'Sends the stretches it watches, picture and sound, to OpenAI, about $0.20 a minute with sound.',
+      'Sends the stretches it watches, picture and sound, to OpenAI, from about $0.20 a minute with sound; looking closer costs more.',
     ),
   ).toBeVisible();
+  await act(async () =>
+    fireEvent.click(screen.getByRole('button', { name: 'Less' })),
+  );
+  expect(screen.queryByText(/picture and sound, to OpenAI/)).toBeNull();
+});
+
+it('offers Astra on the ChatGPT plan with no price in dollars (W8)', async () => {
+  show(
+    fixture({
+      ...baseState,
+      video_watch: {
+        route: 'astra_plan',
+        options: [
+          watchChoices.options![0],
+          {
+            value: 'astra_plan',
+            label: 'GPT-6.3 Astra (ChatGPT plan)',
+            hint: 'Sends the stretches it watches, picture and sound, to OpenAI. Uses your ChatGPT plan.',
+            summary: 'Uses your ChatGPT plan; no charge.',
+            available: true,
+            provider: 'codex',
+          },
+        ],
+      },
+    }),
+  );
+  const choice = await screen.findByRole('button', {
+    name: 'Watch videos with',
+  });
+  expect(choice).toHaveTextContent('GPT-6.3 Astra (ChatGPT plan)');
+  expect(
+    screen.getByText('Uses your ChatGPT plan; no charge.'),
+  ).toBeVisible();
+  expect(choice.closest('.settings-row')).not.toHaveTextContent(/\$/);
 });

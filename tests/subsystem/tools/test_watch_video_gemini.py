@@ -297,6 +297,24 @@ def test_a_youtube_link_goes_to_gemini_as_a_link_and_nothing_is_downloaded(watch
     ]
 
 
+def test_a_link_google_reports_no_usage_for_costs_at_least_what_is_known_to_be_sent(watching):
+    # A link's length isn't known here: without usage only the prompt and a short answer are certain.
+    watching["genai"].reply = SimpleNamespace(output_text="A song.", usage=None)
+
+    said = watch_video_tool.watch_video(LINK, question="What is it?")
+
+    # 300 tokens in at $1.50 a million and 200 out at $7.50: $0.00195, so at least $0.001.
+    assert said.splitlines()[:2] == ["Gemini watched the YouTube link: 1 read, at least $0.001, sent to Google.",
+                                     "Gemini watched all of it (picture and sound) · at least $0.001"]
+    watching["genai"].reply = SimpleNamespace(output_text="A song.", usage=SimpleNamespace(
+        total_input_tokens=180_000, total_output_tokens=400, total_thought_tokens=0))
+
+    reported = watch_video_tool.watch_video(LINK, question="What is it?")
+
+    # Once Google reports it, the row gives that cost: 180,000 in, 400 out, $0.273.
+    assert reported.splitlines()[0] == "Gemini watched the YouTube link: 1 read, about $0.27, sent to Google."
+
+
 def test_a_link_gemini_cant_watch_is_said_and_nothing_else_watches_it(watching):
     watching["genai"].reply = genai_errors.ClientError(400, {"error": {"message": "private", "status": "BAD"}})
 
@@ -409,6 +427,8 @@ def test_settings_offers_three_choices_and_a_yes_turns_gemini_on_with_its_terms_
     hint = ("Sends the stretch it watches, picture and sound, or a YouTube link, to Google, about $0.01 a minute with "
             "sound. On a free-tier key it's free, but Google may use what's sent to improve its products.")
     assert options[2]["hint"] == hint
+    # The Settings row keeps to what the person must know; Details holds the rest (W8).
+    assert options[2]["summary"] == "Free tier: Google may use what you send to improve its products."
     [card] = watching["cards"]
     assert card["change"]["after"] == "Gemini 3.8 Flash (your Google key)"
     assert card["description"].endswith(f"{hint} Each watch shows its cost.")
