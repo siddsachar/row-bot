@@ -22,7 +22,7 @@ from uuid import uuid4
 import httpx
 
 from row_bot import secret_store
-from row_bot.integrations.safe import _global
+from row_bot.integrations.safe import _global, proxy_for
 
 _NAMESPACE = "mcp_connections"
 # Row-Bot's OAuth client identity for servers that accept Client ID Metadata Documents: a static file
@@ -92,15 +92,29 @@ def public_endpoint(url: str, *, resolve: bool = False) -> str:
 
 
 class PublicTransport(httpx.AsyncBaseTransport):
-    """Resolve once and connect to that public IP, preserving TLS/Host identity."""
+    """Resolve once and connect to that public IP, preserving TLS/Host identity. When the system or the
+    environment names a proxy for the host (HTTPS_PROXY, honouring NO_PROXY, as account sign-ins do), the
+    request goes through it instead. A name that resolves here must still reach only public addresses; one
+    that resolves only beyond the proxy (an office network) is left to the proxy."""
     def __init__(self):
         self.transports = {}
 
     async def handle_async_request(self, request):
         authority = public_endpoint(str(request.url))
-        addresses = await asyncio.to_thread(socket.getaddrinfo, request.url.host, 443, type=socket.SOCK_STREAM)
-        if not addresses or any(not _global(ipaddress.ip_address(item[4][0])) for item in addresses):
+        proxy = proxy_for(request.url.host)
+        try:
+            addresses = await asyncio.to_thread(socket.getaddrinfo, request.url.host, 443, type=socket.SOCK_STREAM)
+        except OSError:
+            if not proxy:
+                raise
+            addresses = []
+        if (not addresses and not proxy) or any(not _global(ipaddress.ip_address(item[4][0])) for item in addresses):
             raise McpAuthError("mcp_auth_endpoint_invalid")
+        if proxy:
+            transport = self.transports.get(("proxy", proxy))
+            if transport is None:
+                transport = self.transports[("proxy", proxy)] = httpx.AsyncHTTPTransport(proxy=proxy)
+            return await transport.handle_async_request(request)
         address = addresses[0][4][0]
         transport = self.transports.get(authority)
         if transport is None:
